@@ -10,8 +10,8 @@ use hyper_util::rt::TokioExecutor;
 use tokio::net::TcpListener;
 
 use dtnext_core::Clock;
-use dtnext_net::ServerState;
-use dtnext_state::PlayerState;
+use dtnext_net::{AuthMode, ServerState};
+use dtnext_shard::{PlayerSeed, ShardOptions};
 
 type HttpClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
 
@@ -20,16 +20,15 @@ async fn start() -> (String, tokio::task::JoinHandle<()>) {
     let addr = listener.local_addr().unwrap();
     let router = dtnext_shard::ShardRouter::spawn(
         1,
-        "1",
-        PlayerState::default_minimal(),
-        None,
-        None,
+        PlayerSeed::Minimal,
+        ShardOptions::default(),
     )
     .unwrap();
     let state = Arc::new(ServerState::new(
         "1".to_string(),
         "1".to_string(),
         "446".to_string(),
+        AuthMode::Single,
         router,
     ));
     let clock = Clock::new(Some(1_700_000_000));

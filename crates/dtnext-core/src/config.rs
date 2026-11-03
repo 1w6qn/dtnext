@@ -26,6 +26,9 @@ pub struct Config {
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     #[serde(default)]
     pub package: Option<String>,
+    /// 每分片常驻玩家上限；超出按 LRU 淘汰（M1 尚无淘汰快照，仅作内存保护）
+    #[serde(default = "default_max_players_per_shard")]
+    pub max_players_per_shard: usize,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -56,6 +59,7 @@ impl Default for Config {
             major_version: default_major_version(),
             log_dir: None,
             package: None,
+            max_players_per_shard: default_max_players_per_shard(),
             log: LogConfig::default(),
         }
     }
@@ -86,6 +90,9 @@ fn default_dev_secret() -> String {
 fn default_major_version() -> String {
     "446".to_string()
 }
+fn default_max_players_per_shard() -> usize {
+    512
+}
 fn default_log_filter() -> String {
     "info".to_string()
 }
@@ -100,6 +107,7 @@ mod tests {
         assert_eq!(cfg.listen, "127.0.0.1:8443");
         assert_eq!(cfg.shards, 0);
         assert_eq!(cfg.auth_mode, "single");
+        assert_eq!(cfg.max_players_per_shard, 512);
         assert_eq!(cfg.log.filter, "info");
         assert!(cfg.frozen_time.is_none());
     }

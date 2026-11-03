@@ -18,6 +18,7 @@ dtnext-shard = { path = "../dtnext-shard" }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
 dtnext-state = { path = "../dtnext-state" }
 dtnext-shard = { path = "../dtnext-shard" }
 flate2 = { workspace = true }

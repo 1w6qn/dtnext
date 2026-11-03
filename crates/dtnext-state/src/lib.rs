@@ -131,6 +131,11 @@ impl PlayerState {
         String::from_utf8_lossy(self.user_bytes()).into_owned()
     }
 
+    /// 导出完整 user 对象字节（多玩家种子/快照用）；顺带刷新全量缓存。
+    pub fn to_bytes(&mut self) -> Vec<u8> {
+        self.user_bytes().to_vec()
+    }
+
     /// 增量 {"playerDataDelta":{"modified":{分区:嵌套补丁},"deleted":{}}}。
     ///
     /// 只包含脏路径的当前值（旧实现 patchesToObject 同形状），而不是整个分区；

@@ -1,10 +1,11 @@
 use anyhow::Context;
 use clap::Parser;
 use dtnext_core::{Clock, Config};
+use std::sync::Arc;
 use tokio::net::TcpListener;
 
 #[derive(Debug, Parser)]
-#[command(name = "dtnext", version, about = "DoctorateNext game server (M0)")]
+#[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 struct Args {
     /// 配置文件路径（TOML）；缺省使用内置默认值
     #[arg(long, short = 'c')]
@@ -15,7 +16,7 @@ struct Args {
     /// 冻结业务时钟（Unix 秒），用于对比/回放
     #[arg(long)]
     frozen_time: Option<i64>,
-    /// 导入的旧存档 JSON（user 全量对象）作为玩家初始状态
+    /// 导入的旧存档 JSON（user 全量对象）作为每个玩家的初始状态模板
     #[arg(long)]
     seed_save: Option<String>,
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
@@ -36,12 +37,19 @@ async fn main() -> anyhow::Result<()> {
     };
     let listen = args.listen.clone().unwrap_or_else(|| cfg.listen.clone());
     let frozen = args.frozen_time.or(cfg.frozen_time);
+    let auth_mode = dtnext_net::AuthMode::parse(&cfg.auth_mode).with_context(|| {
+        format!(
+            "auth_mode {:?} is not implemented (M1 supports \"single\" and \"dev\")",
+            cfg.auth_mode
+        )
+    })?;
 
     init_tracing(&cfg.log.filter);
     tracing::info!(
         listen = %listen,
         shards = cfg.shards,
         auth_mode = %cfg.auth_mode,
+        max_players_per_shard = cfg.max_players_per_shard,
         frozen_time = ?frozen,
         "dtnext starting"
     );
@@ -50,17 +58,26 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("bind {listen}"))?;
     let seed_save = args.seed_save.clone().or_else(|| cfg.seed_save.clone());
-    let player = match &seed_save {
+    let seed = match &seed_save {
         Some(path) => {
             let bytes = std::fs::read(path)
                 .with_context(|| format!("read seed save: {path}"))?;
+            // 启动即校验，避免每个玩家首次登录才暴露坏存档。
             dtnext_state::PlayerState::from_save_json(&bytes)
-                .with_context(|| format!("import seed save: {path}"))?
+                .with_context(|| format!("import seed save: {path}"))?;
+            tracing::info!(path = %path, bytes = bytes.len(), "player seed loaded");
+            dtnext_shard::PlayerSeed::Json(Arc::new(bytes))
         }
-        None => dtnext_state::PlayerState::default_minimal(),
+        None => {
+            tracing::info!("no seed_save configured; using minimal player state");
+            dtnext_shard::PlayerSeed::Minimal
+        }
     };
     let shards = if cfg.shards == 0 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1)
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .max(1)
     } else {
         cfg.shards.max(1)
     };
@@ -78,18 +95,28 @@ async fn main() -> anyhow::Result<()> {
                 content_hash = %pkg.content_hash,
                 "package loaded"
             );
-            Some(std::sync::Arc::new(pkg))
+            Some(Arc::new(pkg))
         }
         None => None,
     };
-    let router =
-        dtnext_shard::ShardRouter::spawn(shards, &cfg.server_uid, player, log_dir, package)
-            .context("spawn shard runtime")?;
-    tracing::info!(shards = shards, "shard runtime ready");
-    let state = std::sync::Arc::new(dtnext_net::ServerState::new(
+    let options = dtnext_shard::ShardOptions {
+        log_dir,
+        package,
+        max_players_per_shard: cfg.max_players_per_shard.max(1),
+    };
+    let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
+        .context("spawn shard runtime")?;
+    tracing::info!(
+        shards,
+        max_players_per_shard = cfg.max_players_per_shard,
+        auth_mode = ?auth_mode,
+        "shard runtime ready"
+    );
+    let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
         cfg.major_version.clone(),
+        auth_mode,
         router,
     ));
     let clock = Clock::new(frozen);
