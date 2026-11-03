@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use dtnext_data::Package;
 use dtnext_shard::{
-    PlayerSeed, ShardError, ShardOptions, ShardReply, ShardRequest, ShardResult, ShardRouter,
+    PlayerSeed, ShardOptions, ShardReply, ShardRequest, ShardResult, ShardRouter,
 };
 use dtnext_state::PlayerState;
 

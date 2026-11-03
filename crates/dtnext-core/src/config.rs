@@ -26,9 +26,12 @@ pub struct Config {
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     #[serde(default)]
     pub package: Option<String>,
-    /// 每分片常驻玩家上限；超出按 LRU 淘汰（M1 尚无淘汰快照，仅作内存保护）
+    /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰状态先写 cold.log，可恢复）
     #[serde(default = "default_max_players_per_shard")]
     pub max_players_per_shard: usize,
+    /// 自动快照间隔（毫秒）；0 = 禁用自动快照（关停时仍会写最终快照）
+    #[serde(default = "default_snapshot_interval_ms")]
+    pub snapshot_interval_ms: u64,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -60,6 +63,7 @@ impl Default for Config {
             log_dir: None,
             package: None,
             max_players_per_shard: default_max_players_per_shard(),
+            snapshot_interval_ms: default_snapshot_interval_ms(),
             log: LogConfig::default(),
         }
     }
@@ -93,6 +97,9 @@ fn default_major_version() -> String {
 fn default_max_players_per_shard() -> usize {
     512
 }
+fn default_snapshot_interval_ms() -> u64 {
+    60_000
+}
 fn default_log_filter() -> String {
     "info".to_string()
 }
@@ -108,6 +115,7 @@ mod tests {
         assert_eq!(cfg.shards, 0);
         assert_eq!(cfg.auth_mode, "single");
         assert_eq!(cfg.max_players_per_shard, 512);
+        assert_eq!(cfg.snapshot_interval_ms, 60_000);
         assert_eq!(cfg.log.filter, "info");
         assert!(cfg.frozen_time.is_none());
     }

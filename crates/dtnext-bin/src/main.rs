@@ -50,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
         shards = cfg.shards,
         auth_mode = %cfg.auth_mode,
         max_players_per_shard = cfg.max_players_per_shard,
+        snapshot_interval_ms = cfg.snapshot_interval_ms,
         frozen_time = ?frozen,
         "dtnext starting"
     );
@@ -103,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
         log_dir,
         package,
         max_players_per_shard: cfg.max_players_per_shard.max(1),
+        snapshot_interval_ms: cfg.snapshot_interval_ms,
     };
     let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
         .context("spawn shard runtime")?;
@@ -123,13 +125,17 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("dtnext ready");
 
     tokio::select! {
-        res = dtnext_net::server::serve(listener, clock, state) => {
+        res = dtnext_net::server::serve(listener, clock, state.clone()) => {
             res.context("http server failed")?;
         }
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutdown signal received");
         }
     }
+    // 优雅关停：所有分片写最终快照并关闭 WAL（kill -9 时则依赖周期快照 + WAL 重放）。
+    let shutdown_state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || shutdown_state.shutdown()).await;
+    tracing::info!("dtnext stopped");
     Ok(())
 }
 
