@@ -33,7 +33,7 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
       data-package/             # 官方 .dat → 内容包 + 主键索引 + schema.json
       contract-gen/             # contracts/endpoints.json → Rust 契约表
     scripts/
-      env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 bench.ps1 contract.ps1
+      env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 bench.ps1 contract.ps1 fix-integrity.ps1
     docs/                       # 设计与数据清单
 
 ## 构建与运行（Windows / 本机）
@@ -61,6 +61,29 @@ Rust 工具链安装在项目本地（不写用户目录）：
 
     . scripts/env.ps1
     cargo run -p dtnext-bin -- --listen 127.0.0.1:18443 --frozen-time 1700000000
+
+## 故障排查：双击 dtnext.exe 弹“打开文件 - 安全警告”
+
+现象：双击 `target\release\dtnext.exe`（或 debug 版）时 Windows 弹“打开文件 - 安全警告”，
+发布者显示“未知发布者”，询问“是否运行”。文件没有 MOTW / `Zone.Identifier`，未签名，也不在网络盘上。
+
+根因：**工作区被标成了低完整性级别（Low Mandatory Level，带 NW 标志）**。沙盒化的运行环境
+会把工作目录打成 Low IL，此后在该目录里新建的每个文件（包括 cargo 产物）都继承 Low；
+Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验证发布者”警告，与代码签名无关。
+
+修复（把整棵树重置回 Medium；本仓库约 3.6 万文件、20 秒左右）：
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fix-integrity.ps1
+
+脚本对根目录执行 `icacls <root> /setintegritylevel (OI)(CI)Medium /T`，打印修改前后的标签；
+之后重新构建的产物会继承 Medium，不再复发。若某个沙盒化工具又把工作区标回 Low，再跑一遍即可。
+
+验证：
+
+    icacls target\release\dtnext.exe | findstr Mandatory   # 期望 Medium Mandatory Level
+
+注意：只修仓库自身；`D:\develop` 父目录保留自己的标签（同级其它项目若也弹警告，对该目录再跑一次脚本），
+且不要因此修改或删除 DSH 沙箱留下的 `S-1-4-*` 授权 / `Everyone` deny ACE。
 
 ## 数据包工具（data-package，M0）
 
