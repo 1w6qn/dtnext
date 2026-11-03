@@ -1,0 +1,20 @@
+[package]
+name = "dtnext-shard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+crc32fast = { workspace = true }
+dtnext-data = { path = "../dtnext-data" }
+dtnext-rules = { path = "../dtnext-rules" }
+dtnext-state = { path = "../dtnext-state" }
+flate2 = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["preserve_order"] }

@@ -1,0 +1,212 @@
+//! 运行期 schema：内容包 schema.json 的只读视图（类字段表 + 枚举名表）。
+//!
+//! 由 tools/data-package 的 index 子命令从官方 fbs-schemas 合并落盘，运行期只读、
+//! 不解析 FlatBuffers 描述文件。字段的 slot 是 vtable 字节偏移（4/6/8...）。
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+
+/// 字段的读取形态（决定读几个字节 / 怎么跳）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Str,
+    Bool,
+    F32,
+    F64,
+    /// 整数，参数为字节宽度（1/2/4/8）。
+    Int(u8),
+    /// 子表（uoffset）。
+    Table,
+    /// 子表数组（uoffset 数组）。
+    VecTable,
+    VecStr,
+    VecF32,
+    VecBool,
+    /// 整数数组，参数为元素字节宽度。
+    VecInt(u8),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchemaField {
+    pub name: String,
+    pub ty: String,
+    pub slot: usize,
+    pub kind: Kind,
+    /// kind = Table / VecTable 时的类名。
+    pub class: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ClassDef {
+    pub name: String,
+    pub fields: Vec<SchemaField>,
+    by_name: HashMap<String, usize>,
+}
+
+impl ClassDef {
+    pub fn field(&self, name: &str) -> Option<&SchemaField> {
+        self.by_name.get(name).map(|&i| &self.fields[i])
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct EnumDef {
+    by_value: HashMap<i64, String>,
+}
+
+impl EnumDef {
+    pub fn name(&self, value: i64) -> Option<&str> {
+        self.by_value.get(&value).map(String::as_str)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Schema {
+    classes: HashMap<String, ClassDef>,
+    enums: HashMap<String, EnumDef>,
+}
+
+impl Schema {
+    pub fn load(path: &Path) -> Result<Self> {
+        let bytes = std::fs::read(path).with_context(|| format!("read schema {}", path.display()))?;
+        Self::from_bytes(&bytes).with_context(|| format!("parse schema {}", path.display()))
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let json: serde_json::Value = serde_json::from_slice(bytes).context("schema json")?;
+        let version = json.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+        if version != 1 {
+            bail!("unsupported schema version {version}");
+        }
+
+        let mut classes = HashMap::new();
+        if let Some(obj) = json.get("classes").and_then(|v| v.as_object()) {
+            for (name, fields) in obj {
+                let mut list = Vec::new();
+                let mut by_name = HashMap::new();
+                if let Some(arr) = fields.as_array() {
+                    for f in arr {
+                        let fname = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        let fty = f.get("ty").and_then(|v| v.as_str()).unwrap_or("");
+                        let slot = f.get("slot").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        if fname.is_empty() || fty.is_empty() {
+                            continue;
+                        }
+                        let (kind, class) = parse_kind(fty);
+                        by_name.insert(fname.to_string(), list.len());
+                        list.push(SchemaField {
+                            name: fname.to_string(),
+                            ty: fty.to_string(),
+                            slot,
+                            kind,
+                            class,
+                        });
+                    }
+                }
+                list.sort_by_key(|f| f.slot);
+                for (i, f) in list.iter().enumerate() {
+                    by_name.insert(f.name.clone(), i);
+                }
+                classes.insert(
+                    name.clone(),
+                    ClassDef {
+                        name: name.clone(),
+                        fields: list,
+                        by_name,
+                    },
+                );
+            }
+        }
+
+        let mut enums = HashMap::new();
+        if let Some(obj) = json.get("enums").and_then(|v| v.as_object()) {
+            for (name, members) in obj {
+                let mut by_value = HashMap::new();
+                if let Some(members) = members.as_object() {
+                    for (member, value) in members {
+                        if let Some(v) = value.as_i64() {
+                            by_value.insert(v, member.clone());
+                        }
+                    }
+                }
+                enums.insert(name.clone(), EnumDef { by_value });
+            }
+        }
+
+        Ok(Schema { classes, enums })
+    }
+
+    pub fn class(&self, name: &str) -> Option<&ClassDef> {
+        self.classes.get(name)
+    }
+
+    pub fn class_count(&self) -> usize {
+        self.classes.len()
+    }
+
+    pub fn enum_count(&self) -> usize {
+        self.enums.len()
+    }
+
+    /// 按枚举类名 + 整数值取成员名（如 Torappu_ItemType 的 23 → AP_SUPPLY）。
+    pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
+        self.enums.get(enum_name)?.name(value)
+    }
+}
+
+/// 把 schema 里的类型串转成读取形态。
+///
+/// 官方抽取器把 int / enum / uint 统一写成 "enum"，把 long 写成 "long"；
+/// 其余保持 FlatBuffers 原生写法。
+pub fn parse_kind(ty: &str) -> (Kind, Option<String>) {
+    if let Some(rest) = ty.strip_prefix("vec:") {
+        let (elem, class) = parse_kind(rest);
+        return match elem {
+            Kind::Str => (Kind::VecStr, None),
+            Kind::Bool => (Kind::VecBool, None),
+            Kind::F32 => (Kind::VecF32, None),
+            Kind::Int(w) => (Kind::VecInt(w), None),
+            Kind::Table => (Kind::VecTable, class),
+            _ => (Kind::Unknown, None),
+        };
+    }
+    match ty {
+        "string" => (Kind::Str, None),
+        "bool" => (Kind::Bool, None),
+        "float" => (Kind::F32, None),
+        "double" => (Kind::F64, None),
+        "byte" | "int8" | "ubyte" | "uint8" => (Kind::Int(1), None),
+        "short" | "int16" | "ushort" | "uint16" => (Kind::Int(2), None),
+        "int" | "enum" | "uint" | "int32" | "uint32" => (Kind::Int(4), None),
+        "long" | "ulong" | "int64" | "uint64" => (Kind::Int(8), None),
+        other => {
+            if other.starts_with("clz_") || other.contains("__") {
+                (Kind::Table, Some(other.to_string()))
+            } else {
+                (Kind::Unknown, None)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_types_and_kinds() {
+        assert_eq!(parse_kind("string").0, Kind::Str);
+        assert_eq!(parse_kind("enum").0, Kind::Int(4));
+        assert_eq!(parse_kind("long").0, Kind::Int(8));
+        assert_eq!(parse_kind("bool").0, Kind::Bool);
+        let (kind, class) = parse_kind("vec:clz_Torappu_ItemBundle");
+        assert_eq!(kind, Kind::VecTable);
+        assert_eq!(class.as_deref(), Some("clz_Torappu_ItemBundle"));
+        let (kind, class) = parse_kind("clz_Torappu_ItemPackInfo");
+        assert_eq!(kind, Kind::Table);
+        assert_eq!(class.as_deref(), Some("clz_Torappu_ItemPackInfo"));
+    }
+}

@@ -1,0 +1,19 @@
+# DoctorateNext 运行配置（M0 最小集）
+listen = "127.0.0.1:8443"
+shards = 0            # 0 = auto = 物理核数
+auth_mode = "single"
+server_uid = "1"
+dev_secret = "1"
+major_version = "446"
+
+# 分片命令日志目录（M0 骨架）；缺省不写日志
+log_dir = "run/logs"
+
+# 导入旧存档 JSON（user 全量）作为初始玩家状态；缺省用内置最小状态
+# seed_save = "D:/develop/DoctorateTs/data/user/databases/1.json"
+
+# 冻结业务时钟（单测/回放用）；注释掉则取系统时间
+# frozen_time = 1700000000
+
+[log]
+filter = "info"

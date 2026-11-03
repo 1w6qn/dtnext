@@ -1,0 +1,52 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dtnext-core",
+    "crates/dtnext-net",
+    "crates/dtnext-bin",
+    "crates/dtnext-bench",
+    "crates/dtnext-data",
+    "crates/dtnext-contract",
+    "crates/dtnext-state",
+    "crates/dtnext-shard",
+    "crates/dtnext-rules",
+    "tools/contract-gen",
+    "tools/data-package",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.80"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "signal", "macros", "sync"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
+http-body-util = "0.1"
+http = "1"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+anyhow = "1"
+thiserror = "1"
+clap = { version = "4", features = ["derive"] }
+hdrhistogram = "7"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+lz4_flex = "0.11"
+sha2 = "0.10"
+memmap2 = "0.9"
+flate2 = "1"
+crc32fast = "1"
+aes = "0.8"
+cbc = { version = "0.1", features = ["block-padding"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+opt-level = 3

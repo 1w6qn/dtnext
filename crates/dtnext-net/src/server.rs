@@ -1,0 +1,299 @@
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+
+use dtnext_core::{respond, Clock};
+use dtnext_shard::{ShardReply, ShardRequest};
+
+use crate::state::ServerState;
+
+/// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
+pub async fn serve(
+    listener: TcpListener,
+    clock: Clock,
+    state: Arc<ServerState>,
+) -> std::io::Result<()> {
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let io = TokioIo::new(stream);
+        let clock = clock;
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            let service = service_fn(move |req| {
+                let state = Arc::clone(&state);
+                async move { handle(req, clock, state).await }
+            });
+            if let Err(err) = hyper::server::conn::http1::Builder::new()
+                .keep_alive(true)
+                .serve_connection(io, service)
+                .await
+            {
+                tracing::debug!(%peer, error = %err, "connection closed");
+            }
+        });
+    }
+}
+
+async fn handle(
+    req: Request<Incoming>,
+    clock: Clock,
+    state: Arc<ServerState>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+
+    if method == Method::GET {
+        // 契约表是路由与实现的唯一映射来源；M0 只接了 server_time 两个端点。
+        if let Some(endpoint) = dtnext_contract::find_by_path(&path) {
+            if endpoint.method == dtnext_contract::Method::Get && endpoint.implemented {
+                match endpoint.path {
+                    "/general/v1/server_time" => {
+                        return Ok(json_ok(respond::server_time_body(clock.server_time_seconds())))
+                    }
+                    "/auth/general/v1/server_time" => {
+                        return Ok(json_ok(respond::server_time_body_auth(
+                            clock.server_time_seconds(),
+                        )))
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if method == Method::POST {
+        match path.as_str() {
+            "/account/login" => {
+                let body = read_body(req).await;
+                let token = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("token")
+                            .and_then(|t| t.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .unwrap_or_default();
+                return Ok(json_ok(state.login_body(&token).into_bytes()));
+            }
+            "/account/syncData" => {
+                let uid = auth_uid(&req);
+                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                    return Ok(unauthorized());
+                }
+                let uid = uid.unwrap_or_default();
+                let ts = clock.server_time_seconds();
+                let accept_gzip = req
+                    .headers()
+                    .get(hyper::header::ACCEPT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|v| v.to_ascii_lowercase().contains("gzip"))
+                    .unwrap_or(false);
+                let Some(reply) = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
+                    ts,
+                    accept_gzip,
+                    reply,
+                })
+                .await
+                else {
+                    return Ok(service_unavailable());
+                };
+                return Ok(json_encoded(reply.bytes, reply.gzip));
+            }
+            "/account/syncStatus" => {
+                let uid = auth_uid(&req);
+                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                    return Ok(unauthorized());
+                }
+                let uid = uid.unwrap_or_default();
+                let ts = clock.server_time_seconds();
+                let Some(reply) = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
+                    ts,
+                    reply,
+                })
+                .await
+                else {
+                    return Ok(service_unavailable());
+                };
+                return Ok(json_encoded(reply.bytes, reply.gzip));
+            }
+            "/account/syncPushMessage" => {
+                let uid = auth_uid(&req);
+                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                    return Ok(unauthorized());
+                }
+                let uid = uid.unwrap_or_default();
+                let ts = clock.server_time_seconds();
+                let Some(reply) =
+                    send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
+                        ts,
+                        reply,
+                    })
+                    .await
+                else {
+                    return Ok(service_unavailable());
+                };
+                return Ok(json_encoded(reply.bytes, reply.gzip));
+            }
+            "/user/useItem" => {
+                let uid = auth_uid(&req);
+                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                    return Ok(unauthorized());
+                }
+                let uid = uid.unwrap_or_default();
+                let body = read_body(req).await;
+                let Some((item_id, inst_id, count)) = parse_use_item(&body) else {
+                    return Ok(json_status(
+                        StatusCode::BAD_REQUEST,
+                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
+                            .as_bytes()
+                            .to_vec(),
+                    ));
+                };
+                let now = clock.server_time_seconds();
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let msg = ShardRequest::UseItem {
+                    now,
+                    item_id,
+                    inst_id,
+                    count,
+                    reply: tx,
+                };
+                if state.handle_for(&uid).send(msg).is_err() {
+                    return Ok(service_unavailable());
+                }
+                return match rx.await {
+                    Ok(Ok(reply)) => Ok(json_encoded(reply.bytes, reply.gzip)),
+                    Ok(Err(err)) => Ok(json_status(
+                        StatusCode::from_u16(err.status)
+                            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                        err.body.to_vec(),
+                    )),
+                    Err(_) => Ok(service_unavailable()),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(not_found(&method, &path))
+}
+
+/// 解析 useItem 请求体：{itemId, instId?, cnt|count}（数量可为数字或数字字符串）。
+fn parse_use_item(body: &[u8]) -> Option<(String, Option<String>, i64)> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let item_id = value.get("itemId").and_then(|v| v.as_str())?.to_string();
+    let inst_id = match value.get("instId") {
+        Some(serde_json::Value::String(s)) => Some(s.clone()),
+        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    };
+    let count = value
+        .get("cnt")
+        .or_else(|| value.get("count"))
+        .and_then(|v| match v {
+            serde_json::Value::Number(n) => n.as_i64(),
+            serde_json::Value::String(s) => s.parse().ok(),
+            _ => None,
+        })
+        .unwrap_or(0);
+    Some((item_id, inst_id, count))
+}
+
+fn auth_uid(req: &Request<Incoming>) -> Option<String> {
+    req.headers()
+        .get("uid")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+}
+
+fn auth_secret(req: &Request<Incoming>) -> Option<String> {
+    req.headers()
+        .get("secret")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+}
+
+/// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。
+async fn send_to_shard<F>(state: &ServerState, uid: &str, make: F) -> Option<ShardReply>
+where
+    F: FnOnce(tokio::sync::oneshot::Sender<ShardReply>) -> ShardRequest,
+{
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if state.handle_for(uid).send(make(tx)).is_err() {
+        return None;
+    }
+    rx.await.ok()
+}
+
+fn service_unavailable() -> Response<Full<Bytes>> {
+    json_status(
+        StatusCode::SERVICE_UNAVAILABLE,
+        r#"{"status":503,"msg":"shard unavailable"}"#
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+fn unauthorized() -> Response<Full<Bytes>> {
+    json_status(
+        StatusCode::UNAUTHORIZED,
+        r#"{"status":401,"msg":"未登录（缺少 secret）"}"#
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+/// 按需 gzip 的 JSON 响应（客户端按魔数嗅探解压）。
+fn json_encoded(body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8");
+    if gzip {
+        builder = builder.header(hyper::header::CONTENT_ENCODING, "gzip");
+    }
+    builder.body(Full::new(body)).expect("valid response")
+}
+
+async fn read_body(req: Request<Incoming>) -> Bytes {
+    match req.into_body().collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(_) => Bytes::new(),
+    }
+}
+
+fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Full::new(Bytes::from(body)))
+        .expect("valid response")
+}
+
+fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(status)
+        .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Full::new(Bytes::from(body)))
+        .expect("valid response")
+}
+
+/// 复刻 Express 默认 404（旧实现行为：未匹配方法与路径返回 HTML）。
+fn not_found(method: &Method, path: &str) -> Response<Full<Bytes>> {
+    let text = format!("Cannot {} {}", method, path);
+    let body = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{}</pre>\n</body>\n</html>\n",
+        text
+    );
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(hyper::header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(Full::new(Bytes::from(body.into_bytes())))
+        .expect("valid response")
+}
