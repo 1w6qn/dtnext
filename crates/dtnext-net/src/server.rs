@@ -10,7 +10,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
 use dtnext_core::{respond, Clock};
-use dtnext_shard::{ShardReply, ShardRequest};
+use dtnext_shard::{ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
@@ -69,9 +69,20 @@ async fn handle(
     }
 
     if method == Method::POST {
+        // HTTP/1.1 keep-alive 要求请求体被读完；hyper 1.x 在 body 未消费时会关闭连接，
+        // 复用连接的客户端（包括真实游戏客户端）会看到 connection closed 抖动。
+        // 因此所有 POST 分支统一先取凭据/压缩偏好，再一次性读完 body，最后分发。
+        let uid = authenticate(&req, &state);
+        let accept_gzip = req
+            .headers()
+            .get(hyper::header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.to_ascii_lowercase().contains("gzip"))
+            .unwrap_or(false);
+        let body = read_body(req).await;
+
         match path.as_str() {
             "/account/login" => {
-                let body = read_body(req).await;
                 let token = serde_json::from_slice::<serde_json::Value>(&body)
                     .ok()
                     .and_then(|v| {
@@ -83,71 +94,52 @@ async fn handle(
                 return Ok(json_ok(state.login_body(&token).into_bytes()));
             }
             "/account/syncData" => {
-                let uid = auth_uid(&req);
-                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                let Some(uid) = uid else {
                     return Ok(unauthorized());
-                }
-                let uid = uid.unwrap_or_default();
+                };
                 let ts = clock.server_time_seconds();
-                let accept_gzip = req
-                    .headers()
-                    .get(hyper::header::ACCEPT_ENCODING)
-                    .and_then(|v| v.to_str().ok())
-                    .map(|v| v.to_ascii_lowercase().contains("gzip"))
-                    .unwrap_or(false);
-                let Some(reply) = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
+                    uid: uid_for_shard,
                     ts,
                     accept_gzip,
                     reply,
                 })
-                .await
-                else {
-                    return Ok(service_unavailable());
-                };
-                return Ok(json_encoded(reply.bytes, reply.gzip));
+                .await;
+                return Ok(shard_response(out));
             }
             "/account/syncStatus" => {
-                let uid = auth_uid(&req);
-                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                let Some(uid) = uid else {
                     return Ok(unauthorized());
-                }
-                let uid = uid.unwrap_or_default();
+                };
                 let ts = clock.server_time_seconds();
-                let Some(reply) = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
+                    uid: uid_for_shard,
                     ts,
                     reply,
                 })
-                .await
-                else {
-                    return Ok(service_unavailable());
-                };
-                return Ok(json_encoded(reply.bytes, reply.gzip));
+                .await;
+                return Ok(shard_response(out));
             }
             "/account/syncPushMessage" => {
-                let uid = auth_uid(&req);
-                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                let Some(uid) = uid else {
                     return Ok(unauthorized());
-                }
-                let uid = uid.unwrap_or_default();
-                let ts = clock.server_time_seconds();
-                let Some(reply) =
-                    send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
-                        ts,
-                        reply,
-                    })
-                    .await
-                else {
-                    return Ok(service_unavailable());
                 };
-                return Ok(json_encoded(reply.bytes, reply.gzip));
+                let ts = clock.server_time_seconds();
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
+                    uid: uid_for_shard,
+                    ts,
+                    reply,
+                })
+                .await;
+                return Ok(shard_response(out));
             }
             "/user/useItem" => {
-                let uid = auth_uid(&req);
-                if !state.check_auth(uid.as_deref(), auth_secret(&req).as_deref()) {
+                let Some(uid) = uid else {
                     return Ok(unauthorized());
-                }
-                let uid = uid.unwrap_or_default();
-                let body = read_body(req).await;
+                };
                 let Some((item_id, inst_id, count)) = parse_use_item(&body) else {
                     return Ok(json_status(
                         StatusCode::BAD_REQUEST,
@@ -159,6 +151,7 @@ async fn handle(
                 let now = clock.server_time_seconds();
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let msg = ShardRequest::UseItem {
+                    uid: uid.clone(),
                     now,
                     item_id,
                     inst_id,
@@ -168,21 +161,22 @@ async fn handle(
                 if state.handle_for(&uid).send(msg).is_err() {
                     return Ok(service_unavailable());
                 }
-                return match rx.await {
-                    Ok(Ok(reply)) => Ok(json_encoded(reply.bytes, reply.gzip)),
-                    Ok(Err(err)) => Ok(json_status(
-                        StatusCode::from_u16(err.status)
-                            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-                        err.body.to_vec(),
-                    )),
-                    Err(_) => Ok(service_unavailable()),
-                }
+                let out = match rx.await {
+                    Ok(result) => Some(result),
+                    Err(_) => None,
+                };
+                return Ok(shard_response(out));
             }
             _ => {}
         }
     }
 
     Ok(not_found(&method, &path))
+}
+
+/// 校验请求凭据并返回玩家 uid。
+fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
+    state.authenticate(auth_uid(req).as_deref(), auth_secret(req).as_deref())
 }
 
 /// 解析 useItem 请求体：{itemId, instId?, cnt|count}（数量可为数字或数字字符串）。
@@ -221,15 +215,27 @@ fn auth_secret(req: &Request<Incoming>) -> Option<String> {
 }
 
 /// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。
-async fn send_to_shard<F>(state: &ServerState, uid: &str, make: F) -> Option<ShardReply>
+async fn send_to_shard<F>(state: &ServerState, uid: &str, make: F) -> Option<ShardResult>
 where
-    F: FnOnce(tokio::sync::oneshot::Sender<ShardReply>) -> ShardRequest,
+    F: FnOnce(tokio::sync::oneshot::Sender<ShardResult>) -> ShardRequest,
 {
     let (tx, rx) = tokio::sync::oneshot::channel();
     if state.handle_for(uid).send(make(tx)).is_err() {
         return None;
     }
     rx.await.ok()
+}
+
+/// 把分片结果写成 HTTP 响应。
+fn shard_response(result: Option<ShardResult>) -> Response<Full<Bytes>> {
+    match result {
+        Some(Ok(reply)) => json_encoded(reply.bytes, reply.gzip),
+        Some(Err(err)) => json_status(
+            StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            err.body.to_vec(),
+        ),
+        None => service_unavailable(),
+    }
 }
 
 fn service_unavailable() -> Response<Full<Bytes>> {

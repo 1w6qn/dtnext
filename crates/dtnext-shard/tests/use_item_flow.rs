@@ -5,11 +5,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dtnext_data::Package;
-use dtnext_shard::{ShardError, ShardReply, ShardRequest, ShardRouter};
+use dtnext_shard::{
+    PlayerSeed, ShardError, ShardOptions, ShardReply, ShardRequest, ShardResult, ShardRouter,
+};
 use dtnext_state::PlayerState;
 
 const HASH: &str = "7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793";
 const TS: i64 = 1_700_000_000;
+const UID: &str = "1";
 
 fn open_pkg() -> Option<Arc<Package>> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -22,30 +25,36 @@ fn open_pkg() -> Option<Arc<Package>> {
     Some(Arc::new(Package::open(dir).expect("open package")))
 }
 
-fn seeded() -> PlayerState {
+/// 以种子模板方式提供初始状态：每个玩家独立解析，互不共享。
+fn seed() -> PlayerSeed {
     let mut state = PlayerState::default_minimal();
     state.set_i64(&["inventory", "30011"], 10).unwrap();
     state
         .set_i64(&["consumable", "itempack_mod_6", "", "count"], 2)
         .unwrap();
-    state
+    PlayerSeed::Json(Arc::new(state.to_bytes()))
 }
 
 fn router(package: Arc<Package>) -> ShardRouter {
-    ShardRouter::spawn(1, "1", seeded(), None, Some(package)).unwrap()
+    let options = ShardOptions {
+        package: Some(package),
+        ..Default::default()
+    };
+    ShardRouter::spawn(1, seed(), options).unwrap()
 }
 
 async fn sync_data(router: &ShardRouter, ts: i64) -> serde_json::Value {
     let (tx, rx) = tokio::sync::oneshot::channel();
     router
-        .handle_for("1")
+        .handle_for(UID)
         .send(ShardRequest::SyncData {
+            uid: UID.to_string(),
             ts,
             accept_gzip: false,
             reply: tx,
         })
         .unwrap();
-    let reply = rx.await.unwrap();
+    let reply: ShardReply = rx.await.unwrap().unwrap();
     serde_json::from_slice(&reply.bytes).unwrap()
 }
 
@@ -54,11 +63,12 @@ async fn use_item(
     item_id: &str,
     inst_id: Option<&str>,
     count: i64,
-) -> Result<ShardReply, ShardError> {
+) -> ShardResult {
     let (tx, rx) = tokio::sync::oneshot::channel();
     router
-        .handle_for("1")
+        .handle_for(UID)
         .send(ShardRequest::UseItem {
+            uid: UID.to_string(),
             now: TS,
             item_id: item_id.to_string(),
             inst_id: inst_id.map(str::to_string),
@@ -87,10 +97,15 @@ async fn use_item_updates_delta_and_invalidates_full_cache() {
     // 本次改动已随 useItem 响应下发（读取即清空），随后的 syncStatus 应为空增量
     let (tx, rx) = tokio::sync::oneshot::channel();
     router
-        .handle_for("1")
-        .send(ShardRequest::SyncStatus { ts: TS, reply: tx })
+        .handle_for(UID)
+        .send(ShardRequest::SyncStatus {
+            uid: UID.to_string(),
+            ts: TS,
+            reply: tx,
+        })
         .unwrap();
-    let status: serde_json::Value = serde_json::from_slice(&rx.await.unwrap().bytes).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_slice(&rx.await.unwrap().unwrap().bytes).unwrap();
     assert!(status["playerDataDelta"]["modified"]
         .as_object()
         .unwrap()
@@ -138,4 +153,31 @@ async fn use_item_errors_keep_state_untouched() {
 
     let after = sync_data(&router, TS).await;
     assert_eq!(before["user"]["inventory"], after["user"]["inventory"]);
+}
+
+/// 同一分片内的另一个 uid 使用同一内容包，状态与缓存互不影响。
+#[tokio::test]
+async fn other_player_gets_independent_state() {
+    let Some(pkg) = open_pkg() else { return };
+    let router = router(pkg);
+    let first = sync_data(&router, TS).await;
+    let _ = use_item(&router, "30011", None, 3).await.expect("use material");
+
+    let other = "2";
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    router
+        .handle_for(other)
+        .send(ShardRequest::SyncData {
+            uid: other.to_string(),
+            ts: TS,
+            accept_gzip: false,
+            reply: tx,
+        })
+        .unwrap();
+    let second: serde_json::Value =
+        serde_json::from_slice(&rx.await.unwrap().unwrap().bytes).unwrap();
+    // 种子模板重新加载：对方的 30011 仍是 10，不是 7
+    assert_eq!(second["user"]["inventory"]["30011"], 10);
+    assert_eq!(second["user"]["consumable"]["itempack_mod_6"][""]["count"], 2);
+    assert_eq!(first["user"]["inventory"]["30011"], 10);
 }

@@ -1,6 +1,7 @@
 # DoctorateNext 运行配置（M0 最小集）
 listen = "127.0.0.1:8443"
 shards = 0            # 0 = auto = 物理核数
+# single = 固定 server_uid 单玩家；dev = 登录 token 即 uid（多玩家联调/压测）
 auth_mode = "single"
 server_uid = "1"
 dev_secret = "1"
@@ -8,6 +9,9 @@ major_version = "446"
 
 # 分片命令日志目录（M0 骨架）；缺省不写日志
 log_dir = "run/logs"
+
+# 每分片常驻玩家上限；超出按 LRU 淘汰（M1 尚无淘汰快照，仅内存保护）
+max_players_per_shard = 512
 
 # 导入旧存档 JSON（user 全量）作为初始玩家状态；缺省用内置最小状态
 # seed_save = "D:/develop/DoctorateTs/data/user/databases/1.json"

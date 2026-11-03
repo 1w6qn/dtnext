@@ -1,6 +1,6 @@
 # DoctorateNext
 
-高性能明日方舟（Arknights）私服服务端。**设计 + M0 实现中**（从零设计，Rust）。
+高性能明日方舟（Arknights）私服服务端。**设计 + M1 实现中**（从零设计，Rust）。
 
 ## 文档
 
@@ -14,7 +14,7 @@
 
 share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端契约生成协议/校验/编码 + 官方 FlatBuffers 表 mmap 零拷贝 + 分区片段缓存让大响应接近 memcpy + 追加日志即事实（确定性重放）+ 独立资源面/实时会话服。
 
-## 代码结构（M0）
+## 代码结构（M1）
 
     Cargo.toml                  # workspace
     .cargo/config.toml          # 本机链接器（mingw64 gcc）
@@ -33,7 +33,7 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
       data-package/             # 官方 .dat → 内容包 + 主键索引 + schema.json
       contract-gen/             # contracts/endpoints.json → Rust 契约表
     scripts/
-      env.ps1 build.ps1 test.ps1 smoke.ps1 bench.ps1 contract.ps1
+      env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 bench.ps1 contract.ps1
     docs/                       # 设计与数据清单
 
 ## 构建与运行（Windows / 本机）
@@ -49,8 +49,13 @@ Rust 工具链安装在项目本地（不写用户目录）：
     pwsh scripts/build.ps1          # cargo build --workspace
     pwsh scripts/test.ps1           # cargo test --workspace
     pwsh scripts/smoke.ps1          # 起服 + 逐字节校验 server_time + 停服
+    pwsh scripts/smoke-multi.ps1    # M1：dev 模式多玩家隔离/LRU/DTL2 日志冒烟
     pwsh scripts/build.ps1 -Release # release 构建
     pwsh scripts/bench.ps1          # 对已启动实例压测（默认 18443）
+
+本机没有 pwsh 且 PowerShell 执行策略锁脚本时，等价写法：
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 
 手工启动：
 
@@ -113,6 +118,41 @@ Rust 工具链安装在项目本地（不写用户目录）：
 - 真实存档实测：body 1,319,882B / 52 分区；release 连续 5 次 4.1-4.8ms（同机回环，无 gzip/缓存）。
 - scripts/smoke.ps1 已覆盖 server_time + login + syncData/syncStatus/syncPushMessage。
 
+## M1：多玩家分片（dev 模式）
+
+分片从"每片一个玩家"升级为"每片多个玩家"：分片线程内是 `HashMap<uid, PlayerWorker>`，按 uid 哈希路由，
+首次访问按需从种子模板加载（种子存档字节对每个玩家独立解析，状态互不共享），超过 `max_players_per_shard`
+按 LRU 淘汰并打 `evict player state` 警告（M1 还没持久化，淘汰会丢该玩家的未落盘改动）。
+
+    # config/dtnext.toml
+    auth_mode = "dev"                # single（默认，旧行为）| dev（token 即 uid，便于多账号压测）
+    max_players_per_shard = 512      # 每分片内存中玩家上限
+    dev_secret = "1"
+
+    # dev 登录：token 就是 uid（非空、≤64、[A-Za-z0-9_.-]、字母数字开头）
+    curl -X POST -H 'Content-Type: application/json' --data '{"token":"alice"}' \
+        http://127.0.0.1:19120/account/login
+    # => {"result":0,"uid":"alice","secret":"1",...}；非法 token => {"result":3}
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-multi.ps1
+
+`smoke-multi.ps1`：4 分片 + `max_players_per_shard=8` + dev 模式，覆盖 dev 登录与非法 token、
+alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 个 uid 触发分片内 LRU 淘汰、
+DTL2 日志含 uid、server 输出含 eviction 警告。
+
+### 分片日志 DTL2（只写不读）
+
+    record = "DTL2"(4B) | seq:u64 | ts:i64 | uid_len:u16 | uid | op:u16 | payload_len:u32 | crc32:u32 | payload
+
+- `op=1 syncData`：改状态前写空 payload（WAL 意图记录）；`op=2 useItem`：执行前写 `{"itemId","instId","count"}` JSON。
+- 当前只 flush 不 fsync，也还没有 replay（下一步：日志重放/快照，用于 kill -9 恢复）。
+
+### HTTP keep-alive 修复（M1 发现）
+
+hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatus/syncPushMessage 不读 body，
+复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
+并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
+
 ## 模块 #1：/user/useItem（M0）
 
     target/release/dtnext.exe --listen 127.0.0.1:19100 --frozen-time 1700000000         --seed-save D:/develop/DoctorateTs/data/user/databases/1.json         --package data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793
@@ -169,3 +209,15 @@ Rust 工具链安装在项目本地（不写用户目录）：
 - [ ] 模块 #2 `/building/sync`（顶层流量端点：身份读 + delta + 独立缓存）
 - [ ] 分片日志恢复（重放日志重建状态；当前日志只写不读）
 - [ ] 类型化状态（分区生成 + 生成编码器，替换 serde_json Value）
+
+## M1 验收（进行中）
+
+- [x] 分片多玩家：uid 哈希路由 + 按需加载 + LRU 上限（隔离测试 + smoke 覆盖）
+- [x] dev 鉴权模式（token 即 uid；single 保持旧行为）
+- [x] 分片日志升级 DTL2（uid / WAL 意图 / crc32 帧）
+- [x] HTTP keep-alive 修复（所有 POST 先耗尽 body；回归测试）
+- [x] smoke-multi.ps1（dev 多玩家：隔离 / 401 / LRU / DTL2）
+- [ ] 日志重放 + 快照（kill -9 恢复 ≤ 1s）
+- [ ] 类型化状态（生成式分区编码，替换 serde_json Value）
+- [ ] M1 三门槛：500 活跃玩家 / syncData 缓存命中 p99 ≤ 20ms / kill -9 恢复 ≤ 1s
+- [ ] 之后转 M2：`/building/sync` 等高频端点
