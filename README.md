@@ -23,7 +23,7 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
       dtnext-core/              # 配置、时钟、错误、server_time 响应构造
       dtnext-net/               # HTTP/1.1 reactor + 鉴权 + 路由（契约表驱动）
       dtnext-shard/             # 分片运行时（每分片线程、请求/回执、追加日志骨架）
-      dtnext-state/             # 分区状态 + 脏路径 delta + 全量字节缓存
+      dtnext-state/             # 分区原始字节 + 惰性类型化槽（slots）+ 脏路径 delta + 全量缓存
       dtnext-data/              # mmap 内容包 + 索引 + FlatBuffers 记录解码（schema 驱动）
       dtnext-rules/             # 业务规则（纯函数：表 + 状态 → 变更/错误）
       dtnext-contract/          # 端点契约表（contract-gen 生成）
@@ -33,7 +33,7 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
       data-package/             # 官方 .dat → 内容包 + 主键索引 + schema.json
       contract-gen/             # contracts/endpoints.json → Rust 契约表
     scripts/
-      env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 bench.ps1 contract.ps1 fix-integrity.ps1
+      env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 smoke-recovery.ps1 bench.ps1 contract.ps1 fix-integrity.ps1
     docs/                       # 设计与数据清单
 
 ## 构建与运行（Windows / 本机）
@@ -201,6 +201,17 @@ alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 �
 - 重放 = 用记录里的"请求意图"重新执行规则：当前规则无随机发放，所以可确定重放；将来若引入随机（掉落/抽卡），
   必须改成记录"结果 delta"或把随机源写进 payload，否则回放会分叉。
 
+### 类型化状态：惰性分区 + 槽树（M1）
+
+- 权威状态不再保存 serde_json::Value：每个分区保存"未修改时的紧凑 JSON 字节"；种子/快照恢复时这些字节与源缓冲共享（Arc + Range，零拷贝）。
+- 分区第一次被修改或深读取时才解析成槽树（slots.rs：Obj 有序键表 + Val::Int/Raw/Obj）：整型叶子类型化，字符串/数组/浮点/null 以原始字节透传；键序、转义、未知字段天然保真。
+- 编码直接写字节：未改分区是 memcpy，改过的分区按槽树编码；全量 user 响应按存档键序拼接；delta 用路径前缀树（DeltaNode）直写，不经过 Value。
+- 与 docs/design.md §5 的差异：生成式 52 分区结构体 + PathId dirty bitset 尚未做；当前 dirty 粒度是"分区 + 字符串路径"，热写路径（useItem / AP / 货币）已经全部走整型槽。这样每个玩家只需为真正碰过的分区付内存（其余与共享种子缓冲共用），后续再上生成结构体冲 600KB/活跃玩家预算。
+- 一致性：真实 1.32MB 存档（52 分区）在"未修改 / 单分区修改 / 共享导入"三条路径下都与 serde 整树输出逐字节一致（crates/dtnext-state/src/lib.rs 的 real_save_partition_and_byte_parity）。
+- 实测（release，cargo run --release -p dtnext-state --example state_bench，明细见 docs/perf/2026-11-03-m1-typed-state.md）：
+  共享导入 3.9ms（serde 整树导入 20.9ms，约 5.4×）；全量 user_bytes 重建 476µs（1.32MB，约 2.8GB/s）；
+  1 脏路径 set+delta 0.8µs；已解析分区的读改写 0.2µs；52 个分区初始全部 raw/shared（parsed=0）。
+
 ### HTTP keep-alive 修复（M1 发现）
 
 hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatus/syncPushMessage 不读 body，
@@ -262,7 +273,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - [x] 模块 #1 `/user/useItem`（表查询 → 校验 → 扣减/发放 → delta → 缓存失效；错误码 400/401 已覆盖）
 - [ ] 模块 #2 `/building/sync`（顶层流量端点：身份读 + delta + 独立缓存）
 - [x] 分片日志恢复（WAL 重放 + 快照 + 冷存储；kill -9 后状态可恢复，见 M1）
-- [ ] 类型化状态（分区生成 + 生成编码器，替换 serde_json Value）
+- [x] 类型化状态（惰性分区 + 槽树 + 直接字节编码，替换 serde_json Value；见 M1 节与 docs/perf）
 
 ## M1 验收（进行中）
 
@@ -273,7 +284,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - [x] smoke-multi.ps1（dev 多玩家：隔离 / 401 / LRU / wal 日志 / cold.log）
 - [x] 日志重放 + 快照（kill -9 恢复 ≤ 1s）：`smoke-recovery.ps1` 实测恢复 **316-372ms**（含进程启动），
   alice/bob 状态与 pushFlags 与 kill 前一致；耗时明细见下
-- [ ] 类型化状态（生成式分区编码，替换 serde_json Value）
+- [x] 类型化状态（惰性分区槽模型：未改分区零拷贝共享、改过的分区类型化编码；生成式结构体留后续，见上节）
 - [ ] M1 三门槛：500 活跃玩家 / syncData 缓存命中 p99 ≤ 20ms / kill -9 恢复 ≤ 1s
   （kill -9 恢复已达标：316-372ms；另两项待 bench 扩展多玩家/混合端点后压测）
 - [ ] 之后转 M2：`/building/sync` 等高频端点

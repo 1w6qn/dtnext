@@ -1,27 +1,62 @@
-//! 玩家状态（M0）：分区字节存储 + dirty + delta。
+//! 玩家状态（M1）：分区原始字节 + 惰性类型化槽 + dirty + delta。
 //!
-//! 与旧桥接版的差别：不再每请求重新序列化整棵 1.3MB 树。
-//! - 顶层每个分区各自缓存紧凑 JSON 字节；
-//! - 全量 user 响应 = 按存档键序拼接分区字节（一次 memcpy，无 Value 遍历）；
-//! - 修改只标脏对应分区并让相关缓存失效；
-//! - delta 按"脏路径"投影（{"modified":{"inventory":{"3003":7}}}），与旧实现
-//!   patchesToObject 同形状；读取即清空（与旧实现 get delta 语义一致）。
+//! - 顶层每个分区各自保存一份"未修改时的紧凑 JSON 字节"：从种子/快照恢复时与
+//!   源缓冲共享（Arc + Range，零拷贝）；只有被第一次修改或深读取时才解析成
+//!   slots::Obj（有序键表 + 整型/原始字节叶子）。
+//! - 全量 user 响应 = 按存档键序拼接分区字节（未改分区一次 memcpy，改过的分区
+//!   直接按槽树写字节），不再把整棵树放进 serde_json::Value。
+//! - 修改只标脏对应分区并让相关缓存失效；delta 按"脏路径"投影成字节
+//!   （{"modified":{"inventory":{"3003":7}}}），读取即清空。
+//! - 键序/未知字段/转义保真：未改字段原样输出，槽树编码与 serde 紧凑输出逐字节
+//!   一致（单测 real_save_partition_and_byte_parity 覆盖真实 1.3MB 存档）。
 //!
-//! 尚未做的事（M1）：类型化分区结构 + 生成编码器（现在仍走 serde_json Value）。
+//! 尚未做的事：52 个分区的完整生成式结构体（docs/design.md §5.4-5.6），当前只把
+//! 端点真正读写到的标量类型化（整型叶子），数组/嵌套自由形态仍以原始字节透传。
+
+mod slots;
 
 use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, Result};
 use serde_json::Value;
+
+use slots::{encode_key_json, split_top_object, DeltaNode, Obj, SplitData, Val};
+
+/// 分区未修改时的数据来源。
+enum Raw {
+    /// 与种子/快照缓冲共享的区间（零拷贝）。
+    Shared(Arc<Vec<u8>>, Range<usize>),
+    /// 自有字节（导入时规范化出来的分区）。
+    Owned(Vec<u8>),
+}
+
+impl Raw {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Raw::Shared(buffer, range) => &buffer[range.clone()],
+            Raw::Owned(bytes) => bytes,
+        }
+    }
+
+    fn into_vec(self) -> Vec<u8> {
+        match self {
+            Raw::Shared(buffer, range) => buffer[range].to_vec(),
+            Raw::Owned(bytes) => bytes,
+        }
+    }
+}
 
 /// 一个顶层分区（= 存档顶层键）。
 struct Partition {
     key: String,
     /// 带引号、已转义的 JSON 键（避免每次拼接重新转义）。
     key_json: Vec<u8>,
-    value: Value,
-    /// 该分区 value 的紧凑 JSON 字节缓存（None = 待重编码）。
-    bytes: Option<Vec<u8>>,
+    /// 未修改时的紧凑 JSON 字节；解析成槽树后丢弃。
+    raw: Option<Raw>,
+    /// 类型化槽树（被修改或深读取过）。
+    tree: Option<Obj>,
     dirty: bool,
     /// 整个分区都变了（无法按路径投影），delta 里下发完整分区。
     whole: bool,
@@ -30,18 +65,45 @@ struct Partition {
 }
 
 impl Partition {
-    fn new(key: String, value: Value) -> Self {
-        // 键名来自存档，正常是标识符；仍走 serde 转义以保证与整树序列化逐字节一致。
-        let key_json = serde_json::to_vec(&key).unwrap_or_else(|_| b"\"\"".to_vec());
+    fn new(key: String, raw: Option<Raw>) -> Self {
         Self {
+            key_json: encode_key_json(&key),
             key,
-            key_json,
-            value,
-            bytes: None,
+            raw,
+            tree: None,
             dirty: false,
             whole: false,
             paths: Vec::new(),
         }
+    }
+
+    /// 追加本分区的紧凑 JSON 字节（未改的 raw 直拷，槽树则直接编码）。
+    fn write_into(&self, out: &mut Vec<u8>) {
+        if let Some(tree) = &self.tree {
+            tree.encode(out);
+        } else if let Some(raw) = &self.raw {
+            out.extend_from_slice(raw.bytes());
+        } else {
+            out.extend_from_slice(b"{}");
+        }
+    }
+
+    fn encoded(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.write_into(&mut out);
+        out
+    }
+
+    /// 取槽树（首次访问时从原始字节解析，解析成功后 raw 失效）。
+    fn tree_mut(&mut self) -> Result<&mut Obj> {
+        if self.tree.is_none() {
+            let bytes = match self.raw.take() {
+                Some(raw) => raw.into_vec(),
+                None => b"{}".to_vec(),
+            };
+            self.tree = Some(Obj::parse_object(&bytes)?);
+        }
+        Ok(self.tree.as_mut().expect("tree is present"))
     }
 }
 
@@ -55,28 +117,31 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
-    /// 从旧存档 JSON（user 全量对象）导入；分区顺序 = 存档键序。
+    /// 从旧存档 JSON（user 全量对象）导入；先经 serde 规范化再拆分区。
     pub fn from_save_json(bytes: &[u8]) -> Result<Self> {
         let value: Value = serde_json::from_slice(bytes)
-            .map_err(|err| anyhow::anyhow!("parse save json: {err}"))?;
-        Self::from_value(value)
+            .map_err(|err| anyhow!("parse save json: {err}"))?;
+        let compact = serde_json::to_vec(&value)
+            .map_err(|err| anyhow!("normalize save json: {err}"))?;
+        Self::from_save_shared(Arc::new(compact))
     }
 
     pub fn from_save_str(text: &str) -> Result<Self> {
-        let value: Value = serde_json::from_str(text)
-            .map_err(|err| anyhow::anyhow!("parse save json: {err}"))?;
-        Self::from_value(value)
+        Self::from_save_json(text.as_bytes())
     }
 
-    fn from_value(value: Value) -> Result<Self> {
-        let Value::Object(map) = value else {
-            bail!("save json must be an object");
-        };
-        let mut parts = Vec::with_capacity(map.len());
-        let mut index = HashMap::with_capacity(map.len());
-        for (key, value) in map {
-            index.insert(key.clone(), parts.len());
-            parts.push(Partition::new(key, value));
+    /// 从紧凑存档 JSON 导入，分区字节与传入缓冲共享（多玩家种子零拷贝）。
+    pub fn from_save_shared(bytes: Arc<Vec<u8>>) -> Result<Self> {
+        let split = split_top_object(&bytes).map_err(|err| anyhow!("parse save json: {err}"))?;
+        let mut parts = Vec::with_capacity(split.len());
+        let mut index = HashMap::with_capacity(split.len());
+        for part in split {
+            let raw = match part.data {
+                SplitData::Slice(range) => Raw::Shared(Arc::clone(&bytes), range),
+                SplitData::Owned(data) => Raw::Owned(data),
+            };
+            index.insert(part.key.clone(), parts.len());
+            parts.push(Partition::new(part.key, Some(raw)));
         }
         Ok(Self {
             parts,
@@ -106,20 +171,22 @@ impl PlayerState {
     /// 全量 user 对象字节（拼接一次，之后复用缓存）。
     pub fn user_bytes(&mut self) -> &[u8] {
         if self.full.is_none() {
-            let mut cap = 2usize;
-            for i in 0..self.parts.len() {
-                cap += self.parts[i].key_json.len() + 1;
-                cap += self.partition_bytes(i).len();
+            let mut cap = 2 + self.parts.len() * 8;
+            for part in &self.parts {
+                cap += part.key_json.len() + 1;
+                if let Some(raw) = &part.raw {
+                    cap += raw.bytes().len();
+                }
             }
             let mut out = Vec::with_capacity(cap);
             out.push(b'{');
-            for i in 0..self.parts.len() {
-                if i > 0 {
+            for (n, part) in self.parts.iter().enumerate() {
+                if n > 0 {
                     out.push(b',');
                 }
-                out.extend_from_slice(&self.parts[i].key_json);
+                out.extend_from_slice(&part.key_json);
                 out.push(b':');
-                out.extend_from_slice(self.partition_bytes(i));
+                part.write_into(&mut out);
             }
             out.push(b'}');
             self.full = Some(out);
@@ -141,35 +208,44 @@ impl PlayerState {
     /// 只包含脏路径的当前值（旧实现 patchesToObject 同形状），而不是整个分区；
     /// 分区被整体替换时（whole）才下发完整分区。无脏分区返回 None，读取即清空。
     pub fn take_delta_json(&mut self) -> Option<String> {
-        let dirty: Vec<usize> = (0..self.parts.len())
-            .filter(|&i| self.parts[i].dirty)
-            .collect();
-        if dirty.is_empty() {
+        if !self.parts.iter().any(|part| part.dirty) {
             return None;
         }
-        let mut modified = serde_json::Map::with_capacity(dirty.len());
-        for &i in &dirty {
-            let part = &self.parts[i];
-            if part.whole {
-                modified.insert(part.key.clone(), part.value.clone());
+        let mut node = DeltaNode::default();
+        for i in 0..self.parts.len() {
+            if !self.parts[i].dirty {
                 continue;
             }
-            let mut sub = Value::Object(serde_json::Map::new());
-            for segments in &part.paths {
-                project_nested(&mut sub, &part.value, segments);
-            }
-            modified.insert(part.key.clone(), sub);
-        }
-        for &i in &dirty {
             let part = &mut self.parts[i];
+            if part.whole {
+                node.insert(&[part.key.clone()], part.encoded());
+                continue;
+            }
+            let key = part.key.clone();
+            let paths = std::mem::take(&mut part.paths);
+            let Ok(tree) = part.tree_mut() else {
+                continue;
+            };
+            for segments in &paths {
+                let Some(bytes) = tree.value_bytes(segments) else {
+                    continue;
+                };
+                let mut path = Vec::with_capacity(segments.len() + 1);
+                path.push(key.clone());
+                path.extend(segments.iter().cloned());
+                node.insert(&path, bytes);
+            }
+        }
+        for part in &mut self.parts {
             part.dirty = false;
             part.whole = false;
             part.paths.clear();
         }
-        let delta = serde_json::json!({
-            "playerDataDelta": { "modified": modified, "deleted": {} }
-        });
-        Some(serde_json::to_string(&delta).expect("delta is serializable"))
+        let mut out = Vec::with_capacity(64);
+        out.extend_from_slice(b"{\"playerDataDelta\":{\"modified\":");
+        node.encode(&mut out);
+        out.extend_from_slice(b",\"deleted\":{}}}");
+        Some(String::from_utf8(out).expect("delta is utf8"))
     }
 
     /// 全量响应后清脏（全量状态已覆盖客户端视图）。
@@ -181,11 +257,21 @@ impl PlayerState {
         }
     }
 
+    /// 仍以原始/共享字节保存的分区数（诊断与内存预算用）。
+    pub fn raw_partitions(&self) -> usize {
+        self.parts.iter().filter(|part| part.raw.is_some()).count()
+    }
+
+    /// 已解析成类型化槽树的分区数。
+    pub fn parsed_partitions(&self) -> usize {
+        self.parts.iter().filter(|part| part.tree.is_some()).count()
+    }
+
     pub fn dirty_partitions(&self) -> Vec<&str> {
         self.parts
             .iter()
-            .filter(|p| p.dirty)
-            .map(|p| p.key.as_str())
+            .filter(|part| part.dirty)
+            .map(|part| part.key.as_str())
             .collect()
     }
 
@@ -195,45 +281,51 @@ impl PlayerState {
         self.set_i64(&["pushFlags", "status"], ts)
     }
 
-    pub fn get(&self, path: &[&str]) -> Option<&Value> {
+    /// 读一个路径的当前值（返回克隆的 Value；热路径请用 get_i64）。
+    pub fn get(&mut self, path: &[&str]) -> Option<Value> {
         let (head, rest) = path.split_first()?;
         let idx = *self.index.get(*head)?;
-        let mut cur = &self.parts[idx].value;
-        for key in rest {
-            cur = cur.get(*key)?;
+        let tree = self.parts[idx].tree_mut().ok()?;
+        if rest.is_empty() {
+            return Some(tree.to_value());
         }
-        Some(cur)
+        tree.value_at(rest)
     }
 
-    pub fn get_i64(&self, path: &[&str]) -> Option<i64> {
-        self.get(path).and_then(Value::as_i64)
+    pub fn get_i64(&mut self, path: &[&str]) -> Option<i64> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        if rest.is_empty() {
+            return None;
+        }
+        let tree = self.parts[idx].tree_mut().ok()?;
+        tree.i64_at(rest)
     }
 
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
         let (head, rest) = path
             .split_first()
-            .ok_or_else(|| anyhow::anyhow!("empty state path"))?;
+            .ok_or_else(|| anyhow!("empty state path"))?;
         let idx = self.ensure_partition(head)?;
-        let changed = {
-            let mut cur = &mut self.parts[idx].value;
-            for key in rest {
-                let Some(obj) = cur.as_object_mut() else {
-                    bail!("state path {path:?} hits a non-object");
-                };
-                cur = obj
-                    .entry((*key).to_string())
-                    .or_insert_with(|| Value::Object(Default::default()));
-            }
-            if *cur == value {
+        let next = Val::from_json(&value);
+        let changed = if rest.is_empty() {
+            // 整个分区替换：只保留编码后的字节，标记 whole。
+            let mut bytes = Vec::new();
+            next.encode(&mut bytes);
+            let part = &mut self.parts[idx];
+            if part.encoded() == bytes {
                 false
             } else {
-                *cur = value;
+                part.tree = None;
+                part.raw = Some(Raw::Owned(bytes));
                 true
             }
+        } else {
+            self.parts[idx].tree_mut()?.set_at(rest, next)?
         };
         if changed {
-            let segments: Vec<String> = rest.iter().map(|s| (*s).to_string()).collect();
+            let segments: Vec<String> = rest.iter().map(|seg| (*seg).to_string()).collect();
             self.mark_dirty(idx, segments);
         }
         Ok(changed)
@@ -243,12 +335,10 @@ impl PlayerState {
         self.set_value(path, Value::from(value))
     }
 
-    // ---- 常用业务读改（M0 只覆盖物品/货币；M1 由生成的结构体方法替代）----
+    // ---- 常用业务读改（M0/M1 只覆盖物品/货币；后续由生成的结构体方法替代）----
 
-    pub fn inventory_count(&self, item_id: &str) -> i64 {
-        self.get(&["inventory", item_id])
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+    pub fn inventory_count(&mut self, item_id: &str) -> i64 {
+        self.get_i64(&["inventory", item_id]).unwrap_or(0)
     }
 
     /// 增减物品，返回新数量；数量归零保留键（旧实现同样保留）。
@@ -264,26 +354,17 @@ impl PlayerState {
         }
         let idx = self.parts.len();
         self.index.insert(key.to_string(), idx);
-        self.parts
-            .push(Partition::new(key.to_string(), Value::Object(Default::default())));
+        let mut part = Partition::new(key.to_string(), None);
+        part.tree = Some(Obj::empty());
+        self.parts.push(part);
         self.full = None;
         Ok(idx)
-    }
-
-    /// 分区字节：惰性编码，标记 dirty 时被清空。
-    fn partition_bytes(&mut self, idx: usize) -> &[u8] {
-        let part = &mut self.parts[idx];
-        if part.bytes.is_none() {
-            part.bytes = Some(serde_json::to_vec(&part.value).unwrap_or_else(|_| b"null".to_vec()));
-        }
-        part.bytes.as_deref().unwrap_or(b"null")
     }
 
     /// 标脏：segments 为空表示整个分区变了，否则记录分区内的脏路径。
     fn mark_dirty(&mut self, idx: usize, segments: Vec<String>) {
         let part = &mut self.parts[idx];
         part.dirty = true;
-        part.bytes = None;
         if segments.is_empty() {
             part.whole = true;
         } else if !part.whole {
@@ -292,41 +373,6 @@ impl PlayerState {
         self.full = None;
         self.version += 1;
     }
-}
-
-/// 把 source 沿 segments 定位到的当前值投影进 target（自动建中间对象）。
-fn project_nested(target: &mut Value, source: &Value, segments: &[String]) {
-    let Some((_, _)) = segments.split_first() else {
-        *target = source.clone();
-        return;
-    };
-    let mut cur = source;
-    for seg in segments {
-        let Some(next) = cur.get(seg) else {
-            return;
-        };
-        cur = next;
-    }
-    insert_nested(target, segments, cur.clone());
-}
-
-fn insert_nested(target: &mut Value, segments: &[String], value: Value) {
-    let Some((head, rest)) = segments.split_first() else {
-        *target = value;
-        return;
-    };
-    if !target.is_object() {
-        *target = Value::Object(serde_json::Map::new());
-    }
-    let Value::Object(map) = target else { return };
-    if rest.is_empty() {
-        map.insert(head.clone(), value);
-        return;
-    }
-    let entry = map
-        .entry(head.clone())
-        .or_insert_with(|| Value::Object(serde_json::Map::new()));
-    insert_nested(entry, rest, value);
 }
 
 /// 最小可登录状态：保留真实协议必需的顶层分区与 pushFlags。
@@ -374,7 +420,7 @@ mod tests {
     fn minimal_state_roundtrip() {
         let mut state = PlayerState::default_minimal();
         assert_eq!(
-            state.get(&["status", "nickName"]).and_then(|v| v.as_str()),
+            state.get(&["status", "nickName"]).as_ref().and_then(Value::as_str),
             Some("Doctor")
         );
         assert!(state.user_json().contains(r#""pushFlags""#));
@@ -465,35 +511,79 @@ mod tests {
     }
 
     #[test]
+    fn read_only_access_stays_byte_identical() {
+        let mut state = PlayerState::default_minimal();
+        // 深读触发分区解析成槽树；输出必须仍与 serde 一致。
+        let level = state.get_i64(&["status", "level"]);
+        assert_eq!(level, Some(1));
+        let whole: Value = serde_json::from_str(MINIMAL_SAVE).unwrap();
+        assert_eq!(
+            state.user_bytes(),
+            serde_json::to_vec(&whole).unwrap().as_slice()
+        );
+    }
+
+    #[test]
+    fn shared_seed_states_are_isolated() {
+        let seed = Arc::new(MINIMAL_SAVE.as_bytes().to_vec());
+        let mut a = PlayerState::from_save_shared(Arc::clone(&seed)).unwrap();
+        let mut b = PlayerState::from_save_shared(Arc::clone(&seed)).unwrap();
+        a.inventory_add("30011", -3).unwrap();
+        assert_eq!(a.inventory_count("30011"), 2);
+        assert_eq!(b.inventory_count("30011"), 5, "seed mutations must not leak");
+        let whole: Value = serde_json::from_str(MINIMAL_SAVE).unwrap();
+        assert_eq!(
+            b.user_bytes(),
+            serde_json::to_vec(&whole).unwrap().as_slice()
+        );
+        assert!(b.take_delta_json().is_none());
+    }
+
+    #[test]
+    fn shared_seed_parity_with_serde() {
+        let seed = Arc::new(MINIMAL_SAVE.as_bytes().to_vec());
+        let mut state = PlayerState::from_save_shared(seed).unwrap();
+        let whole: Value = serde_json::from_str(MINIMAL_SAVE).unwrap();
+        assert_eq!(
+            state.user_bytes(),
+            serde_json::to_vec(&whole).unwrap().as_slice()
+        );
+    }
+
+    #[test]
     fn real_save_partition_and_byte_parity() {
         let Ok(bytes) = std::fs::read(REAL_SAVE) else {
             eprintln!("skip: real save not found at {REAL_SAVE}");
             return;
         };
-        let mut state = PlayerState::from_save_json(&bytes).unwrap();
         let whole: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(state.partition_count(), whole.as_object().unwrap().len());
-        assert_eq!(state.partition_count(), 52);
-        assert_eq!(
-            state.user_bytes(),
-            serde_json::to_vec(&whole).unwrap().as_slice(),
-            "partition assembly must reproduce whole-tree bytes"
-        );
-        // 单分区改动后仍逐字节一致
-        state.set_i64(&["status", "level"], 99).unwrap();
-        let mut expected = whole;
-        expected["status"]["level"] = Value::from(99);
-        assert_eq!(
-            state.user_bytes(),
-            serde_json::to_vec(&expected).unwrap().as_slice()
-        );
-        let delta: Value = serde_json::from_str(&state.take_delta_json().unwrap()).unwrap();
-        assert_eq!(
-            delta["playerDataDelta"]["modified"]
-                .as_object()
-                .unwrap()
-                .len(),
-            1
-        );
+        let expected = serde_json::to_vec(&whole).unwrap();
+        // 两条导入路径（serde 规范化 / 与缓冲共享）都必须逐字节一致。
+        for shared in [false, true] {
+            let mut state = if shared {
+                PlayerState::from_save_shared(Arc::new(bytes.clone())).unwrap()
+            } else {
+                PlayerState::from_save_json(&bytes).unwrap()
+            };
+            assert_eq!(state.partition_count(), whole.as_object().unwrap().len());
+            assert_eq!(state.partition_count(), 52);
+            assert_eq!(state.user_bytes(), expected.as_slice(), "shared={shared}");
+            // 单分区改动后仍逐字节一致
+            state.set_i64(&["status", "level"], 99).unwrap();
+            let mut expected = whole.clone();
+            expected["status"]["level"] = Value::from(99);
+            assert_eq!(
+                state.user_bytes(),
+                serde_json::to_vec(&expected).unwrap().as_slice()
+            );
+            let delta: Value = serde_json::from_str(&state.take_delta_json().unwrap()).unwrap();
+            assert_eq!(
+                delta["playerDataDelta"]["modified"]
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
     }
 }
