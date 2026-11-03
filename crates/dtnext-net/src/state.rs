@@ -104,6 +104,11 @@ impl ServerState {
     pub fn shard_count(&self) -> usize {
         self.router.len()
     }
+
+    /// 优雅关停：让每个分片写最终快照、关闭 WAL 后退出（阻塞直到完成）。
+    pub fn shutdown(&self) {
+        self.router.shutdown();
+    }
 }
 
 /// dev 模式的 uid 约束：非空、≤64、字母数字开头、仅 [A-Za-z0-9_.-]。

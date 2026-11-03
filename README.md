@@ -49,7 +49,8 @@ Rust 工具链安装在项目本地（不写用户目录）：
     pwsh scripts/build.ps1          # cargo build --workspace
     pwsh scripts/test.ps1           # cargo test --workspace
     pwsh scripts/smoke.ps1          # 起服 + 逐字节校验 server_time + 停服
-    pwsh scripts/smoke-multi.ps1    # M1：dev 模式多玩家隔离/LRU/DTL2 日志冒烟
+    pwsh scripts/smoke-multi.ps1    # M1：dev 模式多玩家隔离/LRU/WAL 日志冒烟
+    pwsh scripts/smoke-recovery.ps1 # M1：kill -9 后 WAL 重放 / 快照恢复冒烟
     pwsh scripts/build.ps1 -Release # release 构建
     pwsh scripts/bench.ps1          # 对已启动实例压测（默认 18443）
 
@@ -145,11 +146,13 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
 
 分片从"每片一个玩家"升级为"每片多个玩家"：分片线程内是 `HashMap<uid, PlayerWorker>`，按 uid 哈希路由，
 首次访问按需从种子模板加载（种子存档字节对每个玩家独立解析，状态互不共享），超过 `max_players_per_shard`
-按 LRU 淘汰并打 `evict player state` 警告（M1 还没持久化，淘汰会丢该玩家的未落盘改动）。
+按 LRU 淘汰并打 `evict player state` 警告；淘汰前状态会先追加进 `cold.log`，下次访问原样回读（不丢改动）。
+崩溃恢复由 WAL 重放 + 周期快照完成（见下节）。
 
     # config/dtnext.toml
     auth_mode = "dev"                # single（默认，旧行为）| dev（token 即 uid，便于多账号压测）
-    max_players_per_shard = 512      # 每分片内存中玩家上限
+    max_players_per_shard = 512      # 每分片内存中玩家上限（淘汰状态进 cold.log，可恢复）
+    snapshot_interval_ms = 60000     # 周期快照间隔；0 = 只在优雅关停时写快照
     dev_secret = "1"
 
     # dev 登录：token 就是 uid（非空、≤64、[A-Za-z0-9_.-]、字母数字开头）
@@ -159,16 +162,44 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-multi.ps1
 
-`smoke-multi.ps1`：4 分片 + `max_players_per_shard=8` + dev 模式，覆盖 dev 登录与非法 token、
+`smoke-multi.ps1`：4 分片 + `max_players_per_shard=8` + dev 模式 + 关闭周期快照，覆盖 dev 登录与非法 token、
 alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 个 uid 触发分片内 LRU 淘汰、
-DTL2 日志含 uid、server 输出含 eviction 警告。
+`shard-<id>/wal-*.log` 含 alice/bob 与 DTL2 magic、`cold.log` 非空、server 输出含 eviction 警告。
 
-### 分片日志 DTL2（只写不读）
+### 持久化：WAL 重放 + 周期快照 + 冷存储
+
+每分片一个目录（旧的扁平 `log_dir/shard-<id>.log` 已废弃）：
+
+    shard-<id>/
+      wal-<first_seq>.log   # DTL2 追加帧，记录 seq >= 文件名里的 first_seq
+      snapshot.bin          # DTSF 快照；seq=S 表示覆盖所有 seq<S 的记录
+      cold.log              # LRU 淘汰玩家的 DTC1 帧（base_seq + 状态 blob）
+
+**DTL2（每请求先写 WAL 再改内存状态）**
 
     record = "DTL2"(4B) | seq:u64 | ts:i64 | uid_len:u16 | uid | op:u16 | payload_len:u32 | crc32:u32 | payload
 
 - `op=1 syncData`：改状态前写空 payload（WAL 意图记录）；`op=2 useItem`：执行前写 `{"itemId","instId","count"}` JSON。
-- 当前只 flush 不 fsync，也还没有 replay（下一步：日志重放/快照，用于 kill -9 恢复）。
+- 重放时把记录交给同一份规则代码执行；错误按"该请求原本未生效"告警跳过（规则先校验后扣减）。
+
+**DTSF（快照）**：blob 区 + 索引 + 48B footer；启动只读 footer 与索引、玩家 blob 懒加载，所以恢复不会解析全部存档。
+
+    footer = "DTSF"(4B) | index_offset:u64 | player_count:u32 | shard_id:u32 | seq:u64 | created_ts:i64 | hash:u64 | index_crc:u32
+    entry  = uid_len:u16 | uid | offset:u64 | len:u32 | crc:u32
+    hash   = FNV-1a64(按 uid 排序的 uid_len|uid|blob_len|blob)
+
+写序：`snapshot.bin.tmp` → `sync_all` → rename；写完后删除完全被覆盖的旧 wal，并从快照序号开新 wal。
+恢复顺序：读快照索引与 cold.log 帧头 → 扫描全部 wal 只保留 `seq >= 快照序号` 的记录、按 uid 分组进内存 pending →
+玩家首次访问时按 `cold.log > 快照 > 种子` 物化，再按 seq 重放自己的 pending，最后清 delta。
+
+- 崩溃语义：通道关闭/进程被杀只 flush 并关 WAL、不写快照，靠上面的重放恢复（`drop(router)` 在测试里模拟 kill -9）；
+  优雅关停才写最终快照。覆盖场景见 `crates/dtnext-shard/tests/recovery.rs`（纯 WAL、快照+尾部、LRU 冷存储、优雅关停）。
+- 目前 WAL 每请求 flush 但不 fsync：进程崩溃不丢，机器断电可能丢最后若干条（后续按需加 group commit / fsync 策略）。
+- `snapshot_interval_ms=0` 关闭周期快照，只在优雅关停时写。
+- 快照 footer 的 `created_ts` / 启动日志里的时间戳是 wall clock（诊断用），不参与业务时间；`frozen_time` 只影响玩家可见逻辑。
+- `snapshot.bin` 若存在但校验失败（magic/crc/footer 不对），启动直接报错而不是忽略——旧 WAL 在写快照时已删，忽略等于静默丢状态。
+- 重放 = 用记录里的"请求意图"重新执行规则：当前规则无随机发放，所以可确定重放；将来若引入随机（掉落/抽卡），
+  必须改成记录"结果 delta"或把随机源写进 payload，否则回放会分叉。
 
 ### HTTP keep-alive 修复（M1 发现）
 
@@ -230,7 +261,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - [x] 分区状态 + 脏路径 delta（delta 从"整分区"改"脏路径"，useItem 响应 7,940B → 84B）
 - [x] 模块 #1 `/user/useItem`（表查询 → 校验 → 扣减/发放 → delta → 缓存失效；错误码 400/401 已覆盖）
 - [ ] 模块 #2 `/building/sync`（顶层流量端点：身份读 + delta + 独立缓存）
-- [ ] 分片日志恢复（重放日志重建状态；当前日志只写不读）
+- [x] 分片日志恢复（WAL 重放 + 快照 + 冷存储；kill -9 后状态可恢复，见 M1）
 - [ ] 类型化状态（分区生成 + 生成编码器，替换 serde_json Value）
 
 ## M1 验收（进行中）
@@ -239,8 +270,10 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - [x] dev 鉴权模式（token 即 uid；single 保持旧行为）
 - [x] 分片日志升级 DTL2（uid / WAL 意图 / crc32 帧）
 - [x] HTTP keep-alive 修复（所有 POST 先耗尽 body；回归测试）
-- [x] smoke-multi.ps1（dev 多玩家：隔离 / 401 / LRU / DTL2）
-- [ ] 日志重放 + 快照（kill -9 恢复 ≤ 1s）
+- [x] smoke-multi.ps1（dev 多玩家：隔离 / 401 / LRU / wal 日志 / cold.log）
+- [x] 日志重放 + 快照（kill -9 恢复 ≤ 1s）：`smoke-recovery.ps1` 实测恢复 **316-372ms**（含进程启动），
+  alice/bob 状态与 pushFlags 与 kill 前一致；耗时明细见下
 - [ ] 类型化状态（生成式分区编码，替换 serde_json Value）
 - [ ] M1 三门槛：500 活跃玩家 / syncData 缓存命中 p99 ≤ 20ms / kill -9 恢复 ≤ 1s
+  （kill -9 恢复已达标：316-372ms；另两项待 bench 扩展多玩家/混合端点后压测）
 - [ ] 之后转 M2：`/building/sync` 等高频端点

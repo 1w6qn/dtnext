@@ -1,21 +1,27 @@
-//! 分片运行时（M1：多玩家）。
+//! 分片运行时（M1：多玩家 + 命令日志/快照持久化）。
 //!
-//! 设计见 docs/design.md §3：
+//! 设计见 docs/design.md §3、§8：
 //! - 每分片一个 OS 线程，独占本片玩家状态与日志，分片内无锁；
 //! - reactor 解析请求后按 uid 哈希投递，请求携带 uid，分片在本地 map 中取/建玩家；
 //! - 玩家状态按需从种子模板独立加载（不同玩家互不共享可变状态）；
-//! - 重响应（1.3MB 编码 + gzip）在分片线程完成，reactor 只做 IO。
+//! - 重响应（1.3MB 编码 + gzip）在分片线程完成，reactor 只做 IO；
+//! - 持久化：每个改变状态的操作先写 WAL 再改状态；定期快照（seq=S）后删除被覆盖的
+//!   WAL；启动读快照索引 + WAL 尾部，玩家首次访问时懒物化并重放自己的尾部记录；
+//! - LRU 淘汰的玩家状态先落 cold.log，再次访问/快照时可恢复。
 //!
-//! M1 尚未完成的部分：类型化状态、日志重放/快照、淘汰后续存。
+//! 仍未完成：类型化状态（M1 ③）、replay/校验工具、fsync 级耐久性（当前只 flush）。
+
+mod persist;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -24,8 +30,13 @@ use dtnext_rules::RuleError;
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
-/// 每分片常驻玩家上限；超出按 LRU 淘汰（M1 尚无快照，淘汰即丢弃状态，仅作内存保护）。
+use persist::{ColdStore, Record, Snapshot, WalWriter, OP_SYNC_DATA, OP_USE_ITEM};
+
+/// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
 pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
+
+/// 默认快照间隔（毫秒）；0 表示禁用自动快照（仅关停/显式触发时写）。
+pub const DEFAULT_SNAPSHOT_INTERVAL_MS: u64 = 60_000;
 
 /// 玩家初始状态来源：每个玩家独立加载，分片内不共享可变状态。
 #[derive(Clone)]
@@ -48,12 +59,14 @@ impl PlayerSeed {
 
 /// 分片运行时选项。
 pub struct ShardOptions {
-    /// 命令日志目录；None 表示不写日志。
+    /// 命令日志/快照根目录；None 表示不做持久化（进程内易失）。
     pub log_dir: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
     /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
+    /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
+    pub snapshot_interval_ms: u64,
 }
 
 impl Default for ShardOptions {
@@ -62,6 +75,7 @@ impl Default for ShardOptions {
             log_dir: None,
             package: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
+            snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
         }
     }
 }
@@ -117,7 +131,7 @@ fn anyhow_to_shard(err: anyhow::Error) -> ShardError {
     ShardError::internal(err.to_string())
 }
 
-/// 分片命令（M1：账号同步类 + 模块 #1）。
+/// 分片命令（M1：账号同步类 + 模块 #1 + 关停）。
 pub enum ShardRequest {
     SyncData {
         uid: String,
@@ -144,6 +158,8 @@ pub enum ShardRequest {
         count: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 优雅关停：写最终快照、关闭日志后退出线程。
+    Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
 
 pub struct ShardHandle {
@@ -163,28 +179,46 @@ impl ShardHandle {
 pub struct ShardRouter {
     handles: Vec<ShardHandle>,
     shards: usize,
+    joins: Mutex<Vec<Option<JoinHandle<()>>>>,
 }
 
 impl ShardRouter {
-    /// 启动 N 个分片；每个分片维护自己的玩家 map，玩家首次访问时从种子加载。
+    /// 启动 N 个分片；每个分片维护自己的玩家 map 与持久化目录。
     pub fn spawn(shards: usize, seed: PlayerSeed, options: ShardOptions) -> Result<Self> {
         let shards = shards.max(1);
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
         let mut handles = Vec::with_capacity(shards);
+        let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
             let (tx, rx) = sync_channel(1024);
             let seed = seed.clone();
             let log_dir = options.log_dir.clone();
             let package = options.package.clone();
             let max_players = options.max_players_per_shard.max(1);
-            std::thread::Builder::new()
+            let snapshot_interval_ms = options.snapshot_interval_ms;
+            let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
-                .spawn(move || run_shard(id, seed, rx, log_dir, package, max_players))
+                .spawn(move || {
+                    run_shard(
+                        id,
+                        seed,
+                        rx,
+                        log_dir,
+                        package,
+                        max_players,
+                        snapshot_interval_ms,
+                    )
+                })
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
+            joins.push(Some(join));
         }
-        Ok(Self { handles, shards })
+        Ok(Self {
+            handles,
+            shards,
+            joins: Mutex::new(joins),
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -198,6 +232,38 @@ impl ShardRouter {
     /// 按 uid 选分片。
     pub fn handle_for(&self, uid: &str) -> &ShardHandle {
         &self.handles[shard_id_for(uid, self.shards)]
+    }
+
+    /// 优雅关停：每片写最终快照并等线程退出。
+    pub fn shutdown(&self) {
+        for handle in &self.handles {
+            let (tx, rx) = std::sync::mpsc::channel();
+            if handle.send(ShardRequest::Shutdown { reply: tx }).is_ok() {
+                let _ = rx.recv_timeout(Duration::from_secs(30));
+            }
+        }
+        self.join_threads();
+    }
+
+    fn join_threads(&self) {
+        let joins = {
+            let mut guard = self
+                .joins
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for join in joins.into_iter().flatten() {
+            let _ = join.join();
+        }
+    }
+}
+
+impl Drop for ShardRouter {
+    fn drop(&mut self) {
+        // 通道关闭 → 分片线程退出；这里不写最终快照（等同进程崩溃语义）。
+        self.handles.clear();
+        self.join_threads();
     }
 }
 
@@ -214,18 +280,17 @@ fn run_shard(
     log_dir: Option<PathBuf>,
     package: Option<Arc<Package>>,
     max_players: usize,
+    snapshot_interval_ms: u64,
 ) {
-    let mut worker = ShardWorker::new(seed, package, max_players);
-    let mut log = match log_dir {
-        Some(dir) => match ShardLog::open(&dir, id) {
-            Ok(log) => Some(log),
-            Err(err) => {
-                tracing::warn!(shard = id, error = %err, "open shard log failed");
-                None
-            }
-        },
-        None => None,
-    };
+    let mut worker = ShardWorker::new(
+        seed,
+        package,
+        max_players,
+        log_dir.as_deref(),
+        id,
+        snapshot_interval_ms,
+    );
+    let mut requested_shutdown = false;
     while let Ok(req) = rx.recv() {
         match req {
             ShardRequest::SyncData {
@@ -234,30 +299,15 @@ fn run_shard(
                 accept_gzip,
                 reply,
             } => {
-                // 先写 WAL 再改状态：同步会把 pushFlags.status 置为 ts，恢复时按序重放。
-                if let Some(log) = log.as_mut() {
-                    if let Err(err) = log.append(OP_SYNC_DATA, ts, &uid, &[]) {
-                        tracing::warn!(shard = id, error = %err, "append shard command log failed");
-                    }
-                }
-                let out = worker
-                    .player_mut(&uid)
-                    .map(|player| player.sync_data_response(ts, accept_gzip))
-                    .map_err(anyhow_to_shard);
+                let out = worker.sync_data(&uid, ts, accept_gzip);
                 let _ = reply.send(out);
             }
             ShardRequest::SyncStatus { uid, ts, reply } => {
-                let out = worker
-                    .player_mut(&uid)
-                    .map(|player| player.sync_status_reply(ts))
-                    .map_err(anyhow_to_shard);
+                let out = worker.sync_status(&uid, ts);
                 let _ = reply.send(out);
             }
             ShardRequest::SyncPushMessage { uid, ts, reply } => {
-                let out = worker
-                    .player_mut(&uid)
-                    .map(|player| player.sync_push_message_reply(ts))
-                    .map_err(anyhow_to_shard);
+                let out = worker.sync_push_message(&uid, ts);
                 let _ = reply.send(out);
             }
             ShardRequest::UseItem {
@@ -268,29 +318,27 @@ fn run_shard(
                 count,
                 reply,
             } => {
-                // WAL 记录完整请求（含 now），重放时按同一顺序重执行规则即可复现状态。
-                if let Some(log) = log.as_mut() {
-                    let payload = serde_json::json!({
-                        "itemId": &item_id,
-                        "instId": &inst_id,
-                        "count": count,
-                    });
-                    let payload = serde_json::to_vec(&payload).unwrap_or_default();
-                    if let Err(err) = log.append(OP_USE_ITEM, now, &uid, &payload) {
-                        tracing::warn!(shard = id, error = %err, "append shard command log failed");
-                    }
-                }
-                let out = worker
-                    .player_mut(&uid)
-                    .map_err(anyhow_to_shard)
-                    .and_then(|player| player.use_item_response(now, &item_id, inst_id.as_deref(), count));
+                let out = worker.use_item(&uid, now, &item_id, inst_id.as_deref(), count);
                 let _ = reply.send(out);
             }
+            ShardRequest::Shutdown { reply } => {
+                worker.shutdown();
+                let _ = reply.send(());
+                requested_shutdown = true;
+            }
         }
+        if requested_shutdown {
+            break;
+        }
+        worker.maybe_snapshot();
     }
+    if !requested_shutdown {
+        worker.close();
+    }
+    tracing::info!(shard = id, "shard runtime stopped");
 }
 
-/// 一个分片执行线程：玩家 map + 种子 + 内容包。
+/// 一个分片执行线程：玩家 map + 种子 + 内容包 + 持久化。
 struct ShardWorker {
     seed: PlayerSeed,
     package: Option<Arc<Package>>,
@@ -298,20 +346,95 @@ struct ShardWorker {
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
     access_seq: u64,
+    store: Option<ShardStore>,
+    /// 自动快照间隔；None = 禁用自动快照（关停时仍会写最终快照）。
+    snapshot_interval: Option<Duration>,
 }
 
 impl ShardWorker {
-    fn new(seed: PlayerSeed, package: Option<Arc<Package>>, max_players: usize) -> Self {
+    fn new(
+        seed: PlayerSeed,
+        package: Option<Arc<Package>>,
+        max_players: usize,
+        log_dir: Option<&std::path::Path>,
+        shard_id: usize,
+        snapshot_interval_ms: u64,
+    ) -> Self {
+        let mut store = None;
+        if let Some(log_dir) = log_dir {
+            match ShardStore::open(log_dir, shard_id) {
+                Ok(opened) => store = Some(opened),
+                Err(err) => tracing::warn!(
+                    shard = shard_id,
+                    error = %err,
+                    "open shard persistence failed; running without durability"
+                ),
+            }
+        }
+        let snapshot_interval = if snapshot_interval_ms > 0 {
+            Some(Duration::from_millis(snapshot_interval_ms))
+        } else {
+            None
+        };
         Self {
             seed,
             package,
             max_players,
             players: HashMap::new(),
             access_seq: 0,
+            store,
+            snapshot_interval,
         }
     }
 
-    /// 取玩家；不存在则按种子加载一个新状态。
+    /// 先写 WAL 再改状态；持久化不可用时静默跳过。
+    fn log_record(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
+        if let Some(store) = self.store.as_mut() {
+            store.append(ts, uid, op, payload);
+        }
+    }
+
+    fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
+        // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(ts, uid, OP_SYNC_DATA, &[]);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        Ok(player.sync_data_response(ts, accept_gzip))
+    }
+
+    fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        Ok(player.sync_status_reply(ts))
+    }
+
+    fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        Ok(player.sync_push_message_reply(ts))
+    }
+
+    fn use_item(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<&str>,
+        count: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "itemId": item_id,
+            "instId": inst_id,
+            "count": count,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_USE_ITEM, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.use_item_response(now, item_id, inst_id, count)
+    }
+
+    /// 取玩家；不存在则先从持久化状态物化（快照/cold/种子 + 尾部 WAL 重放）。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
         self.access_seq += 1;
         let seq = self.access_seq;
@@ -319,39 +442,325 @@ impl ShardWorker {
             if self.players.len() >= self.max_players {
                 self.evict_lru();
             }
-            let player = self
-                .seed
-                .load()
-                .with_context(|| format!("load player state for uid {uid}"))?;
-            self.players.insert(
-                uid.to_owned(),
-                PlayerWorker::new(player, self.package.clone()),
-            );
+            let state = match self.store.as_mut() {
+                Some(store) => store
+                    .materialize(&self.seed, self.package.as_ref(), uid)
+                    .with_context(|| format!("load player state for uid {uid}"))?,
+                None => self
+                    .seed
+                    .load()
+                    .with_context(|| format!("load player state for uid {uid}"))?,
+            };
+            self.players
+                .insert(uid.to_owned(), PlayerWorker::new(state, self.package.clone()));
         }
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.last_used = seq;
         Ok(player)
     }
 
+    /// LRU 淘汰：状态先落 cold.log（含 base_seq），再次访问时可恢复。
     fn evict_lru(&mut self) {
         let victim = self
             .players
             .iter()
             .min_by_key(|(_, player)| player.last_used)
             .map(|(uid, _)| uid.clone());
-        if let Some(uid) = victim {
-            self.players.remove(&uid);
+        let Some(uid) = victim else { return };
+        let Some(mut player) = self.players.remove(&uid) else {
+            return;
+        };
+        let mut persisted = false;
+        if let Some(store) = self.store.as_mut() {
+            let blob = player.player.to_bytes();
+            store.append_cold(&uid, &blob);
+            persisted = true;
+        }
+        tracing::warn!(
+            uid = %uid,
+            players = self.players.len(),
+            persisted,
+            "evict player state"
+        );
+    }
+
+    fn maybe_snapshot(&mut self) {
+        let (Some(store), Some(interval)) = (self.store.as_ref(), self.snapshot_interval) else {
+            return;
+        };
+        if store.next_seq == store.snapshot_seq {
+            return;
+        }
+        if store.last_snapshot_at.elapsed() < interval {
+            return;
+        }
+        if let Err(err) = self.snapshot() {
+            tracing::warn!(error = %err, "shard snapshot failed");
+        }
+    }
+
+    /// 写快照 → 替换 snapshot.bin → 清 cold → 清 pending → 轮换 WAL。
+    fn snapshot(&mut self) -> Result<()> {
+        let ShardWorker {
+            seed,
+            package,
+            players,
+            store,
+            ..
+        } = self;
+        let Some(store) = store.as_mut() else {
+            return Ok(());
+        };
+        let seq = store.next_seq;
+        if seq == store.snapshot_seq {
+            return Ok(());
+        }
+        let uids = persist::snapshot_uids(
+            players.keys().cloned(),
+            store.pending.keys().cloned(),
+            store.cold.uids().cloned(),
+            store
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.players.keys().cloned())
+                .into_iter()
+                .flatten(),
+        );
+        let mut writer = persist::SnapshotWriter::create(&store.dir, store.shard_id, seq)?;
+        for uid in &uids {
+            if let Some(player) = players.get_mut(uid) {
+                writer.add(uid, player.player.user_bytes())?;
+                continue;
+            }
+            if let Some((_, blob)) = store.cold.read(uid)? {
+                writer.add(uid, &blob)?;
+                continue;
+            }
+            let from_snapshot = match store.snapshot.as_mut() {
+                Some(snapshot) => snapshot.read_blob(uid)?,
+                None => None,
+            };
+            if let Some(blob) = from_snapshot {
+                writer.add(uid, &blob)?;
+                continue;
+            }
+            // 只有 WAL 尾部记录的玩家（从未物化）：临时物化后写入，不入 players。
+            let mut state = store.materialize(seed, package.as_ref(), uid)?;
+            writer.add(uid, state.user_bytes())?;
+        }
+        // 先释放旧快照句柄再 rename 覆盖（Windows 上更稳妥）。
+        store.snapshot = None;
+        let snapshot = writer.finish()?;
+        let hash = snapshot.hash;
+        let players_written = snapshot.players.len();
+        store.snapshot = Some(snapshot);
+        store.cold.clear()?;
+        store.pending.clear();
+        store.wal.close();
+        persist::delete_wal_files_before(&store.dir, seq);
+        store.wal = WalWriter::create(&store.dir, store.shard_id, seq)?;
+        store.snapshot_seq = seq;
+        store.last_snapshot_at = Instant::now();
+        tracing::info!(
+            shard = store.shard_id,
+            seq,
+            players = players_written,
+            hash,
+            "shard snapshot written"
+        );
+        Ok(())
+    }
+
+    /// 关停：写最终快照并关闭 WAL。
+    fn shutdown(&mut self) {
+        if let Err(err) = self.snapshot() {
+            tracing::warn!(error = %err, "final shard snapshot failed");
+        }
+        self.close();
+    }
+
+    /// 只关闭 WAL（不写快照，等同崩溃现场）。
+    fn close(&mut self) {
+        if let Some(mut store) = self.store.take() {
+            store.wal.close();
+        }
+    }
+}
+
+/// 分片持久化状态：快照句柄 + cold + WAL 尾部 + WAL 写入器。
+struct ShardStore {
+    dir: PathBuf,
+    shard_id: u32,
+    snapshot: Option<Snapshot>,
+    cold: ColdStore,
+    /// 快照之后、尚未物化进 players 的 WAL 记录（按 uid 分组）。
+    pending: HashMap<String, Vec<Record>>,
+    wal: WalWriter,
+    /// 下一条 WAL 记录的序号。
+    next_seq: u64,
+    /// 最近一次快照覆盖到的序号（< seq 的记录都已进快照）。
+    snapshot_seq: u64,
+    last_snapshot_at: Instant,
+}
+
+impl ShardStore {
+    fn open(log_dir: &std::path::Path, shard_id: usize) -> Result<Self> {
+        let dir = log_dir.join(format!("shard-{shard_id}"));
+        let recovery = persist::recover(&dir, shard_id as u32)?;
+        Ok(Self {
+            dir,
+            shard_id: shard_id as u32,
+            snapshot: recovery.snapshot,
+            cold: recovery.cold,
+            pending: recovery.pending,
+            wal: recovery.wal,
+            next_seq: recovery.next_seq,
+            snapshot_seq: recovery.snapshot_seq,
+            last_snapshot_at: Instant::now(),
+        })
+    }
+
+    fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
+        match self.wal.append(ts, uid, op, payload) {
+            Ok(()) => self.next_seq = self.wal.seq(),
+            Err(err) => tracing::warn!(
+                shard = self.shard_id,
+                error = %err,
+                "append wal failed"
+            ),
+        }
+    }
+
+    fn append_cold(&mut self, uid: &str, blob: &[u8]) {
+        let base_seq = self.next_seq;
+        if let Err(err) = self.cold.append(uid, base_seq, blob) {
             tracing::warn!(
+                shard = self.shard_id,
                 uid = %uid,
-                players = self.players.len(),
-                "evict player state (M1 durability not implemented yet)"
+                error = %err,
+                "append cold store failed"
             );
         }
     }
 
-    #[cfg(test)]
-    fn player_count(&self) -> usize {
-        self.players.len()
+    /// 物化一个玩家：cold > 快照 > 种子，然后按序重放 seq >= base_seq 的尾部记录。
+    fn materialize(
+        &mut self,
+        seed: &PlayerSeed,
+        package: Option<&Arc<Package>>,
+        uid: &str,
+    ) -> Result<PlayerState> {
+        let mut state: Option<PlayerState> = None;
+        let mut base_seq = 0u64;
+        if let Some((cold_seq, blob)) = self.cold.read(uid)? {
+            state = Some(
+                PlayerState::from_save_json(&blob)
+                    .with_context(|| format!("parse cold state for uid {uid}"))?,
+            );
+            base_seq = cold_seq;
+        }
+        if state.is_none() {
+            if let Some(snapshot) = self.snapshot.as_mut() {
+                let seq = snapshot.seq;
+                if let Some(blob) = snapshot.read_blob(uid)? {
+                    state = Some(
+                        PlayerState::from_save_json(&blob)
+                            .with_context(|| format!("parse snapshot state for uid {uid}"))?,
+                    );
+                    base_seq = seq;
+                }
+            }
+        }
+        let mut state = match state {
+            Some(state) => state,
+            None => seed
+                .load()
+                .with_context(|| format!("load seed state for uid {uid}"))?,
+        };
+        if let Some(records) = self.pending.remove(uid) {
+            for record in records {
+                if record.seq >= base_seq {
+                    apply_record(package, &mut state, &record);
+                }
+            }
+        }
+        // 重放/加载产生的脏位不应跨越进程边界（syncData 总是给全量）。
+        state.clear_dirty();
+        Ok(state)
+    }
+}
+
+/// 重放一条 WAL 记录到玩家状态。
+///
+/// 注意：WAL 是 write-ahead（先记录后执行），极端情况下会记录一条执行失败的操作；
+/// 重放时规则错误按"原请求未生效"处理（规则均为先校验后扣减，失败不落状态）。
+fn apply_record(package: Option<&Arc<Package>>, state: &mut PlayerState, record: &Record) {
+    match record.op {
+        OP_SYNC_DATA => {
+            if let Err(err) = state.set_push_flags_status(record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay syncData failed"
+                );
+            }
+        }
+        OP_USE_ITEM => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay useItem payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let inst_id = payload
+                .get("instId")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let count = payload
+                .get("count")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            let Some(package) = package else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay useItem skipped: content package not loaded"
+                );
+                return;
+            };
+            let request = dtnext_rules::UseItemRequest {
+                item_id,
+                inst_id,
+                count,
+            };
+            match dtnext_rules::use_item(package, state, record.ts, &request) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay useItem failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        op => tracing::warn!(
+            seq = record.seq,
+            op,
+            uid = %record.uid,
+            "unknown wal op ignored during replay"
+        ),
     }
 }
 
@@ -514,48 +923,4 @@ fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
     );
     encoder.write_all(input)?;
     Ok(encoder.finish()?)
-}
-
-const LOG_MAGIC: &[u8; 4] = b"DTL2";
-const OP_SYNC_DATA: u16 = 1;
-const OP_USE_ITEM: u16 = 2;
-
-/// 分片命令日志（M1 骨架：append + flush，记录 uid 与完整请求，供重放）。
-///
-/// 记录格式：magic(4) | seq(u64) | ts(i64) | uid_len(u16) | uid | op(u16) | payload_len(u32) | crc(u32) | payload
-struct ShardLog {
-    file: std::fs::File,
-    seq: u64,
-}
-
-impl ShardLog {
-    fn open(dir: &std::path::Path, shard_id: usize) -> Result<Self> {
-        fs::create_dir_all(dir).with_context(|| format!("create log dir {}", dir.display()))?;
-        let path = dir.join(format!("shard-{shard_id}.log"));
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("open log {}", path.display()))?;
-        Ok(Self { file, seq: 0 })
-    }
-
-    fn append(&mut self, op: u16, ts: i64, uid: &str, payload: &[u8]) -> Result<()> {
-        let uid_bytes = uid.as_bytes();
-        let mut record = Vec::with_capacity(4 + 8 + 8 + 2 + uid_bytes.len() + 2 + 4 + 4 + payload.len());
-        record.extend_from_slice(LOG_MAGIC);
-        record.extend_from_slice(&self.seq.to_le_bytes());
-        record.extend_from_slice(&(ts as u64).to_le_bytes());
-        record.extend_from_slice(&(uid_bytes.len() as u16).to_le_bytes());
-        record.extend_from_slice(uid_bytes);
-        record.extend_from_slice(&op.to_le_bytes());
-        record.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        let crc = crc32fast::hash(payload);
-        record.extend_from_slice(&crc.to_le_bytes());
-        record.extend_from_slice(payload);
-        self.file.write_all(&record)?;
-        self.file.flush()?;
-        self.seq += 1;
-        Ok(())
-    }
 }

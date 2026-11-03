@@ -23,9 +23,11 @@ auth_mode = "dev"
 server_uid = "1"
 dev_secret = "1"
 major_version = "446"
+# snapshot_interval_ms = 0 disables periodic snapshots so alice/bob WAL frames stay inspectable
 log_dir = "$($logDir.Replace('\', '/'))"
 frozen_time = $FrozenTime
 max_players_per_shard = $MaxPlayersPerShard
+snapshot_interval_ms = 0
 seed_save = "$SeedSave"
 package = "$($pkgPath.Replace('\', '/'))"
 "@
@@ -147,8 +149,9 @@ try {
         $null = SyncData $u '1' $u
     }
 
-    $logs = Get-ChildItem $logDir -Filter '*.log' -ErrorAction SilentlyContinue
-    if (-not $logs) { throw "no shard logs in $logDir" }
+    # M1 persistence layout: log_dir/shard-<id>/wal-<first_seq>.log (+ snapshot.bin, cold.log)
+    $logs = Get-ChildItem $logDir -Recurse -Filter 'wal-*.log' -ErrorAction SilentlyContinue
+    if (-not $logs) { throw "no shard wal logs under $logDir" }
     $all = ($logs | ForEach-Object { Read-SharedText $_.FullName }) -join ([Environment]::NewLine)
     if ($all -notmatch 'alice') { throw 'shard logs missing uid alice' }
     if ($all -notmatch 'bob') { throw 'shard logs missing uid bob' }
@@ -157,13 +160,15 @@ try {
         $bytes = Read-SharedBytes $log.FullName
         if ($bytes.Length -ge 4 -and $bytes[0] -eq 68 -and $bytes[1] -eq 84 -and $bytes[2] -eq 76 -and $bytes[3] -eq 50) { $dtl2 = $true }
     }
-    if (-not $dtl2) { throw 'no DTL2 magic in shard logs' }
+    if (-not $dtl2) { throw 'no DTL2 magic in shard wal logs' }
+    $cold = Get-ChildItem $logDir -Recurse -Filter 'cold.log' -ErrorAction SilentlyContinue
+    if (-not $cold) { throw "no cold.log under ${logDir}: LRU eviction did not persist state" }
 
     Start-Sleep -Milliseconds 200
     $serverOut = Read-SharedText $outLog
     if ($serverOut -notmatch 'evict player state') { throw "expected LRU eviction warn; server output: $serverOut" }
 
-    Write-Output "SMOKE-MULTI OK: dev login(alice/bob) uid=token; isolation(30011: $invBefore -> $($invBefore - 3), bob stays $bobInvBefore); 401/result=3 ok; 40 players triggered per-shard LRU eviction; DTL2 uid logs in $logDir"
+    Write-Output "SMOKE-MULTI OK: dev login(alice/bob) uid=token; isolation(30011: $invBefore -> $($invBefore - 3), bob stays $bobInvBefore); 401/result=3 ok; 40 players triggered per-shard LRU eviction; DTL2 uid logs + cold.log in $logDir"
 }
 finally {
     if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
