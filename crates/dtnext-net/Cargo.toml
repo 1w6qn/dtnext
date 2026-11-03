@@ -1,0 +1,23 @@
+[package]
+name = "dtnext-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+http = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+http-body-util = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+dtnext-core = { path = "../dtnext-core" }
+dtnext-contract = { path = "../dtnext-contract" }
+dtnext-shard = { path = "../dtnext-shard" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+dtnext-state = { path = "../dtnext-state" }
+dtnext-shard = { path = "../dtnext-shard" }
+flate2 = { workspace = true }

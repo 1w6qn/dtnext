@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "note": "M0 种子契约：字段名/类型以客户端反编译类为目标；先手写少量端点验证生成器管线，后续由 C# 契约抽取器替换。",
+  "endpoints": [
+    {
+      "service": "/general/v1/server_time",
+      "path": "/general/v1/server_time",
+      "method": "GET",
+      "request": null,
+      "response": "ServerTimeResponse",
+      "envelope": "plain",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
+      "service": "/general/v1/server_time",
+      "path": "/auth/general/v1/server_time",
+      "method": "GET",
+      "request": null,
+      "response": "ServerTimeResponse",
+      "envelope": "plain",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
+      "service": "account/login",
+      "path": "/account/login",
+      "method": "POST",
+      "request": "LoginRequest",
+      "response": "LoginResponse",
+      "envelope": "plain",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
+      "service": "account/syncData",
+      "path": "/account/syncData",
+      "method": "POST",
+      "request": "SyncDataRequest",
+      "response": "PlayerInitResponse",
+      "envelope": "init",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
+      "service": "account/syncStatus",
+      "path": "/account/syncStatus",
+      "method": "POST",
+      "request": "SyncStatusRequest",
+      "response": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
+      "service": "account/syncPushMessage",
+      "path": "/account/syncPushMessage",
+      "method": "POST",
+      "request": "SyncPushMessageRequest",
+      "response": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
+      "service": "building/sync",
+      "path": "/building/sync",
+      "method": "POST",
+      "request": "BuildingSyncRequest",
+      "response": "BuildingSyncResponse",
+      "envelope": "delta",
+      "priority": 0,
+      "state": "planned",
+      "source": "traffic-top"
+    },
+    {
+      "service": "user/useItem",
+      "path": "/user/useItem",
+      "method": "POST",
+      "request": "UseItemRequest",
+      "response": "UseItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed"
+    }
+  ]
+}

@@ -1,0 +1,171 @@
+# DoctorateNext
+
+高性能明日方舟（Arknights）私服服务端。**设计 + M0 实现中**（从零设计，Rust）。
+
+## 文档
+
+- 设计（第二版，从零设计）：docs/design.md
+- 数据与结构清单：docs/data/00-index.md
+- 调研与行为规格：docs/research/（01-08）
+- M0 性能基线：docs/perf/2026-11-03-m0-baseline.md
+- 第一版设计（迁移视角，已归档）：docs/archive/design-v1.md
+
+## 设计一句话
+
+share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端契约生成协议/校验/编码 + 官方 FlatBuffers 表 mmap 零拷贝 + 分区片段缓存让大响应接近 memcpy + 追加日志即事实（确定性重放）+ 独立资源面/实时会话服。
+
+## 代码结构（M0）
+
+    Cargo.toml                  # workspace
+    .cargo/config.toml          # 本机链接器（mingw64 gcc）
+    config/dtnext.toml          # 运行配置样例
+    crates/
+      dtnext-core/              # 配置、时钟、错误、server_time 响应构造
+      dtnext-net/               # HTTP/1.1 reactor + 鉴权 + 路由（契约表驱动）
+      dtnext-shard/             # 分片运行时（每分片线程、请求/回执、追加日志骨架）
+      dtnext-state/             # 分区状态 + 脏路径 delta + 全量字节缓存
+      dtnext-data/              # mmap 内容包 + 索引 + FlatBuffers 记录解码（schema 驱动）
+      dtnext-rules/             # 业务规则（纯函数：表 + 状态 → 变更/错误）
+      dtnext-contract/          # 端点契约表（contract-gen 生成）
+      dtnext-bin/               # 可执行 dtnext（启动/优雅关机）
+      dtnext-bench/             # 压测器（GET/POST、body-file、请求数上限）
+    tools/
+      data-package/             # 官方 .dat → 内容包 + 主键索引 + schema.json
+      contract-gen/             # contracts/endpoints.json → Rust 契约表
+    scripts/
+      env.ps1 build.ps1 test.ps1 smoke.ps1 bench.ps1 contract.ps1
+    docs/                       # 设计与数据清单
+
+## 构建与运行（Windows / 本机）
+
+Rust 工具链安装在项目本地（不写用户目录）：
+
+    tmp/rust/cargo        # CARGO_HOME
+    tmp/rust/rustup       # RUSTUP_HOME
+    tmp/temp              # TMP/TEMP（本机用户 Temp 不可写）
+
+所有命令都用脚本包装（自动设置环境）：
+
+    pwsh scripts/build.ps1          # cargo build --workspace
+    pwsh scripts/test.ps1           # cargo test --workspace
+    pwsh scripts/smoke.ps1          # 起服 + 逐字节校验 server_time + 停服
+    pwsh scripts/build.ps1 -Release # release 构建
+    pwsh scripts/bench.ps1          # 对已启动实例压测（默认 18443）
+
+手工启动：
+
+    . scripts/env.ps1
+    cargo run -p dtnext-bin -- --listen 127.0.0.1:18443 --frozen-time 1700000000
+
+## 数据包工具（data-package，M0）
+
+    cargo build -p data-package --release
+
+    # 列出某个 .dat 里的 TextAsset
+    data-package list --input <*.dat>
+
+    # 扫描官方 bundle，只报告命中官方表名的 TextAsset（含 6 位 hex 后缀归一化）
+    data-package scan --input <downloads/dir> --hot-update <hot_update_list.json>
+
+    # 生成内容包：按 hot_update cid 选每个表的最新 FBO，输出 pkg/<content_hash>/
+    data-package build --input <downloads/dir> --hot-update <hot_update_list.json> --output <data/>
+
+    # 生成主键索引 sidecar（schema 驱动，写 index/ 并更新 manifest）
+    data-package index  --package data/pkg/<content_hash> --schemas <fbs-schemas-dir>
+
+    # 校验内容包：manifest 完整、每个 FBO/JSON 可读、sha256 一致、索引结构有效
+    data-package verify --package data/pkg/<content_hash>
+
+当前结果（2026-11-03）：
+
+- 352 个官方 .dat 全部可解（UnityFS v8 → SerializedFile v22 → TextAsset），0 失败；44,941 个 TextAsset。
+- 生成内容包 **63/63 张表**：56 张 FBO（63.6MB）+ 7 张 AES-128-CBC JSON（1.09MB），
+  manifest 记录 source dat / cid / decode / sha256 / payload；verify 63 ok / 0 bad，missing 0。
+- AES 表解密采用 CRYPTIC_A 口径：Key = mask[0..16]，IV = script[128..144] XOR mask[16..32]，
+  PKCS7；构建期解密后校验 JSON，再把明文 JSON 落盘（密钥不进运行期）。
+- 口径修正：实测 **7 张** AES 表（原清点写 6 张）：handbook_table / player_avatar_table / range_table /
+  roguelike_table / sandbox_table / tech_buff_table / uniequip_data。sandbox_table 在最新热更里走了 AES 分支，
+  与旧管线按 FBS 解码的历史快照不同，后续按实测为准。
+- 索引 sidecar：schema 驱动的容器抽取（vec:dict__ / vec:kvp__ / vec:clz_ 字符串键），
+  54 张 FBO 表、258 个容器、**102,671 条主键**，索引合计约 2.7MB；verify 258 ok / 0 bad。
+  剩余 2 张 FBO 表（favor_table / story_review_meta_table）没有字符串主键容器，暂不建索引。
+- **dtnext-data**：mmap 内容包 + 索引二分查找。探针验证：
+  character_table.Characters[char_002_amiya] → offset 1,991,204；item_table.Items[30011]；stage_table.Stages[main_01-07]；
+  打开 63 张表 + 258 个索引约 65ms（含进程启动）。
+
+## 账号流（M0：login + syncData）
+
+    # 启动（可导入旧存档作为初始玩家状态；缺省用内置最小状态）
+    target/debug/dtnext.exe --listen 127.0.0.1:19100 --frozen-time 1700000000 \
+        --seed-save D:/develop/DoctorateTs/data/user/databases/1.json
+
+    # 登录（single 模式：任意非空 token -> 固定 uid/secret）
+    curl -X POST -H 'Content-Type: application/json' --data '{"token":"dev-token"}' \
+        http://127.0.0.1:19100/account/login
+    # => {"result":0,"uid":"1","secret":"1","serviceLicenseVersion":0,"majorVersion":"446"}
+
+    # 全量同步（需 uid/secret 头；seqnum 暂不校验）
+    curl -X POST -H 'Content-Type: application/json' -H 'uid: 1' -H 'secret: 1' \
+        --data '{"platform":2}' http://127.0.0.1:19100/account/syncData
+
+- 响应体：{"result":0,"ts":N,"user":<52 分区>,"playerDataDelta":{"modified":{},"deleted":{}}}；
+  ts 同源写入 user.pushFlags.status（与旧实现约束一致）。
+- 真实存档实测：body 1,319,882B / 52 分区；release 连续 5 次 4.1-4.8ms（同机回环，无 gzip/缓存）。
+- scripts/smoke.ps1 已覆盖 server_time + login + syncData/syncStatus/syncPushMessage。
+
+## 模块 #1：/user/useItem（M0）
+
+    target/release/dtnext.exe --listen 127.0.0.1:19100 --frozen-time 1700000000         --seed-save D:/develop/DoctorateTs/data/user/databases/1.json         --package data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793
+
+    curl -X POST -H 'Content-Type: application/json' -H 'uid: 1' -H 'secret: 1'         --data '{"itemId":"30011","count":3}' http://127.0.0.1:19100/user/useItem
+    # => {"items":[],"playerDataDelta":{"modified":{"inventory":{"30011":725}},"deleted":{}}}
+
+- 链路：鉴权 → 分片线程 → dtnext-rules（`item_table` 查类型/礼包/理智配置）→ 余额校验 + 扣减 + 发放
+  → 脏路径 delta → 全量响应缓存按版本失效。
+- 语义对齐旧实现：余额来源三选一（status 字段 / `inventory[id]` / `consumable[id][instId].count`）、
+  礼包 `ItemPackInfos.content` 按"份数 × count"发放、AP_SUPPLY 按 `apSupplies.ap` 折算 AP_GAMEPLAY（缺配置 fail-closed）。
+- 错误码：余额不足/未知物品/数量非正 → 400 `{"status":1,"msg":…,"code":"BAD_REQUEST"}`；缺 uid/secret → 401。
+- 实测（真实存档，inventory 3003 约 2,100）：1 连接 7,219 rps / p50 96µs；8 连接 22,553 rps / p50 227µs；
+  响应体 84B（路径级 delta）。细节见 docs/perf/2026-11-03-m0-baseline.md。
+
+## 契约生成（contract-gen，M0）
+
+    # 重新生成端点契约表（crates/dtnext-contract/src/generated.rs）
+    pwsh scripts/contract.ps1
+
+    # 校验生成文件是否最新（CI/提交前）
+    pwsh scripts/contract.ps1 -Check
+
+- 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source）。
+- 生成器：tools/contract-gen（确定性输出、按 path 排序、重复端点报错、service 前导斜杠归一化）。
+- 契约 crate：crates/dtnext-contract（Endpoint 静态表 + find_by_path 二分 + find_by_service + implemented()）。
+- 当前 8 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem 已实现，building-sync 为 planned。
+- dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
+
+## 数据查询（dtnext-data）
+
+    cargo run -p dtnext-data --example probe -- data/pkg/<content_hash> character_table Characters char_002_amiya
+
+输出：package content_hash / tables=63 / indexes 字段列表 / record_offset + 记录头部字节；未命中返回 <miss>。
+
+## M0 验收（进行中）
+
+- [x] Rust workspace 可构建（debug）
+- [x] GET /general/v1/server_time 与 GET /auth/general/v1/server_time 响应逐字节对齐旧实现
+- [x] 单元/集成测试（core 字节 golden、net 路由与 404）
+- [x] 轻请求压测器
+- [x] 轻请求基线：83,488 rps / p99 1.52ms / 冷启动 57ms（本机回环，见 docs/perf/2026-11-03-m0-baseline.md）
+- [x] data-package：官方 .dat → UnityFS → TextAsset → 内容包（63/63：56 FBO + 7 AES-JSON），verify 通过
+- [x] 内容包校验（manifest + sha256 + FlatBuffer 结构）
+- [x] 主键索引 sidecar（schema 驱动，54 表 / 258 容器 / 102,671 键）
+- [x] dtnext-data：mmap 内容包 + 索引二分查找（probe 验证）
+- [x] contract-gen 骨架（8 端点、生成器 + 契约 crate + 接入 net）
+- [x] login / syncData 全量路径（dtnext-state 桥接导入旧存档；release 4.1-4.8ms / 1.32MB）
+- [x] syncStatus / syncPushMessage（空增量 + ts / now-next 时间窗）
+- [x] syncData identity/gzip 字节缓存：identity 缓存命中 ~1.5ms；gzip 215,770B（16.3%）命中 ~0.6-1.1ms
+- [x] 分片运行时（每分片线程独占状态；请求/回执通道；追加日志骨架 DT L1）
+- [x] 分区状态 + 脏路径 delta（delta 从"整分区"改"脏路径"，useItem 响应 7,940B → 84B）
+- [x] 模块 #1 `/user/useItem`（表查询 → 校验 → 扣减/发放 → delta → 缓存失效；错误码 400/401 已覆盖）
+- [ ] 模块 #2 `/building/sync`（顶层流量端点：身份读 + delta + 独立缓存）
+- [ ] 分片日志恢复（重放日志重建状态；当前日志只写不读）
+- [ ] 类型化状态（分区生成 + 生成编码器，替换 serde_json Value）

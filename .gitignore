@@ -1,0 +1,22 @@
+# Rust
+/target/
+**/target/
+
+# Build/install artifacts
+/tmp/
+*.pdb
+*.exe
+*.exp
+*.lib
+*.d
+*.rmeta
+
+# Runtime data
+/data/pkg/
+/logs/
+/run/
+
+# Editor
+.idea/
+.vscode/
+*.swp
