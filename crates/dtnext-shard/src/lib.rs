@@ -52,7 +52,8 @@ impl PlayerSeed {
     pub fn load(&self) -> Result<PlayerState> {
         match self {
             PlayerSeed::Minimal => Ok(PlayerState::default_minimal()),
-            PlayerSeed::Json(bytes) => PlayerState::from_save_json(bytes),
+            // 分区字节与种子缓冲共享（零拷贝）：每个玩家只解析自己碰到的分区。
+            PlayerSeed::Json(bytes) => PlayerState::from_save_shared(Arc::clone(bytes)),
         }
     }
 }
@@ -654,7 +655,7 @@ impl ShardStore {
         let mut base_seq = 0u64;
         if let Some((cold_seq, blob)) = self.cold.read(uid)? {
             state = Some(
-                PlayerState::from_save_json(&blob)
+                PlayerState::from_save_shared(Arc::new(blob))
                     .with_context(|| format!("parse cold state for uid {uid}"))?,
             );
             base_seq = cold_seq;
@@ -664,7 +665,7 @@ impl ShardStore {
                 let seq = snapshot.seq;
                 if let Some(blob) = snapshot.read_blob(uid)? {
                     state = Some(
-                        PlayerState::from_save_json(&blob)
+                        PlayerState::from_save_shared(Arc::new(blob))
                             .with_context(|| format!("parse snapshot state for uid {uid}"))?,
                     );
                     base_seq = seq;
