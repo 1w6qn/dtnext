@@ -4,8 +4,9 @@
 //! （L3，`charInstIds: [-1]`），`inventory.3112 = 1948`；内容包缺失时跳过。
 use dtnext_data::Package;
 use dtnext_rules::{
-    active_buffs, effective_ap_cost, effective_gold_cost, formula_unlocked,
-    load_workshop_formulas, workshop_synthesis, WorkshopFormula,
+    active_buffs, apply_workshop_synthesis, effective_ap_cost, effective_gold_cost,
+    formula_unlocked, load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis,
+    workshop_synthesis, SynthesisOutcome, WorkshopFormula, WorkshopRng,
 };
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -38,6 +39,74 @@ fn formulas() -> Option<(Package, std::collections::HashMap<String, WorkshopForm
     let package = open_pkg()?;
     let formulas = load_workshop_formulas(&package);
     Some((package, formulas))
+}
+
+/// 固定序列随机源：测试里用 0.99 关掉概率判定、用 0.0 强制命中。
+struct FixedRng {
+    values: Vec<f64>,
+    cursor: usize,
+}
+
+impl FixedRng {
+    fn new(values: &[f64]) -> Self {
+        Self {
+            values: values.to_vec(),
+            cursor: 0,
+        }
+    }
+}
+
+impl WorkshopRng for FixedRng {
+    fn next_f64(&mut self) -> f64 {
+        if self.values.is_empty() {
+            return 0.99;
+        }
+        let value = self.values[self.cursor % self.values.len()];
+        self.cursor += 1;
+        value
+    }
+}
+
+/// 用给定随机序列跑一次合成（返回结算结果）。
+fn synth_with_rolls(
+    state: &mut PlayerState,
+    package: &Package,
+    formulas: &std::collections::HashMap<String, WorkshopFormula>,
+    formula_id: &str,
+    times: i64,
+    rolls: &[f64],
+) -> SynthesisOutcome {
+    let bonus = load_workshop_bonus(package);
+    let mut rng = FixedRng::new(rolls);
+    match plan_workshop_synthesis(state, formulas, &bonus, package, formula_id, times, &mut rng)
+        .expect("plan")
+    {
+        Some(plan) => apply_workshop_synthesis(state, &plan).expect("apply"),
+        None => SynthesisOutcome::default(),
+    }
+}
+
+/// 派驻一名干员到加工站（不存在的实例用 999 造一个）。
+fn station(state: &mut PlayerState, inst: i64, char_id: &str) {
+    let key = inst.to_string();
+    state
+        .set_value(
+            &["building", "roomSlots", "slot_32", "charInstIds"],
+            json!([inst]),
+        )
+        .expect("station");
+    state
+        .set_value(&["troop", "chars", &key, "charId"], json!(char_id))
+        .expect("char id");
+    state
+        .set_i64(&["troop", "chars", &key, "level"], 90)
+        .expect("level");
+    state
+        .set_i64(&["troop", "chars", &key, "evolvePhase"], 2)
+        .expect("phase");
+    state
+        .set_i64(&["building", "chars", &key, "ap"], 8_640_000)
+        .expect("ap");
 }
 
 #[test]
@@ -130,7 +199,7 @@ fn synthesis_consumes_materials_gold_and_mood() {
         .expect("station kalts");
     state.set_i64(&["building", "chars", "224", "ap"], 8_640_000).expect("ap");
     let before_gold = gold(&mut state);
-    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 3).expect("synthesis");
+    let outcome = synth_with_rolls(&mut state, &package, &formulas, "1", 3, &[0.99]);
     assert_eq!(outcome.applied, 3);
     assert_eq!(outcome.item_id.as_deref(), Some(CARBON_BRICK));
     assert_eq!(outcome.ap_cost_per, 360_000);
@@ -157,7 +226,7 @@ fn affordability_clamps_to_materials_and_mood() {
         .set_value(&["building", "roomSlots", "slot_32", "charInstIds"], json!([224]))
         .expect("station");
     state.set_i64(&["building", "chars", "224", "ap"], 8_640_000).expect("ap");
-    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 9).expect("synthesis");
+    let outcome = synth_with_rolls(&mut state, &package, &formulas, "1", 9, &[0.99]);
     assert_eq!(outcome.applied, 2);
     assert_eq!(state.inventory_count(CARBON), 1);
     assert_eq!(state.inventory_count(CARBON_BRICK), 2);
@@ -169,7 +238,7 @@ fn affordability_clamps_to_materials_and_mood() {
         .expect("station");
     state.set_i64(&["building", "chars", "224", "ap"], 500_000).expect("ap");
     let bricks = state.inventory_count(CARBON_BRICK);
-    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 5).expect("synthesis");
+    let outcome = synth_with_rolls(&mut state, &package, &formulas, "1", 5, &[0.99]);
     assert_eq!(outcome.applied, 1);
     assert_eq!(state.inventory_count(CARBON), 98);
     assert_eq!(state.inventory_count(CARBON_BRICK), bricks + 1);
@@ -217,4 +286,123 @@ fn without_a_stationed_char_the_base_cost_applies_but_no_mood_is_spent() {
     assert_eq!(outcome.ap_cost_per, 360_000);
     assert_eq!(state.inventory_count(CARBON), 6);
     assert_eq!(ap_of(&mut state, "224"), ap_before, "无进驻干员不扣心情");
+}
+
+#[test]
+fn bonus_outcome_hits_on_a_low_roll() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    state.set_i64(&["inventory", CARBON], 100).expect("carbon");
+    state.set_i64(&["inventory", CARBON_BRICK], 0).expect("brick");
+    station(&mut state, 224, "char_003_kalts");
+    // 公式 1：基础概率 0.1、副产物只有 3112 一件；roll 0.0 必中。
+    let outcome = synth_with_rolls(&mut state, &package, &formulas, "1", 2, &[0.0]);
+    assert_eq!(outcome.applied, 2);
+    assert_eq!(state.inventory_count(CARBON), 100 - 4 + 2, "两次都命中副产物 3112");
+    assert_eq!(state.inventory_count(CARBON_BRICK), 2);
+}
+
+#[test]
+fn ws_bonus_charge_makes_the_next_craft_guaranteed() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 真实内容包里只有 char_4019_ncdeer 带 ws_bonus1_40 / ws_bonus2_80。
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    state.set_i64(&["inventory", CARBON], 100).expect("carbon");
+    state.set_i64(&["inventory", CARBON_BRICK], 0).expect("brick");
+    station(&mut state, 999, "char_4019_ncdeer");
+    state
+        .set_value(
+            &["building", "status", "workshop", "bonus", "ws_bonus1_40"],
+            json!([39, 40]),
+        )
+        .expect("bonus state");
+    state
+        .set_i64(&["building", "status", "workshop", "bonusActive"], 0)
+        .expect("bonus active");
+    // 第一次：蓄力满格（39 → 40），本次不产副产物，但把 bonusActive 打开。
+    synth_with_rolls(&mut state, &package, &formulas, "1", 1, &[0.99]);
+    assert_eq!(
+        state.get(&["building", "status", "workshop", "bonus", "ws_bonus1_40"]),
+        Some(json!([40, 40]))
+    );
+    assert_eq!(
+        state.get_i64(&["building", "status", "workshop", "bonusActive"]),
+        Some(1)
+    );
+    // 第二次：charged ⇒ 即使 roll 落在概率外也必出副产物，并把首个蓄力位清零。
+    let before = state.inventory_count(CARBON);
+    synth_with_rolls(&mut state, &package, &formulas, "1", 1, &[0.99]);
+    assert_eq!(
+        state.get(&["building", "status", "workshop", "bonus", "ws_bonus1_40"]),
+        Some(json!([0, 40]))
+    );
+    assert_eq!(
+        state.get_i64(&["building", "status", "workshop", "bonusActive"]),
+        Some(0)
+    );
+    assert_eq!(
+        state.inventory_count(CARBON),
+        before - 2 + 1,
+        "必出副产物 3112"
+    );
+}
+
+#[test]
+fn no_bonus_counter_triggers_mood_recovery() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // char_293_thorns：每 2 次没有副产物 → 恢复自身一次配方心情。
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    state.set_i64(&["inventory", CARBON], 100).expect("carbon");
+    station(&mut state, 167, "char_293_thorns");
+    state
+        .set_i64(
+            &["building", "rooms", "WORKSHOP", "slot_32", "statistic", "noAddition"],
+            0,
+        )
+        .expect("statistic");
+    // 两次都没出副产物 → 计数 2 / pace 2 ⇒ 恢复一次心情（ap_cost_per = 360000）。
+    synth_with_rolls(&mut state, &package, &formulas, "1", 2, &[0.99]);
+    assert_eq!(ap_of(&mut state, "167"), 8_640_000 - 2 * 360_000 + 360_000);
+    assert_eq!(
+        state.get_i64(&[
+            "building", "rooms", "WORKSHOP", "slot_32", "statistic", "noAddition",
+        ]),
+        Some(0)
+    );
+    // 预置计数 1：再两次没有副产物 → 计数 3 / pace 2 ⇒ 恢复一次、余 1。
+    state
+        .set_i64(
+            &["building", "rooms", "WORKSHOP", "slot_32", "statistic", "noAddition"],
+            1,
+        )
+        .expect("statistic");
+    state
+        .set_i64(&["building", "chars", "167", "ap"], 8_640_000)
+        .expect("ap");
+    synth_with_rolls(&mut state, &package, &formulas, "1", 2, &[0.99]);
+    assert_eq!(ap_of(&mut state, "167"), 8_640_000 - 2 * 360_000 + 360_000);
+    assert_eq!(
+        state.get_i64(&[
+            "building", "rooms", "WORKSHOP", "slot_32", "statistic", "noAddition",
+        ]),
+        Some(1)
+    );
 }

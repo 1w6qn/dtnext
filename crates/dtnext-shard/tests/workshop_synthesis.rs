@@ -41,6 +41,35 @@ fn synth_seed(carbon: i64, gold: i64, station: Option<i64>) -> Option<PlayerSeed
     )))
 }
 
+
+/// 带 ws_bonus 的种子：把 char_4019_ncdeer（唯一带 `ws_bonus1_40` 的干员）派驻加工站，
+/// 并把蓄力位预置成"已满 + bonusActive=1"，让第一次合成必出副产物。
+fn charged_bonus_seed(carbon: i64) -> Option<PlayerSeed> {
+    let path = PathBuf::from(REAL_SAVE);
+    if !path.is_file() {
+        eprintln!("skip: save not found {}", path.display());
+        return None;
+    }
+    let raw = std::fs::read(&path).unwrap();
+    let mut save: serde_json::Value = serde_json::from_slice(&raw).expect("parse real save");
+    save["inventory"][CARBON] = json!(carbon);
+    save["inventory"][BRICK] = json!(0);
+    save["building"]["roomSlots"]["slot_32"]["charInstIds"] = json!([999]);
+    save["troop"]["chars"]["999"] = json!({
+        "charId": "char_4019_ncdeer",
+        "level": 90,
+        "evolvePhase": 2,
+    });
+    save["building"]["chars"]["999"] = json!({ "ap": AP_FULL });
+    save["building"]["status"]["workshop"] = json!({
+        "bonusActive": 1,
+        "bonus": { "ws_bonus1_40": [40, 40] },
+    });
+    Some(PlayerSeed::Json(Arc::new(
+        serde_json::to_vec(&save).expect("serialize seed"),
+    )))
+}
+
 fn open_pkg() -> Option<Arc<Package>> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../data/pkg")
@@ -207,5 +236,46 @@ async fn synthesis_survives_crash_and_wal_replay() {
     assert_eq!(
         synced["user"]["building"]["roomSlots"]["slot_32"]["charInstIds"][0],
         json!(KALTS)
+    );
+}
+
+#[tokio::test]
+async fn guaranteed_bonus_outcome_survives_crash_and_wal_replay() {
+    let Some(seed) = charged_bonus_seed(20) else { return };
+    let Some(pkg) = open_pkg() else { return };
+    let log_dir = temp_log_dir("bonus-replay");
+    let live_user;
+    {
+        let router = spawn(seed.clone(), Arc::clone(&pkg), Some(&log_dir));
+        // 第一次必出副产物（bonusActive=1）；第二次按概率判定。
+        let first = synthesize(&router, "erin", "1", 1).await;
+        assert_eq!(first["results"]["count"], json!(1));
+        let modified = &first["playerDataDelta"]["modified"];
+        assert_eq!(modified["inventory"][CARBON], json!(20 - 2 + 1), "蓄力满格必出副产物 3112");
+        let second = synthesize(&router, "erin", "1", 1).await;
+        assert_eq!(second["results"]["count"], json!(1));
+        let synced = sync_data(&router, "erin").await;
+        live_user = synced["user"].clone();
+        // 不调用 shutdown：drop 即崩溃语义（只 flush WAL，不写快照）。
+    }
+    let router = spawn(seed, pkg, Some(&log_dir));
+    let synced = sync_data(&router, "erin").await;
+    let replay_user = &synced["user"];
+    assert_eq!(replay_user["inventory"], live_user["inventory"], "重放后的背包一致");
+    assert_eq!(replay_user["status"]["gold"], live_user["status"]["gold"]);
+    assert_eq!(
+        replay_user["building"]["chars"]["999"]["ap"],
+        live_user["building"]["chars"]["999"]["ap"],
+        "重放后的心情一致"
+    );
+    assert_eq!(
+        replay_user["building"]["status"]["workshop"],
+        live_user["building"]["status"]["workshop"],
+        "蓄力计数与 bonusActive 一致"
+    );
+    assert_eq!(
+        replay_user["building"]["rooms"]["WORKSHOP"]["slot_32"]["statistic"],
+        live_user["building"]["rooms"]["WORKSHOP"]["slot_32"]["statistic"],
+        "无副产物计数一致"
     );
 }

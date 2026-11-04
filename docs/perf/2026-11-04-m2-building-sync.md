@@ -1167,5 +1167,52 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 ### 偏离 / 未实现
 
 - 参考实现里 `formulaId` 缺失会回退到 `rooms.MANUFACTURE[slot].formulaId`（它自己的 bug）——本端不复制。
-- 副产物概率、`ws_bonus` 蓄力、心情恢复计数、任务事件均未做；这些都需要先把随机结果写进 WAL 再重放。
+- 副产物概率、`ws_bonus` 蓄力、心情恢复计数见下一节（B 第十切片已补）；`workshop_formula_drop` 与资源点倍率仍未做。
 - `nian` 的「相应配方全部 +2」类技能不投影成本（保持基础值），与参考实现的未覆盖范围一致。
+
+## B 第十切片：加工站合成副产物（概率 / 蓄力 / 恢复计数）
+
+### 语义（对齐 `manufacture.ts#workshopSynthesis` 与 `workshop-prob.ts#extraOutcomeMultiplier`）
+
+| 机制 | 规则 |
+| --- | --- |
+| 副产物概率 | `outcomeRate = min(1, ExtraOutcomeRate × mult)`；`mult` 只取描述含「副产品的产出概率」的技能，
+| | 目标 `F_*` 需匹配配方 `BuffType`(W_*)，锚点子句（到 `，,；;。`）第一个 `<@cc.vup/vdown>` 百分比 `/100`，
+| | `宿舍内每有` 时按宿舍在岗低心情人数（`ap < 4 点 = 1 440 000`）放大，同组去 `[xxx]` 取最高后连乘，中性 1 |
+| 命中抽奖 | 按 `ExtraOutcomeGroup` 的 `Weight`（内容包省略 = 1）加权抽一件，产出 `ItemCount` |
+| `ws_bonus` 蓄力 | `WorkshopBonus`：charId → `ws_bonus{tier}_{threshold}`（真实内容包只有 `char_4019_ncdeer`）；
+| | 每次合成 `cur+1`，满 `total` 时 `bonusActive = 1`；`bonusActive == 1` 时下一次必出副产物、
+| | 首个蓄力位重置为 `[0,total]`、其余 `cur+1`、`bonusActive` 归 0 |
+| 恢复计数 | `workshop_formula_recovery`（每 N 次没有副产物 → 恢复自身一次配方心情）：
+| | `total = statistic.noAddition + 本次无副产物次数`；`triggers = total / N`；`statistic.noAddition = total % N`；
+| | `ap = min(8 640 000, ap + apCostPer × triggers)` |
+| 随机可重放 | WAL 仍只记 `{formulaId, times}`；种子 = FNV-1a(uid, 记录 seq, ts, formulaId, times)，splitmix64 出浮点；
+| | 实时与重放同种子、同前置状态 ⇒ 结果逐字一致（无持久化分片用进程内计数器补 seq） |
+| 涣散/空站 | `ap <= 0` 或没有进驻干员：概率锁定 0、不扣心情，但蓄力计数照常推进（与参考 `canBonus` 一致） |
+
+### 合成用例（真实内容包 + 真实存档种子，`FixedRng` 控制随机序列）
+
+| 场景 | 断言 |
+| --- | --- |
+| formula 1 ×2，roll `0.0`（必中） | 副产物池只有 3112：`3112 = 100 − 4 + 2`、`3131 = 2` |
+| formula 1 ×3，roll `0.99`（不中） | `3112 10 → 4`、`3131 = 3`、gold −2 400、干员心情 −3 点（既有断言保持） |
+| ncdeer 预置 `ws_bonus1_40 = [39,40]`、`bonusActive = 0` | 第一单：蓄力写回 `[40,40]`、`bonusActive = 1`（本次不出副产物）；
+| | 第二单：charged ⇒ 即使 roll 0.99 也必出 3112，蓄力回 `[0,40]`、`bonusActive = 0` |
+| thorns（每 2 次无副产品恢复一次心情）两次 roll 0.99 | `ap = 8 640 000 − 720 000 + 360 000`、`noAddition = 0`；
+| | 预置 `noAddition = 1` 后再两次 → `noAddition = 1`、再回补 360 000 |
+| 真实存档（加工站空槽） | 概率锁定 0、无蓄力、无恢复：`identity` 仍 **193 017 B** → `wire` **27 915 B**（与切片前逐字节一致） |
+
+### 测试
+
+- `crates/dtnext-rules/tests/workshop_synth.rs` **9** 个（原 6 个改为 `FixedRng` 关闭概率；新增必中、蓄力满格必出、恢复计数）。
+- `crates/dtnext-shard/tests/workshop_synthesis.rs` **5** 个（新增 `guaranteed_bonus_outcome_survives_crash_and_wal_replay`：
+  预置 `bonusActive = 1` 的种子合成两单后 drop 模拟 kill -9，重建后背包/心情/蓄力/`statistic` 与崩溃前逐字段相等）。
+- 全仓 **368 passed / 0 failed / 68 suites**；`cargo build --workspace --all-targets` 0 warning。
+- 冒烟：`SMOKE OK` / `SMOKE-MULTI OK` / `SMOKE-RECOVERY OK`（recovered 424 ms）/ `SMOKE-BUILDING OK`
+  （startup 464 ms、identity 193 017 B → wire 27 915 B、第 17 段合成 1948→1942、0→3、gold −2 400 不变）。
+
+### 偏离 / 未实现
+
+- 参考实现的 `workshop_formula_drop`（指定 `T{档}` 品质副产物）、资源点（人间烟火）相关概率倍率与阈值条件未做。
+- 同一玩家同一秒重复同样的合成请求可能得到相同随机结果（种子不含请求计数器）；只在无持久化分片下用进程内计数器补 seq。
+- 任务事件（`HasRoom` 等）不实现。

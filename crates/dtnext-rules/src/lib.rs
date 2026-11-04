@@ -56,8 +56,11 @@ pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,
 };
 pub use workshop_synth::{
-    effective_ap_cost, effective_gold_cost, formula_unlocked, load_workshop_formulas,
-    workshop_synthesis, FormulaCost, SynthesisOutcome, UnlockRoom, UnlockStage, WorkshopFormula,
+    apply_workshop_synthesis, effective_ap_cost, effective_gold_cost, extra_outcome_multiplier,
+    formula_unlocked, load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis,
+    synthesis_seed, workshop_synthesis, ws_bonus_threshold, ExtraOutcomeItem, FormulaCost,
+    SeededRng, SynthesisOutcome, SynthesisPlan, UnlockRoom, UnlockStage, WorkshopFormula,
+    WorkshopRng,
 };
 
 
