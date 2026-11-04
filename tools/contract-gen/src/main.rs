@@ -30,6 +30,128 @@ struct Manifest {
     endpoints: Vec<EndpointDef>,
 }
 
+
+/// 请求体描述：决定生成的 `parse` 的宽松程度与字段提取方式。
+#[derive(Debug, Clone, Deserialize)]
+struct BodyDef {
+    /// lenient | nullable-object | optional-object | strict-object
+    mode: String,
+    #[serde(default)]
+    fields: Vec<FieldDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct FieldDef {
+    /// Rust 字段名（snake_case），生成到请求 struct 上。
+    name: String,
+    /// JSON 线名：第一个是主名，其余是客户端版本差异的兼容别名。
+    wire: Vec<String>,
+    /// string | string-or-number | i64 | i64-list | string-list
+    ty: String,
+    #[serde(default)]
+    required: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GenBodyMode {
+    Lenient,
+    NullableObject,
+    OptionalObject,
+    StrictObject,
+}
+
+impl GenBodyMode {
+    fn parse(raw: &str) -> Result<Self> {
+        match raw {
+            "lenient" => Ok(Self::Lenient),
+            "nullable-object" => Ok(Self::NullableObject),
+            "optional-object" => Ok(Self::OptionalObject),
+            "strict-object" => Ok(Self::StrictObject),
+            other => bail!("unsupported body mode: {other}"),
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Lenient => "lenient",
+            Self::NullableObject => "nullable-object",
+            Self::OptionalObject => "optional-object",
+            Self::StrictObject => "strict-object",
+        }
+    }
+    fn rust(self) -> &'static str {
+        match self {
+            Self::Lenient => "BodyMode::Lenient",
+            Self::NullableObject => "BodyMode::NullableObject",
+            Self::OptionalObject => "BodyMode::OptionalObject",
+            Self::StrictObject => "BodyMode::StrictObject",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldTy {
+    Str,
+    StrOrNumber,
+    I64,
+    I64List,
+    StringList,
+}
+
+impl FieldTy {
+    fn parse(raw: &str) -> Result<Self> {
+        match raw {
+            "string" => Ok(Self::Str),
+            "string-or-number" => Ok(Self::StrOrNumber),
+            "i64" => Ok(Self::I64),
+            "i64-list" => Ok(Self::I64List),
+            "string-list" => Ok(Self::StringList),
+            other => bail!("unsupported body field type: {other}"),
+        }
+    }
+    fn rust_type(self, optional: bool) -> &'static str {
+        let base = match self {
+            Self::Str | Self::StrOrNumber => "String",
+            Self::I64 => "i64",
+            Self::I64List => "Vec<i64>",
+            Self::StringList => "Vec<String>",
+        };
+        if !optional {
+            return base;
+        }
+        match self {
+            Self::Str | Self::StrOrNumber => "Option<String>",
+            Self::I64 => "Option<i64>",
+            Self::I64List => "Option<Vec<i64>>",
+            Self::StringList => "Option<Vec<String>>",
+        }
+    }
+    fn accessor(self, required: bool) -> &'static str {
+        match (self, required) {
+            (Self::Str, false) => "string",
+            (Self::Str, true) => "required_string",
+            (Self::StrOrNumber, false) => "string_or_number",
+            (Self::StrOrNumber, true) => "required_string",
+            (Self::I64, false) => "i64",
+            (Self::I64, true) => "required_i64",
+            (Self::I64List, false) => "i64_list",
+            (Self::I64List, true) => "required_i64_list",
+            (Self::StringList, false) => "string_list",
+            (Self::StringList, true) => "required_string_list",
+        }
+    }
+}
+
+struct BodyRow {
+    mode: GenBodyMode,
+    fields: Vec<FieldRow>,
+}
+
+struct FieldRow {
+    name: String,
+    wire: Vec<String>,
+    ty: FieldTy,
+    required: bool,
+}
 #[derive(Debug, Clone, Deserialize)]
 struct EndpointDef {
     service: String,
@@ -45,6 +167,9 @@ struct EndpointDef {
     state: String,
     #[serde(default)]
     source: String,
+    /// 请求体描述（可选）：有它才生成 parse 与字段提取。
+    #[serde(default)]
+    body: Option<BodyDef>,
 }
 
 fn default_state() -> String {
@@ -104,6 +229,15 @@ impl Envelope {
     }
 }
 
+fn is_rust_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
 fn normalize_service(raw: &str) -> String {
     if raw.starts_with('/') {
         raw.to_string()
@@ -122,6 +256,7 @@ struct Row {
     priority: u8,
     implemented: bool,
     source: String,
+    body: Option<BodyRow>,
 }
 
 fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
@@ -136,6 +271,51 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             bail!("duplicate endpoint: {} {}", method.as_str(), e.path);
         }
         let envelope = Envelope::parse(&e.envelope)?;
+        let body = match &e.body {
+            None => None,
+            Some(def) => {
+                if e.request.is_none() {
+                    bail!("endpoint {} declares a body but no request type", e.path);
+                }
+                let mode = GenBodyMode::parse(&def.mode)?;
+                let mut fields = Vec::with_capacity(def.fields.len());
+                let mut seen_names: BTreeSet<String> = BTreeSet::new();
+                let mut seen_wire: BTreeSet<String> = BTreeSet::new();
+                for f in &def.fields {
+                    if !is_rust_ident(&f.name) {
+                        bail!("body field name must be a snake_case Rust identifier: {}", f.name);
+                    }
+                    if !seen_names.insert(f.name.clone()) {
+                        bail!("duplicate body field in {}: {}", e.path, f.name);
+                    }
+                    if f.wire.is_empty() {
+                        bail!("body field {} in {} needs at least one wire name", f.name, e.path);
+                    }
+                    for wire in &f.wire {
+                        if wire.is_empty() {
+                            bail!("body field {} in {} has an empty wire name", f.name, e.path);
+                        }
+                        if !seen_wire.insert(wire.clone()) {
+                            bail!("duplicate wire name {wire} in {}", e.path);
+                        }
+                    }
+                    if f.required && matches!(FieldTy::parse(&f.ty)?, FieldTy::StrOrNumber) {
+                        // 参考实现里这些字段都不是必填；留着以防以后写错。
+                        bail!("required string-or-number field is not supported: {}", f.name);
+                    }
+                    fields.push(FieldRow {
+                        name: f.name.clone(),
+                        wire: f.wire.clone(),
+                        ty: FieldTy::parse(&f.ty)?,
+                        required: f.required,
+                    });
+                }
+                if mode == GenBodyMode::StrictObject && fields.is_empty() {
+                    bail!("strict-object body in {} has no fields", e.path);
+                }
+                Some(BodyRow { mode, fields })
+            }
+        };
         rows.push(Row {
             service: normalize_service(&e.service),
             path: e.path.clone(),
@@ -146,6 +326,7 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             priority: e.priority,
             implemented: e.state == "implemented",
             source: e.source.clone(),
+            body,
         });
     }
     rows.sort_by(|a, b| {
@@ -209,7 +390,79 @@ fn render(manifest: &Manifest) -> Result<String> {
     out.push_str("}\n\n");
     out.push_str("/// 已实现端点（M0 用于状态页/验收）。\n");
     out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
+    render_requests(&rows, &mut out)?;
     Ok(out)
+}
+
+/// 生成 request 模块：每个带 body 描述的端点一个请求 struct + parse。
+fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
+    let bodied: Vec<(&Row, &BodyRow)> = rows
+        .iter()
+        .filter_map(|row| row.body.as_ref().map(|body| (row, body)))
+        .collect();
+    if bodied.is_empty() {
+        return Ok(());
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    out.push_str("\n/// 请求体类型与解析：字段别名、缺省语义、类型校验都由这里生成。\n");
+    out.push_str("pub mod request {\n");
+    out.push_str("    use crate::body::{Body, BodyError, BodyMode};\n");
+    for (row, body) in &bodied {
+        let name = row
+            .request
+            .as_deref()
+            .context("body without request type")?;
+        if !seen.insert(name) {
+            bail!("duplicate request type in body declarations: {name}");
+        }
+        out.push_str(&format!(
+            "\n    /// {} 的请求体（{}；body mode {}）。\n",
+            row.path,
+            name,
+            body.mode.as_str()
+        ));
+        out.push_str("    #[derive(Debug, Clone, Default, PartialEq)]\n");
+        out.push_str(&format!("    pub struct {name} {{\n"));
+        for field in &body.fields {
+            out.push_str(&format!(
+                "        pub {}: {},\n",
+                field.name,
+                field.ty.rust_type(!field.required)
+            ));
+        }
+        out.push_str("    }\n\n");
+        out.push_str(&format!("    impl {name} {{\n"));
+        out.push_str(&format!(
+            "        pub const BODY_MODE: BodyMode = {};\n\n",
+            body.mode.rust()
+        ));
+        out.push_str("        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {\n");
+        out.push_str("            let body = Body::parse(bytes, Self::BODY_MODE)?;\n");
+        if body.fields.is_empty() {
+            out.push_str("            Ok(Self::default())\n");
+        } else {
+            out.push_str("            Ok(Self {\n");
+            for field in &body.fields {
+                let aliases = field
+                    .wire
+                    .iter()
+                    .map(|w| format!("{w:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!(
+                    "                {}: body.{}(&[{}])?,\n",
+                    field.name,
+                    field.ty.accessor(field.required),
+                    aliases
+                ));
+            }
+            out.push_str("            })\n");
+        }
+        out.push_str("        }\n");
+        out.push_str("    }\n");
+    }
+    out.push_str("}\n");
+    Ok(())
 }
 
 fn main() -> Result<()> {

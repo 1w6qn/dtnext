@@ -75,3 +75,103 @@ pub fn find_by_service(service: &str) -> Option<&'static Endpoint> {
 pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {
     ENDPOINTS.iter().filter(|e| e.implemented)
 }
+
+/// 请求体类型与解析：字段别名、缺省语义、类型校验都由这里生成。
+pub mod request {
+    use crate::body::{Body, BodyError, BodyMode};
+
+    /// /account/login 的请求体（LoginRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct LoginRequest {
+        pub token: Option<String>,
+    }
+
+    impl LoginRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
+            })
+        }
+    }
+
+    /// /building/assignChar 的请求体（AssignCharRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AssignCharRequest {
+        pub room_slot_id: String,
+        pub char_inst_ids: Vec<i64>,
+    }
+
+    impl AssignCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                room_slot_id: body.required_string(&["roomSlotId"])?,
+                char_inst_ids: body.required_i64_list(&["charInstIdList"])?,
+            })
+        }
+    }
+
+    /// /building/batchChangeWorkChar 的请求体（BatchChangeWorkCharRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BatchChangeWorkCharRequest {
+        pub room_slot_id: Option<String>,
+        pub char_inst_ids: Option<Vec<i64>>,
+    }
+
+    impl BatchChangeWorkCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                room_slot_id: body.string(&["roomSlotId", "slotId"])?,
+                char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
+            })
+        }
+    }
+
+    /// /building/settleManufacture 的请求体（SettleManufactureRequest；body mode nullable-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SettleManufactureRequest {
+        pub room_slot_ids: Option<Vec<String>>,
+        pub supplement: Option<i64>,
+    }
+
+    impl SettleManufactureRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::NullableObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                room_slot_ids: body.string_list(&["roomSlotIdList"])?,
+                supplement: body.i64(&["supplement"])?,
+            })
+        }
+    }
+
+    /// /user/useItem 的请求体（UseItemRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseItemRequest {
+        pub item_id: String,
+        pub inst_id: Option<String>,
+        pub count: Option<i64>,
+    }
+
+    impl UseItemRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.string_or_number(&["instId"])?,
+                count: body.i64(&["cnt", "count"])?,
+            })
+        }
+    }
+}

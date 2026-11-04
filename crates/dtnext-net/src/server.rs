@@ -83,13 +83,10 @@ async fn handle(
 
         match path.as_str() {
             "/account/login" => {
-                let token = serde_json::from_slice::<serde_json::Value>(&body)
+                // body 描述与字段提取来自契约（contracts/endpoints.json 的 body 段）。
+                let token = dtnext_contract::request::LoginRequest::parse(&body)
                     .ok()
-                    .and_then(|v| {
-                        v.get("token")
-                            .and_then(|t| t.as_str())
-                            .map(|s| s.to_string())
-                    })
+                    .and_then(|req| req.token)
                     .unwrap_or_default();
                 return Ok(json_ok(state.login_body(&token).into_bytes()));
             }
@@ -155,7 +152,9 @@ async fn handle(
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
                 };
-                let Some((room_slot_ids, supplement)) = parse_settle_manufacture(&body) else {
+                let Some(req) =
+                    dtnext_contract::request::SettleManufactureRequest::parse(&body).ok()
+                else {
                     return Ok(json_status(
                         StatusCode::BAD_REQUEST,
                         "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
@@ -168,8 +167,8 @@ async fn handle(
                 let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleManufacture {
                     uid: uid_for_shard,
                     now,
-                    room_slot_ids,
-                    supplement,
+                    room_slot_ids: req.room_slot_ids.unwrap_or_default(),
+                    supplement: req.supplement.unwrap_or(0),
                     reply,
                 })
                 .await;
@@ -179,7 +178,7 @@ async fn handle(
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
                 };
-                let Some((room_slot_id, char_inst_ids)) = parse_assign_char(&body) else {
+                let Some(req) = dtnext_contract::request::AssignCharRequest::parse(&body).ok() else {
                     return Ok(json_status(
                         StatusCode::BAD_REQUEST,
                         "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
@@ -192,8 +191,8 @@ async fn handle(
                 let out = send_to_shard(&state, &uid, |reply| ShardRequest::AssignChar {
                     uid: uid_for_shard,
                     now,
-                    room_slot_id,
-                    char_inst_ids,
+                    room_slot_id: req.room_slot_id,
+                    char_inst_ids: req.char_inst_ids,
                     reply,
                 })
                 .await;
@@ -203,7 +202,9 @@ async fn handle(
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
                 };
-                let Some((room_slot_id, char_inst_ids)) = parse_batch_change_work_char(&body) else {
+                let Some(req) =
+                    dtnext_contract::request::BatchChangeWorkCharRequest::parse(&body).ok()
+                else {
                     return Ok(json_status(
                         StatusCode::BAD_REQUEST,
                         "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
@@ -216,8 +217,8 @@ async fn handle(
                 let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchChangeWorkChar {
                     uid: uid_for_shard,
                     now,
-                    room_slot_id,
-                    char_inst_ids,
+                    room_slot_id: req.room_slot_id,
+                    char_inst_ids: req.char_inst_ids,
                     reply,
                 })
                 .await;
@@ -228,7 +229,7 @@ async fn handle(
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
                 };
-                let Some((item_id, inst_id, count)) = parse_use_item(&body) else {
+                let Some(req) = dtnext_contract::request::UseItemRequest::parse(&body).ok() else {
                     return Ok(json_status(
                         StatusCode::BAD_REQUEST,
                         "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
@@ -241,9 +242,9 @@ async fn handle(
                 let msg = ShardRequest::UseItem {
                     uid: uid.clone(),
                     now,
-                    item_id,
-                    inst_id,
-                    count,
+                    item_id: req.item_id,
+                    inst_id: req.inst_id,
+                    count: req.count.unwrap_or(0),
                     reply: tx,
                 };
                 if state.handle_for(&uid).send(msg).is_err() {
@@ -265,136 +266,6 @@ async fn handle(
 /// 校验请求凭据并返回玩家 uid。
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
     state.authenticate(auth_uid(req).as_deref(), auth_secret(req).as_deref())
-}
-
-/// 解析 useItem 请求体：{itemId, instId?, cnt|count}（数量可为数字或数字字符串）。
-fn parse_use_item(body: &[u8]) -> Option<(String, Option<String>, i64)> {
-    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let item_id = value.get("itemId").and_then(|v| v.as_str())?.to_string();
-    let inst_id = match value.get("instId") {
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
-        _ => None,
-    };
-    let count = value
-        .get("cnt")
-        .or_else(|| value.get("count"))
-        .and_then(|v| match v {
-            serde_json::Value::Number(n) => n.as_i64(),
-            serde_json::Value::String(s) => s.parse().ok(),
-            _ => None,
-        })
-        .unwrap_or(0);
-    Some((item_id, inst_id, count))
-}
-
-/// 解析 settleManufacture 请求体：{roomSlotIdList?: string[], supplement?: number}。
-/// 空 body / null 视为默认值（参考 schema 两个字段都可选）。
-fn parse_settle_manufacture(body: &[u8]) -> Option<(Vec<String>, i64)> {
-    let text = std::str::from_utf8(body).ok()?.trim();
-    if text.is_empty() {
-        return Some((Vec::new(), 0));
-    }
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    if value.is_null() {
-        return Some((Vec::new(), 0));
-    }
-    let room_slot_ids = match value.get("roomSlotIdList") {
-        None | Some(serde_json::Value::Null) => Vec::new(),
-        Some(serde_json::Value::Array(list)) => list
-            .iter()
-            .filter_map(|item| item.as_str().map(str::to_string))
-            .collect(),
-        _ => return None,
-    };
-    let supplement = match value.get("supplement") {
-        None | Some(serde_json::Value::Null) => 0,
-        Some(serde_json::Value::Number(number)) => number.as_i64()?,
-        _ => return None,
-    };
-    Some((room_slot_ids, supplement))
-}
-
-/// 解析 assignChar 请求体：{roomSlotId: string, charInstIdList: number[]}。
-///
-/// 参考实现缺字段时返回业务错误 {result:1}；这里按 M0 的错误表返回 400（字段确实非法），
-/// 未知房间槽位则交给规则层做 200 空 delta 的兼容处理。
-fn parse_assign_char(body: &[u8]) -> Option<(String, Vec<i64>)> {
-    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let room_slot_id = value
-        .get("roomSlotId")
-        .and_then(|item| item.as_str())?
-        .to_string();
-    let list = value.get("charInstIdList")?.as_array()?;
-    let mut char_inst_ids = Vec::with_capacity(list.len());
-    for item in list {
-        let id = match item {
-            serde_json::Value::Number(number) => number.as_i64()?,
-            serde_json::Value::String(text) => text.parse().ok()?,
-            _ => return None,
-        };
-        char_inst_ids.push(id);
-    }
-    Some((room_slot_id, char_inst_ids))
-}
-
-/// 解析 batchChangeWorkChar 请求体：官方客户端"换班"按钮发空体 {}（全局自动换班）。
-///
-/// 兼容字段变体（对齐参考实现 building.schema.ts）：roomSlotId|slotId = string，
-/// charInstIdList|charInstIds|list = number[]；字段可缺省。空体 / null / {} → (None, None)，
-/// 字段类型不对 → None（400）。数字字符串也接受（客户端旧版本）。
-fn parse_batch_change_work_char(body: &[u8]) -> Option<(Option<String>, Option<Vec<i64>>)> {
-    let trimmed = trim_ascii(body);
-    if trimmed.is_empty() {
-        return Some((None, None));
-    }
-    let value: serde_json::Value = serde_json::from_slice(trimmed).ok()?;
-    if value.is_null() {
-        return Some((None, None));
-    }
-    let object = value.as_object()?;
-    let room_slot_id = match object
-        .get("roomSlotId")
-        .or_else(|| object.get("slotId"))
-    {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::String(text)) => Some(text.clone()),
-        _ => return None,
-    };
-    let list_value = object
-        .get("charInstIdList")
-        .or_else(|| object.get("charInstIds"))
-        .or_else(|| object.get("list"));
-    let char_inst_ids = match list_value {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::Array(items)) => {
-            let mut ids = Vec::with_capacity(items.len());
-            for item in items {
-                let id = match item {
-                    serde_json::Value::Number(number) => number.as_i64()?,
-                    serde_json::Value::String(text) => text.parse().ok()?,
-                    _ => return None,
-                };
-                ids.push(id);
-            }
-            Some(ids)
-        }
-        _ => return None,
-    };
-    Some((room_slot_id, char_inst_ids))
-}
-
-/// 去掉首尾 ASCII 空白（空 body 与只有空白的 body 等价）。
-fn trim_ascii(body: &[u8]) -> &[u8] {
-    let mut start = 0;
-    let mut end = body.len();
-    while start < end && body[start].is_ascii_whitespace() {
-        start += 1;
-    }
-    while end > start && body[end - 1].is_ascii_whitespace() {
-        end -= 1;
-    }
-    &body[start..end]
 }
 
 fn auth_uid(req: &Request<Incoming>) -> Option<String> {
