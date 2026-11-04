@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "note": "统一错误响应：dtnext-net 直接按 code 生成响应，body 与旧实现逐字节一致。只收录 JSON 错误；404 仍是 Express 默认 HTML（动态插入 method/path）。",
+  "errors": [
+    {
+      "code": "BAD_REQUEST",
+      "status": 400,
+      "body": "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}",
+      "note": "请求体解析失败（body 段契约校验不通过）"
+    },
+    {
+      "code": "MISSING_SECRET",
+      "status": 401,
+      "body": "{\"status\":401,\"msg\":\"未登录（缺少 secret）\"}",
+      "note": "缺少/错误的 uid 或 secret"
+    },
+    {
+      "code": "SHARD_UNAVAILABLE",
+      "status": 503,
+      "body": "{\"status\":503,\"msg\":\"shard unavailable\"}",
+      "note": "分片线程已退出或通道关闭"
+    }
+  ]
+}

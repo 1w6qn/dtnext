@@ -10,8 +10,8 @@ pub mod generated;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
-    all, find_by_path, find_by_service, find_endpoint, implemented, request, surface, types,
-    Endpoint, EnvelopeKind, Handler, Method,
+    all, errors, find_by_path, find_by_service, find_endpoint, implemented, request, surface,
+    types, Endpoint, EnvelopeKind, Handler, Method,
 };
 
 #[cfg(test)]
@@ -650,5 +650,68 @@ mod tests {
             types::find("/building/addPresetQueue").map(|mapping| mapping.confidence),
             Some("exact")
         );
+    }
+
+    #[test]
+    fn success_status_comes_from_the_manifest() {
+        let accepted: Vec<&str> = implemented()
+            .filter(|endpoint| endpoint.status == 202)
+            .map(|endpoint| endpoint.path)
+            .collect();
+        assert_eq!(
+            accepted,
+            vec![
+                "/building/batchChangeWorkChar",
+                "/building/completeUpgradeRoom",
+                "/building/useOnePresetQueue",
+            ]
+        );
+        for endpoint in implemented() {
+            assert!(
+                matches!(endpoint.status, 200 | 202),
+                "{} declares unsupported status {}",
+                endpoint.path,
+                endpoint.status
+            );
+        }
+        // planned 端点保留默认 200（还没有实现，状态码没意义）。
+        assert!(all()
+            .iter()
+            .filter(|endpoint| !endpoint.implemented)
+            .all(|endpoint| endpoint.status == 200));
+    }
+
+    #[test]
+    fn error_definitions_match_the_legacy_bodies() {
+        assert_eq!(errors::ALL.len(), 3);
+        let bad = errors::find("BAD_REQUEST").expect("bad request");
+        assert_eq!(bad.status, 400);
+        assert_eq!(
+            errors::body_bytes(*bad),
+            "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}".as_bytes()
+        );
+        let missing = errors::find("MISSING_SECRET").expect("missing secret");
+        assert_eq!(missing.status, 401);
+        assert_eq!(
+            errors::body_bytes(*missing),
+            "{\"status\":401,\"msg\":\"未登录（缺少 secret）\"}".as_bytes()
+        );
+        let unavailable = errors::find("SHARD_UNAVAILABLE").expect("shard unavailable");
+        assert_eq!(unavailable.status, 503);
+        assert_eq!(
+            errors::body_bytes(*unavailable),
+            "{\"status\":503,\"msg\":\"shard unavailable\"}".as_bytes()
+        );
+        // 错误码唯一、状态码都是 4xx/5xx、body 是 JSON 对象。
+        let mut codes: Vec<&str> = errors::ALL.iter().map(|def| def.code).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), errors::ALL.len());
+        for def in errors::ALL {
+            assert!((400..=599).contains(&def.status));
+            let parsed: serde_json::Value = serde_json::from_str(def.body).expect("json body");
+            assert!(parsed.is_object());
+        }
+        assert!(errors::find("NOPE").is_none());
     }
 }

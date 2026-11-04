@@ -476,7 +476,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   delete/edit 下标语义与越界空 delta、同值 edit 空 delta、drop 模拟崩溃后 WAL 重放、两玩家队列互不影响）、
   `crates/dtnext-net/tests/preset_queue_crud_http.rs`（4 个：200 + delta 无 gzip 且无 ts、空体/别名/缺 queue/同值 edit 空 delta、
   6 种畸形 body 400、三端点 401）；
-  `dtnext-contract` 现共 33 个契约测试（新增手工覆盖标记 for useOnePresetQueue + 端点接线/空体可解析/别名 + 预设队列 CRUD 接线）。
+  `dtnext-contract` 现共 35 个契约测试（新增手工覆盖标记 for useOnePresetQueue + 端点接线/空体可解析/别名 + 预设队列 CRUD 接线 + 错误定义字节/202 集合）。
   全仓 **263 passed / 0 failed / 52 suites**。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
@@ -716,6 +716,18 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   为什么启发式匹配不到），生成期校验 path 必须在服务码面里、类必须在扫描到的类清单里；覆盖后该条 confidence 记
   `manual-override`、type-map stats 记 `manual_overrides` 计数（当前 1 条），契约测试断言覆盖条目与字段清单。
   这是 166 条未匹配路径的现实出口：人工核对 + 留证据，而不是放宽启发式。
+- **统一错误响应与成功状态码生成（B 第七步）**：`dtnext-net` 里最后两块手写常量也搬进契约——新增
+  `contracts/errors.json`（`{ version, errors: [{ code, status, body, note }] }`，body 必须与旧实现**逐字节一致**），
+  生成 `dtnext_contract::errors`:
+  `ErrorDef { code, status, body }` + `BAD_REQUEST` / `MISSING_SECRET` / `SHARD_UNAVAILABLE` + `ALL` / `find(code)` /
+  `body_bytes(def)`；`dtnext-net` 的 `bad_request()` / `unauthorized()` / `service_unavailable()` 全部改为
+  `error_response(errors::XXX)`，状态码与 body 都不再是代码里的字面量。
+  端点表的 `status` 字段（200 默认 / 202）也进生成物：`Endpoint { status }`，`dtnext-net` 的成功响应统一走
+  `shard_reply(result, endpoint.status)`（`202` → `ACCEPTED`，其余 `OK`），原先 `shard_response` / `shard_accepted`
+  两个分支合并；目前声明 202 的三个端点：batchChangeWorkChar / completeUpgradeRoom / useOnePresetQueue。
+  生成期校验：错误码必须 `UPPER_SNAKE` 且唯一、status 必须 4xx/5xx、body 必须是 JSON 对象；端点 status 只接受
+  `200`/`202`。契约测试 `success_status_comes_from_the_manifest`、`error_definitions_match_the_legacy_bodies`
+  锁住这三条错误 body 的字节与 202 集合（`contracts/errors.json` 与 `contracts/endpoints.json` 是唯一事实来源）。
 
 ## 数据查询（dtnext-data）
 
@@ -740,6 +752,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 主键索引 sidecar（schema 驱动，54 表 / 258 容器 / 102,671 键）
 - [x] dtnext-data：mmap 内容包 + 索引二分查找（probe 验证）
 - [x] contract-gen 骨架（8 端点、生成器 + 契约 crate + 接入 net）
+- [x] 契约：统一错误响应与成功状态码生成（contracts/errors.json 3 条错误定义；端点 status 200/202；21 端点 / 19 覆盖服务码）
 - [x] login / syncData 全量路径（dtnext-state 桥接导入旧存档；release 4.1-4.8ms / 1.32MB）
 - [x] syncStatus / syncPushMessage（空增量 + ts / now-next 时间窗）
 - [x] syncData identity/gzip 字节缓存：identity 缓存命中 ~1.5ms；gzip 215,770B（16.3%）命中 ~0.6-1.1ms
@@ -826,8 +839,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 33、rules mood 24 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 + room_ap_cost 2
-  （全仓 **299 passed / 0 failed / 58 suites**，提交前实测）
+  contract 35、rules mood 24 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 + room_ap_cost 2
+  （全仓 **301 passed / 0 failed / 58 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；

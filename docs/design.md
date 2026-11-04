@@ -335,7 +335,21 @@
 > 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`，
 > 为下一步生成响应类型/编码器准备好字段契约。
 >
-> 仍未做：响应类型与编码器生成（字段清单已有，缺 JSON 编码约定与 pivot 校验）、校验器（范围/枚举）、错误码枚举；
+> **B 第七步（2026-11-04）：统一错误响应与成功状态码生成**. `dtnext-net` 里最后两块手写常量也搬进契约：
+>
+> - `contracts/errors.json` 收 3 条 JSON 错误（`{ code, status, body, note }`，body 与旧实现**逐字节一致**）→
+>   生成 `dtnext_contract::errors`：`ErrorDef { code, status, body }` + `BAD_REQUEST`/`MISSING_SECRET`/
+>   `SHARD_UNAVAILABLE` + `ALL`/`find(code)`/`body_bytes(def)`；`dtnext-net` 的 `bad_request()`/`unauthorized()`/
+>   `service_unavailable()` 改为 `error_response(errors::XXX)`。生成期校验：code 为 UPPER_SNAKE 且唯一、
+>   status ∈ 4xx/5xx、body 必须是 JSON 对象。
+> - 端点表的 `status`（200 默认 / 202）进入生成物 `Endpoint { status }`；成功响应统一走
+>   `shard_reply(result, endpoint.status)`（202 → ACCEPTED，其余 OK），旧的 `shard_response`/`shard_accepted`
+>   双分支合并。声明 202 的三个端点：batchChangeWorkChar / completeUpgradeRoom / useOnePresetQueue（与抓包一致）。
+> - 404 仍是 Express 默认 HTML（body 里动态插入 method/path），不适合静态表，继续手写。
+> - 契约测试锁住三条错误 body 的字节、202 集合与"实现端点的 status 只能是 200/202"。
+>
+> 仍未做：响应类型与编码器生成（字段清单已有，缺 JSON 编码约定与 pivot 校验）、校验器（范围/枚举）、
+> 记录级/业务错误码枚举（`contracts/errors.json` 目前只覆盖传输层错误，业务 `result` 仍由 handler 手写）；
 > 166 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点被 Cpp2Il 抹掉）。
 ### 6.3 生成质量验收
 

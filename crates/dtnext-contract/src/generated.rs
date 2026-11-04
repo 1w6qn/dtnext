@@ -3,6 +3,7 @@
 //! service-code manifest schema_version = 1
 //! type-map schema_version = 1 (348 paths, 177 request+response, 13 bind pairs, 13 bind hits)
 //! type-map source: reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)
+//! errors manifest schema_version = 1
 //! client scan: 23170 files / 24518 classes / 162 paths unmatched
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +84,8 @@ pub struct Endpoint {
     pub response: &'static str,
     pub envelope: EnvelopeKind,
     pub priority: u8,
+    /// 成功响应的 HTTP 状态码（200 普通端点 / 202 building 批量端点）。
+    pub status: u16,
     pub implemented: bool,
     pub source: &'static str,
     pub handler: Option<Handler>,
@@ -97,27 +100,27 @@ pub struct Endpoint {
 pub const ENDPOINT_COUNT: usize = 21;
 
 pub static ENDPOINTS: &[Endpoint] = &[
-    Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
-    Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "SyncDataResponse", envelope: EnvelopeKind::Init, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncData), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
-    Endpoint { service: "/building/addPresetQueue", path: "/building/addPresetQueue", method: Method::Post, request: Some("BuildingAddPresetQueueRequest"), response: "BuildingAddPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::AddPresetQueue), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/assignChar", path: "/building/assignChar", method: Method::Post, request: Some("BuildingAssignCharRequest"), response: "BuildingAssignCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::AssignChar), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BuildingBatchChangeWorkCharRequest"), response: "BuildingBatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BatchChangeWorkChar), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/batchRestChar", path: "/building/batchRestChar", method: Method::Post, request: Some("BuildingBatchChangeRestCharRequest"), response: "BuildingBatchChangeRestCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BatchRestChar), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/buildRoom", path: "/building/buildRoom", method: Method::Post, request: Some("BuildingBuildRoomRequest"), response: "BuildingBuildRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BuildRoom), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/changeManufactureSolution", path: "/building/changeManufactureSolution", method: Method::Post, request: Some("BuildingChangeManufactRequest"), response: "BuildingChangeManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::ChangeManufactureSolution), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/completeUpgradeRoom", path: "/building/completeUpgradeRoom", method: Method::Post, request: Some("BuildingUpgradeCompleteRoomRequest"), response: "BuildingUpgradeCompleteRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeRoom), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/degradeRoom", path: "/building/degradeRoom", method: Method::Post, request: Some("BuildingDegradeRoomRequest"), response: "BuildingDegradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::DegradeRoom), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/deletePresetQueue", path: "/building/deletePresetQueue", method: Method::Post, request: Some("BuildingDeletePresetQueueRequest"), response: "BuildingDeletePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::DeletePresetQueue), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/editPresetQueue", path: "/building/editPresetQueue", method: Method::Post, request: Some("BuildingEditPresetQueueRequest"), response: "BuildingEditPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::EditPresetQueue), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("BuildingSettleManufactRequest"), response: "BuildingSettleManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::SettleManufacture), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/upgradeRoom", path: "/building/upgradeRoom", method: Method::Post, request: Some("BuildingUpgradeRoomRequest"), response: "BuildingUpgradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeRoom), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/building/useOnePresetQueue", path: "/building/useOnePresetQueue", method: Method::Post, request: Some("BuildingUsePresetQueueRequest"), response: "BuildingUsePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::UseOnePresetQueue), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
-    Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
+    Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "SyncDataResponse", envelope: EnvelopeKind::Init, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncData), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/building/addPresetQueue", path: "/building/addPresetQueue", method: Method::Post, request: Some("BuildingAddPresetQueueRequest"), response: "BuildingAddPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AddPresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/assignChar", path: "/building/assignChar", method: Method::Post, request: Some("BuildingAssignCharRequest"), response: "BuildingAssignCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AssignChar), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BuildingBatchChangeWorkCharRequest"), response: "BuildingBatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::BatchChangeWorkChar), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/batchRestChar", path: "/building/batchRestChar", method: Method::Post, request: Some("BuildingBatchChangeRestCharRequest"), response: "BuildingBatchChangeRestCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchRestChar), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/buildRoom", path: "/building/buildRoom", method: Method::Post, request: Some("BuildingBuildRoomRequest"), response: "BuildingBuildRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuildRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/changeManufactureSolution", path: "/building/changeManufactureSolution", method: Method::Post, request: Some("BuildingChangeManufactRequest"), response: "BuildingChangeManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeManufactureSolution), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/completeUpgradeRoom", path: "/building/completeUpgradeRoom", method: Method::Post, request: Some("BuildingUpgradeCompleteRoomRequest"), response: "BuildingUpgradeCompleteRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/degradeRoom", path: "/building/degradeRoom", method: Method::Post, request: Some("BuildingDegradeRoomRequest"), response: "BuildingDegradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DegradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/deletePresetQueue", path: "/building/deletePresetQueue", method: Method::Post, request: Some("BuildingDeletePresetQueueRequest"), response: "BuildingDeletePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeletePresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/editPresetQueue", path: "/building/editPresetQueue", method: Method::Post, request: Some("BuildingEditPresetQueueRequest"), response: "BuildingEditPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::EditPresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("BuildingSettleManufactRequest"), response: "BuildingSettleManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SettleManufacture), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/upgradeRoom", path: "/building/upgradeRoom", method: Method::Post, request: Some("BuildingUpgradeRoomRequest"), response: "BuildingUpgradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/useOnePresetQueue", path: "/building/useOnePresetQueue", method: Method::Post, request: Some("BuildingUsePresetQueueRequest"), response: "BuildingUsePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::UseOnePresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
 ];
 
 /// 全部端点。
@@ -914,6 +917,39 @@ pub mod types {
         MAPPINGS.iter().find(|mapping| mapping.path == path)
     }
 }
+/// 统一错误响应：由 contracts/errors.json 生成，dtnext-net 按 code 取用。
+pub mod errors {
+    /// 一条错误响应定义（body 与旧实现逐字节一致）。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ErrorDef {
+        pub code: &'static str,
+        pub status: u16,
+        pub body: &'static str,
+    }
+
+    /// 请求体解析失败（body 段契约校验不通过）
+    pub const BAD_REQUEST: ErrorDef = ErrorDef { code: "BAD_REQUEST", status: 400, body: "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}" };
+
+    /// 缺少/错误的 uid 或 secret
+    pub const MISSING_SECRET: ErrorDef = ErrorDef { code: "MISSING_SECRET", status: 401, body: "{\"status\":401,\"msg\":\"未登录（缺少 secret）\"}" };
+
+    /// 分片线程已退出或通道关闭
+    pub const SHARD_UNAVAILABLE: ErrorDef = ErrorDef { code: "SHARD_UNAVAILABLE", status: 503, body: "{\"status\":503,\"msg\":\"shard unavailable\"}" };
+
+    /// 全部错误定义。
+    pub const ALL: &[ErrorDef] = &[BAD_REQUEST, MISSING_SECRET, SHARD_UNAVAILABLE];
+
+    /// 按错误码查找。
+    pub fn find(code: &str) -> Option<&'static ErrorDef> {
+        ALL.iter().find(|def| def.code == code)
+    }
+
+    /// 错误响应体字节（直接写进 HTTP 响应）。
+    pub fn body_bytes(def: ErrorDef) -> &'static [u8] {
+        def.body.as_bytes()
+    }
+}
+
 
 /// 请求体类型与解析：字段别名、缺省语义、类型校验都由这里生成。
 pub mod request {
