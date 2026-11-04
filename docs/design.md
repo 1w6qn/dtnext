@@ -574,7 +574,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 … 第八切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第九切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -607,7 +607,17 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 通过后扣成本、slot.state=1（建造中）、roomId/level=1、维护 building.maxLevelReached、completeConstructTime = now + max(1, Time)，
 > 并在 building.rooms[roomId][slotId] 缺失时补 {state:1}；拒绝一律 200 + 空 delta。响应 {"playerDataDelta":{...}}（identity、无 ts），
 > WAL 记 OP_BUILD_ROOM=8，重放按同一状态重新过校验（成本不会重复扣）。
-> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 60 个 building POST 端点与线索结算属后续切片。
+> 第九切片房间生命周期：`/building/upgradeRoom`（200 + delta）按「目标等级钳制 → 是否已满级 → 解锁条件 → 成本 → 电力」
+> 顺序校验后扣成本、level=target、state=1、维护 maxLevelReached，**不写 completeConstructTime**（参考实现同样不写，
+> 所以随后 complete 会立即完成）；`/building/completeUpgradeRoom`（**202** + delta）遍历 48 槽把 state=1 且
+> completeConstructTime<=now 的置 2，并**无条件**刷新 event.building 到下一个本地 04:00/16:00 边界（与 building tick
+> 共用 `dtnext-rules::reset::next_daily_boundary`）；`/building/degradeRoom`（200 + delta）在 canLevelDown=false（CONTROL 等）、
+> level<=1、或降级会增加耗电且电力不足时返回空 delta，否则 level-1/state=2 且不返还材料。解锁条件改为**位标志计数语义**
+> （实测 CONTROL#2 的 Type=11902 是多类组合，原先「类型精确等于某 flag」的判定会误判）。WAL 记
+> OP_UPGRADE_ROOM=9 / OP_COMPLETE_UPGRADE_ROOM=10 / OP_DEGRADE_ROOM=11；completeUpgradeRoom 的客户端类名是
+> BuildingUpgradeCompleteRoom*（词序倒置），类型映射加入第 2 条手工覆盖。单次延迟（debug、单连接）upgrade 成功 p50 1.44ms、
+> 满级拒绝 1.11ms、complete 202 1.20ms、degrade 1.05ms。
+> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 57 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 

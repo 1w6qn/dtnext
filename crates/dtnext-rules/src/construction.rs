@@ -1,4 +1,5 @@
-//! 房间建造切片：/building/buildRoom（建造房间 = 占一个槽位、扣成本、起建造计时）。
+//! 房间建造与生命周期切片：/building/buildRoom（建造房间 = 占一个槽位、扣成本、起建造计时）
+//! 与 /building/upgradeRoom、/building/completeUpgradeRoom、/building/degradeRoom（升级/完成/降级）。
 //!
 //! 参考实现 D:/develop/DoctorateTs/app/game/modules/building/logic/construction.ts:138-174
 //! （buildRoom）与 :176-194（_canAfford）、:245-272（_roomUnlockSatisfied）、
@@ -338,30 +339,20 @@ fn power_balance(slots: &serde_json::Map<String, Value>, package: &Package) -> i
     balance
 }
 
-/// 槽位里某房间类型的最大等级（当前等级；maxLevelReached 只用于配方解锁）。
-fn max_level_of_flag(slots: &serde_json::Map<String, Value>, flag: i64) -> i64 {
-    let mut max_level = 0;
-    for slot in slots.values() {
-        let Some(room_id) = slot.get("roomId").and_then(Value::as_str) else {
-            continue;
-        };
-        if room_id.is_empty() || room_type_flag(room_id) != Some(flag) {
-            continue;
-        }
-        let level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
-        max_level = max_level.max(level);
-    }
-    max_level
-}
-
-/// 功能房间数（roomId 非空且不是 ELEVATOR/CORRIDOR，level >= need_level）。
-fn functional_count(slots: &serde_json::Map<String, Value>, need_level: i64) -> i64 {
+/// 达到某等级的指定类型房间数（ty 是 RoomType 位标志，可与 room_type_flag 相与）。
+fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i64) -> i64 {
     let mut count = 0;
     for slot in slots.values() {
         let Some(room_id) = slot.get("roomId").and_then(Value::as_str) else {
             continue;
         };
-        if room_id.is_empty() || room_id == ELEVATOR_ROOM || room_id == CORRIDOR_ROOM {
+        if room_id.is_empty() {
+            continue;
+        }
+        let Some(flag) = room_type_flag(room_id) else {
+            continue;
+        };
+        if flag & ty == 0 {
             continue;
         }
         let level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
@@ -374,8 +365,9 @@ fn functional_count(slots: &serde_json::Map<String, Value>, need_level: i64) -> 
 
 /// 解锁条件判定：roomUnlockConds[condId].Number[*] = { Type(位标志), Level, Count }。
 ///
-/// - Type = FUNCTIONAL（3710）：功能房间数（不含电梯/走廊）达到 Level 的数量 >= Count；
-/// - 其它：该房间类型的最大等级 >= Level（同类型多项独立判定，与参考实现一致）。
+/// 每项独立判定：类型命中（room_type_flag & Type != 0）且等级 >= Level 的房间数 >= Count。
+/// Type 是 RoomType 位标志而非枚举序号（CONTROL#2 实测 11902 = 多类组合）；FUNCTIONAL=3710
+/// 天然排除中枢/电梯/走廊/私室/回收间，因此不再单独特判。
 fn unlock_satisfied(
     slots: &serde_json::Map<String, Value>,
     package: &Package,
@@ -400,13 +392,10 @@ fn unlock_satisfied(
         let ty = item.i64("Type").unwrap_or(0);
         let need_level = item.i64("Level").unwrap_or(0);
         let need_count = item.i64("Count").unwrap_or(0);
-        if ty == ROOM_TYPE_FUNCTIONAL {
-            if functional_count(slots, need_level) < need_count {
-                return false;
-            }
-            continue;
-        }
-        if max_level_of_flag(slots, ty) < need_level {
+        // Type 是 RoomType 位标志（官方数据里会出现多类组合，如 CONTROL#2 的 11902）：
+        // 语义是"达到 need_level 的、类型命中的房间数 >= need_count"。
+        // FUNCTIONAL(3710) 天然排除中枢/电梯/走廊/私室/回收间，无需特判。
+        if count_of_type(slots, ty, need_level) < need_count {
             return false;
         }
     }
@@ -502,6 +491,374 @@ fn ensure_room_object(
     // 逐字段写（set_value 的 Object 会按不透明 Raw 落盘，之后就读不进子树了）。
     state.set_i64(&["building", "rooms", room_id, room_slot_id, "state"], 1)?;
     Ok(())
+}
+
+
+// ===== 房间生命周期：升级 / 完成 / 降级 =====
+//
+// 参考实现 D:/develop/DoctorateTs/app/game/modules/building/logic/construction.ts:327-353
+// （upgradeRoom）、:362-372（completeUpgradeRoom）、:382-399（degradeRoom）。
+
+/// 房间最大等级（building_data.Rooms[roomId].Phases 长度；未知房间/无内容包返回 0）。
+pub fn room_max_level(package: &Package, room_id: &str) -> i64 {
+    let Some(room) = package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id) else {
+        return 0;
+    };
+    room.list("Phases")
+        .map(|phases| phases.len() as i64)
+        .unwrap_or(0)
+}
+
+/// 房间是否允许降级（building_data.Rooms[roomId].CanLevelDown）。
+///
+/// FlatBuffers 省略默认值：字段缺失 = false（官方数据里 CONTROL/WORKSHOP/HIRE/MEETING/
+/// TRAINING 不可降级），只有房间记录本身不存在时才按 true 容错。
+pub fn room_can_level_down(package: &Package, room_id: &str) -> bool {
+    match package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id) {
+        Some(room) => room.bool("CanLevelDown").unwrap_or(false),
+        None => true,
+    }
+}
+
+/// 升级被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpgradeReject {
+    /// 房间槽位不存在。
+    UnknownRoomSlot,
+    /// 槽位还没有房间（roomId 为空）。
+    NoRoom,
+    /// 没有升级空间（目标等级钳制后 <= 当前等级）。
+    AlreadyMaxLevel { level: i64 },
+    /// 目标等级的相位不存在（没有内容包 / 房间类型未知）。
+    UnknownPhase { target: i64 },
+    /// 解锁条件不满足（如制造站 L2/L3 需要中枢等级）。
+    UnlockUnsatisfied { cond_id: String },
+    /// 成本不足。
+    CannotAfford { id: String, need: i64, have: i64 },
+    /// 电力余额不足（升级后为负）。
+    PowerShortage {
+        balance: i64,
+        old_electricity: i64,
+        new_electricity: i64,
+    },
+}
+
+/// 一次升级的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradeOutcome {
+    /// 是否真的改了状态。
+    pub upgraded: bool,
+    pub reject: Option<UpgradeReject>,
+    /// 请求后的实际等级（被拒绝时为当前等级）。
+    pub level: i64,
+}
+
+/// 升级房间等级（对齐参考实现 upgradeRoom）。
+///
+/// 目标等级先钳制到 [1, roomMaxLevel]；没有升级空间时 no-op。通过后扣成本、
+/// slot.level=目标等级、slot.state=1（升级中，complete_upgrade_room 置 2）、
+/// 维护 building.maxLevelReached。参考实现**不**改写 completeConstructTime，
+/// 因此紧接着的 completeUpgradeRoom 会立即把它置为已完成（保持 bug 兼容）。
+pub fn upgrade_room(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    room_slot_id: &str,
+    target_level: i64,
+) -> Result<UpgradeOutcome, RuleError> {
+    let slots = slots(state);
+    let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
+        tracing::warn!(slot = room_slot_id, "upgradeRoom: unknown room slot");
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::UnknownRoomSlot),
+            level: 0,
+        });
+    };
+    let room_id = slot
+        .get("roomId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let current_level = slot
+        .get("level")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    if room_id.is_empty() {
+        tracing::warn!(slot = room_slot_id, "upgradeRoom: slot has no room");
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::NoRoom),
+            level: current_level,
+        });
+    }
+    let Some(package) = package else {
+        tracing::warn!(room = room_id, "upgradeRoom: no content package, rejecting");
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::UnknownPhase {
+                target: target_level.max(1),
+            }),
+            level: current_level,
+        });
+    };
+    let max_level = room_max_level(package, &room_id).max(1);
+    let target = target_level.max(1).min(max_level);
+    if target <= current_level {
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::AlreadyMaxLevel {
+                level: current_level,
+            }),
+            level: current_level,
+        });
+    }
+    let Some(phase) = room_phase(package, &room_id, target) else {
+        tracing::warn!(room = room_id, target, "upgradeRoom: unknown phase");
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::UnknownPhase { target }),
+            level: current_level,
+        });
+    };
+    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id) {
+        tracing::warn!(
+            slot = room_slot_id,
+            room = room_id,
+            target,
+            cond = %phase.unlock_cond_id,
+            "upgradeRoom: unlock condition not satisfied"
+        );
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::UnlockUnsatisfied {
+                cond_id: phase.unlock_cond_id.clone(),
+            }),
+            level: current_level,
+        });
+    }
+    if let Some(reject) = can_afford(state, &phase.build_cost) {
+        let BuildReject::CannotAfford { id, need, have } = reject else {
+            return Err(RuleError::internal("upgradeRoom: unexpected reject kind"));
+        };
+        tracing::warn!(slot = room_slot_id, room = room_id, id = %id, need, have, "upgradeRoom: cannot afford");
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::CannotAfford { id, need, have }),
+            level: current_level,
+        });
+    }
+    let old_electricity = room_phase(package, &room_id, current_level)
+        .map(|old| old.electricity)
+        .unwrap_or(0);
+    let new_electricity = phase.electricity;
+    let balance = power_balance(&slots, package);
+    if balance - old_electricity + new_electricity < 0 {
+        tracing::warn!(
+            slot = room_slot_id,
+            room = room_id,
+            balance,
+            old_electricity,
+            new_electricity,
+            "upgradeRoom: power shortage"
+        );
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::PowerShortage {
+                balance,
+                old_electricity,
+                new_electricity,
+            }),
+            level: current_level,
+        });
+    }
+
+    apply_cost(state, &phase.build_cost)?;
+    state.set_i64(&["building", "roomSlots", room_slot_id, "level"], target)?;
+    state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 1)?;
+    touch_max_level(state, &room_id, target)?;
+    tracing::info!(
+        slot = room_slot_id,
+        room = room_id,
+        from = current_level,
+        to = target,
+        "upgradeRoom: upgraded"
+    );
+    Ok(UpgradeOutcome {
+        upgraded: true,
+        reject: None,
+        level: target,
+    })
+}
+
+/// 完成建造/升级的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompleteOutcome {
+    /// 被置为 state=2 的槽位（按槽位名排序，便于日志/断言）。
+    pub completed: Vec<String>,
+    /// 写入 event.building 的下一个重置边界。
+    pub event_building: i64,
+}
+
+/// 完成房间建造/升级（对齐参考实现 completeUpgradeRoom）。
+///
+/// 扫描全部 roomSlots：state==1 且 completeConstructTime <= now 的槽位置 state=2；
+/// 无论是否完成，都把 event.building 刷新到下一个 04:00/16:00 边界。
+pub fn complete_upgrade_room(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<CompleteOutcome, RuleError> {
+    let slots = slots(state);
+    let mut completed = Vec::new();
+    for (slot_id, slot) in &slots {
+        let slot_state = slot.get("state").and_then(Value::as_i64).unwrap_or(0);
+        let Some(finish) = slot.get("completeConstructTime").and_then(Value::as_i64) else {
+            continue;
+        };
+        if slot_state == 1 && finish <= now {
+            completed.push(slot_id.clone());
+        }
+    }
+    completed.sort();
+    for slot_id in &completed {
+        state.set_i64(&["building", "roomSlots", slot_id, "state"], 2)?;
+    }
+    let event_building = crate::reset::next_daily_boundary(now);
+    state.set_i64(&["event", "building"], event_building)?;
+    tracing::info!(
+        completed = completed.len(),
+        event_building,
+        "completeUpgradeRoom: done"
+    );
+    Ok(CompleteOutcome {
+        completed,
+        event_building,
+    })
+}
+
+/// 降级被拒绝的原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DegradeReject {
+    UnknownRoomSlot,
+    NoRoom,
+    /// 已经是最低等级（1 级）。
+    AtMinLevel,
+    /// 该房间类型不可降级（CanLevelDown=false：控制中枢/加工站/办公室/训练室/会客室）。
+    NotDegradable,
+    /// 降级会减少供电导致电力余额为负（只对发电站这类正电量房间检查）。
+    PowerShortage {
+        balance: i64,
+        old_electricity: i64,
+        new_electricity: i64,
+    },
+}
+
+/// 一次降级的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DegradeOutcome {
+    pub degraded: bool,
+    pub reject: Option<DegradeReject>,
+    /// 降级后的等级（被拒绝时为当前等级）。
+    pub level: i64,
+}
+
+/// 降级房间等级（对齐参考实现 degradeRoom）。
+///
+/// 简化实现：不返还建造材料（参考实现同样不返还，客户端响应的 payback 恒缺省）；
+/// 降级后 state=2（已完成）。
+pub fn degrade_room(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    room_slot_id: &str,
+) -> Result<DegradeOutcome, RuleError> {
+    let slots = slots(state);
+    let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
+        tracing::warn!(slot = room_slot_id, "degradeRoom: unknown room slot");
+        return Ok(DegradeOutcome {
+            degraded: false,
+            reject: Some(DegradeReject::UnknownRoomSlot),
+            level: 0,
+        });
+    };
+    let room_id = slot
+        .get("roomId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let level = slot
+        .get("level")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    if room_id.is_empty() {
+        return Ok(DegradeOutcome {
+            degraded: false,
+            reject: Some(DegradeReject::NoRoom),
+            level,
+        });
+    }
+    if level <= 1 {
+        return Ok(DegradeOutcome {
+            degraded: false,
+            reject: Some(DegradeReject::AtMinLevel),
+            level,
+        });
+    }
+    if let Some(package) = package {
+        if !room_can_level_down(package, &room_id) {
+            tracing::warn!(slot = room_slot_id, room = room_id, "degradeRoom: not degradable");
+            return Ok(DegradeOutcome {
+                degraded: false,
+                reject: Some(DegradeReject::NotDegradable),
+                level,
+            });
+        }
+        let target = (level - 1).max(1);
+        let old_electricity = room_phase(package, &room_id, level)
+            .map(|phase| phase.electricity)
+            .unwrap_or(0);
+        let new_electricity = room_phase(package, &room_id, target)
+            .map(|phase| phase.electricity)
+            .unwrap_or(0);
+        // 只有"降级会减少供电"时才要求余额不为负（耗电房间降级只会省电）。
+        if new_electricity < old_electricity {
+            let balance = power_balance(&slots, package);
+            if balance - old_electricity + new_electricity < 0 {
+                tracing::warn!(
+                    slot = room_slot_id,
+                    room = room_id,
+                    balance,
+                    old_electricity,
+                    new_electricity,
+                    "degradeRoom: power shortage"
+                );
+                return Ok(DegradeOutcome {
+                    degraded: false,
+                    reject: Some(DegradeReject::PowerShortage {
+                        balance,
+                        old_electricity,
+                        new_electricity,
+                    }),
+                    level,
+                });
+            }
+        }
+    }
+    let target = (level - 1).max(1);
+    state.set_i64(&["building", "roomSlots", room_slot_id, "level"], target)?;
+    state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
+    tracing::info!(
+        slot = room_slot_id,
+        room = room_id,
+        from = level,
+        to = target,
+        "degradeRoom: degraded"
+    );
+    Ok(DegradeOutcome {
+        degraded: true,
+        reject: None,
+        level: target,
+    })
 }
 
 #[cfg(test)]
@@ -721,5 +1078,391 @@ mod tests {
         );
         assert_eq!(state.inventory_count("3131"), 4);
         assert_eq!(outcome.room_count, 3, "rebuilding an occupied slot does not add rooms");
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use dtnext_state::PlayerState;
+
+    const TS: i64 = 1_760_000_000;
+    const PKG_HASH: &str = "7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793";
+
+    fn slots_json(entries: &[(&str, &str, i64, i64, i64)]) -> String {
+        // (slot_id, roomId, level, state, completeConstructTime)
+        let mut out = String::new();
+        for (index, (slot, room, level, state, finish)) in entries.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "\"{slot}\":{{\"roomId\":\"{room}\",\"level\":{level},\"state\":{state},\"charInstIds\":[],\"completeConstructTime\":{finish}}}"
+            ));
+        }
+        out
+    }
+
+    fn save(entries: &[(&str, &str, i64, i64, i64)], inventory: &[(&str, i64)]) -> String {
+        let slots = slots_json(entries);
+        let mut inv = String::new();
+        for (index, (id, count)) in inventory.iter().enumerate() {
+            if index > 0 {
+                inv.push(',');
+            }
+            inv.push_str(&format!("\"{id}\":{count}"));
+        }
+        format!(
+            "{{\"status\":{{\"gold\":100}},\"inventory\":{{{inv}}},\"building\":{{\"status\":{{\"labor\":{{\"buffSpeed\":0,\"processPoint\":0,\"value\":225,\"maxValue\":225,\"lastUpdateTime\":0}}}},\"chars\":{{}},\"roomSlots\":{{{slots}}},\"rooms\":{{}},\"furniture\":{{}}}}}}"
+        )
+    }
+
+    fn package() -> Option<Package> {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/pkg")
+            .join(PKG_HASH);
+        if !dir.join("manifest.json").is_file() {
+            eprintln!("skip: package not found {}", dir.display());
+            return None;
+        }
+        Some(Package::open(dir).expect("open package"))
+    }
+
+    fn load_state(save: &str) -> PlayerState {
+        PlayerState::from_save_str(save).expect("parse synthetic save")
+    }
+
+    fn delta(state: &mut PlayerState) -> serde_json::Value {
+        let text = state.take_delta_json().unwrap_or_else(|| "{}".to_string());
+        serde_json::from_str(&text).expect("delta json")
+    }
+
+    fn base_slots() -> Vec<(&'static str, &'static str, i64, i64, i64)> {
+        vec![
+            ("slot_1", "", 0, 0, -1),
+            ("slot_3", "POWER", 1, 2, -1),
+            ("slot_4", "CONTROL", 3, 2, -1),
+            ("slot_5", "MANUFACTURE", 1, 2, -1),
+        ]
+    }
+
+    #[test]
+    fn room_level_and_level_down_read_real_package() {
+        let Some(package) = package() else {
+            return;
+        };
+        assert_eq!(room_max_level(&package, "MANUFACTURE"), 3);
+        assert_eq!(room_max_level(&package, "CONTROL"), 5);
+        assert_eq!(room_max_level(&package, "POWER"), 3);
+        assert_eq!(room_max_level(&package, "NOT_A_ROOM"), 0);
+        assert!(room_can_level_down(&package, "MANUFACTURE"));
+        assert!(room_can_level_down(&package, "POWER"));
+        // FlatBuffers 省略默认值 false：不可降级房间的字段缺失
+        assert!(!room_can_level_down(&package, "CONTROL"));
+        assert!(!room_can_level_down(&package, "WORKSHOP"));
+        assert!(!room_can_level_down(&package, "TRAINING"));
+        // 房间类型本身未知时按 true 容错（对齐参考实现 undefined -> true）
+        assert!(room_can_level_down(&package, "NOT_A_ROOM"));
+    }
+
+    #[test]
+    fn upgrade_charges_cost_and_sets_upgrading_state() {
+        let Some(package) = package() else {
+            return;
+        };
+        let mut state = load_state(&save(&base_slots(), &[("3131", 5), ("3132", 3)]));
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_5", 2).expect("upgrade");
+        assert!(outcome.upgraded);
+        assert_eq!(outcome.reject, None);
+        assert_eq!(outcome.level, 2);
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "level"]),
+            Some(2)
+        );
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "state"]),
+            Some(1),
+            "升级中，completeUpgradeRoom 才置 2"
+        );
+        assert_eq!(state.inventory_count("3132"), 0);
+        assert_eq!(
+            state.get_i64(&["building", "status", "labor", "value"]),
+            Some(165)
+        );
+        assert_eq!(
+            state.get_i64(&["building", "maxLevelReached", "MANUFACTURE"]),
+            Some(2)
+        );
+        // 参考实现不改写 completeConstructTime（-1 保持）
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "completeConstructTime"]),
+            Some(-1)
+        );
+
+        let delta = delta(&mut state);
+        let modified = delta.pointer("/playerDataDelta/modified").expect("modified");
+        assert_eq!(
+            modified
+                .pointer("/building/roomSlots/slot_5/level")
+                .and_then(|v| v.as_i64()),
+            Some(2)
+        );
+        assert_eq!(
+            modified
+                .pointer("/building/roomSlots/slot_5/state")
+                .and_then(|v| v.as_i64()),
+            Some(1)
+        );
+        assert_eq!(
+            modified.pointer("/inventory/3132").and_then(|v| v.as_i64()),
+            Some(0)
+        );
+        assert_eq!(
+            modified
+                .pointer("/building/status/labor/value")
+                .and_then(|v| v.as_i64()),
+            Some(165)
+        );
+        assert_eq!(
+            modified
+                .pointer("/building/maxLevelReached/MANUFACTURE")
+                .and_then(|v| v.as_i64()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn upgrade_clamps_target_level_to_max_phase() {
+        let Some(package) = package() else {
+            return;
+        };
+        let mut slots = base_slots();
+        // CONTROL 升到 L4 以满足 MANUFACTURE#3 的解锁条件
+        slots[2] = ("slot_4", "CONTROL", 4, 2, -1);
+        let mut state = load_state(&save(&slots, &[("3131", 5), ("3133", 5)]));
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_5", 9).expect("upgrade");
+        assert!(outcome.upgraded);
+        assert_eq!(outcome.level, 3, "目标 9 钳制到最大等级 3");
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "level"]),
+            Some(3)
+        );
+        assert_eq!(state.inventory_count("3133"), 0);
+    }
+
+    #[test]
+    fn upgrade_without_space_or_room_is_rejected() {
+        let Some(package) = package() else {
+            return;
+        };
+        let mut slots = base_slots();
+        slots[3] = ("slot_5", "MANUFACTURE", 3, 2, -1);
+        let mut state = load_state(&save(&slots, &[("3133", 5)]));
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_5", 3).expect("upgrade");
+        assert!(!outcome.upgraded);
+        assert_eq!(
+            outcome.reject,
+            Some(UpgradeReject::AlreadyMaxLevel { level: 3 })
+        );
+        assert!(state.take_delta_json().is_none(), "拒绝不写状态");
+
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_1", 2).expect("upgrade");
+        assert_eq!(outcome.reject, Some(UpgradeReject::NoRoom));
+
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_99", 2).expect("upgrade");
+        assert_eq!(outcome.reject, Some(UpgradeReject::UnknownRoomSlot));
+        assert!(state.take_delta_json().is_none());
+    }
+
+    #[test]
+    fn upgrade_requires_unlock_and_materials() {
+        let Some(package) = package() else {
+            return;
+        };
+        // 没有 CONTROL：MANUFACTURE#2 解锁条件（CONTROL 达到 L3）不满足
+        let slots = vec![
+            ("slot_1", "", 0, 0, -1),
+            ("slot_3", "POWER", 1, 2, -1),
+            ("slot_5", "MANUFACTURE", 1, 2, -1),
+        ];
+        let mut state = load_state(&save(&slots, &[("3132", 3)]));
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_5", 2).expect("upgrade");
+        assert_eq!(
+            outcome.reject,
+            Some(UpgradeReject::UnlockUnsatisfied {
+                cond_id: "MANUFACTURE#2".to_string()
+            })
+        );
+        assert!(state.take_delta_json().is_none());
+
+        // 材料不足（3132 = 0）
+        let mut state = load_state(&save(&base_slots(), &[("3132", 0)]));
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_5", 2).expect("upgrade");
+        assert_eq!(
+            outcome.reject,
+            Some(UpgradeReject::CannotAfford {
+                id: "3132".to_string(),
+                need: 3,
+                have: 0
+            })
+        );
+        assert!(state.take_delta_json().is_none());
+    }
+
+    #[test]
+    fn upgrade_rejects_when_power_balance_goes_negative() {
+        let Some(package) = package() else {
+            return;
+        };
+        // 余额 10（POWER L1 60 - MANUFACTURE L2 30 - TRADING L1 10 - DORMITORY L1 10），
+        // 制造站升 L3 后多耗 30 → 10 - (-30) + (-60) = -20 < 0
+        let slots = vec![
+            ("slot_3", "POWER", 1, 2, -1),
+            ("slot_4", "CONTROL", 4, 2, -1),
+            ("slot_5", "MANUFACTURE", 2, 2, -1),
+            ("slot_6", "TRADING", 1, 2, -1),
+            ("slot_7", "DORMITORY", 1, 2, -1),
+        ];
+        let mut state = load_state(&save(&slots, &[("3133", 5)]));
+        let outcome = upgrade_room(&mut state, Some(&package), "slot_5", 3).expect("upgrade");
+        assert_eq!(
+            outcome.reject,
+            Some(UpgradeReject::PowerShortage {
+                balance: 10,
+                old_electricity: -30,
+                new_electricity: -60
+            })
+        );
+        assert!(state.take_delta_json().is_none());
+        assert_eq!(state.inventory_count("3133"), 5, "拒绝不扣成本");
+    }
+
+    #[test]
+    fn complete_sets_state_two_only_for_finished_slots_and_refreshes_event() {
+        let slots = vec![
+            ("slot_3", "POWER", 1, 2, TS - 100),
+            ("slot_5", "MANUFACTURE", 1, 1, TS - 5),
+            ("slot_6", "MANUFACTURE", 1, 1, TS + 50),
+        ];
+        let mut state = load_state(&save(&slots, &[]));
+        let outcome = complete_upgrade_room(&mut state, TS).expect("complete");
+        assert_eq!(outcome.completed, vec!["slot_5".to_string()]);
+        assert_eq!(
+            outcome.event_building,
+            crate::reset::next_daily_boundary(TS)
+        );
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "state"]),
+            Some(2)
+        );
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_6", "state"]),
+            Some(1),
+            "未到时间的槽位保持建造中"
+        );
+        assert_eq!(
+            state.get_i64(&["event", "building"]),
+            Some(crate::reset::next_daily_boundary(TS))
+        );
+        let delta = delta(&mut state);
+        let modified = delta.pointer("/playerDataDelta/modified").expect("modified");
+        assert_eq!(
+            modified
+                .pointer("/building/roomSlots/slot_5/state")
+                .and_then(|v| v.as_i64()),
+            Some(2)
+        );
+        assert_eq!(
+            modified.pointer("/event/building").and_then(|v| v.as_i64()),
+            Some(crate::reset::next_daily_boundary(TS))
+        );
+    }
+
+    #[test]
+    fn complete_is_idempotent_for_same_ts() {
+        let slots = vec![("slot_5", "MANUFACTURE", 1, 1, TS - 5)];
+        let mut state = load_state(&save(&slots, &[]));
+        complete_upgrade_room(&mut state, TS).expect("complete");
+        let _ = state.take_delta_json();
+        let outcome = complete_upgrade_room(&mut state, TS).expect("complete again");
+        assert!(outcome.completed.is_empty());
+        assert!(
+            state.take_delta_json().is_none(),
+            "同一 ts 重复完成不产生新 delta"
+        );
+    }
+
+    #[test]
+    fn degrade_lowers_level_and_rejects_protected_rooms() {
+        let Some(package) = package() else {
+            return;
+        };
+        let slots = vec![
+            ("slot_1", "", 0, 0, -1),
+            ("slot_3", "POWER", 1, 2, -1),
+            ("slot_4", "CONTROL", 3, 2, -1),
+            ("slot_5", "MANUFACTURE", 2, 1, -1),
+        ];
+        let mut state = load_state(&save(&slots, &[]));
+        let outcome = degrade_room(&mut state, Some(&package), "slot_5").expect("degrade");
+        assert!(outcome.degraded);
+        assert_eq!(outcome.level, 1);
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "level"]),
+            Some(1)
+        );
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_5", "state"]),
+            Some(2)
+        );
+        let delta = delta(&mut state);
+        assert_eq!(
+            delta
+                .pointer("/playerDataDelta/modified/building/roomSlots/slot_5/level")
+                .and_then(|v| v.as_i64()),
+            Some(1)
+        );
+
+        let outcome = degrade_room(&mut state, Some(&package), "slot_4").expect("degrade control");
+        assert_eq!(outcome.reject, Some(DegradeReject::NotDegradable));
+
+        let outcome = degrade_room(&mut state, Some(&package), "slot_3").expect("degrade power");
+        assert_eq!(outcome.reject, Some(DegradeReject::AtMinLevel));
+
+        let outcome = degrade_room(&mut state, Some(&package), "slot_1").expect("degrade empty");
+        assert_eq!(outcome.reject, Some(DegradeReject::NoRoom));
+
+        let outcome = degrade_room(&mut state, Some(&package), "slot_99").expect("degrade unknown");
+        assert_eq!(outcome.reject, Some(DegradeReject::UnknownRoomSlot));
+    }
+
+    #[test]
+    fn degrade_power_room_is_rejected_when_balance_would_go_negative() {
+        let Some(package) = package() else {
+            return;
+        };
+        // 余额 50（POWER L2 130 - MANUFACTURE L3 60 - TRADING L1 10 - DORMITORY L1 10）；
+        // 发电站降 L1 后 50 - 130 + 60 = -20 < 0
+        let slots = vec![
+            ("slot_3", "POWER", 2, 2, -1),
+            ("slot_5", "MANUFACTURE", 3, 2, -1),
+            ("slot_6", "TRADING", 1, 2, -1),
+            ("slot_7", "DORMITORY", 1, 2, -1),
+        ];
+        let mut state = load_state(&save(&slots, &[]));
+        let outcome = degrade_room(&mut state, Some(&package), "slot_3").expect("degrade");
+        assert_eq!(
+            outcome.reject,
+            Some(DegradeReject::PowerShortage {
+                balance: 50,
+                old_electricity: 130,
+                new_electricity: 60
+            })
+        );
+        assert!(state.take_delta_json().is_none());
+        assert_eq!(
+            state.get_i64(&["building", "roomSlots", "slot_3", "level"]),
+            Some(2)
+        );
     }
 }

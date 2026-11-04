@@ -7,6 +7,7 @@ pub mod accrue;
 pub mod construction;
 pub mod item;
 pub mod manufacture;
+pub mod reset;
 pub mod room;
 
 pub use accrue::{
@@ -14,10 +15,13 @@ pub use accrue::{
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
 pub use construction::{
-    build_room, room_phase, room_type_flag, BuildCost, BuildCostItem, BuildReject, BuildRoomOutcome,
-    RoomPhase, ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
+    build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level, room_phase,
+    room_type_flag, upgrade_room, BuildCost, BuildCostItem, BuildReject, BuildRoomOutcome,
+    CompleteOutcome, DegradeOutcome, DegradeReject, RoomPhase, UpgradeOutcome, UpgradeReject,
+    ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
 };
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
+pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
 pub use manufacture::{
     accrue_manufacture, change_manufacture_solution, load_manufact_formulas, settle_manufacture,
     ChangeSolutionOutcome, ManufactCost, ManufactFormula, ManufactureAccrual, SettleOutcome,

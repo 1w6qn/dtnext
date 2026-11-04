@@ -336,6 +336,91 @@
       },
       "handler": "change-manufacture-solution",
       "auth": true
+    },
+    {
+      "service": "building/upgradeRoom",
+      "path": "/building/upgradeRoom",
+      "method": "POST",
+      "request": "BuildingUpgradeRoomRequest",
+      "response": "BuildingUpgradeRoomResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "target_level",
+            "wire": [
+              "targetLevel"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "handler": "upgrade-room",
+      "auth": true
+    },
+    {
+      "service": "building/completeUpgradeRoom",
+      "path": "/building/completeUpgradeRoom",
+      "method": "POST",
+      "request": "BuildingUpgradeCompleteRoomRequest",
+      "response": "BuildingUpgradeCompleteRoomResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "complete-upgrade-room",
+      "auth": true
+    },
+    {
+      "service": "building/degradeRoom",
+      "path": "/building/degradeRoom",
+      "method": "POST",
+      "request": "BuildingDegradeRoomRequest",
+      "response": "BuildingDegradeRoomResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "target_level",
+            "wire": [
+              "targetLevel"
+            ],
+            "ty": "i64",
+            "required": false
+          }
+        ]
+      },
+      "handler": "degrade-room",
+      "auth": true
     }
   ]
 }

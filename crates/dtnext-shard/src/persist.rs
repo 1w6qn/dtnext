@@ -46,6 +46,12 @@ pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
 pub const OP_CHANGE_MANUFACTURE_SOLUTION: u16 = 7;
 /// 建造房间（payload {roomSlotId, roomId}；重放按条件重新判定，成本扣减幂等来自状态）。
 pub const OP_BUILD_ROOM: u16 = 8;
+/// /building/upgradeRoom：payload {roomSlotId,targetLevel}，重放=重新过解锁/成本/电力校验。
+pub const OP_UPGRADE_ROOM: u16 = 9;
+/// /building/completeUpgradeRoom：payload 空，ts=请求 now（重放=同一 ts 完成结算）。
+pub const OP_COMPLETE_UPGRADE_ROOM: u16 = 10;
+/// /building/degradeRoom：payload {roomSlotId}。
+pub const OP_DEGRADE_ROOM: u16 = 11;
 
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";

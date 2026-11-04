@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 11, "11 endpoints map to client service codes");
+        assert_eq!(client, 14, "14 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            11,
+            14,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -205,8 +205,11 @@ mod tests {
                 "/building/batchChangeWorkChar",
                 "/building/buildRoom",
                 "/building/changeManufactureSolution",
+                "/building/completeUpgradeRoom",
+                "/building/degradeRoom",
                 "/building/settleManufacture",
                 "/building/sync",
+                "/building/upgradeRoom",
             ]
         );
     }
@@ -435,5 +438,73 @@ mod tests {
 
         assert!(find_endpoint(Method::Post, "/account/does-not-exist").is_none());
         assert!(find_endpoint(Method::Get, "/account/login").is_none());
+    }
+    #[test]
+    fn complete_upgrade_room_manual_override_is_marked() {
+        // 路径 completeUpgradeRoom 与类名 BuildingUpgradeCompleteRoom 词序倒置，启发式不命中。
+        let mapping = types::find("/building/completeUpgradeRoom").expect("override mapping");
+        assert_eq!(mapping.confidence, "manual-override");
+        assert_eq!(mapping.request, Some("BuildingUpgradeCompleteRoomRequest"));
+        assert_eq!(mapping.response, Some("BuildingUpgradeCompleteRoomResponse"));
+        assert_eq!(mapping.envelope, EnvelopeKind::Delta);
+        assert!(mapping.request_fields.iter().any(|field| field.name == "roomSlotId"));
+        assert!(mapping.request_fields.iter().any(|field| field.name == "targetLevel"));
+    }
+
+    #[test]
+    fn room_lifecycle_endpoints_are_wired() {
+        let upgrade =
+            find_endpoint(Method::Post, "/building/upgradeRoom").expect("upgradeRoom endpoint");
+        assert!(upgrade.implemented);
+        assert_eq!(upgrade.handler, Some(Handler::UpgradeRoom));
+        assert!(upgrade.auth);
+        assert_eq!(upgrade.envelope, EnvelopeKind::Delta);
+        assert_eq!(upgrade.request, Some("BuildingUpgradeRoomRequest"));
+        assert_eq!(upgrade.response, "BuildingUpgradeRoomResponse");
+        let request = crate::request::BuildingUpgradeRoomRequest::parse(
+            br#"{"roomSlotId":"slot_5","targetLevel":3}"#,
+        )
+        .expect("valid upgrade body");
+        assert_eq!(request.room_slot_id, "slot_5");
+        assert_eq!(request.target_level, 3);
+        assert!(crate::request::BuildingUpgradeRoomRequest::parse(
+            br#"{"roomSlotId":"slot_5"}"#
+        )
+        .is_err());
+
+        let complete = find_endpoint(Method::Post, "/building/completeUpgradeRoom")
+            .expect("completeUpgradeRoom endpoint");
+        assert!(complete.implemented);
+        assert_eq!(complete.handler, Some(Handler::CompleteUpgradeRoom));
+        assert!(complete.auth);
+        assert_eq!(complete.envelope, EnvelopeKind::Delta);
+        assert_eq!(
+            complete.request,
+            Some("BuildingUpgradeCompleteRoomRequest"),
+            "客户端类名词序倒置，由手工覆盖补上"
+        );
+        assert_eq!(complete.response, "BuildingUpgradeCompleteRoomResponse");
+        // 服务端不读请求体：空体/{} 都可解析，非对象仍拒绝。
+        assert!(crate::request::BuildingUpgradeCompleteRoomRequest::parse(b"").is_ok());
+        assert!(crate::request::BuildingUpgradeCompleteRoomRequest::parse(b"{}").is_ok());
+        assert!(crate::request::BuildingUpgradeCompleteRoomRequest::parse(b"[]").is_err());
+
+        let degrade =
+            find_endpoint(Method::Post, "/building/degradeRoom").expect("degradeRoom endpoint");
+        assert!(degrade.implemented);
+        assert_eq!(degrade.handler, Some(Handler::DegradeRoom));
+        assert!(degrade.auth);
+        assert_eq!(degrade.envelope, EnvelopeKind::Delta);
+        assert_eq!(degrade.request, Some("BuildingDegradeRoomRequest"));
+        let request = crate::request::BuildingDegradeRoomRequest::parse(
+            br#"{"roomSlotId":"slot_5","targetLevel":1}"#,
+        )
+        .expect("valid degrade body");
+        assert_eq!(request.room_slot_id, "slot_5");
+        assert_eq!(request.target_level, Some(1));
+        // targetLevel 可省略（服务端只读 roomSlotId）
+        let request = crate::request::BuildingDegradeRoomRequest::parse(br#"{"roomSlotId":"slot_5"}"#)
+            .expect("degrade body without targetLevel");
+        assert_eq!(request.target_level, None);
     }
 }

@@ -14,11 +14,10 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde_json::{Map, Value};
 
-use dtnext_rules::{accrue_manufacture, accrue_passive, BuildingConstants, ManufactFormula};
+use dtnext_rules::{
+    accrue_manufacture, accrue_passive, next_daily_boundary, BuildingConstants, ManufactFormula,
+};
 use dtnext_state::PlayerState;
-
-/// 游戏重置边界时区：UTC+8（客户端 04:00 / 16:00 基建重置）。
-pub const GAME_RESET_UTC_OFFSET_SECONDS: i64 = 8 * 3600;
 
 /// 缺少可推导进度时的兜底前移秒数。
 const FALLBACK_REFRESH_SECONDS: i64 = 600;
@@ -215,24 +214,6 @@ fn refreshed_cwt(rtype: &str, room: &Map<String, Value>, ts: i64) -> i64 {
         "MEETING" | "HIRE" => next_daily_boundary(ts),
         _ => ts.saturating_add(FALLBACK_REFRESH_SECONDS),
     }
-}
-
-/// 下一个 04:00 / 16:00（UTC+8）基建重置边界；ts 恰在边界上时返回该边界之后的下一个
-/// （与旧实现一致：ms <= t4 取 t4、ms <= t16 取 t16，其余取次日 04:00）。
-pub fn next_daily_boundary(ts: i64) -> i64 {
-    let local = ts.saturating_add(GAME_RESET_UTC_OFFSET_SECONDS);
-    let day = local.div_euclid(86_400);
-    let secs = local.rem_euclid(86_400);
-    let four = 4 * 3600;
-    let sixteen = 16 * 3600;
-    let target_local = if secs <= four {
-        day * 86_400 + four
-    } else if secs <= sixteen {
-        day * 86_400 + sixteen
-    } else {
-        (day + 1) * 86_400 + four
-    };
-    target_local.saturating_sub(GAME_RESET_UTC_OFFSET_SECONDS)
 }
 
 #[cfg(test)]
