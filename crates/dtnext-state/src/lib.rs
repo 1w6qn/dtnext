@@ -342,6 +342,33 @@ impl PlayerState {
         tree.i64_at(rest)
     }
 
+    /// 读一个路径上的字符串字段。
+    pub fn get_str(&mut self, path: &[&str]) -> Option<String> {
+        self.get(path)?.as_str().map(str::to_string)
+    }
+
+    /// 对象路径下的键名列表（返回排序后的键；避免为取键名克隆整棵子树）。
+    pub fn object_keys(&mut self, path: &[&str]) -> Option<Vec<String>> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let tree = self.parts[idx].tree_mut().ok()?;
+        let obj = if rest.is_empty() {
+            tree
+        } else {
+            let mut cur = tree;
+            for seg in rest {
+                cur = match cur.get_mut(seg)? {
+                    Val::Obj(obj) => obj,
+                    _ => return None,
+                };
+            }
+            cur
+        };
+        let mut keys: Vec<String> = obj.keys().map(str::to_string).collect();
+        keys.sort();
+        Some(keys)
+    }
+
     /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
     pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
         self.get(path).as_ref().and_then(|value| value.as_f64())

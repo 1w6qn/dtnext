@@ -146,6 +146,11 @@ impl Obj {
         self.entries.push(Entry { key, key_json, val });
     }
 
+    /// 对象键名（插入序）。
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.key.as_str())
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Val> {
         self.index.get(key).map(|&idx| &self.entries[idx].val)
     }
