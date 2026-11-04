@@ -17,8 +17,16 @@
 //!   干员数、`最多 N 名` 封顶）。真实存档 slot_6 的 0.48 = 3 间赤金制造站 + 至简（杜林族）在制造站 ⇒ 4 条：
 //!   冰酿 0.20 + 图耶 0.20 + 绮良 0.05 + 基础 0.03。
 //!
-//! **fail-safe**：其余无法求值的计数/条件族（发电站计数、`sSpeed`/`flag.ignoreGlobalSpeed` 特殊分流、
-//! MEETING 线索速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
+//! - 设施数量（`manu_prod_spd&power` / `&manu` / `&trade`）→ `floor(设施数 / 步长) × M%`：发电站、贸易站按全基建
+//!   房间数计，`&manu` 按当前房间在岗人数计。这部分官方单独放进 `buff.sSpeed`（不参与归零），房间 speed
+//!   仍包含它（真实存档制造站 slot_5：3 间发电站 ⇒ weedy 0.45 + zumama 0.15 + pasngr 0.15 = sSpeed 0.75，speed 0.78）。
+//!
+//! **归零技能**（「当前制造站内其他干员提供的生产力全部归零（不包含根据设施数量提供加成的生产力）」）：
+//! 非持有者的普通生产力（含资源点/宿舍等级/赤金产线计数）清零，设施数量类保留；同时把
+//! `buff.flag.ignoreGlobalSpeed` 置 1，技能撤离后归零。
+//!
+//! **fail-safe**：其余无法求值的计数/条件族（训练室每级、干员/技能名计数、仓库容量/心情落差、MEETING 线索
+//! 速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -312,28 +320,118 @@ fn gold_context(
         },
     }
 }
-/// 房间当前 buff 里是否带「特殊分流」标记（有则整间跳过）。
-fn special_speed_split(state: &mut PlayerState, room: &str, slot: &str) -> bool {
-    let s_speed = state
-        .get(&["building", "rooms", room, slot, "buff", "sSpeed"])
-        .and_then(|value| value.as_f64())
-        .unwrap_or(0.0);
-    let ignore_global = state
-        .get(&[
-            "building",
-            "rooms",
-            room,
-            slot,
-            "buff",
-            "flag",
-            "ignoreGlobalSpeed",
-        ])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0);
-    s_speed.abs() > 1e-9 || ignore_global != 0
+/// 设施数量类技能族（`manu_prod_spd&power` / `&manu` / `&trade`）：官方把这些单独算进 `buff.sSpeed`，
+/// 且「其他干员提供的生产力全部归零」不影响这部分（技能描述括号里明确排除了「根据设施数量提供加成的生产力」）。
+fn facility_family(buff_id: &str) -> bool {
+    buff_id.starts_with("manu_prod_spd&power")
+        || buff_id.starts_with("manu_prod_spd&manu")
+        || buff_id.starts_with("manu_prod_spd&trade")
 }
 
-/// 单个房间的生产系数；`None` 表示出现无法求值的计数型技能或缺少技能数据（整间跳过）。
+/// 设施计数上下文（全基建口径）。
+struct FacilityCounts {
+    power: i64,
+    trading: i64,
+    members: i64,
+}
+
+/// 「每 N 个…」的步长：只在「每 / 每有 / 每个」之后紧邻处取数，避免把句末的百分比数值当成步长。
+fn count_step(description: &str) -> i64 {
+    let Some(start) = description.find('每') else {
+        return 1;
+    };
+    let mut rest = &description[start + '每'.len_utf8()..];
+    rest = rest.strip_prefix('有').unwrap_or(rest);
+    rest = rest.strip_prefix('个').unwrap_or(rest);
+    rest = rest.trim_start();
+    if let Some(after) = rest.strip_prefix("<@cc.vup>") {
+        if let Some(end) = after.find("</>") {
+            if let Ok(step) = after[..end].trim().parse::<i64>() {
+                return step.max(1);
+            }
+        }
+        return 1;
+    }
+    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    digits.parse::<i64>().map(|step| step.max(1)).unwrap_or(1)
+}
+
+/// 设施数量类技能的取值；`None` 表示判断不出设施口径（整间跳过，保留官方值）。
+fn facility_count_value(description: &str, counts: &FacilityCounts) -> Option<f64> {
+    let (count, anchor) = if let Some(pos) = description.find("发电站") {
+        (counts.power, pos)
+    } else if let Some(pos) = description.find("贸易站") {
+        (counts.trading, pos)
+    } else if let Some(pos) = description.find("当前制造站内") {
+        (counts.members, pos)
+    } else {
+        return None;
+    };
+    let percent = percent_after(description, anchor)?;
+    let step = count_step(description).max(1);
+    Some((count / step).max(0) as f64 * percent)
+}
+
+/// 「当前制造站内其他干员提供的生产力全部归零」类技能。
+fn zeroes_others(description: &str) -> bool {
+    description.contains("其他干员") && description.contains("归零")
+}
+
+/// 单个房间的生产系数拆分。
+struct RoomSpeed {
+    /// 官方 `buff.speed`（`buff.laborSpeed`）的值：基础系数 + 普通生产力 + 设施数量类生产力。
+    speed: f64,
+    /// 官方 `buff.sSpeed`：只含设施数量类生产力（真实存档 MANUFACTURE slot_5 的 0.75）。
+    s_speed: f64,
+    /// 本房间是否有「其他干员生产力归零」类技能（对应官方 `flag.ignoreGlobalSpeed = 1`）。
+    zeroing: bool,
+}
+
+/// 四舍五入到 4 位小数（官方数值只有 4 位，写入前取整避免浮点尾巴）。
+fn round4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
+}
+
+/// 某个成员在本房间的速度技能贡献：`(设施数量类, 普通类)`，各自按同组取最高后求和。
+fn member_speed_contributions(
+    buffs: &[ActiveBuff],
+    families: &[&str],
+    counts: &FacilityCounts,
+    pool: &HashMap<String, i64>,
+    dorm_levels: i64,
+    room_gold: Option<i64>,
+) -> Option<(f64, f64)> {
+    let mut best_facility: HashMap<String, f64> = HashMap::new();
+    let mut best_normal: HashMap<String, f64> = HashMap::new();
+    for buff in buffs
+        .iter()
+        .filter(|buff| families.iter().any(|family| buff.buff_id.starts_with(family)))
+    {
+        let facility = facility_family(&buff.buff_id);
+        let value = if facility {
+            facility_count_value(&buff.description, counts)?
+        } else if count_based(&buff.description) {
+            count_scaled_value(&buff.description, pool, dorm_levels, room_gold)?
+        } else {
+            parse_percent_values(&buff.description).iter().sum()
+        };
+        let group = buff_group_key(&buff.buff_id).to_string();
+        let best = if facility {
+            best_facility.entry(group).or_insert(0.0)
+        } else {
+            best_normal.entry(group).or_insert(0.0)
+        };
+        if value > *best {
+            *best = value;
+        }
+    }
+    Some((
+        best_facility.values().sum::<f64>(),
+        best_normal.values().sum::<f64>(),
+    ))
+}
+
+/// 单个房间的生产系数；`None` 表示出现无法求值的技能族或缺少技能数据（整间跳过）。
 fn speed_from_active(
     members: &[i64],
     families: &[&str],
@@ -342,32 +440,38 @@ fn speed_from_active(
     pool: &HashMap<String, i64>,
     dorm_levels: i64,
     room_gold: Option<i64>,
-) -> Option<f64> {
-    let mut total = base;
+    facility: &FacilityCounts,
+) -> Option<RoomSpeed> {
+    // 第一遍：先确认房间里有没有归零技能（它会影响所有非持有者的普通生产力）。
+    let mut zeroing = false;
+    let mut zeroers: Vec<bool> = Vec::with_capacity(members.len());
     for inst in members {
-        let Some(buffs) = active.get(inst) else {
-            return None;
-        };
-        let mut best_by_group: HashMap<String, f64> = HashMap::new();
-        for buff in buffs
-            .iter()
-            .filter(|buff| families.iter().any(|family| buff.buff_id.starts_with(family)))
-        {
-            let percent = if count_based(&buff.description) {
-                count_scaled_value(&buff.description, pool, dorm_levels, room_gold)?
-            } else {
-                parse_percent_values(&buff.description).iter().sum()
-            };
-            let group = buff_group_key(&buff.buff_id).to_string();
-            let best = best_by_group.entry(group).or_insert(0.0);
-            if percent > *best {
-                *best = percent;
-            }
-        }
-        total += best_by_group.values().sum::<f64>();
+        let buffs = active.get(inst)?;
+        let is_zeroer = buffs.iter().any(|buff| {
+            families.iter().any(|family| buff.buff_id.starts_with(family))
+                && zeroes_others(&buff.description)
+        });
+        zeroing |= is_zeroer;
+        zeroers.push(is_zeroer);
     }
-    // 官方值保留 4 位小数（0.78/0.93 等），写入前同样取整避免浮点尾巴。
-    Some((total * 10_000.0).round() / 10_000.0)
+
+    // 第二遍：按成员累加。归零技能只抹掉「其他干员」的普通生产力，设施数量类不受影响。
+    let mut facility_total = 0.0;
+    let mut normal_total = 0.0;
+    for (index, inst) in members.iter().enumerate() {
+        let buffs = active.get(inst)?;
+        let (facility_value, normal_value) =
+            member_speed_contributions(buffs, families, facility, pool, dorm_levels, room_gold)?;
+        facility_total += facility_value;
+        if !zeroing || zeroers[index] {
+            normal_total += normal_value;
+        }
+    }
+    Some(RoomSpeed {
+        speed: round4(base + normal_total + facility_total),
+        s_speed: round4(facility_total),
+        zeroing,
+    })
 }
 
 /// 换班热路径入口：复用 `recompute_char_scales` 已经解析好的在岗干员与激活技能，
@@ -382,6 +486,14 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     let dorm_levels = dorm_level_total(slots);
     let gold = package.map(|package| gold_context(state, package, slots, active, char_ids));
+    let power_rooms = slots
+        .iter()
+        .filter(|(_, room_type, _, _)| room_type == "POWER")
+        .count() as i64;
+    let trading_rooms = slots
+        .iter()
+        .filter(|(_, room_type, _, _)| room_type == "TRADING")
+        .count() as i64;
     let mut written = 0;
     for (room, field, families, base) in ROOM_SPEEDS {
         let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
@@ -396,9 +508,6 @@ pub(crate) fn write_from_active(
             if members.is_empty() {
                 continue;
             }
-            if special_speed_split(state, room, &slot) {
-                continue;
-            }
             let room_gold = gold.as_ref().map(|gold| {
                 gold.base
                     + members
@@ -407,24 +516,79 @@ pub(crate) fn write_from_active(
                         .map(|buffs| durin_provider_lines(buffs, gold.durin))
                         .sum::<i64>()
             });
-            let Some(total) =
-                speed_from_active(members, families, base, active, pool, dorm_levels, room_gold)
-            else {
+            let facility = FacilityCounts {
+                power: power_rooms,
+                trading: trading_rooms,
+                members: members.len() as i64,
+            };
+            let Some(outcome) = speed_from_active(
+                members,
+                families,
+                base,
+                active,
+                pool,
+                dorm_levels,
+                room_gold,
+                &facility,
+            ) else {
                 continue;
             };
             let current = state
                 .get(&["building", "rooms", room, &slot, "buff", field])
                 .and_then(|value| value.as_f64());
-            if let Some(current) = current {
-                if (current - total).abs() <= 1e-9 {
-                    continue;
+            let speed_changed = match current {
+                Some(current) => (current - outcome.speed).abs() > 1e-9,
+                None => true,
+            };
+            if speed_changed {
+                state.set_value(
+                    &["building", "rooms", room, &slot, "buff", field],
+                    Value::from(outcome.speed),
+                )?;
+                written += 1;
+            }
+            if room == "MANUFACTURE" {
+                // 官方把设施数量类生产力单独放在 sSpeed，并把归零状态放在 flag.ignoreGlobalSpeed。
+                let s_speed = state
+                    .get(&["building", "rooms", room, &slot, "buff", "sSpeed"])
+                    .and_then(|value| value.as_f64());
+                if s_speed.is_some_and(|current| (current - outcome.s_speed).abs() > 1e-9) {
+                    state.set_value(
+                        &["building", "rooms", room, &slot, "buff", "sSpeed"],
+                        Value::from(outcome.s_speed),
+                    )?;
+                    written += 1;
+                }
+                let ignore = state
+                    .get(&[
+                        "building",
+                        "rooms",
+                        room,
+                        &slot,
+                        "buff",
+                        "flag",
+                        "ignoreGlobalSpeed",
+                    ])
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0);
+                let wanted = i64::from(outcome.zeroing);
+                // 只在有归零技能时写 1，或在官方值为 1 而技能已不存在时写 0，避免把官方省略的键凭空造出来。
+                if (wanted == 1 && ignore != 1) || (wanted == 0 && ignore == 1) {
+                    state.set_value(
+                        &[
+                            "building",
+                            "rooms",
+                            room,
+                            &slot,
+                            "buff",
+                            "flag",
+                            "ignoreGlobalSpeed",
+                        ],
+                        Value::from(wanted),
+                    )?;
+                    written += 1;
                 }
             }
-            state.set_value(
-                &["building", "rooms", room, &slot, "buff", field],
-                Value::from(total),
-            )?;
-            written += 1;
         }
     }
     Ok(written)

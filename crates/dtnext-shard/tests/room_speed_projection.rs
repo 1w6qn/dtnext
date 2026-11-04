@@ -138,3 +138,69 @@ async fn assigning_power_char_rewrites_labor_speed_and_survives_wal_replay() {
     drop(restarted);
     let _ = std::fs::remove_dir_all(&log_dir);
 }
+
+/// 设施数量类技能（`manu_prod_spd&power`）投影到官方字段：`buff.sSpeed` 与 `buff.flag.ignoreGlobalSpeed`。
+#[tokio::test]
+async fn facility_skills_drive_s_speed_and_ignore_flag_in_the_delta() {
+    let Some(seed) = real_seed() else { return };
+    let Some(pkg) = open_pkg() else { return };
+    let log_dir = temp_log_dir("sspeed");
+    let router = spawn(seed.clone(), Arc::clone(&pkg), Some(&log_dir));
+
+    // 真实存档 slot_5 = [94 weedy, 97 zumama, 217 pasngr]，三人都是「每个发电站 +X%」→ 官方 sSpeed 0.75、flag 1。
+    // 换成 slot_15 的三名普通 +25% 干员：speed 仍 0.78（不进 delta），sSpeed 归零、归零标记清零。
+    let resp = assign(&router, "alice", "slot_5", &[141, 11, 22]).await;
+    let buff = &resp["playerDataDelta"]["modified"]["building"]["rooms"]["MANUFACTURE"]["slot_5"]
+        ["buff"];
+    assert_eq!(
+        buff["sSpeed"],
+        serde_json::json!(0.0),
+        "普通技能不属于设施数量类，sSpeed 应归零"
+    );
+    assert_eq!(
+        buff["flag"]["ignoreGlobalSpeed"],
+        serde_json::json!(0),
+        "归零技能撤离后 ignoreGlobalSpeed 应清零"
+    );
+    assert!(
+        buff["speed"].is_null(),
+        "speed 仍是 0.78，未变化就不该出现在 delta 里"
+    );
+
+    // drop（崩溃语义）→ WAL 重放后仍由规则重算出同一组字段。
+    drop(router);
+    let restarted = spawn(seed, Arc::clone(&pkg), Some(&log_dir));
+    let synced = sync_data(&restarted, "alice").await;
+    let buff = &synced["user"]["building"]["rooms"]["MANUFACTURE"]["slot_5"]["buff"];
+    assert_eq!(buff["sSpeed"], serde_json::json!(0.0));
+    assert_eq!(buff["flag"]["ignoreGlobalSpeed"], serde_json::json!(0));
+    assert_eq!(buff["speed"], serde_json::json!(0.78));
+
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+/// 归零技能：只抹掉「其他干员」的普通生产力，设施数量类仍然生效。
+#[tokio::test]
+async fn zeroing_skill_lowers_room_speed_to_facility_only() {
+    let Some(seed) = real_seed() else { return };
+    let Some(pkg) = open_pkg() else { return };
+    let log_dir = temp_log_dir("zero");
+    let router = spawn(seed, Arc::clone(&pkg), Some(&log_dir));
+
+    // weedy（0.45 = 3 间发电站 × 15%）+ 两名普通 +25%：普通部分被归零 → 0.03 + 0.45 = 0.48。
+    let resp = assign(&router, "alice", "slot_5", &[94, 141, 11]).await;
+    let buff = &resp["playerDataDelta"]["modified"]["building"]["rooms"]["MANUFACTURE"]["slot_5"]
+        ["buff"];
+    assert_eq!(buff["speed"], serde_json::json!(0.48));
+    assert_eq!(buff["sSpeed"], serde_json::json!(0.45));
+
+    let synced = sync_data(&router, "alice").await;
+    let buff = &synced["user"]["building"]["rooms"]["MANUFACTURE"]["slot_5"]["buff"];
+    assert_eq!(buff["speed"], serde_json::json!(0.48));
+    // 归零标记本来已是 1（真实存档 slot_5），所以它不会出现在 delta 里。
+    assert_eq!(buff["flag"]["ignoreGlobalSpeed"], serde_json::json!(1));
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
