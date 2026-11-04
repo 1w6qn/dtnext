@@ -26,9 +26,9 @@ pub use mood::{
     active_buffs, buff_group_key, classify_dorm_scope, headcount_relief, normalize_room_type,
     parse_control_dorm_points, parse_mood_cost_points, parse_mood_eliminate,
     parse_room_wide_relief_points, parse_vup_values, points_to_scale, recompute_char_scales,
-    split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff, DormBuffEntry, DormBuffSplit,
-    DormScope, MoodOutcome, DORM_BASE_POINTS, DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS,
-    MAX_AP, WORK_BASE_SCALE,
+    recompute_control_projection, split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff,
+    ControlProjection, DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
+    DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
 };
 pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
 pub use manufacture::{

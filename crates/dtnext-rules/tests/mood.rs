@@ -386,3 +386,96 @@ fn dorm_projection_rewrites_to_official_values() {
         );
     }
 }
+
+fn control_buff_i64(state: &mut PlayerState, path: &[&str]) -> Option<i64> {
+    state.get_i64(path)
+}
+
+#[test]
+fn control_projection_matches_official_save() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Ok(raw) = std::fs::read_to_string(REAL_SAVE) else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let mut state = PlayerState::from_save_str(&raw).expect("import real save");
+    let base = ["building", "rooms", "CONTROL", "slot_34", "buff"];
+    // 先把投影改成脏值，重算后应回到官方值。
+    state.set_i64(&[base[0], base[1], base[2], base[3], base[4], "global", "apCost"], 1).unwrap();
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    // 3 名 control_mp_cost&faction[900] 持有者 × 中枢内 5 名异格 × 0.05 = 0.25 点/时 → global 25；
+    // 逐干员 apCost 为各持有者叠加：3 × 0.25 = 0.75 → 75。
+    assert_eq!(
+        control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "global", "apCost"]),
+        Some(25)
+    );
+    for inst in ["128", "170", "190", "278", "307"] {
+        assert_eq!(
+            control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "apCost", inst]),
+            Some(75),
+            "逐干员 apCost[{inst}] 应为 75"
+        );
+    }
+    // 其他设施（control_mp_expand_double 的 +0.1，中枢无魔王 → 不额外 +0.1）→ 10。
+    for room in ["manufacture", "trading", "meeting", "hire", "power"] {
+        assert_eq!(
+            control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], room, "apCost"]),
+            Some(10),
+            "{room} 的 apCost 应为 10"
+        );
+    }
+    // 宿舍全局 control_dorm_rec +0.05 → 5。
+    assert_eq!(
+        control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "dormitory", "recover"]),
+        Some(5)
+    );
+}
+
+#[test]
+fn control_projection_counts_factions_and_mowang_bonus() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 中枢 3 人：陈与星熊（龙门近卫局 lgd，各 +0.05 → 合计 0.1）+ wisdel（其他设施 +0.1）。
+    let raw = r#"{
+        "status": {"nickName": "Doctor", "level": 1},
+        "troop": {"chars": {
+            "1": {"charId": "char_010_chen", "level": 1, "evolvePhase": 0},
+            "2": {"charId": "char_136_hsguma", "level": 1, "evolvePhase": 0},
+            "3": {"charId": "char_1035_wisdel", "level": 1, "evolvePhase": 2}
+        }},
+        "building": {
+            "chars": {
+                "1": {"charId": "char_010_chen", "ap": 8640000, "changeScale": 0},
+                "2": {"charId": "char_136_hsguma", "ap": 8640000, "changeScale": 0},
+                "3": {"charId": "char_1035_wisdel", "ap": 8640000, "changeScale": 0}
+            },
+            "roomSlots": {
+                "slot_34": {"level": 5, "roomId": "CONTROL", "charInstIds": [1, 2, 3, -1, -1]}
+            },
+            "rooms": {}
+        }
+    }"#;
+    let mut state = PlayerState::from_save_str(raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let base = ["building", "rooms", "CONTROL", "slot_34", "buff"];
+    // 陈的 control_mp_cost&faction[000]（龙门近卫局）：中枢内 2 名 lgd → 0.05 × 2 = 0.1 → global 10；
+    // 星熊没有该技能（只有陈持有 faction[000]），不叠加 → 逐干员 apCost 也是 10。
+    assert_eq!(
+        control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "global", "apCost"]),
+        Some(10)
+    );
+    assert_eq!(
+        control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "apCost", "1"]),
+        Some(10)
+    );
+    // wisdel 的 control_mp_expand_double：+0.1；中枢无魔王 → 不额外加成。
+    assert_eq!(
+        control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "manufacture", "apCost"]),
+        Some(10)
+    );
+}

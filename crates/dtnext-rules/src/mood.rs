@@ -15,10 +15,13 @@
 //! - 宿舍房间线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（all / single.target /
 //!   single.value）按官方形状写出；`self`/`exclude` 两个作用域未投影（真实存档无技能时为空表）。
 //! - 控制中枢「心情每小时恢复」类技能（control_mp_cost 家族）与「其他设施恢复」
-//!   （control_mp_expand_double 等）暂不进入 changeScale：官方存档的 changeScale
-//!   也不含这部分（真实存档 control_mp_cost&faction 三名持有者、中枢成员 changeScale 仍为 0，
-//!   而房间 buff 投影给出 global.apCost=25）。这些值等下一轮补进中枢线格式投影。
-//! - 加工站配方级心情修正（apCost 通道）尚未实现。
+//!   （control_mp_expand_double / control_mp_lonely）不进入 changeScale（官方存档中枢成员
+//!   的 changeScale 也是 0），而是投影到房间线格式 `rooms.CONTROL[slotId].buff`：
+//!   global.apCost（各持有者最大）、apCost.<instId>（各持有者叠加）、其他设施 apCost、
+//!   dormitory.recover；派系条件按描述里的 `<$cc.g.sp>`/`<$cc.g.X>`/`<$cc.tag.X>`/
+//!   `<$cc.nation.X>` 对照 character_table.Characters 计数。真实存档复现 25/75/10/5。
+//! - 加工站配方级心情修正（apCost 通道）、宿舍「患难之交」（dorm_exchangeAp）互换、
+//!   宿舍计数型技能额外档位、中枢生产系数（speed/sSpeed/training.speed）尚未实现。
 use std::collections::HashMap;
 
 use dtnext_data::Package;
@@ -634,6 +637,29 @@ pub fn recompute_char_scales(
     for (slot_id, dorm) in dorm_info.iter() {
         write_dorm_projection(state, slot_id.as_str(), dorm, dorm_global)?;
     }
+    // 控制中枢线格式投影（global/逐干员/其他设施 apCost + dormitory.recover）。
+    if let Some(control_slot) = slots
+        .iter()
+        .find(|(_, info)| info.room_type == "CONTROL")
+        .map(|(slot_id, _)| slot_id.clone())
+    {
+        let members: Vec<(i64, String)> = slots
+            .iter()
+            .find(|(slot_id, _)| *slot_id == control_slot)
+            .map(|(_, info)| info.members.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|inst| {
+                let key = inst.to_string();
+                state
+                    .get_str(&["troop", "chars", key.as_str(), "charId"])
+                    .map(|char_id| (inst, char_id))
+            })
+            .collect();
+        let projection =
+            control_projection_from_active(&members, &active, package, dorm_global);
+        write_control_projection(state, control_slot.as_str(), &projection)?;
+    }
     Ok(MoodOutcome { changed, considered })
 }
 
@@ -723,4 +749,280 @@ fn write_i64_if_changed(
         .set_i64(path, value)
         .map(|_| ())
         .map_err(|err| RuleError::internal(err.to_string()))
+}
+
+/// 控制中枢线格式投影值（点/小时已换算为 ×100 的整数）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ControlProjection {
+    /// `buff.global.apCost`：中枢内所有干员心情恢复（同种效果取最高）。
+    pub global_ap_cost: i64,
+    /// `buff.apCost[instId]`：逐干员恢复量（各持有者叠加）。
+    pub per_inst_ap_cost: Vec<(i64, i64)>,
+    /// `buff.<room>.apCost`：其他/部分设施在岗干员恢复（room2 / room1）。
+    pub room_ap_costs: Vec<(&'static str, i64)>,
+    /// `buff.dormitory.recover`：宿舍全局恢复。
+    pub dorm_recover: i64,
+}
+
+/// 其他设施（room2）心情恢复作用域，官方键名与存档一致。
+const OTHER_FACILITY_ROOMS: [&str; 5] = ["power", "manufacture", "trading", "hire", "meeting"];
+/// 部分设施（room1）：发电/人力/会客。
+const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
+/// 「魔王」关键词对应的干员（阿米娅本体与近卫形态）。
+const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
+/// 控制中枢心情类 buff 前缀（`_double`/`_reset` 另有特判，不在此族）。
+const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
+
+/// 派系/阵营关键词种类（官方富文本 `<$cc.g.X>` / `<$cc.tag.X>` / `<$cc.nation.X>`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FactionKind {
+    Group,
+    Tag,
+    Nation,
+}
+
+/// 从描述里解析派系关键词（如 `<$cc.g.sp>` → ("sp")）。
+fn parse_faction_term(description: &str) -> Option<(FactionKind, &str)> {
+    let candidates = [
+        ("<$cc.g.", FactionKind::Group),
+        ("<$cc.tag.", FactionKind::Tag),
+        ("<$cc.nation.", FactionKind::Nation),
+    ];
+    let mut best: Option<(usize, FactionKind, &str)> = None;
+    for (prefix, kind) in candidates {
+        let Some(start) = description.find(prefix) else { continue };
+        let rest = &description[start + prefix.len()..];
+        let Some(end) = rest.find('>') else { continue };
+        if best.map(|(pos, _, _)| start < pos).unwrap_or(true) {
+            best = Some((start, kind, &rest[..end]));
+        }
+    }
+    best.map(|(_, kind, term)| (kind, term))
+}
+
+/// 干员是否属于派系关键词（sp=异格，g=GroupId，tag=TeamId，nation=NationId）。
+fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
+    let Some(rec) = package.record("character_table", "Characters", char_id) else {
+        return false;
+    };
+    match kind {
+        FactionKind::Group => {
+            if term.eq_ignore_ascii_case("sp") {
+                return rec.bool("IsSpChar").unwrap_or(false);
+            }
+            rec.str("GroupId")
+                .map(|group| group.eq_ignore_ascii_case(term))
+                .unwrap_or(false)
+        }
+        FactionKind::Tag => rec
+            .str("TeamId")
+            .map(|team| team.eq_ignore_ascii_case(term))
+            .unwrap_or(false),
+        FactionKind::Nation => rec
+            .str("NationId")
+            .map(|nation| nation.eq_ignore_ascii_case(term))
+            .unwrap_or(false),
+    }
+}
+
+/// 由中枢成员的激活技能行计算线格式投影值。
+///
+/// 规则（官方存档实测口径）：
+/// - `control_mp_cost*`（不含 double/reset）：`global.apCost` 取「各持有者总量」的最大值，
+///   逐干员 `apCost[inst]` 取各持有者总量之和（真实存档 3 名 `&faction[900]` 持有者
+///   → global 25、逐干员 75）；
+/// - 描述含「每个 <派系> 干员」时按中枢内该派系人数计数（异格/龙门近卫局…由 character_table 判定）；
+/// - `其他设施` → room2 五类房间 +值（含「魔王进驻中枢时额外」）；`部分设施` → room1 三类；
+/// - `control_dorm_rec*` → `dormitory.recover`。
+///
+/// 无法评估的变体（资源点计数 `每有 N 点…`）只取基础值，记录在模块偏离清单。
+fn control_projection_from_active(
+    members: &[(i64, String)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    package: &Package,
+    dorm_global: f64,
+) -> ControlProjection {
+    let has_mowang = members
+        .iter()
+        .any(|(_, char_id)| MOWANG_CHARS.contains(&char_id.as_str()));
+    let mut holder_totals: Vec<f64> = Vec::new();
+    let mut other_facility = 0.0_f64;
+    let mut partial_facility = 0.0_f64;
+    for (inst, _char_id) in members {
+        let Some(buffs) = active.get(inst) else { continue };
+        let mut best: HashMap<String, f64> = HashMap::new();
+        for buff in buffs {
+            let id = buff.buff_id.as_str();
+            let desc = buff.description.as_str();
+            let values = parse_vup_values(desc);
+            let Some(base) = values.first().copied() else {
+                continue;
+            };
+            if id.starts_with(CONTROL_MOOD_COST_PREFIX)
+                && !id.starts_with("control_mp_cost_double")
+                && !id.starts_with("control_mp_cost_reset")
+            {
+                if !desc.contains("控制中枢内") || desc.contains("每有") {
+                    continue;
+                }
+                let mut value = base;
+                if desc.contains("每个") {
+                    if let Some((kind, term)) = parse_faction_term(desc) {
+                        let count = members
+                            .iter()
+                            .filter(|(_, other)| char_in_faction(package, other, kind, term))
+                            .count();
+                        value = base * count as f64;
+                    }
+                }
+                let group = buff_group_key(id).to_string();
+                let entry = best.entry(group).or_insert(f64::MIN);
+                if value > *entry {
+                    *entry = value;
+                }
+                continue;
+            }
+            if desc.contains("其他设施") {
+                let mut value = base;
+                if desc.contains("魔王") && has_mowang {
+                    if let Some(extra) = values.get(1).copied() {
+                        value += extra;
+                    }
+                }
+                other_facility = other_facility.max(value);
+            } else if desc.contains("部分设施") {
+                partial_facility = partial_facility.max(base);
+            }
+        }
+        let total: f64 = best.values().copied().filter(|v| *v > f64::MIN).sum();
+        holder_totals.push(total);
+    }
+    let global_points = holder_totals
+        .iter()
+        .copied()
+        .fold(0.0_f64, |acc, value| acc.max(value));
+    let stacked_points: f64 = holder_totals.iter().sum();
+    let mut room_ap_costs = Vec::with_capacity(OTHER_FACILITY_ROOMS.len());
+    for room in OTHER_FACILITY_ROOMS {
+        let mut points = other_facility;
+        if PARTIAL_FACILITY_ROOMS.contains(&room) {
+            points = points.max(partial_facility);
+        }
+        room_ap_costs.push((room, points_to_scale(points)));
+    }
+    ControlProjection {
+        global_ap_cost: points_to_scale(global_points),
+        per_inst_ap_cost: members
+            .iter()
+            .map(|(inst, _)| (*inst, points_to_scale(stacked_points)))
+            .collect(),
+        room_ap_costs,
+        dorm_recover: points_to_scale(dorm_global),
+    }
+}
+
+/// 写控制中枢线格式投影（`rooms.CONTROL[slotId].buff`）。
+///
+/// 只写心情相关字段：`global.apCost`、逐干员 `apCost`、各房间 `apCost`、`dormitory.recover`；
+/// 生产/贸易/会客的 `speed`/`speedUp` 与 `training.speed` 属生产系数，留待后续切片。
+fn write_control_projection(
+    state: &mut PlayerState,
+    slot_id: &str,
+    projection: &ControlProjection,
+) -> Result<usize, RuleError> {
+    let slot_key = slot_id.to_string();
+    let base = [
+        "building", "rooms", "CONTROL", slot_key.as_str(), "buff",
+    ];
+    let mut written = 0_usize;
+    let global_path: Vec<&str> = base.iter().copied().chain(["global", "apCost"]).collect();
+    written += write_i64_count(state, &global_path, projection.global_ap_cost)?;
+    for (inst, value) in &projection.per_inst_ap_cost {
+        let inst_key = inst.to_string();
+        let path: Vec<&str> = base.iter().copied().chain(["apCost", inst_key.as_str()]).collect();
+        written += write_i64_count(state, &path, *value)?;
+    }
+    for (room, value) in &projection.room_ap_costs {
+        let path: Vec<&str> = base.iter().copied().chain([*room, "apCost"]).collect();
+        written += write_i64_count(state, &path, *value)?;
+    }
+    let dorm_path: Vec<&str> = base.iter().copied().chain(["dormitory", "recover"]).collect();
+    written += write_i64_count(state, &dorm_path, projection.dorm_recover)?;
+    Ok(written)
+}
+
+/// 写 i64 字段（值不同才算变更），返回是否写入。
+fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> Result<usize, RuleError> {
+    if state.get_i64(path) == Some(value) {
+        return Ok(0);
+    }
+    state
+        .set_i64(path, value)
+        .map(|_| 1)
+        .map_err(|err| RuleError::internal(err.to_string()))
+}
+
+/// 单独重算控制中枢线格式投影（测试/工具入口；`recompute_char_scales` 内部走同一路径）。
+///
+/// 只读算投影需要的成员事实，不重算 changeScale。
+pub fn recompute_control_projection(
+    state: &mut PlayerState,
+    package: &Package,
+) -> Result<ControlProjection, RuleError> {
+    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
+        return Ok(ControlProjection::default());
+    };
+    let mut control_slot: Option<(String, Vec<i64>)> = None;
+    for slot_id in slot_keys {
+        let room_type = state
+            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
+            .unwrap_or_default();
+        if room_type != "CONTROL" {
+            continue;
+        }
+        let members: Vec<i64> = state
+            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .map(|ids| ids.iter().filter_map(|id| id.as_i64()).filter(|id| *id > 0).collect())
+            .unwrap_or_default();
+        control_slot = Some((slot_id, members));
+        break;
+    }
+    let Some((slot_id, members)) = control_slot else {
+        return Ok(ControlProjection::default());
+    };
+    let mut facts: Vec<(i64, String)> = Vec::new();
+    let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    let mut dorm_best: HashMap<String, f64> = HashMap::new();
+    for inst in members {
+        let key = inst.to_string();
+        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+            continue;
+        };
+        let level = state
+            .get_i64(&["troop", "chars", key.as_str(), "level"])
+            .unwrap_or(1);
+        let phase = state
+            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+            .unwrap_or(0);
+        let ap = state
+            .get_i64(&["building", "chars", key.as_str(), "ap"])
+            .unwrap_or(MAX_AP);
+        let buffs = active_buffs(package, &char_id, level, phase, "CONTROL", ap <= 0);
+        for buff in &buffs {
+            if let Some(points) = parse_control_dorm_points(&buff.description) {
+                let group = buff_group_key(&buff.buff_id).to_string();
+                let entry = dorm_best.entry(group).or_insert(f64::MIN);
+                if points > *entry {
+                    *entry = points;
+                }
+            }
+        }
+        active.insert(inst, buffs);
+        facts.push((inst, char_id));
+    }
+    let dorm_global: f64 = dorm_best.values().copied().filter(|v| *v > f64::MIN).sum();
+    let projection = control_projection_from_active(&facts, &active, package, dorm_global);
+    write_control_projection(state, slot_id.as_str(), &projection)?;
+    Ok(projection)
 }
