@@ -721,6 +721,16 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     ≤0 标签不创建、不再产出的旧标签归零（沿用 apCost 投影的「0 ≈ 缺失」约定）。真实存档投影 **0 写入**
     （`MANUFACTURE.slot_25.buff.point = {bd_malist:64}` 与官方逐值一致）；把 malist 换到 slot_15 后 slot_25 → 0、
     slot_15 → 64，WAL 重放后保持。10 rules 测试 + 2 分片测试；mood 稳态 0.276–0.299 → **0.323 ms/次**（+8~17%）。
+  - **资源点消费端 → 房间生产系数**（B 第十五切片，`room_speed.rs` 重写）：资源点不再只是展示字段，房间 `buff.speed` /
+    `buff.laborSpeed` 改为**由在岗技能 + 全基建资源池 + 宿舍等级**算出：`每 16 点 <$cc.bd_x> +M%` 一类消费技能按池折算
+    （`floor(points/step)×M%`，无上限），`每间宿舍每级 +2%` 按**全宿舍等级和**（含空宿舍）；制造站同时统计
+    `manu_prod_spd*`（通用生产力）与 `manu_formula_spd*`（配方类型生产力）两族——真实存档 slot_25 的 0.78 =
+    0.30 + 0.25 + 工程机器人 64/16×5% + 基础 0.03，漏掉配方族只能得 0.23。真实存档投影 **0 写入**：制造 slot_15/slot_25、
+    贸易 slot_14/slot_24、发电 slot_7/16/26、人力 slot_23、训练 slot_13 共 9 间逐值复现官方值；slot_5（`sSpeed` 特殊分流）
+    与 slot_6（赤金生产线计数）仍整间透传；会客室口径不同（官方 0）不投影。把 malist 撤下后 slot_25 speed 0.78 → **0.58**
+    且房间 `buff.point.bd_malist` 同时归零；把空宿舍降级到 L1 → slot_24 0.78 → **0.70**；WAL 重放后二者保持。
+    8 rules 测试（原 6 + 池/宿舍等级各 1）+ 3 分片测试；mood 稳态 0.477 ms/次（同机基线 0.405 → +18%，其中资源池汇总
+    ~24µs、speed 写入 ~25µs）。
 - **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
@@ -1034,6 +1044,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第二十八切片（B：规则引擎）：资源点房间投影（`write_from_active` 复用心情重算的槽位/技能扫描，把在岗干员
   产出写回持有者房间 `rooms.*.buff.point`；只处理已有 buff 的房间、≤0 不创建、旧标签归零；真实存档 0 写入，
   malist 换房后 slot_25→0 / slot_15→64，WAL 重放保持；mood 稳态 0.323 ms/次）；3 rules 测试 + 2 分片测试
+- [x] 第二十九切片（B：规则引擎）：资源点消费端 → 房间生产系数（`manu_prod_spd`/`manu_formula_spd` 双族、
+  `每 N 点 bd_x +M%` 按池折算、`每间宿舍每级 +2%` 按全宿舍等级和；真实存档 9 间 0 写入，撤下机器人持有者
+  slot_25 0.78→0.58、空宿舍降级 slot_24 0.78→0.70，WAL 重放保持；`sSpeed`/赤金生产线/会客室仍透传）；
+  2 rules 测试 + 1 分片测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1046,9 +1060,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 1、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 6 + workshop_synth 17 + resource_points 10、shard workshop_synthesis 6 + resource_point 2 +
+  body_checks_http 3、rules room_speed 8 + workshop_synth 17 + resource_points 10、shard workshop_synthesis 6 + resource_point 3 +
   net workshop_synthesis_http 4、contract 51
-  （全仓 **389 passed / 0 failed / 70 suites**，提交前实测）
+  （全仓 **392 passed / 0 failed / 70 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -1065,7 +1079,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：`workshop_formula_cost2` 等攻击型条件、
-  `control_mp_*` 资源点家族与阈值类条件技能、
-  中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` **判定不做**——
-  客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍
+- [ ] 规则引擎后续：贸易站赤金生产线计数族（`trade_ord_spd&gold` / `trade_ord_line_*`，slot_6 仍透传）、
+  `sSpeed` 特殊分流（weedy 类「使他人生产力归零」）、`workshop_formula_cost2` 等攻击型条件、
+  `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
+  `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
+  无权威口径可对拍

@@ -99,6 +99,10 @@ fn point_of(save: &serde_json::Value, room: &str, slot: &str, tag: &str) -> Opti
     save["user"]["building"]["rooms"][room][slot]["buff"]["point"][tag].as_i64()
 }
 
+fn speed_of(save: &serde_json::Value, room: &str, slot: &str) -> Option<f64> {
+    save["user"]["building"]["rooms"][room][slot]["buff"]["speed"].as_f64()
+}
+
 #[tokio::test]
 async fn moving_the_robot_holder_moves_the_room_point() {
     let Some(seed) = real_seed() else { return };
@@ -146,4 +150,35 @@ async fn real_save_projection_is_a_no_op() {
     assert_eq!(point_of(&synced, "MANUFACTURE", "slot_25", "bd_malist"), Some(64));
     assert_eq!(point_of(&synced, "MANUFACTURE", "slot_15", "bd_malist"), None);
     assert_eq!(point_of(&synced, "DORMITORY", "slot_28", "bd_malist"), None);
+}
+
+/// 资源点消费端：撤下工程机器人持有者后，制造站的生产系数与房间资源点同时回落。
+#[tokio::test]
+async fn removing_the_robot_holder_drops_speed_and_point() {
+    let Some(seed) = real_seed() else { return };
+    let Some(pkg) = open_pkg() else { return };
+    let log_dir = temp_log_dir("speed");
+    let router = spawn(seed.clone(), Arc::clone(&pkg), Some(&log_dir));
+
+    // slot_25 = [249, 198, 295]；198（malist）是工程机器人来源，撤下后池空。
+    let resp = assign(&router, "alice", "slot_25", &[249, 295, -1]).await;
+    let modified = &resp["playerDataDelta"]["modified"];
+    let buff = &modified["building"]["rooms"]["MANUFACTURE"]["slot_25"]["buff"];
+    assert_eq!(buff["point"]["bd_malist"], serde_json::json!(0), "资源点归零");
+    assert_eq!(buff["speed"], serde_json::json!(0.58), "0.78 - 0.20（4 组机器人 x 5%）");
+
+    let synced = sync_data(&router, "alice").await;
+    assert_eq!(point_of(&synced, "MANUFACTURE", "slot_25", "bd_malist"), Some(0));
+    assert_eq!(speed_of(&synced, "MANUFACTURE", "slot_25"), Some(0.58));
+
+    drop(router); // 崩溃语义：只 flush WAL，不写快照
+    let restarted = spawn(seed, Arc::clone(&pkg), Some(&log_dir));
+    let synced = sync_data(&restarted, "alice").await;
+    assert_eq!(
+        speed_of(&synced, "MANUFACTURE", "slot_25"),
+        Some(0.58),
+        "WAL 重放后消费端投影保持"
+    );
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(&log_dir);
 }

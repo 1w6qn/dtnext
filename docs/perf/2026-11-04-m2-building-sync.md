@@ -1380,3 +1380,56 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 - `mood_bench`（release、真实存档）：首次 6.711 ms、稳态 **0.323 ms/次**（上一片 0.276–0.299 → +8~17%）。
   增量来自每槽一次 `buff` 存在性判断 + `point` 键读取 + 每个当前标签的值比较（48 槽、真实存档只有 1 个非空标签）；
   产出计算复用已解析的 `active`，没有再调 `active_buffs`。
+
+## B 第十五切片：资源点消费端（房间生产系数）
+
+上一片把资源点投影进房间 `buff.point`，但房间 `buff.speed` 仍是官方存档透传。本切片把池变成**消费输入**：`每 N 点
+`<$cc.bd_x>` +M%` 与 `每间宿舍每级 +2%` 这一类技能参与 `buff.speed` / `buff.laborSpeed` 的计算，并把制造站的两族
+生产力技能（通用 `manu_prod_spd*` + 配方类型 `manu_formula_spd*`）都计入。
+
+### 语义
+
+| 口径 | 规则 |
+| --- | --- |
+| 资源点乘算 | 描述 `每 N 点/个/瓶 <$cc.bd_x> +M%` → `floor(points/N) × M%`，无上限；池为全基建汇总 |
+| 宿舍等级乘算 | `每间宿舍每级 +M%` → `M% × 全宿舍等级和`（含空宿舍） |
+| 技能族 | MANUFACTURE: `manu_prod_spd*` + `manu_formula_spd*`；TRADING: `trade_ord_spd*`；POWER: `power_rec_spd*`；
+  HIRE: `hire_spd*`；TRAINING: `train_spd*` |
+| 同组取最高 | 仍按 `buff_group_key` 去 `[xxx]` 后缀，组内取最高后跨组求和，最后加基础系数（0.03/0.05） |
+| 整间透传 | `buff.sSpeed != 0` 或 `flag.ignoreGlobalSpeed != 0` 的房间（真实存档 slot_5）；计数型不支持（slot_6） |
+| 会客室 | 官方 `speed` 口径不同（真实存档 0），不投影 |
+
+### 真实存档对拍（官方 `buff.speed`/`laborSpeed` vs 本实现）
+
+| 房间 | 组成 | 官方 | 实现 |
+| --- | --- | --- | --- |
+| MANUFACTURE slot_15 | 3×0.25 + 基础 | 0.78 | 0.78 |
+| MANUFACTURE slot_25 | 0.30 + 0.25 + `floor(64/16)×0.05` + 基础 | 0.78 | 0.78 |
+| TRADING slot_14 | 3×0.30 + 基础 | 0.93 | 0.93 |
+| TRADING slot_24 | 0.35 + 0.02×20（4 间 L5）+ 基础 | 0.78 | 0.78 |
+| POWER slot_16/26/7 | 0.15+0.05 / 0.20+0.05 / 0.10+0.05 | 0.20/0.25/0.15 | 同 |
+| HIRE slot_23 | 0.40 + 0.05 | 0.45 | 0.45 |
+| TRAINING slot_13 | 0.60 + 0.05 | 0.65 | 0.65 |
+
+投影写入 **0 处**（9 间逐值一致），SMOKE-BUILDING identity 仍 193,017 B → wire 27,915 B。
+
+### 行为验证
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档 9 间 | 0 写入、无 delta | 通过 |
+| 撤下 malist（198） | slot_25 speed 0.78→0.58（−4×5%），`point.bd_malist` 同时归零 | 通过 |
+| 空宿舍 slot_3 L5→L1 | 宿舍等级和 20→16 → TRADING slot_24 0.78→0.70 | 通过 |
+| 分片 assignChar + WAL 重放 | delta 带 speed 0.58 / point 0，重建后仍 0.58 | 通过 |
+
+### 测试与成本
+
+- rules `tests/room_speed.rs` 6→**8**（新增池折算、宿舍等级折算）；shard `tests/resource_point.rs` 2→**3**。
+- 全仓 **392 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿。
+- `mood_bench`（release、真实存档）：首次 9.3 ms、稳态 **0.477 ms/次**；同机改动前基线 0.405 → **+18%**
+  （资源池汇总 ~24 µs、speed 写入 ~25 µs，其余为噪声与既有重算）。
+
+### 未覆盖
+
+- 贸易站赤金生产线计数族（`trade_ord_spd&gold` / `trade_ord_line_*`，真实存档 slot_6 仍透传）。
+- `sSpeed` 特殊分流（weedy 类「使同房间他人生产力归零」）与 `flag.ignoreGlobalSpeed` 的细化语义。
