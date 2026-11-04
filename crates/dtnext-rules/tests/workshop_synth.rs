@@ -5,8 +5,9 @@
 use dtnext_data::Package;
 use dtnext_rules::{
     active_buffs, apply_workshop_synthesis, effective_ap_cost, effective_gold_cost,
-    formula_unlocked, load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis,
-    workshop_synthesis, SynthesisOutcome, WorkshopFormula, WorkshopRng,
+    forced_drop_from_buffs, forced_drop_item, formula_unlocked, load_item_catalog,
+    load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis, workshop_synthesis,
+    SynthesisOutcome, WorkshopFormula, WorkshopRng,
 };
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -77,8 +78,18 @@ fn synth_with_rolls(
     rolls: &[f64],
 ) -> SynthesisOutcome {
     let bonus = load_workshop_bonus(package);
+    let items = load_item_catalog(package);
     let mut rng = FixedRng::new(rolls);
-    match plan_workshop_synthesis(state, formulas, &bonus, package, formula_id, times, &mut rng)
+    match plan_workshop_synthesis(
+        state,
+        formulas,
+        &bonus,
+        &items,
+        package,
+        formula_id,
+        times,
+        &mut rng,
+    )
         .expect("plan")
     {
         Some(plan) => apply_workshop_synthesis(state, &plan).expect("apply"),
@@ -404,5 +415,140 @@ fn no_bonus_counter_triggers_mood_recovery() {
             "building", "rooms", "WORKSHOP", "slot_32", "statistic", "noAddition",
         ]),
         Some(1)
+    );
+}
+
+#[test]
+fn item_catalog_maps_names_and_rarities() {
+    let Some((package, _formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let catalog = load_item_catalog(&package);
+    assert_eq!(catalog.len(), 1593, "item_table.Items 全部物品");
+    assert_eq!(catalog.id_by_name("聚酸酯组"), Some("30033"));
+    assert_eq!(catalog.id_by_name("固源岩组"), Some("30013"));
+    assert_eq!(catalog.rarity("30013"), Some(2));
+    assert_eq!(catalog.rarity("30014"), Some(3), "提纯源岩 = T3");
+    assert_eq!(catalog.rarity("3112"), Some(1));
+    assert_eq!(catalog.rarity("nope"), None);
+}
+
+#[test]
+fn forced_drop_parses_real_buff_descriptions() {
+    let Some((package, _formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // char_4040_rockr：「产出 T3 品质的副产品时，副产品必定为聚酸酯组」
+    let rockr = active_buffs(&package, "char_4040_rockr", 90, 2, "WORKSHOP", false);
+    let drop = forced_drop_from_buffs(&rockr, "F_EVOLVE").expect("forced drop rule");
+    assert_eq!(drop.tier, 3);
+    assert_eq!(drop.item_name, "聚酸酯组");
+    assert!(
+        forced_drop_from_buffs(&rockr, "F_BUILDING").is_none(),
+        "targets F_EVOLVE 不应作用于制造类配方"
+    );
+    let serum = active_buffs(&package, "char_489_serum", 90, 2, "WORKSHOP", false);
+    assert_eq!(
+        forced_drop_from_buffs(&serum, "F_EVOLVE").map(|drop| drop.item_name),
+        Some("异铁组".to_string())
+    );
+}
+
+#[test]
+fn forced_drop_replacement_checks_tier_and_name() {
+    let Some((package, _formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let catalog = load_item_catalog(&package);
+    let drop = forced_drop_from_buffs(
+        &active_buffs(&package, "char_4040_rockr", 90, 2, "WORKSHOP", false),
+        "F_EVOLVE",
+    )
+    .expect("rule");
+    // 30014 是 T3 → 替换成聚酸酯组 30033。
+    assert_eq!(
+        forced_drop_item("30014", Some(&drop), &catalog),
+        "30033".to_string()
+    );
+    // 3112 是 T1 → 不替换。
+    assert_eq!(
+        forced_drop_item("3112", Some(&drop), &catalog),
+        "3112".to_string()
+    );
+    // 名称查不到 → 保留原产物。
+    let unknown = dtnext_rules::ForcedDrop {
+        tier: 3,
+        item_name: "不存在的物品".to_string(),
+    };
+    assert_eq!(
+        forced_drop_item("30014", Some(&unknown), &catalog),
+        "30014".to_string()
+    );
+    // 没有规则 → 原样返回。
+    assert_eq!(forced_drop_item("30014", None, &catalog), "30014".to_string());
+}
+
+/// 给 formula 12（W_EVOLVE，成本 30084/30094/30104 各 1、手续费 1000、心情 2 880 000）备料。
+fn prepare_formula_12(state: &mut PlayerState) {
+    for item in ["30084", "30094", "30104"] {
+        state.set_i64(&["inventory", item], 3).expect("material");
+    }
+}
+
+#[test]
+fn forced_drop_replaces_the_rolled_bonus_in_synthesis() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(formula) = formulas.get("12") else {
+        eprintln!("skip: formula 12 missing");
+        return;
+    };
+    // 用权重算出「命中池里第 index 件」所需的 roll 值（roll 0.0 先保证概率判定必中）。
+    let index = 0usize;
+    let total: i64 = formula.extra_outcome_group.iter().map(|item| item.weight.max(1)).sum();
+    let before: i64 = formula
+        .extra_outcome_group
+        .iter()
+        .take(index)
+        .map(|item| item.weight.max(1))
+        .sum();
+    let weight = formula.extra_outcome_group[index].weight.max(1);
+    let pick = (before as f64 + weight as f64 * 0.5) / total as f64;
+    let picked = formula.extra_outcome_group[index].item_id.clone();
+    let rolls = [0.0, pick];
+
+    // 有「必定为 X」技能：产物换成聚酸酯组（30033）。
+    let Some(mut with_drop) = real_state() else { return };
+    prepare_formula_12(&mut with_drop);
+    let forced_base = with_drop.inventory_count("30033");
+    station(&mut with_drop, 999, "char_4040_rockr");
+    let outcome = synth_with_rolls(&mut with_drop, &package, &formulas, "12", 1, &rolls);
+    assert_eq!(outcome.applied, 1);
+    assert_eq!(
+        with_drop.inventory_count("30033"),
+        forced_base + 1,
+        "T3 副产物被替换成聚酸酯组"
+    );
+    assert_eq!(
+        with_drop.inventory_count(&picked),
+        0,
+        "被替换后池中物品不再产出"
+    );
+
+    // 无该技能：保留池里抽中的原产物。
+    let Some(mut without_drop) = real_state() else { return };
+    prepare_formula_12(&mut without_drop);
+    let picked_base = without_drop.inventory_count(&picked);
+    station(&mut without_drop, 224, "char_003_kalts");
+    synth_with_rolls(&mut without_drop, &package, &formulas, "12", 1, &rolls);
+    assert_eq!(
+        without_drop.inventory_count(&picked),
+        picked_base + 1,
+        "无替换技能时产出池中抽中的物品"
     );
 }

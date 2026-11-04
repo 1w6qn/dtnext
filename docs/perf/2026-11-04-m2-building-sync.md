@@ -1216,3 +1216,37 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 - 参考实现的 `workshop_formula_drop`（指定 `T{档}` 品质副产物）、资源点（人间烟火）相关概率倍率与阈值条件未做。
 - 同一玩家同一秒重复同样的合成请求可能得到相同随机结果（种子不含请求计数器）；只在无持久化分片下用进程内计数器补 seq。
 - 任务事件（`HasRoom` 等）不实现。
+
+## B 第十一切片：加工站指定副产物（`workshop_formula_drop`）
+
+语义来自参考实现 `workshop-prob.ts#workshopForcedDrop` 与 `manufacture.ts`：技能描述
+「产出 T{d} 品质的副产品时，副产品必定为 X」在**命中副产物之后**生效（不额外消耗随机数）：
+若抽中的池物品 `rarity == d`，就替换成 X；`Targets`（`F_*`）必须包含配方类型，否则技能跳过。
+
+真实内容包（`building_data.Buffs`）4 条，条件均为 level 1 / phase 2：
+
+| buff | 持有者 | 替换物 | itemId | 稀有度 |
+| --- | --- | --- | --- | --- |
+| `workshop_formula_drop[020]` | `char_4040_rockr` | 聚酸酯组 | 30033 | 2 |
+| `workshop_formula_drop[030]` | `char_489_serum` | 异铁组 | 30043 | 2 |
+| `workshop_formula_drop[040]` | `char_4117_ray` | 固源岩组 | 30013 | 2 |
+| `workshop_formula_drop[050]` | `char_4169_caledo` | 酮凝集组 | 30053 | 2 |
+
+`item_table.Items` 共 1,593 条（`clz_Torappu_ItemData`：ItemId/Name/Rarity/…），分包时建 id ↔ name
+双向索引。formula 12（`W_EVOLVE`，成本 30084/30094/30104 ×1、手续费 400、心情 2,880,000）的副产物池
+21 件全部 rarity 3（30014…31114），因此每次命中都会被替换；formula 35/36 的池是 rarity 1/2，技能不生效
+（这也是选 formula 12 做分片测试的原因）。rockr 另有 `workshop_proc_probability[031]` +65%，
+实际命中率 = 0.1 × 1.65 = 16.5%。
+
+验证：
+
+- rules `crates/dtnext-rules/tests/workshop_synth.rs` 13 passed——物品目录（1,593 条、名称/稀有度索引）、
+  真实描述解析（rockr 聚酸酯组、serum 异铁组、targets 不匹配返回 None）、替换三态（档位相符 → 30033、
+  档位不符 → 原物品、名称缺失 → 原物品）与一次真实合成（固定 roll 0.0 命中 + 权重抽中 T3 → 产物 30033）。
+- shard `crates/dtnext-shard/tests/workshop_synthesis.rs` 6 passed——种子（60,000,000 心情、T3 成本各 200）
+  连续 20 次合成后：替换物 30033 > 0、池中 T3 物品保持基线（被替换不入库）、主产物 30135 = 20、
+  成本材料各扣 20；drop 后重建分片（WAL 重放）背包/金币/心情/蓄力与崩溃前逐字段相等。
+- 冒烟：真实存档加工站空槽 ⇒ 概率锁定 0，`SMOKE-BUILDING OK`（identity 仍 193,017B → wire 27,915B）。
+
+偏离与未实现：资源点（人间烟火）倍率、`workshop_formula_drop` 的阈值/条件变体（`&ext`/`formula_frost`/
+`formula_rub`）、任务事件。

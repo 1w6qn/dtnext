@@ -632,7 +632,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   同组去 `[xxx]` 取最高后连乘、上限 1）逐次判定，命中按 `ExtraOutcomeGroup` 权重抽一件；
   `WorkshopBonus`（charId → `ws_bonus{tier}_{threshold}`）每合成累积 1 点，满格后 `bonusActive = 1`、
   下一次必出并把首个蓄力位清零；`workshop_formula_recovery` 的余数写 `statistic.noAddition` 并按
-  `apCostPer × 触发次数` 回补心情（上限 8,640,000）。未实现：`workshop_formula_drop`、资源点倍率/阈值条件、任务事件。
+  `apCostPer × 触发次数` 回补心情（上限 8,640,000）。
+ - **指定副产物**（同一文件）：`workshop_formula_drop[0x0]`「产出 T{d} 品质的副产品时，副产品必定为 X」——
+   `Targets` 须含配方类型；概率判定命中后，抽中的副产物 `rarity == d` 时替换成 X（`item_table.Items` 的
+   name → id 索引，名称查不到保留原产物），**不消耗额外随机数**；`ItemCatalog` 由分包一次性建双向索引。
+   真实内容包 4 条（均 `F_EVOLVE`、cond L1/P2）：rockr→聚酸酯组、serum→异铁组、ray→固源岩组、caledo→酮凝集组。
+   未实现：资源点倍率/阈值条件、任务事件。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -643,7 +648,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
   房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）。
-- **未实现**：合成副产物概率与 `ws_bonus` 蓄力（随机，需先落 WAL）、`workshop_formula_recovery` 心情恢复计数、
+- **未实现**：合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
   `dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
   中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
   （若/小于/指定干员入驻）未建模。中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` **判定不做**：客户端反编译树

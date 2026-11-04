@@ -672,6 +672,8 @@ struct ShardWorker {
     workshop_formulas: HashMap<String, WorkshopFormula>,
     /// 内容包里的加工站蓄力表（charId → ws_bonus id）；缺包时为空表，蓄力不参与。
     workshop_bonus: HashMap<String, Vec<String>>,
+    /// 物品目录（`item_table.Items` 的名称/稀有度）；`workshop_formula_drop` 替换产物用。
+    item_catalog: dtnext_rules::ItemCatalog,
     /// 基建顶层常数（M2 被动结算：充能恢复、信赖）；缺包时用内置默认值。
     building_constants: BuildingConstants,
     max_players: usize,
@@ -726,12 +728,17 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_workshop_bonus)
             .unwrap_or_default();
+        let item_catalog = package
+            .as_deref()
+            .map(dtnext_rules::load_item_catalog)
+            .unwrap_or_default();
         Self {
             seed,
             package,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
+            item_catalog,
             building_constants,
             max_players,
             players: HashMap::new(),
@@ -1121,6 +1128,7 @@ impl ShardWorker {
         let plan = {
             let formulas = &self.workshop_formulas;
             let bonus = &self.workshop_bonus;
+            let items = &self.item_catalog;
             let player = self.players.get_mut(uid).expect("player entry was just ensured");
             let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
             let mut rng = dtnext_rules::SeededRng::new(seed);
@@ -1128,6 +1136,7 @@ impl ShardWorker {
                 &mut player.player,
                 formulas,
                 bonus,
+                items,
                 package.as_ref(),
                 formula_id,
                 times,
@@ -1168,6 +1177,7 @@ impl ShardWorker {
                         &self.manufact_formulas,
                         &self.workshop_formulas,
                         &self.workshop_bonus,
+                        &self.item_catalog,
                         &self.building_constants,
                         uid,
                     )
@@ -1233,6 +1243,7 @@ impl ShardWorker {
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
+            item_catalog,
             building_constants,
             players,
             store,
@@ -1281,6 +1292,7 @@ impl ShardWorker {
                 manufact_formulas,
                 workshop_formulas,
                 workshop_bonus,
+                item_catalog,
                 building_constants,
                 uid,
             )?;
@@ -1389,6 +1401,7 @@ impl ShardStore {
         formulas: &HashMap<String, ManufactFormula>,
         workshop_formulas: &HashMap<String, WorkshopFormula>,
         workshop_bonus: &HashMap<String, Vec<String>>,
+        item_catalog: &dtnext_rules::ItemCatalog,
         constants: &BuildingConstants,
         uid: &str,
     ) -> Result<PlayerState> {
@@ -1427,6 +1440,7 @@ impl ShardStore {
                         formulas,
                         workshop_formulas,
                         workshop_bonus,
+                        item_catalog,
                         constants,
                         &mut state,
                         &record,
@@ -1449,6 +1463,7 @@ fn apply_record(
     formulas: &HashMap<String, ManufactFormula>,
     workshop_formulas: &HashMap<String, WorkshopFormula>,
     workshop_bonus: &HashMap<String, Vec<String>>,
+    item_catalog: &dtnext_rules::ItemCatalog,
     constants: &BuildingConstants,
     state: &mut PlayerState,
     record: &Record,
@@ -1598,6 +1613,7 @@ fn apply_record(
                 state,
                 workshop_formulas,
                 workshop_bonus,
+                item_catalog,
                 package.as_ref(),
                 formula_id,
                 times,
@@ -2749,6 +2765,7 @@ fn replay_workshop_synthesis(
     state: &mut PlayerState,
     formulas: &HashMap<String, WorkshopFormula>,
     bonus: &HashMap<String, Vec<String>>,
+    items: &dtnext_rules::ItemCatalog,
     package: &Package,
     formula_id: &str,
     times: i64,
@@ -2758,6 +2775,7 @@ fn replay_workshop_synthesis(
         state,
         formulas,
         bonus,
+        items,
         package,
         formula_id,
         times,
