@@ -302,6 +302,64 @@ async fn handle(
             // 参考实现用 202 Accepted（客户端只读 body）。
             Ok(shard_accepted(out))
         }
+        Handler::AddPresetQueue => {
+            let Some(req) = dtnext_contract::request::BuildingAddPresetQueueRequest::parse(&body)
+                .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AddPresetQueue {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.slot_id.unwrap_or_default(),
+                char_inst_ids: req.char_inst_ids,
+                reply,
+            })
+            .await;
+            // 参考实现 200 + delta（routes.ts:553）。
+            Ok(shard_response(out))
+        }
+        Handler::DeletePresetQueue => {
+            let Some(req) =
+                dtnext_contract::request::BuildingDeletePresetQueueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeletePresetQueue {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.slot_id.unwrap_or_default(),
+                index: req.index,
+                reply,
+            })
+            .await;
+            // 参考实现 200 + delta（routes.ts:561）。
+            Ok(shard_response(out))
+        }
+        Handler::EditPresetQueue => {
+            let Some(req) =
+                dtnext_contract::request::BuildingEditPresetQueueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditPresetQueue {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.slot_id.unwrap_or_default(),
+                index: req.index,
+                queue: req.queue,
+                reply,
+            })
+            .await;
+            // 参考实现 200 + delta（routes.ts:569）。
+            Ok(shard_response(out))
+        }
         Handler::ChangeManufactureSolution => {
             let Some(req) =
                 dtnext_contract::request::BuildingChangeManufactRequest::parse(&body).ok()

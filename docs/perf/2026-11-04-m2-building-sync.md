@@ -540,3 +540,52 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 
 - WAL：`OP_USE_ONE_PRESET_QUEUE=13`（payload `{slotId}`），重放 = 在同一状态上重挑并应用（幂等：同组再应用无脏路径）。
 - 偏离：不实现 `_recomputeCharScales`；index 字段被忽略（参考实现同样忽略，自动挑组）。
+
+## 第十二切片：预设队列增删改
+
+### 契约
+
+| 项 | 值 |
+| --- | --- |
+| 路径 | `POST /building/addPresetQueue`、`/building/deletePresetQueue`、`/building/editPresetQueue` |
+| 客户端类 | `BuildingAddPresetQueueRequest{slotId}`、`BuildingDeletePresetQueueRequest{slotId,index}`、`BuildingEditPresetQueueRequest{slotId,index,queue:List<int>}`（三条都是 **exact** 类型映射，无需手工覆盖） |
+| 请求体 | optional-object：`slot_id`（别名 `slotId|roomSlotId`）、`index`、`queue`（别名 `queue|charInstIdList`） |
+| 响应 | **200** + `{"playerDataDelta":{...}}`（identity、无 ts；参考实现 routes.ts:553/561/569 用 `res.send`） |
+| WAL | `OP_ADD_PRESET_QUEUE=14`（`{slotId,charInstIdList?}`）、`OP_DELETE_PRESET_QUEUE=15`（`{slotId,index?}`）、`OP_EDIT_PRESET_QUEUE=16`（`{slotId,index?,queue}`），重放幂等 |
+
+### 语义（对齐 DoctorateTs `building/logic/misc.ts:79/:103/:123`）
+
+- 槽位不存在、`roomSlots[slot].roomId` 为空、`rooms[roomType][slotId]` 对象缺失 ⇒ no-op（参考 `_roomPresetQueue` 返回 null，不会顺手创建房间对象）。
+- add：把当前排班（`roomSlots[slot].charInstIds`）整组追加；请求体带 `charInstIdList` 时用它。
+- delete / edit：默认 `index = 0`，越界 no-op；edit 缺 `queue` 直接返回。
+- 同值写入不标脏（`changed=false`），重复 edit 同一组得到空 delta。
+- 官方线格式 `room.presetQueue` 只有干员组数组，**没有名称/锁定**；参考实现的 `building.presetQueues[slot].name/locked`（换名 / 锁定预设队列）是私服扩展，本切片不实现；`_recomputeCharScales` 同样未实现。
+
+### 真实存档验证（`D:\develop\DoctorateTs\data\user\databases\1.json`，TS=1,760,000,000）
+
+| 操作 | 结果 |
+| --- | --- |
+| 初始 | slot_34 CONTROL `presetQueue=[[170,190,128,278,307]]`、排班 `[170,307,190,128,278]` |
+| add `{"slotId":"slot_34","charInstIdList":[11,22,-1,-1,-1]}` | 200 + delta（presetQueue 两组）→ 第二组 `[11,22,-1,-1,-1]` |
+| edit `{"slotId":"slot_34","index":1,"queue":[5,6,-1,-1,-1]}` | 200 + delta → 第二组变 `[5,6,-1,-1,-1]` |
+| delete `{"roomSlotId":"slot_34","index":1}`（别名） | 200 + delta → 回到一组 `[[170,190,128,278,307]]` |
+| add 空体 `{}` / edit 缺 queue / 越界 delete(index=9) | 200 + 空 modified（no-op） |
+| add `[]` / `{"slotId":5}`、delete `{"index":"x"}`、edit `{"queue":"x"}` | 400 `BAD_REQUEST` |
+| drop 模拟 kill -9 后重建 | syncData 一致（WAL op=14/15/16 重放且幂等） |
+
+### 测试
+
+- `crates/dtnext-rules/src/room.rs` `mod preset_crud_tests`：7 个（add 追加当前排班、add 显式列表给缺失队列建组、未建造/未知槽 no-op 且不标脏、delete 默认/指定下标、越界 delete、edit 覆盖/缺 queue/越界、同值 edit 不标脏）。
+- `crates/dtnext-shard/tests/preset_queue_crud.rs`：5 个（真实存档 + 内容包；add 追加当前排班 + syncData、delete/edit 下标语义与越界空 delta、同值 edit 空 delta、drop 模拟 kill -9 后 WAL 重放、两玩家互不影响）。
+- `crates/dtnext-net/tests/preset_queue_crud_http.rs`：4 个（200 + delta 无 gzip 且无 ts、空体/别名/缺 queue/同值空 delta、6 种畸形 body 400、三端点 401）。
+- `dtnext-contract` 33 个契约测试（新增预设队列 CRUD 端点接线与解析断言）。
+
+### 单次实测（debug 二进制、frozen_time=1,760,000,000、单连接 HttpClient、单分片、uid judy）
+
+| 请求 | n | p50 | p90 | p99 | 备注 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| GET /general/v1/server_time（基线） | — | 0.97 ms | — | — | — |
+| 首次 editPresetQueue（玩家首次物化） | 1 | 44.1 ms | — | — | 惰性分区解析 + WAL 打开 |
+| editPresetQueue（真改状态，A/B 两组交替） | 25 | **0.62 ms** | 0.92 ms | 1.05 ms | 只写 building 分区一条路径 |
+| addPresetQueue + deletePresetQueue 一对 | 25 | **1.25 ms** | 1.54 ms | 1.99 ms | 两次 WAL flush + 两次 delta |
+| deletePresetQueue 越界 no-op | 25 | 0.57 ms | 0.77 ms | 0.99 ms | 提前返回 |

@@ -1349,3 +1349,330 @@ mod preset_tests {
         );
     }
 }
+
+
+// ==================== 预设队列增删改（/building/addPresetQueue、/deletePresetQueue、/editPresetQueue） ====================
+//
+// 语义对齐 DoctorateTs app/game/modules/building/logic/misc.ts:79 addPresetQueue /
+// :103 deletePresetQueue / :123 editPresetQueue：
+// - slotId 取 slotId ?? roomSlotId（缺省即 no-op）；槽位不存在、或 rooms[roomType][slotId]
+//   对象不存在时 no-op（参考实现 _roomPresetQueue 返回 null，不会顺手创建房间对象）；
+// - add：把当前排班整组追加为新队列（请求体可显式给 charInstIdList 覆盖）；
+// - delete：默认 index = 0，越界 no-op；
+// - edit：必须带 queue（兼容 charInstIdList），默认 index = 0，越界 no-op；
+// - 官方线格式 room.presetQueue 只有干员组数组，没有名称/锁定；参考实现的名称/锁定是私服扩展
+//   （building.presetQueues[slot].name/locked），本切片不实现；末尾 _recomputeCharScales 同样未实现；
+// - 三条端点均返回 200 + playerDataDelta（routes.ts:553-574 用 res.send，不是 202）。
+
+/// 一次预设队列增删改的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PresetQueueOutcome {
+    /// 槽位/房间对象/参数都合法、操作确实执行（越界索引算未执行）。
+    pub applied: bool,
+    /// 队列内容真的变了（同值写入不标脏，delta 里不会出现该分区）。
+    pub changed: bool,
+    /// 操作后的队列长度。
+    pub queue_len: usize,
+}
+
+/// 追加一个预设队列（/building/addPresetQueue）。
+pub fn add_preset_queue(
+    state: &mut PlayerState,
+    room_slot_id: &str,
+    char_inst_ids: Option<&[i64]>,
+) -> Result<PresetQueueOutcome, RuleError> {
+    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let Some(mut groups) = read_preset_queue(state, &room_type, room_slot_id) else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let ids: Vec<i64> = match char_inst_ids {
+        Some(list) => list.to_vec(),
+        None => current_assignment(state, room_slot_id),
+    };
+    let old = groups.clone();
+    groups.push(ids_to_json(&ids));
+    let changed = write_preset_queue(state, &room_type, room_slot_id, &old, &groups)?;
+    Ok(PresetQueueOutcome {
+        applied: true,
+        changed,
+        queue_len: groups.len(),
+    })
+}
+
+/// 删除指定下标的预设队列（/building/deletePresetQueue）。
+pub fn delete_preset_queue(
+    state: &mut PlayerState,
+    room_slot_id: &str,
+    index: Option<i64>,
+) -> Result<PresetQueueOutcome, RuleError> {
+    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let Some(mut groups) = read_preset_queue(state, &room_type, room_slot_id) else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let idx = index.unwrap_or(0);
+    let len = groups.len();
+    if idx < 0 || idx as usize >= len {
+        return Ok(PresetQueueOutcome {
+            applied: false,
+            changed: false,
+            queue_len: len,
+        });
+    }
+    let old = groups.clone();
+    groups.remove(idx as usize);
+    let changed = write_preset_queue(state, &room_type, room_slot_id, &old, &groups)?;
+    Ok(PresetQueueOutcome {
+        applied: true,
+        changed,
+        queue_len: groups.len(),
+    })
+}
+
+/// 覆盖指定下标的预设队列（/building/editPresetQueue）。
+pub fn edit_preset_queue(
+    state: &mut PlayerState,
+    room_slot_id: &str,
+    index: Option<i64>,
+    queue: Option<&[i64]>,
+) -> Result<PresetQueueOutcome, RuleError> {
+    let Some(list) = queue else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let Some(mut groups) = read_preset_queue(state, &room_type, room_slot_id) else {
+        return Ok(PresetQueueOutcome::default());
+    };
+    let idx = index.unwrap_or(0);
+    let len = groups.len();
+    if idx < 0 || idx as usize >= len {
+        return Ok(PresetQueueOutcome {
+            applied: false,
+            changed: false,
+            queue_len: len,
+        });
+    }
+    let old = groups.clone();
+    groups[idx as usize] = ids_to_json(list);
+    let changed = write_preset_queue(state, &room_type, room_slot_id, &old, &groups)?;
+    Ok(PresetQueueOutcome {
+        applied: true,
+        changed,
+        queue_len: groups.len(),
+    })
+}
+
+/// 槽位的房间类型（roomSlots[slot].roomId）；空串/缺失返回 None。
+fn preset_room_type(state: &mut PlayerState, room_slot_id: &str) -> Option<String> {
+    let room_id = state
+        .get(&["building", "roomSlots", room_slot_id, "roomId"])?
+        .as_str()
+        .map(str::to_string)?;
+    if room_id.is_empty() {
+        return None;
+    }
+    Some(room_id)
+}
+
+/// 房间对象里的预设队列（不存在时按空队列处理）；房间对象本身缺失时返回 None（= no-op）。
+fn read_preset_queue(
+    state: &mut PlayerState,
+    room_type: &str,
+    room_slot_id: &str,
+) -> Option<Vec<serde_json::Value>> {
+    let room = state.get(&["building", "rooms", room_type, room_slot_id])?;
+    if !room.is_object() {
+        return None;
+    }
+    Some(
+        room.get("presetQueue")
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default(),
+    )
+}
+
+/// 写回预设队列；同值不标脏。
+fn write_preset_queue(
+    state: &mut PlayerState,
+    room_type: &str,
+    room_slot_id: &str,
+    old: &[serde_json::Value],
+    new: &[serde_json::Value],
+) -> Result<bool, RuleError> {
+    if old == new {
+        return Ok(false);
+    }
+    state.set_value(
+        &["building", "rooms", room_type, room_slot_id, "presetQueue"],
+        serde_json::Value::Array(new.to_vec()),
+    )?;
+    Ok(true)
+}
+
+/// 当前排班（roomSlots[slot].charInstIds），缺失按空列表。
+fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
+    state
+        .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
+        .and_then(|value| value.as_array().cloned())
+        .map(|values| values.iter().filter_map(serde_json::Value::as_i64).collect())
+        .unwrap_or_default()
+}
+
+/// 干员组 → JSON 数组（整数直写）。
+fn ids_to_json(ids: &[i64]) -> serde_json::Value {
+    serde_json::Value::Array(ids.iter().map(|id| serde_json::Value::from(*id)).collect())
+}
+
+// ==================== 预设队列增删改单测 ====================
+
+#[cfg(test)]
+mod preset_crud_tests {
+    use super::*;
+
+    const SAVE: &str = r#"{
+        "status": {"gold": 100},
+        "inventory": {"3131": 5},
+        "building": {
+            "status": {"labor": {"value": 225, "maxValue": 225, "lastUpdateTime": 1737728926}},
+            "chars": {
+                "11": {"ap": 0},
+                "22": {"ap": 8640000},
+                "33": {"ap": 100},
+                "44": {"ap": 100}
+            },
+            "roomSlots": {
+                "slot_15": {"roomId": "MANUFACTURE", "level": 3, "state": 2, "charInstIds": [11, -1, -1]},
+                "slot_26": {"roomId": "POWER", "level": 3, "state": 2, "charInstIds": [33]},
+                "slot_2": {"roomId": "", "level": 0, "state": 0, "charInstIds": []}
+            },
+            "rooms": {
+                "MANUFACTURE": {"slot_15": {"state": 1, "presetQueue": [[11, 22, -1]]}},
+                "POWER": {"slot_26": {}}
+            },
+            "furniture": {}
+        }
+    }"#;
+
+    fn load() -> PlayerState {
+        PlayerState::from_save_str(SAVE).expect("synthetic save")
+    }
+
+    fn queue_of(state: &mut PlayerState, room_type: &str, slot: &str) -> Vec<Vec<i64>> {
+        state
+            .get(&["building", "rooms", room_type, slot, "presetQueue"])
+            .and_then(|value| value.as_array().cloned())
+            .map(|groups| {
+                groups
+                    .iter()
+                    .map(|group| {
+                        group
+                            .as_array()
+                            .map(|ids| ids.iter().filter_map(serde_json::Value::as_i64).collect())
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn add_appends_current_assignment() {
+        let mut state = load();
+        let outcome = add_preset_queue(&mut state, "slot_15", None).unwrap();
+        assert!(outcome.applied);
+        assert!(outcome.changed);
+        assert_eq!(outcome.queue_len, 2);
+        assert_eq!(
+            queue_of(&mut state, "MANUFACTURE", "slot_15"),
+            vec![vec![11, 22, -1], vec![11, -1, -1]]
+        );
+        let delta = state.take_delta_json().expect("delta");
+        assert!(delta.contains("presetQueue"));
+        assert!(delta.contains("slot_15"));
+    }
+
+    #[test]
+    fn add_with_explicit_list_creates_missing_queue() {
+        let mut state = load();
+        let outcome = add_preset_queue(&mut state, "slot_26", Some(&[33, 44])).unwrap();
+        assert!(outcome.applied && outcome.changed);
+        assert_eq!(
+            queue_of(&mut state, "POWER", "slot_26"),
+            vec![vec![33, 44]]
+        );
+    }
+
+    #[test]
+    fn add_noops_for_roomless_or_unknown_slot() {
+        let mut state = load();
+        for slot in ["slot_2", "slot_99", ""] {
+            let outcome = add_preset_queue(&mut state, slot, None).unwrap();
+            assert!(!outcome.applied, "{slot} should be a no-op");
+            assert!(!outcome.changed);
+        }
+        assert!(state.take_delta_json().is_none(), "no-op must not dirty state");
+    }
+
+    #[test]
+    fn delete_removes_by_index_and_defaults_to_zero() {
+        let mut state = load();
+        // 先追加一组，让队列变成两组
+        add_preset_queue(&mut state, "slot_15", Some(&[7, 8])).unwrap();
+        let _ = state.take_delta_json();
+        let outcome = delete_preset_queue(&mut state, "slot_15", Some(1)).unwrap();
+        assert!(outcome.applied && outcome.changed);
+        assert_eq!(outcome.queue_len, 1);
+        assert_eq!(queue_of(&mut state, "MANUFACTURE", "slot_15"), vec![vec![11, 22, -1]]);
+        let outcome = delete_preset_queue(&mut state, "slot_15", None).unwrap();
+        assert!(outcome.applied && outcome.changed);
+        assert_eq!(outcome.queue_len, 0);
+        assert!(queue_of(&mut state, "MANUFACTURE", "slot_15").is_empty());
+    }
+
+    #[test]
+    fn delete_out_of_range_is_unchanged() {
+        let mut state = load();
+        let _ = state.take_delta_json();
+        for index in [Some(9_i64), Some(-1)] {
+            let outcome = delete_preset_queue(&mut state, "slot_15", index).unwrap();
+            assert!(!outcome.applied);
+            assert!(!outcome.changed);
+            assert_eq!(outcome.queue_len, 1);
+        }
+        assert!(state.take_delta_json().is_none());
+    }
+
+    #[test]
+    fn edit_replaces_group_and_requires_queue() {
+        let mut state = load();
+        let skipped = edit_preset_queue(&mut state, "slot_15", Some(0), None).unwrap();
+        assert!(!skipped.applied && !skipped.changed);
+        let outcome = edit_preset_queue(&mut state, "slot_15", Some(0), Some(&[7, 8, -1])).unwrap();
+        assert!(outcome.applied && outcome.changed);
+        assert_eq!(
+            queue_of(&mut state, "MANUFACTURE", "slot_15"),
+            vec![vec![7, 8, -1]]
+        );
+        let out_of_range =
+            edit_preset_queue(&mut state, "slot_15", Some(5), Some(&[1, 2, -1])).unwrap();
+        assert!(!out_of_range.applied && !out_of_range.changed);
+        let no_slot = edit_preset_queue(&mut state, "slot_99", Some(0), Some(&[1, 2, -1])).unwrap();
+        assert!(!no_slot.applied);
+    }
+
+    #[test]
+    fn repeated_edit_is_unchanged() {
+        let mut state = load();
+        edit_preset_queue(&mut state, "slot_15", Some(0), Some(&[7, 8, -1])).unwrap();
+        assert!(state.take_delta_json().is_some());
+        let again = edit_preset_queue(&mut state, "slot_15", Some(0), Some(&[7, 8, -1])).unwrap();
+        assert!(again.applied);
+        assert!(!again.changed);
+        assert!(state.take_delta_json().is_none());
+    }
+}

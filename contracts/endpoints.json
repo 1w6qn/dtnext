@@ -84,6 +84,44 @@
       "type_source": "internal"
     },
     {
+      "service": "building/addPresetQueue",
+      "path": "/building/addPresetQueue",
+      "method": "POST",
+      "request": "BuildingAddPresetQueueRequest",
+      "response": "BuildingAddPresetQueueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId",
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "char_inst_ids",
+            "wire": [
+              "charInstIdList",
+              "charInstIds"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "add-preset-queue",
+      "auth": true
+    },
+    {
       "service": "building/assignChar",
       "path": "/building/assignChar",
       "method": "POST",
@@ -310,6 +348,90 @@
         ]
       },
       "handler": "degrade-room",
+      "auth": true
+    },
+    {
+      "service": "building/deletePresetQueue",
+      "path": "/building/deletePresetQueue",
+      "method": "POST",
+      "request": "BuildingDeletePresetQueueRequest",
+      "response": "BuildingDeletePresetQueueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId",
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "delete-preset-queue",
+      "auth": true
+    },
+    {
+      "service": "building/editPresetQueue",
+      "path": "/building/editPresetQueue",
+      "method": "POST",
+      "request": "BuildingEditPresetQueueRequest",
+      "response": "BuildingEditPresetQueueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId",
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "queue",
+            "wire": [
+              "queue",
+              "charInstIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "edit-preset-queue",
       "auth": true
     },
     {
