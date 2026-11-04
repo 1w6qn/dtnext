@@ -188,6 +188,20 @@ impl Package {
         Record::new(buf, offset, class, &self.schema)
     }
 
+    /// 枚举某容器的主键（顺序与索引文件一致；调用方自行排序以保持确定性）。
+    ///
+    /// 用于需要遍历容器而非按主键取单条的场景（如按名称建 `character_table.Characters` 索引）。
+    pub fn keys(&self, table: &str, field: &str) -> Option<Vec<String>> {
+        let table = self.table(table)?;
+        let index = table.indexes.get(field)?;
+        Some(
+            index
+                .iter()
+                .map(|(key, _)| String::from_utf8_lossy(key).into_owned())
+                .collect(),
+        )
+    }
+
     /// FBO 表的根记录视图（顶层标量字段，如 building_data 的 LaborRecoverTime）。
     ///
     /// 官方 .fbo 是标准 FlatBuffers 二进制：文件头 4 字节为根表相对偏移。

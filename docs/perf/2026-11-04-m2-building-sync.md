@@ -1250,3 +1250,47 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 
 偏离与未实现：资源点（人间烟火）倍率、`workshop_formula_drop` 的阈值/条件变体（`&ext`/`formula_frost`/
 `formula_rub`）、任务事件。
+
+## B 第十二切片：合成概率条件项（宿舍阈值 / 资源点 / 具名干员）
+
+参考实现 `workshop-prob.ts#extraOutcomeMultiplier` 的未建模部分：宿舍低心情人数阈值、资源点消费加成、
+具名干员进驻条件。本切片按真实内容包描述实现可求值子集，其余（攻击型/计数型、`&bd` 倍率）继续记偏离。
+
+### 语义
+
+| 技能族 | 持有者（真实包） | 条件 | 折算 |
+| --- | --- | --- | --- |
+| `workshop_formula_dorm[000/001/002]` | `char_271_spikes`（4/20 点档）、`char_4072_ironmn`（12 点档） | 「宿舍内每有 1 名心情 N 以下的干员」+5% | `1 + 0.05 × 宿舍内 ap < N×360000 的人数`，N 从描述解析，缺省 4 |
+| `workshop_formula_frost[000]` | `char_458_rfrost` | 基础 50%；每 1 点情报储备（`bd_ash`）+5%；乌萨斯特饮（`bd_tachanka`）≥4 瓶 +15% | `1.5 + floor(pool/1)×0.05 + (pool≥4 ? 0.15 : 0)` |
+| `workshop_proc_probability&ext[001]` | `char_4162_cathy` | 基础 50%；白铁进驻在宿舍 +10% | `1.5 + (宿舍名字含白铁 ? 0.10 : 0)` |
+
+资源点池来自官方存档形态 `building.rooms.<type>.<slot>.buff.point`（全基建求和）；真实存档只有
+`MANUFACTURE.slot_25.buff.point = {"bd_malist": 64}`。具名条件用新 `CharNameIndex`（`character_table.Characters`
+的 Name→charId；同名取先出现）把描述里的名字换成 charId 再与宿舍在岗干员比对。所有条件项与固定百分比
+一样按 `buff_group_key` 同组取最高后连乘。
+
+### 验证（`crates/dtnext-rules/tests/workshop_synth.rs`，17 passed）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| spikes phase1，3 名 3 点心情宿舍干员 | 阈值 4/20 都命中 → 1.10 | 1.10 |
+| spikes phase1，3 名 6 点心情（仅阈值 20 命中） | 1.15（证明阈值来自描述） | 1.15 |
+| spikes phase1，全员满心情 | 不贡献 → 1.0 | 1.0 |
+| rfrost，3 点情报储备 + 4 瓶乌萨斯特饮 | 1.5 + 0.15 + 0.15 | 1.80 |
+| cathy，白铁在宿舍 / 不在 | 1.60 / 1.50 | 1.60 / 1.50 |
+| 真实存档上下文 | 12 名宿舍在岗、`bd_malist` 64 点、`bd_ash` 0 | 通过 |
+
+### 接线与回归
+
+- `plan_workshop_synthesis` 新增 `names: &CharNameIndex` 参数；分片 `ShardWorker` 缓存 `char_names`，
+  实时与 WAL 重放两条路径都透传（种子仍只由 `(uid, seq, ts, formulaId, times)` 决定，条件项确定性）。
+- `crates/dtnext-data` 新增 `Package::keys(table, field)`（容器键清单）供名称索引构建。
+- 真实存档加工站空槽 ⇒ 概率仍锁定 0，冒烟 identity 保持 193,017B → wire 27,915B。
+- 全仓 **377 passed / 0 failed / 68 suites**；`cargo build --workspace --all-targets` 0 warning。
+
+### 未实现（偏离清单）
+
+- 资源点**生产端**（约 50 条技能产出 `buff.point`）；目前只消费官方存档里的存量，不自行累积。
+- `workshop_formula_cost2` 等「攻击型/每」条件、`&rd`/`&bd` 倍率族；`workshop_formula_rub` 的
+  「原始心情消耗为 N」过滤已建模（成本说明），资源点倍率未建模。
+- 任务事件。

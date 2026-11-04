@@ -27,9 +27,14 @@
 //!   这也意味着**同一玩家同一秒重复同样的合成请求可能得到相同随机结果**——可接受，且不需要把随机结果
 //!   写进 WAL。
 //!
-//! 仍未实现（参考实现有、这里记录偏离）：资源点（情报储备/人间烟火）相关的概率倍率与阈值类条件、任务事件。
+//! 概率条件项（B 第十二切片）：宿舍心情阈值（`workshop_formula_dorm` 的 4/20/12 点从描述解析）、
+//! 资源点加成（`workshop_formula_frost`：情报储备按步长、乌萨斯特饮阈值）、具名干员进驻条件
+//! （`workshop_proc_probability&ext`，经 `CharNameIndex` 名字→charId 比对宿舍在岗）。资源点池读官方存档形态
+//! `rooms.*.*.buff.point` 全基建求和（生产端未实现，只消费存量）。
+//! 仍未实现（参考实现有、这里记录偏离）：资源点生产端（约 50 条技能）、`workshop_formula_cost2` 等攻击型条件、
+//! `&bd` 倍率族、任务事件。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use dtnext_data::{record::Record, Package};
 use dtnext_state::PlayerState;
@@ -588,6 +593,61 @@ pub fn load_item_catalog(package: &Package) -> ItemCatalog {
     catalog
 }
 
+/// 干员中文名 ↔ charId 索引（`character_table.Characters`）。
+///
+/// 技能描述里的具名条件（如 `workshop_proc_probability&ext`「如果白铁进驻在宿舍」）只给名字，
+/// 要换回 charId 才能和 `troop.chars[].charId` 比对。同名（异格共用译名）时取索引中先出现的一条。
+#[derive(Debug, Clone, Default)]
+pub struct CharNameIndex {
+    by_name: HashMap<String, String>,
+    by_id: HashMap<String, String>,
+}
+
+impl CharNameIndex {
+    /// 中文名 → charId；未知名字返回 None。
+    pub fn id_by_name(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(String::as_str)
+    }
+
+    /// charId → 中文名；未知 charId 返回 None。
+    pub fn name_of(&self, char_id: &str) -> Option<&str> {
+        self.by_id.get(char_id).map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_name.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+}
+
+/// 读入 `character_table.Characters` 建名称索引；内容包缺失时返回空索引（具名条件随之不生效）。
+pub fn load_char_names(package: &Package) -> CharNameIndex {
+    let mut catalog = CharNameIndex::default();
+    let Some(char_ids) = package.keys("character_table", "Characters") else {
+        return catalog;
+    };
+    for char_id in char_ids {
+        let Some(record) = package.record("character_table", "Characters", &char_id) else {
+            continue;
+        };
+        let Some(name) = record.str("Name") else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        catalog
+            .by_name
+            .entry(name.to_string())
+            .or_insert_with(|| char_id.clone());
+        catalog.by_id.insert(char_id, name.to_string());
+    }
+    catalog
+}
+
 /// `workshop_formula_drop` 规则：「产出 T{档} 品质的副产品时，副产品必定为 {物品名}」。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForcedDrop {
@@ -739,27 +799,202 @@ fn ws_bonus_matches(package: &Package, bonus_id: &str, formula_type: &str) -> bo
         .any(|target| target.eq_ignore_ascii_case(formula_type))
 }
 
-/// 锚点之后第一个 `<@cc.…>` 标签里的数值（标签内文本到下一个 `<` 为止）。
-fn first_tag_number_after(text: &str, anchor: &str) -> Option<f64> {
-    let start = text.find(anchor)? + anchor.len();
-    let rest = &text[start..];
-    let tag_at = rest.find("<@cc.")?;
-    let after_tag = &rest[tag_at..];
+/// 文本里第一个 `<@cc.…>` 标签内的数值（标签文本到下一个 `<` 为止）。
+fn first_tag_number(text: &str) -> Option<f64> {
+    let after_tag = &text[text.find("<@cc.")?..];
     let close = after_tag.find(">")?;
     let inner = &after_tag[close + 1..];
     let end = inner.find("<")?;
     inner[..end].trim().parse::<f64>().ok()
 }
 
+/// 锚点之后第一个 `<@cc.…>` 标签里的数值。
+fn first_tag_number_after(text: &str, anchor: &str) -> Option<f64> {
+    let start = text.find(anchor)? + anchor.len();
+    first_tag_number(&text[start..])
+}
+
+/// 文本里第一个 `<$cc.bd_x>` 资源点标签的标记（如 `bd_ash`）。
+fn resource_tag_after(text: &str) -> Option<&str> {
+    let start = text.find("<$cc.")? + "<$cc.".len();
+    let rest = &text[start..];
+    let end = rest.find(">")?;
+    Some(&rest[..end])
+}
+
+/// 锚点之后第一个带 `%` 的标签数值（百分数已换算成小数）。
+fn percent_after(text: &str, anchor: &str) -> Option<f64> {
+    let start = text.find(anchor)? + anchor.len();
+    parse_percent_values(&text[start..]).first().copied()
+}
+
+/// 最后一个 `<@cc.kw>…</>` 标签里的文本（技能描述里的具名干员/职业）。
+fn keyword_name(text: &str) -> Option<&str> {
+    let at = text.rfind("<@cc.kw>")?;
+    let rest = &text[at + "<@cc.kw>".len()..];
+    let end = rest.find("</>")?;
+    Some(rest[..end].trim())
+}
+
+/// `workshop_formula_dorm` 的阈值点数：描述「宿舍内每有 1 名心情 N 以下」，缺省 4 点。
+fn dorm_mood_threshold(desc: &str) -> i64 {
+    let Some((_, rest)) = desc.split_once("宿舍内每有") else {
+        return 4;
+    };
+    let Some((_, rest)) = rest.split_once("心情") else {
+        return 4;
+    };
+    first_tag_number(rest)
+        .map(|value| value.round() as i64)
+        .filter(|value| *value > 0)
+        .unwrap_or(4)
+}
+
+/// 一次合成的概率上下文：宿舍成员心情 / 宿舍成员名字 / 全基建资源点存量。
+///
+/// 资源点池按官方存档形态（`building.rooms.<type>.<slot>.buff.point`）汇总；生产端
+/// （约 50 条资源点技能）尚未实现，这里只消费存量（文档已记偏离）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkshopProbContext {
+    pub dorm_aps: Vec<i64>,
+    pub dorm_names: HashSet<String>,
+    pub resource_points: HashMap<String, i64>,
+}
+
+impl WorkshopProbContext {
+    /// 宿舍内心情低于 `threshold_points` 点（1 点 = 360000 AP）的人数。
+    pub fn dorm_low_mood(&self, threshold_points: i64) -> i64 {
+        let threshold = threshold_points.saturating_mul(MOOD_AP_PER_POINT);
+        self.dorm_aps.iter().filter(|ap| **ap < threshold).count() as i64
+    }
+
+    /// 资源点存量；缺失按 0。
+    pub fn point(&self, id: &str) -> i64 {
+        self.resource_points.get(id).copied().unwrap_or(0)
+    }
+}
+
+/// 从当前状态收集概率条件所需的上下文。
+pub fn workshop_prob_context(
+    state: &mut PlayerState,
+    names: &CharNameIndex,
+) -> WorkshopProbContext {
+    let mut ctx = WorkshopProbContext::default();
+    if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
+        for slot_id in slot_ids {
+            let room_id = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
+            if room_id.as_deref() != Some(crate::room::DORMITORY_ROOM) {
+                continue;
+            }
+            let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"])
+            else {
+                continue;
+            };
+            let Some(list) = members.as_array() else {
+                continue;
+            };
+            for inst in list.iter().filter_map(|value| value.as_i64()) {
+                if inst <= 0 {
+                    continue;
+                }
+                let key = inst.to_string();
+                let ap = state
+                    .get_i64(&["building", "chars", &key, "ap"])
+                    .unwrap_or(MAX_AP);
+                ctx.dorm_aps.push(ap);
+                if let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) {
+                    if let Some(name) = names.name_of(&char_id) {
+                        ctx.dorm_names.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // 资源点：官方存档把各类产出落在房间的 buff.point 上，全基建求和。
+    if let Some(room_types) = state.object_keys(&["building", "rooms"]) {
+        for room_type in room_types {
+            let Some(slot_ids) = state.object_keys(&["building", "rooms", &room_type]) else {
+                continue;
+            };
+            for slot_id in slot_ids {
+                let path = [
+                    "building",
+                    "rooms",
+                    room_type.as_str(),
+                    slot_id.as_str(),
+                    "buff",
+                    "point",
+                ];
+                let Some(points) = state.get(&path) else {
+                    continue;
+                };
+                let Some(map) = points.as_object() else {
+                    continue;
+                };
+                for (id, value) in map {
+                    let Some(amount) = value.as_i64() else {
+                        continue;
+                    };
+                    *ctx.resource_points.entry(id.clone()).or_insert(0) += amount;
+                }
+            }
+        }
+    }
+    ctx
+}
+
+/// 描述里依赖资源点 / 具名干员的概率加成（百分点换算成小数）。
+///
+/// 覆盖真实形态（`workshop_formula_frost`、`workshop_proc_probability&ext`）：
+/// 每 N 点资源 +Y%、资源达到 N 瓶 +Y%、具名干员进驻宿舍 +Y%。
+fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
+    let mut extra = 0.0;
+    for segment in desc.split("；").flat_map(|part| part.split(";")) {
+        if segment.contains("宿舍内每有") {
+            continue;
+        }
+        if let Some((_, rest)) = segment.split_once("每") {
+            if let (Some(step), Some(point)) = (first_tag_number(rest), resource_tag_after(rest)) {
+                if step > 0.0 {
+                    if let Some(percent) = percent_after(rest, "额外提升") {
+                        let points = ctx.point(point).max(0) as f64;
+                        extra += (points / step).floor() * percent;
+                    }
+                }
+            }
+        }
+        if let Some((_, rest)) = segment.split_once("达到") {
+            if let (Some(need), Some(point)) = (first_tag_number(rest), resource_tag_after(segment)) {
+                if ctx.point(point) >= need as i64 {
+                    if let Some(percent) = percent_after(rest, "额外提升") {
+                        extra += percent;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(split) = desc.find("进驻在宿舍") {
+        let prefix = &desc[..split];
+        if let Some(name) = keyword_name(prefix) {
+            if ctx.dorm_names.contains(name) {
+                if let Some(percent) = percent_after(&desc[split..], "额外提升") {
+                    extra += percent;
+                }
+            }
+        }
+    }
+    extra
+}
+
 /// 副产物概率的技能倍率（`workshop-prob.ts#extraOutcomeMultiplier` 的确定性子集）。
 ///
 /// 只看含「副产品的产出概率」的描述：`<@cc.vup>+70%</>` → ×1.7；同组去 `[xxx]` 后缀取最高，
-/// 再跨组连乘（中性 1）。`宿舍内每有` 按低心情宿舍人数线性放大；其余含「每」的计数依赖型
-/// （资源点/阈值）不贡献。
+/// 再跨组连乘（中性 1）。`宿舍内每有` 按描述给出的心情阈值（缺省 4 点）统计宿舍低心情人数；
+/// 其余技能在基础百分比上叠加资源点/具名干员条件项（`conditional_prob_extras`）。
 pub fn extra_outcome_multiplier(
     buffs: &[ActiveBuff],
     formula: &WorkshopFormula,
-    dorm_low_mood: i64,
+    ctx: &WorkshopProbContext,
 ) -> f64 {
     let formula_type = formula_type(formula);
     let mut best: HashMap<String, f64> = HashMap::new();
@@ -788,11 +1023,13 @@ pub fn extra_outcome_multiplier(
             continue;
         };
         let factor = if desc.contains("宿舍内每有") {
-            1.0 + percent * dorm_low_mood as f64
-        } else if clause.contains("每") {
-            continue;
+            let low = ctx.dorm_low_mood(dorm_mood_threshold(desc));
+            if low <= 0 {
+                continue;
+            }
+            1.0 + percent * low as f64
         } else {
-            1.0 + percent
+            1.0 + percent + conditional_prob_extras(desc, ctx)
         };
         if factor <= 1.0 {
             continue;
@@ -804,40 +1041,6 @@ pub fn extra_outcome_multiplier(
         }
     }
     best.values().fold(1.0, |acc, value| acc * value)
-}
-
-/// 宿舍内心情低于 4 点（1 点 = 360000 AP）的在岗干员数（`workshop_formula_dorm` 用）。
-fn dorm_low_mood_count(state: &mut PlayerState) -> i64 {
-    let threshold = 4 * MOOD_AP_PER_POINT;
-    let mut count = 0;
-    let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
-        return 0;
-    };
-    for slot_id in slot_ids {
-        let room_id = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
-        if room_id.as_deref() != Some(crate::room::DORMITORY_ROOM) {
-            continue;
-        }
-        let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"]) else {
-            continue;
-        };
-        let Some(list) = members.as_array() else {
-            continue;
-        };
-        for inst in list.iter().filter_map(|value| value.as_i64()) {
-            if inst <= 0 {
-                continue;
-            }
-            let key = inst.to_string();
-            let ap = state
-                .get_i64(&["building", "chars", &key, "ap"])
-                .unwrap_or(MAX_AP);
-            if ap < threshold {
-                count += 1;
-            }
-        }
-    }
-    count
 }
 
 /// `workshop_formula_recovery`：每 N 次没有副产物 → 恢复自身一次心情（返回 N）。
@@ -901,6 +1104,7 @@ pub fn plan_workshop_synthesis(
     formulas: &HashMap<String, WorkshopFormula>,
     bonus_map: &HashMap<String, Vec<String>>,
     items: &ItemCatalog,
+    names: &CharNameIndex,
     package: &Package,
     formula_id: &str,
     times: i64,
@@ -1030,9 +1234,9 @@ pub fn plan_workshop_synthesis(
         }
     }
     // 副产物概率 = 配方基础概率 × 技能倍率（上限 1）。
-    let dorm_low_mood = if can_bonus { dorm_low_mood_count(state) } else { 0 };
     let multiplier = if can_bonus {
-        extra_outcome_multiplier(&buffs, formula, dorm_low_mood)
+        let prob_ctx = workshop_prob_context(state, names);
+        extra_outcome_multiplier(&buffs, formula, &prob_ctx)
     } else {
         1.0
     };
@@ -1257,12 +1461,14 @@ pub fn workshop_synthesis(
 ) -> Result<SynthesisOutcome, RuleError> {
     let bonus_map = load_workshop_bonus(package);
     let items = load_item_catalog(package);
+    let names = load_char_names(package);
     let mut rng = SeededRng::new(0);
     match plan_workshop_synthesis(
         state,
         formulas,
         &bonus_map,
         &items,
+        &names,
         package,
         formula_id,
         times,
