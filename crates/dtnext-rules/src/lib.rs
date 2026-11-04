@@ -3,9 +3,14 @@
 //! 规则层只依赖 (内容包, 玩家状态)，不碰网络/日志/时间：时间由调用方传入，
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
+pub mod accrue;
 pub mod item;
 pub mod manufacture;
 
+pub use accrue::{
+    accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
+    DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
+};
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use manufacture::{
     accrue_manufacture, load_manufact_formulas, settle_manufacture, ManufactCost, ManufactFormula,

@@ -52,9 +52,13 @@ Rust 工具链安装在项目本地（不写用户目录）：
     pwsh scripts/smoke.ps1          # 起服 + 逐字节校验 server_time + 停服
     pwsh scripts/smoke-multi.ps1    # M1：dev 模式多玩家隔离/LRU/WAL 日志冒烟
     pwsh scripts/smoke-recovery.ps1 # M1：kill -9 后 WAL 重放 / 快照恢复冒烟
-    pwsh scripts/smoke-building.ps1 # M2：/building/sync 时间线 + /building/settleManufacture 结算冒烟
+    pwsh scripts/smoke-building.ps1 # M2：building/sync（时间线/生产累计/被动结算）+ settleManufacture 冒烟
     pwsh scripts/build.ps1 -Release # release 构建
     pwsh scripts/bench.ps1          # 对已启动实例压测（默认 18443）
+    pwsh scripts/bench-multi.ps1 -Mix config/bench-m2-mixed.json
+                                    # M1/M2：500 玩家混合负载，冻结时钟 = 缓存命中门槛
+    pwsh scripts/bench-multi.ps1 -Mix config/bench-m2-realtime.json -RealTime -Rate 1000
+                                    # 实时时钟：被动结算每秒推进、缓存每秒失效（延迟只作 INFO）
 
 本机没有 pwsh 且 PowerShell 执行策略锁脚本时，等价写法：
 
@@ -229,7 +233,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
 
-## M2：/building/sync（第一 + 第二 + 第三切片：生产累计 + 制造结算）
+## M2：/building/sync（第一 + 第二 + 第三 + 第四切片：生产累计 + 制造结算 + 被动结算）
 
 - 契约：`contracts/endpoints.json` 的 building-sync 已标 implemented；`POST /building/sync` 请求为空对象，
   响应 `{"ts":N,"playerDataDelta":{"modified":{"building":<完整分区>,"event":{"building":T}},"deleted":{}}}`。
@@ -256,6 +260,17 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     否则停止房间（state=0、formulaId=""、cwt=-1、各计数归零）；
   - 真实存档 slot_25（formula 4 赤金、免材料）在 TS=1,760,000,000：收获 26+73=**99 份** → inventory 3003 2140→2239；
     `supplement:0` 停止房间，`supplement:1` 回填 remain=99/state 保持 1。
+- 第四切片：被动结算（`dtnext-rules/src/accrue.rs`，语义对齐 DoctorateTs `building/logic/accrue.ts`）：
+  - **充能**（`_recoverLabor`）：速率 = `LaborRecoverTime / (1 + max(0, labor.buffSpeed))` 秒/点，
+    按 elapsed 取整加 `labor.value` 并封顶 `maxValue`；只有真的恢复时才写 `lastUpdateTime`；
+  - **心情 AP**（`_accrueCharAp`）：遍历 `building.chars`（312 个干员），`ap += elapsed × changeScale`，
+    clamp 到 [0, 8,640,000]；`lastApAddTime` 无论是否有增量都推进（参考实现同语义）；
+  - **信赖 favor**（`_accrueFavor`）：目标 = `building.roomSlots[].charInstIds` + `building.assist`（去重 >0，本存档 48 人），
+    每秒 `(BasicFavorPerDay/24)/3600`，写 `troop.chars[id].favorPoint` 与 `troop.charGroup[charId].favorPoint`（不封顶）；
+  - 常数从内容包 `building_data` 根记录读（真实值 `LaborRecoverTime=360`、`BasicFavorPerDay=720`），缺表退回默认值；
+  - 顺序 labor → AP → favor，在房间倒计时之前执行；刻意偏离参考：不重算 labor.buffSpeed（发电站加成留后续）、
+    `lastApAddTime`/`lastFavorAddTime` 写整数秒而非浮点毫秒秒（确定性回放）；
+  - 被动项的 delta 走普通脏路径（building / troop / event），building/sync 响应自动带上，无需额外 forced 路径。
 - 状态层新增强制 delta：`PlayerState::take_delta_json_with_forced(forced)`（整分区或分区内路径，即使未变脏也下发）；
   响应缓存按 (ts, version)；WAL 记录 OP_BUILDING_SYNC（payload 空，重放幂等）与 OP_SETTLE_MANUFACTURE
   （payload `{roomSlotIdList,supplement}`，重放同样是"先 accrue 再结算"）。
@@ -266,14 +281,26 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   材料不足退回、未知 slot 跳过、先 accrue 再 settle）；`crates/dtnext-shard/tests/settle_flow.rs`（4 个：真实存档——
   stop 后 +99 入包、supplement 回填 99、多玩家隔离、drop 模拟崩溃后 WAL 重放恢复结算）；`crates/dtnext-net/tests/settle_http.rs`
   （4 个 HTTP：identity 无 gzip 头且无 ts、delta 只带变化路径、空 body/{}/未知 slot/非法 JSON 400、401 与 building/sync 同形状）；
-  `crates/dtnext-net/tests/building_flow.rs`（HTTP：dev 登录、gzip、缓存字节一致、401）。
-- 冒烟：`smoke-building.ps1` 实测 identity 190,938B → gzip 27,871B（14.6%）、缓存后 0-1ms、chars=312、
-  8 个 completeWorkTime 全部 -1 或未来、event.building=1,760,000,600；隔离/401 照旧（生产累计后 identity 少了 11B：
-  制造站 remain/倒计时等数字变短）；settle 段：alice stop state=0/formula 空/inventory.3003 +99、carol supplement=1
-  回填 remain=99/output=0/process=0、契约 identity/无 ts/`{}`→supplement 0/非法 JSON 400/混合列表 supplement=2、401 通过。
-- 负载（500 玩家，config/bench-m2-mixed.json，syncData 50% / buildingSync 30% / syncStatus 20%）：总 **49,547 rps**、
-  buildingSync **14,865 rps / p99 3.11ms**、syncData p99 3.55ms、失败 0；明细见 docs/perf/2026-11-04-m2-building-sync.md。
-- 尚未做：心情/信赖/线索结算、房间交互端点、事件驱动缓存失效。
+  `crates/dtnext-net/tests/building_flow.rs`（HTTP：dev 登录、gzip、缓存字节一致、401）；
+  `crates/dtnext-shard/tests/passive_accrual.rs`（4 个：首 sync 只写基线不发信赖 delta、二次 sync favorPoint/charGroup +30
+  且 AP clamp、router 级 buildingSync 响应带被动 delta、两玩家独立累计）；`dtnext-rules/src/accrue.rs` 内置 11 个单测。
+- 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
+  +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
+  event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
+  chars.11 lastApAddTime==ts、chars.193 lastFavorAddTime==ts、**首 sync 的 delta 不含 troop**（只写基线）、
+  syncData user 的 troop.chars.193.favorPoint 仍 25570；settle 段：alice stop state=0/formula 空/inventory.3003 +99、
+  carol supplement=1 回填 remain=99/output=0/process=0、契约 identity/无 ts/`{}`→supplement 0、非法 JSON 400、
+  混合列表 supplement=2、401 通过。
+- 负载（500 玩家，config/bench-m2-mixed.json，syncData 50% / buildingSync 30% / syncStatus 20%，冻结时钟 = 缓存命中口径）：
+  总 **59,558 rps**、syncData 29,782 rps / **p99 2.88ms**、buildingSync 17,867 rps / **p99 2.51ms**、失败 0；
+  明细见 docs/perf/2026-11-04-m2-building-sync.md。
+- 实时时钟口径（`bench-multi.ps1 -RealTime`，不配 frozen_time）：被动结算每秒把玩家状态推进一次，按 (ts, version) 的响应缓存
+  每秒必然失效，一次 building/sync miss 的完整成本 ≈ **3.5ms**（被动结算 1.5-2ms 含 312 干员 AP + 48 信赖、房间 0.3ms、
+  delta 编码 0.8-1.4ms、gzip 0.3-0.5ms；building/troop 分区首次解析另需 3-4ms 一次性开销）。
+  实测：500 玩家每秒各 1 次 building/sync（500 req/s）→ p50 3.28ms / p99 7.40ms；500 玩家每秒各 1 次 building/sync +
+  1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
+  （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
+- 尚未做：房间交互端点（放置/收取/升级等）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## 模块 #1：/user/useItem（M0）
 
@@ -301,7 +328,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source）。
 - 生成器：tools/contract-gen（确定性输出、按 path 排序、重复端点报错、service 前导斜杠归一化）。
 - 契约 crate：crates/dtnext-contract（Endpoint 静态表 + find_by_path 二分 + find_by_service + implemented()）。
-- 当前 8 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem 已实现，building-sync 为 planned。
+- 当前 9 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem + building-sync/building-settleManufacture 均已实现。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 
 ## 数据查询（dtnext-data）
@@ -353,8 +380,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - [x] `/building/sync` 第一切片：完整 building + 强制 `event.building` + 时间线 tick + (ts, version) 缓存
 - [x] 第二切片：制造站生产累计（`building_data.ManufactFormulas` 14 条；processPoint/remain/output + lastUpdateTime + 重算倒计时）
 - [x] 第三切片：`/building/settleManufacture`（产出入包、扣材料/金币、部分结算、免费配方 supplement 补货、WAL 重放）
-- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE（重放幂等）+ 状态层强制 delta（take_delta_json_with_forced）
-- [x] 测试：rules settle 7 个 + shard building_sync 5 个 + building_accrual 4 个 + settle_flow 4 个、net building_flow 1 个 + settle_http 4 个（全仓 89 passed / 0 failed）
-- [x] smoke-building.ps1（190,938B identity → 27,871B gzip；缓存字节一致；时间线全部未来；settle stop/refill/契约/401）
-- [x] 500 玩家混合负载：49,547 rps、buildingSync p99 3.11ms、syncData p99 3.55ms、失败 0
-- [ ] M2 后续：心情/信赖/线索结算 → 房间交互端点 → 事件驱动缓存失效
+- [x] 第四切片：被动结算（充能恢复 / 心情 AP / 信赖 favor；building_data 根记录常数；11 个单测 + 4 个分片测试）
+- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE（重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
+- [x] 测试：rules accrue 11 + settle 7、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4、
+  net building_flow 1 + settle_http 4（全仓 104 passed / 0 failed）
+- [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401）
+- [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
+- [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
+- [ ] M2 后续：房间交互端点 → 事件驱动缓存失效（线索结算未实现）

@@ -57,5 +57,70 @@ fn main() -> anyhow::Result<()> {
     if let Some(s) = p.record("stage_table", "Stages", "main_01-07") {
         println!("stage main_01-07: code={:?} name={:?} apCost={:?}", s.str("Code"), s.str("Name"), s.i64("ApCost"));
     }
+
+    // 顶层标量（FBO 根表）：基建常数 + 房间相位表
+    if let Some(bd) = p.root_record("building_data", "clz_Torappu_BuildingData") {
+        println!(
+            "building_data root: laborRecoverTime={:?} basicFavorPerDay={:?} initMaxLabor={:?} manufactInputCapacity={:?} meetingSlot={:?} controlSlot={:?} assistFavorReport={:?}",
+            bd.i64("LaborRecoverTime"),
+            bd.i64("BasicFavorPerDay"),
+            bd.i64("InitMaxLabor"),
+            bd.i64("ManufactInputCapacity"),
+            bd.str("MeetingSlotId"),
+            bd.str("ControlSlotId"),
+            bd.i64("AssistFavorReport"),
+        );
+        if let Some(md) = bd.table("MeetingData") {
+            let phases = md.list("Phases");
+            println!("  meeting: basicSpeedBuff={:?} phases={:?}", md.f32("BasicSpeedBuff"), phases.map(|l| l.len()));
+            if let Some(l) = phases {
+                for i in 0..l.len() {
+                    if let Some(ph) = l.table(i) {
+                        let g = ph.i64("GatheringSpeed").unwrap_or(-1);
+                        println!(
+                            "    phase[{}]: friendSlotInc={:?} maxVisitorNum={:?} gatheringSpeed={:?}",
+                            i + 1,
+                            ph.i64("FriendSlotInc"),
+                            ph.i64("MaxVisitorNum"),
+                            g,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(hd) = bd.table("HireData") {
+            let phases = hd.list("Phases");
+            println!("  hire: phases={:?}", phases.map(|l| l.len()));
+            if let Some(l) = phases {
+                for i in 0..l.len() {
+                    if let Some(ph) = l.table(i) {
+                        println!(
+                            "    hirePhase[{}]: economizeRate={:?} resSpeed={:?} refreshTimes={:?}",
+                            i + 1,
+                            ph.f32("EconomizeRate"),
+                            ph.i64("ResSpeed"),
+                            ph.i64("RefreshTimes"),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(dd) = bd.table("DormData") {
+            let phases = dd.list("Phases");
+            println!("  dorm: phases={:?}", phases.map(|l| l.len()));
+            if let Some(l) = phases {
+                for i in 0..l.len() {
+                    if let Some(ph) = l.table(i) {
+                        println!(
+                            "    dormPhase[{}]: manpowerRecover={:?} decorationLimit={:?}",
+                            i + 1,
+                            ph.i64("ManpowerRecover"),
+                            ph.i64("DecorationLimit"),
+                        );
+                    }
+                }
+            }
+        }
+    }
     Ok(())
 }

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde_json::{Map, Value};
 
-use dtnext_rules::{accrue_manufacture, ManufactFormula};
+use dtnext_rules::{accrue_manufacture, accrue_passive, BuildingConstants, ManufactFormula};
 use dtnext_state::PlayerState;
 
 /// 游戏重置边界时区：UTC+8（客户端 04:00 / 16:00 基建重置）。
@@ -26,13 +26,19 @@ const FALLBACK_REFRESH_SECONDS: i64 = 600;
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 
 /// 推进一个玩家的基建时间线；返回是否真的改动了状态。
+///
+/// 先结算被动项（充能恢复 / 心情 AP / 信赖，顺序对齐参考实现 _advanceBuilding），
+/// 再推进各房间倒计时与 event.building 边界。
 pub fn tick(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
+    constants: &BuildingConstants,
     ts: i64,
 ) -> Result<bool> {
+    let accrual = accrue_passive(player, constants, ts)?;
+    let mut changed = accrual.changed();
     let Some(rooms) = player.get(&["building", "rooms"]) else {
-        return Ok(false);
+        return Ok(changed);
     };
     let Some(rooms_obj) = rooms.as_object() else {
         return Ok(false);
@@ -40,7 +46,6 @@ pub fn tick(
     // 先只读遍历房间对象，写操作在循环内通过 player 进行（rooms 是独立克隆）。
     let mut updates: Vec<(Vec<String>, i64)> = Vec::new();
     let mut future_cwts: Vec<i64> = Vec::new();
-    let mut changed = false;
     for (rtype, rooms_by_type) in rooms_obj {
         let Some(type_obj) = rooms_by_type.as_object() else {
             continue;
@@ -260,6 +265,12 @@ mod tests {
       "event": { "building": 1 }
     }"#;
 
+    /// 合成存档没有 labor/chars 数据，被动结算用默认常数即可（不产生增量）。
+    const CONSTANTS: BuildingConstants = BuildingConstants {
+        labor_recover_time: 360,
+        basic_favor_per_day: 720,
+    };
+
     fn no_formulas() -> HashMap<String, ManufactFormula> {
         HashMap::new()
     }
@@ -297,7 +308,7 @@ mod tests {
     fn tick_refreshes_past_deadlines_and_keeps_future_ones() {
         let mut state = PlayerState::from_save_str(SAVE).unwrap();
         let ts = 1_700_000_000;
-        assert!(tick(&mut state, &no_formulas(), ts).unwrap());
+        assert!(tick(&mut state, &no_formulas(), &CONSTANTS, ts).unwrap());
         // MANUFACTURE：无配方数据 → 剩余 833s 保持不变 → ts + 833。
         assert_eq!(cwt(&mut state, "MANUFACTURE", "slot_1"), ts + 833);
         // TRADING：(1000-400)/2 = 300s。
@@ -315,7 +326,7 @@ mod tests {
         let before = state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "processPoint"]);
         assert_eq!(before, Some(10));
         // costPoint=100：elapsed=1_699_999_000 秒，产出被 remain 钳制为 73，余料进 processPoint。
-        tick(&mut state, &formula4(100), ts).unwrap();
+        tick(&mut state, &formula4(100), &CONSTANTS, ts).unwrap();
         assert_eq!(
             state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "remainSolutionCnt"]),
             Some(0)
@@ -337,7 +348,7 @@ mod tests {
         let mut state = PlayerState::from_save_str(SAVE).unwrap();
         let ts = 1000 + 10;
         // costPoint=1000、speed=1、processPoint 从 10 涨到 20 → 剩 980s。
-        tick(&mut state, &formula4(1000), ts).unwrap();
+        tick(&mut state, &formula4(1000), &CONSTANTS, ts).unwrap();
         assert_eq!(cwt(&mut state, "MANUFACTURE", "slot_1"), ts + 980);
     }
 
@@ -345,9 +356,9 @@ mod tests {
     fn tick_is_idempotent_for_same_ts() {
         let mut state = PlayerState::from_save_str(SAVE).unwrap();
         let ts = 1_700_000_000;
-        tick(&mut state, &no_formulas(), ts).unwrap();
+        tick(&mut state, &no_formulas(), &CONSTANTS, ts).unwrap();
         let before = state.to_bytes();
-        tick(&mut state, &no_formulas(), ts).unwrap();
+        tick(&mut state, &no_formulas(), &CONSTANTS, ts).unwrap();
         assert_eq!(state.to_bytes(), before);
     }
 
@@ -355,7 +366,7 @@ mod tests {
     fn exhausted_manufacture_becomes_stopped() {
         let save = r#"{"building":{"rooms":{"MANUFACTURE":{"slot_1":{"state":1,"remainSolutionCnt":0,"lastUpdateTime":1000,"completeWorkTime":1200}}}}}"#;
         let mut state = PlayerState::from_save_str(save).unwrap();
-        tick(&mut state, &no_formulas(), 1_700_000_000).unwrap();
+        tick(&mut state, &no_formulas(), &CONSTANTS, 1_700_000_000).unwrap();
         assert_eq!(
             state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "completeWorkTime"]),
             Some(-1)
@@ -365,7 +376,7 @@ mod tests {
     #[test]
     fn minimal_state_without_building_rooms_is_noop() {
         let mut state = PlayerState::default_minimal();
-        tick(&mut state, &no_formulas(), 1_700_000_000).unwrap();
+        tick(&mut state, &no_formulas(), &CONSTANTS, 1_700_000_000).unwrap();
         // 最小状态没有 event 分区，但 tick 会补一个未来 event.building。
         assert!(state.get_i64(&["event", "building"]).unwrap_or(0) > 1_700_000_000);
     }

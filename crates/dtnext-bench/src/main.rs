@@ -60,6 +60,9 @@ struct Args {
     /// 预热秒数：不计入统计（让玩家状态物化、响应缓存变热）
     #[arg(long, default_value_t = 0)]
     warmup: u64,
+    /// 全局限速：每秒总请求数（0 = 不限）；用于按真实客户端轮询频率压测
+    #[arg(long, default_value_t = 0)]
+    rate: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,6 +249,8 @@ async fn run_phase(
     let issued = Arc::new(AtomicU64::new(0));
     let uid_seq = Arc::new(AtomicU64::new(0));
     let uid_count = (args.uid_count > 0).then_some(args.uid_count);
+    let pacer = (args.rate > 0).then(|| Arc::new(tokio::sync::Mutex::new(Instant::now())));
+    let interval = std::time::Duration::from_secs_f64(1.0 / args.rate.max(1) as f64);
     let start = Instant::now();
     let deadline = start + duration;
     let limit = args.requests;
@@ -260,6 +265,7 @@ async fn run_phase(
         let failed = Arc::clone(&failed);
         let issued = Arc::clone(&issued);
         let uid_seq = Arc::clone(&uid_seq);
+        let pacer = pacer.clone();
         let uid_prefix = args.uid_prefix.clone();
         let secret = args.secret.clone();
         tasks.push(tokio::spawn(async move {
@@ -267,6 +273,17 @@ async fn run_phase(
                 let seq = issued.fetch_add(1, Ordering::Relaxed);
                 if limit > 0 && seq >= limit {
                     break;
+                }
+                if let Some(pacer) = &pacer {
+                    let mut guard = pacer.lock().await;
+                    let now = Instant::now();
+                    let slot = if *guard < now { now } else { *guard };
+                    *guard = slot + interval;
+                    drop(guard);
+                    let wait = slot.saturating_duration_since(Instant::now());
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
                 }
                 let op_idx = schedule[(seq as usize) % schedule.len()];
                 let op = &ops[op_idx];

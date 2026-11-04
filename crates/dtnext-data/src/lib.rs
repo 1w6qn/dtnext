@@ -188,6 +188,22 @@ impl Package {
         Record::new(buf, offset, class, &self.schema)
     }
 
+    /// FBO 表的根记录视图（顶层标量字段，如 building_data 的 LaborRecoverTime）。
+    ///
+    /// 官方 .fbo 是标准 FlatBuffers 二进制：文件头 4 字节为根表相对偏移。
+    /// class_name 需要显式给出（manifest 只登记索引容器，不登记顶层记录的类名）。
+    pub fn root_record(&self, table: &str, class_name: &str) -> Option<Record<'_>> {
+        let table = self.table(table)?;
+        if table.decode != "fbo" {
+            return None;
+        }
+        let class = self.schema.class(class_name)?;
+        let buf: &[u8] = table.fbo.as_ref()?;
+        let head: [u8; 4] = buf.get(0..4)?.try_into().ok()?;
+        let root = u32::from_le_bytes(head) as usize;
+        Record::new(buf, root, class, &self.schema)
+    }
+
     /// 枚举值 → 成员名（未知返回 None）。
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
         self.schema.enum_name(enum_name, value)
