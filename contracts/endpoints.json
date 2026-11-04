@@ -13,7 +13,8 @@
       "state": "implemented",
       "source": "client-observed",
       "handler": "server-time",
-      "auth": false
+      "auth": false,
+      "surface": "generic"
     },
     {
       "service": "/general/v1/server_time",
@@ -26,7 +27,8 @@
       "state": "implemented",
       "source": "client-observed",
       "handler": "server-time-auth",
-      "auth": false
+      "auth": false,
+      "surface": "generic"
     },
     {
       "service": "account/login",

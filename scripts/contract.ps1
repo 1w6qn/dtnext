@@ -1,9 +1,10 @@
-# contract-gen: regenerate (default) or check (-Check) the generated endpoint table.
-param([switch]$Check)
+# contract-gen: regenerate (default), -Check to verify freshness, -Report for surface coverage.
+param([switch]$Check, [switch]$Report)
 . (Join-Path $PSScriptRoot 'env.ps1')
 $proj = Split-Path -Parent $PSScriptRoot
 Set-Location $proj
-$args2 = @('run', '-q', '-p', 'contract-gen', '--', '--manifest', 'contracts/endpoints.json', '--out', 'crates/dtnext-contract/src/generated.rs')
+$args2 = @('run', '-q', '-p', 'contract-gen', '--', '--manifest', 'contracts/endpoints.json', '--surface', 'contracts/service-codes.json', '--out', 'crates/dtnext-contract/src/generated.rs')
 if ($Check) { $args2 += '--check' }
+if ($Report) { $args2 += '--report' }
 & cargo @args2
 exit $LASTEXITCODE

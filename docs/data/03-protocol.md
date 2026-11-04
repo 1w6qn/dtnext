@@ -3,6 +3,10 @@
 > 目标：把「客户端会打哪些端点、每个端点长什么形状、错误怎么表达、生成器需要什么输入」清点成可执行清单；不写实现。
 > 只读来源：`reference/arknights-2.7.71-csharp`（2.7.71 反编译）、`tmp/_ts_routes.json`（静态路由枚举）、`tests/http/**`、`docs/api.md`、`docs/cs-annotations/**`、`tmp/decompiled-analysis/**`，以及同批 `docs/research/04、05`。
 > 证据等级：【读码】源码/声明直读；【统计】本文件对快照的只读解析/计数（命令附 §八）；【文档】既有文档结论；【推断】由命名/结构推出、未复现；【未验证】无证据。
+>
+> 机器可读副本：`contracts/service-codes.json`（348 行 / 347 唯一路径，字段 code/path/raw_path/match/refs/note），
+> 由 `tools/contract-gen` 生成 `dtnext_contract::surface` 并做路径面 fail-closed 校验；覆盖率看 `scripts/contract.ps1 -Report`。
+> 本文件继续承担"为什么/证据/缺口"的记录，清单本身以 JSON 为准（改 JSON 时同步这里与 `docs/design.md §6.2`）。
 
 ---
 

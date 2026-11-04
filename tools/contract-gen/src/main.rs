@@ -4,7 +4,7 @@
 //!   contract-gen --manifest contracts/endpoints.json --out crates/dtnext-contract/src/generated.rs
 //!   contract-gen --manifest contracts/endpoints.json --out ... --check   # CI/本地校验是否最新
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
@@ -18,9 +18,15 @@ struct Args {
     manifest: PathBuf,
     #[arg(long, default_value = "crates/dtnext-contract/src/generated.rs")]
     out: PathBuf,
+    /// 客户端 ServiceCode 面清单：用于路径校验与覆盖率报告。
+    #[arg(long, default_value = "contracts/service-codes.json")]
+    surface: PathBuf,
     /// 只校验输出是否与生成结果一致（不一致退出码 1）
     #[arg(long)]
     check: bool,
+    /// 打印按域覆盖率报告后退出（不写文件）。
+    #[arg(long)]
+    report: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -28,6 +34,76 @@ struct Manifest {
     version: u32,
     #[serde(default)]
     endpoints: Vec<EndpointDef>,
+}
+
+/// 客户端 ServiceCode 面清单（contracts/service-codes.json）：348 个全局服务码。
+#[derive(Debug, Deserialize)]
+struct SurfaceFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    codes: Vec<SurfaceCodeDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SurfaceCodeDef {
+    /// 客户端常量名（如 BUILDING_SYNC）。
+    code: String,
+    /// 归一化路径（生成器会再归一化并校验）。
+    path: String,
+    /// 原始字面量：可能无前导 /、带尾随空格（归一化前的证据）。
+    #[serde(default)]
+    raw_path: String,
+    /// exact | segment | loose | missing
+    #[serde(rename = "match", default = "default_match_kind")]
+    match_kind: String,
+    /// 同批路由统计命中的条数。
+    #[serde(default)]
+    refs: u32,
+    #[serde(default)]
+    note: String,
+}
+
+fn default_match_kind() -> String {
+    "exact".to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceKind {
+    Exact,
+    Segment,
+    Loose,
+    Missing,
+}
+
+impl SurfaceKind {
+    fn parse(raw: &str) -> Result<Self> {
+        match raw {
+            "exact" => Ok(Self::Exact),
+            "segment" => Ok(Self::Segment),
+            "loose" => Ok(Self::Loose),
+            "missing" => Ok(Self::Missing),
+            other => bail!("unsupported service-code match kind: {other}"),
+        }
+    }
+    fn rust(self) -> &'static str {
+        match self {
+            Self::Exact => "MatchKind::Exact",
+            Self::Segment => "MatchKind::Segment",
+            Self::Loose => "MatchKind::Loose",
+            Self::Missing => "MatchKind::Missing",
+        }
+    }
+}
+
+struct SurfaceRow {
+    code: String,
+    path: String,
+    kind: SurfaceKind,
+    refs: u32,
+    implemented: bool,
 }
 
 
@@ -189,6 +265,9 @@ struct EndpointDef {
     /// 是否需要 uid/secret 鉴权（默认 true；server_time 这类公开端点为 false）。
     #[serde(default = "default_auth")]
     auth: bool,
+    /// client（默认，路径必须出现在客户端服务码面）| generic（不属服务码面，如 server_time）。
+    #[serde(default)]
+    surface: Option<String>,
 }
 
 fn default_auth() -> bool {
@@ -289,6 +368,8 @@ struct Row {
     body: Option<BodyRow>,
     handler: Option<String>,
     auth: bool,
+    /// 是否要求该路径能对上客户端 ServiceCode（generic 端点不要求）。
+    client_surface: bool,
 }
 
 fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
@@ -357,6 +438,11 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                 Some(name.clone())
             }
         };
+        let client_surface = match e.surface.as_deref() {
+            None | Some("client") => true,
+            Some("generic") => false,
+            Some(other) => bail!("endpoint {} has unsupported surface class: {other}", e.path),
+        };
         rows.push(Row {
             service: normalize_service(&e.service),
             path: e.path.clone(),
@@ -370,6 +456,7 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             body,
             handler,
             auth: e.auth,
+            client_surface,
         });
     }
     for row in &rows {
@@ -389,11 +476,133 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-fn render(manifest: &Manifest) -> Result<String> {
+fn normalize_surface_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{}", trimmed.trim_start_matches('/'))
+    }
+}
+
+fn is_service_code_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// 校验客户端服务码面，并标注每个码是否已被端点表覆盖。
+fn build_surface(surface: &SurfaceFile, rows: &[Row]) -> Result<Vec<SurfaceRow>> {
+    if surface.codes.is_empty() {
+        bail!("service-code manifest has no codes");
+    }
+    let implemented_paths: BTreeSet<&str> = rows
+        .iter()
+        .filter(|row| row.implemented)
+        .map(|row| row.path.as_str())
+        .collect();
+    let mut out = Vec::with_capacity(surface.codes.len());
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for def in &surface.codes {
+        if !is_service_code_name(&def.code) {
+            bail!("service code must be UPPER_SNAKE ascii: {}", def.code);
+        }
+        let path = normalize_surface_path(&def.path);
+        if path.len() < 2 || path.split('/').skip(1).any(|seg| seg.is_empty()) {
+            bail!("service code {} has malformed path {:?}", def.code, def.path);
+        }
+        if def.note.trim() != def.note {
+            bail!("service code {} note has stray whitespace", def.code);
+        }
+        if !def.raw_path.is_empty() && normalize_surface_path(&def.raw_path) != path {
+            bail!(
+                "service code {} path {:?} does not match raw_path {:?} after normalization",
+                def.code,
+                def.path,
+                def.raw_path
+            );
+        }
+        seen.insert(path.clone());
+        out.push(SurfaceRow {
+            code: def.code.clone(),
+            path: path.clone(),
+            kind: SurfaceKind::parse(&def.match_kind)?,
+            refs: def.refs,
+            implemented: implemented_paths.contains(path.as_str()),
+        });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path).then(a.code.cmp(&b.code)));
+    // 双向校验：声明为 client 的端点路径必须出现在服务码面里（防止凭空发明路径）。
+    for row in rows.iter().filter(|row| row.client_surface) {
+        if !seen.contains(&row.path) {
+            bail!(
+                "endpoint {} is declared client surface but is not in the service-code manifest \
+                 (add it there, or mark the endpoint \"surface\": \"generic\")",
+                row.path
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn unique_path_count(surface: &[SurfaceRow]) -> usize {
+    surface
+        .iter()
+        .map(|row| row.path.as_str())
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+fn alias_paths(surface: &[SurfaceRow]) -> Vec<&str> {
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    surface
+        .iter()
+        .filter(|row| !seen.insert(row.path.as_str()))
+        .map(|row| row.path.as_str())
+        .collect()
+}
+
+fn print_report(surface: &[SurfaceRow], rows: &[Row], file: &SurfaceFile) -> Result<()> {
+    let covered = surface.iter().filter(|code| code.implemented).count();
+    let implemented = rows.iter().filter(|row| row.implemented).count();
+    println!("contract-gen surface report (schema v{})", file.version);
+    println!("  source: {}", file.source);
+    println!(
+        "  service codes: {} rows / {} unique paths / {} aliases: {}",
+        surface.len(),
+        unique_path_count(surface),
+        alias_paths(surface).len(),
+        alias_paths(surface).join(", ")
+    );
+    println!("  endpoints: {} declared / {} implemented", rows.len(), implemented);
+    println!("  covered service codes: {covered}");
+    println!();
+    let mut domains: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for code in surface {
+        let domain = code.path.trim_start_matches('/').split('/').next().unwrap_or("");
+        let entry = domains.entry(domain).or_insert((0, 0));
+        entry.0 += 1;
+        if code.implemented {
+            entry.1 += 1;
+        }
+    }
+    println!("  {:<14} {:>6} {:>6} {:>4}", "domain", "codes", "done", "pct");
+    for (domain, (total, done)) in &domains {
+        let pct = if *total == 0 { 0 } else { done * 100 / total };
+        println!("  {:<14} {:>6} {:>6} {:>3}%", domain, total, done, pct);
+    }
+    println!();
+    println!("  hint: mark an endpoint \"surface\": \"generic\" when it is not a client ServiceCode.");
+    Ok(())
+}
+
+fn render(manifest: &Manifest, surface: &[SurfaceRow], surface_version: u32) -> Result<String> {
     let rows = build_rows(manifest)?;
     let mut out = String::new();
-    out.push_str("//! @generated by contract-gen from contracts/endpoints.json; DO NOT EDIT.\n");
+    out.push_str("//! @generated by contract-gen from contracts/endpoints.json and contracts/service-codes.json; DO NOT EDIT.\n");
     out.push_str(&format!("//! manifest schema_version = {}\n", manifest.version));
+    out.push_str(&format!("//! service-code manifest schema_version = {}\n", surface_version));
     out.push_str("\n");
     out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n");
     out.push_str("pub enum Method {\n    Get,\n    Post,\n}\n\n");
@@ -433,6 +642,8 @@ fn render(manifest: &Manifest) -> Result<String> {
     out.push_str("    pub handler: Option<Handler>,\n");
     out.push_str("    /// 是否需要 uid/secret 鉴权。\n");
     out.push_str("    pub auth: bool,\n");
+    out.push_str("    /// 该路径是否必须出现在客户端 ServiceCode 面（server_time 这类为 false）。\n");
+    out.push_str("    pub client_surface: bool,\n");
     out.push_str("}\n\n");
     out.push_str(&format!("pub const ENDPOINT_COUNT: usize = {};\n\n", rows.len()));
     out.push_str("pub static ENDPOINTS: &[Endpoint] = &[\n");
@@ -446,8 +657,8 @@ fn render(manifest: &Manifest) -> Result<String> {
             None => "None".to_string(),
         };
         out.push_str(&format!(
-            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?}, handler: {}, auth: {} }},\n",
-            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source, handler, r.auth
+            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?}, handler: {}, auth: {}, client_surface: {} }},\n",
+            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source, handler, r.auth, r.client_surface
         ));
     }
     out.push_str("];\n\n");
@@ -468,8 +679,43 @@ fn render(manifest: &Manifest) -> Result<String> {
     out.push_str("}\n\n");
     out.push_str("/// 已实现端点（M0 用于状态页/验收）。\n");
     out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
+    render_surface(surface, &mut out);
     render_requests(&rows, &mut out)?;
     Ok(out)
+}
+
+/// 生成 surface 模块：客户端全量 ServiceCode 与覆盖标记。
+fn render_surface(surface: &[SurfaceRow], out: &mut String) {
+    out.push_str("\n/// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。\n");
+    out.push_str("/// implemented 表示该路径已被端点表实现（不是 planned）。\n");
+    out.push_str("pub mod surface {\n");
+    out.push_str("    /// 客户端常量与路径的对应方式。\n");
+    out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("    pub enum MatchKind {\n        Exact,\n        Segment,\n        Loose,\n        Missing,\n    }\n\n");
+    out.push_str("    #[derive(Debug)]\n");
+    out.push_str("    pub struct ServiceCode {\n");
+    out.push_str("        pub code: &'static str,\n        pub path: &'static str,\n        pub kind: MatchKind,\n");
+    out.push_str("        pub refs: u32,\n        pub implemented: bool,\n    }\n\n");
+    out.push_str(&format!("    pub const CODE_COUNT: usize = {};\n\n", surface.len()));
+    out.push_str("    pub static ALL: &[ServiceCode] = &[\n");
+    for row in surface {
+        out.push_str(&format!(
+            "        ServiceCode {{ code: {:?}, path: {:?}, kind: {}, refs: {}, implemented: {} }},\n",
+            row.code,
+            row.path,
+            row.kind.rust(),
+            row.refs,
+            row.implemented
+        ));
+    }
+    out.push_str("    ];\n\n");
+    out.push_str("    /// 按路径精确查找（ALL 按 path 排序；同路径别名取第一行）。\n");
+    out.push_str("    pub fn find(path: &str) -> Option<&'static ServiceCode> {\n");
+    out.push_str("        ALL.iter().find(|code| code.path == path)\n    }\n\n");
+    out.push_str("    /// 首段域（例如 /building/sync 的域是 building）。\n");
+    out.push_str("    pub fn domain(path: &str) -> &str {\n");
+    out.push_str("        path.trim_start_matches('/').split('/').next().unwrap_or(\"\")\n    }\n");
+    out.push_str("}\n");
 }
 
 /// 生成 request 模块：每个带 body 描述的端点一个请求 struct + parse。
@@ -548,7 +794,18 @@ fn main() -> Result<()> {
     let text = std::fs::read_to_string(&args.manifest)
         .with_context(|| format!("read manifest {}", args.manifest.display()))?;
     let manifest: Manifest = serde_json::from_str(&text).context("parse manifest json")?;
-    let rendered = render(&manifest)?;
+    let rows = build_rows(&manifest)?;
+    let surface_text = std::fs::read_to_string(&args.surface)
+        .with_context(|| format!("read service-code manifest {}", args.surface.display()))?;
+    let surface_file: SurfaceFile =
+        serde_json::from_str(&surface_text).context("parse service-code manifest json")?;
+    let surface = build_surface(&surface_file, &rows)?;
+
+    if args.report {
+        return print_report(&surface, &rows, &surface_file);
+    }
+
+    let rendered = render(&manifest, &surface, surface_file.version)?;
 
     if args.check {
         let existing = std::fs::read_to_string(&args.out).unwrap_or_default();
@@ -558,7 +815,12 @@ fn main() -> Result<()> {
                 args.out.display()
             );
         }
-        println!("contract-gen: up to date ({} endpoints)", manifest.endpoints.len());
+        println!(
+            "contract-gen: up to date ({} endpoints, {} service codes, {} covered)",
+            manifest.endpoints.len(),
+            surface.len(),
+            surface.iter().filter(|code| code.implemented).count()
+        );
         return Ok(());
     }
 
@@ -567,9 +829,11 @@ fn main() -> Result<()> {
     }
     std::fs::write(&args.out, &rendered)?;
     println!(
-        "contract-gen: wrote {} ({} endpoints)",
+        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered)",
         args.out.display(),
-        manifest.endpoints.len()
+        manifest.endpoints.len(),
+        surface.len(),
+        surface.iter().filter(|code| code.implemented).count()
     );
     Ok(())
 }
