@@ -80,6 +80,17 @@
       "source": "traffic-top"
     },
     {
+      "service": "building/settleManufacture",
+      "path": "/building/settleManufacture",
+      "method": "POST",
+      "request": "SettleManufactureRequest",
+      "response": "SettleManufactureResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
       "service": "user/useItem",
       "path": "/user/useItem",
       "method": "POST",

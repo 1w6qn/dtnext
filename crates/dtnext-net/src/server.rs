@@ -151,6 +151,30 @@ async fn handle(
                 .await;
                 return Ok(shard_response(out));
             }
+            "/building/settleManufacture" => {
+                let Some(uid) = uid else {
+                    return Ok(unauthorized());
+                };
+                let Some((room_slot_ids, supplement)) = parse_settle_manufacture(&body) else {
+                    return Ok(json_status(
+                        StatusCode::BAD_REQUEST,
+                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
+                            .as_bytes()
+                            .to_vec(),
+                    ));
+                };
+                let now = clock.server_time_seconds();
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleManufacture {
+                    uid: uid_for_shard,
+                    now,
+                    room_slot_ids,
+                    supplement,
+                    reply,
+                })
+                .await;
+                return Ok(shard_response(out));
+            }
             "/user/useItem" => {
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
@@ -213,6 +237,33 @@ fn parse_use_item(body: &[u8]) -> Option<(String, Option<String>, i64)> {
         })
         .unwrap_or(0);
     Some((item_id, inst_id, count))
+}
+
+/// 解析 settleManufacture 请求体：{roomSlotIdList?: string[], supplement?: number}。
+/// 空 body / null 视为默认值（参考 schema 两个字段都可选）。
+fn parse_settle_manufacture(body: &[u8]) -> Option<(Vec<String>, i64)> {
+    let text = std::str::from_utf8(body).ok()?.trim();
+    if text.is_empty() {
+        return Some((Vec::new(), 0));
+    }
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.is_null() {
+        return Some((Vec::new(), 0));
+    }
+    let room_slot_ids = match value.get("roomSlotIdList") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(serde_json::Value::Array(list)) => list
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect(),
+        _ => return None,
+    };
+    let supplement = match value.get("supplement") {
+        None | Some(serde_json::Value::Null) => 0,
+        Some(serde_json::Value::Number(number)) => number.as_i64()?,
+        _ => return None,
+    };
+    Some((room_slot_ids, supplement))
 }
 
 fn auth_uid(req: &Request<Incoming>) -> Option<String> {

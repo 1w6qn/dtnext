@@ -209,3 +209,210 @@ pub fn accrue_manufacture(
         process_point,
     })
 }
+
+/// 制造站单次排产份数上限（building_data 顶层常量 manufactInputCapacity，实测 99；
+/// 内容包未携带该常量字段，缺表回退 99）。
+pub const MANUFACT_INPUT_CAPACITY: i64 = 99;
+
+/// 一次结算的结果（响应 supplement 字段 = 请求里的房间数）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettleOutcome {
+    /// 结算的房间数（= room_slot_ids.len()，对齐参考实现的 supplement 字段）。
+    pub rooms: usize,
+    /// 本次结算前累计的未结算方案数总和（勋章事件口径）。
+    pub produced_total: i64,
+    /// 实际发放的物品（itemId, count），供测试/日志核对。
+    pub gained: Vec<(String, i64)>,
+    /// 消耗的金币（GOLD 成本）。
+    pub spent_gold: i64,
+}
+
+fn gold_of(state: &mut PlayerState) -> i64 {
+    state.get_i64(&["status", "gold"]).unwrap_or(0)
+}
+
+fn set_gold(state: &mut PlayerState, value: i64) -> Result<(), RuleError> {
+    state.set_i64(&["status", "gold"], value)?;
+    Ok(())
+}
+
+fn set_field(state: &mut PlayerState, slot_id: &str, field: &str, value: i64) -> Result<(), RuleError> {
+    state.set_i64(&path(slot_id, field), value)?;
+    Ok(())
+}
+
+fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> Result<(), RuleError> {
+    state.set_value(&path(slot_id, "processPoint"), serde_json::Value::from(value))?;
+    Ok(())
+}
+
+/// 取房间当前配方（克隆一份，避免与 state 的可变借用冲突）。
+fn formula_for(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    slot_id: &str,
+) -> Option<ManufactFormula> {
+    let formula_id = get_str(state, slot_id, "formulaId")?;
+    if formula_id.is_empty() {
+        return None;
+    }
+    formulas.get(&formula_id).cloned()
+}
+
+/// 制造站结算：把 outputSolutionCnt 换成物品入包、扣材料/金币，然后重置房间状态。
+///
+/// 对齐 DoctorateTs settleManufacture + _settleManufactureInternal：
+/// - 先 accrue_manufacture 把到 ts 为止的产出累计进来；
+/// - 产出：formula.itemId × count × outputSolutionCnt 直写 inventory；
+/// - 消耗：costs（GOLD 扣 status.gold，其余扣 inventory），材料不足按可承担份数部分结算；
+/// - 结算后：remainSolutionCnt>0 → 保留配方继续生产（清空 output/processPoint，lastUpdateTime=ts）；
+///   计划耗尽且是免费配方且 supplement>0 → 自动补货（remain=min(99, max(remain, 本轮收获数))）；
+///   否则停止房间（state=0、formulaId=""、倒计时 -1、各计数归零）。
+pub fn settle_manufacture(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    room_slot_ids: &[String],
+    supplement: i64,
+    ts: i64,
+) -> Result<SettleOutcome, RuleError> {
+    let mut out = SettleOutcome {
+        rooms: room_slot_ids.len(),
+        ..SettleOutcome::default()
+    };
+    for slot_id in room_slot_ids {
+        if state.get(&path(slot_id, "state")).is_none() {
+            // 未知/非法 slotId：跳过而不是 500（参考实现同样防御）。
+            continue;
+        }
+        accrue_manufacture(state, formulas, slot_id, ts)?;
+        let harvested = state
+            .get_i64(&path(slot_id, "outputSolutionCnt"))
+            .unwrap_or(0);
+        out.produced_total += harvested;
+        settle_room_internal(state, formulas, slot_id, harvested, &mut out)?;
+        reset_room_after_settle(state, formulas, slot_id, supplement, harvested, ts)?;
+    }
+    Ok(out)
+}
+
+/// 结算一个房间的产出/消耗（对应参考实现的 _settleManufactureInternal）。
+fn settle_room_internal(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    slot_id: &str,
+    harvested: i64,
+    out: &mut SettleOutcome,
+) -> Result<(), RuleError> {
+    if harvested <= 0 {
+        return Ok(());
+    }
+    let Some(formula) = formula_for(state, formulas, slot_id) else {
+        return Ok(());
+    };
+    let per_count = formula.count.max(0);
+    let gain_count = per_count.saturating_mul(harvested);
+    let item_id = formula.item_id.clone();
+    let costs = formula.costs.clone();
+    state.inventory_add(&item_id, gain_count)?;
+
+    // 余额校验：只结算能承担的部分，避免负库存/负金币。
+    let mut affordable = harvested;
+    for cost in &costs {
+        if cost.count <= 0 {
+            continue;
+        }
+        let need = cost.count.saturating_mul(harvested);
+        let have = if cost.ty == "GOLD" {
+            gold_of(state)
+        } else {
+            state.inventory_count(&cost.id)
+        };
+        if need > 0 && have < need {
+            affordable = affordable.min(have / cost.count);
+        }
+    }
+    if affordable <= 0 {
+        // 材料不足：回退产出，已产方案退回 remainSolutionCnt，等下次结算再补扣。
+        state.inventory_add(&item_id, -gain_count)?;
+        let remain = state
+            .get_i64(&path(slot_id, "remainSolutionCnt"))
+            .unwrap_or(0);
+        set_field(state, slot_id, "remainSolutionCnt", remain + harvested)?;
+        set_field(state, slot_id, "outputSolutionCnt", 0)?;
+        return Ok(());
+    }
+    let settle_count = harvested.min(affordable);
+    if settle_count != harvested {
+        let unsold = harvested - settle_count;
+        state.inventory_add(&item_id, -per_count.saturating_mul(unsold))?;
+        let remain = state
+            .get_i64(&path(slot_id, "remainSolutionCnt"))
+            .unwrap_or(0);
+        set_field(state, slot_id, "remainSolutionCnt", remain + unsold)?;
+        set_field(state, slot_id, "outputSolutionCnt", unsold)?;
+    }
+    for cost in &costs {
+        if cost.count <= 0 {
+            continue;
+        }
+        let amount = cost.count.saturating_mul(settle_count);
+        if cost.ty == "GOLD" {
+            let gold = gold_of(state);
+            set_gold(state, gold - amount)?;
+            out.spent_gold += amount;
+        } else {
+            state.inventory_add(&cost.id, -amount)?;
+        }
+    }
+    if gain_count > 0 {
+        out.gained.push((item_id, per_count.saturating_mul(settle_count)));
+    }
+    Ok(())
+}
+
+/// 结算后重置房间（对应参考实现 settleManufacture 里 settle 之后的收尾逻辑）。
+fn reset_room_after_settle(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    slot_id: &str,
+    supplement: i64,
+    harvested: i64,
+    ts: i64,
+) -> Result<(), RuleError> {
+    let remain = state
+        .get_i64(&path(slot_id, "remainSolutionCnt"))
+        .unwrap_or(0);
+    if remain > 0 {
+        // 计划未耗尽：保留配方继续生产，只清空已收获的产出与进度。
+        set_field(state, slot_id, "outputSolutionCnt", 0)?;
+        set_process_point(state, slot_id, 0.0)?;
+        set_field(state, slot_id, "lastUpdateTime", ts)?;
+        return Ok(());
+    }
+    let formula = formula_for(state, formulas, slot_id);
+    let is_free = formula
+        .as_ref()
+        .map(|f| f.costs.iter().all(|cost| cost.count <= 0))
+        .unwrap_or(false);
+    if is_free && supplement > 0 {
+        // 免费配方（F_GOLD/F_EXP 等）自动补货：把本轮收获数回填为剩余计划。
+        // 参考实现此处读的是结算后的 outputSolutionCnt（此时已被清零），实际不会补货；
+        // 这里按文档意图用"本轮收获数"回填，让客户端每次收获都带 supplement 时保持连续生产。
+        let backfill = remain.max(harvested).min(MANUFACT_INPUT_CAPACITY);
+        set_field(state, slot_id, "remainSolutionCnt", backfill)?;
+        set_field(state, slot_id, "outputSolutionCnt", 0)?;
+        set_process_point(state, slot_id, 0.0)?;
+        set_field(state, slot_id, "lastUpdateTime", ts)?;
+        set_field(state, slot_id, "completeWorkTime", -1)?;
+        return Ok(());
+    }
+    // 计划耗尽且不补货：停止并清空房间。
+    set_field(state, slot_id, "state", 0)?;
+    state.set_value(&path(slot_id, "formulaId"), serde_json::Value::from(""))?;
+    set_field(state, slot_id, "lastUpdateTime", ts)?;
+    set_field(state, slot_id, "completeWorkTime", -1)?;
+    set_field(state, slot_id, "remainSolutionCnt", 0)?;
+    set_field(state, slot_id, "outputSolutionCnt", 0)?;
+    set_process_point(state, slot_id, 0.0)?;
+    Ok(())
+}
