@@ -536,6 +536,11 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   在算档位时按成员心情单独判定；宿舍线格式 `buff.apCost.all` 只投影与成员无关的部分。
   真实存档宿舍成员没有这些技能，oracle 仍 `changed = 0`；未建模 `dorm_hireToRecAll` 的招募位计数、
   `&tag` 逐目标阵营加成、`&bd` 资源点倍率。
+- **房间心情消耗修正投影**：`rooms.<type>.<slot>.buff.apCost.self[<inst>]` 写「点/小时 × 100」的**消耗减少量**
+  （`心情每小时消耗 +0.25` → `-25`，`-0.25` → `+25`，`-0.52` → `+52`；同组取最高档后折算），覆盖
+  MANUFACTURE/TRADING/HIRE/POWER/MEETING（TRAINING 的 `apCost` 是数字、宿舍的 `all/single/exclude` 归宿舍投影）。
+  真实存档逐值复现（制造 slot_25 `{"295": -25}`、贸易 slot_14 三人各 `+25`、发电 slot_7 `{"41": 52}`）⇒ 重算 0 写入；
+  换班迁移时新房间写值、旧房间同名条目写 0（delta 只表达路径改写，0 与官方「条目缺失」等价），涣散后技能失效归零。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -545,7 +550,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）。
-- **未实现**：加工站配方级心情结算（apCost 通道）、`dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、中枢 `hire.spUp{base,up}` 与
+- **未实现**：房间生产系数投影（`manufacture/trading/power/hire/training.buff.speed`，官方值含无法从数据分离的基础项）、加工站配方级心情结算（apCost 通道）、`dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、中枢 `hire.spUp{base,up}` 与
   `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）未建模。
 

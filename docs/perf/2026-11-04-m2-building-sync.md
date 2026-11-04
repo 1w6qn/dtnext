@@ -930,3 +930,57 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 - 成本（`mood_bench`）：首次 6.11 ms、稳态 **0.201 ms/次**（第六切片 0.177 → +14%；主要成本是构建
   「基建内在岗干员」列表与房间计数，只在存在条件式技能的宿舍槽位上才解析干员职业/阵营，
   真实存档没有这类技能时该开销只有列表构建）。
+
+## B 第八切片：房间心情消耗修正投影（buff.apCost.self）
+
+### 契约与语义
+
+官方把「该房间干员的心情消耗修正」算好后下发在 `rooms.<type>.<slot>.buff.apCost` 里。本切片实现其中的
+`self` 子表：键 = 干员实例 id，值 = 「点/小时 × 100」的**消耗减少量**（正数 = 消耗变少）。
+
+| 房间 | 官方形状（真实存档） | 本切片 |
+| --- | --- | --- |
+| MANUFACTURE | `{"self":{"295":-25},"all":0}` | 写 `self`，`all` 暂留 |
+| TRADING | `{"all":0,"single":{},"self":{"28":25,"29":25,"50":25}}` | 写 `self` |
+| HIRE / POWER / MEETING | `{"self":{...}}` | 写 `self` |
+| TRAINING | `apCost: 0`（数字） | 不处理 |
+| DORMITORY | `{"all":5,"single":{...},"self":{},"exclude":{}}` | 宿舍投影已处理 |
+
+换算直接从技能描述取：`manu_formula_spd&cost` 的「心情每小时消耗 +0.25」→ `-25`；
+`trade_ord_spd&cost` 的「-0.25」→ `+25`；`power_rec_spd&cost` 的「-0.52」→ `+52`。
+同一干员多个消耗类技能的组名（去 `[xxx]` 后缀）取最高档后折算；涣散（ap <= 0）时技能失效、条目归零。
+
+### 真实存档对拍（oracle）
+
+| 房间槽位 | 官方值 | 重算后 |
+| --- | --- | --- |
+| MANUFACTURE slot_25 | `{"295": -25}` | 相同（aroma 配方 +0.25/h） |
+| MANUFACTURE slot_5 / slot_15 | `{}` | 相同 |
+| TRADING slot_14 | `{"28": 25, "29": 25, "50": 25}` | 相同（三人都是「消耗 -0.25」） |
+| TRADING slot_24 / slot_6 | `{}` | 相同 |
+| POWER slot_7 | `{"41": 52}` | 相同（therex「消耗 -0.52」） |
+| POWER slot_16 / slot_26、HIRE slot_23、MEETING slot_36 | `{}` | 相同 |
+
+重算 **0 写入**（`apply_room_ap_cost_projection` 返回 0），即官方存档逐值复现。
+
+### 行为验证
+
+- 换班迁移：把 295（aroma）从 slot_25 移到 slot_15 → 新房间写 `-25`、旧房间的同名条目写 `0`。
+  写 0 而不是删除，是因为 delta 只表达「路径改写」（`deleted` 未实现），0 与官方「条目缺失」语义等价。
+- 涣散：把 295 的 `ap` 设为 0 → 技能失效，slot_15 的条目归零。
+- 分片层（`crates/dtnext-shard/tests/room_ap_cost.rs` 2 个）：`assignChar` 的 delta 直接带
+  `building.rooms.MANUFACTURE.slot_15.buff.apCost.self.295 = -25` 与 slot_25 的 `0`；
+  `syncData` 一致；drop 模拟 kill -9 后 WAL 重放仍是 `-25`。
+
+### 成本
+
+`mood_bench`（release、真实存档）：首次 7.33 ms、稳态 **0.239 ms/次**（第七切片 0.201 → +19%）。
+首版独立重解析在岗干员会到 0.270 ms，改成复用 `recompute_char_scales` 已解析的 `active`（每人在岗技能只解析
+一次）后回到 0.239 ms；真实存档 13 个输出房槽位、每槽位既有 `self` 表通常为空或 1 项，稳态无写入。
+
+### 尚未实现
+
+- `apCost.all`（房间级「所有干员消耗 -X」）仍留空；`single`/`exclude` 属宿舍（已由宿舍投影处理）。
+- 公式限定的消耗修正（如「贵金属配方 +0.25」）目前按房间类型一律计入，不检查当前生产配方是否匹配。
+- 房间生产系数 `buff.speed`（制造/贸易/发电/人力/训练）未投影：官方值里包含无法从数据分离的基础项
+  （实测 hire/training/power 比技能和恰高 0.05、制造/贸易高 0.03），口径未确认前不写，避免下发错误值。
