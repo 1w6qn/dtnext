@@ -28,10 +28,14 @@
 //!   「基建内每有 N 名<派系>干员（可带最多 +X% 上限）」等条件计数。
 //! - 生产系数只做线格式投影，不参与生产结算：制造站累计读取的是存档里房间
 //!   `buff.speed`（官方存档由服务端写入、已包含中枢加成），本端不重写房间 buff。
-//! - 加工站配方级心情修正（apCost 通道）、宿舍「患难之交」（dorm_exchangeAp）互换、
-//!   宿舍计数型技能额外档位、中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段、
-//!   资源点（热情值）倍率与阈值类条件技能（若/小于/指定干员入驻）尚未实现。
-use std::collections::HashMap;
+//! - 宿舍「患难之交」（`dorm_exchangeAp`）：`assignChar` 换班后、重算档位前，满心情的进驻者
+//!   与列表中「前一位」互换 `ap`（`apply_dorm_mood_exchange`）。
+//! - 宿舍 `dorm_recExcludeOther`（自身 +N/时、且无法获得其他来源恢复）：按独占口径只取自身点数，
+//!   不再叠加结构基础/氛围/中枢/其他宿舍技能（官方描述语义；参考实现把它当 all 处理会多算）。
+//! - 加工站配方级心情修正（apCost 通道）、宿舍计数型技能额外档位、中枢
+//!   `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段、资源点（热情值）倍率与阈值类条件技能
+//!   （若/小于/指定干员入驻）尚未实现。
+use std::collections::{HashMap, HashSet};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -115,6 +119,8 @@ pub struct DormBuffSplit {
     pub self_only: Vec<DormBuffEntry>,
     pub single: Vec<DormBuffEntry>,
     pub shared: Vec<DormBuffEntry>,
+    /// `dorm_recExcludeOther`：只给自己恢复、且不叠加其他来源（独占口径）。
+    pub exclude_self: Vec<DormBuffEntry>,
 }
 
 /// 按 buffId 前缀判定宿舍技能作用域（与参考实现同口径）。
@@ -158,6 +164,11 @@ pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
             continue;
         }
         let group = buff_group_key(id).to_string();
+        if id.starts_with("dorm_recExcludeOther") {
+            let value = parse_vup_values(desc).first().copied().unwrap_or(0.0);
+            out.exclude_self.push(DormBuffEntry { group, value });
+            continue;
+        }
         if id.starts_with("dorm_rec_single&oneself") {
             let values = parse_vup_values(desc);
             out.single.push(DormBuffEntry {
@@ -526,6 +537,7 @@ pub fn recompute_char_scales(
         let mut single_entries: Vec<DormBuffEntry> = Vec::new();
         let mut shared_entries: Vec<DormBuffEntry> = Vec::new();
         let mut self_of: HashMap<i64, f64> = HashMap::new();
+        let mut exclude_other: HashSet<i64> = HashSet::new();
         let mut single_owners: Vec<i64> = Vec::new();
         let mut aps: Vec<(i64, i64)> = Vec::new();
         for inst in info.members.iter().copied() {
@@ -536,6 +548,12 @@ pub fn recompute_char_scales(
             aps.push((inst, ap));
             let Some(buffs) = active.get(&inst) else { continue };
             let split = split_dorm_buffs(buffs);
+            if !split.exclude_self.is_empty() {
+                // 「自身恢复 N、但不叠加其他来源」：独占口径，忽略该干员的其他宿舍技能加成。
+                self_of.insert(inst, sum_by_group_max(&split.exclude_self));
+                exclude_other.insert(inst);
+                continue;
+            }
             all_entries.extend(split.all);
             shared_entries.extend(split.shared);
             if !split.single.is_empty() {
@@ -575,6 +593,7 @@ pub fn recompute_char_scales(
                 single_target,
                 shared_per,
                 self_of,
+                exclude_other,
             },
         );
     }
@@ -596,13 +615,25 @@ pub fn recompute_char_scales(
                         let comfort = state
                             .get_f64(&["building", "rooms", "DORMITORY", slot_id.as_str(), "comfort"])
                             .unwrap_or(0.0);
-                        let mut points = DORM_BASE_POINTS
-                            + DORM_PER_LEVEL_POINTS * info.level as f64
-                            + DORM_PER_COMFORT_POINTS * comfort
-                            + dorm_global;
-                        if let Some(dorm) = dorm_info.get(slot_id) {
-                            points += dorm.all_bonus;
-                            points += dorm.self_of.get(&inst).copied().unwrap_or(0.0);
+                        let excluded = dorm_info
+                            .get(slot_id)
+                            .map(|dorm| dorm.exclude_other.contains(&inst))
+                            .unwrap_or(false);
+                        if excluded {
+                            // 「无法获得其他来源提供的心情恢复效果」：只有自身技能点数。
+                            let self_points = dorm_info
+                                .get(slot_id)
+                                .and_then(|dorm| dorm.self_of.get(&inst).copied())
+                                .unwrap_or(0.0);
+                            points_to_scale(self_points)
+                        } else {
+                            let mut points = DORM_BASE_POINTS
+                                + DORM_PER_LEVEL_POINTS * info.level as f64
+                                + DORM_PER_COMFORT_POINTS * comfort
+                                + dorm_global;
+                            if let Some(dorm) = dorm_info.get(slot_id) {
+                                points += dorm.all_bonus;
+                                points += dorm.self_of.get(&inst).copied().unwrap_or(0.0);
                             if dorm.single_target == Some(inst) {
                                 points += dorm.single_bonus;
                             }
@@ -615,6 +646,7 @@ pub fn recompute_char_scales(
                             }
                         }
                         points_to_scale(points)
+                        }
                     }
                     room_type if work_consumes(room_type) => {
                         if room_eliminate[*index] {
@@ -727,6 +759,8 @@ struct DormInfo {
     single_target: Option<i64>,
     shared_per: f64,
     self_of: HashMap<i64, f64>,
+    /// `dorm_recExcludeOther` 持有者：只吃自身恢复、屏蔽其他来源。
+    exclude_other: HashSet<i64>,
 }
 
 /// 写宿舍线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（官方形状）。
@@ -1327,4 +1361,73 @@ pub fn recompute_control_projection(
         control_projection_from_active(&facts, &active, package, dorm_global, &occupancy);
     write_control_projection(state, slot_id.as_str(), &projection)?;
     Ok(projection)
+}
+
+/// 宿舍「患难之交」（`dorm_exchangeAp`）：满心情的进驻者与「前一位」互换心情。
+///
+/// 官方语义（`app/game/modules/building/logic/chars.ts:756` `_applyDormMoodExchange`）：
+/// 从列表第 2 个位置起逐个检查，若该位置干员持有 `dorm_exchangeAp*` 技能且自身心情为满
+/// （`ap >= 8640000`，缺失按满心情处理），就与前一位（`charInstIds[i-1]`）互换 `ap`；
+/// 任一方为空位 `<= 0` 则跳过。由 `assignChar` 在换班后、重算心情档位前调用。
+///
+/// 返回互换次数（0 表示无变化）。
+pub fn apply_dorm_mood_exchange(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    room_slot_id: &str,
+) -> Result<usize, RuleError> {
+    let Some(package) = package else {
+        return Ok(0);
+    };
+    let ids: Vec<i64> = state
+        .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
+        .and_then(|value| value.as_array().cloned())
+        .map(|ids| ids.iter().filter_map(|id| id.as_i64()).collect())
+        .unwrap_or_default();
+    if ids.len() < 2 {
+        return Ok(0);
+    }
+    let mut swaps = 0usize;
+    for i in 1..ids.len() {
+        let inst = ids[i];
+        let prev = ids[i - 1];
+        if inst <= 0 || prev <= 0 {
+            continue;
+        }
+        // 技能归属：干员等级/精英化阶段影响门槛。
+        let key = inst.to_string();
+        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+            continue;
+        };
+        let level = state
+            .get_i64(&["troop", "chars", key.as_str(), "level"])
+            .unwrap_or(1);
+        let phase = state
+            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+            .unwrap_or(0);
+        // 宿舍是休息语境：涣散干员也保留技能。
+        let active = active_buffs(package, &char_id, level, phase, "DORMITORY", false);
+        if !active
+            .iter()
+            .any(|buff| buff.buff_id.starts_with("dorm_exchangeAp"))
+        {
+            continue;
+        }
+        let ap_path: [&str; 4] = ["building", "chars", key.as_str(), "ap"];
+        let my_ap = state.get_i64(&ap_path).unwrap_or(MAX_AP);
+        if my_ap < MAX_AP {
+            continue;
+        }
+        let prev_key = prev.to_string();
+        let prev_path: [&str; 4] = ["building", "chars", prev_key.as_str(), "ap"];
+        let prev_ap = state.get_i64(&prev_path).unwrap_or(MAX_AP);
+        state
+            .set_i64(&ap_path, prev_ap)
+            .map_err(|err| RuleError::internal(err.to_string()))?;
+        state
+            .set_i64(&prev_path, my_ap)
+            .map_err(|err| RuleError::internal(err.to_string()))?;
+        swaps += 1;
+    }
+    Ok(swaps)
 }

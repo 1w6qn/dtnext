@@ -177,3 +177,74 @@ async fn change_scale_survives_crash_and_wal_replay() {
     );
     let _ = std::fs::remove_dir_all(&log_dir);
 }
+
+/// 真实存档 + 注入「患难之交」干员：菲亚梅塔 char_300_phenxi（inst 999，满心情），
+/// 并把 32 号（原本在宿舍 slot_9）的心情改成 1000。
+fn seed_with_phenxi() -> Option<PlayerSeed> {
+    let base = real_seed()?;
+    let PlayerSeed::Json(bytes) = base else {
+        return None;
+    };
+    let mut save: serde_json::Value = serde_json::from_slice(&bytes).expect("parse save");
+    save["troop"]["chars"]["999"] = serde_json::json!({
+        "charId": "char_300_phenxi",
+        "level": 90,
+        "evolvePhase": 0
+    });
+    save["building"]["chars"]["999"] = serde_json::json!({
+        "charId": "char_300_phenxi",
+        "ap": 8_640_000,
+        "changeScale": 0
+    });
+    save["building"]["chars"]["32"]["ap"] = serde_json::json!(1000);
+    Some(PlayerSeed::Json(Arc::new(
+        serde_json::to_vec(&save).expect("encode save"),
+    )))
+}
+
+#[tokio::test]
+async fn dorm_exchange_swaps_mood_and_survives_wal_replay() {
+    let Some(seed) = seed_with_phenxi() else { return };
+    let Some(pkg) = open_pkg() else { return };
+    let log_dir = temp_log_dir("exchange");
+    let router = spawn(seed.clone(), Arc::clone(&pkg), Some(&log_dir));
+
+    // slot_3 空宿舍；把 32 号（心情 1000）放在第 0 位、满心情的菲亚梅塔放在第 1 位 → 互换。
+    let resp = assign(&router, "alice", "slot_3", &[32, 999, -1, -1, -1]).await;
+    assert_eq!(
+        resp["playerDataDelta"]["modified"]["building"]["chars"]["999"]["ap"],
+        serde_json::json!(1000),
+        "满心情者拿到前一位的心情"
+    );
+    assert_eq!(
+        resp["playerDataDelta"]["modified"]["building"]["chars"]["32"]["ap"],
+        serde_json::json!(8_640_000),
+        "前一位拿到满心情"
+    );
+    // 宿舍档位随换班重算：菲亚梅塔有 dorm_recExcludeOther（自身 +2/时、不叠加其他来源）→ 200；
+    // 同宿舍的 32 号按常规宿舍公式 → 405。
+    assert_eq!(
+        resp["playerDataDelta"]["modified"]["building"]["chars"]["999"]["changeScale"],
+        serde_json::json!(200)
+    );
+    // 32 号原本就在另一间 L5 宿舍（档位同为 405），delta 里不会出现；用全量同步核对。
+
+    drop(router); // 崩溃语义：只 flush WAL，不写快照
+    let restarted = spawn(seed, Arc::clone(&pkg), Some(&log_dir));
+    let synced = sync_data(&restarted, "alice").await;
+    assert_eq!(
+        synced["user"]["building"]["chars"]["999"]["ap"],
+        serde_json::json!(1000)
+    );
+    assert_eq!(
+        synced["user"]["building"]["chars"]["32"]["ap"],
+        serde_json::json!(8_640_000)
+    );
+    assert_eq!(
+        synced["user"]["building"]["chars"]["32"]["changeScale"],
+        serde_json::json!(405)
+    );
+
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}

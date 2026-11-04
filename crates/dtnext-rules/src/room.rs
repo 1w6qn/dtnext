@@ -29,6 +29,8 @@ pub const BUILDING_TABLE: &str = "building_data";
 pub const ROOMS_FIELD: &str = "Rooms";
 /// 训练室类型名（房间 slot 的 roomId 取值）。
 pub const TRAINING_ROOM: &str = "TRAINING";
+/// 宿舍（「患难之交」心情互换只在宿舍换班时触发）。
+pub const DORMITORY_ROOM: &str = "DORMITORY";
 /// 训练室房间记录容器（building.rooms.TRAINING）。
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
 
@@ -181,6 +183,11 @@ pub fn assign_char(
     // 训练室：同步 trainer/trainee 结构（客户端据 state 渲染训练进度）。
     if room_id == TRAINING_ROOM && char_inst_ids.len() >= 2 {
         changed |= sync_training_room(state, room_slot_id, char_inst_ids[0], char_inst_ids[1])?;
+    }
+
+    // 宿舍「患难之交」：满心情进驻者与前一位互换心情（官方在换班后、重算档位前做）。
+    if room_id == DORMITORY_ROOM {
+        changed |= crate::mood::apply_dorm_mood_exchange(state, package, room_slot_id)? > 0;
     }
 
     // 换班后立即重算心情档位（官方客户端不等下一次 sync）。
