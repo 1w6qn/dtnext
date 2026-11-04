@@ -4,6 +4,7 @@
 //! type-map schema_version = 1 (348 paths, 178 request+response, 13 bind pairs, 13 bind hits)
 //! type-map source: reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)
 //! errors manifest schema_version = 1
+//! results manifest schema_version = 1 (1 business results)
 //! client scan: 23170 files / 24518 classes / 161 paths unmatched
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -923,41 +924,93 @@ pub mod types {
         MAPPINGS.iter().find(|mapping| mapping.path == path)
     }
 }
-/// 统一错误响应：由 contracts/errors.json 生成，dtnext-net 按 code 取用。
+/// 统一错误响应：由 contracts/errors.json 生成（静态 body 与旧实现逐字节一致；template 定义用 body_with_msg 填动态文案）。
 pub mod errors {
-    /// 一条错误响应定义（body 与旧实现逐字节一致）。
+    /// 一条错误响应定义。
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct ErrorDef {
         pub code: &'static str,
         pub status: u16,
+        /// 线上响应体里的 code 字段值（模板定义可能与 code 不同）。
+        pub wire_code: &'static str,
+        /// 静态响应体；模板定义里是含 {msg} 的模板文本。
         pub body: &'static str,
+        /// 含 {msg} 的动态模板（None = 静态 body）。
+        pub template: Option<&'static str>,
     }
 
     /// 请求体解析失败（body 段契约校验不通过）
-    pub const BAD_REQUEST: ErrorDef = ErrorDef { code: "BAD_REQUEST", status: 400, body: "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}" };
+    pub const BAD_REQUEST: ErrorDef = ErrorDef { code: "BAD_REQUEST", status: 400, wire_code: "BAD_REQUEST", body: "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}", template: None };
 
     /// 缺少/错误的 uid 或 secret
-    pub const MISSING_SECRET: ErrorDef = ErrorDef { code: "MISSING_SECRET", status: 401, body: "{\"status\":401,\"msg\":\"未登录（缺少 secret）\"}" };
+    pub const MISSING_SECRET: ErrorDef = ErrorDef { code: "MISSING_SECRET", status: 401, wire_code: "MISSING_SECRET", body: "{\"status\":401,\"msg\":\"未登录（缺少 secret）\"}", template: None };
 
     /// 分片线程已退出或通道关闭
-    pub const SHARD_UNAVAILABLE: ErrorDef = ErrorDef { code: "SHARD_UNAVAILABLE", status: 503, body: "{\"status\":503,\"msg\":\"shard unavailable\"}" };
+    pub const SHARD_UNAVAILABLE: ErrorDef = ErrorDef { code: "SHARD_UNAVAILABLE", status: 503, wire_code: "SHARD_UNAVAILABLE", body: "{\"status\":503,\"msg\":\"shard unavailable\"}", template: None };
 
     /// changeBGM 的 musicId 不在 building_data.MusicData.MusicDatas 里（参考实现 BadRequestError/BGM_UNKNOWN；静态 body 不带具体 id 以保持字节稳定）
-    pub const BGM_UNKNOWN: ErrorDef = ErrorDef { code: "BGM_UNKNOWN", status: 400, body: "{\"status\":1,\"msg\":\"未知背景音乐\",\"code\":\"BGM_UNKNOWN\"}" };
+    pub const BGM_UNKNOWN: ErrorDef = ErrorDef { code: "BGM_UNKNOWN", status: 400, wire_code: "BGM_UNKNOWN", body: "{\"status\":1,\"msg\":\"未知背景音乐\",\"code\":\"BGM_UNKNOWN\"}", template: None };
 
     /// setBuildingAssist 的 charInstId 不在 troop.chars 里（-1 表示清空该位，放行）；参考实现 BadRequestError/CHAR_INST_NOT_FOUND，静态 body 不带具体 id
-    pub const CHAR_INST_NOT_FOUND: ErrorDef = ErrorDef { code: "CHAR_INST_NOT_FOUND", status: 400, body: "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}" };
+    pub const CHAR_INST_NOT_FOUND: ErrorDef = ErrorDef { code: "CHAR_INST_NOT_FOUND", status: 400, wire_code: "CHAR_INST_NOT_FOUND", body: "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}", template: None };
+
+    /// 分片内部错误的动态文案模板（ShardError::internal；旧实现 serde_json 同形状）
+    pub const INTERNAL_SERVER_ERROR: ErrorDef = ErrorDef { code: "INTERNAL_SERVER_ERROR", status: 500, wire_code: "INTERNAL_SERVER_ERROR", body: "{\"status\":500,\"msg\":\"{msg}\"}", template: Some("{\"status\":500,\"msg\":\"{msg}\"}") };
+
+    /// 分片不可用的动态文案模板（ShardError::unavailable，如内容包未加载）
+    pub const SHARD_ERROR: ErrorDef = ErrorDef { code: "SHARD_ERROR", status: 503, wire_code: "SHARD_ERROR", body: "{\"status\":503,\"msg\":\"{msg}\"}", template: Some("{\"status\":503,\"msg\":\"{msg}\"}") };
+
+    /// 规则层可纠正错误（RuleError::BadRequest）的动态文案模板；线上 code 是 BAD_REQUEST
+    pub const RULE_BAD_REQUEST: ErrorDef = ErrorDef { code: "RULE_BAD_REQUEST", status: 400, wire_code: "BAD_REQUEST", body: "{\"status\":1,\"msg\":\"{msg}\",\"code\":\"BAD_REQUEST\"}", template: Some("{\"status\":1,\"msg\":\"{msg}\",\"code\":\"BAD_REQUEST\"}") };
+
+    /// 规则层内部错误（RuleError::Internal）的动态文案模板；线上 code 是 INTERNAL_ERROR
+    pub const RULE_INTERNAL_ERROR: ErrorDef = ErrorDef { code: "RULE_INTERNAL_ERROR", status: 500, wire_code: "INTERNAL_ERROR", body: "{\"status\":1,\"msg\":\"{msg}\",\"code\":\"INTERNAL_ERROR\"}", template: Some("{\"status\":1,\"msg\":\"{msg}\",\"code\":\"INTERNAL_ERROR\"}") };
 
     /// 全部错误定义。
-    pub const ALL: &[ErrorDef] = &[BAD_REQUEST, MISSING_SECRET, SHARD_UNAVAILABLE, BGM_UNKNOWN, CHAR_INST_NOT_FOUND];
+    pub const ALL: &[ErrorDef] = &[BAD_REQUEST, MISSING_SECRET, SHARD_UNAVAILABLE, BGM_UNKNOWN, CHAR_INST_NOT_FOUND, INTERNAL_SERVER_ERROR, SHARD_ERROR, RULE_BAD_REQUEST, RULE_INTERNAL_ERROR];
 
-    /// 按错误码查找。
+    /// 按错误码查找（生成标识，不是线上 wire_code）。
     pub fn find(code: &str) -> Option<&'static ErrorDef> {
         ALL.iter().find(|def| def.code == code)
     }
 
-    /// 错误响应体字节（直接写进 HTTP 响应）。
+    /// 静态响应体字节；模板定义返回模板本身（用 body_with_msg 填充）。
     pub fn body_bytes(def: ErrorDef) -> &'static [u8] {
+        def.body.as_bytes()
+    }
+
+    /// 动态错误响应体：模板里的 {msg} 会被 JSON 转义后的文案替换；静态定义忽略 msg。
+    pub fn body_with_msg(def: ErrorDef, msg: &str) -> Vec<u8> {
+        match def.template {
+            Some(template) => crate::encode::fill_template(template, msg),
+            None => def.body.as_bytes().to_vec(),
+        }
+    }
+}
+
+/// 业务 result 码：由 contracts/results.json 生成（HTTP 200 + 固定响应体，客户端按 result 分支）。
+pub mod results {
+    /// 一条业务 result 定义（body 与参考实现逐字节一致）。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ResultDef {
+        pub code: &'static str,
+        pub result: i64,
+        pub body: &'static str,
+    }
+
+    /// login 的 token 为空/非法（参考实现 account/routes.ts:45 res.send({result:3})，HTTP 200）
+    pub const LOGIN_INVALID_TOKEN: ResultDef = ResultDef { code: "LOGIN_INVALID_TOKEN", result: 3, body: "{\"result\":3}" };
+
+    /// 全部业务 result 定义。
+    pub const ALL: &[ResultDef] = &[LOGIN_INVALID_TOKEN];
+
+    /// 按业务 result 码查找。
+    pub fn find(code: &str) -> Option<&'static ResultDef> {
+        ALL.iter().find(|def| def.code == code)
+    }
+
+    /// 响应体字节（HTTP 200 直接写回）。
+    pub fn body_bytes(def: ResultDef) -> &'static [u8] {
         def.body.as_bytes()
     }
 }

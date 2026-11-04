@@ -27,6 +27,9 @@ struct Args {
     /// 统一错误响应清单（code -> HTTP status + body）：生成 dtnext_contract::errors。
     #[arg(long, default_value = "contracts/errors.json")]
     errors: PathBuf,
+    /// 业务 result 码清单（HTTP 200 + 固定 {"result":N} 响应体）：生成 dtnext_contract::results。
+    #[arg(long, default_value = "contracts/results.json")]
+    results: PathBuf,
     /// 只校验输出是否与生成结果一致（不一致退出码 1）
     #[arg(long)]
     check: bool,
@@ -461,11 +464,47 @@ struct ErrorsFile {
 
 #[derive(Debug, Clone, Deserialize)]
 struct ErrorDefJson {
-    /// 大写蛇形错误码（如 BAD_REQUEST）。
+    /// 生成用的大写蛇形标识（如 BAD_REQUEST）；模板可与线上 code 不同（见 wire_code）。
     code: String,
     /// HTTP 状态码（4xx/5xx）。
     status: u16,
-    /// 响应体（与旧实现逐字节一致的 JSON 文本）。
+    /// 响应体：静态 JSON 文本，或含一个 `{msg}` 占位符的模板。
+    body: String,
+    /// 线上响应体里的 `code` 字段值（缺省等于 code）。
+    #[serde(default)]
+    wire_code: String,
+    #[serde(default)]
+    note: String,
+}
+
+/// 校验后的错误定义。
+#[derive(Debug, Clone)]
+struct ErrorRow {
+    code: String,
+    status: u16,
+    body: String,
+    wire_code: String,
+    /// body 含 `{msg}` 时为模板（否则 None）。
+    template: Option<String>,
+    note: String,
+}
+
+/// 业务 result 码清单（contracts/results.json）：生成 `dtnext_contract::results`。
+#[derive(Debug, Deserialize)]
+struct ResultsFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    results: Vec<ResultDefJson>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ResultDefJson {
+    /// 生成用的大写蛇形标识（如 LOGIN_INVALID_TOKEN）。
+    code: String,
+    /// 响应体里的 `result` 数值（HTTP 200）。
+    result: i64,
+    /// 固定响应体（JSON 对象，必须含与该定义一致的 result）。
     body: String,
     #[serde(default)]
     note: String,
@@ -815,8 +854,9 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-/// 校验错误响应清单：错误码唯一、状态码是 4xx/5xx、body 是 JSON 对象且 `code` 字段与 code 一致。
-fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorDefJson>> {
+/// 校验错误响应清单：标识唯一、状态码 4xx/5xx、body 是 JSON 对象（或含一个 `{msg}` 的模板），
+/// 线上 `code` 字段必须与 wire_code 一致（缺省等于生成标识）。
+fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
     let mut out = Vec::with_capacity(file.errors.len());
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for def in &file.errors {
@@ -832,7 +872,18 @@ fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorDefJson>> {
         if def.body.trim().is_empty() {
             bail!("error {} has an empty body", def.code);
         }
-        let parsed: serde_json::Value = serde_json::from_str(&def.body)
+        let wire_code = if def.wire_code.is_empty() { def.code.clone() } else { def.wire_code.clone() };
+        if !is_service_code_name(&wire_code) {
+            bail!("error {} wire_code must be UPPER_SNAKE ascii: {}", def.code, wire_code);
+        }
+        let placeholders = def.body.matches("{msg}").count();
+        let template = match placeholders {
+            0 => None,
+            1 => Some(def.body.clone()),
+            other => bail!("error {} body has {} {{msg}} placeholders (at most 1)", def.code, other),
+        };
+        let filled = template.clone().unwrap_or_else(|| def.body.clone()).replace("{msg}", "x");
+        let parsed: serde_json::Value = serde_json::from_str(&filled)
             .with_context(|| format!("error {} body is not JSON: {}", def.code, def.body))?;
         let Some(object) = parsed.as_object() else {
             bail!("error {} body must be a JSON object", def.code);
@@ -841,9 +892,50 @@ fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorDefJson>> {
             bail!("error {} body must carry a msg field", def.code);
         }
         match object.get("code").and_then(|value| value.as_str()) {
-            Some(code) if code == def.code => {}
-            Some(code) => bail!("error {} body declares code {code}", def.code),
+            Some(code) if code == wire_code => {}
+            Some(code) => bail!("error {} body declares code {code}, expected {wire_code}", def.code),
             None => {}
+        }
+        if template.is_none() && wire_code != def.code {
+            bail!("error {} declares wire_code {} but its static body carries no code", def.code, wire_code);
+        }
+        out.push(ErrorRow {
+            code: def.code.clone(),
+            status: def.status,
+            body: def.body.clone(),
+            wire_code,
+            template,
+            note: def.note.clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// 校验业务 result 清单：标识唯一、body 是 JSON 对象且 `result` 字段等于声明值。
+fn build_results(file: &ResultsFile) -> Result<Vec<ResultDefJson>> {
+    let mut out = Vec::with_capacity(file.results.len());
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for def in &file.results {
+        if !is_service_code_name(&def.code) {
+            bail!("result code must be UPPER_SNAKE ascii: {}", def.code);
+        }
+        if !seen.insert(def.code.clone()) {
+            bail!("duplicate result code: {}", def.code);
+        }
+        if !(0..=999).contains(&def.result) {
+            bail!("result {} has an out-of-range value {}", def.code, def.result);
+        }
+        if def.note.trim() != def.note {
+            bail!("result {} note has stray whitespace", def.code);
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&def.body)
+            .with_context(|| format!("result {} body is not JSON: {}", def.code, def.body))?;
+        let Some(object) = parsed.as_object() else {
+            bail!("result {} body must be a JSON object", def.code);
+        };
+        match object.get("result").and_then(|value| value.as_i64()) {
+            Some(value) if value == def.result => {}
+            other => bail!("result {} body declares result {:?}", def.code, other),
         }
         out.push(def.clone());
     }
@@ -1206,8 +1298,10 @@ fn render(
     surface: &[SurfaceRow],
     surface_version: u32,
     type_map: &TypeMapFile,
-    errors: &[ErrorDefJson],
+    errors: &[ErrorRow],
     errors_version: u32,
+    results: &[ResultDefJson],
+    results_version: u32,
 ) -> Result<String> {
     let rows = build_rows(manifest)?;
     let mut out = String::new();
@@ -1224,6 +1318,7 @@ fn render(
     ));
     out.push_str(&format!("//! type-map source: {}\n", type_map.source));
     out.push_str(&format!("//! errors manifest schema_version = {}\n", errors_version));
+    out.push_str(&format!("//! results manifest schema_version = {} ({} business results)\n", results_version, results.len()));
     out.push_str(&format!(
         "//! client scan: {} files / {} classes / {} paths unmatched\n",
         type_map.stats.files, type_map.stats.classes, type_map.stats.unmatched
@@ -1311,6 +1406,7 @@ fn render(
     render_surface(surface, &mut out);
     render_types(type_map, &mut out);
     render_errors(errors, &mut out);
+    render_results(results, &mut out);
     render_requests(&rows, &mut out)?;
     render_responses(&rows, &mut out)?;
     Ok(out)
@@ -1389,19 +1485,23 @@ fn render_types(type_map: &TypeMapFile, out: &mut String) {
 }
 
 /// 生成 surface 模块：客户端全量 ServiceCode 与覆盖标记。
-/// 生成 errors 模块：统一错误响应（code -> HTTP status + body），dtnext-net 直接引用。
-fn render_errors(errors: &[ErrorDefJson], out: &mut String) {
-    out.push_str("/// 统一错误响应：由 contracts/errors.json 生成，dtnext-net 按 code 取用。\n");
+/// 生成 errors 模块：统一错误响应（静态 body / 动态模板），dtnext-net 与 dtnext-shard 直接引用。
+fn render_errors(errors: &[ErrorRow], out: &mut String) {
+    out.push_str("/// 统一错误响应：由 contracts/errors.json 生成（静态 body 与旧实现逐字节一致；template 定义用 body_with_msg 填动态文案）。\n");
     out.push_str("pub mod errors {\n");
-    out.push_str("    /// 一条错误响应定义（body 与旧实现逐字节一致）。\n");
+    out.push_str("    /// 一条错误响应定义。\n");
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
-    out.push_str("    pub struct ErrorDef {\n        pub code: &'static str,\n        pub status: u16,\n        pub body: &'static str,\n    }\n\n");
+    out.push_str("    pub struct ErrorDef {\n        pub code: &'static str,\n        pub status: u16,\n        /// 线上响应体里的 code 字段值（模板定义可能与 code 不同）。\n        pub wire_code: &'static str,\n        /// 静态响应体；模板定义里是含 {msg} 的模板文本。\n        pub body: &'static str,\n        /// 含 {msg} 的动态模板（None = 静态 body）。\n        pub template: Option<&'static str>,\n    }\n\n");
     for def in errors {
         let note = if def.note.is_empty() { def.code.as_str() } else { def.note.as_str() };
         out.push_str(&format!("    /// {note}\n"));
+        let template = match &def.template {
+            Some(template) => format!("Some({template:?})"),
+            None => "None".to_string(),
+        };
         out.push_str(&format!(
-            "    pub const {}: ErrorDef = ErrorDef {{ code: {:?}, status: {}, body: {:?} }};\n\n",
-            def.code, def.code, def.status, def.body
+            "    pub const {}: ErrorDef = ErrorDef {{ code: {:?}, status: {}, wire_code: {:?}, body: {:?}, template: {} }};\n\n",
+            def.code, def.code, def.status, def.wire_code, def.body, template
         ));
     }
     out.push_str("    /// 全部错误定义。\n");
@@ -1409,10 +1509,35 @@ fn render_errors(errors: &[ErrorDefJson], out: &mut String) {
     let names: Vec<&str> = errors.iter().map(|def| def.code.as_str()).collect();
     out.push_str(&names.join(", "));
     out.push_str("];\n\n");
-    out.push_str("    /// 按错误码查找。\n");
-    out.push_str("    pub fn find(code: &str) -> Option<&'static ErrorDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
-    out.push_str("    /// 错误响应体字节（直接写进 HTTP 响应）。\n");
-    out.push_str("    pub fn body_bytes(def: ErrorDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n");
+    out.push_str("    /// 按错误码查找（生成标识，不是线上 wire_code）。\n    pub fn find(code: &str) -> Option<&'static ErrorDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
+    out.push_str("    /// 静态响应体字节；模板定义返回模板本身（用 body_with_msg 填充）。\n");
+    out.push_str("    pub fn body_bytes(def: ErrorDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n\n");
+    out.push_str("    /// 动态错误响应体：模板里的 {msg} 会被 JSON 转义后的文案替换；静态定义忽略 msg。\n");
+    out.push_str("    pub fn body_with_msg(def: ErrorDef, msg: &str) -> Vec<u8> {\n        match def.template {\n            Some(template) => crate::encode::fill_template(template, msg),\n            None => def.body.as_bytes().to_vec(),\n        }\n    }\n");
+    out.push_str("}\n\n");
+}
+
+/// 生成 results 模块：业务 result 码（HTTP 200 + 固定 `{"result":N}` 响应体）。
+fn render_results(results: &[ResultDefJson], out: &mut String) {
+    out.push_str("/// 业务 result 码：由 contracts/results.json 生成（HTTP 200 + 固定响应体，客户端按 result 分支）。\n");
+    out.push_str("pub mod results {\n");
+    out.push_str("    /// 一条业务 result 定义（body 与参考实现逐字节一致）。\n");
+    out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("    pub struct ResultDef {\n        pub code: &'static str,\n        pub result: i64,\n        pub body: &'static str,\n    }\n\n");
+    for def in results {
+        let note = if def.note.is_empty() { def.code.as_str() } else { def.note.as_str() };
+        out.push_str(&format!("    /// {note}\n"));
+        out.push_str(&format!(
+            "    pub const {}: ResultDef = ResultDef {{ code: {:?}, result: {}, body: {:?} }};\n\n",
+            def.code, def.code, def.result, def.body
+        ));
+    }
+    out.push_str("    /// 全部业务 result 定义。\n    pub const ALL: &[ResultDef] = &[");
+    let names: Vec<&str> = results.iter().map(|def| def.code.as_str()).collect();
+    out.push_str(&names.join(", "));
+    out.push_str("];\n\n");
+    out.push_str("    /// 按业务 result 码查找。\n    pub fn find(code: &str) -> Option<&'static ResultDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
+    out.push_str("    /// 响应体字节（HTTP 200 直接写回）。\n    pub fn body_bytes(def: ResultDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n");
     out.push_str("}\n\n");
 }
 
@@ -1644,6 +1769,11 @@ fn main() -> Result<()> {
     let errors_file: ErrorsFile =
         serde_json::from_str(&errors_text).context("parse errors manifest json")?;
     let errors = build_errors(&errors_file)?;
+    let results_text = std::fs::read_to_string(&args.results)
+        .with_context(|| format!("read results manifest {}", args.results.display()))?;
+    let results_file: ResultsFile =
+        serde_json::from_str(&results_text).context("parse results manifest json")?;
+    let results = build_results(&results_file)?;
 
     if args.report {
         return print_report(&surface, &rows, &surface_file, &type_map);
@@ -1656,6 +1786,8 @@ fn main() -> Result<()> {
         &type_map,
         &errors,
         errors_file.version,
+        &results,
+        results_file.version,
     )?;
 
     if args.check {
@@ -1667,12 +1799,13 @@ fn main() -> Result<()> {
             );
         }
         println!(
-            "contract-gen: up to date ({} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions)",
+            "contract-gen: up to date ({} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions, {} business results)",
             manifest.endpoints.len(),
             surface.len(),
             surface.iter().filter(|code| code.implemented).count(),
             type_map.mappings.len(),
-            errors.len()
+            errors.len(),
+            results.len()
         );
         return Ok(());
     }
@@ -1682,13 +1815,14 @@ fn main() -> Result<()> {
     }
     std::fs::write(&args.out, &rendered)?;
     println!(
-        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions)",
+        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions, {} business results)",
         args.out.display(),
         manifest.endpoints.len(),
         surface.len(),
         surface.iter().filter(|code| code.implemented).count(),
         type_map.mappings.len(),
-        errors.len()
+        errors.len(),
+        results.len()
     );
     Ok(())
 }

@@ -53,19 +53,25 @@ impl ServerState {
         self.auth_mode
     }
 
-    /// 登录响应体（失败只返回 result 3，与旧实现一致）。
-    pub fn login_body(&self, token: &str) -> String {
+    /// 登录响应体（失败只返回 result 3：body 来自契约 results 表，与旧实现逐字节一致）。
+    pub fn login_body(&self, token: &str) -> Vec<u8> {
         let token = token.trim();
         let uid = match self.auth_mode {
             AuthMode::Single => {
                 if token.is_empty() {
-                    return r#"{"result":3}"#.to_string();
+                    return dtnext_contract::results::body_bytes(
+                        dtnext_contract::results::LOGIN_INVALID_TOKEN,
+                    )
+                    .to_vec();
                 }
                 self.uid.as_str()
             }
             AuthMode::Dev => {
                 if !valid_dev_uid(token) {
-                    return r#"{"result":3}"#.to_string();
+                    return dtnext_contract::results::body_bytes(
+                        dtnext_contract::results::LOGIN_INVALID_TOKEN,
+                    )
+                    .to_vec();
                 }
                 token
             }
@@ -74,6 +80,7 @@ impl ServerState {
             r#"{{"result":0,"uid":"{}","secret":"{}","serviceLicenseVersion":0,"majorVersion":"{}"}}"#,
             uid, self.secret, self.major_version
         )
+        .into_bytes()
     }
 
     /// 校验请求凭据；成功返回该请求对应的玩家 uid。

@@ -91,16 +91,6 @@ impl RuleError {
             Self::BadRequest(msg) | Self::Internal(msg) => msg,
         }
     }
-
-    /// 旧实现的错误响应体：{"status":1,"msg":<文案>,"code":"..."}
-    pub fn to_body(&self) -> Vec<u8> {
-        let value = serde_json::json!({
-            "status": 1,
-            "msg": self.message(),
-            "code": self.code(),
-        });
-        serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"status\":1,\"msg\":\"error\"}".to_vec())
-    }
 }
 
 impl std::fmt::Display for RuleError {

@@ -104,7 +104,7 @@ async fn handle(
                 .ok()
                 .and_then(|req| req.token)
                 .unwrap_or_default();
-            Ok(json_ok(state.login_body(&token).into_bytes()))
+            Ok(json_ok(state.login_body(&token)))
         }
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
