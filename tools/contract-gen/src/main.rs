@@ -141,6 +141,19 @@ impl FieldTy {
     }
 }
 
+fn handler_variant(name: &str) -> String {
+    name.split('-')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
+}
+
 struct BodyRow {
     mode: GenBodyMode,
     fields: Vec<FieldRow>,
@@ -170,6 +183,16 @@ struct EndpointDef {
     /// 请求体描述（可选）：有它才生成 parse 与字段提取。
     #[serde(default)]
     body: Option<BodyDef>,
+    /// 业务 handler 名（kebab-case，实现端点必填）：生成 Handler 枚举与路由表用。
+    #[serde(default)]
+    handler: Option<String>,
+    /// 是否需要 uid/secret 鉴权（默认 true；server_time 这类公开端点为 false）。
+    #[serde(default = "default_auth")]
+    auth: bool,
+}
+
+fn default_auth() -> bool {
+    true
 }
 
 fn default_state() -> String {
@@ -229,6 +252,13 @@ impl Envelope {
     }
 }
 
+fn is_handler_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 fn is_rust_ident(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
@@ -257,6 +287,8 @@ struct Row {
     implemented: bool,
     source: String,
     body: Option<BodyRow>,
+    handler: Option<String>,
+    auth: bool,
 }
 
 fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
@@ -316,6 +348,15 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                 Some(BodyRow { mode, fields })
             }
         };
+        let handler = match &e.handler {
+            None => None,
+            Some(name) => {
+                if !is_handler_name(name) {
+                    bail!("handler name must be kebab-case ascii: {name}");
+                }
+                Some(name.clone())
+            }
+        };
         rows.push(Row {
             service: normalize_service(&e.service),
             path: e.path.clone(),
@@ -327,7 +368,17 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             implemented: e.state == "implemented",
             source: e.source.clone(),
             body,
+            handler,
+            auth: e.auth,
         });
+    }
+    for row in &rows {
+        if row.implemented && row.handler.is_none() {
+            bail!("implemented endpoint {} needs a handler", row.path);
+        }
+        if !row.implemented && row.handler.is_some() {
+            bail!("planned endpoint {} must not declare a handler", row.path);
+        }
     }
     rows.sort_by(|a, b| {
         a.path
@@ -352,6 +403,22 @@ fn render(manifest: &Manifest) -> Result<String> {
     out.push_str("    }\n}\n\n");
     out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("pub enum EnvelopeKind {\n    Plain,\n    Delta,\n    Init,\n}\n\n");
+    let mut handlers: Vec<(String, String)> = Vec::new();
+    for row in &rows {
+        if let Some(name) = &row.handler {
+            let variant = handler_variant(name);
+            if !handlers.iter().any(|(k, _)| k == name) {
+                handlers.push((name.clone(), variant));
+            }
+        }
+    }
+    out.push_str("/// 业务 handler 标识：由 manifest 的 handler 字段生成，dtnext-net 按它分发。\n");
+    out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n");
+    out.push_str("pub enum Handler {\n");
+    for (name, variant) in &handlers {
+        out.push_str(&format!("    /// `{name}`\n    {variant},\n"));
+    }
+    out.push_str("}\n\n");
     out.push_str("#[derive(Debug)]\n");
     out.push_str("pub struct Endpoint {\n");
     out.push_str("    pub service: &'static str,\n");
@@ -363,6 +430,9 @@ fn render(manifest: &Manifest) -> Result<String> {
     out.push_str("    pub priority: u8,\n");
     out.push_str("    pub implemented: bool,\n");
     out.push_str("    pub source: &'static str,\n");
+    out.push_str("    pub handler: Option<Handler>,\n");
+    out.push_str("    /// 是否需要 uid/secret 鉴权。\n");
+    out.push_str("    pub auth: bool,\n");
     out.push_str("}\n\n");
     out.push_str(&format!("pub const ENDPOINT_COUNT: usize = {};\n\n", rows.len()));
     out.push_str("pub static ENDPOINTS: &[Endpoint] = &[\n");
@@ -371,9 +441,13 @@ fn render(manifest: &Manifest) -> Result<String> {
             Some(s) => format!("Some({s:?})"),
             None => "None".to_string(),
         };
+        let handler = match &r.handler {
+            Some(name) => format!("Some(Handler::{})", handler_variant(name)),
+            None => "None".to_string(),
+        };
         out.push_str(&format!(
-            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?} }},\n",
-            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source
+            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?}, handler: {}, auth: {} }},\n",
+            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source, handler, r.auth
         ));
     }
     out.push_str("];\n\n");
@@ -382,6 +456,10 @@ fn render(manifest: &Manifest) -> Result<String> {
     out.push_str("/// 按路径精确查找（ENDPOINTS 按 path 排序，二分）。\n");
     out.push_str("pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {\n");
     out.push_str("    ENDPOINTS\n        .binary_search_by(|e| e.path.cmp(path))\n        .ok()\n        .map(|i| &ENDPOINTS[i])\n");
+    out.push_str("}\n\n");
+    out.push_str("/// 按 method + path 精确查找（同路径的 GET/POST 端点靠 method 区分；线性扫描，端点表很小）。\n");
+    out.push_str("pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {\n");
+    out.push_str("    ENDPOINTS.iter().find(|e| e.method == method && e.path == path)\n");
     out.push_str("}\n\n");
     out.push_str("/// 按服务码查找（允许 service 不带前导 /）。\n");
     out.push_str("pub fn find_by_service(service: &str) -> Option<&'static Endpoint> {\n");

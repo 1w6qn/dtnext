@@ -377,10 +377,14 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   `parse_*` 已删除，400 行为由生成代码 + body mode 决定。当前 5 个请求类型：LoginRequest / UseItemRequest /
   SettleManufactureRequest / AssignCharRequest / BatchChangeWorkCharRequest（13 个契约 crate 测试覆盖别名、
   数字字符串、null 语义、必填缺失与模式声明）。
+- **路由与 handler 注册表生成（B 第二步）**：清单里每个实现端点带 `handler`（kebab-case，生成期校验唯一）与 `auth`，
+  生成 `Handler` 枚举 + `Endpoint { handler, auth }` + `find_endpoint(method, path)`。`dtnext-net` 的 `handle()`
+  不再写死任何 path 字符串：先查契约表拿 endpoint（未实现的 planned 端点按 404），`auth=false` 的端点跳过鉴权，
+  再 match 生成的 `Handler` 做业务分发。新增端点 = 清单加一行 + 写一个 handler 分支，路由/鉴权/读 body 都不用动。
 - 当前 11 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
-- 仍未做：端点 → handler 注册表生成（server.rs 仍是手写 match，但只做业务分发）、响应类型/编码器生成、
+- 仍未做：响应类型与编码器生成、
   校验器（范围/枚举）与错误码枚举；契约来源仍是手写清单，后续替换为客户端反编译类抽取。
 
 ## 数据查询（dtnext-data）

@@ -23,6 +23,33 @@ pub enum EnvelopeKind {
     Init,
 }
 
+/// 业务 handler 标识：由 manifest 的 handler 字段生成，dtnext-net 按它分发。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Handler {
+    /// `login`
+    Login,
+    /// `sync-data`
+    SyncData,
+    /// `sync-push-message`
+    SyncPushMessage,
+    /// `sync-status`
+    SyncStatus,
+    /// `server-time-auth`
+    ServerTimeAuth,
+    /// `assign-char`
+    AssignChar,
+    /// `batch-change-work-char`
+    BatchChangeWorkChar,
+    /// `settle-manufacture`
+    SettleManufacture,
+    /// `building-sync`
+    BuildingSync,
+    /// `server-time`
+    ServerTime,
+    /// `use-item`
+    UseItem,
+}
+
 #[derive(Debug)]
 pub struct Endpoint {
     pub service: &'static str,
@@ -34,22 +61,25 @@ pub struct Endpoint {
     pub priority: u8,
     pub implemented: bool,
     pub source: &'static str,
+    pub handler: Option<Handler>,
+    /// 是否需要 uid/secret 鉴权。
+    pub auth: bool,
 }
 
 pub const ENDPOINT_COUNT: usize = 11;
 
 pub static ENDPOINTS: &[Endpoint] = &[
-    Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed" },
-    Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "PlayerInitResponse", envelope: EnvelopeKind::Init, priority: 0, implemented: true, source: "client-observed" },
-    Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed" },
-    Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("SyncStatusRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed" },
-    Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed" },
-    Endpoint { service: "/building/assignChar", path: "/building/assignChar", method: Method::Post, request: Some("AssignCharRequest"), response: "AssignCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed" },
-    Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BatchChangeWorkCharRequest"), response: "BatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed" },
-    Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("SettleManufactureRequest"), response: "SettleManufactureResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed" },
-    Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "traffic-top" },
-    Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed" },
-    Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed" },
+    Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false },
+    Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "PlayerInitResponse", envelope: EnvelopeKind::Init, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncData), auth: true },
+    Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true },
+    Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("SyncStatusRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true },
+    Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false },
+    Endpoint { service: "/building/assignChar", path: "/building/assignChar", method: Method::Post, request: Some("AssignCharRequest"), response: "AssignCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::AssignChar), auth: true },
+    Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BatchChangeWorkCharRequest"), response: "BatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BatchChangeWorkChar), auth: true },
+    Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("SettleManufactureRequest"), response: "SettleManufactureResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::SettleManufacture), auth: true },
+    Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true },
+    Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false },
+    Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true },
 ];
 
 /// 全部端点。
@@ -63,6 +93,11 @@ pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {
         .binary_search_by(|e| e.path.cmp(path))
         .ok()
         .map(|i| &ENDPOINTS[i])
+}
+
+/// 按 method + path 精确查找（同路径的 GET/POST 端点靠 method 区分；线性扫描，端点表很小）。
+pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {
+    ENDPOINTS.iter().find(|e| e.method == method && e.path == path)
 }
 
 /// 按服务码查找（允许 service 不带前导 /）。

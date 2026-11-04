@@ -11,7 +11,9 @@
       "envelope": "plain",
       "priority": 0,
       "state": "implemented",
-      "source": "client-observed"
+      "source": "client-observed",
+      "handler": "server-time",
+      "auth": false
     },
     {
       "service": "/general/v1/server_time",
@@ -22,7 +24,9 @@
       "envelope": "plain",
       "priority": 0,
       "state": "implemented",
-      "source": "client-observed"
+      "source": "client-observed",
+      "handler": "server-time-auth",
+      "auth": false
     },
     {
       "service": "account/login",
@@ -46,7 +50,9 @@
             "required": false
           }
         ]
-      }
+      },
+      "handler": "login",
+      "auth": false
     },
     {
       "service": "account/syncData",
@@ -57,7 +63,9 @@
       "envelope": "init",
       "priority": 0,
       "state": "implemented",
-      "source": "client-observed"
+      "source": "client-observed",
+      "handler": "sync-data",
+      "auth": true
     },
     {
       "service": "account/syncStatus",
@@ -68,7 +76,9 @@
       "envelope": "delta",
       "priority": 0,
       "state": "implemented",
-      "source": "client-observed"
+      "source": "client-observed",
+      "handler": "sync-status",
+      "auth": true
     },
     {
       "service": "account/syncPushMessage",
@@ -79,7 +89,9 @@
       "envelope": "delta",
       "priority": 0,
       "state": "implemented",
-      "source": "client-observed"
+      "source": "client-observed",
+      "handler": "sync-push-message",
+      "auth": true
     },
     {
       "service": "building/sync",
@@ -90,7 +102,9 @@
       "envelope": "delta",
       "priority": 0,
       "state": "implemented",
-      "source": "traffic-top"
+      "source": "traffic-top",
+      "handler": "building-sync",
+      "auth": true
     },
     {
       "service": "building/settleManufacture",
@@ -122,7 +136,9 @@
             "required": false
           }
         ]
-      }
+      },
+      "handler": "settle-manufacture",
+      "auth": true
     },
     {
       "service": "building/assignChar",
@@ -154,7 +170,9 @@
             "required": true
           }
         ]
-      }
+      },
+      "handler": "assign-char",
+      "auth": true
     },
     {
       "service": "user/useItem",
@@ -195,7 +213,9 @@
             "required": false
           }
         ]
-      }
+      },
+      "handler": "use-item",
+      "auth": true
     },
     {
       "service": "building/batchChangeWorkChar",
@@ -230,7 +250,9 @@
             "required": false
           }
         ]
-      }
+      },
+      "handler": "batch-change-work-char",
+      "auth": true
     }
   ]
 }

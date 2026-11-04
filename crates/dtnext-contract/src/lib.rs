@@ -8,7 +8,8 @@ pub mod generated;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
-    all, find_by_path, find_by_service, implemented, request, Endpoint, EnvelopeKind, Method,
+    all, find_by_path, find_by_service, find_endpoint, implemented, request, Endpoint, EnvelopeKind,
+    Handler, Method,
 };
 
 #[cfg(test)]
@@ -116,5 +117,49 @@ mod tests {
             crate::request::BatchChangeWorkCharRequest::BODY_MODE,
             BodyMode::OptionalObject
         );
+    }
+
+    #[test]
+    fn every_implemented_endpoint_has_a_unique_handler() {
+        let mut seen: std::collections::BTreeSet<Handler> = std::collections::BTreeSet::new();
+        for endpoint in all() {
+            if endpoint.implemented {
+                let handler = endpoint
+                    .handler
+                    .unwrap_or_else(|| panic!("implemented endpoint {} has no handler", endpoint.path));
+                assert!(
+                    seen.insert(handler),
+                    "duplicate handler {:?} at {}",
+                    handler,
+                    endpoint.path
+                );
+            } else {
+                assert!(
+                    endpoint.handler.is_none(),
+                    "planned endpoint {} must not declare a handler",
+                    endpoint.path
+                );
+            }
+        }
+        assert_eq!(seen.len(), implemented().count());
+    }
+
+    #[test]
+    fn routing_lookup_uses_method_and_path() {
+        let general = find_endpoint(Method::Get, "/general/v1/server_time").expect("GET server_time");
+        assert_eq!(general.handler, Some(Handler::ServerTime));
+        assert!(!general.auth);
+        assert!(find_endpoint(Method::Post, "/general/v1/server_time").is_none());
+
+        let login = find_endpoint(Method::Post, "/account/login").expect("POST login");
+        assert_eq!(login.handler, Some(Handler::Login));
+        assert!(!login.auth);
+
+        let sync = find_endpoint(Method::Post, "/building/sync").expect("POST building/sync");
+        assert_eq!(sync.handler, Some(Handler::BuildingSync));
+        assert!(sync.auth);
+
+        assert!(find_endpoint(Method::Post, "/account/does-not-exist").is_none());
+        assert!(find_endpoint(Method::Get, "/account/login").is_none());
     }
 }

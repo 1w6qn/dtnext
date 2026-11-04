@@ -286,10 +286,13 @@
 >   类型（string / string-or-number / i64 / i64-list / string-list）与是否必填；
 > - `tools/contract-gen` 生成 `dtnext_contract::request::<Xxx>Request { .. }` 与 `parse(&[u8])`，
 >   字段提取/别名/数字字符串/缺省/类型校验统一落在手写的 `dtnext-contract/src/body.rs` runtime；
-> - `dtnext-net` 不再有手写 `parse_*`（旧的 5 个已删除），400 行为由生成代码 + body mode 决定。
+> - `dtnext-net` 不再有手写 `parse_*`（旧的 5 个已删除），400 行为由生成代码 + body mode 决定；
+> - 每个实现端点还带 `handler`（kebab-case，生成期校验唯一）与 `auth`；生成器输出 `Handler` 枚举、
+>   `Endpoint { handler, auth }` 与 `find_endpoint(method, path)`。`dtnext-net::handle()` 不再出现 path 字符串：
+>   查契约表 → 按 `auth` 鉴权（login/server_time 的 `auth=false` 跳过）→ match 生成的 `Handler` 分发；
+>   未实现的 planned 端点仍返回 404（与旧行为一致）。新增端点只改清单 + 一个 handler 分支。
 >
-> 仍未做：端点→handler 的注册表生成（当前 server.rs 仍是手写 match，但只做业务分发，不再解析字段）、
-> 响应类型/schema 生成、校验器（范围/枚举）、错误码枚举、契约来源替换为客户端反编译类。
+> 仍未做：响应类型与编码器生成、校验器（范围/枚举）、错误码枚举、契约来源替换为客户端反编译类。
 ### 6.3 生成质量验收
 
 1. 抓包中每个请求 body 都能被生成解码器解析（字段覆盖率报告）。
