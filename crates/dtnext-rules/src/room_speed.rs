@@ -5,17 +5,20 @@
 //!
 //! `speed = Σ(每个在岗干员的同组最高百分比) + 房间基础系数`
 //! - 同组取最高：同一干员的多个同族技能（如 `manu_prod_spd[001]` 与 `[011]`）只取最高一档；
-//! - 基础系数（官方存档 7 个房间实例一致反推）：MANUFACTURE/TRADING `+0.03`，POWER/HIRE/TRAINING `+0.05`；
+//! - 基础系数（官方存档房间实例一致反推）：MANUFACTURE/TRADING `+0.03`，POWER/HIRE/TRAINING `+0.05`；
 //! - POWER 的字段名是 `laborSpeed`（无人机充能速度），其余房间是 `speed`。
 //!
 //! **计数型技能**（描述含「每…间/条/名/个/级/点」的百分比）按族求值：
 //! - 资源点消费（`每 N 点/个/瓶 <$cc.bd_x> … +M%`）→ `floor(池 / N) × M%`（真实存档制造站 slot_25：
 //!   64 个工程机器人 / 16 × 5% = +20%）；
-//! - 宿舍等级（`每间宿舍每级 +M%`）→ `M% × 全宿舍等级和`（真实存档贸易站 slot_24：4 间 L5 × 2% = +40%）。
+//! - 宿舍等级（`每间宿舍每级 +M%`）→ `M% × 全宿舍等级和`（真实存档贸易站 slot_24：4 间 L5 × 2% = +40%）；
+//! - 赤金生产线（`trade_ord_spd&gold`）→ `基础 + M% × floor(生产线数 / K)`。生产线数 = 正在生产赤金的制造站数
+//!   （配方 `BuffType == "M_GOLD"`）+ 本贸易站干员的产线提供技能（`trade_ord_line_durin`：按基建内在岗杜林族
+//!   干员数、`最多 N 名` 封顶）。真实存档 slot_6 的 0.48 = 3 间赤金制造站 + 至简（杜林族）在制造站 ⇒ 4 条：
+//!   冰酿 0.20 + 图耶 0.20 + 绮良 0.05 + 基础 0.03。
 //!
-//! **fail-safe**：其余无法求值的计数/条件族（赤金生产线、发电站计数、`sSpeed`/`flag.ignoreGlobalSpeed`
-//! 特殊分流、MEETING 线索速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
-
+//! **fail-safe**：其余无法求值的计数/条件族（发电站计数、`sSpeed`/`flag.ignoreGlobalSpeed` 特殊分流、
+//! MEETING 线索速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -33,7 +36,7 @@ use crate::RuleError;
 /// 0.78 = 0.30 + 0.25 + 工程机器人 0.20 + 基础 0.03）。
 const ROOM_SPEEDS: [(&str, &str, &[&str], f64); 5] = [
     ("MANUFACTURE", "speed", &["manu_prod_spd", "manu_formula_spd"], 0.03),
-    ("TRADING", "speed", &["trade_ord_spd"], 0.03),
+    ("TRADING", "speed", &["trade_ord_spd", "trade_ord_line"], 0.03),
     ("POWER", "laborSpeed", &["power_rec_spd"], 0.05),
     ("HIRE", "speed", &["hire_spd"], 0.05),
     ("TRAINING", "speed", &["train_spd"], 0.05),
@@ -93,10 +96,15 @@ fn count_scaled_value(
     description: &str,
     pool: &HashMap<String, i64>,
     dorm_level_total: i64,
+    gold_lines: Option<i64>,
 ) -> Option<f64> {
     if description.contains("每间宿舍每级") {
         let percent = parse_percent_values(description).into_iter().next()?;
         return Some(percent * dorm_level_total as f64);
+    }
+    if description.contains("赤金生产线") {
+        // 不知道产线数就不猜：整间跳过，保留官方值。
+        return Some(gold_line_value(description, gold_lines?));
     }
     resource_scaled_bonus(description, pool)
 }
@@ -139,6 +147,171 @@ fn dorm_level_total(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
         .sum()
 }
 
+/// 取 `anchor` 之后第一个数字（描述里的数值常被包成 `<@cc.kw>4</>`）。
+fn number_after(text: &str, anchor: &str) -> Option<i64> {
+    let start = text.find(anchor)? + anchor.len();
+    let rest = &text[start..];
+    let first = rest.find(|ch: char| ch.is_ascii_digit())?;
+    let digits: String = rest[first..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
+    digits.parse::<i64>().ok()
+}
+
+/// `idx` 之前最后一个带 `%` 的数值（小数）；描述里常写成「基础 +5%，每…额外 +15%」。
+fn percent_before(description: &str, idx: usize) -> f64 {
+    parse_percent_values(&description[..idx])
+        .last()
+        .copied()
+        .unwrap_or(0.0)
+}
+
+/// `idx` 之后第一个带 `%` 的数值（小数）。
+fn percent_after(description: &str, idx: usize) -> Option<f64> {
+    parse_percent_values(&description[idx..]).into_iter().next()
+}
+
+/// 赤金生产线族的取值：`基础 + M% × floor(生产线数 / K)`。
+///
+/// 产线提供者（描述含「额外提供 N 条」，如绮良）只计固定加成部分：官方下发的 speed 不把
+/// 提供者自己加出来的产线反馈进计数（真实存档 slot_6 的 0.48 = 4 条口径，而非 6 条）。
+fn gold_line_value(description: &str, gold_lines: i64) -> f64 {
+    let Some(anchor) = description.find("赤金生产线") else {
+        return 0.0;
+    };
+    let before = percent_before(description, anchor);
+    if description.contains("额外提供") {
+        return before;
+    }
+    let Some(percent) = percent_after(description, anchor) else {
+        // 纯提供者（「每 N 名…提供 K 条」）不直接加生产效率。
+        return before;
+    };
+    let step = number_after(description, "每有").unwrap_or(1).max(1) as i64;
+    before + percent * ((gold_lines / step) as f64)
+}
+
+/// 制造配方 → 配方类型（`BuffType`，如 `M_GOLD` = 赤金）。
+fn formula_buff_type(package: &Package, formula_id: &str) -> Option<String> {
+    package
+        .record("building_data", "ManufactFormulas", formula_id)
+        .and_then(|record| record.str("BuffType").map(str::to_string))
+}
+
+/// 正在生产赤金的制造站数（官方「赤金生产线」的基础口径）。
+fn gold_line_base(
+    state: &mut PlayerState,
+    package: &Package,
+    slots: &[(String, String, i64, Vec<i64>)],
+) -> i64 {
+    let mut lines = 0;
+    for (slot, room_type, _, _) in slots {
+        if room_type != "MANUFACTURE" {
+            continue;
+        }
+        let Some(formula_id) = state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"])
+        else {
+            continue;
+        };
+        if formula_buff_type(package, &formula_id).as_deref() == Some("M_GOLD") {
+            lines += 1;
+        }
+    }
+    lines
+}
+
+/// 官方术语（`gamedata_const.TermDescriptionDict`）名单里的干员显示名。
+fn term_member_names(package: &Package, term_id: &str) -> Vec<String> {
+    let Some(record) = package.record("gamedata_const", "TermDescriptionDict", term_id) else {
+        return Vec::new();
+    };
+    record
+        .str("Description")
+        .unwrap_or_default()
+        .lines()
+        .skip(1)
+        .flat_map(|line| line.split(['、', '，', ',']))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// 基建内在岗（`building.roomSlots` 的干员）里属于该术语名单的人数。
+fn stationed_term_count(
+    char_ids: &HashMap<i64, String>,
+    package: &Package,
+    term_id: &str,
+) -> i64 {
+    let names = term_member_names(package, term_id);
+    if names.is_empty() {
+        return 0;
+    }
+    char_ids
+        .values()
+        .filter(|char_id| {
+            package
+                .record("character_table", "Characters", char_id)
+                .and_then(|record| record.str("Name"))
+                .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+        })
+        .count() as i64
+}
+
+/// 杜林族术语（`trade_ord_line_durin` 的计数口径）。
+const DURIN_TERM: &str = "cc.tag.durin";
+
+/// 本贸易站干员的产线提供技能额外提供的赤金生产线数。
+fn durin_provider_lines(buffs: &[ActiveBuff], durin_count: i64) -> i64 {
+    if durin_count <= 0 {
+        return 0;
+    }
+    let mut lines = 0;
+    for buff in buffs
+        .iter()
+        .filter(|buff| buff.buff_id.starts_with("trade_ord_line_durin"))
+    {
+        let cap = number_after(&buff.description, "最多").unwrap_or(4).max(0);
+        let per = number_after(&buff.description, "提供").unwrap_or(1).max(0);
+        lines += durin_count.min(cap) * per;
+    }
+    lines
+}
+
+/// 赤金生产线上下文：基础（赤金制造站数）+ 本基建在岗杜林族人数（产线提供技能的分母）。
+struct GoldContext {
+    base: i64,
+    durin: i64,
+}
+
+fn gold_context(
+    state: &mut PlayerState,
+    package: &Package,
+    slots: &[(String, String, i64, Vec<i64>)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    char_ids: &HashMap<i64, String>,
+) -> GoldContext {
+    // 没有产线提供技能时不必解析术语名单（省掉逐干员读角色表）。
+    let has_provider = slots.iter().any(|(_, room_type, _, members)| {
+        room_type == "TRADING"
+            && members.iter().any(|inst| {
+                active.get(inst).is_some_and(|buffs| {
+                    buffs
+                        .iter()
+                        .any(|buff| buff.buff_id.starts_with("trade_ord_line_durin"))
+                })
+            })
+    });
+    GoldContext {
+        base: gold_line_base(state, package, slots),
+        durin: if has_provider {
+            stationed_term_count(char_ids, package, DURIN_TERM)
+        } else {
+            0
+        },
+    }
+}
 /// 房间当前 buff 里是否带「特殊分流」标记（有则整间跳过）。
 fn special_speed_split(state: &mut PlayerState, room: &str, slot: &str) -> bool {
     let s_speed = state
@@ -168,6 +341,7 @@ fn speed_from_active(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     pool: &HashMap<String, i64>,
     dorm_levels: i64,
+    room_gold: Option<i64>,
 ) -> Option<f64> {
     let mut total = base;
     for inst in members {
@@ -180,7 +354,7 @@ fn speed_from_active(
             .filter(|buff| families.iter().any(|family| buff.buff_id.starts_with(family)))
         {
             let percent = if count_based(&buff.description) {
-                count_scaled_value(&buff.description, pool, dorm_levels)?
+                count_scaled_value(&buff.description, pool, dorm_levels, room_gold)?
             } else {
                 parse_percent_values(&buff.description).iter().sum()
             };
@@ -203,8 +377,11 @@ pub(crate) fn write_from_active(
     slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     pool: &HashMap<String, i64>,
+    package: Option<&Package>,
+    char_ids: &HashMap<i64, String>,
 ) -> Result<usize, RuleError> {
     let dorm_levels = dorm_level_total(slots);
+    let gold = package.map(|package| gold_context(state, package, slots, active, char_ids));
     let mut written = 0;
     for (room, field, families, base) in ROOM_SPEEDS {
         let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
@@ -222,7 +399,16 @@ pub(crate) fn write_from_active(
             if special_speed_split(state, room, &slot) {
                 continue;
             }
-            let Some(total) = speed_from_active(members, families, base, active, pool, dorm_levels)
+            let room_gold = gold.as_ref().map(|gold| {
+                gold.base
+                    + members
+                        .iter()
+                        .filter_map(|inst| active.get(inst))
+                        .map(|buffs| durin_provider_lines(buffs, gold.durin))
+                        .sum::<i64>()
+            });
+            let Some(total) =
+                speed_from_active(members, families, base, active, pool, dorm_levels, room_gold)
             else {
                 continue;
             };
@@ -254,6 +440,7 @@ pub fn apply_room_speed_projection(
     };
     let slots = room_slots_of(state);
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    let mut char_ids: HashMap<i64, String> = HashMap::new();
     for (_, room, _, members) in &slots {
         for inst in members {
             if active.contains_key(inst) {
@@ -276,8 +463,9 @@ pub fn apply_room_speed_projection(
                 *inst,
                 active_buffs(package, &char_id, level, phase, room, ap <= 0),
             );
+            char_ids.insert(*inst, char_id);
         }
     }
     let pool = crate::resource_points::resource_pool_from_active(state, &slots, &active);
-    write_from_active(state, &slots, &active, &pool)
+    write_from_active(state, &slots, &active, &pool, Some(package), &char_ids)
 }

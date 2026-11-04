@@ -188,3 +188,40 @@ fn trade_dorm_level_bonus_follows_dorm_levels() {
     apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
     assert_eq!(speed(&mut state, "TRADING", "slot_24"), Some(0.70));
 }
+
+/// 赤金生产线：制造站改成非赤金配方后产线数下降，贸易站订单效率随之变化。
+#[test]
+fn gold_lines_follow_manufacture_formulas() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // slot_25 原 formula 4（赤金，M_GOLD）；换成 formula 1（作战记录，M_EXP）→ 赤金线 3 → 2。
+    save["building"]["rooms"]["MANUFACTURE"]["slot_25"]["formulaId"] = Value::from("1");
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    // 冰酿 2×5% + 图耶 5%（4 条档未达）+ 绮良 5% + 基础 3% = 0.28。
+    assert_eq!(speed(&mut state, "TRADING", "slot_6"), Some(0.28));
+}
+
+/// 杜林族产线提供者：撤下唯一在岗杜林族后，贸易站少一条赤金生产线。
+#[test]
+fn durin_line_provider_counts_stationed_durin() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 至简（inst 198，杜林族）在制造站 slot_25；撤下后 `trade_ord_line_durin` 只剩 3 条赤金线。
+    save["building"]["roomSlots"]["slot_25"]["charInstIds"] = serde_json::json!([249, 295, -1]);
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert_eq!(speed(&mut state, "TRADING", "slot_6"), Some(0.28));
+}

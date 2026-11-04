@@ -1431,5 +1431,56 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 
 ### 未覆盖
 
-- 贸易站赤金生产线计数族（`trade_ord_spd&gold` / `trade_ord_line_*`，真实存档 slot_6 仍透传）。
 - `sSpeed` 特殊分流（weedy 类「使同房间他人生产力归零」）与 `flag.ignoreGlobalSpeed` 的细化语义。
+
+## B 第十六切片：赤金生产线（贸易站订单效率）
+
+上一片的倒数第二条「未覆盖」：贸易站 `trade_ord_spd&gold` / `trade_ord_line_*` 整间透传。本切片补齐这一族，让
+TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）。
+
+### 语义
+
+| 口径 | 规则 |
+| --- | --- |
+| 赤金产线基数 | 制造站中 `building.rooms.MANUFACTURE.<slot>.formulaId` 对应配方 `ManufactFormulas.<id>.BuffType == "M_GOLD"` 的房间数（真实存档 3） |
+| 产线提供者 | `trade_ord_line_durin`：「基建内每 1 名杜林族干员（最多 4 名）为当前贸易站提供 1 条赤金生产线」→ `min(durin, cap) × per` |
+| 族判定 | 族名含「杜林族」的干员名单从 `gamedata_const.TermDescriptionDict` 的 `cc.tag.durin` 描述解析（跳首行、按 `、，,` 切分）；不按 GroupId/Tag/Nation 判 |
+| 计数型取值 | `每有 K 条赤金生产线 +M%` → `floor(L/K) × M%`；带基础值的技能（如图耶「+5%，每有 4 条额外 +15%」）= 基础 + 档位加成 |
+| 不反馈 | 绮良 `trade_ord_line_gold`「每有 4 条则为当前贸易站额外提供 2 条」不参与计数（否则 L=6，与官方 0.48 矛盾） |
+| 技能族 | TRADING 族扩为 `trade_ord_spd*` + `trade_ord_line*`（提供者自身的固定 +5% 也计入） |
+| 同组取最高 | 仍按 `buff_group_key` 去 `[xxx]` 后缀取最高后跨组求和，最后加基础 0.03 |
+
+### 真实存档对拍（TRADING slot_6 = [196 冰酿, 123 图耶, 264 绮良]）
+
+| 来源 | 计算 | 贡献 |
+| --- | --- | --- |
+| 赤金产线 | 3 间 M_GOLD 制造站 + 至简（杜林族，inst 198）1 条 = 4 | — |
+| 冰酿 `trade_ord_spd&gold` | 4 → `floor(4/1)×5%` | 0.20 |
+| 图耶 `trade_ord_spd&gold` | 基础 5% + `floor(4/4)×15%` | 0.20 |
+| 绮良 `trade_ord_line_gold` | 固定 5%（其「额外 2 条」不反馈） | 0.05 |
+| 基础系数 | — | 0.03 |
+| 合计 | — | **0.48（官方 0.48）** |
+
+投影写入 **0 处**（全 9 间房间仍逐值一致），SMOKE-BUILDING identity 仍 193,017 B → wire 27,915 B。
+
+### 行为验证
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档 | 0 写入、无 delta | 通过 |
+| slot_25 `formulaId` 4 → 1（赤金制造站 3→2，产线 4→3） | slot_6 0.48 → **0.28** | 通过 |
+| 撤下至简（slot_25 换 `[249,295,-1]`，杜林族 0） | slot_6 0.48 → **0.28** | 通过 |
+| 分片 assignChar 撤下机器人持有者 | delta 同时带 `TRADING.slot_6.buff.speed = 0.28` 与 `MANUFACTURE.slot_25` 的 0.58/point 0；WAL 重放后仍 0.28 | 通过 |
+
+### 测试与成本
+
+- rules `tests/room_speed.rs` 8→**10**（新增产线数、杜林族提供者各 1）；shard `tests/resource_point.rs` 仍 3（扩展 slot_6 断言）。
+- 全仓 **394 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
+  （SMOKE OK、SMOKE-MULTI OK、SMOKE-RECOVERY OK recovered 390 ms、SMOKE-BUILDING OK startup 441 ms / 390 ms）。
+- `mood_bench`（release、真实存档）：首次 6.36–7.24 ms、稳态 **0.335–0.388 ms/op**；同机波动覆盖了新增的术语表/名单读取
+  （真实存档只有 1 名杜林族在岗，逐人读 `character_table.Characters.Name` 的 43 次调用可忽略），无主测回归。
+
+### 未覆盖
+
+- `sSpeed` 特殊分流（weedy 类「使同房间他人生产力归零」）与 `flag.ignoreGlobalSpeed` 的细化语义（slot_5 整间透传）。
+- 发电站计数族、会客室口径（官方 0，不投影）。
