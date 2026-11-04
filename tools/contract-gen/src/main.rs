@@ -870,6 +870,17 @@ fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()> {
                 entry.envelope
             );
         }
+        if row.envelope == Envelope::Delta {
+            let declared: Vec<&str> = response.fields.iter().map(|f| f.name.as_str()).collect();
+            if !declared.iter().any(|name| *name == "playerDataDelta") {
+                bail!(
+                    "delta endpoint {} response class {} does not declare playerDataDelta (client fields: {:?})",
+                    row.path,
+                    response.class,
+                    declared
+                );
+            }
+        }
     }
     Ok(())
 }

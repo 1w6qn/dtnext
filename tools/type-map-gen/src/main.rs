@@ -358,7 +358,9 @@ fn parse_field(line: &str) -> Option<FieldInfo> {
         return None;
     }
     let rest = line["public ".len()..].trim_end_matches(';').trim();
-    let (ty, name) = rest.split_once(' ')?;
+    // Cpp2Il 的字段常常带初始化器（public long ts = -1L;），要先去初始化器再拆类型和名字。
+    let decl = rest.split('=').next().unwrap_or(rest).trim();
+    let (ty, name) = decl.split_once(' ')?;
     let ty = ty.trim();
     let name = name.trim();
     if ty.is_empty() || name.is_empty() {

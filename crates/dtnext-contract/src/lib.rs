@@ -714,4 +714,52 @@ mod tests {
         }
         assert!(errors::find("NOPE").is_none());
     }
+
+    /// 响应字段抽取必须覆盖带初始化器的字段（Cpp2Il 反编译形如 `public long ts = -1L;`）。
+    #[test]
+    fn response_field_extraction_includes_initializers() {
+        let sync = types::find("/building/sync").expect("building/sync mapping");
+        let sync_fields: Vec<&str> = sync.response_fields.iter().map(|field| field.name).collect();
+        assert!(
+            sync_fields.contains(&"ts"),
+            "BuildingSyncResponse.ts has an initializer and must be extracted: {sync_fields:?}"
+        );
+        assert!(sync_fields.contains(&"playerDataDelta"));
+
+        let change =
+            types::find("/building/changeManufactureSolution").expect("changeManufacture mapping");
+        let change_fields: Vec<&str> =
+            change.response_fields.iter().map(|field| field.name).collect();
+        assert!(
+            change_fields.contains(&"change"),
+            "BuildingChangeManufactResponse.change must be extracted: {change_fields:?}"
+        );
+    }
+
+    /// 每个已实现的 delta 端点，客户端响应类都必须声明 playerDataDelta（手工覆盖也算）。
+    #[test]
+    fn implemented_delta_endpoints_declare_player_data_delta() {
+        let mut checked = 0usize;
+        for endpoint in implemented() {
+            if endpoint.envelope != EnvelopeKind::Delta {
+                continue;
+            }
+            let Some(mapping) = types::find(endpoint.path) else {
+                continue;
+            };
+            if mapping.response_fields.is_empty() {
+                continue;
+            }
+            checked += 1;
+            assert!(
+                mapping
+                    .response_fields
+                    .iter()
+                    .any(|field| field.name == "playerDataDelta"),
+                "{}: client response class does not declare playerDataDelta",
+                endpoint.path
+            );
+        }
+        assert!(checked >= 15, "expected most delta endpoints to be checked, got {checked}");
+    }
 }
