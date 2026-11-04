@@ -1,4 +1,4 @@
-# M2 /building/sync：第一 + 第二切片实测
+# M2 /building/sync：第一 + 第二 + 第三切片实测
 
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
@@ -83,7 +83,36 @@
 
 ## 尚未做（M2 后续切片）
 
-- 产物结算端点（settleManufacture 入包）、心情/信赖/线索结算（推进 lastUpdateTime、发放产物、写入 delta）。
+- 心情/信赖/线索结算（推进 lastUpdateTime、发放产物、写入 delta）。
 - 房间交互端点（放置/收取/升级等 63 个 building 域端点，见 docs/data/03-protocol.md:58）。
 - 缓存 key 目前是 (ts, version)；事件驱动的失效（如生产完成）要等结算接入。
 - 生产累计依赖房间自维护的 lastUpdateTime（存档里的 saveTime/tailTime 是相对值，不可用）；信任客户端回写的 time 字段。
+
+## 第三切片：制造站结算（/building/settleManufacture）
+
+- 契约：`POST /building/settleManufacture`，请求 `SettleManufactureRequest = { roomSlotIdList?: string[], supplement?: number }`，
+  响应 `SettleManufactureResponse = PlayerDeltaResponse + { supplement: number }`（无 ts；supplement = 请求列表长度）。
+- 参考实现 DoctorateTs `building/logic/manufacture.ts:95-233`（settleManufacture + _settleManufactureInternal）。
+- 实现（`crates/dtnext-rules/src/manufacture.rs::settle_manufacture`）：
+  - 先 `accrue_manufacture` 把到 ts 的产出累计进来；收获数 = accrue 后的 `outputSolutionCnt`（含存档里未结算的旧产出）；
+  - 按配方 `itemId × count × 份数` 入包；costs 里 GOLD 扣 `status.gold`、其余扣 `inventory`；
+  - 余额不足 → `affordable = min(floor(have/per))` 部分结算：回退超出部分的产出、`remain += 未结算份数`、只扣结算部分成本；
+    完全不足 → 回退全部产出、`remain += 份数`、本轮不扣成本；
+  - 收尾：`remain > 0` → 保留配方继续生产（清 output/processPoint、lastUpdateTime=ts）；
+    计划耗尽且免费配方（costs 全 <=0）且 supplement > 0 → `remain = min(99, max(0, 收获数))` 继续生产；
+    否则停止（state=0、formulaId=""、cwt=-1、remain/output/processPoint 归零）。
+  - 请求解析：空 body / null / `{}` → `roomSlotIdList=[]`、supplement=0；非法 JSON 或字段类型不对 → 400
+    `{"status":1,"msg":"请求体格式错误","code":"BAD_REQUEST"}`；未知 slotId 跳过但仍计入 supplement。
+  - 响应固定 identity（小响应不 gzip，即使带 Accept-Encoding: gzip）；delta 只带真正变化的路径。
+  - WAL：OP_SETTLE_MANUFACTURE=4，payload `{"roomSlotIdList","supplement"}`，重放 = 同一份规则代码（先 accrue 再结算）。
+- 真实存档验证（TS=1,760,000,000）：slot_25（配方 4 赤金、免材料）先 sync 后 `outputSolutionCnt=26+73=99`：
+  - `supplement:0` → 响应 delta 含 state=0/formulaId=""/outputSolutionCnt=0/processPoint=0，inventory.3003 2140→**2239**；
+  - `supplement:1` → remainSolutionCnt=**99**、outputSolutionCnt=0、processPoint=0，state 保持 1、formulaId 仍 "4"。
+- 测试：`crates/dtnext-rules/tests/settle.rs` 7 个（合成）、`crates/dtnext-shard/tests/settle_flow.rs` 4 个（真实存档 +
+  WAL 重放恢复）、`crates/dtnext-net/tests/settle_http.rs` 4 个（HTTP 契约）；全仓 `cargo test --workspace` = **89 passed / 0 failed**。
+- 冒烟：`scripts/smoke-building.ps1` 两跑 SMOKE-BUILDING OK（startup 407-427 ms）：gzip identity 190,938B → wire 27,871B
+  （67-74 ms）、缓存字节一致、chars=312；settle 段 stop/refill/契约（identity 无 ts、`{}`→0、非法 JSON 400、
+  `["slot_25","bogus_slot"]`→2）/401 全部通过。
+- 未做性能专项：settle 是低频交互端点（客户端点"收获"），当前复用 building 分区编码路径（delta 只写脏路径），
+  smoke 下响应 < 1KB、无 gzip；后续若压测需要可在 bench 混入 settle 权重。
+

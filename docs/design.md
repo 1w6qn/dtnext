@@ -512,12 +512,13 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 + 第二切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整 building 分区
-> 与 `event.building`；identity 190,938B、gzip 27,871B（14.6%），缓存命中 identity 0-1ms（HTTP 层）。
+> 实现现状（M2 第一 + 第二 + 第三切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> building 分区与 `event.building`；identity 190,938B、gzip 27,871B（14.6%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
-> 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。500 玩家混合负载实测 buildingSync 14,865 rps /
-> p99 3.11ms、总 49,547 rps（见 docs/perf/2026-11-04-m2-building-sync.md）。心情/信赖/线索结算与
-> 产物结算端点属后续切片。
+> 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
+> 入包（扣 MATERIAL/GOLD、余额不足部分结算、免费配方 supplement 补货），响应只带变化路径的 delta。
+> 500 玩家混合负载实测 buildingSync 14,865 rps / p99 3.11ms、总 49,547 rps
+> （见 docs/perf/2026-11-04-m2-building-sync.md）。心情/信赖/线索结算与房间交互端点属后续切片。
 
 ### 12.2 容量推算
 

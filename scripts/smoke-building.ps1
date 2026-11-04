@@ -12,6 +12,13 @@
 #   5) isolation: bob building sync works; alice useItem 30011 goes 728 -> 725,
 #      bob stays 728 (same check as smoke-multi, kept small).
 #   6) wrong secret on /building/sync -> 401; empty login token -> result 3.
+#   7) settleManufacture: alice (after the far-future sync) settles slot_25 with
+#      supplement=0 -> supplement field 1, room stopped (state 0, formulaId ""),
+#      inventory 3003 +99 (seed 26 unsold + 73 accrued); carol (fresh uid) settles
+#      with supplement=1 -> free-recipe refill remainSolutionCnt 99, outputSolutionCnt
+#      0, processPoint 0, inventory 3003 +99; bad secret and no auth -> 401; settle
+#      stays identity JSON (no gzip/ts), {} settles 0 rooms, invalid JSON -> 400 and
+#      supplement counts the requested slot list length (unknown slotId skipped).
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -43,6 +50,13 @@ function Write-Step([string]$Text) { Write-Output ("> " + $Text) }
 
 function Assert-True($Cond, [string]$Message) {
     if (-not $Cond) { throw ("ASSERT FAILED: " + $Message) }
+}
+
+function Assert-Num($Value, [double]$Expected, [string]$Message) {
+    if (-not (Test-Number $Value)) { throw ("ASSERT FAILED: " + $Message + ": not numeric (" + $Value + ")") }
+    if ([math]::Abs([double]$Value - $Expected) -gt 0.000001) {
+        throw ("ASSERT FAILED: " + $Message + " = " + $Value + " (expected " + $Expected + ")")
+    }
 }
 
 function Read-SharedText([string]$Path) {
@@ -393,10 +407,131 @@ snapshot_interval_ms = 0
     $emptyBody = Parse-JsonBytes $emptyLogin.Bytes 'empty-token login'
     Assert-True ([int]$emptyBody.result -eq 3) "empty-token login result $($emptyBody.result) (expected 3)"
 
+    # ---- 7) settleManufacture: stop vs free-recipe refill -------------------
+    # Seed save building.rooms.MANUFACTURE.slot_25: formulaId "4" (item 3003, count 1,
+    # costPoint 4320, free), outputSolutionCnt=26 (unsold from the seed save),
+    # remainSolutionCnt=73. The far-future building/sync above accrues
+    # min(floor(pp/4320), 73) = 73 more, so the pending harvest is 26 + 73 = 99
+    # (building_accrual.rs asserts outputSolutionCnt == 26 + 73). The settle.rs unit
+    # tests use a synthetic save with output=73, hence their 73/73 numbers; with the
+    # real seed the expected inventory delta and free-recipe refill are 99.
+    $settleHarvest = 99
+
+    Write-Step "settleManufacture: alice far-future sync, supplement=0 -> stop"
+    $aliceRooms = Get-JsonChild $building 'rooms' 'building'
+    $aliceManu = Get-JsonChild $aliceRooms 'MANUFACTURE' 'building.rooms'
+    $aliceSlot25 = Get-JsonChild $aliceManu 'slot_25' 'building.rooms.MANUFACTURE'
+    $accruedOutput = Get-JsonChild $aliceSlot25 'outputSolutionCnt' 'MANUFACTURE.slot_25'
+    Assert-Num $accruedOutput $settleHarvest 'pre-settle alice slot_25.outputSolutionCnt (seed 26 + accrued 73)'
+    $aliceInvBefore = [int]$syncA1Body.user.inventory.'3003'
+    Assert-True ($aliceInvBefore -eq 2140) "alice inventory 3003 before settle = $aliceInvBefore (expected 2140 from seed)"
+
+    $settleAlice = Send-Raw '/building/settleManufacture' '{"roomSlotIdList":["slot_25"],"supplement":0}' $authAlice
+    Assert-True ($settleAlice.Status -eq 200) "alice settleManufacture status $($settleAlice.Status) (body: $(Body-Snippet $settleAlice.Bytes))"
+    $settleAliceBody = Parse-JsonBytes $settleAlice.Bytes 'alice settleManufacture'
+    Assert-Num (Get-JsonChild $settleAliceBody 'supplement' 'settle body') 1 'alice settle supplement (rooms settled)'
+    $settleAliceDelta = Get-JsonChild $settleAliceBody 'playerDataDelta' 'settle body'
+    $settleAliceModified = Get-JsonChild $settleAliceDelta 'modified' 'settle playerDataDelta'
+    $settleAliceBuilding = Get-JsonChild $settleAliceModified 'building' 'settle modified'
+    $settleAliceRooms = Get-JsonChild $settleAliceBuilding 'rooms' 'settle modified.building'
+    $settleAliceManu = Get-JsonChild $settleAliceRooms 'MANUFACTURE' 'settle modified.building.rooms'
+    $settleAliceSlot = Get-JsonChild $settleAliceManu 'slot_25' 'settle modified.building.rooms.MANUFACTURE'
+    Assert-Num (Get-JsonChild $settleAliceSlot 'state' 'settle slot_25') 0 'alice slot_25.state after settle (stop)'
+    $aliceFormula = Get-JsonChild $settleAliceSlot 'formulaId' 'settle slot_25'
+    Assert-True ($aliceFormula -eq '') "alice slot_25.formulaId after settle = '$aliceFormula' (expected empty)"
+    $settleAliceInv = Get-JsonChild (Get-JsonChild $settleAliceModified 'inventory' 'settle modified') '3003' 'settle modified.inventory'
+    Assert-Num $settleAliceInv ($aliceInvBefore + $settleHarvest) 'alice inventory.3003 after settle (before + 99)'
+
+    Write-Step 'settleManufacture: carol fresh uid, supplement=1 -> free-recipe refill'
+    $carol = Login 'carol'
+    Assert-True ($carol.result -eq 0 -and $carol.uid -eq 'carol') "carol login: $($carol | ConvertTo-Json -Compress)"
+    $authCarol = @{ uid = 'carol'; secret = '1'; seqnum = '1' }
+    $syncCarol0 = Send-Raw '/account/syncData' '{"platform":2}' $authCarol
+    Assert-True ($syncCarol0.Status -eq 200) "carol syncData status $($syncCarol0.Status)"
+    $syncCarol0Body = Parse-JsonBytes $syncCarol0.Bytes 'carol syncData'
+    $carolInvBefore = [int]$syncCarol0Body.user.inventory.'3003'
+    Assert-True ($carolInvBefore -eq 2140) "carol inventory 3003 before settle = $carolInvBefore (expected 2140 from seed)"
+
+    $settleCarol = Send-Raw '/building/settleManufacture' '{"roomSlotIdList":["slot_25"],"supplement":1}' $authCarol
+    Assert-True ($settleCarol.Status -eq 200) "carol settleManufacture status $($settleCarol.Status) (body: $(Body-Snippet $settleCarol.Bytes))"
+    $settleCarolBody = Parse-JsonBytes $settleCarol.Bytes 'carol settleManufacture'
+    Assert-Num (Get-JsonChild $settleCarolBody 'supplement' 'settle body') 1 'carol settle supplement (rooms settled)'
+    $settleCarolDelta = Get-JsonChild $settleCarolBody 'playerDataDelta' 'settle body'
+    $settleCarolModified = Get-JsonChild $settleCarolDelta 'modified' 'carol settle playerDataDelta'
+    $settleCarolBuilding = Get-JsonChild $settleCarolModified 'building' 'carol settle modified'
+    $settleCarolRooms = Get-JsonChild $settleCarolBuilding 'rooms' 'carol settle modified.building'
+    $settleCarolManu = Get-JsonChild $settleCarolRooms 'MANUFACTURE' 'carol settle modified.building.rooms'
+    $settleCarolSlot = Get-JsonChild $settleCarolManu 'slot_25' 'carol settle modified.building.rooms.MANUFACTURE'
+    # playerDataDelta only carries dirty paths, so state/formulaId (untouched by the
+    # refill branch) are absent here; they are checked on the persisted syncData below.
+    Assert-Num (Get-JsonChild $settleCarolSlot 'remainSolutionCnt' 'carol settle slot_25') $settleHarvest 'carol slot_25.remainSolutionCnt after refill (min(99, harvested))'
+    Assert-Num (Get-JsonChild $settleCarolSlot 'outputSolutionCnt' 'carol settle slot_25') 0 'carol slot_25.outputSolutionCnt after refill'
+    Assert-Num (Get-JsonChild $settleCarolSlot 'processPoint' 'carol settle slot_25') 0 'carol slot_25.processPoint after refill'
+    $settleCarolInv = Get-JsonChild (Get-JsonChild $settleCarolModified 'inventory' 'carol settle modified') '3003' 'carol settle modified.inventory'
+    Assert-Num $settleCarolInv ($carolInvBefore + $settleHarvest) 'carol inventory.3003 after settle (before + 99)'
+
+    # Persisted state: syncData returns the full user object, so the refilled room and
+    # the new inventory must survive beyond the settle response delta.
+    $syncCarol1 = Send-Raw '/account/syncData' '{"platform":2}' $authCarol
+    Assert-True ($syncCarol1.Status -eq 200) "carol syncData after settle status $($syncCarol1.Status)"
+    $syncCarol1Body = Parse-JsonBytes $syncCarol1.Bytes 'carol syncData after settle'
+    $carolInvAfter = [int]$syncCarol1Body.user.inventory.'3003'
+    Assert-True ($carolInvAfter -eq ($carolInvBefore + $settleHarvest)) "carol persisted inventory 3003 = $carolInvAfter (expected $($carolInvBefore + $settleHarvest))"
+    $carolSlotAfter = $syncCarol1Body.user.building.rooms.MANUFACTURE.slot_25
+    Assert-Num $carolSlotAfter.state 1 'carol persisted slot_25.state'
+    Assert-True ($carolSlotAfter.formulaId -eq '4') "carol persisted slot_25.formulaId = $($carolSlotAfter.formulaId) (expected 4)"
+    Assert-Num $carolSlotAfter.remainSolutionCnt $settleHarvest 'carol persisted slot_25.remainSolutionCnt'
+    Assert-Num $carolSlotAfter.outputSolutionCnt 0 'carol persisted slot_25.outputSolutionCnt'
+    Assert-Num $carolSlotAfter.processPoint 0 'carol persisted slot_25.processPoint'
+
+    # Contract details confirmed by the Lead: settle is always identity JSON (never
+    # gzip, no ts field); {} means zero rooms; invalid JSON -> 400; supplement is the
+    # request roomSlotIdList length even when an unknown slotId is skipped.
+    Write-Step 'settleManufacture: contract (identity, empty body, 400, supplement length)'
+    $settleGzip = Send-Raw '/building/settleManufacture' '{"roomSlotIdList":["slot_25"],"supplement":1}' @{ uid = 'carol'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    Assert-True ($settleGzip.Status -eq 200) "gzip-header settle status $($settleGzip.Status)"
+    Assert-True ([string]::IsNullOrEmpty($settleGzip.ContentEncoding)) "settle response must stay identity (Content-Encoding '$($settleGzip.ContentEncoding)')"
+    Assert-True (-not ($settleGzip.Bytes.Length -ge 2 -and $settleGzip.Bytes[0] -eq 0x1f -and $settleGzip.Bytes[1] -eq 0x8b)) 'settle response body has gzip magic'
+    $settleGzipBody = Parse-JsonBytes $settleGzip.Bytes 'settle gzip-header body'
+    Assert-Num (Get-JsonChild $settleGzipBody 'supplement' 'settle body') 1 'gzip-header settle supplement'
+    Assert-True ($null -eq $settleGzipBody.PSObject.Properties['ts']) 'settle response unexpectedly has a ts field'
+
+    $settleEmpty = Send-Raw '/building/settleManufacture' '{}' $authCarol
+    Assert-True ($settleEmpty.Status -eq 200) "empty settle status $($settleEmpty.Status)"
+    $settleEmptyBody = Parse-JsonBytes $settleEmpty.Bytes 'empty settle body'
+    Assert-Num (Get-JsonChild $settleEmptyBody 'supplement' 'empty settle body') 0 'empty settle supplement (no rooms)'
+
+    $settleBadBody = Send-Raw '/building/settleManufacture' 'not-json' $authCarol
+    Assert-True ($settleBadBody.Status -eq 400) "invalid settle body status $($settleBadBody.Status) (expected 400)"
+    $badBody = Parse-JsonBytes $settleBadBody.Bytes 'invalid settle body'
+    Assert-Num (Get-JsonChild $badBody 'status' 'invalid settle body') 1 'invalid settle body status field'
+
+    $settleMixed = Send-Raw '/building/settleManufacture' '{"roomSlotIdList":["slot_25","bogus_slot"],"supplement":0}' $authCarol
+    Assert-True ($settleMixed.Status -eq 200) "mixed-slot settle status $($settleMixed.Status)"
+    $settleMixedBody = Parse-JsonBytes $settleMixed.Bytes 'mixed-slot settle body'
+    Assert-Num (Get-JsonChild $settleMixedBody 'supplement' 'mixed-slot settle body') 2 'mixed-slot settle supplement (request length, unknown slot skipped)'
+    Write-Step 'settleManufacture: 401 bad secret / unauthenticated'
+    $settleBad = Send-Raw '/building/settleManufacture' '{"roomSlotIdList":["slot_25"],"supplement":1}' @{ uid = 'carol'; secret = 'wrong'; seqnum = '1' }
+    Assert-True ($settleBad.Status -eq 401) "bad secret settleManufacture status $($settleBad.Status) (expected 401)"
+    $anonSync = Send-Raw '/building/sync' '{}' $null
+    Assert-True ($anonSync.Status -eq 401) "unauthenticated building/sync status $($anonSync.Status) (expected 401)"
+    $settleAnon = Send-Raw '/building/settleManufacture' '{"roomSlotIdList":["slot_25"],"supplement":1}' $null
+    Assert-True ($settleAnon.Status -eq 401) "unauthenticated settleManufacture status $($settleAnon.Status) (expected 401)"
+    $anonSyncBody = Parse-JsonBytes $anonSync.Bytes 'unauthenticated building/sync'
+    $settleAnonBody = Parse-JsonBytes $settleAnon.Bytes 'unauthenticated settleManufacture'
+    $anonKeys = (@($anonSyncBody.PSObject.Properties.Name) | Sort-Object) -join ','
+    $settleAnonKeys = (@($settleAnonBody.PSObject.Properties.Name) | Sort-Object) -join ','
+    Assert-True ($anonKeys -eq $settleAnonKeys) "unauthenticated envelope keys differ: settle [$settleAnonKeys] vs sync [$anonKeys]"
+    Assert-Num $settleAnonBody.status 401 'unauthenticated settleManufacture body status'
+    Write-Step "settle ok: alice stop state=0 formula-empty inv3003 $aliceInvBefore->$settleAliceInv; carol refill state=1 remain=$settleHarvest inv3003 $carolInvBefore->$($carolInvBefore + $settleHarvest)"
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
-        "alice 728->725 bob 728; 401/result3 ok; startup=$($startupMs) ms"
+        "alice 728->725 bob 728; 401/result3 ok; " +
+        "settle alice: stop state 0 formula empty inv3003 +$settleHarvest; " +
+        "settle carol: refill state 1 remain=$settleHarvest output 0 process 0 inv3003 +$settleHarvest; " +
+        "settle contract: identity/no-ts, empty=0, invalid=400, mixed supplement=2; " +
+        "settle 401 bad-secret/anon ok; startup=$($startupMs) ms"
 }
 catch {
     $fail = $_.Exception.Message

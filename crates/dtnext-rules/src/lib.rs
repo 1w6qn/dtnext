@@ -8,7 +8,8 @@ pub mod manufacture;
 
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use manufacture::{
-    accrue_manufacture, load_manufact_formulas, ManufactCost, ManufactFormula, ManufactureAccrual,
+    accrue_manufacture, load_manufact_formulas, settle_manufacture, ManufactCost, ManufactFormula,
+    ManufactureAccrual, SettleOutcome, MANUFACT_INPUT_CAPACITY,
 };
 
 /// 规则错误：映射到旧实现的三层错误响应（GameError → 400 + code，内部错误 → 500）。

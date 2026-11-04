@@ -370,6 +370,7 @@ dependencies = [
  "bytes",
  "dtnext-contract",
  "dtnext-core",
+ "dtnext-data",
  "dtnext-shard",
  "dtnext-state",
  "flate2",

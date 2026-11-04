@@ -36,7 +36,7 @@ pub struct Endpoint {
     pub source: &'static str,
 }
 
-pub const ENDPOINT_COUNT: usize = 8;
+pub const ENDPOINT_COUNT: usize = 9;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed" },
@@ -44,6 +44,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed" },
     Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("SyncStatusRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed" },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed" },
+    Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("SettleManufactureRequest"), response: "SettleManufactureResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed" },
     Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "traffic-top" },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed" },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed" },

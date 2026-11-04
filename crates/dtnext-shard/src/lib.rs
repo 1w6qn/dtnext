@@ -32,7 +32,8 @@ use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
 use persist::{
-    ColdStore, Record, Snapshot, WalWriter, OP_BUILDING_SYNC, OP_SYNC_DATA, OP_USE_ITEM,
+    ColdStore, Record, Snapshot, WalWriter, OP_BUILDING_SYNC, OP_SETTLE_MANUFACTURE,
+    OP_SYNC_DATA, OP_USE_ITEM,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -158,6 +159,14 @@ pub enum ShardRequest {
         uid: String,
         ts: i64,
         accept_gzip: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：制造站结算（产出换物品、扣材料/金币、免费配方补货）。
+    SettleManufacture {
+        uid: String,
+        now: i64,
+        room_slot_ids: Vec<String>,
+        supplement: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -330,6 +339,16 @@ fn run_shard(
                 let out = worker.building_sync(&uid, ts, accept_gzip);
                 let _ = reply.send(out);
             }
+            ShardRequest::SettleManufacture {
+                uid,
+                now,
+                room_slot_ids,
+                supplement,
+                reply,
+            } => {
+                let out = worker.settle_manufacture(&uid, now, &room_slot_ids, supplement);
+                let _ = reply.send(out);
+            }
             ShardRequest::UseItem {
                 uid,
                 now,
@@ -450,6 +469,29 @@ impl ShardWorker {
         player
             .building_sync_response(ts, accept_gzip, &self.manufact_formulas)
             .map_err(anyhow_to_shard)
+    }
+
+    /// 模块 #2：/building/settleManufacture（先写 WAL，再结算，响应带 delta）。
+    fn settle_manufacture(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_ids: &[String],
+        supplement: i64,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "roomSlotIdList": room_slot_ids,
+            "supplement": supplement,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SETTLE_MANUFACTURE, &payload);
+        let formulas = &self.manufact_formulas;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .settle_manufacture_response(now, room_slot_ids, supplement, formulas)
+            .map_err(ShardError::from)
     }
 
     fn use_item(
@@ -816,6 +858,43 @@ fn apply_record(
                 );
             }
         }
+        OP_SETTLE_MANUFACTURE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay settleManufacture payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_ids: Vec<String> = payload
+                .get("roomSlotIdList")
+                .and_then(|value| value.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let supplement = payload
+                .get("supplement")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            if let Err(err) =
+                dtnext_rules::settle_manufacture(state, formulas, &room_slot_ids, supplement, record.ts)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay settleManufacture failed; skipping (original request did not apply)"
+                );
+            }
+        }
         op => tracing::warn!(
             seq = record.seq,
             op,
@@ -1006,6 +1085,27 @@ impl PlayerWorker {
             bytes: Bytes::from(body.into_bytes()),
             gzip: false,
         }
+    }
+
+    /// 模块 #2：/building/settleManufacture —— 结算制造站产出，响应 {supplement, playerDataDelta}。
+    ///
+    /// supplement 对齐参考实现：值为结算的房间数（前端用它判断是否有房间被处理）。
+    fn settle_manufacture_response(
+        &mut self,
+        ts: i64,
+        room_slot_ids: &[String],
+        supplement: i64,
+        formulas: &HashMap<String, ManufactFormula>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome =
+            dtnext_rules::settle_manufacture(&mut self.player, formulas, room_slot_ids, supplement, ts)?;
+        let mut body = format!(r#"{{"supplement":{},"#, outcome.rooms);
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
     }
 
     /// 模块 #1：使用物品 → 校验/扣减/发放，响应带 items + 本次 delta。
