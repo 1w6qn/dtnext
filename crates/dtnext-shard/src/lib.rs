@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use dtnext_data::Package;
-use dtnext_rules::RuleError;
+use dtnext_rules::{ManufactFormula, RuleError};
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
@@ -362,6 +362,8 @@ fn run_shard(
 struct ShardWorker {
     seed: PlayerSeed,
     package: Option<Arc<Package>>,
+    /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
+    manufact_formulas: HashMap<String, ManufactFormula>,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -396,9 +398,14 @@ impl ShardWorker {
         } else {
             None
         };
+        let manufact_formulas = package
+            .as_deref()
+            .map(dtnext_rules::load_manufact_formulas)
+            .unwrap_or_default();
         Self {
             seed,
             package,
+            manufact_formulas,
             max_players,
             players: HashMap::new(),
             access_seq: 0,
@@ -441,7 +448,7 @@ impl ShardWorker {
         self.log_record(ts, uid, OP_BUILDING_SYNC, &[]);
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
-            .building_sync_response(ts, accept_gzip)
+            .building_sync_response(ts, accept_gzip, &self.manufact_formulas)
             .map_err(anyhow_to_shard)
     }
 
@@ -475,7 +482,12 @@ impl ShardWorker {
             }
             let state = match self.store.as_mut() {
                 Some(store) => store
-                    .materialize(&self.seed, self.package.as_ref(), uid)
+                    .materialize(
+                        &self.seed,
+                        self.package.as_ref(),
+                        &self.manufact_formulas,
+                        uid,
+                    )
                     .with_context(|| format!("load player state for uid {uid}"))?,
                 None => self
                     .seed
@@ -535,6 +547,7 @@ impl ShardWorker {
         let ShardWorker {
             seed,
             package,
+            manufact_formulas,
             players,
             store,
             ..
@@ -576,7 +589,7 @@ impl ShardWorker {
                 continue;
             }
             // 只有 WAL 尾部记录的玩家（从未物化）：临时物化后写入，不入 players。
-            let mut state = store.materialize(seed, package.as_ref(), uid)?;
+            let mut state = store.materialize(seed, package.as_ref(), manufact_formulas, uid)?;
             writer.add(uid, state.user_bytes())?;
         }
         // 先释放旧快照句柄再 rename 覆盖（Windows 上更稳妥）。
@@ -679,6 +692,7 @@ impl ShardStore {
         &mut self,
         seed: &PlayerSeed,
         package: Option<&Arc<Package>>,
+        formulas: &HashMap<String, ManufactFormula>,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -711,7 +725,7 @@ impl ShardStore {
         if let Some(records) = self.pending.remove(uid) {
             for record in records {
                 if record.seq >= base_seq {
-                    apply_record(package, &mut state, &record);
+                    apply_record(package, formulas, &mut state, &record);
                 }
             }
         }
@@ -725,7 +739,12 @@ impl ShardStore {
 ///
 /// 注意：WAL 是 write-ahead（先记录后执行），极端情况下会记录一条执行失败的操作；
 /// 重放时规则错误按"原请求未生效"处理（规则均为先校验后扣减，失败不落状态）。
-fn apply_record(package: Option<&Arc<Package>>, state: &mut PlayerState, record: &Record) {
+fn apply_record(
+    package: Option<&Arc<Package>>,
+    formulas: &HashMap<String, ManufactFormula>,
+    state: &mut PlayerState,
+    record: &Record,
+) {
     match record.op {
         OP_SYNC_DATA => {
             if let Err(err) = state.set_push_flags_status(record.ts) {
@@ -788,7 +807,7 @@ fn apply_record(package: Option<&Arc<Package>>, state: &mut PlayerState, record:
         }
         OP_BUILDING_SYNC => {
             // tick 只依赖 (状态, ts)，重放幂等。
-            if let Err(err) = building::tick(state, record.ts) {
+            if let Err(err) = building::tick(state, formulas, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -902,9 +921,14 @@ impl PlayerWorker {
     ///
     /// 响应形状对齐旧实现：{ts, playerDataDelta:{modified,deleted}}，其中 modified.building
     /// 恒为完整分区（客户端据此渲染房间倒计时并调度下一次 sync，只给增量会触发无限 sync）。
-    fn building_sync_response(&mut self, ts: i64, accept_gzip: bool) -> Result<ShardReply> {
+    fn building_sync_response(
+        &mut self,
+        ts: i64,
+        accept_gzip: bool,
+        formulas: &HashMap<String, ManufactFormula>,
+    ) -> Result<ShardReply> {
         if self.building_ticked_ts != Some(ts) {
-            building::tick(&mut self.player, ts)?;
+            building::tick(&mut self.player, formulas, ts)?;
             self.building_ticked_ts = Some(ts);
         }
         let version = self.player.version();

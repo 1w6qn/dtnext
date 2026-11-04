@@ -1,4 +1,4 @@
-# M2 /building/sync：第一切片实测
+# M2 /building/sync：第一 + 第二切片实测
 
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
@@ -16,13 +16,11 @@
 
 ## 时间线 tick（crates/dtnext-shard/src/building.rs）
 
-- 只维护"下一次该在什么时候 sync"的字段，不结算生产/心情/信赖/线索（后续切片）：
-  - 过去/缺失的 `completeWorkTime` 前移到未来：MANUFACTURE 按剩余时间保持不变
-    （`ts + (cwt - lastUpdateTime)`，`remainSolutionCnt<=0` 置 -1）；TRADING 按
-    `ts + ceil((maxPoint-processPoint)/speed)`；MEETING/HIRE 置下一个 04:00/16:00（UTC+8）。
+- 第一切片只维护"下一次该在什么时候 sync"的字段；第二切片加入制造站生产累计（见下节）：
+  - MANUFACTURE：有配方时先累计生产、再按实际进度重算倒计时；无配方数据时退回
+    "剩余时间保持不变"（`ts + (cwt - lastUpdateTime)`，`remainSolutionCnt<=0` 置 -1）。
+  - TRADING 按 `ts + ceil((maxPoint-processPoint)/speed)`；MEETING/HIRE 置下一个 04:00/16:00（UTC+8）。
   - `event.building = min(下一个 04:00/16:00, 最小未来 completeWorkTime)`。
-- **不推进 lastUpdateTime**：保留存档时间基准，等生产结算接入后才能算对 elapsed；在接入前等价于
-  "生产暂停但界面倒计时正常"，避免旧实现踩过的"过去 completeWorkTime 导致高频无限 sync"。
 - 同一 ts 重复请求是幂等的（tick 无变化 → 状态字节不变 → 缓存命中）。
 
 ## 单次响应
@@ -53,8 +51,39 @@
 - 失败 0；warmup 5s 内 199,371 请求（约 39.9k rps）已把 500 个玩家的 building 分区全部物化并缓存。
 - 门槛：syncData p99 ≤ 20 ms、buildingSync p99 ≤ 20 ms（scripts/bench-multi.ps1 双门槛）。
 
+## 第二切片：制造站生产累计（crates/dtnext-rules/src/manufacture.rs）
+
+- 语义对齐 DoctorateTs `building/logic/manufacture.ts` 的 `_accrueManufacture`：
+  - 有效速度 = `1 + room.buff.speed`（不是 capacity）；`processPoint += elapsed × 速度`；
+  - `produced = min(floor(processPoint / costPoint), remainSolutionCnt)`，`processPoint -= produced × costPoint`，
+    `remainSolutionCnt -= produced`，`outputSolutionCnt += produced`，`lastUpdateTime = ts`；
+  - 只累计**不结算**：产物留在 `outputSolutionCnt`，客户端调结算端点时才入包（后续切片）。
+- 配方来自内容包 `building_data.ManufactFormulas`（14 条，字段 FormulaId/ItemId/Count/CostPoint/Costs）；
+  `load_manufact_formulas` 在分片启动时载入，缺包/缺表时返回空表并退回旧行为。真实配方 "4"（赤金）：
+  costPoint=4320、count=1、buff.speed=0.78 → 有效 1.78 点/秒。
+- 真实存档 slot_25 在 TS=1,760,000,000：elapsed=22,271,074s → processPoint≈39.65M →
+  `produced=min(9177, 73)=73` → remain=0、outputSolutionCnt=99、completeWorkTime=-1、
+  余料 processPoint=39,329,990.42（**参考实现同样只扣被钳制的 73 份成本**，余料很大是正确行为）。
+- 增量推进实测（同一玩家连续 sync）：+100s 时不产出、倒计时 733s；再 +3600s 后产 2 份
+  （remain 71、output 28、余料 784.7、倒计时 1987s）。
+- 测试：`crates/dtnext-shard/tests/building_accrual.rs` 4 个（计划耗尽、增量倒计时、无配方旧行为、同 ts 幂等）；
+  全仓 `cargo test --workspace` = **74 passed / 0 failed**。
+
+## 第二切片后的单次响应与负载
+
+| 指标 | 值 |
+| --- | --- |
+| identity 响应 | 190,938 B（比第一切片少 11B：制造站数字变短） |
+| gzip 响应 | 27,871 B（14.6%） |
+| 缓存命中 | identity 0-1 ms；重复 gzip 请求字节级一致 |
+| 500 玩家混合负载 | 总 49,547 rps；buildingSync 14,865 rps / p99 3.11 ms；syncData p99 3.55 ms；失败 0 |
+
+- 每次新 ts 的 building/sync 都会推进制造站并刷新 `lastUpdateTime`，因此 (ts, version) 缓存按设计失效、
+  需要重新编码完整 building（190KB）；p99 与第一切片相当（3.11ms vs 3.01ms），未出现回归。
+
 ## 尚未做（M2 后续切片）
 
-- 生产/心情/信赖/线索结算（推进 lastUpdateTime、发放产物、写入 delta）。
+- 产物结算端点（settleManufacture 入包）、心情/信赖/线索结算（推进 lastUpdateTime、发放产物、写入 delta）。
 - 房间交互端点（放置/收取/升级等 63 个 building 域端点，见 docs/data/03-protocol.md:58）。
 - 缓存 key 目前是 (ts, version)；事件驱动的失效（如生产完成）要等结算接入。
+- 生产累计依赖房间自维护的 lastUpdateTime（存档里的 saveTime/tailTime 是相对值，不可用）；信任客户端回写的 time 字段。

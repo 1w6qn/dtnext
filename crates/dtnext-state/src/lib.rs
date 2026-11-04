@@ -342,6 +342,11 @@ impl PlayerState {
         tree.i64_at(rest)
     }
 
+    /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
+    pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
+        self.get(path).as_ref().and_then(|value| value.as_f64())
+    }
+
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
         let (head, rest) = path
