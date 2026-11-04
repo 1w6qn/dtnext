@@ -225,3 +225,91 @@ fn durin_line_provider_counts_stationed_durin() {
     apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
     assert_eq!(speed(&mut state, "TRADING", "slot_6"), Some(0.28));
 }
+
+fn s_speed(state: &mut PlayerState, slot: &str) -> Option<f64> {
+    state
+        .get(&["building", "rooms", "MANUFACTURE", slot, "buff", "sSpeed"])
+        .and_then(|value| value.as_f64())
+}
+
+fn ignore_global_speed(state: &mut PlayerState, slot: &str) -> Option<i64> {
+    state
+        .get(&[
+            "building",
+            "rooms",
+            "MANUFACTURE",
+            slot,
+            "buff",
+            "flag",
+            "ignoreGlobalSpeed",
+        ])
+        .and_then(|value| value.as_i64())
+}
+
+/// 设施数量类技能（`manu_prod_spd&power`）：官方把「每个发电站 +X%」单独放 `buff.sSpeed`；
+/// 换成熟练工（普通 +25% 技能）后 sSpeed 归零、归零标记清除，speed 仍为 0.78。
+#[test]
+fn power_station_skills_are_reported_in_s_speed() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 真实存档：slot_5 = [weedy, zumama, pasngr]，三人都是「每个发电站 +X%」→ 3×15% + 3×5% + 3×5% = 0.75。
+    {
+        let mut state = load(&save);
+        assert_eq!(speed(&mut state, "MANUFACTURE", "slot_5"), Some(0.78));
+        assert_eq!(s_speed(&mut state, "slot_5"), Some(0.75));
+        assert_eq!(ignore_global_speed(&mut state, "slot_5"), Some(1));
+    }
+    // 换成 slot_15 的三名普通 +25% 干员：speed 仍 0.78，但 sSpeed/归零标记应清零。
+    save["building"]["roomSlots"]["slot_5"]["charInstIds"] = serde_json::json!([141, 11, 22]);
+    let mut state = load(&save);
+    let written = apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert!(written >= 2, "至少要改写 speed 之外的 sSpeed/flag：{written}");
+    assert_eq!(speed(&mut state, "MANUFACTURE", "slot_5"), Some(0.78));
+    assert_eq!(s_speed(&mut state, "slot_5"), Some(0.0));
+    assert_eq!(ignore_global_speed(&mut state, "slot_5"), Some(0));
+}
+
+/// 「其他干员提供的生产力全部归零」：只抹掉普通生产力，设施数量类（发电站计数）仍然生效。
+#[test]
+fn zeroing_skill_suppresses_other_flat_speeds_only() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // weedy（归零 + 3×15%）与两名普通 +25% 同房：普通生产力被归零 → 0.03 + 0.45 = 0.48。
+    save["building"]["roomSlots"]["slot_5"]["charInstIds"] = serde_json::json!([94, 141, 11]);
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert_eq!(speed(&mut state, "MANUFACTURE", "slot_5"), Some(0.48));
+    assert_eq!(s_speed(&mut state, "slot_5"), Some(0.45));
+    assert_eq!(ignore_global_speed(&mut state, "slot_5"), Some(1));
+}
+
+/// 发电站数量是设施计数口径的一部分：拆掉一间发电站后 slot_5 的 sSpeed 同步下降。
+#[test]
+fn power_station_count_follows_the_layout() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 真实存档有 3 间发电站；把 slot_7 改成走廊后只剩 2 间 → weedy 0.30 + zumama 0.10 + pasngr 0.10 = 0.50。
+    save["building"]["roomSlots"]["slot_7"]["roomId"] = Value::from("CORRIDOR");
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert_eq!(speed(&mut state, "MANUFACTURE", "slot_5"), Some(0.53));
+    assert_eq!(s_speed(&mut state, "slot_5"), Some(0.50));
+}

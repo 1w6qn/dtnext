@@ -1482,5 +1482,61 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 
 ### 未覆盖
 
-- `sSpeed` 特殊分流（weedy 类「使同房间他人生产力归零」）与 `flag.ignoreGlobalSpeed` 的细化语义（slot_5 整间透传）。
+- `sSpeed` 特殊分流与 `flag.ignoreGlobalSpeed`（由第十七切片补齐）。
 - 发电站计数族、会客室口径（官方 0，不投影）。
+
+## B 第十七切片：设施数量类技能与 sSpeed / 归零标记
+
+`room_speed` 之前对 `manu_prod_spd&power` 这类「每个发电站 +X%」族整间跳过（真实存档 slot_5 保留官方值）。
+本切片补齐设施数量族，并把官方单独存放的 `buff.sSpeed` / `buff.flag.ignoreGlobalSpeed` 一起维护。
+
+### 语义
+
+| 口径 | 规则 |
+| --- | --- |
+| 设施数量族 | `manu_prod_spd&power`（每发电站）、`&manu`（每名站内干员）、`&trade`（每贸易站）→ `floor(设施数/步长) × M%` |
+| 设施数 | 发电站/贸易站取 `roomSlots` 里该类型的房间数（全等级、含空房）；`&manu` 取当前房间在岗人数 |
+| 步长 | 只从「每 / 每有 / 每个」紧邻处取数（`<@cc.vup>N</>` 或裸数字），缺省 1；避免把句末百分比当步长 |
+| sSpeed | 设施数量族贡献之和（不含基础系数、不含普通技能），真实存档 slot_5 = 0.75 |
+| 房间 speed | `基础 + 普通生产力 + 设施数量类生产力`（slot_5：0.03 + 0 + 0.75 = 0.78） |
+| 归零技能 | 描述含「其他干员提供的生产力全部归零（不包含根据设施数量提供加成的生产力）」：非持有者的普通生产力清零，设施数量类保留 |
+| 归零标记 | 有归零技能 → `flag.ignoreGlobalSpeed = 1`；技能撤离 → 写 0（状态层无键删除，沿用「0 ≈ 缺失」） |
+| fail-safe | 判断不出设施口径的族（训练室每级、技能名/干员计数、仓库容量等）仍整间跳过 |
+
+### 真实存档对拍（MANUFACTURE slot_5 = [94 weedy, 97 zumama, 217 pasngr]）
+
+| 来源 | 计算 | 贡献 |
+| --- | --- | --- |
+| weedy `manu_prod_spd&power[020]` | 3 间发电站 × 15% | 0.45 |
+| zumama `&power[000]` | 3 × 5% | 0.15 |
+| pasngr `&power[000]` | 3 × 5% | 0.15 |
+| sSpeed | 三者之和 | **0.75（官方 0.75）** |
+| speed | 0.03 基础 + 0.75 | **0.78（官方 0.78）** |
+| flag | 三人都有归零技能 | **1（官方 1）** |
+
+投影写入 **0 处**（10 间房间逐值一致），SMOKE-BUILDING identity 仍 193,017 B → wire 27,915 B。
+
+### 行为验证
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档 | 0 写入、无 delta（含 slot_5 的 speed/sSpeed/flag） | 通过 |
+| slot_5 换成 [141,11,22]（三名普通 +25%） | speed 仍 0.78；sSpeed 0.75→**0**、flag 1→**0**，WAL 重放后保持 | 通过 |
+| slot_5 = [94,141,11]（weedy + 两名 +25%） | 普通部分被归零 → speed **0.48**、sSpeed **0.45**、flag 1 | 通过 |
+| slot_7 改成 CORRIDOR（发电站 3→2） | weedy 0.30 + 0.10 + 0.10 → speed **0.53**、sSpeed **0.50** | 通过 |
+| 分片 assignChar delta | `buff.sSpeed` / `buff.flag.ignoreGlobalSpeed` 路径直接进 delta，syncData 一致 | 通过 |
+
+### 测试与成本
+
+- rules `tests/room_speed.rs` 10→**13**（新增 sSpeed/flag 迁移、归零语义、发电站计数）；shard `tests/room_speed_projection.rs` 1→**3**。
+- 全仓 **399 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
+  （SMOKE OK、SMOKE-MULTI OK、SMOKE-RECOVERY OK recovered 382 ms、SMOKE-BUILDING OK startup 432 ms）。
+- `mood_bench`（release、真实存档）：首次 8.85–9.00 ms、稳态 **0.460–0.463 ms/op**（上一片 0.335–0.388）；
+  增量来自设施计数匹配与 3 个制造站各 2 次额外字段比较（sSpeed/flag），仍在历史噪声带 0.276–0.477 内。
+
+### 未覆盖
+
+- `manu_prod_spd_train&lv`（训练室每级、上限 30%）、`manu_skill_spd1`（按技能类别人数）、`manu_prod_spd_variable*`
+  （仓库容量/他人生产力折算）、`manu_prod_spd_bd` 之外的资源点上限、`manu_token_prod_spd`（作业平台进驻发电站）等族。
+- `sSpeed` 是否也应收录资源点/宿舍等级类计数目前没有官方样本（真实存档里只有设施数量族写入 sSpeed）；
+  本端按「设施数量族」口径实现并在模块文档记录该推断。
