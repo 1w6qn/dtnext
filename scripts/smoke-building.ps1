@@ -45,6 +45,13 @@
 #      -1); syncData confirms; unknown room slot_99 and unknown formula F_NO_SUCH
 #      are no-ops with an empty modified (no switch, no second settle); malformed
 #      bodies -> 400 code BAD_REQUEST; missing secret -> 401.
+#  11) buildRoom: frank (same dev uid, fresh player state from section 10) builds
+#      MANUFACTURE on slot_25. The real seed save is a FULL 48/48 layout with
+#      inventory.3131 (carbon) = 0, so the build cost check rejects: the server
+#      answers 200 identity {"playerDataDelta":{"modified":{},"deleted":{}}} with
+#      no ts and leaves the slot untouched; syncData then shows roomSlots.slot_25
+#      state 2 / roomId MANUFACTURE and inventory.3131 still 0; malformed bodies
+#      -> 400 code BAD_REQUEST; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -868,6 +875,55 @@ snapshot_interval_ms = 0
     $chgAnon = Send-Raw '/building/changeManufactureSolution' '{"roomSlotId":"slot_25","targetFormulaId":"1","solutionCount":10}' @{ uid = 'frank'; seqnum = '1' }
     Assert-True ($chgAnon.Status -eq 401) "unauthenticated changeManufactureSolution status $($chgAnon.Status) (expected 401)"
     Write-Step "changeSolution ok: slot_25 formula 4->1, settled 99x3003 (inv 2140->2239), remain 40 output 0 completeWorkTime -1; unknown room/formula empty delta; 400/401 ok; change=$chgMs ms sync=$chgSyncMs ms noop=$chgNoopMs ms"
+
+    # ---- 11) buildRoom: full template save -> cost reject -> empty delta + 400/401 ----
+    # The real save builds all 48 slots and holds no carbon (inventory.3131 = 0),
+    # so building MANUFACTURE on slot_25 is rejected by the build cost check after
+    # the unlock check passes: HTTP 200 with an empty delta and no state change.
+    Write-Step 'buildRoom: frank slot_25 MANUFACTURE (full 48/48 save, no carbon -> cost reject)'
+    $frank = Login 'frank'
+    Assert-True ($frank.result -eq 0 -and $frank.uid -eq 'frank') "frank login: $($frank | ConvertTo-Json -Compress)"
+
+    $swBuild = [System.Diagnostics.Stopwatch]::StartNew()
+    $build1 = Send-Raw '/building/buildRoom' '{"roomSlotId":"slot_25","roomId":"MANUFACTURE"}' $frankHeaders
+    $swBuild.Stop()
+    $buildMs = $swBuild.ElapsedMilliseconds
+    Assert-True ($build1.Status -eq 200) "buildRoom status $($build1.Status) (expected 200, body: $(Body-Snippet $build1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($build1.ContentEncoding)) "buildRoom must stay identity (Content-Encoding '$($build1.ContentEncoding)')"
+    Assert-True (-not ($build1.Bytes.Length -ge 2 -and $build1.Bytes[0] -eq 0x1f -and $build1.Bytes[1] -eq 0x8b)) 'buildRoom body has gzip magic'
+    $build1Body = Parse-JsonBytes $build1.Bytes 'frank buildRoom'
+    Assert-True ($null -eq $build1Body.PSObject.Properties['ts']) "buildRoom response must not carry ts: $($build1Body | ConvertTo-Json -Compress -Depth 8)"
+    $buildMod = Get-PathChild $build1Body 'playerDataDelta.modified' 'buildRoom body'
+    Assert-True (@($buildMod.PSObject.Properties).Count -eq 0) "rejected buildRoom modified must be empty, got $($build1Body | ConvertTo-Json -Compress -Depth 8)"
+    $buildDel = Get-PathChild $build1Body 'playerDataDelta.deleted' 'buildRoom body'
+    Assert-True (@($buildDel.PSObject.Properties).Count -eq 0) "buildRoom deleted must be empty, got $($build1Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # syncData: the rejected build changed nothing (slot still built, carbon still 0).
+    $swBuildSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncB = Send-Raw '/account/syncData' '{"platform":2}' $frankPlain
+    $swBuildSync.Stop()
+    $bldSyncMs = $swBuildSync.ElapsedMilliseconds
+    Assert-True ($syncB.Status -eq 200) "frank syncData after buildRoom status $($syncB.Status)"
+    $syncBBody = Parse-JsonBytes $syncB.Bytes 'frank syncData after buildRoom'
+    Assert-Num (Get-PathChild $syncBBody 'user.inventory.3131' 'frank syncData after buildRoom') 0 'persisted inventory.3131 (carbon, must stay 0)'
+    $bSlot25 = Get-PathChild $syncBBody 'user.building.roomSlots.slot_25' 'frank syncData after buildRoom'
+    Assert-Num (Get-JsonChild $bSlot25 'state' 'frank syncData roomSlots.slot_25') 2 'persisted roomSlots.slot_25.state (still built)'
+    $bRoomId = Get-JsonChild $bSlot25 'roomId' 'frank syncData roomSlots.slot_25'
+    Assert-True ($bRoomId -eq 'MANUFACTURE') "persisted roomSlots.slot_25.roomId = '$bRoomId' (expected MANUFACTURE)"
+
+    # Malformed bodies -> 400 with code BAD_REQUEST (auth is checked first).
+    Write-Step 'buildRoom: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badBuildBody in @('{}', '{"roomSlotId":"slot_25"}', '{"roomSlotId":"slot_25","roomId":7}', 'not json')) {
+        $badBuild = Send-Raw '/building/buildRoom' $badBuildBody $frankHeaders
+        Assert-True ($badBuild.Status -eq 400) "malformed buildRoom body '$badBuildBody' status $($badBuild.Status) (expected 400)"
+        $badBuildJson = Parse-JsonBytes $badBuild.Bytes 'malformed buildRoom body'
+        Assert-Num (Get-JsonChild $badBuildJson 'status' 'malformed buildRoom body') 1 'malformed buildRoom status field'
+        $badBuildCode = Get-JsonChild $badBuildJson 'code' 'malformed buildRoom body'
+        Assert-True ($badBuildCode -eq 'BAD_REQUEST') "malformed buildRoom code = '$badBuildCode' (expected BAD_REQUEST)"
+    }
+    $buildAnon = Send-Raw '/building/buildRoom' '{"roomSlotId":"slot_25","roomId":"MANUFACTURE"}' @{ uid = 'frank'; seqnum = '1' }
+    Assert-True ($buildAnon.Status -eq 401) "unauthenticated buildRoom status $($buildAnon.Status) (expected 401)"
+    Write-Step "buildRoom ok: slot_25 MANUFACTURE rejected by cost (no carbon) -> empty delta, no ts; syncData state 2 roomId MANUFACTURE inv3131 0; 400 BAD_REQUEST 4/4, 401 anon; build=$buildMs ms sync=$bldSyncMs ms"
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -880,6 +936,7 @@ snapshot_interval_ms = 0
         "assign: slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22] idempotent+capacity+slot_99 empty delta, training 170/307 state 3, 400 BAD_REQUEST, 401 anon; " +
         "batch: explicit slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; auto slot_15 [284,140,289] slot_23 [79] slot_36 [213,160] slot_34 [170,190,128,278,307] slot_3/slot_13 kept; second auto roomSlots identical; 400 BAD_REQUEST, 401 anon; " +
         "changeSolution: slot_25 formula 4->1 in $($chgMs) ms (sync $($chgSyncMs) ms, noop $($chgNoopMs) ms), settled 99x3003 (inv 2140->2239), remain 40 output 0 completeWorkTime -1; unknown room/formula empty delta; 400 BAD_REQUEST, 401 anon; " +
+        "buildRoom: slot_25 MANUFACTURE cost-rejected (no carbon) in $($buildMs) ms -> empty delta/no ts, sync $($bldSyncMs) ms, roomSlots state 2 roomId MANUFACTURE inv3131 0; 400 BAD_REQUEST, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod construction;
 pub mod item;
 pub mod manufacture;
 pub mod room;
@@ -11,6 +12,10 @@ pub mod room;
 pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
+};
+pub use construction::{
+    build_room, room_phase, room_type_flag, BuildCost, BuildCostItem, BuildReject, BuildRoomOutcome,
+    RoomPhase, ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
 };
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use manufacture::{

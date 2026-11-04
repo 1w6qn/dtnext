@@ -574,7 +574,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 … 第七切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第八切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -600,7 +600,14 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > `res.send({change, ...player.delta})`，抓包 change 恒 false）、WAL 记 OP_CHANGE_MANUFACTURE_SOLUTION=7。
 > 该路径的客户端类名省略了 Solution，启发式类型映射匹配不到，因此类型映射新增手工覆盖通道
 > `contracts/type-overrides.json`（evidence 必填、生成期 fail-closed 校验路径/类名），覆盖条目 confidence 记 manual-override。
-> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 61 个 building POST 端点与线索结算属后续切片。
+> 第八切片 /building/buildRoom（建房间）：按内容包相位做三重前置校验——解锁条件（RoomUnlockConds[condId].Number[*]，
+> Type 是 RoomType 位标志：CONTROL=1/POWER=2/MANUFACTURE=4/FUNCTIONAL=3710，FUNCTIONAL 统计非电梯/走廊的功能房间数）、
+> 成本（BuildCost.Items：GOLD 比 status.gold、其余比 inventory；Labor 比 building.status.labor.value）、
+> 电力（余额 − 原房间耗电 + 新房间耗电 ≥ 0；余额 = 全部已建房间相位电量之和，POWER 正其余负）。
+> 通过后扣成本、slot.state=1（建造中）、roomId/level=1、维护 building.maxLevelReached、completeConstructTime = now + max(1, Time)，
+> 并在 building.rooms[roomId][slotId] 缺失时补 {state:1}；拒绝一律 200 + 空 delta。响应 {"playerDataDelta":{...}}（identity、无 ts），
+> WAL 记 OP_BUILD_ROOM=8，重放按同一状态重新过校验（成本不会重复扣）。
+> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 60 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 

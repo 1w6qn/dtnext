@@ -262,6 +262,40 @@
       "auth": true
     },
     {
+      "service": "building/buildRoom",
+      "path": "/building/buildRoom",
+      "method": "POST",
+      "request": "BuildingBuildRoomRequest",
+      "response": "BuildingBuildRoomResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "room_id",
+            "wire": [
+              "roomId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "build-room",
+      "auth": true
+    },
+    {
       "service": "building/changeManufactureSolution",
       "path": "/building/changeManufactureSolution",
       "method": "POST",
