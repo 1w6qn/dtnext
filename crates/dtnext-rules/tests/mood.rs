@@ -153,10 +153,25 @@ fn dorm_scale_uses_level_comfort_and_control_bonus() {
     }"#;
     let mut state = PlayerState::from_save_str(raw).expect("import");
     recompute_char_scales(&mut state, Some(&package)).expect("recompute");
-    // 宿舍基础 1.5 + 0.1×5 + 5000×0.0004 = 4.0 点/时 = 400；控制中枢 control_dorm_rec +0.05 → 405。
+    // 宿舍基础 1.5 + 0.1×5 + 5000×0.0004 = 4.0 点/时 = 400；控制中枢 control_dorm_rec +0.05；
+    // char_174_slbell 的 dorm_rec_single&oneself 自身恢复 +0.25 点/时（self 作用域）→ 430。
     assert_eq!(
         state.get_i64(&["building", "chars", "1", "changeScale"]),
-        Some(405)
+        Some(430)
+    );
+    // 线格式投影：all = 房间级技能(0) + 中枢全局(0.05) = 5；单体恢复值来自 single 作用域（0.5 点/时 = 50），
+    // 但目标排除施放者后没有其它成员 ⇒ target 为 null。
+    assert_eq!(
+        state.get_i64(&["building", "rooms", "DORMITORY", "slot_28", "buff", "apCost", "all"]),
+        Some(5)
+    );
+    assert_eq!(
+        state.get_i64(&["building", "rooms", "DORMITORY", "slot_28", "buff", "apCost", "single", "value"]),
+        Some(50)
+    );
+    assert_eq!(
+        state.get(&["building", "rooms", "DORMITORY", "slot_28", "buff", "apCost", "single", "target"]),
+        Some(serde_json::Value::Null)
     );
     // 控制中枢：基础 0（中枢恢复类技能尚未实现）。
     assert_eq!(
@@ -244,4 +259,130 @@ fn description_parsers_match_real_buff_text() {
     assert_eq!(points_to_scale(4.05), 405);
     assert_eq!(normalize_room_type("4"), "MANUFACTURE");
     assert_eq!(normalize_room_type(" manufacture "), "MANUFACTURE");
+}
+
+#[test]
+fn dorm_skill_scopes_distribute_recovery() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 宿舍 5 人：amiya(all +0.15)、hibisc(single +0.55)、kroos(self +0.7)、
+    // beagle(single&oneself +0.2/+0.4)、coldst(shared +0.8)；中枢 reed2 提供 control_dorm_rec +0.05。
+    let raw = r#"{
+        "status": {"nickName": "Doctor", "level": 1},
+        "troop": {"chars": {
+            "1": {"charId": "char_002_amiya", "level": 1, "evolvePhase": 2},
+            "2": {"charId": "char_120_hibisc", "level": 1, "evolvePhase": 0},
+            "3": {"charId": "char_124_kroos", "level": 1, "evolvePhase": 1},
+            "4": {"charId": "char_122_beagle", "level": 1, "evolvePhase": 1},
+            "5": {"charId": "char_4104_coldst", "level": 1, "evolvePhase": 2},
+            "9": {"charId": "char_1020_reed2", "level": 1, "evolvePhase": 2}
+        }},
+        "building": {
+            "chars": {
+                "1": {"charId": "char_002_amiya", "ap": 8640000, "changeScale": 0},
+                "2": {"charId": "char_120_hibisc", "ap": 5000000, "changeScale": 0},
+                "3": {"charId": "char_124_kroos", "ap": 6000000, "changeScale": 0},
+                "4": {"charId": "char_122_beagle", "ap": 7000000, "changeScale": 0},
+                "5": {"charId": "char_4104_coldst", "ap": 5000000, "changeScale": 0},
+                "9": {"charId": "char_1020_reed2", "ap": 8640000, "changeScale": 0}
+            },
+            "roomSlots": {
+                "slot_28": {"level": 5, "roomId": "DORMITORY", "charInstIds": [1, 2, 3, 4, 5]},
+                "slot_34": {"level": 5, "roomId": "CONTROL", "charInstIds": [9, -1, -1, -1, -1]}
+            },
+            "rooms": {"DORMITORY": {"slot_28": {"comfort": 5000}}}
+        }
+    }"#;
+    let mut state = PlayerState::from_save_str(raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let scale = |state: &mut PlayerState, inst: &str| {
+        state
+            .get_i64(&["building", "chars", inst, "changeScale"])
+            .unwrap_or_default()
+    };
+    // 基础 405；all +15 全员；self 只给持有者；single 给最低心情的非持有者（inst 5，5.0M）；
+    // shared 0.8 均分给 4 名心情未满成员（各 +0.2）。
+    assert_eq!(scale(&mut state, "1"), 405 + 15, "满心情：不含均分");
+    assert_eq!(scale(&mut state, "2"), 405 + 15 + 20, "single 持有者不吃单体");
+    assert_eq!(scale(&mut state, "3"), 405 + 15 + 70 + 20, "self +0.7");
+    assert_eq!(scale(&mut state, "4"), 405 + 15 + 40 + 20, "single&oneself 的自身部分");
+    assert_eq!(scale(&mut state, "5"), 405 + 15 + 75 + 20, "单体目标：+0.55 与 +0.2 不同组求和");
+    // 投影：all = 0.15 + 0.05；single target = inst 5、value = 75。
+    let base = ["building", "rooms", "DORMITORY", "slot_28", "buff", "apCost"];
+    assert_eq!(state.get_i64(&[base[0], base[1], base[2], base[3], base[4], base[5], "all"]), Some(20));
+    assert_eq!(
+        state.get(&[base[0], base[1], base[2], base[3], base[4], base[5], "single", "target"]),
+        Some(serde_json::Value::String("5".to_string()))
+    );
+    assert_eq!(
+        state.get_i64(&[base[0], base[1], base[2], base[3], base[4], base[5], "single", "value"]),
+        Some(75)
+    );
+}
+
+#[test]
+fn dorm_scope_classification_matches_official_buff_ids() {
+    use dtnext_rules::{classify_dorm_scope, parse_vup_values, split_dorm_buffs, DormScope};
+    assert_eq!(classify_dorm_scope("dorm_rec_all[010]"), DormScope::All);
+    assert_eq!(classify_dorm_scope("dorm_rec_all&single[000]"), DormScope::Shared);
+    assert_eq!(classify_dorm_scope("dorm_rec_single[010]"), DormScope::Single);
+    assert_eq!(classify_dorm_scope("dorm_rec_single_power[100]"), DormScope::Single);
+    assert_eq!(classify_dorm_scope("dorm_rec_oneself[000]"), DormScope::SelfOnly);
+    // 前缀命中 single 但名字里带 oneself：双数值按「首个=单体、次个=自身」拆分。
+    let buff = dtnext_rules::ActiveBuff {
+        buff_id: "dorm_rec_single&oneself[000]".to_string(),
+        description: "进驻宿舍时，使该宿舍内除自身以外心情未满的某个干员每小时恢复<@cc.vup>+0.2</>（同种效果取最高）；同时自身心情每小时恢复<@cc.vup>+0.4</>".to_string(),
+        room_type: Some(16),
+        cond_level: 1,
+        cond_phase: 0,
+    };
+    let split = split_dorm_buffs(std::slice::from_ref(&buff));
+    assert_eq!(split.single.len(), 1);
+    assert_eq!(split.single[0].value, 0.2);
+    assert_eq!(split.self_only.len(), 1);
+    assert_eq!(split.self_only[0].value, 0.4);
+    assert_eq!(parse_vup_values(&buff.description), vec![0.2, 0.4]);
+    // 资源点行（含 <$cc.bd_> 且无「恢复」）不算恢复技能。
+    let point = dtnext_rules::ActiveBuff {
+        buff_id: "dorm_bd_num[000]".to_string(),
+        description: "进驻宿舍时，该宿舍内每有<@cc.vup>1</>名干员，<$cc.bd_B><@cc.rem>无声共鸣</></><@cc.vup>+1</>".to_string(),
+        room_type: Some(16),
+        cond_level: 0,
+        cond_phase: 0,
+    };
+    let split = split_dorm_buffs(std::slice::from_ref(&point));
+    assert!(split.all.is_empty() && split.single.is_empty());
+}
+
+#[test]
+fn dorm_projection_rewrites_to_official_values() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Ok(raw) = std::fs::read_to_string(REAL_SAVE) else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let mut state = PlayerState::from_save_str(&raw).expect("import real save");
+    let path_all = ["building", "rooms", "DORMITORY", "slot_9", "buff", "apCost", "all"];
+    let path_value = ["building", "rooms", "DORMITORY", "slot_9", "buff", "apCost", "single", "value"];
+    let path_target = ["building", "rooms", "DORMITORY", "slot_9", "buff", "apCost", "single", "target"];
+    // 先把投影改成脏值，重算后应回到官方值（真实存档：all=5、single.value=0、target=null）。
+    state.set_i64(&path_all, 999).expect("dirty all");
+    state.set_i64(&path_value, 123).expect("dirty value");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    assert_eq!(state.get_i64(&path_all), Some(5));
+    assert_eq!(state.get_i64(&path_value), Some(0));
+    assert_eq!(state.get(&path_target), Some(serde_json::Value::Null));
+    // 四个宿舍都应与官方存档一致。
+    for slot in ["slot_28", "slot_20", "slot_9", "slot_3"] {
+        assert_eq!(
+            state.get_i64(&["building", "rooms", "DORMITORY", slot, "buff", "apCost", "all"]),
+            Some(5),
+            "宿舍 {slot} 的 all 应等于中枢 control_dorm_rec +0.05"
+        );
+    }
 }

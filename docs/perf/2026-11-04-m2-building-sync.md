@@ -625,8 +625,8 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 
 | 阶段 | 优化前 | 优化后 |
 | --- | --- | --- |
-| 首次（含 building/roomSlots/troop 分区解析） | 6.020 ms | 6.020 ms |
-| 稳态 | 2.889 ms/op | **0.149 ms/op** |
+| 首次（含 building/roomSlots/troop 分区解析） | 6.020 ms | 6.020 ms（加宿舍作用域后 6.904 ms） |
+| 稳态 | 2.889 ms/op | **0.149 ms/op**（加宿舍作用域后 0.156 ms/op） |
 
 优化前每轮克隆 `building.chars` / `troop.chars` 整棵子树，且每名在岗干员解析两次技能行；
 改为状态层新增的 `get_str` / `object_keys` 路径级读取 + 每人在岗只解析一次后，
@@ -638,9 +638,46 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
   在岗/未进驻档位、宿舍等级/氛围/中枢加成、涣散失效、真实描述文本解析器。
 - `crates/dtnext-shard/tests/mood_scale.rs` 3 个：派驻宿舍后 delta 带 `changeScale=405`、
   休息后离岗干员归 0、崩溃（drop）后 WAL 重放仍一致。
-- 全仓 **272 passed / 0 failed / 54 suites**。
+- 全仓 **275 passed / 0 failed / 54 suites**（含宿舍作用域切片）。
 
 ### 未实现
 
 宿舍技能作用域细分（all/self/single/shared）、控制中枢心情恢复与「其他设施恢复」、
 加工站配方级心情修正（apCost）、宿舍「患难之交」(`dorm_exchangeAp`) 心情互换。
+
+## B 第二切片：宿舍技能作用域与线格式投影
+
+### 语义（参考实现 `dorm-special.ts` + `logic/chars.ts#_recomputeCharScales`）
+
+宿舍恢复 = 结构基础 + 中枢宿舍全局 + 四种作用域技能，单位统一为点/小时（1 点/时 = 100 raw AP/秒）：
+
+| 作用域 | buffId 前缀 | 受益者 | 叠加 |
+| --- | --- | --- | --- |
+| all | 其余 `dorm_*`（`dorm_rec_all*`、`dorm_powToRecAll`、`dorm_hireToRecAll`…） | 宿舍全员 | 同种（去 `[xxx]` 后缀）取最高后求和 |
+| self | `dorm_rec_oneself*`、`dorm_rec_single&oneself` 第二值 | 仅施放者 | 同种取最高 |
+| single | `dorm_rec_single*`（含 `_power`）、`&oneself` 第一值 | 除施放者外心情最低且未满的一名 | 不同组求和 |
+| shared | `dorm_rec_all&single*` | 总量均分给心情未满成员 | 同种取最高后均分 |
+
+- 宿舍是休息语境：涣散（ap ≤ 0）干员的宿舍技能仍生效（其他房间失效）。
+- 资源点行（`<$cc.bd_…>` 且描述无「恢复」，如 `dorm_bd_num`）不是恢复技能，跳过。
+- 计数型技能（`dorm_rec_all&profession` 每名行医、`&tired` 低心情额外档）只取描述首个 vup 值，
+  计数/条件部分未建模（记录在模块文档偏离清单）。
+
+### 线格式投影（`rooms.DORMITORY[slotId].buff.apCost`）
+
+官方由服务端下发；真实存档 4 个宿舍均为 `{all: 5, single: {target: null, value: 0}, self: {}, exclude: {}}`：
+
+- `all` = 房间级技能修正 + 中枢宿舍全局（**不含**结构基础 1.5+0.1×级+氛围）→ 该存档 = 中枢 +0.05 × 100 = 5；
+- `single.target` = 单体恢复目标 instId（无则 JSON null）、`single.value` = 单体恢复量；
+- `self`/`exclude`/`point` 本实现不投影。
+
+本实现重算时按上述形状回写，实测：真实存档 4 个宿舍被逐值复现（`all=5`、`single={null,0}`）；
+把投影改成脏值（999/123）后重算会回到官方值。
+
+### 测试与成本
+
+- `crates/dtnext-rules/tests/mood.rs` 9 个：在原有 6 个基础上新增宿舍作用域分发
+  （amiya all/0.15、hibisc single/0.55、kroos self/0.7、beagle single&oneself 0.2+0.4、coldst shared/0.8，
+  含单体目标选择与均分）、buffId 分类与双数值拆分、真实存档投影回写对拍。
+- 成本（release、真实存档）：稳态 0.149 → **0.156 ms/op**（+5%），首次 6.02 → 6.90 ms
+  （多解析 dorm 成员的 `building.chars.ap` 与投影字段，仍在玩家物化一次性成本内）。
