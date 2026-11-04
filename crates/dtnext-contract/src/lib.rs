@@ -180,10 +180,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 21, "21 endpoints map to client service codes");
+        assert_eq!(client, 22, "22 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            21,
+            22,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -219,6 +219,7 @@ mod tests {
                 "/building/sync",
                 "/building/upgradeRoom",
                 "/building/useOnePresetQueue",
+                "/building/workshopSynthesis",
             ]
         );
     }
@@ -726,6 +727,53 @@ mod tests {
     }
 
     #[test]
+    fn workshop_synthesis_endpoint_is_wired() {
+        let endpoint = find_endpoint(Method::Post, "/building/workshopSynthesis")
+            .expect("workshopSynthesis endpoint");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::WorkshopSynthesis));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+        assert_eq!(endpoint.status, 200);
+        assert_eq!(endpoint.request, Some("BuildingWorkshopSynthesisRequest"));
+        assert_eq!(endpoint.response, "BuildingWorkshopSynthesisResponse");
+        let mapping = types::find("/building/workshopSynthesis").expect("type mapping");
+        assert_eq!(mapping.confidence, "exact");
+        assert!(mapping
+            .request_fields
+            .iter()
+            .any(|field| field.name == "formulaId"));
+        assert!(mapping
+            .request_fields
+            .iter()
+            .any(|field| field.name == "times"));
+        let request = crate::request::BuildingWorkshopSynthesisRequest::parse(
+            br#"{"formulaId":"1","times":3}"#,
+        )
+        .expect("valid synthesis body");
+        assert_eq!(request.formula_id, "1");
+        assert_eq!(request.times, 3);
+        // 两个字段都必填：空体/缺字段/类型错误一律 400。
+        assert!(
+            crate::request::BuildingWorkshopSynthesisRequest::parse(br#"{"formulaId":"1"}"#)
+                .is_err()
+        );
+        assert!(
+            crate::request::BuildingWorkshopSynthesisRequest::parse(br#"{"times":3}"#).is_err()
+        );
+        assert!(crate::request::BuildingWorkshopSynthesisRequest::parse(
+            br#"{"formulaId":"1","times":"x"}"#
+        )
+        .is_err());
+        // 响应：results 是调用方给的 JSON 片段（no-op 时 null），delta 是 playerDataDelta。
+        let body = crate::response::workshop_synthesis_body(b"null", crate::encode::EMPTY_DELTA);
+        assert_eq!(
+            body,
+            br#"{"results":null,"playerDataDelta":{"modified":{},"deleted":{}}}"#.to_vec()
+        );
+    }
+
+    #[test]
     fn success_status_comes_from_the_manifest() {
         let accepted: Vec<&str> = implemented()
             .filter(|endpoint| endpoint.status == 202)
@@ -966,7 +1014,7 @@ mod tests {
     #[test]
     fn generated_response_bodies_match_the_legacy_wire_bytes() {
         use crate::encode::EMPTY_DELTA;
-        assert_eq!(response::RESPONSE_COUNT, 19);
+        assert_eq!(response::RESPONSE_COUNT, 20);
 
         let empty_delta = r#"{"playerDataDelta":{"modified":{},"deleted":{}}}"#;
         assert_eq!(response::assign_char_body(EMPTY_DELTA), empty_delta.as_bytes());
@@ -1001,6 +1049,14 @@ mod tests {
         assert_eq!(
             response::change_manufacture_solution_body(false, EMPTY_DELTA),
             br#"{"change":false,"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::workshop_synthesis_body(b"null", EMPTY_DELTA),
+            br#"{"results":null,"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::workshop_synthesis_body(b"{\"id\":\"3131\",\"count\":3}", EMPTY_DELTA),
+            br#"{"results":{"id":"3131","count":3},"playerDataDelta":{"modified":{},"deleted":{}}}"#
         );
 
         // 非空 delta 必须原样嵌入（不重复包裹/不加引号）。

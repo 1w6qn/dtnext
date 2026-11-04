@@ -802,6 +802,53 @@
       }
     },
     {
+      "service": "building/workshopSynthesis",
+      "path": "/building/workshopSynthesis",
+      "method": "POST",
+      "request": "BuildingWorkshopSynthesisRequest",
+      "response": "BuildingWorkshopSynthesisResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "formula_id",
+            "wire": [
+              "formulaId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "times",
+            "wire": [
+              "times"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "handler": "workshop-synthesis",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "results",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "/general/v1/server_time",
       "path": "/general/v1/server_time",
       "method": "GET",

@@ -45,7 +45,7 @@ pub fn neutral_workshop_buff() -> Value {
 }
 
 /// `F_EVOLVE` → `W_EVOLVE`（官方配方 buffType 命名）。
-fn to_buff_type(target: &str) -> String {
+pub(crate) fn to_buff_type(target: &str) -> String {
     if target.starts_with("W_") {
         target.to_string()
     } else {

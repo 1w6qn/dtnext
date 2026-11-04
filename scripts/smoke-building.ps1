@@ -89,6 +89,14 @@
 #      out of range -> 200 empty delta; syncData confirms music.selected and the
 #      assist array; malformed bodies -> 400 code BAD_REQUEST; missing secret ->
 #      401. NOTE: judy is already used by section 15, so this section uses kate.
+#  17) workshopSynthesis: leo (fresh uid) starts with inventory.3112 = 1948,
+#      inventory.3131 = 0, status.gold = 5729506; WORKSHOP slot_32 is empty. Formula
+#      1 (2x3112 + 800 gold -> 1x3131) x3 -> 200 identity/no-ts, results
+#      {type:3,id:"3131",count:3}, delta inventory.3112 1942 / 3131 3 / gold
+#      5727106; syncData confirms; one more x1 -> 1940 / 4 / 5726306. Formula 12
+#      (missing 30084/30094/30104) and formula 68 (missing stage main_17-10) are
+#      200 no-ops: results null and empty modified. Malformed bodies -> 400 code
+#      BAD_REQUEST; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -1527,6 +1535,105 @@ snapshot_interval_ms = 0
     }
     Write-Step "settings ok: bgm bgm_building_default->bgm_bg_default in $bgmMs ms (sync $bgmSyncMs ms); assist [309,302,47,294,259]->[47,302,-1,294,259] in $assistMs ms (sync $assistSyncMs ms); 400 BGM_UNKNOWN/CHAR_INST_NOT_FOUND byte-exact; 400 BAD_REQUEST 5/5, 401 anon"
 
+    # ---- 17) workshopSynthesis: formula cost, clamp/no-op, 400/401 ----
+    # Real save: inventory.3112 (carbon) = 1948, inventory.3131 (brick) = 0,
+    # status.gold = 5729506, and the only WORKSHOP slot (slot_32) is empty ([-1]),
+    # so the base AP cost applies but no mood is spent. Formula 1 = 2x3112 +
+    # 800 gold -> 1x3131; results.count is the applied times (not the product
+    # count) and the delta carries absolute post-values. Formula 12 is missing
+    # 30084/30094/30104 and formula 68 needs the absent stage main_17-10 -> both
+    # are 200 no-ops with results = null and an empty modified delta. leo is a
+    # fresh uid (alice..kate are used by earlier sections).
+    Write-Step 'workshopSynthesis: leo baseline carbon/brick/gold from the real save'
+    $leo = Login 'leo'
+    Assert-True ($leo.result -eq 0 -and $leo.uid -eq 'leo') "leo login: $($leo | ConvertTo-Json -Compress)"
+    $synthHeaders = @{ uid = 'leo'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $synthPlain = @{ uid = 'leo'; secret = '1'; seqnum = '1' }
+
+    $syncL0 = Send-Raw '/account/syncData' '{"platform":2}' $synthPlain
+    Assert-True ($syncL0.Status -eq 200) "leo baseline syncData status $($syncL0.Status)"
+    $syncL0Body = Parse-JsonBytes $syncL0.Bytes 'leo baseline syncData'
+    Assert-Num (Get-PathChild $syncL0Body 'user.inventory.3112' 'leo baseline syncData') 1948 'leo baseline inventory.3112'
+    Assert-Num (Get-PathChild $syncL0Body 'user.inventory.3131' 'leo baseline syncData') 0 'leo baseline inventory.3131'
+    Assert-Num (Get-PathChild $syncL0Body 'user.status.gold' 'leo baseline syncData') 5729506 'leo baseline status.gold'
+
+    Write-Step 'workshopSynthesis: formula 1 x3 -> 3131 count 3, carbon -6, gold -2400'
+    $swSynth = [System.Diagnostics.Stopwatch]::StartNew()
+    $synth1 = Send-Raw '/building/workshopSynthesis' '{"formulaId":"1","times":3}' $synthHeaders
+    $swSynth.Stop()
+    $synthMs = $swSynth.ElapsedMilliseconds
+    Assert-True ($synth1.Status -eq 200) "workshopSynthesis status $($synth1.Status) (expected 200, body: $(Body-Snippet $synth1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($synth1.ContentEncoding)) "workshopSynthesis must stay identity (Content-Encoding '$($synth1.ContentEncoding)')"
+    $synth1Body = Parse-JsonBytes $synth1.Bytes 'leo workshopSynthesis formula 1'
+    Assert-True ($null -eq $synth1Body.PSObject.Properties['ts']) "workshopSynthesis must not carry ts: $($synth1Body | ConvertTo-Json -Compress -Depth 8)"
+    $synthResults = Get-JsonChild $synth1Body 'results' 'workshopSynthesis response'
+    Assert-Num (Get-JsonChild $synthResults 'type' 'workshopSynthesis results') 3 'workshopSynthesis results.type'
+    $synthItemId = Get-JsonChild $synthResults 'id' 'workshopSynthesis results'
+    Assert-True ($synthItemId -eq '3131') "workshopSynthesis results.id = '$synthItemId' (expected 3131)"
+    Assert-Num (Get-JsonChild $synthResults 'count' 'workshopSynthesis results') 3 'workshopSynthesis results.count (applied times)'
+    Assert-Num (Get-PathChild $synth1Body 'playerDataDelta.modified.inventory.3112' 'workshopSynthesis delta') 1942 'workshopSynthesis delta inventory.3112'
+    Assert-Num (Get-PathChild $synth1Body 'playerDataDelta.modified.inventory.3131' 'workshopSynthesis delta') 3 'workshopSynthesis delta inventory.3131'
+    Assert-Num (Get-PathChild $synth1Body 'playerDataDelta.modified.status.gold' 'workshopSynthesis delta') 5727106 'workshopSynthesis delta status.gold'
+
+    $swSynthSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncL1 = Send-Raw '/account/syncData' '{"platform":2}' $synthPlain
+    $swSynthSync.Stop()
+    $synthSyncMs = $swSynthSync.ElapsedMilliseconds
+    Assert-True ($syncL1.Status -eq 200) "leo syncData after workshopSynthesis status $($syncL1.Status)"
+    $syncL1Body = Parse-JsonBytes $syncL1.Bytes 'leo syncData after workshopSynthesis'
+    Assert-Num (Get-PathChild $syncL1Body 'user.inventory.3112' 'leo syncData after workshopSynthesis') 1942 'leo syncData inventory.3112'
+    Assert-Num (Get-PathChild $syncL1Body 'user.inventory.3131' 'leo syncData after workshopSynthesis') 3 'leo syncData inventory.3131'
+    Assert-Num (Get-PathChild $syncL1Body 'user.status.gold' 'leo syncData after workshopSynthesis') 5727106 'leo syncData status.gold'
+
+    Write-Step 'workshopSynthesis: formula 1 x1 -> 1940 / 4 / 5726306'
+    $swSynth2 = [System.Diagnostics.Stopwatch]::StartNew()
+    $synth2 = Send-Raw '/building/workshopSynthesis' '{"formulaId":"1","times":1}' $synthHeaders
+    $swSynth2.Stop()
+    $synth2Ms = $swSynth2.ElapsedMilliseconds
+    Assert-True ($synth2.Status -eq 200) "workshopSynthesis x1 status $($synth2.Status) (expected 200)"
+    Assert-True ([string]::IsNullOrEmpty($synth2.ContentEncoding)) "workshopSynthesis x1 must stay identity"
+    $synth2Body = Parse-JsonBytes $synth2.Bytes 'leo workshopSynthesis formula 1 x1'
+    $synth2Results = Get-JsonChild $synth2Body 'results' 'workshopSynthesis x1 response'
+    Assert-Num (Get-JsonChild $synth2Results 'count' 'workshopSynthesis x1 results') 1 'workshopSynthesis x1 results.count'
+    Assert-Num (Get-PathChild $synth2Body 'playerDataDelta.modified.inventory.3112' 'workshopSynthesis x1 delta') 1940 'workshopSynthesis x1 delta inventory.3112'
+    Assert-Num (Get-PathChild $synth2Body 'playerDataDelta.modified.inventory.3131' 'workshopSynthesis x1 delta') 4 'workshopSynthesis x1 delta inventory.3131'
+    Assert-Num (Get-PathChild $synth2Body 'playerDataDelta.modified.status.gold' 'workshopSynthesis x1 delta') 5726306 'workshopSynthesis x1 delta status.gold'
+
+    Write-Step 'workshopSynthesis: formula 12 (missing materials) + 68 (locked stage) -> no-op'
+    foreach ($noopFormula in @('12', '68')) {
+        $synthNoop = Send-Raw '/building/workshopSynthesis' ('{"formulaId":"' + $noopFormula + '","times":1}') $synthHeaders
+        Assert-True ($synthNoop.Status -eq 200) "workshopSynthesis formula $noopFormula status $($synthNoop.Status) (expected 200, body: $(Body-Snippet $synthNoop.Bytes))"
+        Assert-True ([string]::IsNullOrEmpty($synthNoop.ContentEncoding)) "workshopSynthesis formula $noopFormula must stay identity"
+        $synthNoopBody = Parse-JsonBytes $synthNoop.Bytes ("leo workshopSynthesis formula " + $noopFormula)
+        Assert-True ($null -eq $synthNoopBody.PSObject.Properties['ts']) "workshopSynthesis formula $noopFormula must not carry ts"
+        $synthNoopResults = Get-JsonChild $synthNoopBody 'results' ("workshopSynthesis formula " + $noopFormula)
+        Assert-True ($null -eq $synthNoopResults) "workshopSynthesis formula $noopFormula results must be null, got $($synthNoopBody | ConvertTo-Json -Compress -Depth 8)"
+        $synthNoopMod = Get-PathChild $synthNoopBody 'playerDataDelta.modified' ("workshopSynthesis formula " + $noopFormula)
+        Assert-True (@($synthNoopMod.PSObject.Properties).Count -eq 0) "workshopSynthesis formula $noopFormula modified must be empty, got $($synthNoopBody | ConvertTo-Json -Compress -Depth 8)"
+    }
+
+    $syncL2 = Send-Raw '/account/syncData' '{"platform":2}' $synthPlain
+    Assert-True ($syncL2.Status -eq 200) "leo syncData after synthesis no-ops status $($syncL2.Status)"
+    $syncL2Body = Parse-JsonBytes $syncL2.Bytes 'leo syncData after synthesis no-ops'
+    Assert-Num (Get-PathChild $syncL2Body 'user.inventory.3112' 'leo syncData after synthesis no-ops') 1940 'leo syncData inventory.3112 after no-ops'
+    Assert-Num (Get-PathChild $syncL2Body 'user.inventory.3131' 'leo syncData after synthesis no-ops') 4 'leo syncData inventory.3131 after no-ops'
+    Assert-Num (Get-PathChild $syncL2Body 'user.status.gold' 'leo syncData after synthesis no-ops') 5726306 'leo syncData status.gold after no-ops'
+
+    Write-Step 'workshopSynthesis: malformed bodies -> 400 BAD_REQUEST'
+    $badSynthCases = @('{}', '{"formulaId":"1"}', '{"times":1}', '{"formulaId":1,"times":1}', '{"formulaId":"1","times":"x"}', 'not json')
+    foreach ($badSynthBody in $badSynthCases) {
+        $badSynth = Send-Raw '/building/workshopSynthesis' $badSynthBody $synthHeaders
+        Assert-True ($badSynth.Status -eq 400) "malformed workshopSynthesis '$badSynthBody' status $($badSynth.Status) (expected 400)"
+        $badSynthJson = Parse-JsonBytes $badSynth.Bytes 'malformed workshopSynthesis body'
+        Assert-Num (Get-JsonChild $badSynthJson 'status' 'malformed workshopSynthesis body') 1 'malformed workshopSynthesis status field'
+        $badSynthCode = Get-JsonChild $badSynthJson 'code' 'malformed workshopSynthesis body'
+        Assert-True ($badSynthCode -eq 'BAD_REQUEST') "malformed workshopSynthesis '$badSynthBody' code = '$badSynthCode' (expected BAD_REQUEST)"
+    }
+
+    $synthAnon = Send-Raw '/building/workshopSynthesis' '{"formulaId":"1","times":1}' @{ uid = 'leo'; seqnum = '1' }
+    Assert-True ($synthAnon.Status -eq 401) "unauthenticated workshopSynthesis status $($synthAnon.Status) (expected 401)"
+    Write-Step "workshopSynthesis ok: formula1 x3 in $synthMs ms (sync $synthSyncMs ms) 1948->1942/0->3/gold 5729506->5727106; x1 in $synth2Ms ms 1940/4/5726306; formula 12/68 no-op results null empty delta; 400 BAD_REQUEST 6/6, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -1545,6 +1652,7 @@ snapshot_interval_ms = 0
         "usePreset: slot_34 -> [170,190,128,278,307] in $($presetMs) ms (202, sync $($presetSyncMs) ms); slot_36/{} no-op (noop $presetNoopMs ms, empty $presetEmptyMs ms) rosters unchanged; 400 BAD_REQUEST 4/4, 401 anon; " +
         "presetCrud: add/edit/delete 2->1 groups 200 identity no-ts in $($crudAddMs)/$($crudEditMs)/$($crudDelMs) ms (sync $($crudSyncMs+$crudSync2Ms+$crudSync3Ms) ms); {} / no-queue / same-value empty delta; 400 BAD_REQUEST 5/5, 401 anon; " +
         "settings: bgm bgm_building_default->bgm_bg_default in $($bgmMs) ms (200 identity no-ts, sync $($bgmSyncMs) ms), repeat empty, unknown 400 BGM_UNKNOWN byte-exact; assist [309,302,47,294,259]->[47,302,-1,294,259] in $($assistMs) ms (200, sync $($assistSyncMs) ms), repeat/type9 empty, unknown 400 CHAR_INST_NOT_FOUND byte-exact; 400 BAD_REQUEST 5/5, 401 anon; " +
+        "workshop: formula1 x3 in $($synthMs) ms (200 identity no-ts, results 3131 count 3, sync $($synthSyncMs) ms) inv3112 1948->1942 inv3131 0->3 gold 5729506->5727106; x1 in $($synth2Ms) ms -> 1940/4/5726306; formula 12/68 no-op results null empty delta; 400 BAD_REQUEST 6/6, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

@@ -1,0 +1,220 @@
+//! 加工站合成（`/building/workshopSynthesis`）：配方表/解锁、成本修正、消耗与钳制。
+//!
+//! 真实存档 `D:/develop/DoctorateTs/data/user/databases/1.json` 的 `slot_32` 是空加工站
+//! （L3，`charInstIds: [-1]`），`inventory.3112 = 1948`；内容包缺失时跳过。
+use dtnext_data::Package;
+use dtnext_rules::{
+    active_buffs, effective_ap_cost, effective_gold_cost, formula_unlocked,
+    load_workshop_formulas, workshop_synthesis, WorkshopFormula,
+};
+use dtnext_state::PlayerState;
+use serde_json::json;
+
+const REAL_SAVE: &str = "D:/develop/DoctorateTs/data/user/databases/1.json";
+const PKG_HASH: &str = "7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793";
+const CARBON: &str = "3112";
+const CARBON_BRICK: &str = "3131";
+
+fn open_pkg() -> Option<Package> {
+    Package::open(&format!("../../data/pkg/{PKG_HASH}")).ok()
+}
+
+fn real_state() -> Option<PlayerState> {
+    let raw = std::fs::read_to_string(REAL_SAVE).ok()?;
+    Some(PlayerState::from_save_str(&raw).expect("import real save"))
+}
+
+fn gold(state: &mut PlayerState) -> i64 {
+    state.get_i64(&["status", "gold"]).unwrap_or(0)
+}
+
+fn ap_of(state: &mut PlayerState, inst: &str) -> i64 {
+    state
+        .get_i64(&["building", "chars", inst, "ap"])
+        .unwrap_or(0)
+}
+
+fn formulas() -> Option<(Package, std::collections::HashMap<String, WorkshopFormula>)> {
+    let package = open_pkg()?;
+    let formulas = load_workshop_formulas(&package);
+    Some((package, formulas))
+}
+
+#[test]
+fn real_formulas_load_and_unlock_against_the_save() {
+    let Some((_package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    assert_eq!(formulas.len(), 68, "内容包应含 68 条加工配方");
+    let f1 = formulas.get("1").expect("formula 1");
+    assert_eq!(f1.item_id, "3131");
+    assert_eq!(f1.count, 1);
+    assert_eq!(f1.gold_cost, 800);
+    assert_eq!(f1.ap_cost, 360_000);
+    assert_eq!(f1.buff_type, "W_BUILDING");
+    assert_eq!(f1.costs.len(), 1);
+    assert_eq!(f1.costs[0].id, CARBON);
+    assert_eq!(f1.costs[0].count, 2);
+    assert_eq!(f1.require_rooms.len(), 1);
+    assert_eq!(f1.require_rooms[0].room_flag, 1024);
+    assert_eq!(f1.require_rooms[0].room_level, 1);
+    assert!(f1.require_stages.is_empty());
+    let f12 = formulas.get("12").expect("formula 12");
+    assert_eq!(f12.buff_type, "W_EVOLVE");
+    assert_eq!(f12.ap_cost, 2_880_000);
+    assert_eq!(f12.require_rooms[0].room_level, 3);
+    // 满配存档：只有 6 条需要未通关主线的配方未解锁。
+    let mut locked: Vec<&str> = formulas
+        .values()
+        .filter(|formula| !formula_unlocked(&mut state, formula))
+        .map(|formula| formula.formula_id.as_str())
+        .collect();
+    locked.sort_unstable();
+    assert_eq!(locked, ["63", "64", "65", "66", "67", "68"]);
+    assert!(formula_unlocked(&mut state, f1));
+}
+
+#[test]
+fn cost_modifiers_follow_the_real_skill_descriptions() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let f1 = formulas.get("1").expect("formula 1");
+    let f12 = formulas.get("12").expect("formula 12");
+    // 无成本类技能：按配方基础值。
+    let kalts = active_buffs(&package, "char_003_kalts", 90, 0, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost(&kalts, f1), 360_000);
+    assert_eq!(effective_gold_cost(&kalts, f1), 800);
+    // mudrok：「心情消耗恒定为 2」→ 8 点配方覆盖成 2 点。
+    let mudrok = active_buffs(&package, "char_311_mudrok", 90, 0, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost(&mudrok, f12), 720_000);
+    assert_eq!(effective_ap_cost(&mudrok, f1), 360_000, "恒定为 2 点对 1 点配方不生效（绝对值覆盖仍为 2 点，但此处 F_EVOLVE 不匹配 W_BUILDING）");
+    // mgllan：「4 以上 -2」→ 8 点回到 6 点。
+    let mgllan = active_buffs(&package, "char_248_mgllan", 90, 2, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost(&mgllan, f12), 2_160_000);
+    // lolxh：「4 以上除以 4」→ 8 点回到 2 点。
+    let lolxh = active_buffs(&package, "char_4067_lolxh", 90, 1, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost(&lolxh, f12), 720_000);
+    // blemsh：「减免龙门币消耗」（F_EVOLVE）→ 手续费 0，但 W_BUILDING 不变。
+    let blemsh = active_buffs(&package, "char_423_blemsh", 90, 0, "WORKSHOP", false);
+    assert_eq!(effective_gold_cost(&blemsh, f12), 0);
+    assert_eq!(effective_gold_cost(&blemsh, f1), 800);
+    // crow 只作用于技巧概要（F_SKILL）→ 精英/建筑配方不变。
+    let crow = active_buffs(&package, "char_421_crow", 90, 0, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost(&crow, f12), 2_880_000);
+    // 未建模的条件式描述（nian「相应配方全部 +2」）保持基础值。
+    let nian = active_buffs(&package, "char_2014_nian", 90, 0, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost(&nian, f12), 2_880_000);
+}
+
+#[test]
+fn synthesis_consumes_materials_gold_and_mood() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    state.set_i64(&["inventory", CARBON], 10).expect("carbon");
+    state.set_i64(&["inventory", CARBON_BRICK], 0).expect("brick");
+    state
+        .set_value(&["building", "roomSlots", "slot_32", "charInstIds"], json!([224]))
+        .expect("station kalts");
+    state.set_i64(&["building", "chars", "224", "ap"], 8_640_000).expect("ap");
+    let before_gold = gold(&mut state);
+    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 3).expect("synthesis");
+    assert_eq!(outcome.applied, 3);
+    assert_eq!(outcome.item_id.as_deref(), Some(CARBON_BRICK));
+    assert_eq!(outcome.ap_cost_per, 360_000);
+    assert_eq!(outcome.gold_cost_per, 800);
+    assert_eq!(state.inventory_count(CARBON), 4, "每次 2 个碳，3 次消耗 6");
+    assert_eq!(state.inventory_count(CARBON_BRICK), 3, "主产物按次数计入");
+    assert_eq!(gold(&mut state), before_gold - 2_400);
+    assert_eq!(ap_of(&mut state, "224"), 8_640_000 - 3 * 360_000);
+}
+
+#[test]
+fn affordability_clamps_to_materials_and_mood() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    // 材料只够 2 次（5 / 2）。
+    state.set_i64(&["inventory", CARBON], 5).expect("carbon");
+    state
+        .set_value(&["building", "roomSlots", "slot_32", "charInstIds"], json!([224]))
+        .expect("station");
+    state.set_i64(&["building", "chars", "224", "ap"], 8_640_000).expect("ap");
+    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 9).expect("synthesis");
+    assert_eq!(outcome.applied, 2);
+    assert_eq!(state.inventory_count(CARBON), 1);
+    assert_eq!(state.inventory_count(CARBON_BRICK), 2);
+    // 心情只够 1 次（500000 / 360000）。
+    let Some(mut state) = real_state() else { return };
+    state.set_i64(&["inventory", CARBON], 100).expect("carbon");
+    state
+        .set_value(&["building", "roomSlots", "slot_32", "charInstIds"], json!([224]))
+        .expect("station");
+    state.set_i64(&["building", "chars", "224", "ap"], 500_000).expect("ap");
+    let bricks = state.inventory_count(CARBON_BRICK);
+    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 5).expect("synthesis");
+    assert_eq!(outcome.applied, 1);
+    assert_eq!(state.inventory_count(CARBON), 98);
+    assert_eq!(state.inventory_count(CARBON_BRICK), bricks + 1);
+    assert_eq!(ap_of(&mut state, "224"), 140_000);
+}
+
+#[test]
+fn invalid_formula_times_or_materials_are_noop() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    state.set_i64(&["inventory", CARBON], 10).expect("carbon");
+    let before_gold = gold(&mut state);
+    let before_bricks = state.inventory_count(CARBON_BRICK);
+    for (formula, times) in [("1", 0i64), ("1", -3), ("999", 1), ("68", 1)] {
+        let outcome = workshop_synthesis(&mut state, &formulas, &package, formula, times)
+            .expect("synthesis");
+        assert_eq!(outcome.applied, 0, "formula {formula} times {times} 应为 no-op");
+        assert_eq!(outcome.item_id, None);
+    }
+    assert_eq!(state.inventory_count(CARBON), 10, "no-op 不扣材料");
+    assert_eq!(state.inventory_count(CARBON_BRICK), before_bricks);
+    assert_eq!(gold(&mut state), before_gold);
+}
+
+#[test]
+fn without_a_stationed_char_the_base_cost_applies_but_no_mood_is_spent() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: save not found");
+        return;
+    };
+    state.set_i64(&["inventory", CARBON], 10).expect("carbon");
+    let ap_before = ap_of(&mut state, "224");
+    let outcome = workshop_synthesis(&mut state, &formulas, &package, "1", 2).expect("synthesis");
+    assert_eq!(outcome.applied, 2);
+    assert_eq!(outcome.ap_cost_per, 360_000);
+    assert_eq!(state.inventory_count(CARBON), 6);
+    assert_eq!(ap_of(&mut state, "224"), ap_before, "无进驻干员不扣心情");
+}

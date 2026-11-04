@@ -616,6 +616,16 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   fail-safe：房间内出现计数型/条件型技能（描述含「每…间/条/名/个/级/点」）或 buff 带 `sSpeed`/
   `flag.ignoreGlobalSpeed` 特殊分流时整间跳过、保留官方值；会客室线索速度口径未确认也跳过。
   真实存档重算 0 写入；换班热路径复用 `recompute_char_scales` 已解析的在岗干员与激活技能（避免二次解析）。
+- **加工站合成**：`/building/workshopSynthesis` 的规则层在 `crates/dtnext-rules/src/workshop_synth.rs`——
+  配方表来自内容包 `building_data.WorkshopFormulas`（68 条：`ItemId`/`Count`、`GoldCost`、`ApCost`、
+  `BuffType`、`Costs`、`RequireRooms`、`RequireStages`），解锁 = 房间类型位标志计数 + 曾达等级
+  （`building.maxLevelReached` 合并）+ `dungeon.stages[stageId].state >= rank`；成本修正从加工站干员的
+  WORKSHOP 技能描述解析（`心情消耗恒定为 N` 覆盖、`N 的配方全部 ±X` 等值档、`N 以上的配方全部 ±X` 阈值档、
+  `全部除以 D`、`减免龙门币消耗`），同组去 `[xxx]` 后缀取更高档且 absolute 优先、`Targets` 的 `F_*` 与配方
+  `BuffType`（`W_*`）逐条比对。确定性：可合成次数按「材料 → 龙门币手续费 → 干员心情」依次钳制后扣减并加主产物；
+  无进驻干员/涣散时技能不生效也不扣心情；响应 200 identity 无 ts（`{results, playerDataDelta}`，
+  `results.count` 是合成次数），不可承担/未解锁 → `results: null` + 空 delta；WAL 只记 `{formulaId, times}`，
+  重放逐字重算（尚无随机数，副产物概率/`ws_bonus` 蓄力/心情恢复计数留到随机状态先落 WAL 之后）。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -626,7 +636,8 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
   房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）。
-- **未实现**：加工站配方级心情结算（apCost 通道）、`dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
+- **未实现**：合成副产物概率与 `ws_bonus` 蓄力（随机，需先落 WAL）、`workshop_formula_recovery` 心情恢复计数、
+  `dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
   中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
   （若/小于/指定干员入驻）未建模。中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` **判定不做**：客户端反编译树
   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
