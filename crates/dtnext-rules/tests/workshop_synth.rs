@@ -5,9 +5,11 @@
 use dtnext_data::Package;
 use dtnext_rules::{
     active_buffs, apply_workshop_synthesis, effective_ap_cost, effective_gold_cost,
-    forced_drop_from_buffs, forced_drop_item, formula_unlocked, load_item_catalog,
-    load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis, workshop_synthesis,
-    SynthesisOutcome, WorkshopFormula, WorkshopRng,
+    extra_outcome_multiplier,
+    forced_drop_from_buffs, forced_drop_item, formula_unlocked, load_char_names, load_item_catalog,
+    load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis, workshop_prob_context,
+    workshop_synthesis, WorkshopProbContext, WorkshopRng,
+    SynthesisOutcome, WorkshopFormula,
 };
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -79,12 +81,14 @@ fn synth_with_rolls(
 ) -> SynthesisOutcome {
     let bonus = load_workshop_bonus(package);
     let items = load_item_catalog(package);
+    let names = load_char_names(package);
     let mut rng = FixedRng::new(rolls);
     match plan_workshop_synthesis(
         state,
         formulas,
         &bonus,
         &items,
+        &names,
         package,
         formula_id,
         times,
@@ -552,3 +556,87 @@ fn forced_drop_replaces_the_rolled_bonus_in_synthesis() {
         "无替换技能时产出池中抽中的物品"
     );
 }
+
+
+#[test]
+fn dorm_probability_threshold_comes_from_the_description() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let formula = formulas.get("12").expect("formula 12");
+    // char_271_spikes：dorm[000]（阈值 4 点，无 phase）+ dorm[001]（阈值 20 点，E1），targets F_EVOLVE
+    let buffs = active_buffs(&package, "char_271_spikes", 1, 1, "WORKSHOP", false);
+    assert!(!buffs.is_empty(), "spikes 应有宿舍概率技能");
+    let below_four = WorkshopProbContext {
+        dorm_aps: vec![3 * 360_000, 3 * 360_000],
+        ..WorkshopProbContext::default()
+    };
+    let between = WorkshopProbContext {
+        dorm_aps: vec![6 * 360_000, 6 * 360_000, 6 * 360_000],
+        ..WorkshopProbContext::default()
+    };
+    let none_low = WorkshopProbContext {
+        dorm_aps: vec![24 * 360_000, 24 * 360_000],
+        ..WorkshopProbContext::default()
+    };
+    let near = extra_outcome_multiplier(&buffs, formula, &below_four);
+    assert!((near - 1.1).abs() < 1e-9, "阈值 4 点 2 人 → 1.10，实际 {near}");
+    let twenty = extra_outcome_multiplier(&buffs, formula, &between);
+    assert!((twenty - 1.15).abs() < 1e-9, "阈值 20 点 3 人 → 1.15，实际 {twenty}");
+    assert_eq!(extra_outcome_multiplier(&buffs, formula, &none_low), 1.0);
+}
+
+#[test]
+fn resource_point_skills_scale_the_probability() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let formula = formulas.get("12").expect("formula 12");
+    let buffs = active_buffs(&package, "char_458_rfrost", 90, 2, "WORKSHOP", false);
+    let bare = WorkshopProbContext::default();
+    assert!((extra_outcome_multiplier(&buffs, formula, &bare) - 1.5).abs() < 1e-9);
+    let mut points = WorkshopProbContext::default();
+    points.resource_points.insert("bd_ash".to_string(), 3);
+    points.resource_points.insert("bd_tachanka".to_string(), 4);
+    let boosted = extra_outcome_multiplier(&buffs, formula, &points);
+    assert!((boosted - 1.8).abs() < 1e-9, "3 点情报储备 + 4 瓶乌萨斯特饮 → 1.80，实际 {boosted}");
+}
+
+#[test]
+fn named_dorm_condition_requires_the_char_in_a_dorm() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let formula = formulas.get("12").expect("formula 12");
+    // char_4162_cathy：workshop_proc_probability&ext[001]，若白铁进驻在宿舍 +10%
+    let buffs = active_buffs(&package, "char_4162_cathy", 90, 2, "WORKSHOP", false);
+    assert!(!buffs.is_empty(), "cathy 应有 &ext 概率技能");
+    let bare = WorkshopProbContext::default();
+    assert!((extra_outcome_multiplier(&buffs, formula, &bare) - 1.5).abs() < 1e-9);
+    let mut with_whiter = WorkshopProbContext::default();
+    with_whiter.dorm_names.insert("白铁".to_string());
+    let boosted = extra_outcome_multiplier(&buffs, formula, &with_whiter);
+    assert!((boosted - 1.6).abs() < 1e-9, "白铁在宿舍 → 1.60，实际 {boosted}");
+}
+
+#[test]
+fn probability_context_reads_dorms_and_room_resource_points() {
+    let Some((package, _formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let names = load_char_names(&package);
+    let ctx = workshop_prob_context(&mut state, &names);
+    assert_eq!(ctx.dorm_aps.len(), 12, "真实存档宿舍在岗 5+5+2");
+    assert!(!ctx.dorm_names.is_empty(), "宿舍成员名字应可解析");
+    assert_eq!(ctx.point("bd_malist"), 64, "制造站 slot_25 的工程机器人");
+    assert_eq!(ctx.point("bd_ash"), 0);
+}
+

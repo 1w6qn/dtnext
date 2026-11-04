@@ -637,7 +637,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
    `Targets` 须含配方类型；概率判定命中后，抽中的副产物 `rarity == d` 时替换成 X（`item_table.Items` 的
    name → id 索引，名称查不到保留原产物），**不消耗额外随机数**；`ItemCatalog` 由分包一次性建双向索引。
    真实内容包 4 条（均 `F_EVOLVE`、cond L1/P2）：rockr→聚酸酯组、serum→异铁组、ray→固源岩组、caledo→酮凝集组。
-   未实现：资源点倍率/阈值条件、任务事件。
+  - **概率条件项**（同一文件）：`WorkshopProbContext` 一次扫描提供宿舍在岗心情/名字与全基建资源点池
+   （`rooms.*.*.buff.point` 求和，生产端未实现只消费存量），`extra_outcome_multiplier` 再叠加三类条件：
+   宿舍心情阈值（`workshop_formula_dorm` 的 4/20/12 点从描述解析，人数 = `ap < N×360000`）、资源点按步长
+   加成（`workshop_formula_frost`：每位情报储备 +5%、乌萨斯特饮 ≥4 瓶 +15%）、具名干员进驻宿舍
+   （`workshop_proc_probability&ext`：`CharNameIndex` 由 `character_table.Characters` 的 Name→charId 建索引）。
+   未实现：资源点**生产端**（约 50 条技能）与 `workshop_formula_cost2` 等攻击型条件、任务事件。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
