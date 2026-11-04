@@ -482,6 +482,11 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   `round(点/小时 × 100)`。
 - **宿舍**：`round((1.5 + 0.1×level + comfort×0.0004 + 控制中枢宿舍全局加成) × 100)`；
   中枢 `control_dorm_rec` 的「所有宿舍干员心情每小时恢复 +0.05」按同组取最高档折算为 +5。
+  宿舍技能按 buffId 前缀分四种作用域：all（全员，同种取最高）、self（仅施放者）、
+  single（除施放者外心情最低且未满者）、shared（总量均分给心情未满成员）；宿舍语境下涣散干员的
+  宿舍技能仍生效。同时把 `rooms.DORMITORY[slotId].buff.apCost` 写成官方线格式
+  （`all` 不含结构基础、`single.{target,value}`；`self`/`exclude`/`point` 不投影），
+  真实存档 4 个宿舍 `all = 5`、`single = {null, 0}` 逐值复现。
 - **输出房**（制造/贸易/加工/会客/人力/发电）：基础 -65，制造/贸易另有头数减免（2 人 +5、3 人 +10），
   再叠加房间级减免与技能自身的心情消耗修正（`心情每小时消耗<@cc.vdown>+0.25</>` → -25；
   `<@cc.vup>-0.25</>` → +25；同组取已解锁最高档）。
@@ -495,8 +500,10 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   首次 6.02 ms（首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次。
-- **未实现**：宿舍技能作用域细分（all/self/single/shared）、控制中枢心情恢复与「其他设施恢复」、
-  加工站配方级心情修正（apCost 通道）、宿舍「患难之交」心情互换。
+- **未实现**：控制中枢 `control_mp_cost` 家族与「其他设施恢复」不进入 changeScale
+  （官方存档的 changeScale 也不含这部分，真实存档三名 `control_mp_cost&faction` 持有者仍是 0，
+  而房间 buff 投影给出 `global.apCost = 25`）——它们的落点是中枢线格式投影；
+  加工站配方级心情修正、宿舍「患难之交」、宿舍计数型技能（`&profession`/`&tired` 额外档位）未建模。
 
 ### 9.3 定时器
 

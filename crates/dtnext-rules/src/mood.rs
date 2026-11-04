@@ -9,9 +9,15 @@
 //!   （制造/贸易 2 人 +5、3 人 +10 raw AP/秒）叠加后与官方存档一致
 //!   （-65 + 10 = -55）；参考实现的 \`_workBaseScale\` 用 -55 再加减免会得 -45，
 //!   与真实存档 -55 不符，故本实现改按实测口径。
-//! - 宿舍技能作用域（all/self/single/shared 分发）尚未实现，只保留
-//!   结构基础 (1.5 + 0.1×等级 + 氛围×0.0004) 与控制中枢宿舍全局加成。
-//! - 控制中枢「心情每小时恢复」类技能与「其他设施恢复」尚未实现。
+//! - 宿舍技能按作用域分发（官方 buffId 前缀）：all 全员 / self 仅自身 / single 单人
+//!   （除施放者外心情最低者）/ shared 均分给心情未满成员；技能值为描述里的
+//!   `<@cc.vup>` 点数（点/小时）。宿舍内涣散干员的宿舍技能仍生效（与参考实现一致）。
+//! - 宿舍房间线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（all / single.target /
+//!   single.value）按官方形状写出；`self`/`exclude` 两个作用域未投影（真实存档无技能时为空表）。
+//! - 控制中枢「心情每小时恢复」类技能（control_mp_cost 家族）与「其他设施恢复」
+//!   （control_mp_expand_double 等）暂不进入 changeScale：官方存档的 changeScale
+//!   也不含这部分（真实存档 control_mp_cost&faction 三名持有者、中枢成员 changeScale 仍为 0，
+//!   而房间 buff 投影给出 global.apCost=25）。这些值等下一轮补进中枢线格式投影。
 //! - 加工站配方级心情修正（apCost 通道）尚未实现。
 use std::collections::HashMap;
 
@@ -68,6 +74,114 @@ pub fn headcount_relief(headcount: usize) -> i64 {
         2 => 5,
         _ => 10,
     }
+}
+
+/// 宿舍技能作用域（官方 buffId 前缀约定）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DormScope {
+    /// 宿舍全员恢复。
+    All,
+    /// 仅施放者自身恢复。
+    SelfOnly,
+    /// 宿舍内除施放者外某个心情未满干员恢复。
+    Single,
+    /// 总量均分给宿舍内心情未满成员。
+    Shared,
+}
+
+/// 一条宿舍技能效果（点/小时）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DormBuffEntry {
+    pub group: String,
+    pub value: f64,
+}
+
+/// 按作用域拆分后的宿舍技能列表。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DormBuffSplit {
+    pub all: Vec<DormBuffEntry>,
+    pub self_only: Vec<DormBuffEntry>,
+    pub single: Vec<DormBuffEntry>,
+    pub shared: Vec<DormBuffEntry>,
+}
+
+/// 按 buffId 前缀判定宿舍技能作用域（与参考实现同口径）。
+pub fn classify_dorm_scope(buff_id: &str) -> DormScope {
+    if buff_id.starts_with("dorm_rec_all&single") {
+        DormScope::Shared
+    } else if buff_id.starts_with("dorm_rec_single") {
+        DormScope::Single
+    } else if buff_id.starts_with("dorm_rec_oneself") {
+        DormScope::SelfOnly
+    } else {
+        DormScope::All
+    }
+}
+
+/// 描述里所有 `<@cc.vup>N</>` 数值（按出现顺序，点/小时）。
+pub fn parse_vup_values(description: &str) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut rest = description;
+    while let Some(start) = rest.find("<@cc.vup>") {
+        let after = &rest[start + "<@cc.vup>".len()..];
+        let Some(end) = after.find('<') else { break };
+        if let Ok(value) = after[..end].trim().parse::<f64>() {
+            out.push(value);
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// 拆分一条技能列表为四类作用域。
+///
+/// - 资源点行（含 `<$cc.bd_…>` 但没有「恢复」语义，如 `dorm_bd_num`）不是恢复技能；
+/// - `dorm_rec_single&oneself` 双数值：首个 = 单体目标、次个 = 自身。
+pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
+    let mut out = DormBuffSplit::default();
+    for buff in buffs {
+        let id = buff.buff_id.as_str();
+        let desc = buff.description.as_str();
+        if desc.contains("<$cc.bd_") && !desc.contains("恢复") {
+            continue;
+        }
+        let group = buff_group_key(id).to_string();
+        if id.starts_with("dorm_rec_single&oneself") {
+            let values = parse_vup_values(desc);
+            out.single.push(DormBuffEntry {
+                group: group.clone(),
+                value: values.first().copied().unwrap_or(0.0),
+            });
+            out.self_only.push(DormBuffEntry {
+                group,
+                value: values.get(1).copied().unwrap_or(0.0),
+            });
+            continue;
+        }
+        let value = parse_vup_values(desc).first().copied().unwrap_or(0.0);
+        let entry = DormBuffEntry { group, value };
+        match classify_dorm_scope(id) {
+            DormScope::All => out.all.push(entry),
+            DormScope::SelfOnly => out.self_only.push(entry),
+            DormScope::Single => out.single.push(entry),
+            DormScope::Shared => out.shared.push(entry),
+        }
+    }
+    out
+}
+
+/// 同组取最高后求和（官方「同种效果取最高」；分组基线为该组首个值，保留负值语义）。
+pub fn sum_by_group_max(entries: &[DormBuffEntry]) -> f64 {
+    let mut best: HashMap<&str, f64> = HashMap::new();
+    for entry in entries {
+        let prev = best.get(entry.group.as_str()).copied();
+        let value = match prev {
+            None => entry.value,
+            Some(prev) => prev.max(entry.value),
+        };
+        best.insert(entry.group.as_str(), value);
+    }
+    best.values().sum()
 }
 
 /// 干员在指定房间类型下激活的技能行（门槛 + 房间类型过滤）。
@@ -340,7 +454,8 @@ pub fn recompute_char_scales(
         let ap = state
             .get_i64(&["building", "chars", key.as_str(), "ap"])
             .unwrap_or(MAX_AP);
-        let dispersed = ap <= 0;
+        // 宿舍是休息语境：宿舍内涣散干员的宿舍技能仍生效（与参考实现一致）。
+        let dispersed = ap <= 0 && room_type != "DORMITORY";
         active.insert(
             inst,
             active_buffs(package, &char_id, level, phase, &room_type, dispersed),
@@ -387,6 +502,69 @@ pub fn recompute_char_scales(
         }
     }
 
+    // 宿舍作用域：# 每个宿舍槽位的房间级/单体/自身/均分修正。
+    let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
+    for (slot_id, info) in slots.iter() {
+        if info.room_type != "DORMITORY" {
+            continue;
+        }
+        let mut all_entries: Vec<DormBuffEntry> = Vec::new();
+        let mut single_entries: Vec<DormBuffEntry> = Vec::new();
+        let mut shared_entries: Vec<DormBuffEntry> = Vec::new();
+        let mut self_of: HashMap<i64, f64> = HashMap::new();
+        let mut single_owners: Vec<i64> = Vec::new();
+        let mut aps: Vec<(i64, i64)> = Vec::new();
+        for inst in info.members.iter().copied() {
+            let key = inst.to_string();
+            let ap = state
+                .get_i64(&["building", "chars", key.as_str(), "ap"])
+                .unwrap_or(MAX_AP);
+            aps.push((inst, ap));
+            let Some(buffs) = active.get(&inst) else { continue };
+            let split = split_dorm_buffs(buffs);
+            all_entries.extend(split.all);
+            shared_entries.extend(split.shared);
+            if !split.single.is_empty() {
+                single_entries.extend(split.single);
+                single_owners.push(inst);
+            }
+            let self_sum = sum_by_group_max(&split.self_only);
+            if self_sum != 0.0 {
+                self_of.insert(inst, self_sum);
+            }
+        }
+        let all_bonus = sum_by_group_max(&all_entries);
+        let single_bonus = sum_by_group_max(&single_entries);
+        let shared_total = sum_by_group_max(&shared_entries);
+        let mut single_target = None;
+        let mut lowest_ap = i64::MAX;
+        for (inst, ap) in aps.iter().copied() {
+            if single_owners.contains(&inst) || ap >= MAX_AP {
+                continue;
+            }
+            if ap < lowest_ap {
+                lowest_ap = ap;
+                single_target = Some(inst);
+            }
+        }
+        let unfull = aps.iter().filter(|(_, ap)| *ap < MAX_AP).count() as f64;
+        let shared_per = if unfull > 0.0 {
+            shared_total / unfull
+        } else {
+            0.0
+        };
+        dorm_info.insert(
+            slot_id.clone(),
+            DormInfo {
+                all_bonus,
+                single_bonus,
+                single_target,
+                shared_per,
+                self_of,
+            },
+        );
+    }
+
     let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
         return Ok(MoodOutcome::default());
     };
@@ -404,12 +582,25 @@ pub fn recompute_char_scales(
                         let comfort = state
                             .get_f64(&["building", "rooms", "DORMITORY", slot_id.as_str(), "comfort"])
                             .unwrap_or(0.0);
-                        points_to_scale(
-                            DORM_BASE_POINTS
-                                + DORM_PER_LEVEL_POINTS * info.level as f64
-                                + DORM_PER_COMFORT_POINTS * comfort
-                                + dorm_global,
-                        )
+                        let mut points = DORM_BASE_POINTS
+                            + DORM_PER_LEVEL_POINTS * info.level as f64
+                            + DORM_PER_COMFORT_POINTS * comfort
+                            + dorm_global;
+                        if let Some(dorm) = dorm_info.get(slot_id) {
+                            points += dorm.all_bonus;
+                            points += dorm.self_of.get(&inst).copied().unwrap_or(0.0);
+                            if dorm.single_target == Some(inst) {
+                                points += dorm.single_bonus;
+                            }
+                            let key = inst.to_string();
+                            let ap = state
+                                .get_i64(&["building", "chars", key.as_str(), "ap"])
+                                .unwrap_or(MAX_AP);
+                            if ap < MAX_AP {
+                                points += dorm.shared_per;
+                            }
+                        }
+                        points_to_scale(points)
                     }
                     room_type if work_consumes(room_type) => {
                         if room_eliminate[*index] {
@@ -439,6 +630,9 @@ pub fn recompute_char_scales(
                 .map_err(|err| RuleError::internal(err.to_string()))?;
             changed += 1;
         }
+    }
+    for (slot_id, dorm) in dorm_info.iter() {
+        write_dorm_projection(state, slot_id.as_str(), dorm, dorm_global)?;
     }
     Ok(MoodOutcome { changed, considered })
 }
@@ -471,4 +665,62 @@ fn skill_mood_cost(active: &[ActiveBuff]) -> f64 {
 /// 点/小时 → raw AP/秒（×100），四舍五入。
 pub fn points_to_scale(points: f64) -> i64 {
     (points * 100.0).round() as i64
+}
+
+/// 单个宿舍槽位的技能修正（点/小时）。
+#[derive(Debug, Clone, Default)]
+struct DormInfo {
+    all_bonus: f64,
+    single_bonus: f64,
+    single_target: Option<i64>,
+    shared_per: f64,
+    self_of: HashMap<i64, f64>,
+}
+
+/// 写宿舍线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（官方形状）。
+///
+/// 参考实现与真实存档一致：`all` = 房间级技能修正 + 控制中枢宿舍全局加成（**不含**结构基础），
+/// `single.target` 为单体恢复目标（无则 JSON null），`single.value` 为单体恢复量。
+/// `self` / `exclude` 两个作用域本实现不投影（真实存档无技能时均为空表），`point` 保持原值。
+fn write_dorm_projection(
+    state: &mut PlayerState,
+    slot_id: &str,
+    dorm: &DormInfo,
+    control_global: f64,
+) -> Result<(), RuleError> {
+    let slot_key = slot_id.to_string();
+    let base = ["building", "rooms", "DORMITORY", slot_key.as_str(), "buff", "apCost"];
+    let all_path: Vec<&str> = base.iter().copied().chain(["all"]).collect();
+    let all_value = points_to_scale(dorm.all_bonus + control_global);
+    write_i64_if_changed(state, &all_path, all_value)?;
+
+    let target_path: Vec<&str> = base.iter().copied().chain(["single", "target"]).collect();
+    let target = match dorm.single_target {
+        Some(inst) => serde_json::Value::String(inst.to_string()),
+        None => serde_json::Value::Null,
+    };
+    let current = state.get(&target_path);
+    if current.as_ref() != Some(&target) {
+        state
+            .set_value(&target_path, target)
+            .map_err(|err| RuleError::internal(err.to_string()))?;
+    }
+
+    let value_path: Vec<&str> = base.iter().copied().chain(["single", "value"]).collect();
+    write_i64_if_changed(state, &value_path, points_to_scale(dorm.single_bonus))?;
+    Ok(())
+}
+
+fn write_i64_if_changed(
+    state: &mut PlayerState,
+    path: &[&str],
+    value: i64,
+) -> Result<(), RuleError> {
+    if state.get_i64(path) == Some(value) {
+        return Ok(());
+    }
+    state
+        .set_i64(path, value)
+        .map(|_| ())
+        .map_err(|err| RuleError::internal(err.to_string()))
 }
