@@ -1345,3 +1345,38 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 
 资源点汇总只在加工站概率条件里调用（`can_bonus` 为真时），真实存档加工站空槽不触发，mood 稳态成本不变；
 一次全量扫描 = 48 个 roomSlots + 43 名在岗干员的 buff 行（与 mood 重算共享同一份技能解析口径，未额外缓存）。
+
+## B 第十四切片：资源点房间投影（`buff.point`）
+
+上一片只算出「全基建池」，但官方线格式要求把产出落在**持有者所在房间**的 `rooms.<type>.<slot>.buff.point`。
+本切片补房间投影，并把它挂到换班类端点的重算尾部（与心情档位、房间 apCost、生产系数同一次扫描）。
+
+### 语义与写盘口径
+
+| 规则 | 行为 |
+| --- | --- |
+| 数据来源 | `recompute_char_scales` 已扫好的 (槽位, 房间类型, 等级, 在岗实例) + 已解析的激活技能，不重复扫描 |
+| 聚合 | 同一房间多名干员的产出一律累加（真实存档 slot_25 只有 malist 产 `bd_malist` 64） |
+| 只写已有 buff 的房间 | 48 个槽位里 30 个没有 `buff` 对象，不凭空创建 |
+| ≤0 标签不创建 | 官方 `point: {}` 保持空对象（与 `{tag: 0}` 区分） |
+| 旧标签归零 | 状态层没有键删除，沿 apCost 投影的「0 ≈ 缺失」约定 |
+| 转化 | 房间投影写**原始产出**（转化在全局池里做）；真实存档 `bd_malist` 不参与转化，两者一致 |
+
+### 验证
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档直接投影 | 0 写入，slot_25 仍 `{bd_malist:64}`、slot_15 仍 `{}` | 通过 |
+| inst 198（malist）移出 slot_25 | 1 处写入：slot_25 `bd_malist` → 0 | 通过 |
+| 再放回 | 1 处写入：恢复 64 | 通过 |
+| 无内容包 / 无 buff 对象的房间 | 0 写入，不创建 `point` | 通过 |
+| 分片 assignChar（198 → slot_15） | delta：slot_25.buff.point.bd_malist=0、slot_15=64；syncData 一致 | 通过 |
+| 同上的 WAL 崩溃重放 | 重建后 slot_15 仍 64（重放走 `recompute_char_scales`） | 通过 |
+
+### 测试与成本
+
+- rules `tests/resource_points.rs` 新增 3 个（共 10）；新 `crates/dtnext-shard/tests/resource_point.rs` 2 个。
+- 全仓 **389 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿。
+- `mood_bench`（release、真实存档）：首次 6.711 ms、稳态 **0.323 ms/次**（上一片 0.276–0.299 → +8~17%）。
+  增量来自每槽一次 `buff` 存在性判断 + `point` 键读取 + 每个当前标签的值比较（48 槽、真实存档只有 1 个非空标签）；
+  产出计算复用已解析的 `active`，没有再调 `active_buffs`。

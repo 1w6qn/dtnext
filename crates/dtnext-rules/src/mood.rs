@@ -1060,6 +1060,20 @@ pub fn recompute_char_scales(
         .collect();
     crate::room_speed::write_from_active(state, &speed_slots, &active)?;
 
+    // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
+    let point_slots: Vec<(String, String, i64, Vec<i64>)> = slots
+        .iter()
+        .map(|(slot_id, info)| {
+            (
+                slot_id.clone(),
+                info.room_type.clone(),
+                info.level,
+                info.members.clone(),
+            )
+        })
+        .collect();
+    crate::resource_points::write_from_active(state, &point_slots, &active)?;
+
     Ok(MoodOutcome { changed, considered })
 }
 

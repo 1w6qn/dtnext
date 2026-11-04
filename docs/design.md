@@ -651,7 +651,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
    消费子句（`每 N 点/瓶/个 X`）、派系/子职业计数（`名<$cc.g.X>`）、每个招募位不产出（文档记录偏离）。
    `resource_pool_from_state` 汇总全部在岗干员产出后套 `每 N 点 X 转化为 M 点 Y` 规则（最多 4 轮至稳定），
    再丢掉 ≤0 的键。真实存档 oracle：池**恰好** `{bd_malist: 64}`（73 → 上限 64；其余 42 人无产出），
-   与官方存档 `MANUFACTURE.slot_25.buff.point` 一致。房间投影（把池写回持有者房间的 `buff.point`）留后续切片。
+   与官方存档 `MANUFACTURE.slot_25.buff.point` 一致。
+  - **资源点房间投影**（同一模块）：官方线格式把产出落在持有者所在房间的 `rooms.<type>.<slot>.buff.point`。
+    `write_from_active` 接收 `recompute_char_scales` 已扫好的 (槽位, 房间类型, 等级, 在岗实例) 与已解析技能，
+    按房间聚合产出后逐标签比对写回（同房间多人累加）。写盘口径：只处理已有 `buff` 对象的房间（不凭空创建
+    房间 buff）、≤0 标签不创建（官方 `point: {}` 保持空对象）、不再产出的旧标签归零（状态层没有键删除，
+    沿用 apCost 投影的「0 ≈ 缺失」约定）。真实存档 0 写入；malist 换房后 slot_25→0 / slot_15→64。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
