@@ -600,8 +600,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   （若/小于/指定干员入驻）暂按 0 并记录在偏离清单。合成用例实测：kalts / amiya / lmlee / ascln →
   `0.02 / 0.07 / 0.25 / 0.05`（同组贸易技能不叠加）、hsgma2 单独 0 而与陈同驻 `0.03`、
   svash2 + 3 名谢拉格干员的贸易站 `0.10`；真实存档中枢成员无这类技能，四个字段重算回 0
-  （identity 响应仍是 193,017B，wire 27,915B 不变）。生产系数只做线格式投影、不改生产结算
-  （制造站累计读的是存档里房间 `buff.speed`，官方存档该值已含中枢加成）。
+  （identity 响应仍是 193,017B，wire 27,915B 不变）。中枢生产系数只做线格式投影、不改生产结算
+  （制造站累计读的是存档里房间 `buff.speed`，官方存档该值已含中枢加成）；房间自身的 `buff.speed`
+  由下一段的房间生产系数投影重算。
 - **其它**：控制中枢/训练室/其他房间基础 0；注意力涣散（`ap ≤ 0`）时技能失效；
   房间级 `所有/全体干员心情每小时消耗 -X` 取同房间最高档叠加；`消除…心情消耗` 使该房间基础归零。
 - **宿舍「患难之交」**（`dorm_exchangeAp`，当前内容包只有 `char_300_phenxi` 持有）：`assignChar` 换班后、
@@ -632,6 +633,17 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   发电 slot_7 `{"41": 52}`（therex -0.52），其余房间保持空表 ⇒ 重算 **0 写入**；换班把 aroma 移到 slot_15 时
   新房间写 `-25`、旧房间的同名条目写 `0`（delta 只能表达路径改写，0 与官方「条目缺失」语义等价），
   涣散（`ap <= 0`）时技能失效条目归零；分片层验证 delta 路径与 kill -9 后的 WAL 重放。
+- **房间生产系数投影**：`rooms.<room>.<slot>.buff.speed`（POWER 是 `buff.laborSpeed`）= 每个在岗干员
+  `*_spd` 族技能百分比（同组去 `[xxx]` 后缀取最高）之和 + 房间基础系数。基础系数由官方存档 7 个房间实例
+  反推：MANUFACTURE / TRADING `+0.03`，POWER / HIRE / TRAINING `+0.05`（制造 slot_15 0.75+0.03=0.78、
+  贸易 slot_14 0.90+0.03=0.93、发电 0.20/0.15/0.10+0.05、人力 0.40+0.05=0.45、训练 0.60+0.05=0.65）。
+  真实存档重算 **0 写入**（简单房间与官方值逐位一致），SMOKE-BUILDING 的 identity 因此仍是 193,017B。
+  **fail-safe**：只要房间里出现计数型/条件型技能（描述含「每…间/条/名/个/级/点」，如 malist「每 16 个工程
+  机器人 +5%」、archet「每间宿舍每级 +2%」）或房间 buff 带 `sSpeed` / `flag.ignoreGlobalSpeed` 特殊分流，
+  整间跳过保留官方值；会客室线索速度口径未确认，也跳过（官方 slot_36 是 0，按技能求和会得 0.5）。
+  行为验证：193 号发电干员涣散 → slot_26 `laborSpeed` 落回 0.05；slot_16 换人 179→41 → 0.20→0.15；
+  换班热路径（`recompute_char_scales` 末尾复用已解析的在岗干员/激活技能）一次算完，分片层验证 delta 路径与
+   kill -9 后的 WAL 重放。
 - **真实存档对拍（oracle）**：312 个 `building.chars` 条目 / 43 名在岗干员，重算后 **changed = 0**：
   宿舍 405×12、制造 -55（含 -80 的 char_446_aroma）、贸易 -55/-30、发电 -65/-13、中枢/训练 0 全部逐值复现。
 - **性能**：`crates/dtnext-rules/examples/mood_bench.rs`（release、真实存档）首次 5.5–7.4ms（区间为机器噪声；
@@ -640,7 +652,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `charId` 建「在岗分布」走廊，稳态回到 0.155ms（首版重复读 `troop.chars` 时曾涨到 0.396ms，19×→ 优化）；
   加工站 buff 投影再 +13%（6.17ms / 0.177ms）；宿舍条件/计数型技能再 +14%（6.11ms / 0.201ms，主要是构建
   「基建内在岗干员」列表与房间计数，真实存档没有这类技能时也只在有条件的宿舍槽位上付出）；
-  房间 apCost 投影再 +19%（7.33ms / 0.239ms，复用上面已解析的激活技能；首版独立重解析时 0.270ms）。
+  房间 apCost 投影再 +19%（7.33ms / 0.239ms，复用上面已解析的激活技能；首版独立重解析时 0.270ms）；
+  房间生产系数投影再 +15~25%（**7.6–7.8ms / 0.276–0.299ms**；首版逐间重解析 `troop.chars` 与技能表时
+  0.445ms，改为复用已解析的在岗干员/激活技能后回落）。
 - **加工站 buff 投影**（`crates/dtnext-rules/src/workshop.rs`）：`rooms.WORKSHOP[slotId].buff` 的官方线格式——
   `rate[W_*]`（副产品概率倍率，中性 1）、`goldFree[W_*]`（龙门币减免）、`cost`/`costRe`/`costForce`/`costDevide`
   （四类心情消耗修正，官方结构每间只有一个对象）、`recovery {type, pace, recover}`（每 N 次无副产品恢复心情）。
@@ -652,9 +666,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   lolxh → `costDevide {W_BUILDING, 4, 4}`；thorns → `recovery {W_BUILDING, 2, 0}`；blemsh → `goldFree.W_EVOLVE = 1`。
   随换班一起刷新（`recompute_char_scales` 末尾调用），分片层验证派驻/撤下/WAL 重放。
 - **尚未实现**（记录在模块文档偏离清单）：加工站配方级心情结算（apCost 通道）、宿舍计数型技能
-  （`dorm_rec_all&profession`/&tired 的额外档位）、中枢 `hire.spUp{base,up}` 与
-  `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 的资源点家族
-  （人间烟火 `&bd` 系列）与阈值类条件（若/小于/指定干员入驻）。
+  （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
+  与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
+  `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` 判定不做：客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中。
 
 ## 模块 #1：/user/useItem（M0）
 
@@ -932,6 +946,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   changeBGM 用内容包 MusicData.MusicDatas 做权威校验、未知/缺包 fail-closed 400 BGM_UNKNOWN；
   assist 校验 troop.chars 实例、同干员跨位迁移、-1 清位、越界 no-op 400 CHAR_INST_NOT_FOUND；
   业务错误码进契约 errors.json；8 rules 测试 + 5 分片 + 6 HTTP + 3 契约测试）
+- [x] 第二十二切片（B：规则引擎）：房间生产系数投影 `rooms.<room>.<slot>.buff.speed`（POWER 是
+  `buff.laborSpeed`）= 在岗干员 `*_spd` 技能（同组取最高）之和 + 基础系数（制造/贸易 +0.03、发电/人力/训练
+  +0.05，官方存档 7 个房间实例反推）；真实存档重算 **0 写入**（identity 仍 193,017B）；计数型技能与
+  `sSpeed`/`ignoreGlobalSpeed` 特殊分流房间、会客室线索速度整间跳过保留官方值；涣散/换人/换班热路径
+  即时生效、WAL 重放保持）；6 rules 测试 + 1 分片测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST
@@ -942,9 +961,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
-  room_ap_cost 2 + building_settings 5、net response_shape 2 + building_settings_http 6 + body_checks_http 3、
-  contract 47
-  （全仓 **342 passed / 0 failed / 63 suites**，提交前实测）
+  room_ap_cost 2 + building_settings 5 + room_speed_projection 1、net response_shape 2 + building_settings_http 6 +
+  body_checks_http 3、rules room_speed 6、contract 50
+  （全仓 **349 passed / 0 failed / 65 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -959,6 +978,6 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：房间生产系数投影（`manufacture/trading/power/hire/training.buff.speed`，
-  官方值含无法从数据分离的基础项，需先找到权威口径）、加工站配方级心情结算、中枢
-  `hire.spUp{base,up}`/`sSpeed`/`roomSpeed`/`point` 子字段、`control_mp_*` 资源点家族与阈值类条件技能
+- [ ] 规则引擎后续：加工站配方级心情结算（`apCost` 通道）、`control_mp_*` 资源点家族与阈值类条件技能、
+  中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` **判定不做**——
+  客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍

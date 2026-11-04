@@ -26,8 +26,11 @@
 //!   同种效果（buffId 去 `[xxx]` 后缀）取最高后跨技能求和；支持 token（与某派系同驻中枢）、
 //!   「每个进驻在<房间>的<派系>干员」、「每个存在 N 名<派系>干员的贸易站」、
 //!   「基建内每有 N 名<派系>干员（可带最多 +X% 上限）」等条件计数。
-//! - 生产系数只做线格式投影，不参与生产结算：制造站累计读取的是存档里房间
-//!   `buff.speed`（官方存档由服务端写入、已包含中枢加成），本端不重写房间 `buff.speed`。
+//! - 房间生产系数投影（`crate::room_speed`）：`rooms.<room>.<slot>.buff.speed`（POWER 是
+//!   `buff.laborSpeed`）= 每个在岗干员 `*_spd` 族技能的百分比（同组取最高）之和 + 房间基础系数
+//!   （制造/贸易 +0.03，发电/人力/训练 +0.05，由官方存档反推）。计数型/条件型技能（描述含
+//!   「每…间/条/名/个/级/点」）与带 `sSpeed`/`flag.ignoreGlobalSpeed` 的特殊分流房间整间跳过，
+//!   保留官方值；会客室线索速度口径未确认，也跳过。生产结算仍读存档里的 `buff.speed`。
 //! - 房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`（制造/贸易/人力/发电/会客）：
 //!   值为「点/小时 × 100」的消耗减少量（`心情每小时消耗 +0.25` → `-25`，`-0.25` → `+25`），
 //!   同组取最高档后折算；换班迁移时旧房间同名条目写 0（delta 只表达路径改写），涣散后技能失效归零。
@@ -45,9 +48,9 @@
 //!   同组（去 `[xxx]` 后缀）按折算后的总值取最高。计数范围是「基建内全部在岗干员」（不含副手/活动室
 //!   使用者的差异未建模）。
 //! - 尚未实现：`dorm_hireToRecAll` 的「每个招募位（不含初始招募位）」计数、`&tag` 的逐目标阵营加成、
-//!   `&bd` 的无声共鸣资源点倍率、中枢
-//!   `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段、资源点（热情值）倍率与阈值类条件技能
-//!   （若/小于/指定干员入驻）尚未实现。
+//!   `&bd` 的无声共鸣资源点倍率、资源点（热情值）倍率与阈值类条件技能（若/小于/指定干员入驻）
+//!   尚未实现。中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段**不做**：客户端反编译树
+//!   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
 use std::collections::{HashMap, HashSet};
 
 use dtnext_data::Package;
@@ -1049,6 +1052,13 @@ pub fn recompute_char_scales(
         .map(|(slot_id, info)| (slot_id.clone(), info.room_type.clone(), info.members.clone()))
         .collect();
     write_room_ap_cost(state, &cost_slots, &active)?;
+
+    // 房间生产系数投影（speed / laborSpeed）：官方下发的值会随换班变化，喂给客户端显示。
+    let speed_slots: Vec<(String, String, Vec<i64>)> = slots
+        .iter()
+        .map(|(slot_id, info)| (slot_id.clone(), info.room_type.clone(), info.members.clone()))
+        .collect();
+    crate::room_speed::write_from_active(state, &speed_slots, &active)?;
 
     Ok(MoodOutcome { changed, considered })
 }

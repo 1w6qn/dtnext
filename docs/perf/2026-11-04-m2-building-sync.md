@@ -1036,3 +1036,67 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 - BGM 的 `music.state`（每首曲目的 progress/unlock）不写：参考实现只改 selected/inUse，解锁状态由活动/商店驱动。
 - setBuildingAssist 不触发 SetBuildingAssist 任务事件（本项目无任务系统）。
 - 业务拒绝的 body 不带具体 id（参考实现消息里带 id），换取字节稳定、可进契约表。
+
+## B 第九切片：房间生产系数投影（buff.speed / laborSpeed）
+
+### 动机与取证
+
+`rooms.<room>.<slot>.buff.speed`（POWER 是 `buff.laborSpeed`）是**客户端显示效率**的来源，此前本端从不写它：
+种子存档里是官方当时的快照，一旦换班，客户端会继续显示旧效率。
+
+口径用官方存档反推（真实存档 1.json 的 7 个产出房间实例 + 内容包 `building_data` 的技能描述百分比）：
+
+| 房间 | 官方 `speed` | 在岗技能和 | 差额 = 基础系数 |
+| --- | --- | --- | --- |
+| MANUFACTURE slot_15 | 0.78 | 0.75 | +0.03 |
+| TRADING slot_14 | 0.93 | 0.90 | +0.03 |
+| POWER slot_26 / slot_16 / slot_7 | 0.25 / 0.20 / 0.15 | 0.20 / 0.15 / 0.10 | +0.05 |
+| HIRE slot_23 | 0.45 | 0.40 | +0.05 |
+| TRAINING slot_13 | 0.65 | 0.60 | +0.05 |
+
+「在岗技能和」= 每个干员 `*_spd` 族技能百分比取同组（去 `[xxx]` 后缀）最高后求和；
+族前缀：`manu_prod_spd` / `trade_ord_spd` / `power_rec_spd` / `hire_spd` / `train_spd`。
+
+### fail-safe（整间跳过，保留官方值）
+
+- **计数型/条件型技能**：描述含「每…间/条/名/个/级/点」的百分比（malist「每 16 个工程机器人 +5%」、
+  archet「每间宿舍每级 +2%」、生产线计数等）无法只靠静态描述还原，整间跳过；
+  实测 slot_25（0.78 vs 技能和 0.05）、slot_24（0.78 vs 0.37）、slot_6（0.48 vs 0.25）都属于这一类。
+- **特殊分流房间**：`buff.sSpeed != 0` 或 `buff.flag.ignoreGlobalSpeed != 0`（如 MANUFACTURE slot_5，
+  官方 speed 0.78 且 sSpeed 0.75）。
+- **会客室线索速度**：MEETING 的 `speed` 语义与生产不同（官方 slot_36 = 0，按技能求和会得 0.5），跳过。
+
+### 真实存档与行为验证
+
+| 场景 | 结果 |
+| --- | --- |
+| 真实存档重算 | **written = 0**，`take_delta_json()` 为 `None` ⇒ 简单房间逐位等于官方值 |
+| identity 冒烟 | SMOKE-BUILDING `identity 193,017 B → wire 27,915 B` 与切片前逐字节一致 |
+| 193（gdglow）涣散 `ap=0` | POWER slot_26 `laborSpeed` 0.25 → **0.05** |
+| slot_16 换人 179 → 41 | 0.20 → **0.15** |
+| 空发电站（slot_7 `[]`） | 保留 0.15（不写基础值） |
+| 换班热路径 | `recompute_char_scales` 末尾同一趟算完；分片层 assignChar 的 delta 带 `rooms.POWER.slot_16.buff.laborSpeed` |
+| drop 模拟 kill -9 | WAL 重放后系数由规则重算得到（0.15） |
+
+### 成本
+
+`cargo run --release -p dtnext-rules --example mood_bench`（真实存档）：
+
+| 版本 | 首次 | 稳态 |
+| --- | --- | --- |
+| 切片前（apCost 投影后） | 7.33 ms | 0.239 ms/op |
+| 首版独立重解析 troop/技能表 | 10.18 ms | 0.445 ms/op |
+| 复用 `recompute_char_scales` 的 slots/active | **7.6–7.8 ms** | **0.276–0.299 ms/op** |
+
+### 测试
+
+- `crates/dtnext-rules/tests/room_speed.rs` 6 个：oracle 0 写入、计数型/特殊分流/会客室保留官方值、
+  涣散落回基础、换人重写、空房间跳过、`recompute_char_scales` 会把它算回去。
+- `crates/dtnext-shard/tests/room_speed_projection.rs` 1 个：assignChar 换人 delta 路径 + WAL 重放。
+- 全仓 **349 passed / 0 failed / 65 suites**。
+
+### 偏离 / 未实现
+
+- 基础系数是**反推值**而非数据表字段（内容包没有该常量）；若日后发现官方改口径，只需改 `room_speed.rs` 常量。
+- 计数型技能（每 N 个/每间/每条…）与 sSpeed 特殊分流未建模，这些房间永远保留官方值（换班后会短暂陈旧）。
+- 中枢 `hire.spUp{base,up}` / `sSpeed` / `roomSpeed` 判定不做：客户端反编译树全树搜索 spUp/roomSpeed/speedUp 零命中。
