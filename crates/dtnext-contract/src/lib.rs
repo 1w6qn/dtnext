@@ -1,15 +1,16 @@
-//! 协议契约（M0）：端点表由 tools/contract-gen 从 contracts/endpoints.json 生成。
+//! 协议契约：端点表由 tools/contract-gen 从 contracts/endpoints.json 生成，
+//! 客户端全量 ServiceCode 面由 contracts/service-codes.json 生成到 `generated::surface`。
 //!
 //! 目标（design §6）：请求/响应类型、校验器、编码器都由客户端契约生成；
-//! 当前只有端点骨架，类型与校验在后续 M0 步骤补齐。
+//! 当前已生成端点表、请求体解析、路由/handler 注册表与服务码覆盖表。
 
 pub mod body;
 pub mod generated;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
-    all, find_by_path, find_by_service, find_endpoint, implemented, request, Endpoint, EnvelopeKind,
-    Handler, Method,
+    all, find_by_path, find_by_service, find_endpoint, implemented, request, surface, Endpoint,
+    EnvelopeKind, Handler, Method,
 };
 
 #[cfg(test)]
@@ -142,6 +143,87 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), implemented().count());
+    }
+
+    #[test]
+    fn surface_lists_the_whole_client_service_code_space() {
+        assert_eq!(surface::CODE_COUNT, 348);
+        assert_eq!(surface::ALL.len(), 348);
+        let unique: std::collections::BTreeSet<&str> =
+            surface::ALL.iter().map(|code| code.path).collect();
+        assert_eq!(unique.len(), 347, "347 unique paths; one alias pair is expected");
+        // 归一化：全部带前导斜杠、无尾随空格（原始字面量里的畸形已在清单里修掉）。
+        for code in surface::ALL {
+            assert!(code.path.starts_with('/'), "{} is not normalized", code.code);
+            assert_eq!(code.path.trim(), code.path, "{} has stray whitespace", code.code);
+        }
+    }
+
+    #[test]
+    fn every_client_surface_endpoint_is_a_known_service_code() {
+        let mut client = 0;
+        for endpoint in all() {
+            if endpoint.client_surface {
+                client += 1;
+                let code = surface::find(endpoint.path).unwrap_or_else(|| {
+                    panic!("{} is not a client service code", endpoint.path)
+                });
+                assert_eq!(code.implemented, endpoint.implemented, "{}", endpoint.path);
+            } else {
+                assert!(
+                    surface::find(endpoint.path).is_none(),
+                    "{} is generic, so it must not be a client service code",
+                    endpoint.path
+                );
+            }
+        }
+        assert_eq!(client, 9, "9 endpoints map to client service codes");
+        assert_eq!(
+            surface::ALL.iter().filter(|code| code.implemented).count(),
+            9,
+            "every covered service code corresponds to an implemented endpoint"
+        );
+    }
+
+    #[test]
+    fn surface_coverage_matches_the_building_slices() {
+        let building: Vec<_> = surface::ALL
+            .iter()
+            .filter(|code| surface::domain(code.path) == "building")
+            .collect();
+        assert_eq!(building.len(), 64, "client exposes 64 building service codes");
+        let done: Vec<&str> = building
+            .iter()
+            .filter(|code| code.implemented)
+            .map(|code| code.path)
+            .collect();
+        assert_eq!(
+            done,
+            vec![
+                "/building/assignChar",
+                "/building/batchChangeWorkChar",
+                "/building/settleManufacture",
+                "/building/sync",
+            ]
+        );
+    }
+
+    #[test]
+    fn surface_match_kinds_are_documented() {
+        use crate::surface::MatchKind;
+        let count = |kind: MatchKind| surface::ALL.iter().filter(|c| c.kind == kind).count();
+        assert_eq!(count(MatchKind::Exact), 193);
+        assert_eq!(count(MatchKind::Segment), 134);
+        assert_eq!(count(MatchKind::Loose), 15);
+        assert_eq!(count(MatchKind::Missing), 6);
+        assert_eq!(surface::domain("/building/sync"), "building");
+        assert_eq!(surface::domain("/sync"), "sync");
+        assert_eq!(surface::find("/account/login").map(|code| code.code), Some("LOGIN"));
+        assert_eq!(
+            surface::find("/building/visitBuilding").map(|code| code.code),
+            Some("BUILDING_VISIT_BUILDING"),
+            "alias pair keeps the first row after sorting"
+        );
     }
 
     #[test]

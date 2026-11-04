@@ -292,6 +292,19 @@
 >   查契约表 → 按 `auth` 鉴权（login/server_time 的 `auth=false` 跳过）→ match 生成的 `Handler` 分发；
 >   未实现的 planned 端点仍返回 404（与旧行为一致）。新增端点只改清单 + 一个 handler 分支。
 >
+> **B 第三步（2026-11-04）：客户端服务码面与覆盖率**。6.1 里"ServiceCode 表（348 常量，归一化）"已落地为
+`contracts/service-codes.json`（348 行 / 347 唯一路径 / 44 域 / 1 对同路径别名 `/building/visitBuilding`；
+`raw_path` 保留无前导斜杠与尾随空格等原始字面量，`path` 是归一化结果；`match` 记录路径与客户端常量的对应
+方式：exact 193 / segment 134 / loose 15 / missing 6）。生成器据此做两件事：
+
+- **路径面锚定（fail-closed）**：端点表里声明为 client 的路径必须出现在服务码面里，否则 `contract-gen` 报错
+  （防止凭空发明路径）；server_time 这类不属客户端服务码的端点显式标 `"surface": "generic"`。
+- **生成 `dtnext_contract::surface`**：`ServiceCode { code, path, kind, refs, implemented }` 静态表 + `find(path)`
+  + `domain(path)`；`implemented` 由端点表回填，`scripts/contract.ps1 -Report` 打印 44 域的 codes/done/pct。
+  当前覆盖率：account 4/4、building 4/64、user 1/23，其余 0（共 9 个服务码被 11 个端点覆盖）。
+
+> 这解决了 6.1 的"ServiceCode 表"输入缺口，但**没有**解决 6.1 的"客户端反编译类"缺口：
+> 路径 → request/response 类型映射仍需抽取器（见 docs/data/03-protocol.md §一.5，标注为最大缺口）。
 > 仍未做：响应类型与编码器生成、校验器（范围/枚举）、错误码枚举、契约来源替换为客户端反编译类。
 ### 6.3 生成质量验收
 

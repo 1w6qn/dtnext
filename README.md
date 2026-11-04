@@ -365,7 +365,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     # 校验生成文件是否最新（CI/提交前）
     pwsh scripts/contract.ps1 -Check
 
-- 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source/body）。
+    # 打印客户端服务码面的按域覆盖率（写行前先看还差多少）
+    pwsh scripts/contract.ps1 -Report
+
+- 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source/body/surface）；
+  客户端路径面：contracts/service-codes.json（348 个全局 ServiceCode）。
 - 生成器：tools/contract-gen（确定性输出、按 path 排序、重复端点报错、service 前导斜杠归一化）。
 - 契约 crate：crates/dtnext-contract（Endpoint 静态表 + find_by_path 二分 + find_by_service + implemented()）。
 - **请求体解析生成（B 第一步）**：清单里每个端点可带 `body` 段——`mode` 决定宽松度（`lenient` 任何 body 都不报错，
@@ -381,11 +385,21 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   生成 `Handler` 枚举 + `Endpoint { handler, auth }` + `find_endpoint(method, path)`。`dtnext-net` 的 `handle()`
   不再写死任何 path 字符串：先查契约表拿 endpoint（未实现的 planned 端点按 404），`auth=false` 的端点跳过鉴权，
   再 match 生成的 `Handler` 做业务分发。新增端点 = 清单加一行 + 写一个 handler 分支，路由/鉴权/读 body 都不用动。
-- 当前 11 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem +
-  building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现。
+- **客户端服务码面与覆盖率（B 第三步）**：contracts/service-codes.json 是从客户端 2.7.71 反编译
+  `Torappu.Network.ServiceCode` 抽出的全量 348 个服务码（347 唯一路径、44 域、1 对同路径别名
+  `/building/visitBuilding`；原始字面量里的无前导 `/`、尾随空格在归一化时修掉，`raw_path` 保留证据）。
+  生成器把路径面锚死：端点表里声明为 client 的路径**必须**出现在服务码面里，否则生成失败（防凭空发明路径；
+  server_time 这类不属客户端服务码的端点标 `"surface": "generic"`）。生成 `dtnext_contract::surface`
+  ——`ServiceCode { code, path, kind, refs, implemented }` 静态表（348 行）+ `find(path)` + `domain(path)`，
+  `implemented` 由端点表覆盖情况回填；`-Report` 打印 44 域各自的 codes/done/pct（当前 account 4/4、
+  building 4/64、user 1/23、其余 0）。
+- 当前 11 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
+  building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现
+  （9 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
-- 仍未做：响应类型与编码器生成、
-  校验器（范围/枚举）与错误码枚举；契约来源仍是手写清单，后续替换为客户端反编译类抽取。
+- 仍未做：响应类型与编码器生成、校验器（范围/枚举）与错误码枚举；端点表的 request/response 类型仍靠手写，
+  后续替换为客户端反编译类（`*Request`/`*Response`，763/702 个）的自动抽取——路径面已由服务码清单锚定，
+  抽取器只需要补「路径 → 类型」映射（该映射是文档记录的最大缺口）。
 
 ## 数据查询（dtnext-data）
 
