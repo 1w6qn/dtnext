@@ -32,8 +32,9 @@ use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
 use persist::{
-    ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
-    OP_BATCH_REST_CHAR, OP_USE_ONE_PRESET_QUEUE,
+    ColdStore, Record, Snapshot, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR,
+    OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR, OP_DELETE_PRESET_QUEUE,
+    OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_COMPLETE_UPGRADE_ROOM,
     OP_DEGRADE_ROOM, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
 };
@@ -199,6 +200,31 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         room_slot_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：追加一个预设队列（用当前排班或显式列表；WAL op=14）。
+    AddPresetQueue {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        char_inst_ids: Option<Vec<i64>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：删除指定下标的预设队列（WAL op=15）。
+    DeletePresetQueue {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        index: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：覆盖指定下标的预设队列（WAL op=16）。
+    EditPresetQueue {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        index: Option<i64>,
+        queue: Option<Vec<i64>>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：更换制造方案（先结算已产出再切配方；WAL op=7）。
@@ -460,6 +486,38 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.use_one_preset_queue(&uid, now, &room_slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::AddPresetQueue {
+                uid,
+                now,
+                room_slot_id,
+                char_inst_ids,
+                reply,
+            } => {
+                let out =
+                    worker.add_preset_queue(&uid, now, &room_slot_id, char_inst_ids.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::DeletePresetQueue {
+                uid,
+                now,
+                room_slot_id,
+                index,
+                reply,
+            } => {
+                let out = worker.delete_preset_queue(&uid, now, &room_slot_id, index);
+                let _ = reply.send(out);
+            }
+            ShardRequest::EditPresetQueue {
+                uid,
+                now,
+                room_slot_id,
+                index,
+                queue,
+                reply,
+            } => {
+                let out = worker.edit_preset_queue(&uid, now, &room_slot_id, index, queue.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::ChangeManufactureSolution {
@@ -739,6 +797,73 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .use_one_preset_queue_response(room_slot_id)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/addPresetQueue（先写 WAL，再追加预设队列，响应带 delta）。
+    fn add_preset_queue(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        char_inst_ids: Option<&[i64]>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mut payload = serde_json::Map::new();
+        payload.insert("slotId".into(), serde_json::json!(room_slot_id));
+        if let Some(ids) = char_inst_ids {
+            payload.insert("charInstIdList".into(), serde_json::json!(ids));
+        }
+        let payload =
+            serde_json::to_vec(&serde_json::Value::Object(payload)).unwrap_or_default();
+        self.log_record(now, uid, OP_ADD_PRESET_QUEUE, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .add_preset_queue_response(room_slot_id, char_inst_ids)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/deletePresetQueue（先写 WAL，再按下标删除，响应带 delta）。
+    fn delete_preset_queue(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        index: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": room_slot_id, "index": index });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_DELETE_PRESET_QUEUE, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .delete_preset_queue_response(room_slot_id, index)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/editPresetQueue（先写 WAL，再覆盖指定下标，响应带 delta）。
+    fn edit_preset_queue(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        index: Option<i64>,
+        queue: Option<&[i64]>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "slotId": room_slot_id,
+            "index": index,
+            "queue": queue,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EDIT_PRESET_QUEUE, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .edit_preset_queue_response(room_slot_id, index, queue)
             .map_err(ShardError::from)
     }
 
@@ -1393,6 +1518,109 @@ fn apply_record(
                 ),
             }
         }
+        OP_ADD_PRESET_QUEUE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay addPresetQueue payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay addPresetQueue has no slotId; skipping"
+                );
+                return;
+            };
+            let list: Option<Vec<i64>> = payload
+                .get("charInstIdList")
+                .and_then(|value| value.as_array())
+                .map(|values| values.iter().filter_map(serde_json::Value::as_i64).collect());
+            match dtnext_rules::add_preset_queue(state, slot_id, list.as_deref()) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay addPresetQueue failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_DELETE_PRESET_QUEUE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay deletePresetQueue payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay deletePresetQueue has no slotId; skipping"
+                );
+                return;
+            };
+            let index = payload.get("index").and_then(serde_json::Value::as_i64);
+            match dtnext_rules::delete_preset_queue(state, slot_id, index) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay deletePresetQueue failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_EDIT_PRESET_QUEUE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay editPresetQueue payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay editPresetQueue has no slotId; skipping"
+                );
+                return;
+            };
+            let index = payload.get("index").and_then(serde_json::Value::as_i64);
+            let queue: Option<Vec<i64>> = payload
+                .get("queue")
+                .and_then(|value| value.as_array())
+                .map(|values| values.iter().filter_map(serde_json::Value::as_i64).collect());
+            match dtnext_rules::edit_preset_queue(state, slot_id, index, queue.as_deref()) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay editPresetQueue failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_CHANGE_MANUFACTURE_SOLUTION => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -1879,6 +2107,70 @@ impl PlayerWorker {
             chars = ?outcome.char_inst_ids,
             "useOnePresetQueue applied"
         );
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/addPresetQueue —— 追加预设队列，响应 {playerDataDelta}（HTTP 200）。
+    fn add_preset_queue_response(
+        &mut self,
+        room_slot_id: &str,
+        char_inst_ids: Option<&[i64]>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::add_preset_queue(&mut self.player, room_slot_id, char_inst_ids)?;
+        tracing::info!(
+            slot = room_slot_id,
+            applied = outcome.applied,
+            changed = outcome.changed,
+            queue_len = outcome.queue_len,
+            "addPresetQueue applied"
+        );
+        self.preset_queue_body()
+    }
+
+    /// 模块 #2：/building/deletePresetQueue —— 按下标删除，响应 {playerDataDelta}（HTTP 200）。
+    fn delete_preset_queue_response(
+        &mut self,
+        room_slot_id: &str,
+        index: Option<i64>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::delete_preset_queue(&mut self.player, room_slot_id, index)?;
+        tracing::info!(
+            slot = room_slot_id,
+            applied = outcome.applied,
+            changed = outcome.changed,
+            queue_len = outcome.queue_len,
+            "deletePresetQueue applied"
+        );
+        self.preset_queue_body()
+    }
+
+    /// 模块 #2：/building/editPresetQueue —— 覆盖指定下标，响应 {playerDataDelta}（HTTP 200）。
+    fn edit_preset_queue_response(
+        &mut self,
+        room_slot_id: &str,
+        index: Option<i64>,
+        queue: Option<&[i64]>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome =
+            dtnext_rules::edit_preset_queue(&mut self.player, room_slot_id, index, queue)?;
+        tracing::info!(
+            slot = room_slot_id,
+            applied = outcome.applied,
+            changed = outcome.changed,
+            queue_len = outcome.queue_len,
+            "editPresetQueue applied"
+        );
+        self.preset_queue_body()
+    }
+
+    /// 预设队列三条端点的公共响应体：{"playerDataDelta":{...}}（不缓存、不压缩）。
+    fn preset_queue_body(&mut self) -> std::result::Result<ShardReply, RuleError> {
         let mut body = String::from("{");
         body.push_str(&self.take_delta_inner());
         body.push('}');

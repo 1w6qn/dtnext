@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 16, "16 endpoints map to client service codes");
+        assert_eq!(client, 19, "19 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            16,
+            19,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -201,13 +201,16 @@ mod tests {
         assert_eq!(
             done,
             vec![
-                "/building/assignChar",
+                "/building/addPresetQueue",
+            "/building/assignChar",
                 "/building/batchChangeWorkChar",
                 "/building/batchRestChar",
                 "/building/buildRoom",
                 "/building/changeManufactureSolution",
                 "/building/completeUpgradeRoom",
                 "/building/degradeRoom",
+            "/building/deletePresetQueue",
+            "/building/editPresetQueue",
                 "/building/settleManufacture",
                 "/building/sync",
                 "/building/upgradeRoom",
@@ -594,5 +597,58 @@ mod tests {
                 .expect("roomSlotId alias");
         assert_eq!(request.slot_id.as_deref(), Some("slot_25"));
         assert!(crate::request::BuildingUsePresetQueueRequest::parse(b"[]").is_err());
+    }
+
+    #[test]
+    fn preset_queue_crud_endpoints_are_wired() {
+        let add_ep = find_endpoint(Method::Post, "/building/addPresetQueue").expect("addPresetQueue");
+        assert!(add_ep.implemented);
+        assert_eq!(add_ep.handler, Some(Handler::AddPresetQueue));
+        assert!(add_ep.auth);
+        assert_eq!(add_ep.request, Some("BuildingAddPresetQueueRequest"));
+        assert_eq!(add_ep.response, "BuildingAddPresetQueueResponse");
+
+        let delete_ep =
+            find_endpoint(Method::Post, "/building/deletePresetQueue").expect("deletePresetQueue");
+        assert_eq!(delete_ep.handler, Some(Handler::DeletePresetQueue));
+        assert_eq!(delete_ep.request, Some("BuildingDeletePresetQueueRequest"));
+
+        let edit_ep =
+            find_endpoint(Method::Post, "/building/editPresetQueue").expect("editPresetQueue");
+        assert_eq!(edit_ep.handler, Some(Handler::EditPresetQueue));
+        assert_eq!(edit_ep.request, Some("BuildingEditPresetQueueRequest"));
+
+        // 三条都是 optional-object：空体/别名/可选字段都可解析，非对象体拒绝。
+        assert_eq!(
+            crate::request::BuildingAddPresetQueueRequest::parse(b"").unwrap(),
+            crate::request::BuildingAddPresetQueueRequest::default()
+        );
+        let add_request = crate::request::BuildingAddPresetQueueRequest::parse(
+            br#"{"roomSlotId":"slot_15","charInstIdList":[11,22,-1]}"#,
+        )
+        .expect("add body");
+        assert_eq!(add_request.slot_id.as_deref(), Some("slot_15"));
+        assert_eq!(add_request.char_inst_ids, Some(vec![11, 22, -1]));
+        assert!(crate::request::BuildingAddPresetQueueRequest::parse(b"1").is_err());
+
+        let delete_request = crate::request::BuildingDeletePresetQueueRequest::parse(
+            br#"{"slotId":"slot_15","index":1}"#,
+        )
+        .expect("delete body");
+        assert_eq!(delete_request.slot_id.as_deref(), Some("slot_15"));
+        assert_eq!(delete_request.index, Some(1));
+        assert!(crate::request::BuildingDeletePresetQueueRequest::parse(br#"{"index":"x"}"#).is_err());
+
+        let edit_request = crate::request::BuildingEditPresetQueueRequest::parse(
+            br#"{"slotId":"slot_15","index":0,"queue":[7,8,-1]}"#,
+        )
+        .expect("edit body");
+        assert_eq!(edit_request.index, Some(0));
+        assert_eq!(edit_request.queue, Some(vec![7, 8, -1]));
+        assert!(crate::request::BuildingEditPresetQueueRequest::parse(br#"{"queue":"x"}"#).is_err());
+        assert_eq!(
+            types::find("/building/addPresetQueue").map(|mapping| mapping.confidence),
+            Some("exact")
+        );
     }
 }

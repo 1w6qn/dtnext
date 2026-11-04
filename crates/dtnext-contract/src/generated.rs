@@ -40,6 +40,8 @@ pub enum Handler {
     SyncStatus,
     /// `server-time-auth`
     ServerTimeAuth,
+    /// `add-preset-queue`
+    AddPresetQueue,
     /// `assign-char`
     AssignChar,
     /// `batch-change-work-char`
@@ -54,6 +56,10 @@ pub enum Handler {
     CompleteUpgradeRoom,
     /// `degrade-room`
     DegradeRoom,
+    /// `delete-preset-queue`
+    DeletePresetQueue,
+    /// `edit-preset-queue`
+    EditPresetQueue,
     /// `settle-manufacture`
     SettleManufacture,
     /// `building-sync`
@@ -88,7 +94,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 18;
+pub const ENDPOINT_COUNT: usize = 21;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -96,6 +102,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/building/addPresetQueue", path: "/building/addPresetQueue", method: Method::Post, request: Some("BuildingAddPresetQueueRequest"), response: "BuildingAddPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::AddPresetQueue), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/assignChar", path: "/building/assignChar", method: Method::Post, request: Some("BuildingAssignCharRequest"), response: "BuildingAssignCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::AssignChar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BuildingBatchChangeWorkCharRequest"), response: "BuildingBatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BatchChangeWorkChar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/batchRestChar", path: "/building/batchRestChar", method: Method::Post, request: Some("BuildingBatchChangeRestCharRequest"), response: "BuildingBatchChangeRestCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BatchRestChar), auth: true, client_surface: true, client_types: true },
@@ -103,6 +110,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/changeManufactureSolution", path: "/building/changeManufactureSolution", method: Method::Post, request: Some("BuildingChangeManufactRequest"), response: "BuildingChangeManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::ChangeManufactureSolution), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/completeUpgradeRoom", path: "/building/completeUpgradeRoom", method: Method::Post, request: Some("BuildingUpgradeCompleteRoomRequest"), response: "BuildingUpgradeCompleteRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeRoom), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/degradeRoom", path: "/building/degradeRoom", method: Method::Post, request: Some("BuildingDegradeRoomRequest"), response: "BuildingDegradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::DegradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/deletePresetQueue", path: "/building/deletePresetQueue", method: Method::Post, request: Some("BuildingDeletePresetQueueRequest"), response: "BuildingDeletePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::DeletePresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/editPresetQueue", path: "/building/editPresetQueue", method: Method::Post, request: Some("BuildingEditPresetQueueRequest"), response: "BuildingEditPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::EditPresetQueue), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("BuildingSettleManufactRequest"), response: "BuildingSettleManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::SettleManufacture), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/upgradeRoom", path: "/building/upgradeRoom", method: Method::Post, request: Some("BuildingUpgradeRoomRequest"), response: "BuildingUpgradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeRoom), auth: true, client_surface: true, client_types: true },
@@ -186,7 +195,7 @@ pub mod surface {
         ServiceCode { code: "SET_BACK_GROUND", path: "/background/setBackground", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_ACCELERATE_ORDER", path: "/building/accelerateOrder", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_ACCELERATE_SOLUTION", path: "/building/accelerateSolution", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_ADD_PRESET_QUEUE", path: "/building/addPresetQueue", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_ADD_PRESET_QUEUE", path: "/building/addPresetQueue", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_ASSIGN_CHAR", path: "/building/assignChar", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BATCH_WORK", path: "/building/batchChangeWorkChar", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BATCH_REST", path: "/building/batchRestChar", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -206,12 +215,12 @@ pub mod surface {
         ServiceCode { code: "BUILDING_DEGRADE_ROOM", path: "/building/degradeRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DELETE_ORDER", path: "/building/deleteOrder", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_DELETE_OWN_CLUE", path: "/building/deleteOwnClue", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_DELETE_PRESET_QUEUE", path: "/building/deletePresetQueue", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_DELETE_PRESET_QUEUE", path: "/building/deletePresetQueue", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DELETE_RECEIVE_CLUE", path: "/building/deleteReceiveClue", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_BATCH_DELIVERY", path: "/building/deliveryBatchOrder", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_DELIVERY_ORDER", path: "/building/deliveryOrder", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_DORM_LOCK", path: "/building/editLockQueue", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_EDIT_PRESET_QUEUE", path: "/building/editPresetQueue", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_EDIT_PRESET_QUEUE", path: "/building/editPresetQueue", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHAR_BUILD_ALL_INTIMACY", path: "/building/gainAllIntimacy", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CHAR_BUILD_INC_ASSIST_INTIMACY", path: "/building/gainAssistIntimacy", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CHAR_BUILD_INC_INTIMACY", path: "/building/gainIntimacy", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -927,6 +936,25 @@ pub mod request {
         }
     }
 
+    /// /building/addPresetQueue 的请求体（BuildingAddPresetQueueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingAddPresetQueueRequest {
+        pub slot_id: Option<String>,
+        pub char_inst_ids: Option<Vec<i64>>,
+    }
+
+    impl BuildingAddPresetQueueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                slot_id: body.string(&["slotId", "roomSlotId"])?,
+                char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds"])?,
+            })
+        }
+    }
+
     /// /building/assignChar 的请求体（BuildingAssignCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingAssignCharRequest {
@@ -1051,6 +1079,46 @@ pub mod request {
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 target_level: body.i64(&["targetLevel"])?,
+            })
+        }
+    }
+
+    /// /building/deletePresetQueue 的请求体（BuildingDeletePresetQueueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingDeletePresetQueueRequest {
+        pub slot_id: Option<String>,
+        pub index: Option<i64>,
+    }
+
+    impl BuildingDeletePresetQueueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                slot_id: body.string(&["slotId", "roomSlotId"])?,
+                index: body.i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /building/editPresetQueue 的请求体（BuildingEditPresetQueueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingEditPresetQueueRequest {
+        pub slot_id: Option<String>,
+        pub index: Option<i64>,
+        pub queue: Option<Vec<i64>>,
+    }
+
+    impl BuildingEditPresetQueueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                slot_id: body.string(&["slotId", "roomSlotId"])?,
+                index: body.i64(&["index"])?,
+                queue: body.i64_list(&["queue", "charInstIdList"])?,
             })
         }
     }

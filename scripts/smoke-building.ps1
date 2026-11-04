@@ -73,6 +73,14 @@
 #      roster) is applicable -> 202 with modified {} exactly; a body without slotId
 #      ({}) is also a 202 no-op; malformed bodies -> 400 code BAD_REQUEST with
 #      status 1; missing secret -> 401.
+#  15) preset-queue CRUD: judy (fresh uid) appends [11,22,-1,-1,-1] to CONTROL
+#      slot_34's presetQueue (seed [[170,190,128,278,307]]). All three endpoints
+#      (add/edit/delete) answer 200 -- NOT 202 -- with {playerDataDelta},
+#      identity JSON and no ts; syncData sees the appended group, then the edited
+#      index 1 group [5,6,-1,-1,-1], then exactly one group again after delete
+#      (delete also accepts the roomSlotId alias); {} on all three, edit without
+#      queue and a same-value edit are 200 empty deltas; malformed bodies -> 400
+#      code BAD_REQUEST; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -1209,6 +1217,153 @@ snapshot_interval_ms = 0
     Assert-True ($presetAnon.Status -eq 401) "unauthenticated useOnePresetQueue status $($presetAnon.Status) (expected 401)"
     Write-Step "useOnePresetQueue ok: slot_34 -> [170,190,128,278,307] in $presetMs ms (sync $presetSyncMs ms); slot_36/{} no-op (noop $presetNoopMs ms, empty $presetEmptyMs ms), rosters unchanged; 400 BAD_REQUEST 4/4, 401 anon"
 
+    # ---- 15) preset queue CRUD: add / edit / delete (200 + delta) + 400/401 ----
+    # The reference routes.ts:553-574 use res.send, so all three endpoints answer
+    # 200 (not the 202 used by batchChangeWorkChar/useOnePresetQueue). CONTROL
+    # slot_34 starts with one group [[170,190,128,278,307]]; the explicit list
+    # [11,22,-1,-1,-1] is appended verbatim (no capacity/roster filtering), then
+    # edited at index 1 and finally deleted again. Empty/no-queue/same-value
+    # requests must not dirty the save (empty modified); delta carries the whole
+    # presetQueue array.
+    Write-Step 'presetCrud: judy slot_34 add [11,22,-1,-1,-1] -> 200, 2 groups'
+    $judy = Login 'judy'
+    Assert-True ($judy.result -eq 0 -and $judy.uid -eq 'judy') "judy login: $($judy | ConvertTo-Json -Compress)"
+    $crudHeaders = @{ uid = 'judy'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $crudPlain = @{ uid = 'judy'; secret = '1'; seqnum = '1' }
+
+    $swCrudSync0 = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncJ = Send-Raw '/account/syncData' '{"platform":2}' $crudPlain
+    $swCrudSync0.Stop()
+    Assert-True ($syncJ.Status -eq 200) "judy baseline syncData status $($syncJ.Status)"
+    $syncJBody = Parse-JsonBytes $syncJ.Bytes 'judy baseline syncData'
+    # Direct member access keeps the outer array (a helper return would enumerate one level).
+    $jGroups = $syncJBody.user.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($jGroups.Count -eq 1) "judy baseline presetQueue groups $($jGroups.Count) (expected 1)"
+    Compare-Json @($jGroups[0]) @(170, 190, 128, 278, 307) 'judy baseline presetQueue[0]'
+
+    $swCrudAdd = [System.Diagnostics.Stopwatch]::StartNew()
+    $addQ = Send-Raw '/building/addPresetQueue' '{"slotId":"slot_34","charInstIdList":[11,22,-1,-1,-1]}' $crudHeaders
+    $swCrudAdd.Stop()
+    $crudAddMs = $swCrudAdd.ElapsedMilliseconds
+    Assert-True ($addQ.Status -eq 200) "addPresetQueue status $($addQ.Status) (expected 200, not 202; body: $(Body-Snippet $addQ.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($addQ.ContentEncoding)) "addPresetQueue must stay identity (Content-Encoding '$($addQ.ContentEncoding)')"
+    $addQBody = Parse-JsonBytes $addQ.Bytes 'judy addPresetQueue'
+    Assert-True ($null -eq $addQBody.PSObject.Properties['ts']) "addPresetQueue must not carry ts: $($addQBody | ConvertTo-Json -Compress -Depth 8)"
+    $addQGroups = $addQBody.playerDataDelta.modified.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($addQGroups.Count -eq 2) "addPresetQueue delta groups $($addQGroups.Count) (expected 2): $($addQBody | ConvertTo-Json -Compress -Depth 10)"
+    Compare-Json @($addQGroups[0]) @(170, 190, 128, 278, 307) 'addPresetQueue delta presetQueue[0]'
+    Compare-Json @($addQGroups[1]) @(11, 22, -1, -1, -1) 'addPresetQueue delta presetQueue[1]'
+
+    $swCrudSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncJA = Send-Raw '/account/syncData' '{"platform":2}' $crudPlain
+    $swCrudSync.Stop()
+    $crudSyncMs = $swCrudSync.ElapsedMilliseconds
+    Assert-True ($syncJA.Status -eq 200) "judy syncData after addPresetQueue status $($syncJA.Status)"
+    $syncJABody = Parse-JsonBytes $syncJA.Bytes 'judy syncData after addPresetQueue'
+    $jAdded = $syncJABody.user.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($jAdded.Count -eq 2) "judy syncData presetQueue groups after add $($jAdded.Count) (expected 2)"
+    Compare-Json @($jAdded[0]) @(170, 190, 128, 278, 307) 'judy syncData presetQueue[0] after add'
+    Compare-Json @($jAdded[1]) @(11, 22, -1, -1, -1) 'judy syncData presetQueue[1] after add'
+
+    Write-Step 'presetCrud: edit index 1 -> [5,6,-1,-1,-1]'
+    $swCrudEdit = [System.Diagnostics.Stopwatch]::StartNew()
+    $editQ = Send-Raw '/building/editPresetQueue' '{"slotId":"slot_34","index":1,"queue":[5,6,-1,-1,-1]}' $crudHeaders
+    $swCrudEdit.Stop()
+    $crudEditMs = $swCrudEdit.ElapsedMilliseconds
+    Assert-True ($editQ.Status -eq 200) "editPresetQueue status $($editQ.Status) (expected 200, body: $(Body-Snippet $editQ.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($editQ.ContentEncoding)) "editPresetQueue must stay identity (Content-Encoding '$($editQ.ContentEncoding)')"
+    $editQBody = Parse-JsonBytes $editQ.Bytes 'judy editPresetQueue'
+    Assert-True ($null -eq $editQBody.PSObject.Properties['ts']) "editPresetQueue must not carry ts"
+    $editQGroups = $editQBody.playerDataDelta.modified.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($editQGroups.Count -eq 2) "editPresetQueue delta groups $($editQGroups.Count) (expected 2): $($editQBody | ConvertTo-Json -Compress -Depth 10)"
+    Compare-Json @($editQGroups[1]) @(5, 6, -1, -1, -1) 'editPresetQueue delta presetQueue[1]'
+
+    $swCrudSync2 = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncJE = Send-Raw '/account/syncData' '{"platform":2}' $crudPlain
+    $swCrudSync2.Stop()
+    $crudSync2Ms = $swCrudSync2.ElapsedMilliseconds
+    Assert-True ($syncJE.Status -eq 200) "judy syncData after editPresetQueue status $($syncJE.Status)"
+    $syncJEBody = Parse-JsonBytes $syncJE.Bytes 'judy syncData after editPresetQueue'
+    $jEdited = $syncJEBody.user.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($jEdited.Count -eq 2) "judy syncData presetQueue groups after edit $($jEdited.Count) (expected 2)"
+    Compare-Json @($jEdited[0]) @(170, 190, 128, 278, 307) 'judy syncData presetQueue[0] after edit'
+    Compare-Json @($jEdited[1]) @(5, 6, -1, -1, -1) 'judy syncData presetQueue[1] after edit'
+
+    Write-Step 'presetCrud: delete index 1 via roomSlotId alias -> 200, 1 group'
+    $swCrudDel = [System.Diagnostics.Stopwatch]::StartNew()
+    $delQ = Send-Raw '/building/deletePresetQueue' '{"roomSlotId":"slot_34","index":1}' $crudHeaders
+    $swCrudDel.Stop()
+    $crudDelMs = $swCrudDel.ElapsedMilliseconds
+    Assert-True ($delQ.Status -eq 200) "deletePresetQueue status $($delQ.Status) (expected 200, body: $(Body-Snippet $delQ.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($delQ.ContentEncoding)) "deletePresetQueue must stay identity (Content-Encoding '$($delQ.ContentEncoding)')"
+    $delQBody = Parse-JsonBytes $delQ.Bytes 'judy deletePresetQueue'
+    Assert-True ($null -eq $delQBody.PSObject.Properties['ts']) "deletePresetQueue must not carry ts"
+    $delQGroups = $delQBody.playerDataDelta.modified.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($delQGroups.Count -eq 1) "deletePresetQueue delta groups $($delQGroups.Count) (expected 1): $($delQBody | ConvertTo-Json -Compress -Depth 10)"
+    Compare-Json @($delQGroups[0]) @(170, 190, 128, 278, 307) 'deletePresetQueue delta presetQueue[0]'
+
+    $swCrudSync3 = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncJD = Send-Raw '/account/syncData' '{"platform":2}' $crudPlain
+    $swCrudSync3.Stop()
+    $crudSync3Ms = $swCrudSync3.ElapsedMilliseconds
+    Assert-True ($syncJD.Status -eq 200) "judy syncData after deletePresetQueue status $($syncJD.Status)"
+    $syncJDBody = Parse-JsonBytes $syncJD.Bytes 'judy syncData after deletePresetQueue'
+    $jDeleted = $syncJDBody.user.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($jDeleted.Count -eq 1) "judy syncData presetQueue groups after delete $($jDeleted.Count) (expected 1)"
+    Compare-Json @($jDeleted[0]) @(170, 190, 128, 278, 307) 'judy syncData presetQueue[0] after delete'
+
+    Write-Step 'presetCrud: empty bodies / edit without queue / same-value edit -> 200 empty modified'
+    foreach ($crudPath in @('addPresetQueue', 'deletePresetQueue', 'editPresetQueue')) {
+        $crudEmpty = Send-Raw ("/building/" + $crudPath) '{}' $crudHeaders
+        Assert-True ($crudEmpty.Status -eq 200) "empty-body $crudPath status $($crudEmpty.Status) (expected 200)"
+        $crudEmptyBody = Parse-JsonBytes $crudEmpty.Bytes ("judy empty " + $crudPath)
+        Assert-True ($null -eq $crudEmptyBody.PSObject.Properties['ts']) "empty-body $crudPath must not carry ts"
+        $crudEmptyMod = Get-PathChild $crudEmptyBody 'playerDataDelta.modified' ("empty " + $crudPath + " body")
+        Assert-True (@($crudEmptyMod.PSObject.Properties).Count -eq 0) "empty-body $crudPath modified must be empty, got $($crudEmptyBody | ConvertTo-Json -Compress -Depth 8)"
+    }
+
+    $editNoQueue = Send-Raw '/building/editPresetQueue' '{"slotId":"slot_34","index":0}' $crudHeaders
+    Assert-True ($editNoQueue.Status -eq 200) "editPresetQueue without queue status $($editNoQueue.Status) (expected 200)"
+    $editNoQueueBody = Parse-JsonBytes $editNoQueue.Bytes 'judy editPresetQueue without queue'
+    $editNoQueueMod = Get-PathChild $editNoQueueBody 'playerDataDelta.modified' 'editPresetQueue without queue'
+    Assert-True (@($editNoQueueMod.PSObject.Properties).Count -eq 0) "edit without queue must be a no-op, got $($editNoQueueBody | ConvertTo-Json -Compress -Depth 8)"
+
+    $editSame = Send-Raw '/building/editPresetQueue' '{"slotId":"slot_34","index":0,"queue":[170,190,128,278,307]}' $crudHeaders
+    Assert-True ($editSame.Status -eq 200) "same-value editPresetQueue status $($editSame.Status) (expected 200)"
+    $editSameBody = Parse-JsonBytes $editSame.Bytes 'judy same-value editPresetQueue'
+    $editSameMod = Get-PathChild $editSameBody 'playerDataDelta.modified' 'same-value editPresetQueue'
+    Assert-True (@($editSameMod.PSObject.Properties).Count -eq 0) "same-value edit must not dirty the save, got $($editSameBody | ConvertTo-Json -Compress -Depth 8)"
+
+    $syncJN = Send-Raw '/account/syncData' '{"platform":2}' $crudPlain
+    Assert-True ($syncJN.Status -eq 200) "judy syncData after CRUD no-ops status $($syncJN.Status)"
+    $syncJNBody = Parse-JsonBytes $syncJN.Bytes 'judy syncData after CRUD no-ops'
+    $jNoop = $syncJNBody.user.building.rooms.CONTROL.slot_34.presetQueue
+    Assert-True ($jNoop.Count -eq 1) "no-op presetQueue groups $($jNoop.Count) (expected 1)"
+    Compare-Json @($jNoop[0]) @(170, 190, 128, 278, 307) 'judy syncData presetQueue[0] after no-ops'
+
+    Write-Step 'presetCrud: malformed bodies -> 400 BAD_REQUEST'
+    $badCrudCases = @(
+        @{ Path = 'addPresetQueue'; Body = '[]' },
+        @{ Path = 'addPresetQueue'; Body = '{"slotId":5}' },
+        @{ Path = 'deletePresetQueue'; Body = '{"index":"x"}' },
+        @{ Path = 'editPresetQueue'; Body = '{"queue":"x"}' },
+        @{ Path = 'editPresetQueue'; Body = 'not json' }
+    )
+    foreach ($crudCase in $badCrudCases) {
+        $badCrud = Send-Raw ("/building/" + $crudCase.Path) $crudCase.Body $crudHeaders
+        Assert-True ($badCrud.Status -eq 400) "malformed $($crudCase.Path) '$($crudCase.Body)' status $($badCrud.Status) (expected 400)"
+        $badCrudJson = Parse-JsonBytes $badCrud.Bytes ("malformed " + $crudCase.Path + " body")
+        Assert-Num (Get-JsonChild $badCrudJson 'status' 'malformed preset CRUD body') 1 'malformed preset CRUD status field'
+        $badCrudCode = Get-JsonChild $badCrudJson 'code' 'malformed preset CRUD body'
+        Assert-True ($badCrudCode -eq 'BAD_REQUEST') "malformed $($crudCase.Path) code = '$badCrudCode' (expected BAD_REQUEST)"
+    }
+
+    foreach ($crudPath in @('addPresetQueue', 'deletePresetQueue', 'editPresetQueue')) {
+        $crudAnon = Send-Raw ("/building/" + $crudPath) '{"slotId":"slot_34","index":0}' @{ uid = 'judy'; seqnum = '1' }
+        Assert-True ($crudAnon.Status -eq 401) "unauthenticated $crudPath status $($crudAnon.Status) (expected 401)"
+    }
+    Write-Step "presetCrud ok: add/edit/delete 200 identity no-ts in $crudAddMs/$crudEditMs/$($crudDelMs) ms (sync $($crudSyncMs+$crudSync2Ms+$crudSync3Ms) ms), no-op empty deltas, 400 BAD_REQUEST 5/5, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -1225,6 +1380,7 @@ snapshot_interval_ms = 0
         "roomLifecycle: upgrade max/unknown empty delta (up=$($upMs) ms); complete 202 event=$lifeBoundary (comp=$($compMs) ms); CONTROL rejected, DORM downgraded, POWER rejected; syncData persists; 400 BAD_REQUEST 7/7, 401 anon; " +
         "batchRestChar: slot_15 [141,11,22] -> [141,-1,22] in $($restMs) ms (200 not 202, sync $($restSyncMs) ms), empty body byte-exact no-op; 400 BAD_REQUEST 5/5, 401 anon; " +
         "usePreset: slot_34 -> [170,190,128,278,307] in $($presetMs) ms (202, sync $($presetSyncMs) ms); slot_36/{} no-op (noop $presetNoopMs ms, empty $presetEmptyMs ms) rosters unchanged; 400 BAD_REQUEST 4/4, 401 anon; " +
+        "presetCrud: add/edit/delete 2->1 groups 200 identity no-ts in $($crudAddMs)/$($crudEditMs)/$($crudDelMs) ms (sync $($crudSyncMs+$crudSync2Ms+$crudSync3Ms) ms); {} / no-queue / same-value empty delta; 400 BAD_REQUEST 5/5, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

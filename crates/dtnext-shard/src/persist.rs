@@ -48,6 +48,12 @@ pub const OP_BATCH_REST_CHAR: u16 = 12;
 
 /// 模块 #2：/building/useOnePresetQueue（应用心情比例最高的预设队列）。
 pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
+/// 模块 #2：/building/addPresetQueue（payload = {slotId,charInstIdList?}，ts=请求 now）。
+pub const OP_ADD_PRESET_QUEUE: u16 = 14;
+/// 模块 #2：/building/deletePresetQueue（payload = {slotId,index?}，ts=请求 now）。
+pub const OP_DELETE_PRESET_QUEUE: u16 = 15;
+/// 模块 #2：/building/editPresetQueue（payload = {slotId,index?,queue}，ts=请求 now）。
+pub const OP_EDIT_PRESET_QUEUE: u16 = 16;
 /// WAL 操作码：building/changeManufactureSolution（payload = {roomSlotId,targetFormulaId,solutionCount}）。
 pub const OP_CHANGE_MANUFACTURE_SOLUTION: u16 = 7;
 /// 建造房间（payload {roomSlotId, roomId}；重放按条件重新判定，成本扣减幂等来自状态）。

@@ -234,7 +234,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
 
-## M2：building 模块（第一 … 第十一切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间 + 房间生命周期 + 批量休息 + 预设队列）
+## M2：building 模块（第一 … 第十二切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间 + 房间生命周期 + 批量休息 + 预设队列使用 + 预设队列增删改）
 
 - 契约：`contracts/endpoints.json` 的 building-sync 已标 implemented；`POST /building/sync` 请求为空对象，
   响应 `{"ts":N,"playerDataDelta":{"modified":{"building":<完整分区>,"event":{"building":T}},"deleted":{}}}`。
@@ -402,6 +402,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - WAL 记录 `OP_USE_ONE_PRESET_QUEUE=13`（payload `{slotId}`，重放=同一状态重挑并应用，幂等）；
   - 单次延迟（debug、真实存档、冻结时钟、单连接）：GET server_time 基线 0.94ms；**首次** 43.8ms（玩家首次物化）、
     同组再应用（no-op delta）**p50 1.06ms / p99 1.65ms**、无 presetQueue 的槽位 p50 0.70ms。
+- 第十二切片：预设队列增删改 `POST /building/addPresetQueue` + `/building/deletePresetQueue` + `/building/editPresetQueue`
+  （`dtnext-rules::room::{add_preset_queue,delete_preset_queue,edit_preset_queue}`，语义对齐 DoctorateTs
+  `building/logic/misc.ts:79/:103/:123`；三条路由 `routes.ts:553/561/569` 都是 `res.send` ⇒ **200** 不是 202）：
+  - 契约：三条都是客户端 exact 匹配（`BuildingAddPresetQueueRequest{slotId}`、
+    `BuildingDeletePresetQueueRequest{slotId,index}`、`BuildingEditPresetQueueRequest{slotId,index,queue:List<int>}`），
+    无需手工覆盖；body 为 optional-object（`slot_id` 别名 `slotId|roomSlotId`、`index`、`queue` 别名 `queue|charInstIdList`），
+    响应 `{"playerDataDelta":{...}}`、无 ts、identity 不 gzip；
+  - 语义：槽位不存在 / 槽位的 `roomSlots[slot].roomId` 为空 / `rooms[roomType][slotId]` 对象缺失都 no-op
+    （参考 `_roomPresetQueue` 返回 null 且不会顺手创建房间对象）；add 把**当前排班**整组追加（可用 `charInstIdList` 覆盖），
+    delete/edit 默认 `index=0`、越界 no-op；edit 缺 `queue` 直接返回；
+  - 同值写入不标脏（`changed=false`，delta 里不出现 building 分区），所以重复 edit 同一组是空 delta；
+  - 官方线格式 `room.presetQueue` 只有干员组数组，**没有名称/锁定**；参考实现的 `building.presetQueues[slot].name/locked`
+    是私服扩展（换名/锁定/预设队列 UI 增删），本切片不实现；`_recomputeCharScales` 同样未实现（同前几切片）；
+  - 真实存档：slot_34 CONTROL `[[170,190,128,278,307]]`、排班 `[170,307,190,128,278]`；
+    add（带显式列表 `[11,22,-1,-1,-1]`）→ 两组 → edit index 1 → `[5,6,-1,-1,-1]` → delete index 1 → 回到一组；
+  - WAL 记录 `OP_ADD_PRESET_QUEUE=14`（payload `{slotId,charInstIdList?}`）、`OP_DELETE_PRESET_QUEUE=15`（`{slotId,index?}`）、
+    `OP_EDIT_PRESET_QUEUE=16`（`{slotId,index?,queue}`），重放=同一状态重放同一操作（幂等）；
+  - 单次延迟（debug、真实存档、冻结时钟、单连接、uid judy）：GET server_time 基线 0.97ms；**首次** 44.1ms（玩家首次物化）；
+    editPresetQueue（真改状态）**p50 0.62ms / p99 1.05ms**、add+delete 一对 p50 1.25ms、越界 delete no-op p50 0.57ms。
 - 契约类型：两条路径的类名与路径词序不一致，启发式类型映射匹配不到：`/building/changeManufactureSolution` 的客户端类名
   省略了 `Solution`（4 词路径对 3 词类名）、`/building/completeUpgradeRoom` 的类名是
   `BuildingUpgradeCompleteRoom*`（词序倒置）。第七切片给 type-map-gen 加 **手工覆盖通道**
@@ -451,7 +470,14 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   未知槽位/空队列 no-op、同组再应用幂等），`crates/dtnext-shard/tests/use_preset_queue.rs`（4 个：真实存档——
   slot_34 应用后重排 + delta、slot_36 训练位排除后空 delta、未知槽位/无队列空 delta、drop 模拟崩溃后 WAL 重放）、
   `crates/dtnext-net/tests/use_preset_queue_http.rs`（4 个：202 + 路径 delta 无 gzip、空 body 空 delta、4 种畸形 body 400、401）；
-  `dtnext-contract` 现共 32 个契约测试（新增手工覆盖标记 for useOnePresetQueue + 端点接线/空体可解析/别名）。
+  第十二切片：`dtnext-rules/src/room.rs` 内置 7 个预设队列增删改单测（add 追加当前排班、add 显式列表给缺失队列建组、
+  未建造/未知槽 no-op 且不标脏、delete 默认下标与指定下标、越界 delete 不变、edit 覆盖组/缺 queue 跳过/越界跳过、
+  同值 edit 不标脏），`crates/dtnext-shard/tests/preset_queue_crud.rs`（5 个：真实存档——add 追加当前排班 + syncData、
+  delete/edit 下标语义与越界空 delta、同值 edit 空 delta、drop 模拟崩溃后 WAL 重放、两玩家队列互不影响）、
+  `crates/dtnext-net/tests/preset_queue_crud_http.rs`（4 个：200 + delta 无 gzip 且无 ts、空体/别名/缺 queue/同值 edit 空 delta、
+  6 种畸形 body 400、三端点 401）；
+  `dtnext-contract` 现共 33 个契约测试（新增手工覆盖标记 for useOnePresetQueue + 端点接线/空体可解析/别名 + 预设队列 CRUD 接线）。
+  全仓 **263 passed / 0 failed / 52 suites**。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -484,7 +510,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
   （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
 - 尚未做：其余房间交互端点（accelerateOrder/deliveryOrder/
-  settleSale/clue 系列、预设队列增删改（add/delete/editPresetQueue）等，参考实现共 64 个 building POST 端点，现已实现 11 个）、
+  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 14 个）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## 模块 #1：/user/useItem（M0）
@@ -557,10 +583,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   标了 `compat`——这条差异现在被数据记录，而不是埋在代码注释里。
 - 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`；
   `contract.ps1 -Report` 追加类型映射统计（348 路径 / 173 请求+响应 / 166 未匹配 / ground truth 13/13）。
-- 当前 18 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
+- 当前 21 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar/building-batchRestChar/
   building-changeManufactureSolution/building-buildRoom/building-upgradeRoom/building-completeUpgradeRoom/
-  building-degradeRoom/building-useOnePresetQueue 均已实现（16 个覆盖到客户端服务码）。
+  building-degradeRoom/building-useOnePresetQueue/building-addPresetQueue/building-deletePresetQueue/
+  building-editPresetQueue 均已实现（19 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 - **客户端类型映射抽取（B 第四步）**：新增 `tools/type-map-gen`，扫客户端反编译树（Cpp2Il 产物：方法体被抹掉、
   调用点没有字面量，所以只靠路径/类名约定 + 极稀疏的 `BindToResponse<T>("path",…)` 字面量做证据），产出
@@ -637,7 +664,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 
 - [x] 契约：building-sync + building-settleManufacture + building-assignChar + building-batchChangeWorkChar +
   building-changeManufactureSolution + building-buildRoom + building-upgradeRoom + building-completeUpgradeRoom +
-  building-degradeRoom + building-batchRestChar + building-useOnePresetQueue implemented（contract-gen 重新生成，18 端点 / 16 覆盖服务码）
+  building-degradeRoom + building-batchRestChar + building-useOnePresetQueue +
+  building-addPresetQueue/deletePresetQueue/editPresetQueue implemented（contract-gen 重新生成，21 端点 / 19 覆盖服务码）
 - [x] `/building/sync` 第一切片：完整 building + 强制 `event.building` + 时间线 tick + (ts, version) 缓存
 - [x] 第二切片：制造站生产累计（`building_data.ManufactFormulas` 14 条；processPoint/remain/output + lastUpdateTime + 重算倒计时）
 - [x] 第三切片：`/building/settleManufacture`（产出入包、扣材料/金币、部分结算、免费配方 supplement 补货、WAL 重放）
@@ -656,20 +684,28 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   7 单测 + 5 分片 + 4 HTTP + 2 契约测试；batchRestChar 类型映射手工覆盖）
 - [x] 第十一切片：`/building/useOnePresetQueue`（挑平均心情比例最高的预设组并应用、训练位/涣散组排除、202 + delta、
   目标房间整体替换 + 其它房间清位、真实存档 slot_34 重排 / slot_36 空 delta、WAL 重放；4 单测 + 4 分片 + 4 HTTP + 2 契约测试）
+- [x] 第十二切片：`/building/addPresetQueue` + `/deletePresetQueue` + `/editPresetQueue`（追加当前排班/按下标删改、
+  越界与缺 queue no-op、同值不标脏、官方线格式无名称/锁定、200 + delta、WAL op=14/15/16；
+  7 单测 + 5 分片 + 4 HTTP + 1 契约测试）
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
-  OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM
+  OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
+  OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
-- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + rest 7 + preset 4 + change_solution 6 + construction 8 + lifecycle 10 + reset 1、
-  shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4 + assign_char 5 + batch_change_work_char 5 +
-  batch_rest_char 5 + use_preset_queue 4 + change_solution 4 + build_room 5 + room_lifecycle 5、net building_flow 1 + settle_http 4 +
-  assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 + use_preset_queue_http 4 + change_solution_http 4 + build_room_http 4 +
-  room_lifecycle_http 5、contract 32（全仓 **246 passed / 0 failed / 50 suites**，提交前实测）
+- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + rest 7 + preset 4 + preset_crud 7 + change_solution 6 + construction 8 +
+  lifecycle 10 + reset 1、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4 + assign_char 5 +
+  batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
+  room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
+  use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
+  contract 33（全仓 **263 passed / 0 failed / 52 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
-  第十/十一切片 rest + preset 段：rest 200 + 空体 no-op + 400/401；preset slot_34 202 重排、slot_36 与空体 no-op、400/401）
+  第十/十一切片 rest + preset 段：rest 200 + 空体 no-op + 400/401；preset slot_34 202 重排、slot_36 与空体 no-op、400/401；
+  第十二切片 preset-CRUD 段（judy 新 uid）：add 20-13ms（200、identity、无 ts、delta presetQueue 两组）、edit index 1 → [5,6,-1,-1,-1] 2-10ms、
+  delete 别名 roomSlotId 8ms 回到一组、syncData 逐项核对、空体/缺 queue/同值 200 空 modified、5 种畸形 body 400 BAD_REQUEST、
+  三路径无 secret 401（startup 332-420ms））
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
-  预设队列增删改 add/delete/editPresetQueue）→
+  预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
