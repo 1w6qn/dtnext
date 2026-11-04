@@ -3,7 +3,7 @@ param([switch]$Check, [switch]$Report)
 . (Join-Path $PSScriptRoot 'env.ps1')
 $proj = Split-Path -Parent $PSScriptRoot
 Set-Location $proj
-$args2 = @('run', '-q', '-p', 'contract-gen', '--', '--manifest', 'contracts/endpoints.json', '--surface', 'contracts/service-codes.json', '--out', 'crates/dtnext-contract/src/generated.rs')
+$args2 = @('run', '-q', '-p', 'contract-gen', '--', '--manifest', 'contracts/endpoints.json', '--surface', 'contracts/service-codes.json', '--type-map', 'contracts/type-map.json', '--errors', 'contracts/errors.json', '--out', 'crates/dtnext-contract/src/generated.rs')
 if ($Check) { $args2 += '--check' }
 if ($Report) { $args2 += '--report' }
 & cargo @args2

@@ -116,7 +116,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::SyncStatus => {
             let ts = clock.server_time_seconds();
@@ -127,7 +127,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::SyncPushMessage => {
             let ts = clock.server_time_seconds();
@@ -138,7 +138,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::BuildingSync => {
             let ts = clock.server_time_seconds();
@@ -150,7 +150,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::SettleManufacture => {
             let Some(req) = dtnext_contract::request::BuildingSettleManufactRequest::parse(&body).ok()
@@ -167,7 +167,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::BuildRoom => {
             let Some(req) = dtnext_contract::request::BuildingBuildRoomRequest::parse(&body).ok()
@@ -184,7 +184,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::UpgradeRoom => {
             let Some(req) = dtnext_contract::request::BuildingUpgradeRoomRequest::parse(&body).ok()
@@ -201,7 +201,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::CompleteUpgradeRoom => {
             let now = clock.server_time_seconds();
@@ -213,7 +213,7 @@ async fn handle(
             })
             .await;
             // 参考实现 res.status(202).send(player.delta)：202 + delta（无 ts、不 gzip）。
-            Ok(shard_accepted(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::DegradeRoom => {
             let Some(req) = dtnext_contract::request::BuildingDegradeRoomRequest::parse(&body).ok()
@@ -229,7 +229,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::AssignChar => {
             let Some(req) = dtnext_contract::request::BuildingAssignCharRequest::parse(&body).ok() else {
@@ -245,7 +245,7 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::BatchChangeWorkChar => {
             let Some(req) =
@@ -264,7 +264,7 @@ async fn handle(
             })
             .await;
             // 参考实现用 202 Accepted（客户端只读 body）。
-            Ok(shard_accepted(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::BatchRestChar => {
             let Some(req) =
@@ -282,7 +282,7 @@ async fn handle(
             })
             .await;
             // 参考实现返回 200（/building/batchChangeWorkChar 才是 202）。
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::UseOnePresetQueue => {
             let Some(req) =
@@ -300,7 +300,7 @@ async fn handle(
             })
             .await;
             // 参考实现用 202 Accepted（客户端只读 body）。
-            Ok(shard_accepted(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::AddPresetQueue => {
             let Some(req) = dtnext_contract::request::BuildingAddPresetQueueRequest::parse(&body)
@@ -319,7 +319,7 @@ async fn handle(
             })
             .await;
             // 参考实现 200 + delta（routes.ts:553）。
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::DeletePresetQueue => {
             let Some(req) =
@@ -338,7 +338,7 @@ async fn handle(
             })
             .await;
             // 参考实现 200 + delta（routes.ts:561）。
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::EditPresetQueue => {
             let Some(req) =
@@ -358,7 +358,7 @@ async fn handle(
             })
             .await;
             // 参考实现 200 + delta（routes.ts:569）。
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::ChangeManufactureSolution => {
             let Some(req) =
@@ -378,7 +378,7 @@ async fn handle(
             })
             .await;
             // 参考实现用 200 + {change, ...delta}。
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::UseItem => {
             let Some(req) = dtnext_contract::request::UseItemRequest::parse(&body).ok() else {
@@ -401,7 +401,7 @@ async fn handle(
                 Ok(result) => Some(result),
                 Err(_) => None,
             };
-            Ok(shard_response(out))
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::ServerTime | Handler::ServerTimeAuth => Ok(not_found(&method, &path)),
     }
@@ -422,12 +422,7 @@ fn contract_endpoint(
 
 /// 统一的 400 响应体（与旧行为逐字节一致）。
 fn bad_request() -> Response<Full<Bytes>> {
-    json_status(
-        StatusCode::BAD_REQUEST,
-        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
-            .as_bytes()
-            .to_vec(),
-    )
+    error_response(dtnext_contract::errors::BAD_REQUEST)
 }
 /// 校验请求凭据并返回玩家 uid。
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
@@ -460,51 +455,37 @@ where
     rx.await.ok()
 }
 
-/// 把分片结果写成 HTTP 响应。
-fn shard_response(result: Option<ShardResult>) -> Response<Full<Bytes>> {
-    match result {
-        Some(Ok(reply)) => json_encoded(reply.bytes, reply.gzip),
-        Some(Err(err)) => json_status(
-            StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            err.body.to_vec(),
-        ),
-        None => service_unavailable(),
-    }
+/// 统一错误响应：状态码与 body 都来自契约表（contracts/errors.json）。
+fn error_response(def: dtnext_contract::errors::ErrorDef) -> Response<Full<Bytes>> {
+    json_status(
+        StatusCode::from_u16(def.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        def.body.as_bytes().to_vec(),
+    )
 }
 
 fn service_unavailable() -> Response<Full<Bytes>> {
-    json_status(
-        StatusCode::SERVICE_UNAVAILABLE,
-        r#"{"status":503,"msg":"shard unavailable"}"#
-            .to_string()
-            .into_bytes(),
-    )
+    error_response(dtnext_contract::errors::SHARD_UNAVAILABLE)
 }
 
 fn unauthorized() -> Response<Full<Bytes>> {
-    json_status(
-        StatusCode::UNAUTHORIZED,
-        r#"{"status":401,"msg":"未登录（缺少 secret）"}"#
-            .to_string()
-            .into_bytes(),
-    )
+    error_response(dtnext_contract::errors::MISSING_SECRET)
 }
 
-/// 把分片结果写成 202 Accepted（building 批量端点对齐参考实现的 202）。
-fn shard_accepted(result: Option<ShardResult>) -> Response<Full<Bytes>> {
+/// 把分片结果写成 HTTP 响应（成功状态码取自契约表：200 普通 / 202 building 批量端点）。
+fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
+    let success = if status == 202 {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
     match result {
-        Some(Ok(reply)) => json_encoded_status(StatusCode::ACCEPTED, reply.bytes, reply.gzip),
+        Some(Ok(reply)) => json_encoded_status(success, reply.bytes, reply.gzip),
         Some(Err(err)) => json_status(
             StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             err.body.to_vec(),
         ),
         None => service_unavailable(),
     }
-}
-
-/// 按需 gzip 的 JSON 响应（客户端按魔数嗅探解压）。
-fn json_encoded(body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
-    json_encoded_status(StatusCode::OK, body, gzip)
 }
 
 /// 指定状态码的按需 gzip JSON 响应。

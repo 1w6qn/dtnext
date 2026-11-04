@@ -10,6 +10,7 @@
       "response": "LoginResponse",
       "envelope": "plain",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -36,6 +37,7 @@
       "response": "SyncDataResponse",
       "envelope": "init",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "handler": "sync-data",
@@ -49,6 +51,7 @@
       "response": "PlayerDeltaResponse",
       "envelope": "delta",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "handler": "sync-push-message",
@@ -63,6 +66,7 @@
       "response": "PlayerSyncStatusResponse",
       "envelope": "delta",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "handler": "sync-status",
@@ -76,6 +80,7 @@
       "response": "ServerTimeResponse",
       "envelope": "plain",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "handler": "server-time-auth",
@@ -91,6 +96,7 @@
       "response": "BuildingAddPresetQueueResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -129,6 +135,7 @@
       "response": "BuildingAssignCharResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -163,6 +170,7 @@
       "response": "BuildingBatchChangeWorkCharResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 202,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -202,6 +210,7 @@
       "response": "BuildingBatchChangeRestCharResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -231,6 +240,7 @@
       "response": "BuildingBuildRoomResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -265,6 +275,7 @@
       "response": "BuildingChangeManufactResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -307,6 +318,7 @@
       "response": "BuildingUpgradeCompleteRoomResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 202,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -324,6 +336,7 @@
       "response": "BuildingDegradeRoomResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -358,6 +371,7 @@
       "response": "BuildingDeletePresetQueueResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -395,6 +409,7 @@
       "response": "BuildingEditPresetQueueResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -442,6 +457,7 @@
       "response": "BuildingSettleManufactResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -476,6 +492,7 @@
       "response": "BuildingSyncResponse",
       "envelope": "delta",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "traffic-top",
       "handler": "building-sync",
@@ -489,6 +506,7 @@
       "response": "BuildingUpgradeRoomResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -523,6 +541,7 @@
       "response": "BuildingUsePresetQueueResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 202,
       "state": "implemented",
       "source": "client-observed",
       "body": {
@@ -551,6 +570,7 @@
       "response": "ServerTimeResponse",
       "envelope": "plain",
       "priority": 0,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "handler": "server-time",
@@ -566,6 +586,7 @@
       "response": "UseItemResponse",
       "envelope": "delta",
       "priority": 1,
+      "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {

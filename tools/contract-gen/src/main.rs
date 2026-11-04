@@ -24,6 +24,9 @@ struct Args {
     /// 客户端路径 -> 请求/响应类映射（type-map-gen 生成）：用于类型名校验。
     #[arg(long, default_value = "contracts/type-map.json")]
     type_map: PathBuf,
+    /// 统一错误响应清单（code -> HTTP status + body）：生成 dtnext_contract::errors。
+    #[arg(long, default_value = "contracts/errors.json")]
+    errors: PathBuf,
     /// 只校验输出是否与生成结果一致（不一致退出码 1）
     #[arg(long)]
     check: bool,
@@ -327,6 +330,9 @@ struct EndpointDef {
     envelope: String,
     #[serde(default)]
     priority: u8,
+    /// 成功响应状态码（200 普通端点 / 202 building 批量端点）。
+    #[serde(default = "default_status")]
+    status: u16,
     #[serde(default = "default_state")]
     state: String,
     #[serde(default)]
@@ -354,6 +360,31 @@ fn default_auth() -> bool {
 
 fn default_state() -> String {
     "planned".to_string()
+}
+
+fn default_status() -> u16 {
+    200
+}
+
+/// 统一错误响应清单（contracts/errors.json）：生成 `dtnext_contract::errors`。
+#[derive(Debug, Deserialize)]
+struct ErrorsFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    errors: Vec<ErrorDefJson>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ErrorDefJson {
+    /// 大写蛇形错误码（如 BAD_REQUEST）。
+    code: String,
+    /// HTTP 状态码（4xx/5xx）。
+    status: u16,
+    /// 响应体（与旧实现逐字节一致的 JSON 文本）。
+    body: String,
+    #[serde(default)]
+    note: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -448,6 +479,8 @@ struct Row {
     response: String,
     envelope: Envelope,
     priority: u8,
+    /// 成功响应状态码（200 / 202）。
+    status: u16,
     implemented: bool,
     source: String,
     body: Option<BodyRow>,
@@ -545,6 +578,20 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             Some("internal") => "internal".to_string(),
             Some(other) => bail!("endpoint {} has unsupported type source: {other}", e.path),
         };
+        if !matches!(e.status, 200 | 202) {
+            bail!(
+                "endpoint {} declares unsupported success status {} (only 200/202 supported)",
+                e.path,
+                e.status
+            );
+        }
+        if e.state != "implemented" && e.status != 200 {
+            bail!(
+                "planned endpoint {} must not declare a non-200 success status ({})",
+                e.path,
+                e.status
+            );
+        }
         rows.push(Row {
             service: normalize_service(&e.service),
             path: e.path.clone(),
@@ -553,6 +600,7 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             response: e.response.clone(),
             envelope,
             priority: e.priority,
+            status: e.status,
             implemented: e.state == "implemented",
             source: e.source.clone(),
             body,
@@ -577,6 +625,41 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             .then(a.service.cmp(&b.service))
     });
     Ok(rows)
+}
+
+/// 校验错误响应清单：错误码唯一、状态码是 4xx/5xx、body 是 JSON 对象且 `code` 字段与 code 一致。
+fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorDefJson>> {
+    let mut out = Vec::with_capacity(file.errors.len());
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for def in &file.errors {
+        if !is_service_code_name(&def.code) {
+            bail!("error code must be UPPER_SNAKE ascii: {}", def.code);
+        }
+        if !seen.insert(def.code.clone()) {
+            bail!("duplicate error code: {}", def.code);
+        }
+        if !(400..=599).contains(&def.status) {
+            bail!("error {} has a non-error HTTP status {}", def.code, def.status);
+        }
+        if def.body.trim().is_empty() {
+            bail!("error {} has an empty body", def.code);
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&def.body)
+            .with_context(|| format!("error {} body is not JSON: {}", def.code, def.body))?;
+        let Some(object) = parsed.as_object() else {
+            bail!("error {} body must be a JSON object", def.code);
+        };
+        if !object.contains_key("msg") {
+            bail!("error {} body must carry a msg field", def.code);
+        }
+        match object.get("code").and_then(|value| value.as_str()) {
+            Some(code) if code == def.code => {}
+            Some(code) => bail!("error {} body declares code {code}", def.code),
+            None => {}
+        }
+        out.push(def.clone());
+    }
+    Ok(out)
 }
 
 fn normalize_surface_path(raw: &str) -> String {
@@ -861,6 +944,8 @@ fn render(
     surface: &[SurfaceRow],
     surface_version: u32,
     type_map: &TypeMapFile,
+    errors: &[ErrorDefJson],
+    errors_version: u32,
 ) -> Result<String> {
     let rows = build_rows(manifest)?;
     let mut out = String::new();
@@ -876,6 +961,7 @@ fn render(
         type_map.stats.bind_hits
     ));
     out.push_str(&format!("//! type-map source: {}\n", type_map.source));
+    out.push_str(&format!("//! errors manifest schema_version = {}\n", errors_version));
     out.push_str(&format!(
         "//! client scan: {} files / {} classes / {} paths unmatched\n",
         type_map.stats.files, type_map.stats.classes, type_map.stats.unmatched
@@ -914,6 +1000,8 @@ fn render(
     out.push_str("    pub response: &'static str,\n");
     out.push_str("    pub envelope: EnvelopeKind,\n");
     out.push_str("    pub priority: u8,\n");
+    out.push_str("    /// 成功响应的 HTTP 状态码（200 普通端点 / 202 building 批量端点）。\n");
+    out.push_str("    pub status: u16,\n");
     out.push_str("    pub implemented: bool,\n");
     out.push_str("    pub source: &'static str,\n");
     out.push_str("    pub handler: Option<Handler>,\n");
@@ -936,8 +1024,8 @@ fn render(
             None => "None".to_string(),
         };
         out.push_str(&format!(
-            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?}, handler: {}, auth: {}, client_surface: {}, client_types: {} }},\n",
-            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source, handler, r.auth, r.client_surface, r.type_source == "client"
+            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, status: {}, implemented: {}, source: {:?}, handler: {}, auth: {}, client_surface: {}, client_types: {} }},\n",
+            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, handler, r.auth, r.client_surface, r.type_source == "client"
         ));
     }
     out.push_str("];\n\n");
@@ -960,6 +1048,7 @@ fn render(
     out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
     render_surface(surface, &mut out);
     render_types(type_map, &mut out);
+    render_errors(errors, &mut out);
     render_requests(&rows, &mut out)?;
     Ok(out)
 }
@@ -1037,6 +1126,33 @@ fn render_types(type_map: &TypeMapFile, out: &mut String) {
 }
 
 /// 生成 surface 模块：客户端全量 ServiceCode 与覆盖标记。
+/// 生成 errors 模块：统一错误响应（code -> HTTP status + body），dtnext-net 直接引用。
+fn render_errors(errors: &[ErrorDefJson], out: &mut String) {
+    out.push_str("/// 统一错误响应：由 contracts/errors.json 生成，dtnext-net 按 code 取用。\n");
+    out.push_str("pub mod errors {\n");
+    out.push_str("    /// 一条错误响应定义（body 与旧实现逐字节一致）。\n");
+    out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("    pub struct ErrorDef {\n        pub code: &'static str,\n        pub status: u16,\n        pub body: &'static str,\n    }\n\n");
+    for def in errors {
+        let note = if def.note.is_empty() { def.code.as_str() } else { def.note.as_str() };
+        out.push_str(&format!("    /// {note}\n"));
+        out.push_str(&format!(
+            "    pub const {}: ErrorDef = ErrorDef {{ code: {:?}, status: {}, body: {:?} }};\n\n",
+            def.code, def.code, def.status, def.body
+        ));
+    }
+    out.push_str("    /// 全部错误定义。\n");
+    out.push_str("    pub const ALL: &[ErrorDef] = &[");
+    let names: Vec<&str> = errors.iter().map(|def| def.code.as_str()).collect();
+    out.push_str(&names.join(", "));
+    out.push_str("];\n\n");
+    out.push_str("    /// 按错误码查找。\n");
+    out.push_str("    pub fn find(code: &str) -> Option<&'static ErrorDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
+    out.push_str("    /// 错误响应体字节（直接写进 HTTP 响应）。\n");
+    out.push_str("    pub fn body_bytes(def: ErrorDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n");
+    out.push_str("}\n\n");
+}
+
 fn render_surface(surface: &[SurfaceRow], out: &mut String) {
     out.push_str("\n/// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。\n");
     out.push_str("/// implemented 表示该路径已被端点表实现（不是 planned）。\n");
@@ -1159,12 +1275,24 @@ fn main() -> Result<()> {
     let type_map: TypeMapFile =
         serde_json::from_str(&type_map_text).context("parse type map json")?;
     validate_types(&rows, &type_map)?;
+    let errors_text = std::fs::read_to_string(&args.errors)
+        .with_context(|| format!("read errors manifest {}", args.errors.display()))?;
+    let errors_file: ErrorsFile =
+        serde_json::from_str(&errors_text).context("parse errors manifest json")?;
+    let errors = build_errors(&errors_file)?;
 
     if args.report {
         return print_report(&surface, &rows, &surface_file, &type_map);
     }
 
-    let rendered = render(&manifest, &surface, surface_file.version, &type_map)?;
+    let rendered = render(
+        &manifest,
+        &surface,
+        surface_file.version,
+        &type_map,
+        &errors,
+        errors_file.version,
+    )?;
 
     if args.check {
         let existing = std::fs::read_to_string(&args.out).unwrap_or_default();
@@ -1175,11 +1303,12 @@ fn main() -> Result<()> {
             );
         }
         println!(
-            "contract-gen: up to date ({} endpoints, {} service codes, {} covered, {} type mappings)",
+            "contract-gen: up to date ({} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions)",
             manifest.endpoints.len(),
             surface.len(),
             surface.iter().filter(|code| code.implemented).count(),
-            type_map.mappings.len()
+            type_map.mappings.len(),
+            errors.len()
         );
         return Ok(());
     }
@@ -1189,12 +1318,13 @@ fn main() -> Result<()> {
     }
     std::fs::write(&args.out, &rendered)?;
     println!(
-        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered, {} type mappings)",
+        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered, {} type mappings, {} error definitions)",
         args.out.display(),
         manifest.endpoints.len(),
         surface.len(),
         surface.iter().filter(|code| code.implemented).count(),
-        type_map.mappings.len()
+        type_map.mappings.len(),
+        errors.len()
     );
     Ok(())
 }
