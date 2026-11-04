@@ -1068,7 +1068,7 @@ pub fn recompute_char_scales(
     let resource_pool = crate::resource_points::resource_pool_from_active(state, &room_slots, &active);
 
     // 房间生产系数投影（speed / laborSpeed）：官方下发的值会随换班变化，喂给客户端显示。
-    crate::room_speed::write_from_active(state, &room_slots, &active, &resource_pool)?;
+    crate::room_speed::write_from_active(state, &room_slots, &active, &resource_pool, Some(package), &char_ids)?;
 
     // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
     crate::resource_points::write_from_active(state, &room_slots, &active)?;

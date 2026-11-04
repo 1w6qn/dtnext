@@ -166,10 +166,17 @@ async fn removing_the_robot_holder_drops_speed_and_point() {
     let buff = &modified["building"]["rooms"]["MANUFACTURE"]["slot_25"]["buff"];
     assert_eq!(buff["point"]["bd_malist"], serde_json::json!(0), "资源点归零");
     assert_eq!(buff["speed"], serde_json::json!(0.58), "0.78 - 0.20（4 组机器人 x 5%）");
+    // 至简同时是杜林族：撤下后 `trade_ord_line_durin` 少一条赤金产线，贸易站订单效率回落。
+    assert_eq!(
+        modified["building"]["rooms"]["TRADING"]["slot_6"]["buff"]["speed"],
+        serde_json::json!(0.28),
+        "赤金线 4 -> 3：冰酿 2x5% + 图耶 5% + 绮良 5% + 基础 3%"
+    );
 
     let synced = sync_data(&router, "alice").await;
     assert_eq!(point_of(&synced, "MANUFACTURE", "slot_25", "bd_malist"), Some(0));
     assert_eq!(speed_of(&synced, "MANUFACTURE", "slot_25"), Some(0.58));
+    assert_eq!(speed_of(&synced, "TRADING", "slot_6"), Some(0.28));
 
     drop(router); // 崩溃语义：只 flush WAL，不写快照
     let restarted = spawn(seed, Arc::clone(&pkg), Some(&log_dir));
@@ -179,6 +186,7 @@ async fn removing_the_robot_holder_drops_speed_and_point() {
         Some(0.58),
         "WAL 重放后消费端投影保持"
     );
+    assert_eq!(speed_of(&synced, "TRADING", "slot_6"), Some(0.28));
     drop(restarted);
     let _ = std::fs::remove_dir_all(&log_dir);
 }

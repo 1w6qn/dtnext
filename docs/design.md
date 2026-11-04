@@ -663,6 +663,11 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
     与 `manu_formula_spd*` 两族（真实存档 slot_25 的 0.78 = 0.30+0.25+64/16×5%+0.03）。
     真实存档 9 间（制造 2、贸易 2、发电 3、人力 1、训练 1）0 写入；`sSpeed` 特殊分流（slot_5）与赤金生产线
     计数（slot_6）整间透传；会客室口径不同（官方 0）不投影。替换资源点持有者后 speed 与 `buff.point` 同步变化。
+  - **贸易站赤金生产线**（同一模块）：`trade_ord_spd&gold` / `trade_ord_line_gold` 的「每有 N 条赤金生产线 +M%」按产线数折算，
+    产线数 = 制造站中 `formulaId` 配方 `BuffType == "M_GOLD"` 的房间数 + `trade_ord_line_durin` 提供者按**杜林族在岗人数**
+    折算（名单来自 `gamedata_const.TermDescriptionDict` 的 `cc.tag.durin` 描述，每名 1 条、上限 4；不按 GroupId/Tag 判族）。
+    真实存档 slot_6 官方 0.48 = 冰酿 4×5% + 图耶 5%+15% + 绮良 5% + 基础 3%，本模块独立算出同一值（投影 0 写入）；
+    绮良「额外提供 2 条」不反馈进计数（若反馈会得 0.55/0.58，与官方矛盾）。slot_25 配方改非赤金或撤下至简 → slot_6 0.28。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -674,8 +679,8 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
   房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）；
   资源点生产端只在加工站概率条件里按需调用（真实存档空加工站不触发）；资源点消费端进换班热路径后再 +18%
-  （0.477 ms/次，同机基线 0.405：池汇总 ~24µs + speed 写入 ~25µs）。
-- **未实现**：贸易站赤金生产线计数族（`trade_ord_spd&gold`/`trade_ord_line_*`）与 `sSpeed` 特殊分流、
+  （0.477 ms/次，同机基线 0.405：池汇总 ~24µs + speed 写入 ~25µs）；赤金生产线族复用同一扫描，稳态 0.335–0.388 ms/op（同机噪声区间，无主测回归）。
+- **未实现**：`sSpeed` 特殊分流（weedy 类「使他人生产力归零」）、
   合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
   `dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
   中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
