@@ -287,7 +287,11 @@
               "musicId"
             ],
             "ty": "string",
-            "required": true
+            "required": true,
+            "check": {
+              "non_empty": true,
+              "len_max": 128
+            }
           }
         ]
       },
@@ -677,7 +681,10 @@
               "count"
             ],
             "ty": "i64",
-            "required": false
+            "required": false,
+            "check": {
+              "min": 1
+            }
           }
         ]
       },

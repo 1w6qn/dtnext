@@ -3,7 +3,7 @@
 //! 客户端路径 -> 请求/响应类映射由 contracts/type-map.json 生成到 `generated::types`。
 //!
 //! 目标（design §6）：请求/响应类型、校验器、编码器都由客户端契约生成；
-//! 当前已生成端点表、请求体解析、路由/handler 注册表、服务码覆盖表与类型映射表。
+//! 当前已生成端点表、请求体解析（含值域校验）、路由/handler 注册表、服务码覆盖表与类型映射表。
 
 pub mod body;
 pub mod generated;
@@ -845,5 +845,71 @@ mod tests {
             );
         }
         assert!(checked >= 15, "expected most delta endpoints to be checked, got {checked}");
+    }
+
+    /// 值域约束由 manifest 生成到 parse 里：违反 → 与类型错误同层的 400。
+    #[test]
+    fn value_checks_run_inside_generated_parsers() {
+        use crate::request::{
+            BuildingChangeBGMRequest, BuildingChangeManufactRequest, BuildingSettleManufactRequest,
+            BuildingUpgradeRoomRequest, UseItemRequest,
+        };
+
+        // useItem：cnt 必须 >= 1（参考实现对 0/负数是非法输入）。
+        let zero = UseItemRequest::parse(br#"{"itemId":"30011","instId":1,"cnt":0}"#);
+        assert!(
+            matches!(zero, Err(crate::body::BodyError::OutOfRange("cnt"))),
+            "cnt=0 must fail the range check, got {zero:?}"
+        );
+        let one = UseItemRequest::parse(br#"{"itemId":"30011","instId":1,"cnt":1}"#).unwrap();
+        assert_eq!(one.count, Some(1));
+        // 缺省仍然合法（由规则层给默认值）。
+        let missing = UseItemRequest::parse(br#"{"itemId":"30011","instId":1}"#).unwrap();
+        assert_eq!(missing.count, None);
+
+        // changeBGM：musicId 非空且不超过 128 字符。
+        for body in [
+            &br#"{"musicId":""}"#[..],
+            br#"{"musicId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+        ] {
+            let parsed = BuildingChangeBGMRequest::parse(body);
+            assert!(
+                matches!(parsed, Err(crate::body::BodyError::BadLength("musicId"))),
+                "{} must fail the length check, got {parsed:?}",
+                String::from_utf8_lossy(body)
+            );
+        }
+        let music = "bgm_".to_string() + &"x".repeat(124);
+        let ok = format!(r#"{{"musicId":"{music}"}}"#);
+        assert_eq!(
+            BuildingChangeBGMRequest::parse(ok.as_bytes())
+                .expect("128 chars is allowed")
+                .music_id
+                .chars()
+                .count(),
+            128
+        );
+
+        // 参考实现会 clamp 而不是报错的字段：负数必须照旧放行（不在传输入口拦截）。
+        assert_eq!(
+            BuildingChangeManufactRequest::parse(
+                br#"{"roomSlotId":"slot_25","targetFormulaId":"1","solutionCount":-1}"#
+            )
+            .expect("negative solutionCount is clamped downstream")
+            .solution_count,
+            -1
+        );
+        assert_eq!(
+            BuildingUpgradeRoomRequest::parse(br#"{"roomSlotId":"slot_25","targetLevel":-3}"#)
+                .expect("negative targetLevel is clamped downstream")
+                .target_level,
+            -3
+        );
+        assert_eq!(
+            BuildingSettleManufactRequest::parse(br#"{"roomSlotIdList":[],"supplement":-1}"#)
+                .expect("negative supplement is ignored downstream")
+                .supplement,
+            Some(-1)
+        );
     }
 }

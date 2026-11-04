@@ -360,9 +360,25 @@
 >   两条 GET server_time 断言 `data.serverTime` 是冻结值。
 > - 契约测试 `response_field_extraction_includes_initializers`、`implemented_delta_endpoints_declare_player_data_delta`。
 >
+> **B 第九步（2026-11-04）：请求体值域校验生成**. 值域约束从 handler/规则层搬进 manifest：
+>
+> - `contracts/endpoints.json` 的 `body.fields[].check` 支持 `min`/`max`（整数）与 `non_empty`/`len_max`（字符串）；
+>   `contract-gen` 生成到 parse 里：`crate::body::require_i64_in("cnt", body.i64(...)?, Some(1), None)?` 之类。
+> - 运行时 `dtnext_contract::body` 新增 `require_i64_in`/`require_i64_in_opt`/`require_string`/`require_string_opt`，
+>   `BodyError` 新增 `OutOfRange`/`BadLength`；违反约束与类型错误同层 → 400 `BAD_REQUEST`（body 逐字节一致），
+>   字符串长度按 `chars().count()`。
+> - 生成期 fail-closed：类型与约束组合不相容（str-or-number/列表带 check、str 带 min/max、int 带字符串约束）、
+>   `min > max`、`len_max = 0` 都让生成失败。
+> - 只对「参考实现会报错」的字段加约束：`/user/useItem.cnt >= 1`、`/building/changeBGM.musicId` 非空且 ≤128；
+>   参考实现 clamp/忽略的字段（settle supplement、changeManufactureSolution solutionCount、upgradeRoom targetLevel
+>   的负数）**故意不加**，保住既有钳制语义——契约测试同时断言「拒绝」与「放行」两侧。
+> - 测试：contract `value_checks_run_inside_generated_parsers`、`crates/dtnext-net/tests/body_checks_http.rs`
+>   （400 body 字节、鉴权优先、128 字符通过长度检查后落到业务错误）。
+>
 > 仍未做：响应**编码器**生成（字段清单与运行时形状一致性已有，缺 JSON 编码约定与 pivot 校验）、
-> 校验器（范围/枚举）、记录级/业务错误码枚举（`contracts/errors.json` 目前只覆盖传输层错误，业务 `result`
-> 仍由 handler 手写）；162 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点被 Cpp2Il 抹掉）。
+> 枚举/跨字段校验（当前只有单字段范围/长度）、记录级/业务错误码枚举（`contracts/errors.json` 目前只覆盖传输层
+> 错误，业务 `result` 仍由 handler 手写）；162 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点
+> 被 Cpp2Il 抹掉）。
 ### 6.3 生成质量验收
 
 1. 抓包中每个请求 body 都能被生成解码器解析（字段覆盖率报告）。

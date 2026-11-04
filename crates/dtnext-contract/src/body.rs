@@ -6,6 +6,10 @@
 //! - `NullableObject`：空体 / 空白 / `null` → 缺省；非法 JSON → 错误；合法 JSON 必须是对象（settle）；
 //! - `OptionalObject`：空体 / 空白 / `null` → 缺省；非法 JSON → 错误；合法 JSON 必须是对象（batchChangeWorkChar）；
 //! - `StrictObject`：必须有对象体；空体 / `null` / 非对象 → 错误（assignChar、useItem）。
+//!
+//! 值域约束（manifest 的 `body.fields[].check`，生成到 parse 里）：
+//! `require_i64_in(_opt)` 检查整数 min/max（`BodyError::OutOfRange`），
+//! `require_string(_opt)` 检查非空与字符数上限（`BodyError::BadLength`，按 `chars().count()`）。
 
 use serde_json::{Map, Value};
 
@@ -25,6 +29,10 @@ pub enum BodyError {
     MissingField(&'static str),
     /// 字段存在但类型不对。
     FieldType(&'static str),
+    /// 数值字段超出契约声明的范围（min/max）。
+    OutOfRange(&'static str),
+    /// 字符串字段为空、或长度超过契约声明上限（按字符数）。
+    BadLength(&'static str),
 }
 
 impl std::fmt::Display for BodyError {
@@ -33,6 +41,8 @@ impl std::fmt::Display for BodyError {
             BodyError::Malformed => write!(f, "malformed JSON body"),
             BodyError::MissingField(name) => write!(f, "missing field {name}"),
             BodyError::FieldType(name) => write!(f, "field {name} has the wrong type"),
+            BodyError::OutOfRange(name) => write!(f, "field {name} is out of the allowed range"),
+            BodyError::BadLength(name) => write!(f, "field {name} violates the length constraints"),
         }
     }
 }
@@ -193,6 +203,59 @@ impl Body {
     }
 }
 
+/// 契约声明的整数范围约束（必填字段）：越界 → `OutOfRange`。
+pub fn require_i64_in(
+    field: &'static str,
+    value: i64,
+    min: Option<i64>,
+    max: Option<i64>,
+) -> Result<i64, BodyError> {
+    if min.map_or(false, |lower| value < lower) || max.map_or(false, |upper| value > upper) {
+        return Err(BodyError::OutOfRange(field));
+    }
+    Ok(value)
+}
+
+/// 契约声明的整数范围约束（可选字段）：缺失/null 直接通过。
+pub fn require_i64_in_opt(
+    field: &'static str,
+    value: Option<i64>,
+    min: Option<i64>,
+    max: Option<i64>,
+) -> Result<Option<i64>, BodyError> {
+    match value {
+        None => Ok(None),
+        Some(value) => require_i64_in(field, value, min, max).map(Some),
+    }
+}
+
+/// 契约声明的字符串约束：`non_empty` 禁止空串，`max_len` 按字符数封顶。
+pub fn require_string(
+    field: &'static str,
+    value: String,
+    non_empty: bool,
+    max_len: Option<usize>,
+) -> Result<String, BodyError> {
+    let too_long = max_len.map_or(false, |limit| value.chars().count() > limit);
+    if (non_empty && value.is_empty()) || too_long {
+        return Err(BodyError::BadLength(field));
+    }
+    Ok(value)
+}
+
+/// 契约声明的字符串约束（可选字段）：缺失/null 直接通过。
+pub fn require_string_opt(
+    field: &'static str,
+    value: Option<String>,
+    non_empty: bool,
+    max_len: Option<usize>,
+) -> Result<Option<String>, BodyError> {
+    match value {
+        None => Ok(None),
+        Some(value) => require_string(field, value, non_empty, max_len).map(Some),
+    }
+}
+
 fn parse_i64(value: &Value) -> Option<i64> {
     match value {
         Value::Number(number) => number.as_i64(),
@@ -289,5 +352,35 @@ mod tests {
         assert_eq!(body.string_list(&["ids"]), Err(BodyError::FieldType("ids")));
         let body = Body::parse(br#"{"ids":"nope"}"#, BodyMode::StrictObject).expect("parse");
         assert_eq!(body.i64_list(&["ids"]), Err(BodyError::FieldType("ids")));
+    }
+
+    #[test]
+    fn range_constraints_reject_out_of_bounds_values() {
+        assert_eq!(require_i64_in("cnt", 1, Some(1), None), Ok(1));
+        assert_eq!(require_i64_in("cnt", 0, Some(1), None), Err(BodyError::OutOfRange("cnt")));
+        assert_eq!(require_i64_in("cnt", -1, Some(1), None), Err(BodyError::OutOfRange("cnt")));
+        assert_eq!(require_i64_in("cnt", 11, None, Some(10)), Err(BodyError::OutOfRange("cnt")));
+        assert_eq!(require_i64_in("cnt", 5, Some(1), Some(10)), Ok(5));
+        assert_eq!(require_i64_in_opt("cnt", None, Some(1), None), Ok(None));
+        assert_eq!(
+            require_i64_in_opt("cnt", Some(0), Some(1), None),
+            Err(BodyError::OutOfRange("cnt"))
+        );
+    }
+
+    #[test]
+    fn string_constraints_check_emptiness_and_length() {
+        assert_eq!(require_string("musicId", "bgm_x".into(), true, None), Ok("bgm_x".into()));
+        assert_eq!(
+            require_string("musicId", String::new(), true, None),
+            Err(BodyError::BadLength("musicId"))
+        );
+        assert_eq!(
+            require_string("musicId", "abcd".into(), false, Some(3)),
+            Err(BodyError::BadLength("musicId"))
+        );
+        // 长度按字符数（不是字节数）：3 个汉字在 max_len=3 内合法。
+        assert_eq!(require_string("name", "音乐名".into(), true, Some(3)), Ok("音乐名".into()));
+        assert_eq!(require_string_opt("name", None, true, Some(3)), Ok(None));
     }
 }

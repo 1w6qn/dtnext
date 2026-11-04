@@ -1089,7 +1089,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                music_id: body.required_string(&["musicId"])?,
+                music_id: crate::body::require_string("musicId", body.required_string(&["musicId"])?, true, Some(128usize))?,
             })
         }
     }
@@ -1278,7 +1278,7 @@ pub mod request {
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
-                count: body.i64(&["cnt", "count"])?,
+                count: crate::body::require_i64_in_opt("cnt", body.i64(&["cnt", "count"])?, Some(1i64), None)?,
             })
         }
     }

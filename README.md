@@ -504,9 +504,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   assist 迁移 309→0 号位为 [47,302,-1,294,259]、未知实例 400 CHAR_INST_NOT_FOUND、drop 模拟崩溃后 WAL 重放保持）、
   `crates/dtnext-net/tests/building_settings_http.rs`（6 个：200 + delta 无 gzip 且无 ts、同值空 delta、未知曲目 400、
   assist 路径 delta、未知实例 400、6 种畸形 body 400、两端口 401）；
-  `dtnext-contract` 现共 **40** 个契约测试（新增手工覆盖标记 for setBuildingAssist + 两端点接线/空体拒绝 +
-  业务错误码字节 for BGM_UNKNOWN/CHAR_INST_NOT_FOUND）。
-  全仓 **327 passed / 0 failed / 61 suites**。
+  `dtnext-contract` 现共 **43** 个契约测试（新增手工覆盖标记 for setBuildingAssist + 两端点接线/空体拒绝 +
+  业务错误码字节 for BGM_UNKNOWN/CHAR_INST_NOT_FOUND + 值域校验：cnt=0/负数拒绝、musicId 空/129 字符拒绝、
+  128 字符通过、clamp 字段负数放行）；`crates/dtnext-net/tests/body_checks_http.rs`（3 个：useItem cnt 越界 400、
+  changeBGM 空/129 字符 400 且 128 字符落到业务错误、401 优先于解析）。
+  全仓 **333 passed / 0 failed / 62 suites**。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -773,6 +775,18 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `EXTRA_KEYS` 显式登记并注明证据；两条 GET server_time 单独测返回 `{status:0,msg:"OK",data:{serverTime,...}}`
   且时间是冻结值。契约测试新增 `response_field_extraction_includes_initializers`（防抽取 bug 回归）与
   `implemented_delta_endpoints_declare_player_data_delta`，contract 35→37。
+- **请求体值域校验生成（B 第九步）**：值域约束不再散落在 handler/规则层，而是和类型一起声明在
+  `contracts/endpoints.json` 的 `body.fields[].check`（整数 `min`/`max`、字符串 `non_empty`/`len_max`），由
+  `contract-gen` 生成到 parse 里：违反约束与类型错误**同层** → 400 `BAD_REQUEST`（body 逐字节一致）。
+  运行时新增 `dtnext_contract::body::{require_i64_in, require_i64_in_opt, require_string, require_string_opt}`，
+  新错误变体 `BodyError::OutOfRange(field)` / `BadLength(field)`（字符串长度按 `chars().count()`，中文按字算）。
+  生成期 fail-closed：`str-or-number` 与列表字段不允许 check、`str` 不允许 min/max、`int` 不允许字符串约束、
+  `min > max` 与 `len_max = 0` 直接让生成失败。当前只给两条「参考实现会报错」的字段加约束——
+  `/user/useItem.cnt >= 1`、`/building/changeBGM.musicId` 非空且 ≤128 字符；**参考实现 clamp/忽略的字段故意不加**
+  （`settleManufacture.supplement`、`changeManufactureSolution.solutionCount`、`upgradeRoom.targetLevel`
+  的负数照旧放行交给规则层钳制），契约测试 `value_checks_run_inside_generated_parsers` 同时锁住两侧行为；
+  `crates/dtnext-net/tests/body_checks_http.rs` 验证 HTTP 层 400、鉴权优先于解析、128 字符通过长度检查后落到业务
+  错误（`BGM_UNKNOWN`）。
 
 ## 数据查询（dtnext-data）
 
@@ -800,6 +814,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 契约：统一错误响应与成功状态码生成（contracts/errors.json 3 条错误定义；端点 status 200/202；21 端点 / 19 覆盖服务码）
 - [x] 契约：响应字段抽取修正 + 响应形状一致性（type-map 字段含初始化器，stats 177 命中 / 162 未匹配；
   delta 端点必须声明 playerDataDelta；net response_shape 覆盖 19 个 POST 端点 + 2 个 GET server_time）
+- [x] 契约：请求体值域校验生成（`body.fields[].check` → 生成 parse 内校验；OutOfRange/BadLength → 400；
+  useItem cnt≥1、changeBGM musicId 非空≤128；参考 clamp 字段保持放行）
 - [x] login / syncData 全量路径（dtnext-state 桥接导入旧存档；release 4.1-4.8ms / 1.32MB）
 - [x] syncStatus / syncPushMessage（空增量 + ts / now-next 时间窗）
 - [x] syncData identity/gzip 字节缓存：identity 缓存命中 ~1.5ms；gzip 215,770B（16.3%）命中 ~0.6-1.1ms
@@ -892,8 +908,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
-  room_ap_cost 2 + building_settings 5、net response_shape 2 + building_settings_http 6
-  （全仓 **327 passed / 0 failed / 61 suites**，提交前实测）
+  room_ap_cost 2 + building_settings 5、net response_shape 2 + building_settings_http 6 + body_checks_http 3、
+  contract 43
+  （全仓 **333 passed / 0 failed / 62 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
