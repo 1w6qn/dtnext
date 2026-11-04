@@ -33,8 +33,8 @@ use tokio::sync::oneshot;
 
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
-    OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_SETTLE_MANUFACTURE,
-    OP_SYNC_DATA, OP_USE_ITEM,
+    OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_COMPLETE_UPGRADE_ROOM,
+    OP_DEGRADE_ROOM, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -201,6 +201,27 @@ pub enum ShardRequest {
         now: i64,
         room_slot_id: String,
         room_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：升级房间（解锁/成本/电力校验 + 目标等级钳制；WAL op=9）。
+    UpgradeRoom {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        target_level: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：完成建造/升级（state=1 且计时已到 → state=2；WAL op=10）。
+    CompleteUpgradeRoom {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：降级房间（CanLevelDown/电力校验；WAL op=11）。
+    DegradeRoom {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -433,6 +454,29 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.build_room(&uid, now, &room_slot_id, &room_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeRoom {
+                uid,
+                now,
+                room_slot_id,
+                target_level,
+                reply,
+            } => {
+                let out = worker.upgrade_room(&uid, now, &room_slot_id, target_level);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CompleteUpgradeRoom { uid, now, reply } => {
+                let out = worker.complete_upgrade_room(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DegradeRoom {
+                uid,
+                now,
+                room_slot_id,
+                reply,
+            } => {
+                let out = worker.degrade_room(&uid, now, &room_slot_id);
                 let _ = reply.send(out);
             }
             ShardRequest::UseItem {
@@ -679,6 +723,51 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .build_room_response(now, room_slot_id, room_id, package)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/upgradeRoom（先写 WAL，再升级，响应带 delta）。
+    fn upgrade_room(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        target_level: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "roomSlotId": room_slot_id,
+            "targetLevel": target_level,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_ROOM, &payload);
+        let package = self.package.as_deref();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .upgrade_room_response(room_slot_id, target_level, package)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/completeUpgradeRoom（先写 WAL，再完成结算，响应 202 + delta）。
+    fn complete_upgrade_room(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &[]);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .complete_upgrade_room_response(now)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/degradeRoom（先写 WAL，再降级，响应带 delta）。
+    fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "roomSlotId": room_slot_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_DEGRADE_ROOM, &payload);
+        let package = self.package.as_deref();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .degrade_room_response(room_slot_id, package)
             .map_err(ShardError::from)
     }
 
@@ -1273,6 +1362,100 @@ fn apply_record(
                 ),
             }
         }
+        OP_UPGRADE_ROOM => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay upgradeRoom payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let target_level = payload
+                .get("targetLevel")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            if room_slot_id.is_empty() || target_level <= 0 {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay upgradeRoom skipped: missing roomSlotId/targetLevel"
+                );
+                return;
+            }
+            match dtnext_rules::upgrade_room(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                room_slot_id,
+                target_level,
+            ) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay upgradeRoom failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_COMPLETE_UPGRADE_ROOM => {
+            match dtnext_rules::complete_upgrade_room(state, record.ts) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay completeUpgradeRoom failed; skipping"
+                ),
+            }
+        }
+        OP_DEGRADE_ROOM => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay degradeRoom payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            if room_slot_id.is_empty() {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay degradeRoom skipped: missing roomSlotId"
+                );
+                return;
+            }
+            match dtnext_rules::degrade_room(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                room_slot_id,
+            ) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay degradeRoom failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         op => tracing::warn!(
             seq = record.seq,
             op,
@@ -1564,6 +1747,79 @@ impl PlayerWorker {
             "changeManufactureSolution applied"
         );
         let mut body = String::from("{\"change\":false,");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/upgradeRoom → 升级房间，响应 {playerDataDelta}。
+    fn upgrade_room_response(
+        &mut self,
+        room_slot_id: &str,
+        target_level: i64,
+        package: Option<&Package>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::upgrade_room(
+            &mut self.player,
+            package,
+            room_slot_id,
+            target_level,
+        )?;
+        if let Some(reject) = outcome.reject.as_ref() {
+            tracing::warn!(
+                slot = room_slot_id,
+                target = target_level,
+                reject = ?reject,
+                "upgradeRoom rejected; returning empty delta"
+            );
+        }
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/completeUpgradeRoom → 完成建造/升级，响应 {playerDataDelta}（HTTP 202）。
+    fn complete_upgrade_room_response(
+        &mut self,
+        now: i64,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::complete_upgrade_room(&mut self.player, now)?;
+        tracing::info!(
+            completed = outcome.completed.len(),
+            event_building = outcome.event_building,
+            "completeUpgradeRoom applied"
+        );
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/degradeRoom → 降级房间，响应 {playerDataDelta}。
+    fn degrade_room_response(
+        &mut self,
+        room_slot_id: &str,
+        package: Option<&Package>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::degrade_room(&mut self.player, package, room_slot_id)?;
+        if let Some(reject) = outcome.reject.as_ref() {
+            tracing::warn!(
+                slot = room_slot_id,
+                reject = ?reject,
+                "degradeRoom rejected; returning empty delta"
+            );
+        }
+        let mut body = String::from("{");
         body.push_str(&self.take_delta_inner());
         body.push('}');
         Ok(ShardReply {

@@ -1113,10 +1113,12 @@ fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
             body.mode.rust()
         ));
         out.push_str("        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {\n");
-        out.push_str("            let body = Body::parse(bytes, Self::BODY_MODE)?;\n");
         if body.fields.is_empty() {
+            // 只有校验没有字段：仍然解析一次（body mode 决定什么算合法请求体）。
+            out.push_str("            let _body = Body::parse(bytes, Self::BODY_MODE)?;\n");
             out.push_str("            Ok(Self::default())\n");
         } else {
+            out.push_str("            let body = Body::parse(bytes, Self::BODY_MODE)?;\n");
             out.push_str("            Ok(Self {\n");
             for field in &body.fields {
                 let aliases = field

@@ -346,3 +346,82 @@
 - 偏离参考：HasRoom 任务事件只记日志（无任务系统）、旧房间类型在 rooms[oldRoomId] 下的条目不清除（参考也不清除）、
   building.chars[].roomSlotId 不维护（同参考）、不校验 MaxCount。实现备注：新房间对象逐字段写——PlayerState::set_value 传 Object
   会按不透明 Raw 落盘，之后子树读不进来。
+
+## 第九切片：房间生命周期（/building/upgradeRoom + completeUpgradeRoom + degradeRoom）
+
+第五到第八切片把"派驻/换班/换配方/建造"接上了；本切片补完房间等级的三条边：升级、建造完成、降级。
+
+### 契约
+
+| 端点 | 请求 | 响应 | 状态码 |
+| --- | --- | --- | --- |
+| `POST /building/upgradeRoom` | `BuildingUpgradeRoomRequest { roomSlotId: string, targetLevel: int }`（strict-object，两字段必填） | `{"playerDataDelta":{...}}`（路径 delta、无 ts、identity） | 200 |
+| `POST /building/completeUpgradeRoom` | 服务端**不读请求体**（客户端类 `BuildingUpgradeCompleteRoomRequest` 有字段，参考实现用 `z.object({})`） | 同上 + 强制 `event.building` | **202** |
+| `POST /building/degradeRoom` | `BuildingDegradeRoomRequest { roomSlotId: string, targetLevel?: int }` | 同上（客户端类型有 `payback`，参考实现不返回） | 200 |
+
+`/building/completeUpgradeRoom` 的客户端类名是 `BuildingUpgradeCompleteRoom*`（路径词序 completa/upgrade 与类名相反），
+启发式类型映射不命中，因此 `contracts/type-overrides.json` 增加了第 2 条手工覆盖（confidence=manual-override）。
+
+### 语义（对齐 DoctorateTs building/logic/construction.ts:327-353 / :362-372 / :382-399）
+
+- upgradeRoom：未知槽位 → 无房间 →（target 钳到 `[1, phases.length]` 后）已达当前等级 → 相位缺失 → 解锁条件不满足
+  → 成本不足 → 电力不足；任一失败 = 200 + 空 delta、不写状态。通过后扣材料/金币/劳动力、`level=target`、`state=1`、
+  维护 `building.maxLevelReached[roomId]`；**不写 completeConstructTime**（参考实现也不写，所以下一次 complete 会立即完成）。
+- completeUpgradeRoom：遍历所有 roomSlots，`state==1 && completeConstructTime<=now` → `state=2`；随后无条件把
+  `event.building` 刷到下一个本地 04:00/16:00 边界（`dtnext-rules::reset::next_daily_boundary`，本轮从
+  `dtnext-shard/src/building.rs` 抽出来做单一来源，building tick 行为不变）。
+- degradeRoom：无房间/level<=1 → `AtMinLevel`；`canLevelDown` 为假 → `NotDegradable`（FlatBuffers 省略默认值 ⇒
+  CONTROL/WORKSHOP/MEETING/HIRE/TRAINING/ELEVATOR/CORRIDOR 不可降级）；仅当降级**增加**耗电时校验电力余额；通过后
+  `level-=1`、`state=2`，不返还材料。
+- 解锁条件的实现修正：`RoomUnlockConds[condId].Number[*]` 的 `Type` 是 `RoomType` 位标志且实测会出现多类组合
+  （CONTROL#2 = 11902 = 除中枢/电梯/走廊/私室/回收间之外的全体），原来的"类型精确等于某 flag"判定会误判；改为
+  `count(满足 (room_type_flag(roomId) & Type) != 0 && level >= Level) >= Count`。`FUNCTIONAL=3710` 天然排除上述房间，不再特判。
+
+### 真实存档验证（D:\develop\DoctorateTs\data\user\databases\1.json，TS=1,760,000,000）
+
+满配布局：48/48 槽、电力余额恰为 0、MANUFACTURE 成本 3133×5、labor 120。
+
+| 操作 | 结果 |
+| --- | --- |
+| upgradeRoom slot_25 → 3（已满级） | 200 + 空 modified（`AlreadyMaxLevel`），状态不变 |
+| upgradeRoom slot_99 → 2 | 200 + 空 modified（未知槽位） |
+| completeUpgradeRoom `{}` | 202，`modified.event.building = 1,760,040,000`（本地 16:53:20 → 次日 04:00） |
+| degradeRoom slot_34（CONTROL） | 200 + 空 modified（`NotDegradable`） |
+| degradeRoom DORMITORY slot_28 5→4 | 200，`level=4`（耗电 −65→−45，省电所以通过），不返回 payback |
+| degradeRoom POWER slot_26 3→2 | 200 + 空 modified（供电 −270→−130，余额会变负） |
+| upgradeRoom slot_25 2→3（种子：宿舍降到 1 级腾电 + 3133×5 + labor 120） | 200，`level=3/state=1`、inventory.3133 5→0、labor 225→105、maxLevelReached.MANUFACTURE=3 |
+
+### 测试
+
+- `crates/dtnext-rules/src/construction.rs` `mod lifecycle_tests`：10 个（真实内容包 maxLevel/canLevelDown、升级扣成本 + state=1 +
+  不改倒计时、target 钳制、无空间/无房间、解锁与材料拒绝、电力拒绝、到点完成 + event 刷新、同 ts 幂等、降级减级 +
+  保护房间、电力不足拒绝降级）。
+- `crates/dtnext-shard/tests/room_lifecycle.rs`：5 个（真实存档 + 内容包；升级扣费与 delta 路径、满级空 delta、
+  complete 只推进到点槽位、CONTROL 拒绝 / DORMITORY 成功 / POWER 电力拒绝、drop 模拟 kill -9 后 WAL 重放升级+完成+降级）。
+- `crates/dtnext-net/tests/room_lifecycle_http.rs`：5 个（200 + 路径 delta 无 gzip、complete 202 + event、degrade 无 payback、
+  7 种畸形 body 400（complete 空体仍 202）、三端点 401）。
+- `dtnext-contract` 28 个契约测试（含 completeUpgradeRoom 手工覆盖标记、三端点接线与必填字段/空体语义）。
+
+### 单次实测（debug 二进制、frozen_time=1,760,000,000、单连接 HttpClient、fd 单分片）
+
+种子：`"tmp/save-lifecycle.json"` = 真实存档 + slot_25 降到 2 级 + 一间宿舍降到 1 级（腾出 55 电）+ inventory.3133=5000 + labor 500,000。
+每个循环：upgrade 2→3（成功）→ upgrade 2/3（满级拒绝）→ complete（202）→ degrade 3→2（成功）。
+
+| 请求 | n | p50 | p90 | p99 | 响应体 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| GET /general/v1/server_time（HTTP 基线） | — | 1.28 ms | — | — | — |
+| POST /building/upgradeRoom（2→3 成功） | 30 | **1.44 ms** | 2.39 ms | 48.26 ms* | 168-204 B（路径 delta） |
+| POST /building/upgradeRoom（满级拒绝） | 30 | 1.11 ms | 1.48 ms | 1.59 ms | 48 B（空 delta） |
+| POST /building/completeUpgradeRoom（202） | 30 | 1.20 ms | 1.65 ms | 1.79 ms | 空/event delta |
+| POST /building/degradeRoom（3→2 成功） | 30 | 1.05 ms | 1.51 ms | 1.82 ms | 路径 delta |
+
+\* 首个升级样本 48ms：该玩家第一次被物化（building 分区 190KB 惰性解析 + WAL 打开），后续样本稳定在 1-2ms。
+拒绝路径只读 building 槽树（48 槽 + 成本/电力求和）不写状态；成功路径多一次 WAL 追加 + 4 个字段写入 + delta 编码。
+三条端点都由客户端点击触发，不进入吞吐门槛口径。
+
+### WAL 与偏离
+
+- WAL：`OP_UPGRADE_ROOM=9`（payload `{roomSlotId,targetLevel}`）、`OP_COMPLETE_UPGRADE_ROOM=10`（payload 空、ts=请求 now）、
+  `OP_DEGRADE_ROOM=11`（payload `{roomSlotId}`）；重放按同一状态重过校验（成本不会重复扣，降级不会扣两次）。
+- 偏离参考：不实现 `IAlertResponse` 的 alert 列表、degradeRoom 不返回 payback、upgrade 不写 completeConstructTime（同参考）；
+  房间遍历按键名排序（回放确定性）。

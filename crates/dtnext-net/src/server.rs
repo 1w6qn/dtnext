@@ -186,6 +186,51 @@ async fn handle(
             .await;
             Ok(shard_response(out))
         }
+        Handler::UpgradeRoom => {
+            let Some(req) = dtnext_contract::request::BuildingUpgradeRoomRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeRoom {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                target_level: req.target_level,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::CompleteUpgradeRoom => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CompleteUpgradeRoom {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            // 参考实现 res.status(202).send(player.delta)：202 + delta（无 ts、不 gzip）。
+            Ok(shard_accepted(out))
+        }
+        Handler::DegradeRoom => {
+            let Some(req) = dtnext_contract::request::BuildingDegradeRoomRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DegradeRoom {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
         Handler::AssignChar => {
             let Some(req) = dtnext_contract::request::BuildingAssignCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

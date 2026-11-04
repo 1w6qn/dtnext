@@ -45,6 +45,12 @@
 #      -1); syncData confirms; unknown room slot_99 and unknown formula F_NO_SUCH
 #      are no-ops with an empty modified (no switch, no second settle); malformed
 #      bodies -> 400 code BAD_REQUEST; missing secret -> 401.
+#  12) room lifecycle: grace (fresh uid) upgradeRoom slot_25 (already max) and slot_99
+#      (unknown) -> 200 identity empty delta; completeUpgradeRoom {} -> HTTP 202 with
+#      event.building = next local 04:00/16:00 boundary (from FrozenTime); degradeRoom
+#      slot_34 (CONTROL, not degradable) and a DORMITORY slot (power balance 0 -> would
+#      go negative) -> 200 empty delta with the persisted level unchanged; malformed
+#      bodies -> 400 code BAD_REQUEST; missing secret -> 401.
 #  11) buildRoom: frank (same dev uid, fresh player state from section 10) builds
 #      MANUFACTURE on slot_25. The real seed save is a FULL 48/48 layout with
 #      inventory.3131 (carbon) = 0, so the build cost check rejects: the server
@@ -924,6 +930,142 @@ snapshot_interval_ms = 0
     $buildAnon = Send-Raw '/building/buildRoom' '{"roomSlotId":"slot_25","roomId":"MANUFACTURE"}' @{ uid = 'frank'; seqnum = '1' }
     Assert-True ($buildAnon.Status -eq 401) "unauthenticated buildRoom status $($buildAnon.Status) (expected 401)"
     Write-Step "buildRoom ok: slot_25 MANUFACTURE rejected by cost (no carbon) -> empty delta, no ts; syncData state 2 roomId MANUFACTURE inv3131 0; 400 BAD_REQUEST 4/4, 401 anon; build=$buildMs ms sync=$bldSyncMs ms"
+
+    # ---- 12) room lifecycle: upgradeRoom / completeUpgradeRoom (202) / degradeRoom ----
+    # The seed save is a FULL 48/48 layout with a power balance of exactly 0, so:
+    #   - slot_25 MANUFACTURE is already level 3 (max) -> upgrade is a no-op;
+    #   - every slot state is 2 (nothing under construction) -> complete room only
+    #     refreshes event.building unconditionally;
+    #   - CONTROL cannot be degraded and a DORMITORY/POWER downgrade would make the
+    #     power balance negative -> all rejected with an empty delta.
+    Write-Step 'room lifecycle: grace upgradeRoom slot_25 (already max) -> 200 empty delta'
+    $grace = Login 'grace'
+    Assert-True ($grace.result -eq 0 -and $grace.uid -eq 'grace') "grace login: $($grace | ConvertTo-Json -Compress)"
+    $lifeHeaders = @{ uid = 'grace'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $lifePlain = @{ uid = 'grace'; secret = '1'; seqnum = '1' }
+
+    $swUp = [System.Diagnostics.Stopwatch]::StartNew()
+    $up1 = Send-Raw '/building/upgradeRoom' '{"roomSlotId":"slot_25","targetLevel":3}' $lifeHeaders
+    $swUp.Stop()
+    $upMs = $swUp.ElapsedMilliseconds
+    Assert-True ($up1.Status -eq 200) "upgradeRoom status $($up1.Status) (expected 200, body: $(Body-Snippet $up1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($up1.ContentEncoding)) "upgradeRoom must stay identity (Content-Encoding '$($up1.ContentEncoding)')"
+    Assert-True (-not ($up1.Bytes.Length -ge 2 -and $up1.Bytes[0] -eq 0x1f -and $up1.Bytes[1] -eq 0x8b)) 'upgradeRoom body has gzip magic'
+    $up1Body = Parse-JsonBytes $up1.Bytes 'grace upgradeRoom'
+    Assert-True ($null -eq $up1Body.PSObject.Properties['ts']) "upgradeRoom response must not carry ts: $($up1Body | ConvertTo-Json -Compress -Depth 8)"
+    $upMod = Get-PathChild $up1Body 'playerDataDelta.modified' 'upgradeRoom body'
+    Assert-True (@($upMod.PSObject.Properties).Count -eq 0) "max-level upgradeRoom modified must be empty, got $($up1Body | ConvertTo-Json -Compress -Depth 8)"
+    $upAnon = Send-Raw '/building/upgradeRoom' '{"roomSlotId":"slot_25","targetLevel":3}' @{ uid = 'grace'; seqnum = '1' }
+    Assert-True ($upAnon.Status -eq 401) "unauthenticated upgradeRoom status $($upAnon.Status) (expected 401)"
+
+    Write-Step 'room lifecycle: grace upgradeRoom slot_99 (unknown slot) -> 200 empty delta'
+    $up2 = Send-Raw '/building/upgradeRoom' '{"roomSlotId":"slot_99","targetLevel":2}' $lifeHeaders
+    Assert-True ($up2.Status -eq 200) "unknown-slot upgradeRoom status $($up2.Status) (expected 200)"
+    $up2Body = Parse-JsonBytes $up2.Bytes 'grace upgradeRoom slot_99'
+    $up2Mod = Get-PathChild $up2Body 'playerDataDelta.modified' 'upgradeRoom slot_99 body'
+    Assert-True (@($up2Mod.PSObject.Properties).Count -eq 0) "unknown-slot upgradeRoom modified must be empty, got $($up2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # event.building <- next local 04:00/16:00 boundary (UTC+8) derived from FrozenTime.
+    $lifeDayStart = [long]([math]::Floor(($FrozenTime + 28800) / 86400) * 86400)
+    $lifeRem = [long](($FrozenTime + 28800) - $lifeDayStart)
+    if ($lifeRem -le 14400) {
+        $lifeBoundary = $lifeDayStart + 14400 - 28800
+    } elseif ($lifeRem -le 57600) {
+        $lifeBoundary = $lifeDayStart + 57600 - 28800
+    } else {
+        $lifeBoundary = $lifeDayStart + 86400 + 14400 - 28800
+    }
+
+    Write-Step "room lifecycle: grace completeUpgradeRoom {} -> 202, event.building=$lifeBoundary"
+    $swComp = [System.Diagnostics.Stopwatch]::StartNew()
+    $comp1 = Send-Raw '/building/completeUpgradeRoom' '{}' $lifeHeaders
+    $swComp.Stop()
+    $compMs = $swComp.ElapsedMilliseconds
+    Assert-True ($comp1.Status -eq 202) "completeUpgradeRoom status $($comp1.Status) (expected 202, body: $(Body-Snippet $comp1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($comp1.ContentEncoding)) "completeUpgradeRoom must stay identity (Content-Encoding '$($comp1.ContentEncoding)')"
+    $comp1Body = Parse-JsonBytes $comp1.Bytes 'grace completeUpgradeRoom'
+    Assert-True ($null -eq $comp1Body.PSObject.Properties['ts']) "completeUpgradeRoom response must not carry ts: $($comp1Body | ConvertTo-Json -Compress -Depth 8)"
+    $compEvent = Get-PathChild $comp1Body 'playerDataDelta.modified.event.building' 'completeUpgradeRoom body'
+    Assert-Num $compEvent $lifeBoundary "completeUpgradeRoom event.building (next 04:00/16:00 boundary from FrozenTime $FrozenTime)"
+    $compEmpty = Send-Raw '/building/completeUpgradeRoom' '' $lifeHeaders
+    Assert-True ($compEmpty.Status -eq 202) "completeUpgradeRoom with an empty body status $($compEmpty.Status) (expected 202, server ignores the body)"
+
+    Write-Step 'room lifecycle: grace degradeRoom slot_34 CONTROL (not degradable) -> 200 empty delta'
+    $deg1 = Send-Raw '/building/degradeRoom' '{"roomSlotId":"slot_34"}' $lifeHeaders
+    Assert-True ($deg1.Status -eq 200) "degradeRoom CONTROL status $($deg1.Status) (expected 200, body: $(Body-Snippet $deg1.Bytes))"
+    $deg1Body = Parse-JsonBytes $deg1.Bytes 'grace degradeRoom slot_34'
+    $deg1Mod = Get-PathChild $deg1Body 'playerDataDelta.modified' 'degradeRoom slot_34 body'
+    Assert-True (@($deg1Mod.PSObject.Properties).Count -eq 0) "CONTROL degradeRoom modified must be empty, got $($deg1Body | ConvertTo-Json -Compress -Depth 8)"
+
+    Write-Step 'room lifecycle: syncData + DORMITORY degrade (frees power) + POWER degrade (reject)'
+    $syncL = Send-Raw '/account/syncData' '{"platform":2}' $lifePlain
+    Assert-True ($syncL.Status -eq 200) "grace syncData status $($syncL.Status)"
+    $syncLBody = Parse-JsonBytes $syncL.Bytes 'grace syncData'
+    Assert-Num (Get-PathChild $syncLBody 'user.building.roomSlots.slot_25.level' 'grace syncData') 3 'persisted slot_25.level (still max)'
+    Assert-Num (Get-PathChild $syncLBody 'user.building.roomSlots.slot_25.state' 'grace syncData') 2 'persisted slot_25.state (still built)'
+    Assert-Num (Get-PathChild $syncLBody 'user.building.roomSlots.slot_34.level' 'grace syncData') 5 'persisted slot_34.level (CONTROL untouched)'
+    Assert-Num (Get-PathChild $syncLBody 'user.event.building' 'grace syncData') $lifeBoundary 'persisted event.building after completeUpgradeRoom'
+    $lifeSlots = Get-PathChild $syncLBody 'user.building.roomSlots' 'grace syncData'
+    $dormSlot = $null
+    $dormLevel = $null
+    $powerSlot = $null
+    foreach ($prop in $lifeSlots.PSObject.Properties) {
+        if ($null -eq $dormSlot -and $prop.Value.roomId -eq 'DORMITORY') {
+            $dormSlot = $prop.Name
+            $dormLevel = $prop.Value.level
+        }
+        if ($null -eq $powerSlot -and $prop.Value.roomId -eq 'POWER') {
+            $powerSlot = $prop.Name
+        }
+    }
+    Assert-True ($null -ne $dormSlot) 'grace syncData must contain a DORMITORY room slot'
+    Assert-True ($null -ne $powerSlot) 'grace syncData must contain a POWER room slot'
+
+    # DORMITORY 5 -> 4 uses LESS power (-65 -> -45), so the power check passes and the
+    # downgrade goes through (state stays 2, no material payback).
+    $deg2 = Send-Raw '/building/degradeRoom' ('{"roomSlotId":"' + $dormSlot + '"}') $lifeHeaders
+    Assert-True ($deg2.Status -eq 200) "degradeRoom $dormSlot status $($deg2.Status) (expected 200, body: $(Body-Snippet $deg2.Bytes))"
+    $deg2Body = Parse-JsonBytes $deg2.Bytes 'grace degradeRoom dorm'
+    $deg2Level = Get-PathChild $deg2Body ('playerDataDelta.modified.building.roomSlots.' + $dormSlot + '.level') 'degradeRoom dorm body'
+    Assert-Num $deg2Level ($dormLevel - 1) "degradeRoom $dormSlot new level"
+    Assert-True ($null -eq $deg2Body.PSObject.Properties['payback']) "degradeRoom must not return payback: $($deg2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # POWER 3 -> 2 removes 140 supply; the balance is now only +20 after the dormitory
+    # downgrade, so the power check rejects with an empty delta.
+    $deg3 = Send-Raw '/building/degradeRoom' ('{"roomSlotId":"' + $powerSlot + '"}') $lifeHeaders
+    Assert-True ($deg3.Status -eq 200) "degradeRoom $powerSlot status $($deg3.Status) (expected 200, body: $(Body-Snippet $deg3.Bytes))"
+    $deg3Body = Parse-JsonBytes $deg3.Bytes 'grace degradeRoom power'
+    $deg3Mod = Get-PathChild $deg3Body 'playerDataDelta.modified' 'degradeRoom power body'
+    Assert-True (@($deg3Mod.PSObject.Properties).Count -eq 0) "power-short degradeRoom modified must be empty, got $($deg3Body | ConvertTo-Json -Compress -Depth 8)"
+
+    $syncL2 = Send-Raw '/account/syncData' '{"platform":2}' $lifePlain
+    $syncL2Body = Parse-JsonBytes $syncL2.Bytes 'grace syncData after degrade'
+    $dormAfter = Get-PathChild $syncL2Body ('user.building.roomSlots.' + $dormSlot + '.level') 'grace syncData after degrade'
+    Assert-Num $dormAfter ($dormLevel - 1) "persisted $dormSlot.level (successful downgrade)"
+    $powerAfter = Get-PathChild $syncL2Body ('user.building.roomSlots.' + $powerSlot + '.level') 'grace syncData after degrade'
+    Assert-Num $powerAfter 3 "persisted $powerSlot.level (rejected downgrade must not change it)"
+
+    Write-Step 'room lifecycle: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badLifeBody in @('{}', '{"roomSlotId":"slot_25"}', '{"roomSlotId":"slot_25","targetLevel":"x"}', 'not json')) {
+        $badUp = Send-Raw '/building/upgradeRoom' $badLifeBody $lifeHeaders
+        Assert-True ($badUp.Status -eq 400) "malformed upgradeRoom body '$badLifeBody' status $($badUp.Status) (expected 400)"
+        $badUpJson = Parse-JsonBytes $badUp.Bytes 'malformed upgradeRoom body'
+        $badUpCode = Get-JsonChild $badUpJson 'code' 'malformed upgradeRoom body'
+        Assert-True ($badUpCode -eq 'BAD_REQUEST') "malformed upgradeRoom code = '$badUpCode' (expected BAD_REQUEST)"
+    }
+    foreach ($badDegBody in @('{}', '{"targetLevel":1}', '{"roomSlotId":7}')) {
+        $badDeg = Send-Raw '/building/degradeRoom' $badDegBody $lifeHeaders
+        Assert-True ($badDeg.Status -eq 400) "malformed degradeRoom body '$badDegBody' status $($badDeg.Status) (expected 400)"
+        $badDegJson = Parse-JsonBytes $badDeg.Bytes 'malformed degradeRoom body'
+        $badDegCode = Get-JsonChild $badDegJson 'code' 'malformed degradeRoom body'
+        Assert-True ($badDegCode -eq 'BAD_REQUEST') "malformed degradeRoom code = '$badDegCode' (expected BAD_REQUEST)"
+    }
+    $compAnon = Send-Raw '/building/completeUpgradeRoom' '{}' @{ uid = 'grace'; seqnum = '1' }
+    Assert-True ($compAnon.Status -eq 401) "unauthenticated completeUpgradeRoom status $($compAnon.Status) (expected 401)"
+    $degAnon = Send-Raw '/building/degradeRoom' '{"roomSlotId":"slot_34"}' @{ uid = 'grace'; seqnum = '1' }
+    Assert-True ($degAnon.Status -eq 401) "unauthenticated degradeRoom status $($degAnon.Status) (expected 401)"
+    Write-Step "room lifecycle ok: upgrade max/unknown -> empty delta (up=$upMs ms); complete 202 event=$lifeBoundary (comp=$compMs ms); CONTROL degrade rejected, $dormSlot $dormLevel->$($dormLevel - 1) ok, $powerSlot rejected (power); syncData persists; 400 BAD_REQUEST 7/7, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -937,6 +1079,7 @@ snapshot_interval_ms = 0
         "batch: explicit slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; auto slot_15 [284,140,289] slot_23 [79] slot_36 [213,160] slot_34 [170,190,128,278,307] slot_3/slot_13 kept; second auto roomSlots identical; 400 BAD_REQUEST, 401 anon; " +
         "changeSolution: slot_25 formula 4->1 in $($chgMs) ms (sync $($chgSyncMs) ms, noop $($chgNoopMs) ms), settled 99x3003 (inv 2140->2239), remain 40 output 0 completeWorkTime -1; unknown room/formula empty delta; 400 BAD_REQUEST, 401 anon; " +
         "buildRoom: slot_25 MANUFACTURE cost-rejected (no carbon) in $($buildMs) ms -> empty delta/no ts, sync $($bldSyncMs) ms, roomSlots state 2 roomId MANUFACTURE inv3131 0; 400 BAD_REQUEST, 401 anon; " +
+        "roomLifecycle: upgrade max/unknown empty delta (up=$($upMs) ms); complete 202 event=$lifeBoundary (comp=$($compMs) ms); CONTROL rejected, DORM downgraded, POWER rejected; syncData persists; 400 BAD_REQUEST 7/7, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {
