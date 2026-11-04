@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 15, "15 endpoints map to client service codes");
+        assert_eq!(client, 16, "16 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            15,
+            16,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -211,6 +211,7 @@ mod tests {
                 "/building/settleManufacture",
                 "/building/sync",
                 "/building/upgradeRoom",
+                "/building/useOnePresetQueue",
             ]
         );
     }
@@ -556,5 +557,42 @@ mod tests {
             crate::request::BuildingBatchChangeRestCharRequest::parse(br#"{"charInstIdList":"x"}"#)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn use_one_preset_queue_manual_override_is_marked() {
+        // 服务码路径多一个 One（/building/useOnePresetQueue），CS 类名没有（BuildingUsePresetQueue*）。
+        let mapping = types::find("/building/useOnePresetQueue").expect("override mapping");
+        assert_eq!(mapping.confidence, "manual-override");
+        assert_eq!(mapping.request, Some("BuildingUsePresetQueueRequest"));
+        assert_eq!(mapping.response, Some("BuildingUsePresetQueueResponse"));
+        assert_eq!(mapping.envelope, EnvelopeKind::Delta);
+        assert!(mapping.request_fields.iter().any(|field| field.name == "slotId"));
+        assert!(mapping.request_fields.iter().any(|field| field.name == "index"));
+    }
+
+    #[test]
+    fn use_one_preset_queue_endpoint_is_wired() {
+        let endpoint = find_endpoint(Method::Post, "/building/useOnePresetQueue")
+            .expect("useOnePresetQueue endpoint");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::UseOnePresetQueue));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+        assert_eq!(endpoint.request, Some("BuildingUsePresetQueueRequest"));
+        assert_eq!(endpoint.response, "BuildingUsePresetQueueResponse");
+        // optional-object：空体（只靠 uid 也合法）/ slotId / roomSlotId 别名都可解析。
+        assert_eq!(
+            crate::request::BuildingUsePresetQueueRequest::parse(b"").unwrap(),
+            crate::request::BuildingUsePresetQueueRequest::default()
+        );
+        let request = crate::request::BuildingUsePresetQueueRequest::parse(br#"{"slotId":"slot_15"}"#)
+            .expect("slotId body");
+        assert_eq!(request.slot_id.as_deref(), Some("slot_15"));
+        let request =
+            crate::request::BuildingUsePresetQueueRequest::parse(br#"{"roomSlotId":"slot_25"}"#)
+                .expect("roomSlotId alias");
+        assert_eq!(request.slot_id.as_deref(), Some("slot_25"));
+        assert!(crate::request::BuildingUsePresetQueueRequest::parse(b"[]").is_err());
     }
 }

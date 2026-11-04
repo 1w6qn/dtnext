@@ -1,5 +1,6 @@
 //! 房间交互切片：/building/assignChar（干员派驻）+ /building/batchChangeWorkChar（批量换班）+
-//! /building/batchRestChar（批量休息：清岗位 + 空床/满心情腾床安排需休息干员）。
+//! /building/batchRestChar（批量休息：清岗位 + 空床/满心情腾床安排需休息干员）+
+//! /building/useOnePresetQueue（使用推荐预设队列：自动挑心情比例最高的一组并应用）。
 //!
 //! assignChar（chars.ts:660）语义：
 //! - 未知房间槽位：不写状态、返回 UnknownRoomSlot（参考实现静默 no-op 并告警）；
@@ -1187,5 +1188,164 @@ mod rest_tests {
         // 没人离岗，但空床仍会补人（候选 1、3）——与参考实现一致（_fillDormEmptySlots 无条件执行）。
         assert_eq!(outcome.filled, 2);
         assert_eq!(list_values(&mut state, "slot_15"), vec![4, -1, -1]);
+    }
+}
+
+// ==================== 使用推荐预设队列（/building/useOnePresetQueue） ====================
+//
+// 语义对齐 DoctorateTs app/game/modules/building/logic/misc.ts:178 useOnePresetQueue：
+// - slotId 缺失 / 未知槽位 / 房间不是带 presetQueue 的类型 / 队列为空 → no-op（200/202 + 空 delta）；
+// - 用 _pickHighestApPreset 的规则（chars.ts:800）挑该房间预设队列里「平均心情比例」最高的一组：
+//   排除含训练位干员（trainer/trainee）的组、排除含涣散（ap<=0）干员的组、平手取先出现组；
+// - 把这组干员从**其它**房间的 charInstIds 置 -1，然后整体写入目标房间；
+// - 参考实现末尾调用 _recomputeCharScales（依赖 buff 系统，未实现，见模块文档）与 202 响应。
+
+/// 一次「使用推荐预设队列」的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsePresetOutcome {
+    /// 是否真的应用了一组预设（no-op 时为 false）。
+    pub applied: bool,
+    /// 被应用的干员组（逐位，含 -1 空位；no-op 时为空）。
+    pub char_inst_ids: Vec<i64>,
+}
+
+/// 应用房间预设队列里心情比例最高的一组（自动换班）。
+pub fn use_one_preset_queue(
+    state: &mut PlayerState,
+    room_slot_id: &str,
+) -> Result<UsePresetOutcome, RuleError> {
+    let training = training_inst_ids(state);
+    let Some(group) = pick_highest_ap_preset(state, room_slot_id, &training) else {
+        tracing::info!(
+            slot = room_slot_id,
+            "useOnePresetQueue: no applicable preset group; no-op"
+        );
+        return Ok(UsePresetOutcome::default());
+    };
+    let wanted: HashSet<i64> = group.iter().copied().filter(|id| *id > 0).collect();
+    // 先把这个组里的干员从其它房间清位（键名排序，回放确定性）。
+    let slots = room_slots(state);
+    let mut slot_ids: Vec<String> = slots.keys().cloned().collect();
+    slot_ids.sort();
+    for slot_id in &slot_ids {
+        if slot_id == room_slot_id {
+            continue;
+        }
+        clear_ids_from_slot(state, slot_id, &wanted)?;
+    }
+    // 再整体写入目标房间（同值 set_value 不会标脏）。
+    state.set_value(
+        &["building", "roomSlots", room_slot_id, "charInstIds"],
+        serde_json::Value::Array(group.iter().copied().map(serde_json::Value::from).collect()),
+    )?;
+    tracing::info!(
+        slot = room_slot_id,
+        chars = ?group,
+        "useOnePresetQueue applied"
+    );
+    Ok(UsePresetOutcome {
+        applied: true,
+        char_inst_ids: group,
+    })
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    /// 合成存档：两个制造站（各有预设队列）+ 一个空队列电站 + 训练位。
+    /// ap：11=满、22=半、33=0（涣散）、44≈0、55=满心情但在训练位。
+    const SAVE: &str = r#"{
+        "status": {"nickName": "Doctor", "level": 1},
+        "building": {
+            "status": {},
+            "chars": {
+                "11": {"charId": "char_210_stward", "ap": 8640000, "changeScale": -55},
+                "22": {"charId": "char_285_medic2", "ap": 4320000, "changeScale": 0},
+                "33": {"charId": "char_002_amiya", "ap": 0, "changeScale": 0},
+                "44": {"charId": "char_003_kalts", "ap": 100, "changeScale": 0},
+                "55": {"charId": "char_017_huang", "ap": 8640000, "changeScale": 0}
+            },
+            "roomSlots": {
+                "slot_15": {"level": 3, "state": 2, "roomId": "MANUFACTURE", "charInstIds": [22, -1, -1]},
+                "slot_25": {"level": 3, "state": 2, "roomId": "MANUFACTURE", "charInstIds": [-1, -1, -1]},
+                "slot_26": {"level": 3, "state": 2, "roomId": "POWER", "charInstIds": [-1]},
+                "slot_13": {"level": 3, "state": 2, "roomId": "TRAINING", "charInstIds": [55, -1]}
+            },
+            "rooms": {
+                "MANUFACTURE": {
+                    "slot_15": {"presetQueue": [[11, 22, -1], [44, -1, -1]]},
+                    "slot_25": {"presetQueue": [[55, -1, -1], [33, -1, -1], [22, -1, -1]]}
+                },
+                "POWER": {"slot_26": {"presetQueue": []}},
+                "TRAINING": {
+                    "slot_13": {
+                        "trainee": {"charInstId": 55, "processPoint": 0, "speed": 1, "state": 2, "targetSkill": -1},
+                        "trainer": {"charInstId": -1, "state": 0}
+                    }
+                }
+            },
+            "furniture": {}
+        },
+        "pushFlags": {"status": 0}
+    }"#;
+
+    fn new_state() -> PlayerState {
+        PlayerState::from_save_json(SAVE.as_bytes()).expect("parse synthetic save")
+    }
+
+    fn list_values(state: &mut PlayerState, slot: &str) -> Vec<i64> {
+        state
+            .get(&["building", "roomSlots", slot, "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::as_i64)
+            .collect()
+    }
+
+    #[test]
+    fn picks_highest_ratio_group_and_applies_it() {
+        let mut state = new_state();
+        let outcome = use_one_preset_queue(&mut state, "slot_15").unwrap();
+        assert!(outcome.applied);
+        assert_eq!(outcome.char_inst_ids, vec![11, 22, -1]);
+        assert_eq!(list_values(&mut state, "slot_15"), vec![11, 22, -1]);
+    }
+
+    #[test]
+    fn skips_training_and_dispersed_groups() {
+        let mut state = new_state();
+        // [55,...] 含训练位干员、[33,...] 含涣散（ap=0）→ 只剩 [22,...]。
+        let outcome = use_one_preset_queue(&mut state, "slot_25").unwrap();
+        assert!(outcome.applied);
+        assert_eq!(outcome.char_inst_ids, vec![22, -1, -1]);
+        assert_eq!(list_values(&mut state, "slot_25"), vec![22, -1, -1]);
+        // 22 从 slot_15 被清位。
+        assert_eq!(list_values(&mut state, "slot_15"), vec![-1, -1, -1]);
+    }
+
+    #[test]
+    fn unknown_slot_or_empty_queue_is_noop() {
+        let mut state = new_state();
+        assert!(!use_one_preset_queue(&mut state, "slot_99").unwrap().applied);
+        assert!(!use_one_preset_queue(&mut state, "slot_26").unwrap().applied);
+        // 没有脏路径时 take_delta_json 返回 None（分片层把它渲染成空 delta）。
+        assert!(state.take_delta_json().is_none());
+    }
+
+    #[test]
+    fn repeated_use_is_idempotent() {
+        let mut state = new_state();
+        let first = use_one_preset_queue(&mut state, "slot_25").unwrap();
+        assert!(first.applied);
+        let delta = state.take_delta_json().expect("first call writes a delta");
+        assert!(delta.contains("charInstIds"));
+        let second = use_one_preset_queue(&mut state, "slot_25").unwrap();
+        assert!(second.applied, "参考实现无条件应用（同值写入不产生脏路径）");
+        assert!(
+            state.take_delta_json().is_none(),
+            "同值再应用不应产生路径 delta"
+        );
     }
 }

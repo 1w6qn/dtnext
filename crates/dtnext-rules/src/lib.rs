@@ -28,8 +28,8 @@ pub use manufacture::{
     MANUFACT_INPUT_CAPACITY,
 };
 pub use room::{
-    assign_char, batch_change_work_char, batch_rest_char, room_capacity, AssignOutcome,
-    AssignReject, BatchOutcome, RestOutcome, FULL_AP,
+    assign_char, batch_change_work_char, batch_rest_char, room_capacity, use_one_preset_queue,
+    AssignOutcome, AssignReject, BatchOutcome, RestOutcome, UsePresetOutcome, FULL_AP,
 };
 
 

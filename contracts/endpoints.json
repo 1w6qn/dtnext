@@ -394,6 +394,34 @@
       "auth": true
     },
     {
+      "service": "building/useOnePresetQueue",
+      "path": "/building/useOnePresetQueue",
+      "method": "POST",
+      "request": "BuildingUsePresetQueueRequest",
+      "response": "BuildingUsePresetQueueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId",
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "use-one-preset-queue",
+      "auth": true
+    },
+    {
       "service": "/general/v1/server_time",
       "path": "/general/v1/server_time",
       "method": "GET",
