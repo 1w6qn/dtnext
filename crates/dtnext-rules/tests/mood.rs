@@ -432,6 +432,30 @@ fn control_projection_matches_official_save() {
         control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "dormitory", "recover"]),
         Some(5)
     );
+    // 生产系数：真实存档中枢成员没有 control_prod/tra/meeting/train 技能 → 全 0；
+    // 先把投影改成脏值，重算后应回到 0。
+    let speeds = [
+        ("manufacture", "speed"),
+        ("trading", "speed"),
+        ("meeting", "speedUp"),
+        ("training", "speed"),
+    ];
+    for (room, field) in speeds {
+        state
+            .set_value(
+                &[base[0], base[1], base[2], base[3], base[4], room, field],
+                serde_json::Value::from(0.5),
+            )
+            .unwrap();
+    }
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute after dirty speeds");
+    for (room, field) in speeds {
+        let value = state
+            .get(&[base[0], base[1], base[2], base[3], base[4], room, field])
+            .and_then(|stored| stored.as_f64())
+            .unwrap_or(-1.0);
+        assert!(value.abs() < 1e-9, "{room}.{field} 应重算回 0，实际 {value}");
+    }
 }
 
 #[test]
@@ -478,4 +502,138 @@ fn control_projection_counts_factions_and_mowang_bonus() {
         control_buff_i64(&mut state, &[base[0], base[1], base[2], base[3], base[4], "manufacture", "apCost"]),
         Some(10)
     );
+}
+
+/// 构造合成存档：room_slots = (slotId, roomId, level, members)，meta = (inst, charId, level, evolvePhase)。
+fn synthetic_save(
+    room_slots: &[(&str, &str, i64, Vec<i64>)],
+    meta: &[(i64, &str, i64, i64)],
+) -> String {
+    let mut troop = serde_json::Map::new();
+    let mut bchars = serde_json::Map::new();
+    for (inst, char_id, level, phase) in meta {
+        troop.insert(
+            inst.to_string(),
+            serde_json::json!({"charId": char_id, "level": level, "evolvePhase": phase}),
+        );
+        bchars.insert(
+            inst.to_string(),
+            serde_json::json!({"charId": char_id, "ap": 8640000, "changeScale": 0}),
+        );
+    }
+    let mut slots = serde_json::Map::new();
+    for (slot_id, room_id, level, members) in room_slots {
+        slots.insert(
+            slot_id.to_string(),
+            serde_json::json!({"roomId": room_id, "level": level, "charInstIds": members}),
+        );
+    }
+    serde_json::json!({
+        "status": {"nickName": "Doctor", "level": 1},
+        "troop": {"chars": troop},
+        "building": {"chars": bchars, "roomSlots": slots, "rooms": {}}
+    })
+    .to_string()
+}
+
+fn control_speed(state: &mut PlayerState, room: &str, field: &str) -> Option<f64> {
+    state
+        .get(&["building", "rooms", "CONTROL", "slot_34", "buff", room, field])
+        .and_then(|value| value.as_f64())
+}
+
+#[test]
+fn control_projection_production_coefficients_from_unconditional_skills() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // kalts 所有制造站 +2%（cond 1/2）、amiya 所有贸易站 +7%、lmlee 会客 +25%（1/2）、
+    // ascln 训练 +5%（1/0）与贸易 +7%（1/2，同组取最高不叠加）。
+    let raw = synthetic_save(
+        &[("slot_34", "CONTROL", 5, vec![1, 2, 3, 4])],
+        &[
+            (1, "char_003_kalts", 90, 2),
+            (2, "char_002_amiya", 90, 2),
+            (3, "char_322_lmlee", 90, 2),
+            (4, "char_4132_ascln", 90, 2),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let manufacture = control_speed(&mut state, "manufacture", "speed").unwrap_or(0.0);
+    assert!((manufacture - 0.02).abs() < 1e-9, "manufacture speed = {manufacture}");
+    let trading = control_speed(&mut state, "trading", "speed").unwrap_or(0.0);
+    assert!((trading - 0.07).abs() < 1e-9, "trading speed = {trading}");
+    let meeting = control_speed(&mut state, "meeting", "speedUp").unwrap_or(0.0);
+    assert!((meeting - 0.25).abs() < 1e-9, "meeting speedUp = {meeting}");
+    let training = control_speed(&mut state, "training", "speed").unwrap_or(0.0);
+    assert!((training - 0.05).abs() < 1e-9, "training speed = {training}");
+}
+
+#[test]
+fn control_projection_token_skill_requires_matching_control_member() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // hsgma2 的 control_token_prod_spd3：与龙门近卫局干员同驻中枢时所有制造站 +3%。
+    let solo = synthetic_save(
+        &[("slot_34", "CONTROL", 5, vec![1])],
+        &[(1, "char_1044_hsgma2", 90, 2)],
+    );
+    let mut state = PlayerState::from_save_str(&solo).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let alone = control_speed(&mut state, "manufacture", "speed").unwrap_or(0.0);
+    assert!(alone.abs() < 1e-9, "没有 lgd 同驻时应为 0，实际 {alone}");
+
+    let together = synthetic_save(
+        &[("slot_34", "CONTROL", 5, vec![1, 2])],
+        &[(1, "char_1044_hsgma2", 90, 2), (2, "char_010_chen", 90, 2)],
+    );
+    let mut state = PlayerState::from_save_str(&together).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let paired = control_speed(&mut state, "manufacture", "speed").unwrap_or(0.0);
+    assert!((paired - 0.03).abs() < 1e-9, "与陈同驻应为 +3%，实际 {paired}");
+}
+
+#[test]
+fn control_projection_counts_faction_members_in_target_room() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // svash2 的 control_tra_limit&spd3：每个「存在 3 名谢拉格干员」的贸易站，订单效率 +10%。
+    let two = synthetic_save(
+        &[
+            ("slot_34", "CONTROL", 5, vec![1]),
+            ("slot_24", "TRADING", 3, vec![2, 3]),
+        ],
+        &[
+            (1, "char_1045_svash2", 90, 2),
+            (2, "char_172_svrash", 90, 2),
+            (3, "char_198_blackd", 90, 2),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&two).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let below = control_speed(&mut state, "trading", "speed").unwrap_or(0.0);
+    assert!(below.abs() < 1e-9, "只有 2 名谢拉格干员时不应加成，实际 {below}");
+
+    let three = synthetic_save(
+        &[
+            ("slot_34", "CONTROL", 5, vec![1]),
+            ("slot_24", "TRADING", 3, vec![2, 3, 4]),
+        ],
+        &[
+            (1, "char_1045_svash2", 90, 2),
+            (2, "char_172_svrash", 90, 2),
+            (3, "char_198_blackd", 90, 2),
+            (4, "char_199_yak", 90, 2),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&three).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    let qualified = control_speed(&mut state, "trading", "speed").unwrap_or(0.0);
+    assert!((qualified - 0.10).abs() < 1e-9, "达标贸易站应为 +10%，实际 {qualified}");
 }
