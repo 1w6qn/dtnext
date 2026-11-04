@@ -319,6 +319,10 @@
             "ty": "int"
           },
           {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
             "name": "isApProtect",
             "ty": "bool"
           },
@@ -1600,6 +1604,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
           }
         ]
       },
@@ -1951,6 +1959,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },
@@ -2274,6 +2286,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },
@@ -2461,6 +2477,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },
@@ -3708,6 +3728,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },
@@ -3963,6 +3987,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },
@@ -4444,6 +4472,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },
@@ -5915,6 +5947,10 @@
           {
             "name": "result",
             "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
           }
         ]
       },

@@ -348,9 +348,21 @@
 > - 404 仍是 Express 默认 HTML（body 里动态插入 method/path），不适合静态表，继续手写。
 > - 契约测试锁住三条错误 body 的字节、202 集合与"实现端点的 status 只能是 200/202"。
 >
-> 仍未做：响应类型与编码器生成（字段清单已有，缺 JSON 编码约定与 pivot 校验）、校验器（范围/枚举）、
-> 记录级/业务错误码枚举（`contracts/errors.json` 目前只覆盖传输层错误，业务 `result` 仍由 handler 手写）；
-> 166 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点被 Cpp2Il 抹掉）。
+> **B 第八步（2026-11-04）：响应字段抽取修正 + 响应形状一致性**. 把类型映射从"类名对得上"推进到"字段可执行校验"：
+>
+> - 修 `type-map-gen` 字段抽取：Cpp2Il 反编译字段常带初始化器（`public long ts = -1L;`），原实现按
+>   `public <ty> <name>;` 拆分会整条丢弃。修后 9 条映射补回 9 个字段（`/building/sync` 声明 `playerDataDelta`+`ts`；
+>   8 条 `battleStart` 的 `battleId`），type-map stats 177 同时命中 / 162 未匹配。
+> - `contract-gen` 新增 fail-closed：已实现的 delta 端点，其客户端响应类必须声明 `playerDataDelta`。
+> - 新测试 `crates/dtnext-net/tests/response_shape.rs`：19 个已实现 POST 端点各发一组合法请求，断言 status 等于
+>   端点声明值、无 gzip、**顶层 JSON 键全部落在客户端响应类声明的字段集合**、delta 端点必带 `playerDataDelta`；
+>   有意的多余键（syncData 空 `playerDataDelta`、syncStatus `result:{}`）用 `EXTRA_KEYS` 登记证据。
+>   两条 GET server_time 断言 `data.serverTime` 是冻结值。
+> - 契约测试 `response_field_extraction_includes_initializers`、`implemented_delta_endpoints_declare_player_data_delta`。
+>
+> 仍未做：响应**编码器**生成（字段清单与运行时形状一致性已有，缺 JSON 编码约定与 pivot 校验）、
+> 校验器（范围/枚举）、记录级/业务错误码枚举（`contracts/errors.json` 目前只覆盖传输层错误，业务 `result`
+> 仍由 handler 手写）；162 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点被 Cpp2Il 抹掉）。
 ### 6.3 生成质量验收
 
 1. 抓包中每个请求 body 都能被生成解码器解析（字段覆盖率报告）。

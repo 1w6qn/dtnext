@@ -699,7 +699,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `contracts/type-map.json`：348 条路径 → 请求/响应类候选 + 置信档（`exact` / `domain-stripped` / `suffix` /
   `prefix-*`）+ 响应基类推出的 envelope（`PlayerDeltaResponse`→delta、`PlayerInitResponse`→init、无基类→plain）
   + 类字段清单（含继承链）。规模：23,170 个 .cs / 24,518 个类 / 747 个 `*Request` / 686 个 `*Response`；
-  348 条路径里 173 条同时拿到请求+响应类、6 条只有请求、3 条只有响应、166 条未匹配；13 条字面量 ground truth
+  348 条路径里 177 条同时拿到请求+响应类、6 条只有请求、3 条只有响应、162 条未匹配；13 条字面量 ground truth
   **13/13 命中**（`/shop/*GoodList` 系列）。
 - 该映射直接**修正了手写清单里 5 个凭空发明的类型名**（真实客户端类）：`AssignCharRequest`→
   `BuildingAssignCharRequest`、`SettleManufactureRequest`→`BuildingSettleManufactRequest`（manufacture ~ manufact，
@@ -715,7 +715,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   新增 `contracts/type-overrides.json`：`{path, request?, response?, evidence}`，evidence **必填**（说明类从哪来、
   为什么启发式匹配不到），生成期校验 path 必须在服务码面里、类必须在扫描到的类清单里；覆盖后该条 confidence 记
   `manual-override`、type-map stats 记 `manual_overrides` 计数（当前 1 条），契约测试断言覆盖条目与字段清单。
-  这是 166 条未匹配路径的现实出口：人工核对 + 留证据，而不是放宽启发式。
+  这是 162 条未匹配路径的现实出口：人工核对 + 留证据，而不是放宽启发式。
 - **统一错误响应与成功状态码生成（B 第七步）**：`dtnext-net` 里最后两块手写常量也搬进契约——新增
   `contracts/errors.json`（`{ version, errors: [{ code, status, body, note }] }`，body 必须与旧实现**逐字节一致**），
   生成 `dtnext_contract::errors`:
@@ -728,6 +728,18 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   生成期校验：错误码必须 `UPPER_SNAKE` 且唯一、status 必须 4xx/5xx、body 必须是 JSON 对象；端点 status 只接受
   `200`/`202`。契约测试 `success_status_comes_from_the_manifest`、`error_definitions_match_the_legacy_bodies`
   锁住这三条错误 body 的字节与 202 集合（`contracts/errors.json` 与 `contracts/endpoints.json` 是唯一事实来源）。
+- **响应字段抽取修正 + 响应形状一致性（B 第八步）**：把类型映射从「类名对得上」推进到「**响应字段可执行校验**」。
+  ① 修了 `type-map-gen` 的字段抽取 bug：Cpp2Il 反编译字段常带初始化器（`public long ts = -1L;`），原实现按
+  `public <ty> <name>;` 拆分会把这类字段整条丢掉（`BuildingSyncResponse.ts`、各 `battleStart` 的 `battleId`
+  都在此列）。修后 9 条映射补回 9 个字段（`/building/sync` 现在声明 `playerDataDelta`+`ts`），type-map stats
+  变为 177 同时命中 / 162 未匹配。② `contract-gen` 新增 fail-closed 校验：已实现的 delta 端点，其客户端响应类
+  必须声明 `playerDataDelta`，否则报错点名类与字段清单。③ 新测试 `crates/dtnext-net/tests/response_shape.rs`：
+  对 19 个已实现 POST 端点各发一组合法请求，断言 **HTTP 状态码等于端点声明的 status**（200/202）、响应不带 gzip
+  （不加 `Accept-Encoding`）、顶层 JSON 键**全部落在客户端响应类声明的字段集合**里，delta 端点必须带
+  `playerDataDelta`；客户端有意的两个多余键（syncData 的空 `playerDataDelta`、syncStatus 的 `result:{}`）以
+  `EXTRA_KEYS` 显式登记并注明证据；两条 GET server_time 单独测返回 `{status:0,msg:"OK",data:{serverTime,...}}`
+  且时间是冻结值。契约测试新增 `response_field_extraction_includes_initializers`（防抽取 bug 回归）与
+  `implemented_delta_endpoints_declare_player_data_delta`，contract 35→37。
 
 ## 数据查询（dtnext-data）
 
@@ -753,6 +765,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] dtnext-data：mmap 内容包 + 索引二分查找（probe 验证）
 - [x] contract-gen 骨架（8 端点、生成器 + 契约 crate + 接入 net）
 - [x] 契约：统一错误响应与成功状态码生成（contracts/errors.json 3 条错误定义；端点 status 200/202；21 端点 / 19 覆盖服务码）
+- [x] 契约：响应字段抽取修正 + 响应形状一致性（type-map 字段含初始化器，stats 177 命中 / 162 未匹配；
+  delta 端点必须声明 playerDataDelta；net response_shape 覆盖 19 个 POST 端点 + 2 个 GET server_time）
 - [x] login / syncData 全量路径（dtnext-state 桥接导入旧存档；release 4.1-4.8ms / 1.32MB）
 - [x] syncStatus / syncPushMessage（空增量 + ts / now-next 时间窗）
 - [x] syncData identity/gzip 字节缓存：identity 缓存命中 ~1.5ms；gzip 215,770B（16.3%）命中 ~0.6-1.1ms
@@ -839,8 +853,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 35、rules mood 24 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 + room_ap_cost 2
-  （全仓 **301 passed / 0 failed / 58 suites**，提交前实测）
+  contract 37、rules mood 24 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 + room_ap_cost 2、
+  net response_shape 2
+  （全仓 **305 passed / 0 failed / 59 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
