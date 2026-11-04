@@ -33,6 +33,50 @@ pub struct ResourcePointCtx {
     pub facility_level_sum: i64,
 }
 
+/// 从 (槽位, 房间类型, 等级, 在岗实例) 列表汇总产出口径三个计数。
+fn ctx_from_slots(slots: &[(String, String, i64, Vec<i64>)]) -> ResourcePointCtx {
+    let mut ctx = ResourcePointCtx::default();
+    for (_, room_type, level, members) in slots {
+        if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
+            ctx.facility_level_sum += *level;
+        }
+        if room_type == "DORMITORY" && !members.is_empty() {
+            ctx.dorm_occupants += members.len() as i64;
+            ctx.dorm_level_sum += *level;
+        }
+    }
+    ctx
+}
+
+/// 热路径版本：复用已扫好的槽位与已解析激活技能，汇总全部在岗干员产出（含转化）。
+pub fn resource_pool_from_active(
+    state: &mut PlayerState,
+    slots: &[(String, String, i64, Vec<i64>)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> HashMap<String, i64> {
+    let ctx = ctx_from_slots(slots);
+    let mut pool: HashMap<String, i64> = HashMap::new();
+    let mut rules: Vec<(i64, String, String)> = Vec::new();
+    for (_, _, _, members) in slots {
+        for inst in members {
+            let Some(buffs) = active.get(inst) else {
+                continue;
+            };
+            let key = inst.to_string();
+            let ap = state
+                .get_i64(&["building", "chars", key.as_str(), "ap"])
+                .unwrap_or(crate::mood::MAX_AP);
+            for (tag, value) in resource_point_produce(buffs, &ctx, Some(ap)) {
+                *pool.entry(tag).or_insert(0) += value;
+            }
+            rules.extend(transformation_rules(buffs));
+        }
+    }
+    apply_rules(&mut pool, &rules);
+    pool.retain(|_, value| *value > 0);
+    pool
+}
+
 /// 该玩家在岗干员的一条资源池输入。
 #[derive(Debug, Clone)]
 pub struct StationedChar {

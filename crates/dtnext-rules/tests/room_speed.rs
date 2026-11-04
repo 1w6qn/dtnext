@@ -150,3 +150,41 @@ fn recompute_char_scales_refreshes_speeds_too() {
     recompute_char_scales(&mut state, Some(&package)).expect("recompute");
     assert_eq!(labor_speed(&mut state, "slot_16"), Some(0.20));
 }
+
+/// 资源点消费端：malist 的「每 16 个工程机器人 +5%」按全基建池折算；移出制造站后池空、加成消失。
+#[test]
+fn resource_point_bonus_follows_the_robot_pool() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // slot_25 = [249, 198, 295]；198 是 manu_constrLv 持有者（池里 64 个工程机器人）。
+    save["building"]["roomSlots"]["slot_25"]["charInstIds"] = serde_json::json!([249, 295, -1]);
+    let mut state = load(&save);
+    let written = apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert!(written >= 1, "机器人池空了，speed 必须从 0.78 降到 0.58");
+    // 0.30（贵金属配方）+ 0.25（贵金属配方&心情）+ 基础 0.03，机器人 +20% 消失。
+    assert_eq!(speed(&mut state, "MANUFACTURE", "slot_25"), Some(0.58));
+}
+
+/// 宿舍等级计数：`每间宿舍每级 +2%` 用全宿舍等级和（含空宿舍）。
+#[test]
+fn trade_dorm_level_bonus_follows_dorm_levels() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 4 间 L5 = 20 级 → 0.35 + 0.40 + 0.03 = 0.78；把空宿舍 slot_3 降到 L1 → 16 级。
+    save["building"]["roomSlots"]["slot_3"]["level"] = Value::from(1);
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert_eq!(speed(&mut state, "TRADING", "slot_24"), Some(0.70));
+}

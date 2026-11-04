@@ -657,6 +657,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
     按房间聚合产出后逐标签比对写回（同房间多人累加）。写盘口径：只处理已有 `buff` 对象的房间（不凭空创建
     房间 buff）、≤0 标签不创建（官方 `point: {}` 保持空对象）、不再产出的旧标签归零（状态层没有键删除，
     沿用 apCost 投影的「0 ≈ 缺失」约定）。真实存档 0 写入；malist 换房后 slot_25→0 / slot_15→64。
+  - **资源点消费端**（`room_speed` 重写）：房间 `buff.speed` / `buff.laborSpeed` 由在岗技能 + 全基建资源池 +
+    宿舍等级算出。`每 N 点 <$cc.bd_x> +M%` 类消费技能按 `floor(points/N)×M%` 折算（无上限）；
+    `每间宿舍每级 +2%` 按**全宿舍等级和**（含空宿舍，与宿舍恢复口径不同）；制造站同时统计 `manu_prod_spd*`
+    与 `manu_formula_spd*` 两族（真实存档 slot_25 的 0.78 = 0.30+0.25+64/16×5%+0.03）。
+    真实存档 9 间（制造 2、贸易 2、发电 3、人力 1、训练 1）0 写入；`sSpeed` 特殊分流（slot_5）与赤金生产线
+    计数（slot_6）整间透传；会客室口径不同（官方 0）不投影。替换资源点持有者后 speed 与 `buff.point` 同步变化。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -667,8 +673,10 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
   房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）；
-  资源点生产端只在加工站概率条件里按需调用（真实存档空加工站不触发，稳态不变）。
-- **未实现**：合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
+  资源点生产端只在加工站概率条件里按需调用（真实存档空加工站不触发）；资源点消费端进换班热路径后再 +18%
+  （0.477 ms/次，同机基线 0.405：池汇总 ~24µs + speed 写入 ~25µs）。
+- **未实现**：贸易站赤金生产线计数族（`trade_ord_spd&gold`/`trade_ord_line_*`）与 `sSpeed` 特殊分流、
+  合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
   `dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
   中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
   （若/小于/指定干员入驻）未建模。中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` **判定不做**：客户端反编译树

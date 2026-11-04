@@ -8,9 +8,13 @@
 //! - 基础系数（官方存档 7 个房间实例一致反推）：MANUFACTURE/TRADING `+0.03`，POWER/HIRE/TRAINING `+0.05`；
 //! - POWER 的字段名是 `laborSpeed`（无人机充能速度），其余房间是 `speed`。
 //!
-//! **fail-safe**：只要房间里出现「计数型/条件型」技能（描述含「每…间/条/名/个/级/点」的百分比，例如
-//! 「每 16 个工程机器人 +5%」）或房间 buff 带 `sSpeed`/`flag.ignoreGlobalSpeed` 特殊分流，本模块就整间跳过，
-//! 保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。MEETING 的线索搜集速度口径未确认，也跳过。
+//! **计数型技能**（描述含「每…间/条/名/个/级/点」的百分比）按族求值：
+//! - 资源点消费（`每 N 点/个/瓶 <$cc.bd_x> … +M%`）→ `floor(池 / N) × M%`（真实存档制造站 slot_25：
+//!   64 个工程机器人 / 16 × 5% = +20%）；
+//! - 宿舍等级（`每间宿舍每级 +M%`）→ `M% × 全宿舍等级和`（真实存档贸易站 slot_24：4 间 L5 × 2% = +40%）。
+//!
+//! **fail-safe**：其余无法求值的计数/条件族（赤金生产线、发电站计数、`sSpeed`/`flag.ignoreGlobalSpeed`
+//! 特殊分流、MEETING 线索速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
 
 use std::collections::HashMap;
 
@@ -22,13 +26,17 @@ use dtnext_state::PlayerState;
 use crate::mood::{active_buffs, buff_group_key, parse_percent_values, ActiveBuff, MAX_AP};
 use crate::RuleError;
 
-/// 房间类型 -> (buff 字段名, 速度技能族前缀, 基础系数)。
-const ROOM_SPEEDS: [(&str, &str, &str, f64); 5] = [
-    ("MANUFACTURE", "speed", "manu_prod_spd", 0.03),
-    ("TRADING", "speed", "trade_ord_spd", 0.03),
-    ("POWER", "laborSpeed", "power_rec_spd", 0.05),
-    ("HIRE", "speed", "hire_spd", 0.05),
-    ("TRAINING", "speed", "train_spd", 0.05),
+/// 房间类型 -> (buff 字段名, 速度技能族前缀列表, 基础系数)。
+///
+/// 制造站有两族：通用生产力（`manu_prod_spd*`）与配方类型生产力（`manu_formula_spd*`，
+/// 如「贵金属类配方 +30%」）——官方下发值把后者也计入房间 speed（真实存档 slot_25 的
+/// 0.78 = 0.30 + 0.25 + 工程机器人 0.20 + 基础 0.03）。
+const ROOM_SPEEDS: [(&str, &str, &[&str], f64); 5] = [
+    ("MANUFACTURE", "speed", &["manu_prod_spd", "manu_formula_spd"], 0.03),
+    ("TRADING", "speed", &["trade_ord_spd"], 0.03),
+    ("POWER", "laborSpeed", &["power_rec_spd"], 0.05),
+    ("HIRE", "speed", &["hire_spd"], 0.05),
+    ("TRAINING", "speed", &["train_spd"], 0.05),
 ];
 
 /// 判定「计数型/条件型」描述：百分比依赖房间数/生产线/干员数/等级/资源点。
@@ -41,8 +49,60 @@ fn count_based(description: &str) -> bool {
         .any(|needle| description.contains(needle))
 }
 
-/// 从 `building.roomSlots` 读 (槽位, 房间类型, 在岗实例) 列表。
-fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
+/// 资源点消费：`每 N 点/个/瓶 <$cc.bd_x> … +M%` → `floor(池 / N) × M%`。
+///
+/// 与参考实现 `resource-points.ts#resourcePointScaledBonus` 同口径：步长可写成 `<@cc.vup>N</>` 或裸数字，
+/// 单位（点/个/瓶/层）可省略，百分比取标签之后 40 个字符内的第一个 `%` 数值。
+fn resource_scaled_bonus(description: &str, pool: &HashMap<String, i64>) -> Option<f64> {
+    let start = description.find("每")?;
+    let mut rest = &description[start + "每".len()..];
+    rest = rest.strip_prefix("有").unwrap_or(rest);
+    rest = rest.trim_start();
+    let (step, after_step) = if let Some(after) = rest.strip_prefix("<@cc.vup>") {
+        let end = after.find("</>")?;
+        let step = after[..end].trim().parse::<f64>().ok()?;
+        (step, &after[end + "</>".len()..])
+    } else {
+        let digits: String = rest
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+            .collect();
+        if digits.is_empty() {
+            return None;
+        }
+        (digits.parse::<f64>().ok()?, &rest[digits.len()..])
+    };
+    if step <= 0.0 {
+        return None;
+    }
+    let tag_pos = after_step.find("<$cc.bd_")?;
+    let tag_start = tag_pos + "<$cc.".len();
+    let tag_close = after_step[tag_start..].find(">")? + tag_start;
+    let tag = &after_step[tag_start..tag_close];
+    let tail: String = after_step[tag_close..].chars().take(40).collect();
+    let percent = parse_percent_values(&tail).into_iter().next()?;
+    let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
+    if points <= 0.0 {
+        return Some(0.0);
+    }
+    Some((points / step).floor() * percent)
+}
+
+/// 计数型技能的取值：返回 `None` 表示本族无法求值（整间跳过）。
+fn count_scaled_value(
+    description: &str,
+    pool: &HashMap<String, i64>,
+    dorm_level_total: i64,
+) -> Option<f64> {
+    if description.contains("每间宿舍每级") {
+        let percent = parse_percent_values(description).into_iter().next()?;
+        return Some(percent * dorm_level_total as f64);
+    }
+    resource_scaled_bonus(description, pool)
+}
+
+/// 从 `building.roomSlots` 读 (槽位, 房间类型, 等级, 在岗实例) 列表。
+fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, i64, Vec<i64>)> {
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
         return Vec::new();
     };
@@ -51,6 +111,9 @@ fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
         let Some(room_type) = state.get_str(&["building", "roomSlots", &slot, "roomId"]) else {
             continue;
         };
+        let level = state
+            .get_i64(&["building", "roomSlots", &slot, "level"])
+            .unwrap_or(1);
         let members = state
             .get(&["building", "roomSlots", &slot, "charInstIds"])
             .and_then(|value| {
@@ -62,9 +125,18 @@ fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
                 })
             })
             .unwrap_or_default();
-        out.push((slot, room_type, members));
+        out.push((slot, room_type, level, members));
     }
     out
+}
+
+/// 全宿舍等级和（`每间宿舍每级 +M%` 口径；官方对空宿舍也计等级）。
+fn dorm_level_total(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
+    slots
+        .iter()
+        .filter(|(_, room_type, _, _)| room_type == "DORMITORY")
+        .map(|(_, _, level, _)| *level)
+        .sum()
 }
 
 /// 房间当前 buff 里是否带「特殊分流」标记（有则整间跳过）。
@@ -88,12 +160,14 @@ fn special_speed_split(state: &mut PlayerState, room: &str, slot: &str) -> bool 
     s_speed.abs() > 1e-9 || ignore_global != 0
 }
 
-/// 单个房间的生产系数；`None` 表示出现计数型技能或缺少技能数据（整间跳过）。
+/// 单个房间的生产系数；`None` 表示出现无法求值的计数型技能或缺少技能数据（整间跳过）。
 fn speed_from_active(
     members: &[i64],
-    family: &str,
+    families: &[&str],
     base: f64,
     active: &HashMap<i64, Vec<ActiveBuff>>,
+    pool: &HashMap<String, i64>,
+    dorm_levels: i64,
 ) -> Option<f64> {
     let mut total = base;
     for inst in members {
@@ -101,11 +175,15 @@ fn speed_from_active(
             return None;
         };
         let mut best_by_group: HashMap<String, f64> = HashMap::new();
-        for buff in buffs.iter().filter(|buff| buff.buff_id.starts_with(family)) {
-            if count_based(&buff.description) {
-                return None;
-            }
-            let percent: f64 = parse_percent_values(&buff.description).iter().sum();
+        for buff in buffs
+            .iter()
+            .filter(|buff| families.iter().any(|family| buff.buff_id.starts_with(family)))
+        {
+            let percent = if count_based(&buff.description) {
+                count_scaled_value(&buff.description, pool, dorm_levels)?
+            } else {
+                parse_percent_values(&buff.description).iter().sum()
+            };
             let group = buff_group_key(&buff.buff_id).to_string();
             let best = best_by_group.entry(group).or_insert(0.0);
             if percent > *best {
@@ -119,22 +197,24 @@ fn speed_from_active(
 }
 
 /// 换班热路径入口：复用 `recompute_char_scales` 已经解析好的在岗干员与激活技能，
-/// 避免为投影再解析一遍 `troop.chars` / 技能表。
+/// 避免为投影再解析一遍 `troop.chars` / 技能表。`pool` 是资源点消费端的输入（全基建口径）。
 pub(crate) fn write_from_active(
     state: &mut PlayerState,
-    slots: &[(String, String, Vec<i64>)],
+    slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
+    pool: &HashMap<String, i64>,
 ) -> Result<usize, RuleError> {
+    let dorm_levels = dorm_level_total(slots);
     let mut written = 0;
-    for (room, field, family, base) in ROOM_SPEEDS {
+    for (room, field, families, base) in ROOM_SPEEDS {
         let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
             continue;
         };
         for slot in room_slots {
             let members: &[i64] = slots
                 .iter()
-                .find(|(slot_id, room_type, _)| slot_id == &slot && room_type == room)
-                .map(|(_, _, members)| members.as_slice())
+                .find(|(slot_id, room_type, _, _)| slot_id == &slot && room_type == room)
+                .map(|(_, _, _, members)| members.as_slice())
                 .unwrap_or(&[]);
             if members.is_empty() {
                 continue;
@@ -142,7 +222,8 @@ pub(crate) fn write_from_active(
             if special_speed_split(state, room, &slot) {
                 continue;
             }
-            let Some(total) = speed_from_active(members, family, base, active) else {
+            let Some(total) = speed_from_active(members, families, base, active, pool, dorm_levels)
+            else {
                 continue;
             };
             let current = state
@@ -173,7 +254,7 @@ pub fn apply_room_speed_projection(
     };
     let slots = room_slots_of(state);
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
-    for (_, room, members) in &slots {
+    for (_, room, _, members) in &slots {
         for inst in members {
             if active.contains_key(inst) {
                 continue;
@@ -197,5 +278,6 @@ pub fn apply_room_speed_projection(
             );
         }
     }
-    write_from_active(state, &slots, &active)
+    let pool = crate::resource_points::resource_pool_from_active(state, &slots, &active);
+    write_from_active(state, &slots, &active, &pool)
 }

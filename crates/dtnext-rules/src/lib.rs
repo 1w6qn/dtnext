@@ -39,7 +39,8 @@ pub use mood::{
 pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
 pub use resource_points::{
     apply_resource_point_projection, apply_transformations, resource_point_produce,
-    resource_pool_from_state, stationed_chars, write_from_active, ResourcePointCtx, StationedChar,
+    resource_pool_from_active, resource_pool_from_state, stationed_chars, write_from_active,
+    ResourcePointCtx, StationedChar,
 };
 pub use room_speed::apply_room_speed_projection;
 pub use manufacture::{
