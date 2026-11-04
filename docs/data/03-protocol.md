@@ -21,6 +21,11 @@
 4. **错误分三层且不可混用：** HTTP 状态 → 响应 `ResponseStatus`（10 值，0..9）/`ResponseError`（6 字段）→ 每端点自己的 `ResultCode` 枚举（如 `RoguelikeTopicSetSeedResponse.ResultCode` 7 值）。业务失败不等于 HTTP 失败：官方 `savePixelArt` 是 HTTP 200 + `body.statusCode`。【读码+文档】
 
 5. **路径 → 请求/响应类的映射是本次最大的缺口。** 反编译树里 `"/friend/` 字面量 0 处、`BindToResponse` 仅 28 处 ⇒ **映射不能只靠客户端静态码**。可用的三源是：仓库 `CS:` 注释（446 个类型/433 已覆盖）、抓包、命名约定；生成器必须做**三源合并 + 人工复核**，不能自动断定。【统计+文档】
+   > **更新（M2 / B 第四步）**：已落地第一版自动抽取 `tools/type-map-gen` → `contracts/type-map.json`。
+   > 只用两源（命名约定 + `BindToResponse` 字面量做 ground truth），348 条路径覆盖 173 条（请求+响应）、6 条只有请求、
+   > 3 条只有响应、166 条未匹配；去重后 13 条字面量绑定 **13/13 命中**（`/shop/*GoodList` 系列），
+   > 但没有第三条独立证据的路径仍属【推断】档（置信分 exact / domain-stripped / suffix / prefix-*）。
+   > 未匹配的 166 条要靠抓包补齐；`BindToResponse` 之所以比本文统计的 28 处少，是因为去重后同路径同响应只留一条。
 
 6. **`ServiceCode` 使用前必须归一化：** 348 条里 **139 条无前导 `/`**、1 条值带尾随空格（`MISSION_CONFIRMMISSION_LIST = "mission/confirmMissionList "`）、1 对别名同路径（`/building/visitBuilding`）、5 条反作弊关注名单。生成器应输出「规范化路径 = f(原始值)」并保留原始值。【读码+统计】
 

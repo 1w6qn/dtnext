@@ -153,7 +153,7 @@ async fn handle(
             Ok(shard_response(out))
         }
         Handler::SettleManufacture => {
-            let Some(req) = dtnext_contract::request::SettleManufactureRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::BuildingSettleManufactRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -170,7 +170,7 @@ async fn handle(
             Ok(shard_response(out))
         }
         Handler::AssignChar => {
-            let Some(req) = dtnext_contract::request::AssignCharRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::BuildingAssignCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -187,7 +187,7 @@ async fn handle(
         }
         Handler::BatchChangeWorkChar => {
             let Some(req) =
-                dtnext_contract::request::BatchChangeWorkCharRequest::parse(&body).ok()
+                dtnext_contract::request::BuildingBatchChangeWorkCharRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };

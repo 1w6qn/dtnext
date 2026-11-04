@@ -12,6 +12,7 @@ members = [
     "crates/dtnext-rules",
     "tools/contract-gen",
     "tools/data-package",
+    "tools/type-map-gen",
 ]
 
 [workspace.package]
