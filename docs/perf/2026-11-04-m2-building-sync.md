@@ -681,3 +681,57 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
   含单体目标选择与均分）、buffId 分类与双数值拆分、真实存档投影回写对拍。
 - 成本（release、真实存档）：稳态 0.149 → **0.156 ms/op**（+5%），首次 6.02 → 6.90 ms
   （多解析 dorm 成员的 `building.chars.ap` 与投影字段，仍在玩家物化一次性成本内）。
+
+## B 第三切片：控制中枢心情投影
+
+### 契约与语义
+
+端点无变化，仍属规则引擎：`recompute_char_scales` 在宿舍投影之后追加一次中枢投影，
+把 `rooms.CONTROL[slotId].buff` 写成官方形状（官方存档由服务端下发）。数据源全部来自内容包：
+
+- `building_data.Buffs[control_mp_*]` 的 `Description`：`control_mp_cost` 基础 +0.05；`&faction` 系列按
+  「每个 <派系> 干员」计数；`control_mp_expand_double`（其他设施 +0.1、魔王进驻再 +0.1）；
+  `control_mp_lonely`（部分设施 +0.1）；`control_dorm_rec`（宿舍全员恢复 +0.05，同种取最高）。
+- 派系标签解析：`<$cc.g.sp>` → 异格（`IsSpChar`）、`<$cc.g.X>` → `GroupId`、`<$cc.tag.X>` → `TeamId`、
+  `<$cc.nation.X>` → `NationId`，干员数据取 `character_table.Characters`。
+- 同组（去 `[xxx]` 后缀）取最高档后：**`global.apCost` = 各持有者最大值**，
+  **逐干员 `apCost.<instId>` = 各持有者之和**；其他设施 `apCost` 取「其他设施/部分设施」两路较高者。
+
+### 官方存档对拍（`1.json` 的 `building.rooms.CONTROL.slot_34.buff`）
+
+| 字段 | 官方值 | 推导 |
+| --- | --- | --- |
+| `global.apCost` | 25 | 3 名 `control_mp_cost&faction[900]` 持有者（kroos2/hbisc2/lava2）× 中枢 5 名异格 × 0.05 = 0.25 点/时 → 25（取持有者最大） |
+| `apCost.128/170/190/278/307` | 75 | 同一来源按持有者叠加 3 × 0.25 = 0.75 → 75 |
+| `manufacture/trading/meeting/hire/power.apCost` | 10 | wisdel `control_mp_expand_double` +0.1（中枢无魔王 → 不加成） |
+| `dormitory.recover` | 5 | reed2 `control_dorm_rec` +0.05 |
+
+`changeScale` 不含这部分（官方存档中枢 5 名成员仍是 0），因此 oracle 的 `changed = 0` 不受影响。
+
+### 成本（release、真实存档、`mood_bench`）
+
+| 切片 | 首次 | 稳态 |
+| --- | --- | --- |
+| 第一切片（changeScale） | 6.02 ms | 0.149 ms/op |
+| 第二切片（宿舍作用域 + 投影） | 6.90 ms | 0.156 ms/op |
+| 第三切片（中枢投影） | **7.44 ms** | **0.176 ms/op** |
+
+中枢投影每轮多写 12 个字段（`global` 1 + 逐干员 5 + 设施 5 + 宿舍 1），每个都先读后比再写，
+故稳态 +13%；仍在每玩家每秒约 1 次的 building/sync 预算内（房间 tick 之外的成本）。
+
+### 测试
+
+- `crates/dtnext-rules/tests/mood.rs` 11 个：在原有 9 个基础上新增
+  `control_projection_matches_official_save`（真实存档 25/75/10/5 逐值）、
+  `control_projection_counts_factions_and_mowang_bonus`（合成中枢：1 名 lgd 持有者 × 2 名 lgd → `global=10`、
+  逐干员 `apCost=10`；wisdel → `manufacture.apCost=10`）。夹具曾用 char_102_texas 当龙门近卫局（实际属
+  企鹅物流，`GroupId=penguin`），实测 `character_table` 里 `GroupId=lgd` 的是 char_010_chen /
+  char_1044_hsgma2 / char_136_hsguma / char_308_swire，已换成星熊。
+- 全仓 **277 passed / 0 failed / 54 suites**（提交前实测）；SMOKE-BUILDING OK（identity 193,017B → wire 27,915B，
+  既有断言全部不变，中枢投影不改变 `changeScale` 与 `building/sync` 响应体大小）。
+
+### 未实现
+
+中枢生产系数（`manufacture.speed/sSpeed`、`training.speed` 仍写 0）、
+`control_mp_*` 的资源点家族（人间烟火 `&bd1..3`、`&bd_up`）、加工站配方级 apCost 通道、
+宿舍「患难之交」(`dorm_exchangeAp`) 心情互换、宿舍计数型技能额外档位。

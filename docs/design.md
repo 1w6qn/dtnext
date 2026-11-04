@@ -493,17 +493,25 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   **与参考实现的偏离**：参考实现把输出房基础写成 -55 再叠加头数减免（3 人得 -45），但官方存档
   MANUFACTURE/TRADING 3 人房是 -55，只有「基础 -65 + 减免 +10」能同时解释存档里的 -55/-80/-30/-13，
   因此按实测口径实现（偏离写在模块文档里）。
+- **控制中枢线格式投影**：重算时把 `rooms.CONTROL[slotId].buff` 写成官方形状——`global.apCost`、
+  逐干员 `apCost.<instId>`、其他设施 `manufacture/trading/meeting/hire/power.apCost`、`dormitory.recover`。
+  来源是中枢成员的 `control_mp_*` 技能描述：`control_mp_cost` 基础 +0.05；`&faction` 系列按「每个派系干员」
+  计数（`<$cc.g.sp>`→异格 `IsSpChar`、`<$cc.g.X>`→`GroupId`、`<$cc.tag.X>`→`TeamId`、
+  `<$cc.nation.X>`→`NationId`，数据取 `character_table.Characters`）；同组取最高档后
+  **`global` 取各持有者最大值、逐干员 `apCost` 取各持有者之和**；`control_mp_expand_double`（其他设施 +0.1、
+  魔王额外 +0.1）与 `control_mp_lonely`（部分设施 +0.1）取较高者落到对应设施，`control_dorm_rec` → `dormitory.recover`。
+  真实存档复现 `global = 25`、5 名中枢干员 `apCost = 75`、5 个设施 `apCost = 10`、`dormitory.recover = 5`；
+  changeScale 不含这部分（官方存档中枢成员也是 0）。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
-  因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径。
+  因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
-- **成本**：稳态 0.149 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次）；
-  首次 6.02 ms（首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
+- **成本**：稳态 0.176 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次）；
+  首次 7.44 ms（首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
-  `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次。
-- **未实现**：控制中枢 `control_mp_cost` 家族与「其他设施恢复」不进入 changeScale
-  （官方存档的 changeScale 也不含这部分，真实存档三名 `control_mp_cost&faction` 持有者仍是 0，
-  而房间 buff 投影给出 `global.apCost = 25`）——它们的落点是中枢线格式投影；
-  加工站配方级心情修正、宿舍「患难之交」、宿舍计数型技能（`&profession`/`&tired` 额外档位）未建模。
+  `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢投影 +13%。
+- **未实现**：加工站配方级心情修正（apCost 通道）、宿舍「患难之交」心情互换、
+  宿舍计数型技能（`&profession`/`&tired` 额外档位）、中枢生产系数（`speed`/`sSpeed`/`training.speed` 仍写 0）、
+  `control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）未建模。
 
 ### 9.3 定时器
 
