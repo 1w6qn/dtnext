@@ -34,6 +34,8 @@ pub const COLD_MAGIC: &[u8; 4] = b"DTC1";
 pub const OP_SYNC_DATA: u16 = 1;
 /// WAL 操作码：useItem（payload = {itemId,instId,count}，ts=请求 now）。
 pub const OP_USE_ITEM: u16 = 2;
+/// WAL 操作码：building/sync 的时间线 tick（payload 为空，ts=请求 ts；重放幂等）。
+pub const OP_BUILDING_SYNC: u16 = 3;
 
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";

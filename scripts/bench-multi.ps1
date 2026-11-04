@@ -16,6 +16,7 @@ param(
     [int]$Shards = 4,
     [int]$MaxPlayersPerShard = 512,
     [int]$ThresholdMs = 20,
+    [int]$BuildingThresholdMs = 20,
     [string]$SeedSave = "D:/develop/DoctorateTs/data/user/databases/1.json",
     [string]$LogDir = "tmp/logs-bench-multi",
     [string]$Mix = "config/bench-m1-mixed.json"
@@ -87,11 +88,28 @@ try {
     $limit = $ThresholdMs * 1000
     Write-Output "> syncData: ok=$okCount p99=$($p99us)us ($($p99ms)ms)  threshold=$($ThresholdMs)ms"
 
+    # /building/sync (second hottest M2 endpoint): 190KB identity + cached gzip.
+    $buildingUs = $null
+    $buildingMatch = [regex]::Match($benchText, "(?m)^buildingSync\s+ok=(\d+)\s+rps=(\d+)\s+p50=\s*(\d+)us p90=\s*(\d+)us p99=\s*(\d+)us")
+    if ($buildingMatch.Success) {
+        $buildingOk = [int64]$buildingMatch.Groups[1].Value
+        $buildingUs = [int64]$buildingMatch.Groups[5].Value
+        $buildingMs = [math]::Round($buildingUs / 1000.0, 2)
+        $buildingLimit = $BuildingThresholdMs * 1000
+        Write-Output "> buildingSync: ok=$buildingOk p99=$($buildingUs)us ($($buildingMs)ms)  threshold=$($BuildingThresholdMs)ms"
+        if ($buildingOk -lt $Players) { throw "only $buildingOk buildingSync responses for $Players players" }
+        if ($buildingUs -gt $buildingLimit) { throw "buildingSync p99 $($buildingMs)ms exceeds threshold $($BuildingThresholdMs)ms" }
+    }
+
     if ($failed -ne 0) { throw "load test had $failed failed requests" }
     if ($p99us -gt $limit) { throw "syncData p99 $($p99ms)ms exceeds threshold $($ThresholdMs)ms" }
     if ($okCount -lt $Players) { throw "only $okCount syncData responses for $Players players" }
 
-    Write-Output "BENCH-MULTI OK: $Players players, syncData p99=$($p99ms)ms <= $($ThresholdMs)ms, failed=0"
+    if ($buildingMatch.Success) {
+        Write-Output "BENCH-MULTI OK: $Players players, syncData p99=$($p99ms)ms <= $($ThresholdMs)ms, buildingSync p99=$($buildingMs)ms <= $($BuildingThresholdMs)ms, failed=0"
+    } else {
+        Write-Output "BENCH-MULTI OK: $Players players, syncData p99=$($p99ms)ms <= $($ThresholdMs)ms, failed=0"
+    }
 } finally {
     if ($proc -and -not $proc.HasExited) {
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

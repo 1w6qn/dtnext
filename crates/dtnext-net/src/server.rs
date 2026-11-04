@@ -136,6 +136,21 @@ async fn handle(
                 .await;
                 return Ok(shard_response(out));
             }
+            "/building/sync" => {
+                let Some(uid) = uid else {
+                    return Ok(unauthorized());
+                };
+                let ts = clock.server_time_seconds();
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuildingSync {
+                    uid: uid_for_shard,
+                    ts,
+                    accept_gzip,
+                    reply,
+                })
+                .await;
+                return Ok(shard_response(out));
+            }
             "/user/useItem" => {
                 let Some(uid) = uid else {
                     return Ok(unauthorized());

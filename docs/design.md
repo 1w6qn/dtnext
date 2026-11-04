@@ -512,6 +512,11 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
+> 实现现状（M2 第一切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整 building 分区
+> 与 `event.building`；identity 190,949B、gzip 27,869B（14.6%），缓存命中 identity 0-1ms（HTTP 层）。
+> 500 玩家混合负载实测 buildingSync 13,931 rps / p99 3.01ms、总 46,435 rps（见
+> docs/perf/2026-11-04-m2-building-sync.md）。当前 tick 只维护"下一次 sync 的未来时刻"，尚未结算生产。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
