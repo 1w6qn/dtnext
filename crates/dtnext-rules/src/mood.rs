@@ -35,7 +35,14 @@
 //! - 加工站房间 buff 投影（`rooms.WORKSHOP[slotId].buff`）在 `crate::workshop` 里：
 //!   副产品概率倍率 / 龙门币减免 / 四类心情消耗修正 / 心情恢复规则，随换班一起刷新；
 //!   加工站的配方级心情结算（apCost 通道）仍未实现。
-//! - 宿舍计数型技能额外档位、中枢
+//! - 宿舍条件/计数型技能（本文件 `DormConditionKind`）：`&profession`（基建内每名职业关键词
+//!   干员，如「行医」→ 子职业 `wandermedic`）、`&group`（`<$cc.g.X>` 术语 → GroupId 计数，如「岁」）、
+//!   `&tired`（心情低于 N 点（1 点 = 360000 AP）的成员额外加成）、`&unfull`（每名心情未满成员加成）、
+//!   `&lv`（当前宿舍每级加成）、`dorm_powToRecAll`（每间发电站加成）；均带「最多生效 N 名」上限，
+//!   同组（去 `[xxx]` 后缀）按折算后的总值取最高。计数范围是「基建内全部在岗干员」（不含副手/活动室
+//!   使用者的差异未建模）。
+//! - 尚未实现：`dorm_hireToRecAll` 的「每个招募位（不含初始招募位）」计数、`&tag` 的逐目标阵营加成、
+//!   `&bd` 的无声共鸣资源点倍率、中枢
 //!   `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段、资源点（热情值）倍率与阈值类条件技能
 //!   （若/小于/指定干员入驻）尚未实现。
 use std::collections::{HashMap, HashSet};
@@ -126,6 +133,38 @@ pub struct DormBuffSplit {
     pub shared: Vec<DormBuffEntry>,
     /// `dorm_recExcludeOther`：只给自己恢复、且不叠加其他来源（独占口径）。
     pub exclude_self: Vec<DormBuffEntry>,
+    /// 条件/计数型宿舍技能（「每名 X 干员」「每有 N 名心情未满」「心情低于 N」…）。
+    pub conditionals: Vec<DormConditional>,
+}
+
+/// 条件宿舍技能的计数来源。
+#[derive(Debug, Clone, PartialEq)]
+pub enum DormConditionKind {
+    /// 基建内每名满足条件的干员提供 `per` 点/时（`keyword` 为职业关键词或 `cc.g.*` 术语），最多 `cap` 名。
+    EntityCount {
+        keyword: String,
+        per: f64,
+        cap: Option<i64>,
+    },
+    /// 每有 1 间指定房间提供 `per` 点/时。
+    RoomCount { room: &'static str, per: f64 },
+    /// 当前宿舍每级提供 `per` 点/时。
+    PerLevel { per: f64 },
+    /// 每有 1 名心情未满的宿舍成员提供 `per` 点/时。
+    PerUnfull { per: f64 },
+    /// 心情低于 `threshold_points` 点的成员额外 `extra` 点/时（1 点 = 360000 AP）。
+    MoodBelow {
+        threshold_points: i64,
+        extra: f64,
+    },
+}
+
+/// 一条条件宿舍技能：`base` 是与成员无关的基础加成，`kind` 给出计数/条件部分。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DormConditional {
+    pub group: String,
+    pub base: f64,
+    pub kind: DormConditionKind,
 }
 
 /// 按 buffId 前缀判定宿舍技能作用域（与参考实现同口径）。
@@ -156,6 +195,110 @@ pub fn parse_vup_values(description: &str) -> Vec<f64> {
     out
 }
 
+/// 心情点数 → raw AP（1 点 = 360000 AP，上限 24 点）。
+pub const MOOD_AP_PER_POINT: i64 = 360_000;
+
+/// 描述里关键词标签 `<@cc.kw>X</>` 的文本（如「行医」）。
+fn keyword_text(description: &str) -> Option<&str> {
+    let start = description.find("<@cc.kw>")? + "<@cc.kw>".len();
+    let rest = &description[start..];
+    let end = rest.find("</>")?;
+    Some(&rest[..end])
+}
+
+/// 描述里阵营/队伍标签 `<$cc.g.X>` 的术语 id（`cc.g.X`）。
+fn group_term_id(description: &str) -> Option<String> {
+    let start = description.find("<$cc.g.")? + "<$cc.g.".len();
+    let rest = &description[start..];
+    let end = rest.find('>')?;
+    Some(format!("cc.g.{}", &rest[..end]))
+}
+
+/// 「最多生效 N 名」的人数上限。
+fn entity_cap(description: &str) -> Option<i64> {
+    let start = description.find("最多")?;
+    let rest = &description[start..];
+    let digits = rest.find("<@cc.kw>")? + "<@cc.kw>".len();
+    let tail = &rest[digits..];
+    let end = tail.find('<').unwrap_or(tail.len());
+    tail[..end].trim().parse::<i64>().ok()
+}
+
+/// 官方描述里的职业关键词 → 子职业 id（数据里只出现中文职业名，映射集中在处）。
+pub fn sub_profession_keyword(keyword: &str) -> Option<&'static str> {
+    match keyword {
+        "行医" => Some("wandermedic"),
+        _ => None,
+    }
+}
+
+/// 条件技能里与宿舍成员无关的那部分加成（点/时）。
+#[allow(clippy::too_many_arguments)]
+fn resolve_uniform(
+    cond: &DormConditional,
+    level: i64,
+    unfull: f64,
+    room_counts: &std::collections::HashMap<&'static str, i64>,
+    entity_counts: &mut std::collections::HashMap<String, i64>,
+    stationed: &[(i64, String)],
+    package: &Package,
+    meta_cache: &mut std::collections::HashMap<String, (String, Option<String>)>,
+) -> f64 {
+    match &cond.kind {
+        DormConditionKind::MoodBelow { .. } => 0.0,
+        DormConditionKind::PerLevel { per } => *per * level as f64,
+        DormConditionKind::PerUnfull { per } => *per * unfull,
+        DormConditionKind::RoomCount { room, per } => {
+            *per * room_counts.get(room).copied().unwrap_or(0) as f64
+        }
+        DormConditionKind::EntityCount { keyword, per, cap } => {
+            let count = match entity_counts.get(keyword) {
+                Some(count) => *count,
+                None => {
+                    let count = count_entities(stationed, keyword, package, meta_cache);
+                    entity_counts.insert(keyword.clone(), count);
+                    count
+                }
+            };
+            let count = match cap {
+                Some(cap) => count.min(*cap),
+                None => count,
+            };
+            *per * count as f64
+        }
+    }
+}
+
+/// 基建内在岗干员里命中关键词的人数（职业关键词或 `cc.g.*` 阵营术语）。
+fn count_entities(
+    stationed: &[(i64, String)],
+    keyword: &str,
+    package: &Package,
+    meta_cache: &mut std::collections::HashMap<String, (String, Option<String>)>,
+) -> i64 {
+    let mut count = 0;
+    for (_, char_id) in stationed {
+        let meta = meta_cache.entry(char_id.clone()).or_insert_with(|| {
+            match package.record("character_table", "Characters", char_id) {
+                Some(rec) => (
+                    rec.str("SubProfessionId").unwrap_or_default().to_string(),
+                    rec.str("GroupId").map(|group| group.to_ascii_lowercase()),
+                ),
+                None => (String::new(), None),
+            }
+        });
+        let matched = if let Some(term) = keyword.strip_prefix("cc.g.") {
+            meta.1.as_deref() == Some(term.to_ascii_lowercase().as_str())
+        } else {
+            sub_profession_keyword(keyword) == Some(meta.0.as_str())
+        };
+        if matched {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// 拆分一条技能列表为四类作用域。
 ///
 /// - 资源点行（含 `<$cc.bd_…>` 但没有「恢复」语义，如 `dorm_bd_num`）不是恢复技能；
@@ -183,6 +326,103 @@ pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
             out.self_only.push(DormBuffEntry {
                 group,
                 value: values.get(1).copied().unwrap_or(0.0),
+            });
+            continue;
+        }
+        // 条件/计数型宿舍技能：基础值与计数部分拆开，「每名 X 干员」按基建内人数乘算。
+        if id.starts_with("dorm_rec_all&tired") && desc.contains("以下") {
+            let values = parse_vup_values(desc);
+            let (base, threshold, extra) = if desc.contains("所有干员") {
+                (
+                    values.first().copied().unwrap_or(0.0),
+                    values.get(1).copied().unwrap_or(0.0),
+                    values.get(2).copied().unwrap_or(0.0),
+                )
+            } else {
+                (
+                    0.0,
+                    values.first().copied().unwrap_or(0.0),
+                    values.get(1).copied().unwrap_or(0.0),
+                )
+            };
+            out.conditionals.push(DormConditional {
+                group,
+                base,
+                kind: DormConditionKind::MoodBelow {
+                    threshold_points: threshold.round() as i64,
+                    extra,
+                },
+            });
+            continue;
+        }
+        if id.starts_with("dorm_rec_all&unfull")
+            && desc.contains("名心情未满的干员")
+            && desc.contains("每有")
+        {
+            let values = parse_vup_values(desc);
+            out.conditionals.push(DormConditional {
+                group,
+                base: values.first().copied().unwrap_or(0.0),
+                kind: DormConditionKind::PerUnfull {
+                    per: values.get(1).copied().unwrap_or(0.0),
+                },
+            });
+            continue;
+        }
+        if id.starts_with("dorm_rec_all&lv") && desc.contains("每级") {
+            let values = parse_vup_values(desc);
+            out.conditionals.push(DormConditional {
+                group,
+                base: values.first().copied().unwrap_or(0.0),
+                kind: DormConditionKind::PerLevel {
+                    per: values.get(1).copied().unwrap_or(0.0),
+                },
+            });
+            continue;
+        }
+        if id.starts_with("dorm_powToRecAll") && desc.contains("发电站") {
+            let values = parse_vup_values(desc);
+            out.conditionals.push(DormConditional {
+                group,
+                base: values.first().copied().unwrap_or(0.0),
+                kind: DormConditionKind::RoomCount {
+                    room: "POWER",
+                    per: values.get(1).copied().unwrap_or(0.0),
+                },
+            });
+            continue;
+        }
+        if id.starts_with("dorm_rec_all&profession") && desc.contains("每名") {
+            let values = parse_vup_values(desc);
+            let keyword = keyword_text(desc).unwrap_or_default().to_string();
+            out.conditionals.push(DormConditional {
+                group,
+                base: 0.0,
+                kind: DormConditionKind::EntityCount {
+                    keyword,
+                    per: values.first().copied().unwrap_or(0.0),
+                    cap: entity_cap(desc),
+                },
+            });
+            continue;
+        }
+        if id.starts_with("dorm_rec_all&group") && desc.contains("每名") {
+            let values = parse_vup_values(desc);
+            let Some(keyword) = group_term_id(desc) else {
+                out.all.push(DormBuffEntry {
+                    group,
+                    value: values.first().copied().unwrap_or(0.0),
+                });
+                continue;
+            };
+            out.conditionals.push(DormConditional {
+                group,
+                base: 0.0,
+                kind: DormConditionKind::EntityCount {
+                    keyword,
+                    per: values.first().copied().unwrap_or(0.0),
+                    cap: entity_cap(desc),
+                },
             });
             continue;
         }
@@ -542,6 +782,26 @@ pub fn recompute_char_scales(
     }
 
     // 宿舍作用域：# 每个宿舍槽位的房间级/单体/自身/均分修正。
+    let stationed: Vec<(i64, String)> = {
+        let mut insts: Vec<i64> = char_ids.keys().copied().collect();
+        insts.sort_unstable();
+        insts
+            .into_iter()
+            .filter_map(|inst| char_ids.get(&inst).map(|id| (inst, id.clone())))
+            .collect()
+    };
+    let mut room_counts: std::collections::HashMap<&'static str, i64> =
+        std::collections::HashMap::new();
+    for (_, info) in slots.iter() {
+        if info.room_type == "POWER" {
+            *room_counts.entry("POWER").or_insert(0) += 1;
+        } else if info.room_type == "HIRE" {
+            *room_counts.entry("HIRE").or_insert(0) += 1;
+        }
+    }
+    let mut entity_counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut meta_cache: std::collections::HashMap<String, (String, Option<String>)> =
+        std::collections::HashMap::new();
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
         if info.room_type != "DORMITORY" {
@@ -552,6 +812,7 @@ pub fn recompute_char_scales(
         let mut shared_entries: Vec<DormBuffEntry> = Vec::new();
         let mut self_of: HashMap<i64, f64> = HashMap::new();
         let mut exclude_other: HashSet<i64> = HashSet::new();
+        let mut conditional_entries: Vec<DormConditional> = Vec::new();
         let mut single_owners: Vec<i64> = Vec::new();
         let mut aps: Vec<(i64, i64)> = Vec::new();
         for inst in info.members.iter().copied() {
@@ -570,6 +831,7 @@ pub fn recompute_char_scales(
             }
             all_entries.extend(split.all);
             shared_entries.extend(split.shared);
+            conditional_entries.extend(split.conditionals);
             if !split.single.is_empty() {
                 single_entries.extend(split.single);
                 single_owners.push(inst);
@@ -579,7 +841,36 @@ pub fn recompute_char_scales(
                 self_of.insert(inst, self_sum);
             }
         }
-        let all_bonus = sum_by_group_max(&all_entries);
+        // 同种效果取最高：固定式技能与条件式技能同组时按折算后的总值比较，不叠加。
+        let mut best_by_group: HashMap<String, f64> = HashMap::new();
+        for entry in all_entries.iter() {
+            let slot = best_by_group.entry(entry.group.clone()).or_insert(f64::MIN);
+            if entry.value > *slot {
+                *slot = entry.value;
+            }
+        }
+        let unfull_count = aps.iter().filter(|(_, ap)| *ap < MAX_AP).count() as f64;
+        for cond in conditional_entries.iter() {
+            let total = cond.base + resolve_uniform(
+                cond,
+                info.level,
+                unfull_count,
+                &room_counts,
+                &mut entity_counts,
+                &stationed,
+                package,
+                &mut meta_cache,
+            );
+            let slot = best_by_group.entry(cond.group.clone()).or_insert(f64::MIN);
+            if total > *slot {
+                *slot = total;
+            }
+        }
+        let all_bonus: f64 = best_by_group
+            .values()
+            .copied()
+            .filter(|value| *value > f64::MIN)
+            .sum();
         let single_bonus = sum_by_group_max(&single_entries);
         let shared_total = sum_by_group_max(&shared_entries);
         let mut single_target = None;
@@ -593,7 +884,7 @@ pub fn recompute_char_scales(
                 single_target = Some(inst);
             }
         }
-        let unfull = aps.iter().filter(|(_, ap)| *ap < MAX_AP).count() as f64;
+        let unfull = unfull_count;
         let shared_per = if unfull > 0.0 {
             shared_total / unfull
         } else {
@@ -608,6 +899,7 @@ pub fn recompute_char_scales(
                 shared_per,
                 self_of,
                 exclude_other,
+                conditionals: conditional_entries,
             },
         );
     }
@@ -657,6 +949,17 @@ pub fn recompute_char_scales(
                                 .unwrap_or(MAX_AP);
                             if ap < MAX_AP {
                                 points += dorm.shared_per;
+                            }
+                            for cond in dorm.conditionals.iter() {
+                                if let DormConditionKind::MoodBelow {
+                                    threshold_points,
+                                    extra,
+                                } = &cond.kind
+                                {
+                                    if ap < threshold_points * MOOD_AP_PER_POINT {
+                                        points += *extra;
+                                    }
+                                }
                             }
                         }
                         points_to_scale(points)
@@ -779,6 +1082,8 @@ struct DormInfo {
     self_of: HashMap<i64, f64>,
     /// `dorm_recExcludeOther` 持有者：只吃自身恢复、屏蔽其他来源。
     exclude_other: HashSet<i64>,
+    /// 条件/计数型技能（基础与计数已折算进 `all_bonus`；这里只留逐成员条件）。
+    conditionals: Vec<DormConditional>,
 }
 
 /// 写宿舍线格式投影 `rooms.DORMITORY[slotId].buff.apCost`（官方形状）。

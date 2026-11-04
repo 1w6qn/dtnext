@@ -528,16 +528,24 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   lolxh → `costDevide {W_BUILDING, 4, 4}`；thorns → `recovery {W_BUILDING, 2, 0}`；blemsh → `goldFree.W_EVOLVE = 1`。
   未投影：`frate`/`fFix`/`activeBonus`/`costFormula` 与条件、资源点、计数型技能（`formula_dorm`/`formula_drop`/
   `&ext`/`formula_frost`/`formula_rub`/`formula_cost5`/`formula_cost&dorm`）；加工站配方级心情结算（apCost 通道）仍未做。
+- **宿舍条件/计数型技能**：`DormConditionKind` 把描述里的计数/条件语义结构化——`&profession`（基建内每名
+  职业关键词干员，如「行医」→ `SubProfessionId == wandermedic`）、`&group`（`<$cc.g.X>` → `GroupId` 相等，
+  如「岁」= `sui`）、`&tired`（心情低于 N 点的成员额外加成，N 点 = N×360000 AP）、`&unfull`（每名心情未满成员）、
+  `&lv`（当前宿舍每级）、`dorm_powToRecAll`（每间发电站），均支持「最多生效 N 名」上限。
+  固定式与条件式技能按「去 `[xxx]` 后缀」的组名比较**折算后的总值取最高**（不叠加），逐成员条件（`&tired`）
+  在算档位时按成员心情单独判定；宿舍线格式 `buff.apCost.all` 只投影与成员无关的部分。
+  真实存档宿舍成员没有这些技能，oracle 仍 `changed = 0`；未建模 `dorm_hireToRecAll` 的招募位计数、
+  `&tag` 逐目标阵营加成、`&bd` 资源点倍率。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
-- **成本**：稳态 0.155–0.177 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次；
-  加工站 buff 投影再 +13%）；
+- **成本**：稳态 0.155–0.201 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次；
+  加工站 buff 投影再 +13%、宿舍条件/计数型技能再 +14%）；
   首次 5.5–7.4 ms（机器噪声区间；首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）。
-- **未实现**：加工站配方级心情结算（apCost 通道）、宿舍计数型技能（`&profession`/`&tired` 额外档位）、中枢 `hire.spUp{base,up}` 与
+- **未实现**：加工站配方级心情结算（apCost 通道）、`dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、中枢 `hire.spUp{base,up}` 与
   `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）未建模。
 
