@@ -1,0 +1,28 @@
+{
+  "requests": [
+    {
+      "name": "syncData",
+      "method": "POST",
+      "path": "/account/syncData",
+      "weight": 70,
+      "body": { "platform": 2 },
+      "headers": ["Accept-Encoding: gzip"]
+    },
+    {
+      "name": "syncStatus",
+      "method": "POST",
+      "path": "/account/syncStatus",
+      "weight": 20,
+      "body": { "platform": 2 },
+      "headers": ["Accept-Encoding: gzip"]
+    },
+    {
+      "name": "syncPushMessage",
+      "method": "POST",
+      "path": "/account/syncPushMessage",
+      "weight": 10,
+      "body": { "platform": 2 },
+      "headers": ["Accept-Encoding: gzip"]
+    }
+  ]
+}
