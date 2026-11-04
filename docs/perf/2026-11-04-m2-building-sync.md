@@ -83,8 +83,8 @@
 
 ## 尚未做（M2 后续切片）
 
-- 心情/信赖/线索结算（推进 lastUpdateTime、发放产物、写入 delta）。
 - 房间交互端点（放置/收取/升级等 63 个 building 域端点，见 docs/data/03-protocol.md:58）。
+- 线索（clue）结算；发电站 buff 技能解析（labor.buffSpeed 重算）。
 - 缓存 key 目前是 (ts, version)；事件驱动的失效（如生产完成）要等结算接入。
 - 生产累计依赖房间自维护的 lastUpdateTime（存档里的 saveTime/tailTime 是相对值，不可用）；信任客户端回写的 time 字段。
 
@@ -116,3 +116,69 @@
 - 未做性能专项：settle 是低频交互端点（客户端点"收获"），当前复用 building 分区编码路径（delta 只写脏路径），
   smoke 下响应 < 1KB、无 gzip；后续若压测需要可在 bench 混入 settle 权重。
 
+
+## 第四切片：被动结算（充能 / 心情 AP / 信赖）
+
+语义对齐 DoctorateTs `app/game/modules/building/logic/accrue.ts`（`_advanceBuilding` 的被动项管线）：
+
+- **充能**（`_recoverLabor`，:213-232）：`rate = LaborRecoverTime / (1 + max(0, labor.buffSpeed))`，
+  `gain = floor(elapsed / rate)`，`value = min(value + gain, maxValue)`；只有真的恢复（gain>0）才写
+  `lastUpdateTime`（封顶时也消费掉这段时间，避免下次重复计算）；
+- **心情 AP**（`_accrueCharAp`，:931-952）：遍历 `building.chars`，`ap += elapsed × changeScale`，
+  clamp 到 **[0, 8,640,000]**；`lastApAddTime` 无论有没有增量都推进到 ts（参考实现同语义，便于后续换房间时算增量）；
+- **信赖 favor**（`_accrueFavor`，:1013-1044）：目标 = `building.roomSlots[].charInstIds` + `building.assist`
+  （去重、>0，真实存档 48 人），`perSec = max(BasicFavorPerDay/24, 1) / 3600`，写
+  `troop.chars[instId].favorPoint` 与 `troop.charGroup[charId].favorPoint`（**不封顶**，参考 `_addFavor`）；
+- 常数从内容包 `building_data` 根记录（`clz_Torappu_BuildingData`）读取：真实值 `LaborRecoverTime=360`、
+  `BasicFavorPerDay=720`；缺包/缺表退回内置默认（同值）。新增 `dtnext-data::Package::root_record` 读 FBO 根记录。
+- 执行顺序 labor → AP → favor，放在房间倒计时刷新之前（对齐 `_advanceBuilding`）。
+  刻意偏离参考实现：不重算 `labor.buffSpeed`（需要发电站干员 buff 技能解析，留后续切片）；
+  `lastApAddTime`/`lastFavorAddTime` 写整数秒（参考写浮点毫秒秒），换取确定性回放。
+- 被动项直接走普通脏路径（building / troop / event），building/sync 的强制 delta 自动带上，无需新增 forced 路径。
+
+真实存档（`D:\develop\DoctorateTs\data\user\databases\1.json`，TS=1,760,000,000）验证：
+
+- labor 已满（value=maxValue=225，buffSpeed=0.6）：理论 elapsed 恢复 61,864 点被钳到 0，但 `lastUpdateTime` 推进到 ts；
+- building.chars 共 312 人：changeScale=0 → 276 人（宿舍，ap 均为 8,640,000，clamp 后不变）；405 → 12 人（宿舍，
+  同样已满）；负值 → 24 人（工作站，ap=1,713,960，按 elapsed×负速度归零）；首 sync 后 ap_advanced=312、ap_recovered=0；
+- 信赖目标 48 人（48 个 roomSlots 各 1 人 + assist 5，去重后 48，全部有 building.chars 条目；41 人有 charGroup）；
+  首 sync 只写基准（无 troop delta），第二次 +3600s 后 `favorPoint`/`charGroup` 各 +30
+  （25570 → 25600）。
+- 测试：`dtnext-rules/src/accrue.rs` 11 个单测（默认常数、真实包常数、按速率恢复、buffSpeed 加速、封顶、无增量不动状态、
+  AP 累加/clamp/上限、未来基线跳过、信赖写 troop 两处、自定义每日量）；
+  `crates/dtnext-shard/tests/passive_accrual.rs` 4 个（首 sync 只写基线、二次 sync favor/charGroup +30 且 AP clamp、
+  router 响应带被动 delta、两玩家独立）；全仓 `cargo test --workspace` = **104 passed / 0 failed**。
+
+## 第四切片后的单次响应与负载
+
+| 指标 | 值 |
+| --- | --- |
+| identity 响应 | 193,017 B（第三切片 190,938 B；被动结算把 labor/AP/信赖基线写进 building+event，+2,079 B） |
+| gzip 响应 | 27,915 B（14.5%） |
+| 缓存命中 | identity 0-1 ms；重复 gzip 请求字节级一致 |
+| 500 玩家混合负载（冻结时钟 = 缓存命中口径） | 总 **59,558 rps**；syncData 29,782 rps / p99 **2.88 ms**；buildingSync 17,867 rps / p99 **2.51 ms**；失败 0 |
+| 500 玩家 1Hz building/sync（实时时钟） | p50 3.28 ms / p99 **7.40 ms**（单请求延迟，CPU 约 1.75 核） |
+| 500 玩家 1Hz building+status + 1% syncData（1000 req/s，实时） | 4 分片 p99 38.2 ms；8 分片 p99 **21.5 ms**；syncData p99 22-28 ms |
+| smoke-building | startup 338-354 ms；identity 193,017 B → wire 27,915 B（57-60 ms）；settle/passive 断言全过 |
+
+- 冻结时钟负载不触发第四切片逻辑：`frozen_time=1700000000` 早于存档时间戳（1737728926），elapsed 为负，
+  被动结算全部提前返回；因此该口径仍是"缓存命中"测量，不能反映每秒推进的成本。
+- 实时时钟口径用 `scripts/bench-multi.ps1 -RealTime -Rate 1000 -Mix config/bench-m2-realtime.json`：不写 frozen_time，
+  1000 req/s 限速（500 玩家每玩家每秒 1 次 building/sync + 1 次 syncStatus + 偶发 syncData）。该口径只输出 INFO，不套门槛。
+
+## 实时时钟下的成本拆解（临时 instrumentation 实测）
+
+| 阶段 | 耗时 | 说明 |
+| --- | ---: | --- |
+| building 分区首次解析 | 2.8-4.1 ms | 190,842 B → 槽树（每玩家一次性；LRU 淘汰后重进会再付） |
+| troop 分区首次解析 | 3.0 ms | 196,986 B（信赖写入 `troop.chars`）；真实存档 312 干员 |
+| 被动结算（稳态） | 1.5-2 ms | AP 循环 312 人 0.8-1.3 ms + 信赖 48 人 0.4-0.7 ms + 充能 <20 µs |
+| 房间倒计时刷新 | 0.25-0.34 ms | 48 个 roomSlots（MANUFACTURE accrue + TRADING/MEETING/HIRE cwt） |
+| delta 编码（含强制完整 building） | 0.8-1.4 ms | 响应 193-197 KB identity（building 全量 + troop 脏路径 + event） |
+| gzip | 0.3-0.5 ms | 197 KB → 约 30.4 KB |
+| **每玩家每秒合计** | **约 3.5 ms** | 每 tick 都要重编码 190 KB building（倒计时/基线/event 每秒都变） |
+
+- 结论：实时口径的容量单位是"玩家 × 每秒 tick 数"，单分片线程约 285 玩家 @1Hz（3.5 ms/人/秒），
+  与分片数线性扩展；500 玩家 1Hz 只需约 2 个分片线程。冻结口径的 59.5k rps 是缓存命中吞吐，两者不要混用。
+- 后续优化方向：跳过无变化 baseline 的写入（276 个 changeScale=0 干员的 lastApAddTime）、
+  按分区缓存编码结果、事件驱动失效替代每秒全量重编码（生产完成时才需要完整 building）。

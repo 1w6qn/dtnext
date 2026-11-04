@@ -1,0 +1,38 @@
+{
+  "requests": [
+    {
+      "name": "syncData",
+      "method": "POST",
+      "path": "/account/syncData",
+      "weight": 1,
+      "body": {
+        "platform": 2
+      },
+      "headers": [
+        "Accept-Encoding: gzip"
+      ]
+    },
+    {
+      "name": "buildingSync",
+      "method": "POST",
+      "path": "/building/sync",
+      "weight": 50,
+      "body": {},
+      "headers": [
+        "Accept-Encoding: gzip"
+      ]
+    },
+    {
+      "name": "syncStatus",
+      "method": "POST",
+      "path": "/account/syncStatus",
+      "weight": 50,
+      "body": {
+        "platform": 2
+      },
+      "headers": [
+        "Accept-Encoding: gzip"
+      ]
+    }
+  ]
+}

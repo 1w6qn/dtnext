@@ -1,4 +1,4 @@
-# M2 smoke: POST /building/sync (gzip + identity + cache + player isolation).
+# M2 smoke: POST /building/sync (gzip + identity + cache + isolation + passive accrual).
 #
 # Starts a dev-auth server (frozen_time AFTER the seed save timestamps), then:
 #   1) gzip request: HTTP 200, Content-Encoding: gzip, body magic 1f 8b; gunzip via
@@ -7,6 +7,9 @@
 #      MANUFACTURE/TRADING/MEETING/HIRE; identity size in [100000, 300000] bytes.
 #   2) every numeric completeWorkTime under building.rooms is -1 or >= ts; and
 #      playerDataDelta.modified.event.building is a number > ts.
+#   2b) passive accrual: labor.lastUpdateTime == ts, working char ap clamps to 0,
+#      dorm char ap stays at 8640000, favor baseline (lastFavorAddTime) == ts but
+#      first sync has no troop delta; syncData user confirms the same values.
 #   3) cache: repeat the identical gzip request; gunzipped bytes are byte-identical.
 #   4) non-gzip request: HTTP 200, no Content-Encoding, JSON equivalent to (1).
 #   5) isolation: bob building sync works; alice useItem 30011 goes 728 -> 725,
@@ -333,6 +336,34 @@ snapshot_interval_ms = 0
     Assert-True ([long]$eventBuilding -gt $ts) "modified.event.building $eventBuilding not > ts $ts"
     Write-Step "time rules ok: completeWorkTime values=$cwCount, event.building=$eventBuilding, ts=$ts"
 
+    # ---- 2b) passive accrual: labor / AP / favor baselines advance ----------
+    # Seed save timestamps are 1,737,728,926; frozen time is later, so the first
+    # /building/sync consumes the elapsed time: labor timestamp moves to ts (value
+    # is already capped), working chars clamp to ap=0, dorm chars stay at 8,640,000,
+    # and favor only records the baseline (no troop delta on the first sync).
+    Write-Step 'passive accrual: labor/AP/favor baselines after first sync'
+    $labor = Get-JsonChild $building.status 'labor' 'building.status'
+    $laborTs = Get-JsonChild $labor 'lastUpdateTime' 'building.status.labor'
+    Assert-Num $laborTs ([double]$ts) 'labor.lastUpdateTime should advance to ts'
+    $laborValue = [long](Get-JsonChild $labor 'value' 'building.status.labor')
+    $laborMax = [long](Get-JsonChild $labor 'maxValue' 'building.status.labor')
+    Assert-True ($laborValue -le $laborMax) "labor.value $laborValue exceeds maxValue $laborMax"
+    $workAp = [double]$building.chars.'11'.ap
+    Assert-Num $workAp 0 'working char 11 ap must clamp to 0'
+    Assert-Num ([double]$building.chars.'19'.ap) 8640000 'dorm char 19 ap must stay at 8640000'
+    Assert-Num ([double]$building.chars.'11'.lastApAddTime) ([double]$ts) 'char 11 lastApAddTime must advance to ts'
+    Assert-Num ([double]$building.chars.'193'.lastFavorAddTime) ([double]$ts) 'char 193 lastFavorAddTime baseline must be ts'
+    $troopDelta = $modified.PSObject.Properties['troop']
+    Assert-True ($null -eq $troopDelta) 'first sync only establishes the favor baseline (no troop delta)'
+
+    $syncPassive = Send-Raw '/account/syncData' '{"platform":2}' $authAlice
+    Assert-True ($syncPassive.Status -eq 200) "passive syncData status $($syncPassive.Status)"
+    $syncPassiveBody = Parse-JsonBytes $syncPassive.Bytes 'passive syncData'
+    $userLabor = $syncPassiveBody.user.building.status.labor
+    Assert-Num ([double]$userLabor.lastUpdateTime) ([double]$ts) 'syncData labor.lastUpdateTime must equal ts'
+    Assert-Num ([double]$syncPassiveBody.user.troop.chars.'193'.favorPoint) 25570 'favor must stay unchanged on first sync'
+    Write-Step "passive ok: labor=$laborValue/$laborMax, workAp=$workAp, dormAp=8640000, favorBaseline=$ts"
+
     # ---- 3) cache: identical request must replay identical bytes ------------
     Write-Step 'building/sync: repeat request (cache)'
     $gz2 = Send-Raw '/building/sync' '{}' $gzipHeaders
@@ -527,6 +558,7 @@ snapshot_interval_ms = 0
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
+        "passive: labor=$laborValue/$laborMax workAp=$workAp dormAp=8640000 favorBaseline=$ts (no troop delta); " +
         "alice 728->725 bob 728; 401/result3 ok; " +
         "settle alice: stop state 0 formula empty inv3003 +$settleHarvest; " +
         "settle carol: refill state 1 remain=$settleHarvest output 0 process 0 inv3003 +$settleHarvest; " +

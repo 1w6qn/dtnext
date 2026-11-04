@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use dtnext_data::Package;
-use dtnext_rules::{ManufactFormula, RuleError};
+use dtnext_rules::{BuildingConstants, ManufactFormula, RuleError};
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
@@ -383,6 +383,8 @@ struct ShardWorker {
     package: Option<Arc<Package>>,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
+    /// 基建顶层常数（M2 被动结算：充能恢复、信赖）；缺包时用内置默认值。
+    building_constants: BuildingConstants,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -421,10 +423,15 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_manufact_formulas)
             .unwrap_or_default();
+        let building_constants = package
+            .as_deref()
+            .map(dtnext_rules::load_building_constants)
+            .unwrap_or_default();
         Self {
             seed,
             package,
             manufact_formulas,
+            building_constants,
             max_players,
             players: HashMap::new(),
             access_seq: 0,
@@ -466,8 +473,10 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(ts, uid, OP_BUILDING_SYNC, &[]);
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let formulas = &self.manufact_formulas;
+        let constants = &self.building_constants;
         player
-            .building_sync_response(ts, accept_gzip, &self.manufact_formulas)
+            .building_sync_response(ts, accept_gzip, formulas, constants)
             .map_err(anyhow_to_shard)
     }
 
@@ -528,6 +537,7 @@ impl ShardWorker {
                         &self.seed,
                         self.package.as_ref(),
                         &self.manufact_formulas,
+                        &self.building_constants,
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -590,6 +600,7 @@ impl ShardWorker {
             seed,
             package,
             manufact_formulas,
+            building_constants,
             players,
             store,
             ..
@@ -631,7 +642,13 @@ impl ShardWorker {
                 continue;
             }
             // 只有 WAL 尾部记录的玩家（从未物化）：临时物化后写入，不入 players。
-            let mut state = store.materialize(seed, package.as_ref(), manufact_formulas, uid)?;
+            let mut state = store.materialize(
+                seed,
+                package.as_ref(),
+                manufact_formulas,
+                building_constants,
+                uid,
+            )?;
             writer.add(uid, state.user_bytes())?;
         }
         // 先释放旧快照句柄再 rename 覆盖（Windows 上更稳妥）。
@@ -735,6 +752,7 @@ impl ShardStore {
         seed: &PlayerSeed,
         package: Option<&Arc<Package>>,
         formulas: &HashMap<String, ManufactFormula>,
+        constants: &BuildingConstants,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -767,7 +785,7 @@ impl ShardStore {
         if let Some(records) = self.pending.remove(uid) {
             for record in records {
                 if record.seq >= base_seq {
-                    apply_record(package, formulas, &mut state, &record);
+                    apply_record(package, formulas, constants, &mut state, &record);
                 }
             }
         }
@@ -784,6 +802,7 @@ impl ShardStore {
 fn apply_record(
     package: Option<&Arc<Package>>,
     formulas: &HashMap<String, ManufactFormula>,
+    constants: &BuildingConstants,
     state: &mut PlayerState,
     record: &Record,
 ) {
@@ -849,7 +868,7 @@ fn apply_record(
         }
         OP_BUILDING_SYNC => {
             // tick 只依赖 (状态, ts)，重放幂等。
-            if let Err(err) = building::tick(state, formulas, record.ts) {
+            if let Err(err) = building::tick(state, formulas, constants, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -1005,9 +1024,10 @@ impl PlayerWorker {
         ts: i64,
         accept_gzip: bool,
         formulas: &HashMap<String, ManufactFormula>,
+        constants: &BuildingConstants,
     ) -> Result<ShardReply> {
         if self.building_ticked_ts != Some(ts) {
-            building::tick(&mut self.player, formulas, ts)?;
+            building::tick(&mut self.player, formulas, constants, ts)?;
             self.building_ticked_ts = Some(ts);
         }
         let version = self.player.version();

@@ -512,13 +512,18 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 + 第二 + 第三切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
-> building 分区与 `event.building`；identity 190,938B、gzip 27,871B（14.6%），缓存命中 identity 0-1ms（HTTP 层）。
+> 实现现状（M2 第一 + 第二 + 第三 + 第四切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
 > 入包（扣 MATERIAL/GOLD、余额不足部分结算、免费配方 supplement 补货），响应只带变化路径的 delta。
-> 500 玩家混合负载实测 buildingSync 14,865 rps / p99 3.11ms、总 49,547 rps
-> （见 docs/perf/2026-11-04-m2-building-sync.md）。心情/信赖/线索结算与房间交互端点属后续切片。
+> 第四切片被动结算：充能恢复（LaborRecoverTime/buffSpeed、封顶 maxValue）、312 干员心情 AP（elapsed×changeScale、
+> clamp 8,640,000、基线无条件推进）、48 人信赖（写 troop.chars/charGroup，不封顶）；常数取 `building_data` 根记录。
+> 500 玩家混合负载（冻结时钟缓存命中口径）实测 buildingSync 17,867 rps / p99 2.51ms、syncData 29,782 rps / p99 2.88ms、
+> 总 59,558 rps（见 docs/perf/2026-11-04-m2-building-sync.md）。
+> 实时时钟口径（每秒被动结算 + 缓存每秒失效）下，单玩家每秒 building/sync 的 CPU 成本约 3.5ms
+> （被动结算 1.5-2ms、房间 0.3ms、delta 编码 0.8-1.4ms、gzip 0.3-0.5ms），即单分片线程约 285 玩家 @1Hz；
+> 500 玩家 1Hz 轮询实测 p99 7.4ms（单请求延迟），需要更多分片数扛更高并发。房间交互端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 
@@ -530,6 +535,11 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
     )
 
 按 1 req/s/玩家、平均 CPU 50µs：单分片 CPU 维度可到 2 万玩家；实际由内存（1GB/600KB ≈ 1,700）与重请求突发决定，取 500-1,000 保守值。
+
+building/sync 是例外：客户端为渲染房间倒计时会按 `event.building` 每秒级轮询，而每次 tick 都要跑完整被动结算
+（312 干员 AP + 48 信赖）并重新编码 190KB building，实测约 3.5ms/玩家/秒 ⇒ **单分片线程约 285 玩家 @1Hz 轮询**
+（4 分片 ≈ 1,100；要撑 500 玩家 1Hz 只需约 2 个分片线程，8 分片实测 p99 21.5ms 的 1000 req/s 混合负载）。
+后续优化方向：跳过无变化 baseline 的写入、按分区缓存编码结果、事件驱动失效替代每秒全量重编码。
 
 ### 12.3 基准设计
 
