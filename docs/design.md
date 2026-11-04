@@ -574,7 +574,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 … 第十切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第十一切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -623,7 +623,11 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 依次填，空床直接入住（宿舍锁定也填），占床且未锁且床主满心情（>=8,640,000）→ 让位替换。响应 **200**（与
 > batchChangeWorkChar 的 202 不同）+ {"playerDataDelta":{...}}，不缓存、不带 ts；WAL 记 OP_BATCH_REST_CHAR=12。
 > 参考实现的 _recomputeCharScales 与 pushMessage 未实现（buff 系统依赖）。真实存档空气体恒为空 delta（没有 ap<=0 的空闲干员）。
-> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 54 个 building POST 端点与线索结算属后续切片。
+> 第十一切片 /building/useOnePresetQueue（使用推荐预设队列）：客户端服务码 BUILDING_USE_PRESET_QUEUE 的路径多一个 One
+> （CS 类名 BuildingUsePresetQueue*），类型映射加第 4 条手工覆盖。语义 = 在房间 presetQueue 里按 _pickHighestApPreset 规则挑
+> 平均心情比例最高的一组（排除训练位干员组、排除含涣散 ap<=0 的组、平手取先出现组），把这组干员从其它房间清位后整体写入
+> 目标房间；参考实现的 _recomputeCharScales 未实现。响应 202 + {"playerDataDelta":{...}}，WAL 记 OP_USE_ONE_PRESET_QUEUE=13。
+> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 53 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 

@@ -33,7 +33,7 @@ use tokio::sync::oneshot;
 
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
-    OP_BATCH_REST_CHAR,
+    OP_BATCH_REST_CHAR, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_COMPLETE_UPGRADE_ROOM,
     OP_DEGRADE_ROOM, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
 };
@@ -192,6 +192,13 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         char_inst_ids: Option<Vec<i64>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：使用推荐预设队列（自动挑心情比例最高的一组并应用；WAL op=13）。
+    UseOnePresetQueue {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：更换制造方案（先结算已产出再切配方；WAL op=7）。
@@ -444,6 +451,15 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.batch_rest_char(&uid, now, char_inst_ids.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::UseOnePresetQueue {
+                uid,
+                now,
+                room_slot_id,
+                reply,
+            } => {
+                let out = worker.use_one_preset_queue(&uid, now, &room_slot_id);
                 let _ = reply.send(out);
             }
             ShardRequest::ChangeManufactureSolution {
@@ -710,6 +726,19 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .batch_rest_char_response(char_inst_ids)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/useOnePresetQueue（先写 WAL，再应用预设队列，响应带 delta）。
+    fn use_one_preset_queue(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": room_slot_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_USE_ONE_PRESET_QUEUE, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .use_one_preset_queue_response(room_slot_id)
             .map_err(ShardError::from)
     }
 
@@ -1333,6 +1362,37 @@ fn apply_record(
                 ),
             }
         }
+        OP_USE_ONE_PRESET_QUEUE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay useOnePresetQueue payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay useOnePresetQueue has no slotId; skipping"
+                );
+                return;
+            };
+            match dtnext_rules::use_one_preset_queue(state, slot_id) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay useOnePresetQueue failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_CHANGE_MANUFACTURE_SOLUTION => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -1797,6 +1857,27 @@ impl PlayerWorker {
             filled = outcome.filled,
             changed = outcome.changed,
             "batchRestChar applied"
+        );
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/useOnePresetQueue —— 应用推荐预设队列，响应 {playerDataDelta}（HTTP 202）。
+    fn use_one_preset_queue_response(
+        &mut self,
+        room_slot_id: &str,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::use_one_preset_queue(&mut self.player, room_slot_id)?;
+        tracing::info!(
+            slot = room_slot_id,
+            applied = outcome.applied,
+            chars = ?outcome.char_inst_ids,
+            "useOnePresetQueue applied"
         );
         let mut body = String::from("{");
         body.push_str(&self.take_delta_inner());

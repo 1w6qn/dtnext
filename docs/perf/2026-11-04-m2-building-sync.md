@@ -486,3 +486,57 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 - WAL：`OP_BATCH_REST_CHAR=12`（payload `{charInstIdList}`），重放 = 在同一状态上重跑同一函数（幂等：清岗再清为 no-op，
   补床时占位与心情已变，最多再补剩余空床）。
 - 偏离：不实现 `_recomputeCharScales`、不发 pushMessage；宿舍排序用 (长度降序, 槽位名升序) 而非参考的 JS 对象插入序（回放确定性）。
+
+## 第十一切片：使用推荐预设队列（/building/useOnePresetQueue）
+
+第十切片把「人」从岗位上撤下来，本切片把「人」按预设队列换上去——官方排班界面的"使用预设"按钮。
+
+### 契约
+
+| 端点 | 请求 | 响应 | 状态码 |
+| --- | --- | --- | --- |
+| `POST /building/useOnePresetQueue` | CS `BuildingUsePresetQueueRequest { slotId: string, index: int }`（参考实现忽略 index）；本项目 optional-object + `slot_id`（别名 `slotId|roomSlotId`） | `{"playerDataDelta":{...}}`（路径 delta、无 ts、identity） | **202** |
+
+客户端服务码 `BUILDING_USE_PRESET_QUEUE` 的路径是 `/building/useOnePresetQueue`，CS 类名却是
+`BuildingUsePresetQueue*`（少了 One）⇒ `contracts/type-overrides.json` 第 4 条手工覆盖（confidence=manual-override）。
+
+### 语义（对齐 DoctorateTs building/logic/misc.ts:178 + logic/chars.ts:800）
+
+- 在该房间 `presetQueue` 里挑**平均心情比例**最高的一组：排除含训练位干员（TRAINING 的 trainer/trainee）的组、
+  排除含涣散干员（`ap <= 0`）的组、平手取先出现组（与第六切片 `/building/batchChangeWorkChar` 共用同一个 picker）；
+- 把这组干员从**其它**房间的 `charInstIds` 置 -1，然后整体写入目标房间（同值写入不产生脏路径）；
+- slotId 缺失 / 未知槽位 / 房间没有 `presetQueue` / 队列为空 → 202 + 空 delta；
+- 参考实现末尾的 `_recomputeCharScales` 未实现（buff 系统依赖，见模块文档）。
+
+### 真实存档验证（TS=1,760,000,000）
+
+| 操作 | 结果 |
+| --- | --- |
+| `{"slotId":"slot_34"}` | 202，slot_34 CONTROL `[170,307,190,128,278]` → `[170,190,128,278,307]`（唯一预设组） |
+| `{"slotId":"slot_36"}` | 202 + 空 modified：两组 `[[213,160],[197,253]]` 中第二组含 TRAINING trainee 253 被排除，剩下那组与当前相同 |
+| `{}`（无 slotId） | 202 + 空 modified |
+| `{"slotId":"slot_99"}` | 202 + 空 modified（未知槽位） |
+| drop 模拟 kill -9 后重建 | syncData 仍是 `[170,190,128,278,307]`（WAL op=13 重放且幂等） |
+
+### 测试
+
+- `crates/dtnext-rules/src/room.rs` `mod preset_tests`：4 个（挑平均心情比例最高组、训练位/涣散组排除、
+  未知槽位与空队列 no-op、同组再应用幂等）。
+- `crates/dtnext-shard/tests/use_preset_queue.rs`：4 个（真实存档 + 内容包；slot_34 重排 + delta、slot_36 训练位排除后空 delta、
+  未知槽位/无队列空 delta、drop 模拟 kill -9 后 WAL 重放）。
+- `crates/dtnext-net/tests/use_preset_queue_http.rs`：4 个（202 + 路径 delta 无 gzip、空 body 空 delta、4 种畸形 body 400、401）。
+- `dtnext-contract` 32 个契约测试（含 useOnePresetQueue 手工覆盖标记、空体/别名解析）。
+
+### 单次实测（debug 二进制、frozen_time=1,760,000,000、单连接 HttpClient、单分片）
+
+| 请求 | n | p50 | p90 | p99 | 备注 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| GET /general/v1/server_time（基线） | — | 0.94 ms | — | — | — |
+| 首次 useOnePresetQueue（玩家首次物化） | 1 | 43.8 ms | — | — | building/roomSlots/chars 惰性解析 + WAL 打开；响应 122 B |
+| useOnePresetQueue 同组再应用（no-op delta） | 30 | **1.06 ms** | 1.54 ms | 1.65 ms | 挑组 + 48 槽清位扫描 + 同值写入不标脏 |
+| useOnePresetQueue 无 presetQueue 的槽位 | 30 | 0.70 ms | 1.04 ms | 2.93 ms | 提前返回 |
+
+### WAL 与偏离
+
+- WAL：`OP_USE_ONE_PRESET_QUEUE=13`（payload `{slotId}`），重放 = 在同一状态上重挑并应用（幂等：同组再应用无脏路径）。
+- 偏离：不实现 `_recomputeCharScales`；index 字段被忽略（参考实现同样忽略，自动挑组）。

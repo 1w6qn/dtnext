@@ -65,6 +65,14 @@
 #      an empty body {} is a byte-exact no-op ({"playerDataDelta":{"modified":{},"deleted":{}}})
 #      because the save holds no ap==0 unoccupied char to auto-fill into a bed;
 #      malformed bodies -> 400 code BAD_REQUEST with status 1; missing secret -> 401.
+#  14) useOnePresetQueue: ivy (fresh uid) applies CONTROL slot_34's single preset
+#      group [170,190,128,278,307] (seed roster [170,307,190,128,278]) -> HTTP 202
+#      (Accepted; NOT 200), identity response, path delta on roomSlots.slot_34;
+#      syncData persists. MEETING slot_36 has preset groups [[213,160],[197,253]];
+#      the second holds TRAINING trainee 253 so only the first (already the current
+#      roster) is applicable -> 202 with modified {} exactly; a body without slotId
+#      ({}) is also a 202 no-op; malformed bodies -> 400 code BAD_REQUEST with
+#      status 1; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -1125,6 +1133,82 @@ snapshot_interval_ms = 0
     Assert-True ($restAnon.Status -eq 401) "unauthenticated batchRestChar status $($restAnon.Status) (expected 401)"
     Write-Step "batchRestChar ok: slot_15 [141,11,22] -> [141,-1,22] in $restMs ms (sync $restSyncMs ms); empty body byte-exact no-op; 400 BAD_REQUEST 5/5, 401 anon"
 
+    # ---- 14) useOnePresetQueue: 202 preset pick + no-op groups + 400/401 ----
+    # CONTROL slot_34 seed roster = [170,307,190,128,278] and its single preset
+    # group is [170,190,128,278,307] -> applied and persisted. MEETING slot_36
+    # preset groups are [[213,160],[197,253]]; the second one holds TRAINING trainee
+    # 253, so only the first (already the current roster) is applicable -> no-op
+    # delta. Like batchChangeWorkChar the reference answers 202 (not 200).
+    Write-Step 'useOnePresetQueue: ivy slot_34 preset [170,190,128,278,307] -> 202 applied'
+    $ivy = Login 'ivy'
+    Assert-True ($ivy.result -eq 0 -and $ivy.uid -eq 'ivy') "ivy login: $($ivy | ConvertTo-Json -Compress)"
+    $presetHeaders = @{ uid = 'ivy'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $presetPlain = @{ uid = 'ivy'; secret = '1'; seqnum = '1' }
+
+    $swPreset = [System.Diagnostics.Stopwatch]::StartNew()
+    $preset1 = Send-Raw '/building/useOnePresetQueue' '{"slotId":"slot_34"}' $presetHeaders
+    $swPreset.Stop()
+    $presetMs = $swPreset.ElapsedMilliseconds
+    Assert-True ($preset1.Status -eq 202) "useOnePresetQueue slot_34 status $($preset1.Status) (expected 202, body: $(Body-Snippet $preset1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($preset1.ContentEncoding)) "useOnePresetQueue must stay identity (Content-Encoding '$($preset1.ContentEncoding)')"
+    Assert-True (-not ($preset1.Bytes.Length -ge 2 -and $preset1.Bytes[0] -eq 0x1f -and $preset1.Bytes[1] -eq 0x8b)) 'useOnePresetQueue body has gzip magic'
+    $preset1Body = Parse-JsonBytes $preset1.Bytes 'ivy useOnePresetQueue slot_34'
+    Assert-True ($null -eq $preset1Body.PSObject.Properties['ts']) "useOnePresetQueue must not carry ts: $($preset1Body | ConvertTo-Json -Compress -Depth 8)"
+    $presetIds = @(Get-PathChild $preset1Body 'playerDataDelta.modified.building.roomSlots.slot_34.charInstIds' 'useOnePresetQueue delta')
+    Compare-Json $presetIds @(170, 190, 128, 278, 307) 'useOnePresetQueue delta slot_34.charInstIds'
+
+    $swPresetSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncP = Send-Raw '/account/syncData' '{"platform":2}' $presetPlain
+    $swPresetSync.Stop()
+    $presetSyncMs = $swPresetSync.ElapsedMilliseconds
+    Assert-True ($syncP.Status -eq 200) "ivy syncData after useOnePresetQueue status $($syncP.Status)"
+    $syncPBody = Parse-JsonBytes $syncP.Bytes 'ivy syncData after useOnePresetQueue'
+    $persistIds = @(Get-PathChild $syncPBody 'user.building.roomSlots.slot_34.charInstIds' 'ivy syncData slot_34')
+    Compare-Json $persistIds @(170, 190, 128, 278, 307) 'ivy syncData slot_34.charInstIds'
+
+    # slot_36: the only applicable preset group already equals the current roster.
+    $swPresetNoop = [System.Diagnostics.Stopwatch]::StartNew()
+    $preset2 = Send-Raw '/building/useOnePresetQueue' '{"slotId":"slot_36"}' $presetHeaders
+    $swPresetNoop.Stop()
+    $presetNoopMs = $swPresetNoop.ElapsedMilliseconds
+    Assert-True ($preset2.Status -eq 202) "useOnePresetQueue slot_36 status $($preset2.Status) (expected 202, body: $(Body-Snippet $preset2.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($preset2.ContentEncoding)) "slot_36 no-op must stay identity (Content-Encoding '$($preset2.ContentEncoding)')"
+    $preset2Body = Parse-JsonBytes $preset2.Bytes 'ivy useOnePresetQueue slot_36'
+    $preset2Mod = Get-PathChild $preset2Body 'playerDataDelta.modified' 'useOnePresetQueue slot_36 body'
+    Assert-True (@($preset2Mod.PSObject.Properties).Count -eq 0) "slot_36 modified must be empty, got $($preset2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # No slotId at all -> no-op.
+    $swPresetEmpty = [System.Diagnostics.Stopwatch]::StartNew()
+    $preset3 = Send-Raw '/building/useOnePresetQueue' '{}' $presetHeaders
+    $swPresetEmpty.Stop()
+    $presetEmptyMs = $swPresetEmpty.ElapsedMilliseconds
+    Assert-True ($preset3.Status -eq 202) "empty-body useOnePresetQueue status $($preset3.Status) (expected 202)"
+    $preset3Body = Parse-JsonBytes $preset3.Bytes 'ivy empty useOnePresetQueue'
+    $preset3Mod = Get-PathChild $preset3Body 'playerDataDelta.modified' 'useOnePresetQueue empty body'
+    Assert-True (@($preset3Mod.PSObject.Properties).Count -eq 0) "empty-body modified must be empty, got $($preset3Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # Both no-op calls must have left the rosters alone.
+    $syncP2 = Send-Raw '/account/syncData' '{"platform":2}' $presetPlain
+    Assert-True ($syncP2.Status -eq 200) "ivy syncData after preset no-ops status $($syncP2.Status)"
+    $syncP2Body = Parse-JsonBytes $syncP2.Bytes 'ivy syncData after preset no-ops'
+    $p36Ids = @(Get-PathChild $syncP2Body 'user.building.roomSlots.slot_36.charInstIds' 'ivy syncData slot_36')
+    Compare-Json $p36Ids @(213, 160) 'ivy syncData slot_36.charInstIds'
+    $p34Ids = @(Get-PathChild $syncP2Body 'user.building.roomSlots.slot_34.charInstIds' 'ivy syncData slot_34 after no-ops')
+    Compare-Json $p34Ids @(170, 190, 128, 278, 307) 'ivy syncData slot_34.charInstIds after no-ops'
+
+    Write-Step 'useOnePresetQueue: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badPresetBody in @('[]', '1', '{"slotId":5}', 'not json')) {
+        $badPreset = Send-Raw '/building/useOnePresetQueue' $badPresetBody $presetHeaders
+        Assert-True ($badPreset.Status -eq 400) "malformed useOnePresetQueue body '$badPresetBody' status $($badPreset.Status) (expected 400)"
+        $badPresetJson = Parse-JsonBytes $badPreset.Bytes 'malformed useOnePresetQueue body'
+        Assert-Num (Get-JsonChild $badPresetJson 'status' 'malformed useOnePresetQueue body') 1 'malformed useOnePresetQueue status field'
+        $badPresetCode = Get-JsonChild $badPresetJson 'code' 'malformed useOnePresetQueue body'
+        Assert-True ($badPresetCode -eq 'BAD_REQUEST') "malformed useOnePresetQueue code = '$badPresetCode' (expected BAD_REQUEST)"
+    }
+    $presetAnon = Send-Raw '/building/useOnePresetQueue' '{"slotId":"slot_34"}' @{ uid = 'ivy'; seqnum = '1' }
+    Assert-True ($presetAnon.Status -eq 401) "unauthenticated useOnePresetQueue status $($presetAnon.Status) (expected 401)"
+    Write-Step "useOnePresetQueue ok: slot_34 -> [170,190,128,278,307] in $presetMs ms (sync $presetSyncMs ms); slot_36/{} no-op (noop $presetNoopMs ms, empty $presetEmptyMs ms), rosters unchanged; 400 BAD_REQUEST 4/4, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -1140,6 +1224,7 @@ snapshot_interval_ms = 0
         "buildRoom: slot_25 MANUFACTURE cost-rejected (no carbon) in $($buildMs) ms -> empty delta/no ts, sync $($bldSyncMs) ms, roomSlots state 2 roomId MANUFACTURE inv3131 0; 400 BAD_REQUEST, 401 anon; " +
         "roomLifecycle: upgrade max/unknown empty delta (up=$($upMs) ms); complete 202 event=$lifeBoundary (comp=$($compMs) ms); CONTROL rejected, DORM downgraded, POWER rejected; syncData persists; 400 BAD_REQUEST 7/7, 401 anon; " +
         "batchRestChar: slot_15 [141,11,22] -> [141,-1,22] in $($restMs) ms (200 not 202, sync $($restSyncMs) ms), empty body byte-exact no-op; 400 BAD_REQUEST 5/5, 401 anon; " +
+        "usePreset: slot_34 -> [170,190,128,278,307] in $($presetMs) ms (202, sync $($presetSyncMs) ms); slot_36/{} no-op (noop $presetNoopMs ms, empty $presetEmptyMs ms) rosters unchanged; 400 BAD_REQUEST 4/4, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

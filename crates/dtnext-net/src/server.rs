@@ -284,6 +284,24 @@ async fn handle(
             // 参考实现返回 200（/building/batchChangeWorkChar 才是 202）。
             Ok(shard_response(out))
         }
+        Handler::UseOnePresetQueue => {
+            let Some(req) =
+                dtnext_contract::request::BuildingUsePresetQueueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UseOnePresetQueue {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.slot_id.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            // 参考实现用 202 Accepted（客户端只读 body）。
+            Ok(shard_accepted(out))
+        }
         Handler::ChangeManufactureSolution => {
             let Some(req) =
                 dtnext_contract::request::BuildingChangeManufactRequest::parse(&body).ok()
