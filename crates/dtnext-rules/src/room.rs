@@ -1,4 +1,5 @@
-//! 房间交互切片：/building/assignChar（干员派驻）+ /building/batchChangeWorkChar（批量换班）。
+//! 房间交互切片：/building/assignChar（干员派驻）+ /building/batchChangeWorkChar（批量换班）+
+//! /building/batchRestChar（批量休息：清岗位 + 空床/满心情腾床安排需休息干员）。
 //!
 //! assignChar（chars.ts:660）语义：
 //! - 未知房间槽位：不写状态、返回 UnknownRoomSlot（参考实现静默 no-op 并告警）；
@@ -715,6 +716,167 @@ fn char_ap(state: &mut PlayerState, inst_id: i64) -> Option<i64> {
         .and_then(|value| value.as_i64())
 }
 
+// ==================== 批量休息（/building/batchRestChar） ====================
+//
+// 语义对齐 DoctorateTs app/game/modules/building/logic/chars.ts:914 batchRestChar 与 :956 _fillDormEmptySlots：
+// - 请求体可选 charInstIdList/charInstIds/list：把这些干员从**所有**房间的 charInstIds 置 -1
+//   （参考实现按 includes 判断，同一个干员占了几个位置就清几个位置）；
+// - 随后把「不在任何房间、且心情(ap) == 0」的干员安排进宿舍床位：宿舍按 charInstIds 长度降序
+//   （同长按槽位名升序，保证回放确定性），先填 <= 0 的空床；床位被「满心情干员」占用时，若该宿舍未锁定
+//   （building.presetQueues[slot].locked != true）则让位（腾床），锁定宿舍只填空床、不赶人；
+// - 参考实现末尾调用 _recomputeCharScales 重算心情档位（依赖 buff 系统，本切片未实现，见模块文档）；
+// - pushMessage("buildingBatchRestChar", {num})（num = 实际休息人数）只写 tracing 日志（push 队列未实现）。
+
+/// 一次批量休息的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestOutcome {
+    /// 被从岗位上清下来的占位数（同一干员占多个位置会多次计数）。
+    pub removed: usize,
+    /// 被安排进宿舍床位的干员数（含满心情让位后的重新入住）。
+    pub filled: usize,
+    /// 是否发生了任何状态变化。
+    pub changed: bool,
+}
+
+/// 批量休息：清空指定干员的岗位 → 用空床安排「不在房间且 AP 为 0」的干员入住宿舍。
+pub fn batch_rest_char(
+    state: &mut PlayerState,
+    char_inst_ids: Option<&[i64]>,
+) -> Result<RestOutcome, RuleError> {
+    let mut outcome = RestOutcome::default();
+
+    // 1) 显式列表：把这些人从所有房间清成 -1。
+    if let Some(list) = char_inst_ids {
+        let wanted: HashSet<i64> = list.iter().copied().filter(|id| *id > 0).collect();
+        if !wanted.is_empty() {
+            let mut keys: Vec<String> = room_slots(state).keys().cloned().collect();
+            keys.sort();
+            for sid in keys {
+                let Some(array) = state
+                    .get(&["building", "roomSlots", sid.as_str(), "charInstIds"])
+                    .and_then(|value| value.as_array().cloned())
+                else {
+                    continue;
+                };
+                let mut changed = false;
+                let mut next: Vec<Value> = Vec::with_capacity(array.len());
+                for entry in &array {
+                    let id = entry.as_i64().unwrap_or(-1);
+                    if id > 0 && wanted.contains(&id) {
+                        outcome.removed += 1;
+                        changed = true;
+                        next.push(Value::from(-1));
+                    } else {
+                        next.push(entry.clone());
+                    }
+                }
+                if changed {
+                    state.set_value(
+                        &["building", "roomSlots", sid.as_str(), "charInstIds"],
+                        Value::Array(next),
+                    )?;
+                }
+            }
+        }
+    }
+
+    // 2) 自动补宿舍：候选 = 不在任何房间 且 ap == 0 的干员（按 instId 升序，确定性）。
+    let slots = room_slots(state);
+    let mut occupied: HashSet<i64> = HashSet::new();
+    for slot in slots.values() {
+        if let Some(array) = slot.get("charInstIds").and_then(Value::as_array) {
+            for entry in array {
+                if let Some(id) = entry.as_i64() {
+                    if id > 0 {
+                        occupied.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    let chars = state
+        .get(&["building", "chars"])
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    let mut candidates: Vec<i64> = chars
+        .iter()
+        .filter_map(|(key, entry)| {
+            let inst_id: i64 = key.parse().ok()?;
+            if occupied.contains(&inst_id) {
+                return None;
+            }
+            let ap = entry.get("ap").and_then(Value::as_i64).unwrap_or(0);
+            (ap == 0).then_some(inst_id)
+        })
+        .collect();
+    candidates.sort_unstable();
+
+    if !candidates.is_empty() {
+        let mut dorms: Vec<(String, Vec<i64>)> = slots
+            .iter()
+            .filter(|(_, slot)| slot.get("roomId").and_then(Value::as_str) == Some("DORMITORY"))
+            .map(|(sid, slot)| {
+                let ids = slot
+                    .get("charInstIds")
+                    .and_then(Value::as_array)
+                    .map(|array| array.iter().map(|entry| entry.as_i64().unwrap_or(-1)).collect())
+                    .unwrap_or_default();
+                (sid.clone(), ids)
+            })
+            .collect();
+        dorms.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+
+        let mut cursor = 0usize;
+        for (sid, ids) in dorms {
+            if cursor >= candidates.len() {
+                break;
+            }
+            let locked = preset_queue_locked(state, &sid);
+            let mut next = ids.clone();
+            let mut changed = false;
+            for index in 0..next.len() {
+                if cursor >= candidates.len() {
+                    break;
+                }
+                if next[index] <= 0 {
+                    next[index] = candidates[cursor];
+                    cursor += 1;
+                    outcome.filled += 1;
+                    changed = true;
+                    continue;
+                }
+                if locked {
+                    continue;
+                }
+                if char_ap(state, next[index]).unwrap_or(0) >= FULL_AP {
+                    next[index] = candidates[cursor];
+                    cursor += 1;
+                    outcome.filled += 1;
+                    changed = true;
+                }
+            }
+            if changed {
+                let list: Vec<Value> = next.iter().map(|id| Value::from(*id)).collect();
+                state.set_value(
+                    &["building", "roomSlots", sid.as_str(), "charInstIds"],
+                    Value::Array(list),
+                )?;
+            }
+        }
+    }
+
+    outcome.changed = outcome.removed > 0 || outcome.filled > 0;
+    Ok(outcome)
+}
+
+/// 宿舍是否被锁定（building.presetQueues[slotId].locked == true，私服扩展字段）。
+fn preset_queue_locked(state: &mut PlayerState, room_slot_id: &str) -> bool {
+    state
+        .get(&["building", "presetQueues", room_slot_id, "locked"])
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod batch_tests {
     use super::*;
@@ -873,5 +1035,157 @@ mod batch_tests {
         let outcome = batch_change_work_char(&mut state, Some("slot_13"), None).unwrap();
         assert_eq!(outcome.changed_count, 0);
         assert_eq!(list_values(&mut state, "slot_13"), vec![55, -1]);
+    }
+}
+
+// ==================== 批量休息单测 ====================
+#[cfg(test)]
+mod rest_tests {
+    use super::*;
+
+    /// 合成存档：一个制造站（占 4 号）、两间宿舍（slot_2 有一名满心情干员、slot_3 全空），
+    /// 另有 1 号与 3 号干员不在任何房间且 ap == 0（可被安排休息）。
+    const SAVE: &str = r#"{
+        "status": {"nickName": "Doctor", "level": 1},
+        "building": {
+            "status": {},
+            "chars": {
+                "1": {"charId": "char_002_amiya", "ap": 0, "changeScale": 0},
+                "2": {"charId": "char_210_stward", "ap": 8640000, "changeScale": 0},
+                "3": {"charId": "char_285_medic2", "ap": 0, "changeScale": 0},
+                "4": {"charId": "char_003_kalts", "ap": 500, "changeScale": -55},
+                "5": {"charId": "char_017_huang", "ap": 8640000, "changeScale": 0}
+            },
+            "roomSlots": {
+                "slot_15": {"level": 3, "state": 2, "roomId": "MANUFACTURE", "charInstIds": [4, -1, -1]},
+                "slot_2": {"level": 1, "state": 2, "roomId": "DORMITORY", "charInstIds": [2, -1]},
+                "slot_3": {"level": 1, "state": 2, "roomId": "DORMITORY", "charInstIds": []}
+            },
+            "rooms": {},
+            "furniture": {}
+        },
+        "pushFlags": {"status": 0}
+    }"#;
+
+    fn new_state() -> PlayerState {
+        PlayerState::from_save_json(SAVE.as_bytes()).expect("parse synthetic save")
+    }
+
+    fn list_values(state: &mut PlayerState, slot: &str) -> Vec<i64> {
+        state
+            .get(&["building", "roomSlots", slot, "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Value::as_i64)
+            .collect()
+    }
+
+    #[test]
+    fn explicit_list_clears_rooms_and_fills_dorm() {
+        let mut state = new_state();
+        let outcome = batch_rest_char(&mut state, Some(&[4])).unwrap();
+        assert_eq!(outcome.removed, 1, "4 号从制造站清下");
+        assert_eq!(outcome.filled, 2, "两个候选按 instId 升序入住");
+        assert!(outcome.changed);
+        assert_eq!(list_values(&mut state, "slot_15"), vec![-1, -1, -1]);
+        // slot_2 优先（长度 2 > 0）：满心情的 2 号让位给 1 号，空床给 3 号。
+        assert_eq!(list_values(&mut state, "slot_2"), vec![1, 3]);
+        assert_eq!(list_values(&mut state, "slot_3"), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn locked_dorm_keeps_full_mood_char_but_fills_empty_beds() {
+        let mut state = new_state();
+        // 注意：set_value 传 Object 会落成不透明 Raw（子树读不进来），所以按字段写。
+        state
+            .set_value(
+                &["building", "presetQueues", "slot_2", "locked"],
+                Value::Bool(true),
+            )
+            .unwrap();
+        let outcome = batch_rest_char(&mut state, None).unwrap();
+        // 锁定宿舍不赶人，但空床仍然可以入住。
+        assert_eq!(list_values(&mut state, "slot_2"), vec![2, 1]);
+        assert_eq!(list_values(&mut state, "slot_3"), Vec::<i64>::new());
+        assert_eq!(outcome.filled, 1);
+        assert_eq!(outcome.removed, 0);
+    }
+
+    #[test]
+    fn empty_body_fills_empty_beds_only() {
+        let mut state = new_state();
+        let outcome = batch_rest_char(&mut state, None).unwrap();
+        assert_eq!(outcome.removed, 0);
+        // 未锁定时满心情的 2 号让位；两个候选（1、3）都进 slot_2。
+        assert_eq!(!outcome.changed, false);
+        assert_eq!(list_values(&mut state, "slot_2"), vec![1, 3]);
+        assert_eq!(outcome.filled, 2);
+    }
+
+    #[test]
+    fn second_call_is_idempotent() {
+        let mut state = new_state();
+        batch_rest_char(&mut state, Some(&[4])).unwrap();
+        let before = list_values(&mut state, "slot_2");
+        let outcome = batch_rest_char(&mut state, Some(&[4])).unwrap();
+        assert_eq!(outcome.changed, false);
+        assert_eq!(outcome.removed, 0);
+        assert_eq!(outcome.filled, 0);
+        assert_eq!(list_values(&mut state, "slot_2"), before);
+    }
+
+    #[test]
+    fn dorm_with_more_beds_is_filled_first() {
+        let mut state = new_state();
+        // 再加一间 3 床宿舍，空床更多 → 应优先被填。
+        state
+            .set_value(
+                &["building", "roomSlots", "slot_9", "roomId"],
+                Value::from("DORMITORY"),
+            )
+            .unwrap();
+        state
+            .set_value(&["building", "roomSlots", "slot_9", "level"], Value::from(1))
+            .unwrap();
+        state
+            .set_value(&["building", "roomSlots", "slot_9", "charInstIds"], serde_json::json!([-1, -1, -1]))
+            .unwrap();
+        let outcome = batch_rest_char(&mut state, None).unwrap();
+        assert_eq!(outcome.filled, 2);
+        assert_eq!(list_values(&mut state, "slot_9"), vec![1, 3, -1]);
+        // slot_2 保持原样（满心情干员没有被赶走，因为候选已经用完）。
+        assert_eq!(list_values(&mut state, "slot_2"), vec![2, -1]);
+    }
+
+    #[test]
+    fn no_candidates_and_no_list_is_noop() {
+        let mut state = new_state();
+        // 所有干员都在房间里或有心情 → 没有候选。
+        state
+            .set_value(
+                &["building", "chars", "1", "ap"],
+                Value::from(8_640_000),
+            )
+            .unwrap();
+        state
+            .set_value(
+                &["building", "chars", "3", "ap"],
+                Value::from(100),
+            )
+            .unwrap();
+        let outcome = batch_rest_char(&mut state, None).unwrap();
+        assert_eq!(outcome.changed, false);
+        assert_eq!(outcome.filled, 0);
+    }
+
+    #[test]
+    fn unknown_list_ids_are_ignored() {
+        let mut state = new_state();
+        let outcome = batch_rest_char(&mut state, Some(&[999, -1, 0])).unwrap();
+        assert_eq!(outcome.removed, 0);
+        // 没人离岗，但空床仍会补人（候选 1、3）——与参考实现一致（_fillDormEmptySlots 无条件执行）。
+        assert_eq!(outcome.filled, 2);
+        assert_eq!(list_values(&mut state, "slot_15"), vec![4, -1, -1]);
     }
 }

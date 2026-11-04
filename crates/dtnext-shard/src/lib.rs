@@ -33,6 +33,7 @@ use tokio::sync::oneshot;
 
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
+    OP_BATCH_REST_CHAR,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_COMPLETE_UPGRADE_ROOM,
     OP_DEGRADE_ROOM, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
 };
@@ -183,6 +184,13 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         room_slot_id: Option<String>,
+        char_inst_ids: Option<Vec<i64>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：批量休息（显式清岗 + 自动把心情耗尽的干员补进宿舍；WAL op=12）。
+    BatchRestChar {
+        uid: String,
+        now: i64,
         char_inst_ids: Option<Vec<i64>>,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -427,6 +435,15 @@ fn run_shard(
                     room_slot_id.as_deref(),
                     char_inst_ids.as_deref(),
                 );
+                let _ = reply.send(out);
+            }
+            ShardRequest::BatchRestChar {
+                uid,
+                now,
+                char_inst_ids,
+                reply,
+            } => {
+                let out = worker.batch_rest_char(&uid, now, char_inst_ids.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::ChangeManufactureSolution {
@@ -675,6 +692,24 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .batch_change_work_char_response(room_slot_id, char_inst_ids)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/batchRestChar（先写 WAL，再清岗/补宿舍，响应带 delta）。
+    fn batch_rest_char(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_ids: Option<&[i64]>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charInstIdList": char_inst_ids });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_BATCH_REST_CHAR, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .batch_rest_char_response(char_inst_ids)
             .map_err(ShardError::from)
     }
 
@@ -1267,6 +1302,37 @@ fn apply_record(
                 ),
             }
         }
+        OP_BATCH_REST_CHAR => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay batchRestChar payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let char_inst_ids = payload
+                .get("charInstIdList")
+                .and_then(|value| value.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item.as_i64())
+                        .collect::<Vec<i64>>()
+                });
+            match dtnext_rules::batch_rest_char(state, char_inst_ids.as_deref()) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay batchRestChar failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_CHANGE_MANUFACTURE_SOLUTION => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -1710,6 +1776,27 @@ impl PlayerWorker {
             changed = outcome.changed_count,
             slots = ?outcome.changed_slots,
             "batchChangeWorkChar applied"
+        );
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/batchRestChar —— 清岗 + 自动补宿舍，响应 {playerDataDelta}（HTTP 200）。
+    fn batch_rest_char_response(
+        &mut self,
+        char_inst_ids: Option<&[i64]>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::batch_rest_char(&mut self.player, char_inst_ids)?;
+        tracing::info!(
+            removed = outcome.removed,
+            filled = outcome.filled,
+            changed = outcome.changed,
+            "batchRestChar applied"
         );
         let mut body = String::from("{");
         body.push_str(&self.take_delta_inner());

@@ -13,6 +13,12 @@
       "request": "BuildingUpgradeCompleteRoomRequest",
       "response": "BuildingUpgradeCompleteRoomResponse",
       "evidence": "客户端 Torappu/BuildingUpgradeCompleteRoomRequest.cs（roomSlotId/targetLevel，服务端不读取）与 BuildingUpgradeCompleteRoomResponse.cs（result:int + alert:List<ServiceAlertStruct>，基类 PlayerDeltaResponse）；类名把路径里的 complete/upgrade 词序倒置（BuildingUpgradeCompleteRoom），3 词路径对 4 词类名，启发式 exact/suffix/prefix 均不命中。"
+    },
+    {
+      "path": "/building/batchRestChar",
+      "request": "BuildingBatchChangeRestCharRequest",
+      "response": "BuildingBatchChangeRestCharResponse",
+      "evidence": "路径 batchRestChar 与客户端类名 BatchChangeRestChar 中间多了 Change（参考实现注释也写作 CS BuildingBatchChangeRestCharRequest），word-boundary 分词启发式不命中；请求类无字段（官方空体），响应继承 PlayerDeltaResponse。"
     }
   ]
 }

@@ -58,6 +58,13 @@
 #      no ts and leaves the slot untouched; syncData then shows roomSlots.slot_25
 #      state 2 / roomId MANUFACTURE and inventory.3131 still 0; malformed bodies
 #      -> 400 code BAD_REQUEST; missing secret -> 401.
+#  13) batchRestChar: heidi (fresh uid) rests char 11 with {"charInstIdList":[11]}:
+#      the real save has MANUFACTURE slot_15 = [141,11,22], so the path delta is
+#      roomSlots.slot_15.charInstIds = [141,-1,22]; HTTP 200 (NOT 202, unlike
+#      batchChangeWorkChar), identity response, no ts; syncData persists the clear;
+#      an empty body {} is a byte-exact no-op ({"playerDataDelta":{"modified":{},"deleted":{}}})
+#      because the save holds no ap==0 unoccupied char to auto-fill into a bed;
+#      malformed bodies -> 400 code BAD_REQUEST with status 1; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -1066,6 +1073,58 @@ snapshot_interval_ms = 0
     Assert-True ($degAnon.Status -eq 401) "unauthenticated degradeRoom status $($degAnon.Status) (expected 401)"
     Write-Step "room lifecycle ok: upgrade max/unknown -> empty delta (up=$upMs ms); complete 202 event=$lifeBoundary (comp=$compMs ms); CONTROL degrade rejected, $dormSlot $dormLevel->$($dormLevel - 1) ok, $powerSlot rejected (power); syncData persists; 400 BAD_REQUEST 7/7, 401 anon"
 
+    # ---- 13) batchRestChar: explicit rest + auto-dorm no-op + 400/401 ----
+    # The seed save has MANUFACTURE slot_15 = [141,11,22]; resting char 11 clears it
+    # to [141,-1,22]. The remainder of the save holds no unoccupied char with ap == 0,
+    # so the dorm auto-fill finds no candidate and {} is a pure no-op. Unlike
+    # batchChangeWorkChar (202) the reference answers this endpoint with 200.
+    Write-Step 'batchRestChar: heidi slot_15 [141,11,22] rest char 11 -> [141,-1,22]'
+    $heidi = Login 'heidi'
+    Assert-True ($heidi.result -eq 0 -and $heidi.uid -eq 'heidi') "heidi login: $($heidi | ConvertTo-Json -Compress)"
+    $restHeaders = @{ uid = 'heidi'; secret = '1'; seqnum = '1' }
+    $restPlain = @{ uid = 'heidi'; secret = '1'; seqnum = '1' }
+
+    $swRest = [System.Diagnostics.Stopwatch]::StartNew()
+    $rest1 = Send-Raw '/building/batchRestChar' '{"charInstIdList":[11]}' $restHeaders
+    $swRest.Stop()
+    $restMs = $swRest.ElapsedMilliseconds
+    Assert-True ($rest1.Status -eq 200) "batchRestChar status $($rest1.Status) (expected 200, NOT 202; body: $(Body-Snippet $rest1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($rest1.ContentEncoding)) "batchRestChar must stay identity (Content-Encoding '$($rest1.ContentEncoding)')"
+    Assert-True (-not ($rest1.Bytes.Length -ge 2 -and $rest1.Bytes[0] -eq 0x1f -and $rest1.Bytes[1] -eq 0x8b)) 'batchRestChar body has gzip magic'
+    $rest1Body = Parse-JsonBytes $rest1.Bytes 'heidi batchRestChar'
+    Assert-True ($null -eq $rest1Body.PSObject.Properties['ts']) "batchRestChar must not carry ts: $($rest1Body | ConvertTo-Json -Compress -Depth 8)"
+    $restIds = @(Get-PathChild $rest1Body 'playerDataDelta.modified.building.roomSlots.slot_15.charInstIds' 'batchRestChar delta')
+    Compare-Json $restIds @(141, -1, 22) 'batchRestChar delta slot_15.charInstIds'
+
+    $swRestSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncR = Send-Raw '/account/syncData' '{"platform":2}' $restPlain
+    $swRestSync.Stop()
+    $restSyncMs = $swRestSync.ElapsedMilliseconds
+    Assert-True ($syncR.Status -eq 200) "heidi syncData after batchRestChar status $($syncR.Status)"
+    $syncRBody = Parse-JsonBytes $syncR.Bytes 'heidi syncData after batchRestChar'
+    $syncRIds = @(Get-PathChild $syncRBody 'user.building.roomSlots.slot_15.charInstIds' 'heidi syncData slot_15')
+    Compare-Json $syncRIds @(141, -1, 22) 'heidi syncData slot_15.charInstIds'
+
+    # No ap==0 unoccupied char in the save -> empty body is a byte-exact no-op.
+    $emptyRest = Send-Raw '/building/batchRestChar' '{}' $restHeaders
+    Assert-True ($emptyRest.Status -eq 200) "empty-body batchRestChar status $($emptyRest.Status) (expected 200)"
+    Assert-True ([string]::IsNullOrEmpty($emptyRest.ContentEncoding)) "empty-body batchRestChar must stay identity (Content-Encoding '$($emptyRest.ContentEncoding)')"
+    $emptyRestText = [System.Text.Encoding]::UTF8.GetString($emptyRest.Bytes)
+    Assert-True ($emptyRestText -eq '{"playerDataDelta":{"modified":{},"deleted":{}}}') "empty-body batchRestChar body is not the exact no-op: $emptyRestText"
+
+    Write-Step 'batchRestChar: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badRestBody in @('[]', '1', '{"charInstIdList":"x"}', '{"charInstIdList":[1,"x"]}', 'not json')) {
+        $badRest = Send-Raw '/building/batchRestChar' $badRestBody $restHeaders
+        Assert-True ($badRest.Status -eq 400) "malformed batchRestChar body '$badRestBody' status $($badRest.Status) (expected 400)"
+        $badRestJson = Parse-JsonBytes $badRest.Bytes 'malformed batchRestChar body'
+        Assert-Num (Get-JsonChild $badRestJson 'status' 'malformed batchRestChar body') 1 'malformed batchRestChar status field'
+        $badRestCode = Get-JsonChild $badRestJson 'code' 'malformed batchRestChar body'
+        Assert-True ($badRestCode -eq 'BAD_REQUEST') "malformed batchRestChar code = '$badRestCode' (expected BAD_REQUEST)"
+    }
+    $restAnon = Send-Raw '/building/batchRestChar' '{}' @{ uid = 'heidi'; seqnum = '1' }
+    Assert-True ($restAnon.Status -eq 401) "unauthenticated batchRestChar status $($restAnon.Status) (expected 401)"
+    Write-Step "batchRestChar ok: slot_15 [141,11,22] -> [141,-1,22] in $restMs ms (sync $restSyncMs ms); empty body byte-exact no-op; 400 BAD_REQUEST 5/5, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -1080,6 +1139,7 @@ snapshot_interval_ms = 0
         "changeSolution: slot_25 formula 4->1 in $($chgMs) ms (sync $($chgSyncMs) ms, noop $($chgNoopMs) ms), settled 99x3003 (inv 2140->2239), remain 40 output 0 completeWorkTime -1; unknown room/formula empty delta; 400 BAD_REQUEST, 401 anon; " +
         "buildRoom: slot_25 MANUFACTURE cost-rejected (no carbon) in $($buildMs) ms -> empty delta/no ts, sync $($bldSyncMs) ms, roomSlots state 2 roomId MANUFACTURE inv3131 0; 400 BAD_REQUEST, 401 anon; " +
         "roomLifecycle: upgrade max/unknown empty delta (up=$($upMs) ms); complete 202 event=$lifeBoundary (comp=$($compMs) ms); CONTROL rejected, DORM downgraded, POWER rejected; syncData persists; 400 BAD_REQUEST 7/7, 401 anon; " +
+        "batchRestChar: slot_15 [141,11,22] -> [141,-1,22] in $($restMs) ms (200 not 202, sync $($restSyncMs) ms), empty body byte-exact no-op; 400 BAD_REQUEST 5/5, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

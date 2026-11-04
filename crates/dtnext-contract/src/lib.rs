@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 14, "14 endpoints map to client service codes");
+        assert_eq!(client, 15, "15 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            14,
+            15,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -203,6 +203,7 @@ mod tests {
             vec![
                 "/building/assignChar",
                 "/building/batchChangeWorkChar",
+                "/building/batchRestChar",
                 "/building/buildRoom",
                 "/building/changeManufactureSolution",
                 "/building/completeUpgradeRoom",
@@ -506,5 +507,54 @@ mod tests {
         let request = crate::request::BuildingDegradeRoomRequest::parse(br#"{"roomSlotId":"slot_5"}"#)
             .expect("degrade body without targetLevel");
         assert_eq!(request.target_level, None);
+    }
+    #[test]
+    fn batch_rest_char_manual_override_is_marked() {
+        // 路径 batchRestChar 与类名 BuildingBatchChangeRestChar 中间多了一个 Change。
+        let mapping = types::find("/building/batchRestChar").expect("override mapping");
+        assert_eq!(mapping.confidence, "manual-override");
+        assert_eq!(mapping.request, Some("BuildingBatchChangeRestCharRequest"));
+        assert_eq!(mapping.response, Some("BuildingBatchChangeRestCharResponse"));
+        assert_eq!(mapping.envelope, EnvelopeKind::Delta);
+        assert!(
+            mapping.request_fields.is_empty(),
+            "官方请求类是空体（客户端把要休息的干员列表放在别处）"
+        );
+    }
+
+    #[test]
+    fn batch_rest_char_endpoint_is_wired() {
+        let endpoint =
+            find_endpoint(Method::Post, "/building/batchRestChar").expect("batchRestChar endpoint");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::BatchRestChar));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+        assert_eq!(endpoint.request, Some("BuildingBatchChangeRestCharRequest"));
+        assert_eq!(endpoint.response, "BuildingBatchChangeRestCharResponse");
+        // optional-object：空体 / {} / 只给列表都可解析，非对象与元素类型错误仍拒绝。
+        assert_eq!(
+            crate::request::BuildingBatchChangeRestCharRequest::parse(b"").unwrap(),
+            crate::request::BuildingBatchChangeRestCharRequest::default()
+        );
+        assert_eq!(
+            crate::request::BuildingBatchChangeRestCharRequest::parse(b"{}").unwrap(),
+            crate::request::BuildingBatchChangeRestCharRequest::default()
+        );
+        let request = crate::request::BuildingBatchChangeRestCharRequest::parse(
+            br#"{"charInstIdList":[11,22]}"#,
+        )
+        .expect("valid rest body");
+        assert_eq!(request.char_inst_ids, Some(vec![11, 22]));
+        let request = crate::request::BuildingBatchChangeRestCharRequest::parse(
+            br#"{"charInstIds":[7]}"#,
+        )
+        .expect("alias charInstIds");
+        assert_eq!(request.char_inst_ids, Some(vec![7]));
+        assert!(crate::request::BuildingBatchChangeRestCharRequest::parse(b"[]").is_err());
+        assert!(
+            crate::request::BuildingBatchChangeRestCharRequest::parse(br#"{"charInstIdList":"x"}"#)
+                .is_err()
+        );
     }
 }

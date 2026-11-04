@@ -3,36 +3,6 @@
   "note": "M0 种子契约：字段名/类型以客户端反编译类为目标；先手写少量端点验证生成器管线，后续由 C# 契约抽取器替换。",
   "endpoints": [
     {
-      "service": "/general/v1/server_time",
-      "path": "/general/v1/server_time",
-      "method": "GET",
-      "request": null,
-      "response": "ServerTimeResponse",
-      "envelope": "plain",
-      "priority": 0,
-      "state": "implemented",
-      "source": "client-observed",
-      "handler": "server-time",
-      "auth": false,
-      "surface": "generic",
-      "type_source": "internal"
-    },
-    {
-      "service": "/general/v1/server_time",
-      "path": "/auth/general/v1/server_time",
-      "method": "GET",
-      "request": null,
-      "response": "ServerTimeResponse",
-      "envelope": "plain",
-      "priority": 0,
-      "state": "implemented",
-      "source": "client-observed",
-      "handler": "server-time-auth",
-      "auth": false,
-      "surface": "generic",
-      "type_source": "internal"
-    },
-    {
       "service": "account/login",
       "path": "/account/login",
       "method": "POST",
@@ -72,19 +42,6 @@
       "auth": true
     },
     {
-      "service": "account/syncStatus",
-      "path": "/account/syncStatus",
-      "method": "POST",
-      "request": "PlayerSyncStatusRequest",
-      "response": "PlayerSyncStatusResponse",
-      "envelope": "delta",
-      "priority": 0,
-      "state": "implemented",
-      "source": "client-observed",
-      "handler": "sync-status",
-      "auth": true
-    },
-    {
       "service": "account/syncPushMessage",
       "path": "/account/syncPushMessage",
       "method": "POST",
@@ -99,51 +56,32 @@
       "type_source": "internal"
     },
     {
-      "service": "building/sync",
-      "path": "/building/sync",
+      "service": "account/syncStatus",
+      "path": "/account/syncStatus",
       "method": "POST",
-      "request": "BuildingSyncRequest",
-      "response": "BuildingSyncResponse",
+      "request": "PlayerSyncStatusRequest",
+      "response": "PlayerSyncStatusResponse",
       "envelope": "delta",
       "priority": 0,
       "state": "implemented",
-      "source": "traffic-top",
-      "handler": "building-sync",
+      "source": "client-observed",
+      "handler": "sync-status",
       "auth": true
     },
     {
-      "service": "building/settleManufacture",
-      "path": "/building/settleManufacture",
-      "method": "POST",
-      "request": "BuildingSettleManufactRequest",
-      "response": "BuildingSettleManufactResponse",
-      "envelope": "delta",
-      "priority": 1,
+      "service": "/general/v1/server_time",
+      "path": "/auth/general/v1/server_time",
+      "method": "GET",
+      "request": null,
+      "response": "ServerTimeResponse",
+      "envelope": "plain",
+      "priority": 0,
       "state": "implemented",
       "source": "client-observed",
-      "body": {
-        "mode": "nullable-object",
-        "fields": [
-          {
-            "name": "room_slot_ids",
-            "wire": [
-              "roomSlotIdList"
-            ],
-            "ty": "string-list",
-            "required": false
-          },
-          {
-            "name": "supplement",
-            "wire": [
-              "supplement"
-            ],
-            "ty": "i64",
-            "required": false
-          }
-        ]
-      },
-      "handler": "settle-manufacture",
-      "auth": true
+      "handler": "server-time-auth",
+      "auth": false,
+      "surface": "generic",
+      "type_source": "internal"
     },
     {
       "service": "building/assignChar",
@@ -177,49 +115,6 @@
         ]
       },
       "handler": "assign-char",
-      "auth": true
-    },
-    {
-      "service": "user/useItem",
-      "path": "/user/useItem",
-      "method": "POST",
-      "request": "UseItemRequest",
-      "response": "UseItemResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "state": "implemented",
-      "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "item_id",
-            "wire": [
-              "itemId"
-            ],
-            "ty": "string",
-            "required": true
-          },
-          {
-            "name": "inst_id",
-            "wire": [
-              "instId"
-            ],
-            "ty": "string-or-number",
-            "required": false
-          },
-          {
-            "name": "count",
-            "wire": [
-              "cnt",
-              "count"
-            ],
-            "ty": "i64",
-            "required": false
-          }
-        ]
-      },
-      "handler": "use-item",
       "auth": true
     },
     {
@@ -259,6 +154,35 @@
         ]
       },
       "handler": "batch-change-work-char",
+      "auth": true
+    },
+    {
+      "service": "building/batchRestChar",
+      "path": "/building/batchRestChar",
+      "method": "POST",
+      "request": "BuildingBatchChangeRestCharRequest",
+      "response": "BuildingBatchChangeRestCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_ids",
+            "wire": [
+              "charInstIdList",
+              "charInstIds",
+              "list"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "batch-rest-char",
       "auth": true
     },
     {
@@ -338,40 +262,6 @@
       "auth": true
     },
     {
-      "service": "building/upgradeRoom",
-      "path": "/building/upgradeRoom",
-      "method": "POST",
-      "request": "BuildingUpgradeRoomRequest",
-      "response": "BuildingUpgradeRoomResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "state": "implemented",
-      "source": "client-observed",
-      "body": {
-        "mode": "strict-object",
-        "fields": [
-          {
-            "name": "room_slot_id",
-            "wire": [
-              "roomSlotId"
-            ],
-            "ty": "string",
-            "required": true
-          },
-          {
-            "name": "target_level",
-            "wire": [
-              "targetLevel"
-            ],
-            "ty": "i64",
-            "required": true
-          }
-        ]
-      },
-      "handler": "upgrade-room",
-      "auth": true
-    },
-    {
       "service": "building/completeUpgradeRoom",
       "path": "/building/completeUpgradeRoom",
       "method": "POST",
@@ -420,6 +310,145 @@
         ]
       },
       "handler": "degrade-room",
+      "auth": true
+    },
+    {
+      "service": "building/settleManufacture",
+      "path": "/building/settleManufacture",
+      "method": "POST",
+      "request": "BuildingSettleManufactRequest",
+      "response": "BuildingSettleManufactResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "nullable-object",
+        "fields": [
+          {
+            "name": "room_slot_ids",
+            "wire": [
+              "roomSlotIdList"
+            ],
+            "ty": "string-list",
+            "required": false
+          },
+          {
+            "name": "supplement",
+            "wire": [
+              "supplement"
+            ],
+            "ty": "i64",
+            "required": false
+          }
+        ]
+      },
+      "handler": "settle-manufacture",
+      "auth": true
+    },
+    {
+      "service": "building/sync",
+      "path": "/building/sync",
+      "method": "POST",
+      "request": "BuildingSyncRequest",
+      "response": "BuildingSyncResponse",
+      "envelope": "delta",
+      "priority": 0,
+      "state": "implemented",
+      "source": "traffic-top",
+      "handler": "building-sync",
+      "auth": true
+    },
+    {
+      "service": "building/upgradeRoom",
+      "path": "/building/upgradeRoom",
+      "method": "POST",
+      "request": "BuildingUpgradeRoomRequest",
+      "response": "BuildingUpgradeRoomResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "target_level",
+            "wire": [
+              "targetLevel"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "handler": "upgrade-room",
+      "auth": true
+    },
+    {
+      "service": "/general/v1/server_time",
+      "path": "/general/v1/server_time",
+      "method": "GET",
+      "request": null,
+      "response": "ServerTimeResponse",
+      "envelope": "plain",
+      "priority": 0,
+      "state": "implemented",
+      "source": "client-observed",
+      "handler": "server-time",
+      "auth": false,
+      "surface": "generic",
+      "type_source": "internal"
+    },
+    {
+      "service": "user/useItem",
+      "path": "/user/useItem",
+      "method": "POST",
+      "request": "UseItemRequest",
+      "response": "UseItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false
+          },
+          {
+            "name": "count",
+            "wire": [
+              "cnt",
+              "count"
+            ],
+            "ty": "i64",
+            "required": false
+          }
+        ]
+      },
+      "handler": "use-item",
       "auth": true
     }
   ]
