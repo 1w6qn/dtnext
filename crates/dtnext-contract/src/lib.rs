@@ -3,9 +3,13 @@
 //! 目标（design §6）：请求/响应类型、校验器、编码器都由客户端契约生成；
 //! 当前只有端点骨架，类型与校验在后续 M0 步骤补齐。
 
+pub mod body;
 pub mod generated;
 
-pub use generated::{all, find_by_path, find_by_service, implemented, Endpoint, EnvelopeKind, Method};
+pub use body::{Body, BodyError, BodyMode};
+pub use generated::{
+    all, find_by_path, find_by_service, implemented, request, Endpoint, EnvelopeKind, Method,
+};
 
 #[cfg(test)]
 mod tests {
@@ -36,5 +40,81 @@ mod tests {
         let mut sorted = paths.clone();
         sorted.sort();
         assert_eq!(paths, sorted);
+    }
+
+    #[test]
+    fn generated_request_parsers_follow_the_manifest() {
+        use crate::request::{
+            AssignCharRequest, BatchChangeWorkCharRequest, LoginRequest, SettleManufactureRequest,
+            UseItemRequest,
+        };
+
+        // lenient：垃圾 body 不报错，字段全缺省。
+        assert_eq!(LoginRequest::parse(b"not json").unwrap().token, None);
+        assert_eq!(
+            LoginRequest::parse(br#"{"token":"alice"}"#).unwrap().token.as_deref(),
+            Some("alice")
+        );
+
+        // strict-object + 必填字段 + 数字/数字字符串兼容。
+        let use_item =
+            UseItemRequest::parse(br#"{"itemId":"30011","instId":5,"cnt":"3"}"#).unwrap();
+        assert_eq!(use_item.item_id, "30011");
+        assert_eq!(use_item.inst_id.as_deref(), Some("5"));
+        assert_eq!(use_item.count, Some(3));
+        assert!(UseItemRequest::parse(b"{}").is_err());
+        assert!(UseItemRequest::parse(br#"{"itemId":30011}"#).is_err());
+
+        // nullable-object：空体/null 都用默认值，非法 JSON 报错。
+        let settle = SettleManufactureRequest::parse(b"").unwrap();
+        assert_eq!(settle.room_slot_ids, None);
+        assert_eq!(settle.supplement, None);
+        assert!(SettleManufactureRequest::parse(b"null").is_ok());
+        assert!(SettleManufactureRequest::parse(b"not json").is_err());
+        let settle = SettleManufactureRequest::parse(
+            br#"{"roomSlotIdList":["slot_25"],"supplement":2}"#,
+        )
+        .unwrap();
+        assert_eq!(settle.room_slot_ids, Some(vec!["slot_25".to_string()]));
+        assert_eq!(settle.supplement, Some(2));
+        assert!(SettleManufactureRequest::parse(br#"{"roomSlotIdList":"slot_25"}"#).is_err());
+
+        // strict-object：从 build_rows 带过来的必填校验。
+        assert!(AssignCharRequest::parse(b"{}").is_err());
+        assert!(AssignCharRequest::parse(br#"{"roomSlotId":"slot_3"}"#).is_err());
+        let assign =
+            AssignCharRequest::parse(br#"{"roomSlotId":"slot_3","charInstIdList":[11,-1]}"#)
+                .unwrap();
+        assert_eq!(assign.room_slot_id, "slot_3");
+        assert_eq!(assign.char_inst_ids, vec![11, -1]);
+
+        // optional-object + 别名：空体是官方"自动换班"，字段可缺省。
+        let batch = BatchChangeWorkCharRequest::parse(b"{}").unwrap();
+        assert_eq!(batch.room_slot_id, None);
+        assert_eq!(batch.char_inst_ids, None);
+        let batch =
+            BatchChangeWorkCharRequest::parse(br#"{"slotId":"slot_3","charInstIds":[11,"22"]}"#)
+                .unwrap();
+        assert_eq!(batch.room_slot_id.as_deref(), Some("slot_3"));
+        assert_eq!(batch.char_inst_ids, Some(vec![11, 22]));
+    }
+
+    #[test]
+    fn generated_body_modes_are_declared_per_request_type() {
+        use crate::body::BodyMode;
+        assert_eq!(crate::request::LoginRequest::BODY_MODE, BodyMode::Lenient);
+        assert_eq!(crate::request::UseItemRequest::BODY_MODE, BodyMode::StrictObject);
+        assert_eq!(
+            crate::request::SettleManufactureRequest::BODY_MODE,
+            BodyMode::NullableObject
+        );
+        assert_eq!(
+            crate::request::AssignCharRequest::BODY_MODE,
+            BodyMode::StrictObject
+        );
+        assert_eq!(
+            crate::request::BatchChangeWorkCharRequest::BODY_MODE,
+            BodyMode::OptionalObject
+        );
     }
 }

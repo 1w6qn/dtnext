@@ -365,12 +365,23 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     # 校验生成文件是否最新（CI/提交前）
     pwsh scripts/contract.ps1 -Check
 
-- 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source）。
+- 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source/body）。
 - 生成器：tools/contract-gen（确定性输出、按 path 排序、重复端点报错、service 前导斜杠归一化）。
 - 契约 crate：crates/dtnext-contract（Endpoint 静态表 + find_by_path 二分 + find_by_service + implemented()）。
+- **请求体解析生成（B 第一步）**：清单里每个端点可带 `body` 段——`mode` 决定宽松度（`lenient` 任何 body 都不报错，
+  `nullable-object` 空体/null 用默认值，`optional-object` 空体合法如官方"自动换班"，`strict-object` 必须有对象体），
+  `fields` 描述 Rust 字段名、JSON 线名 + 兼容别名（`roomSlotId|slotId`、`charInstIdList|charInstIds|list`）、
+  类型（string / string-or-number / i64 / i64-list / string-list）与是否必填。生成器输出
+  `dtnext_contract::request::<Xxx>Request { .. }` 与 `parse(&[u8]) -> Result<_, BodyError>`，字段提取/别名/
+  数字字符串/缺省/类型校验收敛到手写的 `crates/dtnext-contract/src/body.rs` 运行时；`dtnext-net` 里 5 个手写
+  `parse_*` 已删除，400 行为由生成代码 + body mode 决定。当前 5 个请求类型：LoginRequest / UseItemRequest /
+  SettleManufactureRequest / AssignCharRequest / BatchChangeWorkCharRequest（13 个契约 crate 测试覆盖别名、
+  数字字符串、null 语义、必填缺失与模式声明）。
 - 当前 11 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
+- 仍未做：端点 → handler 注册表生成（server.rs 仍是手写 match，但只做业务分发）、响应类型/编码器生成、
+  校验器（范围/枚举）与错误码枚举；契约来源仍是手写清单，后续替换为客户端反编译类抽取。
 
 ## 数据查询（dtnext-data）
 
