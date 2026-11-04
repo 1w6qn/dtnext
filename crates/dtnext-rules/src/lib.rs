@@ -17,7 +17,10 @@ pub use manufacture::{
     accrue_manufacture, load_manufact_formulas, settle_manufacture, ManufactCost, ManufactFormula,
     ManufactureAccrual, SettleOutcome, MANUFACT_INPUT_CAPACITY,
 };
-pub use room::{assign_char, room_capacity, AssignOutcome, AssignReject};
+pub use room::{
+    assign_char, batch_change_work_char, room_capacity, AssignOutcome, AssignReject, BatchOutcome,
+    FULL_AP,
+};
 
 
 /// 规则错误：映射到旧实现的三层错误响应（GameError → 400 + code，内部错误 → 500）。

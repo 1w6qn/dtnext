@@ -214,3 +214,45 @@
   首派约有 3-4 ms 的一次性解析成本，与 building/sync 相同）。
 - 未做：宿舍心情互换（`_applyDormMoodExchange`）、换班后 `changeScale` 重算（依赖 buff 系统）、
   `building.chars[].roomSlotId`（参考实现也不维护，保持兼容）。
+## 第六切片：批量换班（/building/batchChangeWorkChar）
+
+第二个房间交互端点。与 assignChar 同一族（客户端点击触发，不进入吞吐门槛口径），但它是**唯一一个"官方给我们不同的请求形状"的端点**：
+官方客户端每次点击"换班"按钮发出的是**空体**，而不是带房间/干员列表的请求，因此语义必须由服务端推断。
+
+- 契约：`POST /building/batchChangeWorkChar`，请求可为空（`{}` / 空 body，即全局自动换班）、
+  或 `{ roomSlotId|slotId, charInstIdList|charInstIds|list }`（指定房间/指定排班）。
+  响应 **202 Accepted**（参考实现 `routes.ts:276-281` 用 202，不是 200）+ `{"playerDataDelta":{...}}`（无 ts、不 gzip）。
+- 语义（参考 `building/logic/chars.ts:848` 与 `_pickHighestApPreset` `144-...`）：
+  - 全局自动：遍历所有 roomSlots，对有 `building.rooms[roomType][slot].presetQueue` 的房间，选"平均心情比例"最高的预设组；
+    心情比例 = 组内 `clamp(ap/8,640,000,0,1)` 的平均值（参考实现比较平均值而非总和，否则人多组恒胜）；
+  - 组排除规则：含 TRAINING 训练位干员（trainer/trainee）的组、含涣散（ap<=0，缺记录者不算涣散）干员的组；平手取队列靠前的组；
+  - 显式请求：只清/写指定房间；每个目标房间先把目标干员从其它房间清成 -1，再整体写入（顺序语义：后处理房间可能再清之前写入的干员）；
+  - 换班后参考实现调 `_recomputeCharScales` 并按变更数 pushMessage——本切片都不做（buff 系统、push 队列未实现）。
+- 真实存档确定性结果（新 uid，`test_data` 的 `1.json`）：12 个房间有 presetQueue，空体自动换班后
+
+| 房间 | 换班前 | 换班后 | 说明 |
+| --- | --- | --- | --- |
+| slot_15 MANUFACTURE | [141,11,22] 心情 1,713,960 | **[284,140,289]** | 第二组满心情 → 平均比例更高 |
+| slot_23 HIRE | [240] 心情 4,592,840 | **[79]** 满心情 | 单人间换人 |
+| slot_36 MEETING | [213,160] | **[213,160]** | 第二组含 TRAINING 的 253 → 训练锁排除，保持原组 |
+| slot_34 CONTROL | [170,307,190,128,278] | **[170,190,128,278,307]** | 顺序按队列重排（成员相同，仅位置变化 → changedCount 计入） |
+| slot_13 TRAINING | [129,253] | **[129,253]** | 训练室无 presetQueue，不动 |
+
+- 行为验证：`dtnext-rules` 内置 7 个单测（显式清人 + 逐位计数、平均心情比例选组、训练/涣散组排除、空体顺序轮换、未知槽、幂等、无队列跳过）；
+  `crates/dtnext-shard/tests/batch_change_work_char.rs` 5 个（真实存档空体结果、跨房间移动、幂等空 delta、未知槽、崩溃后 WAL 重放两次换班）；
+  `crates/dtnext-net/tests/batch_change_http.rs` 4 个（202 + delta、显式 delta、6 种畸形 body 400、401）。
+- 单次实测（release 未单独构建，此处为 **debug** 二进制、真实存档、frozen_time=1,760,000,000、同机回环，
+  `System.Net.Http.HttpClient` 单连接，frank 新 uid）：
+
+| 请求 | p50 | p99 | 响应体 |
+| --- | ---: | ---: | --- |
+| GET /general/v1/server_time（HTTP 客户端基线） | 1.40 ms | — | — |
+| 显式换班（交替把 11 派进/派出 dorm slot_3，100 次） | **1.15 ms** | 5.29 ms | 111 B 路径 delta |
+| 空体全局换班（30 次，状态已稳定） | **4.32 ms** | 5.04 ms | 48 B 空 delta |
+
+- 解读：显式请求只碰两个房间，成本与 assignChar 相同量级；空体要遍历 48 个 roomSlots 并对 12 个有队列的房间
+  逐组比较心情（读 building 分区槽树、O(房间数+队列组)），debug 下 p50 约 4.3 ms，release 会显著更低且不在吞吐门槛口径内。
+  状态稳定时换班是幂等的（第二次空体返回空 delta，与 smoke 的断言一致）。
+- WAL 记 `OP_BATCH_CHANGE_WORK_CHAR=6`（payload 为请求原样，重放时重新选组，因此选组必须确定性——
+  这也是本实现房间按键名排序的原因）。
+- 未做：`pushMessage("buildingBatchChangeWorkChar")`、`_recomputeCharScales`、`usePresetQueue`/队列编辑端点。

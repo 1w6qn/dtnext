@@ -199,6 +199,31 @@ async fn handle(
                 .await;
                 return Ok(shard_response(out));
             }
+            "/building/batchChangeWorkChar" => {
+                let Some(uid) = uid else {
+                    return Ok(unauthorized());
+                };
+                let Some((room_slot_id, char_inst_ids)) = parse_batch_change_work_char(&body) else {
+                    return Ok(json_status(
+                        StatusCode::BAD_REQUEST,
+                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
+                            .as_bytes()
+                            .to_vec(),
+                    ));
+                };
+                let now = clock.server_time_seconds();
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchChangeWorkChar {
+                    uid: uid_for_shard,
+                    now,
+                    room_slot_id,
+                    char_inst_ids,
+                    reply,
+                })
+                .await;
+                // 参考实现用 202 Accepted（客户端只读 body）。
+                return Ok(shard_accepted(out));
+            }
             "/user/useItem" => {
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
@@ -313,6 +338,65 @@ fn parse_assign_char(body: &[u8]) -> Option<(String, Vec<i64>)> {
     Some((room_slot_id, char_inst_ids))
 }
 
+/// 解析 batchChangeWorkChar 请求体：官方客户端"换班"按钮发空体 {}（全局自动换班）。
+///
+/// 兼容字段变体（对齐参考实现 building.schema.ts）：roomSlotId|slotId = string，
+/// charInstIdList|charInstIds|list = number[]；字段可缺省。空体 / null / {} → (None, None)，
+/// 字段类型不对 → None（400）。数字字符串也接受（客户端旧版本）。
+fn parse_batch_change_work_char(body: &[u8]) -> Option<(Option<String>, Option<Vec<i64>>)> {
+    let trimmed = trim_ascii(body);
+    if trimmed.is_empty() {
+        return Some((None, None));
+    }
+    let value: serde_json::Value = serde_json::from_slice(trimmed).ok()?;
+    if value.is_null() {
+        return Some((None, None));
+    }
+    let object = value.as_object()?;
+    let room_slot_id = match object
+        .get("roomSlotId")
+        .or_else(|| object.get("slotId"))
+    {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(text)) => Some(text.clone()),
+        _ => return None,
+    };
+    let list_value = object
+        .get("charInstIdList")
+        .or_else(|| object.get("charInstIds"))
+        .or_else(|| object.get("list"));
+    let char_inst_ids = match list_value {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Array(items)) => {
+            let mut ids = Vec::with_capacity(items.len());
+            for item in items {
+                let id = match item {
+                    serde_json::Value::Number(number) => number.as_i64()?,
+                    serde_json::Value::String(text) => text.parse().ok()?,
+                    _ => return None,
+                };
+                ids.push(id);
+            }
+            Some(ids)
+        }
+        _ => return None,
+    };
+    Some((room_slot_id, char_inst_ids))
+}
+
+/// 去掉首尾 ASCII 空白（空 body 与只有空白的 body 等价）。
+fn trim_ascii(body: &[u8]) -> &[u8] {
+    let mut start = 0;
+    let mut end = body.len();
+    while start < end && body[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    while end > start && body[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    &body[start..end]
+}
+
 fn auth_uid(req: &Request<Incoming>) -> Option<String> {
     req.headers()
         .get("uid")
@@ -369,10 +453,27 @@ fn unauthorized() -> Response<Full<Bytes>> {
     )
 }
 
+/// 把分片结果写成 202 Accepted（building 批量端点对齐参考实现的 202）。
+fn shard_accepted(result: Option<ShardResult>) -> Response<Full<Bytes>> {
+    match result {
+        Some(Ok(reply)) => json_encoded_status(StatusCode::ACCEPTED, reply.bytes, reply.gzip),
+        Some(Err(err)) => json_status(
+            StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            err.body.to_vec(),
+        ),
+        None => service_unavailable(),
+    }
+}
+
 /// 按需 gzip 的 JSON 响应（客户端按魔数嗅探解压）。
 fn json_encoded(body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
+    json_encoded_status(StatusCode::OK, body, gzip)
+}
+
+/// 指定状态码的按需 gzip JSON 响应。
+fn json_encoded_status(status: StatusCode, body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
     let mut builder = Response::builder()
-        .status(StatusCode::OK)
+        .status(status)
         .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8");
     if gzip {
         builder = builder.header(hyper::header::CONTENT_ENCODING, "gzip");

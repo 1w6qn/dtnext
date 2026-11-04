@@ -29,6 +29,14 @@
 #      [170,307] syncs the roster (clears them from CONTROL slot_34) and sets
 #      trainer/trainee (state 3, targetSkill -1, speed 1); malformed bodies -> 400
 #      code BAD_REQUEST; missing secret -> 401.
+#   9) batchChangeWorkChar: erin (fresh uid) explicit rotation to dorm slot_3 moves 11
+#      out of slot_15 ([141,-1,22]); empty body {} = global auto mode picks the
+#      highest average-AP preset group in every queued room -> slot_15 [284,140,289],
+#      slot_23 [79], slot_36 [213,160] (the [197,253] group holds the training
+#      trainee), slot_34 reordered [170,190,128,278,307], while slot_3 and the
+#      TRAINING crew slot_13 [129,253] stay put; a second {} leaves syncData
+#      roomSlots identical; malformed bodies -> 400 code BAD_REQUEST; missing secret
+#      -> 401; every response is 202 identity JSON (no gzip/ts).
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -669,6 +677,100 @@ snapshot_interval_ms = 0
     $assignAnon = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_3","charInstIdList":[11,-1,-1,-1,-1]}' @{ uid = 'dave'; seqnum = '1' }
     Assert-True ($assignAnon.Status -eq 401) "unauthenticated assignChar status $($assignAnon.Status) (expected 401)"
     Write-Step 'assign ok: slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; idempotent/capacity/slot_99 empty delta; training trainer=170 trainee=307 state=3; 400/401 ok'
+
+    # ---- 9) batchChangeWorkChar: explicit rotation + global auto + 400/401 -----
+    # 12 seed rooms carry a presetQueue. An explicit list is a path delta; an empty
+    # body is the official "change shift" button: for every queued room pick the
+    # group with the highest average charm ratio ap/8640000 (trainer/trainee and
+    # dispersed ap<=0 groups excluded, stable on the real seed):
+    #   slot_15 MANUFACTURE [[141,11,22],[284,140,289]] -> [284,140,289]
+    #   slot_23 HIRE        [[79],[240]]                -> [79]
+    #   slot_36 MEETING     [[213,160],[197,253]]       -> [213,160] (253 is trainee)
+    #   slot_34 CONTROL     [[170,190,128,278,307]]     -> reordered to queue order
+    # slot_3 (DORMITORY, no queue) and the TRAINING crew slot_13 [129,253] stay put.
+    Write-Step 'batchChangeWorkChar: erin explicit slot_3 <- [11,-1,-1,-1,-1]'
+    $erin = Login 'erin'
+    Assert-True ($erin.result -eq 0 -and $erin.uid -eq 'erin') "erin login: $($erin | ConvertTo-Json -Compress)"
+    $batchHeaders = @{ uid = 'erin'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+
+    $batch1 = Send-Raw '/building/batchChangeWorkChar' '{"roomSlotId":"slot_3","charInstIdList":[11,-1,-1,-1,-1]}' $batchHeaders
+    Assert-True ($batch1.Status -eq 202) "explicit batchChangeWorkChar status $($batch1.Status) (expected 202, body: $(Body-Snippet $batch1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($batch1.ContentEncoding)) "batchChangeWorkChar must stay identity (Content-Encoding '$($batch1.ContentEncoding)')"
+    Assert-True (-not ($batch1.Bytes.Length -ge 2 -and $batch1.Bytes[0] -eq 0x1f -and $batch1.Bytes[1] -eq 0x8b)) 'batchChangeWorkChar body has gzip magic'
+    $batch1Body = Parse-JsonBytes $batch1.Bytes 'erin explicit batch'
+    Assert-True ($null -eq $batch1Body.PSObject.Properties['ts']) 'batchChangeWorkChar response unexpectedly has a ts field'
+    $batch1Slots = Get-PathChild $batch1Body 'playerDataDelta.modified.building.roomSlots' 'explicit batch delta'
+    $b1Slot3 = @((Get-JsonChild $batch1Slots 'slot_3' 'explicit batch roomSlots').charInstIds)
+    Assert-True (($b1Slot3 -join ',') -eq '11,-1,-1,-1,-1') "explicit batch slot_3 = [$($b1Slot3 -join ',')] (expected 11,-1,-1,-1,-1)"
+    $b1Slot15 = @((Get-JsonChild $batch1Slots 'slot_15' 'explicit batch roomSlots').charInstIds)
+    Assert-True (($b1Slot15 -join ',') -eq '141,-1,22') "explicit batch slot_15 = [$($b1Slot15 -join ',')] (expected 141,-1,22)"
+
+    $syncE0 = Send-Raw '/account/syncData' '{"platform":2}' @{ uid = 'erin'; secret = '1'; seqnum = '1' }
+    Assert-True ($syncE0.Status -eq 200) "erin syncData status $($syncE0.Status)"
+    $syncE0Body = Parse-JsonBytes $syncE0.Bytes 'erin syncData after explicit batch'
+    $e0Slot3 = @((Get-PathChild $syncE0Body 'user.building.roomSlots.slot_3' 'erin syncData').charInstIds)
+    $e0Slot15 = @((Get-PathChild $syncE0Body 'user.building.roomSlots.slot_15' 'erin syncData').charInstIds)
+    Assert-True (($e0Slot3 -join ',') -eq '11,-1,-1,-1,-1') "persisted explicit batch slot_3 = [$($e0Slot3 -join ',')] (expected 11,-1,-1,-1,-1)"
+    Assert-True (($e0Slot15 -join ',') -eq '141,-1,22') "persisted explicit batch slot_15 = [$($e0Slot15 -join ',')] (expected 141,-1,22)"
+
+    # Empty body {} = global auto mode (official client "change shift" button).
+    Write-Step 'batchChangeWorkChar: erin {} global auto (highest-AP preset per room)'
+    $batch2 = Send-Raw '/building/batchChangeWorkChar' '{}' $batchHeaders
+    Assert-True ($batch2.Status -eq 202) "auto batchChangeWorkChar status $($batch2.Status) (expected 202, body: $(Body-Snippet $batch2.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($batch2.ContentEncoding)) "auto batchChangeWorkChar must stay identity (Content-Encoding '$($batch2.ContentEncoding)')"
+    Assert-True (-not ($batch2.Bytes.Length -ge 2 -and $batch2.Bytes[0] -eq 0x1f -and $batch2.Bytes[1] -eq 0x8b)) 'auto batchChangeWorkChar body has gzip magic'
+    $batch2Body = Parse-JsonBytes $batch2.Bytes 'erin auto batch'
+    Assert-True ($null -eq $batch2Body.PSObject.Properties['ts']) 'auto batchChangeWorkChar response unexpectedly has a ts field'
+    $batch2Modified = Get-PathChild $batch2Body 'playerDataDelta.modified' 'auto batch delta'
+    Assert-True (@($batch2Modified.PSObject.Properties).Count -gt 0) "auto batch modified should not be empty: $($batch2Body | ConvertTo-Json -Compress -Depth 8)"
+    $batch2Slots = Get-PathChild $batch2Modified 'building.roomSlots' 'auto batch delta'
+    $b2Slot15 = @((Get-JsonChild $batch2Slots 'slot_15' 'auto batch roomSlots').charInstIds)
+    Assert-True (($b2Slot15 -join ',') -eq '284,140,289') "auto batch delta slot_15 = [$($b2Slot15 -join ',')] (expected 284,140,289)"
+    $b2Slot23 = @((Get-JsonChild $batch2Slots 'slot_23' 'auto batch roomSlots').charInstIds)
+    Assert-True (($b2Slot23 -join ',') -eq '79') "auto batch delta slot_23 = [$($b2Slot23 -join ',')] (expected 79)"
+    $b2Slot34 = @((Get-JsonChild $batch2Slots 'slot_34' 'auto batch roomSlots').charInstIds)
+    Assert-True (($b2Slot34 -join ',') -eq '170,190,128,278,307') "auto batch delta slot_34 = [$($b2Slot34 -join ',')] (expected 170,190,128,278,307)"
+
+    $syncE1 = Send-Raw '/account/syncData' '{"platform":2}' @{ uid = 'erin'; secret = '1'; seqnum = '1' }
+    Assert-True ($syncE1.Status -eq 200) "erin syncData after auto status $($syncE1.Status)"
+    $syncE1Body = Parse-JsonBytes $syncE1.Bytes 'erin syncData after auto'
+    $autoSlots = Get-PathChild $syncE1Body 'user.building.roomSlots' 'erin syncData after auto'
+    $autoExpected = @(
+        @('slot_15', '284,140,289'),
+        @('slot_23', '79'),
+        @('slot_36', '213,160'),
+        @('slot_34', '170,190,128,278,307'),
+        @('slot_3', '11,-1,-1,-1,-1'),
+        @('slot_13', '129,253')
+    )
+    foreach ($expect in $autoExpected) {
+        $ids = @((Get-JsonChild $autoSlots $expect[0] 'erin syncData after auto').charInstIds)
+        Assert-True (($ids -join ',') -eq $expect[1]) "erin syncData $($expect[0]) = [$($ids -join ',')] (expected $($expect[1]))"
+    }
+
+    # A second empty body must not change the roster (auto rotation is stable).
+    Write-Step 'batchChangeWorkChar: erin second {} is stable'
+    $batch3 = Send-Raw '/building/batchChangeWorkChar' '{}' $batchHeaders
+    Assert-True ($batch3.Status -eq 202) "second auto batchChangeWorkChar status $($batch3.Status) (expected 202)"
+    $syncE2 = Send-Raw '/account/syncData' '{"platform":2}' @{ uid = 'erin'; secret = '1'; seqnum = '1' }
+    Assert-True ($syncE2.Status -eq 200) "erin syncData after second auto status $($syncE2.Status)"
+    $syncE2Body = Parse-JsonBytes $syncE2.Bytes 'erin syncData after second auto'
+    $autoSlots2 = Get-PathChild $syncE2Body 'user.building.roomSlots' 'erin syncData after second auto'
+    Compare-Json $autoSlots $autoSlots2 'erin syncData roomSlots after second auto batch'
+
+    # Malformed bodies -> 400 with code BAD_REQUEST; auth is checked first.
+    Write-Step 'batchChangeWorkChar: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badBatchBody in @('[]', '{"roomSlotId":5}', '{"charInstIdList":"x"}')) {
+        $badBatch = Send-Raw '/building/batchChangeWorkChar' $badBatchBody $batchHeaders
+        Assert-True ($badBatch.Status -eq 400) "malformed batchChangeWorkChar body '$badBatchBody' status $($badBatch.Status) (expected 400)"
+        $badBatchJson = Parse-JsonBytes $badBatch.Bytes 'malformed batchChangeWorkChar body'
+        Assert-Num (Get-JsonChild $badBatchJson 'status' 'malformed batchChangeWorkChar body') 1 'malformed batchChangeWorkChar status field'
+        $badBatchCode = Get-JsonChild $badBatchJson 'code' 'malformed batchChangeWorkChar body'
+        Assert-True ($badBatchCode -eq 'BAD_REQUEST') "malformed batchChangeWorkChar code = '$badBatchCode' (expected BAD_REQUEST)"
+    }
+    $batchAnon = Send-Raw '/building/batchChangeWorkChar' '{}' @{ uid = 'erin'; seqnum = '1' }
+    Assert-True ($batchAnon.Status -eq 401) "unauthenticated batchChangeWorkChar status $($batchAnon.Status) (expected 401)"
+    Write-Step 'batch ok: explicit slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; auto slot_15 [284,140,289] slot_23 [79] slot_36 [213,160] slot_34 [170,190,128,278,307]; slot_3/slot_13 kept; second auto roomSlots identical; 400 BAD_REQUEST; 401 anon'
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -679,6 +781,7 @@ snapshot_interval_ms = 0
         "settle contract: identity/no-ts, empty=0, invalid=400, mixed supplement=2; " +
         "settle 401 bad-secret/anon ok; " +
         "assign: slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22] idempotent+capacity+slot_99 empty delta, training 170/307 state 3, 400 BAD_REQUEST, 401 anon; " +
+        "batch: explicit slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; auto slot_15 [284,140,289] slot_23 [79] slot_36 [213,160] slot_34 [170,190,128,278,307] slot_3/slot_13 kept; second auto roomSlots identical; 400 BAD_REQUEST, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

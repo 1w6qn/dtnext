@@ -32,8 +32,8 @@ use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
 use persist::{
-    ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BUILDING_SYNC,
-    OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_USE_ITEM,
+    ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
+    OP_BUILDING_SYNC, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_USE_ITEM,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -175,6 +175,14 @@ pub enum ShardRequest {
         now: i64,
         room_slot_id: String,
         char_inst_ids: Vec<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：批量换班（空体 = 全局自动预设队列轮换；WAL op=6）。
+    BatchChangeWorkChar {
+        uid: String,
+        now: i64,
+        room_slot_id: Option<String>,
+        char_inst_ids: Option<Vec<i64>>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -367,6 +375,21 @@ fn run_shard(
                 let out = worker.assign_char(&uid, now, &room_slot_id, &char_inst_ids);
                 let _ = reply.send(out);
             }
+            ShardRequest::BatchChangeWorkChar {
+                uid,
+                now,
+                room_slot_id,
+                char_inst_ids,
+                reply,
+            } => {
+                let out = worker.batch_change_work_char(
+                    &uid,
+                    now,
+                    room_slot_id.as_deref(),
+                    char_inst_ids.as_deref(),
+                );
+                let _ = reply.send(out);
+            }
             ShardRequest::UseItem {
                 uid,
                 now,
@@ -541,6 +564,28 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .assign_char_response(room_slot_id, char_inst_ids, package)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/batchChangeWorkChar（先写 WAL，再批量换班，响应带 delta）。
+    fn batch_change_work_char(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: Option<&str>,
+        char_inst_ids: Option<&[i64]>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "roomSlotId": room_slot_id,
+            "charInstIdList": char_inst_ids,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_BATCH_CHANGE_WORK_CHAR, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .batch_change_work_char_response(room_slot_id, char_inst_ids)
             .map_err(ShardError::from)
     }
 
@@ -1001,6 +1046,45 @@ fn apply_record(
                 ),
             }
         }
+        OP_BATCH_CHANGE_WORK_CHAR => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay batchChangeWorkChar payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let char_inst_ids = payload
+                .get("charInstIdList")
+                .and_then(|value| value.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item.as_i64())
+                        .collect::<Vec<i64>>()
+                });
+            match dtnext_rules::batch_change_work_char(
+                state,
+                room_slot_id.as_deref(),
+                char_inst_ids.as_deref(),
+            ) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay batchChangeWorkChar failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         op => tracing::warn!(
             seq = record.seq,
             op,
@@ -1231,6 +1315,31 @@ impl PlayerWorker {
                 "assignChar rejected; returning empty delta"
             );
         }
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/batchChangeWorkChar —— 批量换班，响应 {playerDataDelta}。
+    ///
+    /// 参考实现返回 202（Accepted）；状态变化同样走 delta，pushMessage 的 num 只记日志。
+    fn batch_change_work_char_response(
+        &mut self,
+        room_slot_id: Option<&str>,
+        char_inst_ids: Option<&[i64]>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome =
+            dtnext_rules::batch_change_work_char(&mut self.player, room_slot_id, char_inst_ids)?;
+        tracing::info!(
+            auto = outcome.auto,
+            changed = outcome.changed_count,
+            slots = ?outcome.changed_slots,
+            "batchChangeWorkChar applied"
+        );
         let mut body = String::from("{");
         body.push_str(&self.take_delta_inner());
         body.push('}');
