@@ -539,6 +539,38 @@ fn synthetic_save(
     .to_string()
 }
 
+/// 与 `synthetic_save` 相同，但允许指定每名干员的心情（测试「心情低于 N」类技能）。
+fn synthetic_save_aps(
+    room_slots: &[(&str, &str, i64, Vec<i64>)],
+    meta: &[(i64, &str, i64, i64, i64)],
+) -> String {
+    let mut troop = serde_json::Map::new();
+    let mut bchars = serde_json::Map::new();
+    for (inst, char_id, level, phase, ap) in meta {
+        troop.insert(
+            inst.to_string(),
+            serde_json::json!({"charId": char_id, "level": level, "evolvePhase": phase}),
+        );
+        bchars.insert(
+            inst.to_string(),
+            serde_json::json!({"charId": char_id, "ap": ap, "changeScale": 0}),
+        );
+    }
+    let mut slots = serde_json::Map::new();
+    for (slot_id, room_id, level, members) in room_slots {
+        slots.insert(
+            slot_id.to_string(),
+            serde_json::json!({"roomId": room_id, "level": level, "charInstIds": members}),
+        );
+    }
+    serde_json::json!({
+        "status": {"nickName": "Doctor", "level": 1},
+        "troop": {"chars": troop},
+        "building": {"chars": bchars, "roomSlots": slots, "rooms": {}}
+    })
+    .to_string()
+}
+
 fn control_speed(state: &mut PlayerState, room: &str, field: &str) -> Option<f64> {
     state
         .get(&["building", "rooms", "CONTROL", "slot_34", "buff", room, field])
@@ -721,4 +753,150 @@ fn dorm_exchange_needs_a_previous_occupant() {
     let mut state = PlayerState::from_save_str(&raw).expect("import");
     assign_char(&mut state, Some(&package), "slot_3", &[2, -1, -1, -1, -1]).expect("assign");
     assert_eq!(ap_of(&mut state, 2), Some(MAX_AP));
+}
+
+// === 条件/计数型宿舍技能（第七切片） ===
+
+#[test]
+fn dorm_profession_count_scales_everyone_and_respects_cap() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // agoat2 = 纯烬艾雅法拉（子职业 wandermedic =「行医」），持有 dorm_rec_all&profession[000]：
+    // 基建内每名行医干员让宿舍全员 +0.06/时（最多 4 名）。
+    let raw = synthetic_save(
+        &[("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1])],
+        &[(1, "char_1016_agoat2", 90, 2), (2, "char_284_spot", 90, 0)],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    // L5、无氛围：基础 1.5 + 0.5 = 2.0；计数 1 名行医 → +0.06 → 2.06 → 206。
+    assert_eq!(scale_of(&mut state, 1), Some(206));
+    assert_eq!(scale_of(&mut state, 2), Some(206), "全体宿舍成员都吃计数加成");
+
+    // 再放进 4 名行医（制造站）→ 计数 5 名，但上限 4 名 → +0.24 → 2.24 → 224。
+    let raw = synthetic_save(
+        &[
+            ("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1]),
+            ("slot_5", "MANUFACTURE", 3, vec![3, 4, 5]),
+        ],
+        &[
+            (1, "char_1016_agoat2", 90, 2),
+            (2, "char_284_spot", 90, 0),
+            (3, "char_4041_chnut", 90, 2),
+            (4, "char_4114_harold", 90, 2),
+            (5, "char_449_glider", 90, 2),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    assert_eq!(scale_of(&mut state, 1), Some(224), "计数上限 4 名");
+}
+
+#[test]
+fn dorm_group_term_count_matches_faction_members() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 余（char_2026_yu）持有 dorm_rec_all&group[000]：基建内每名「岁」干员（GroupId=sui）+0.06，上限 4。
+    let raw = synthetic_save(
+        &[
+            ("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1]),
+            ("slot_26", "POWER", 3, vec![3]),
+        ],
+        &[
+            (1, "char_2026_yu", 90, 0),
+            (2, "char_284_spot", 90, 0),
+            (3, "char_2014_nian", 90, 0),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    // 2 名岁成员（余 + 年）→ +0.12 → 2.12 → 212。
+    assert_eq!(scale_of(&mut state, 1), Some(212));
+    assert_eq!(scale_of(&mut state, 2), Some(212));
+}
+
+#[test]
+fn dorm_level_and_power_room_bonuses_are_counted() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 响石（lovemad? char_4214_cairn）持有 dorm_rec_all&lv[000]+[100]：
+    // 固定 +0.15 与「每级 +0.02」同组取最高 → L5 取 0.15 + 0.10 = 0.25 → 2.25 → 225。
+    let raw = synthetic_save(
+        &[("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1])],
+        &[(1, "char_4214_cairn", 90, 2), (2, "char_284_spot", 90, 0)],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    assert_eq!(scale_of(&mut state, 1), Some(225), "每级加成与固定值同组取最高");
+
+    // 流明（char_4042_lumen）持有 dorm_powToRecAll[000]：基础 +0.1、每间发电站 +0.05。
+    let raw = synthetic_save(
+        &[
+            ("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1]),
+            ("slot_26", "POWER", 3, vec![3]),
+            ("slot_16", "POWER", 3, vec![4]),
+            ("slot_7", "POWER", 3, vec![5]),
+        ],
+        &[
+            (1, "char_4042_lumen", 90, 2),
+            (2, "char_284_spot", 90, 0),
+            (3, "char_010_chen", 90, 0),
+            (4, "char_173_slchan", 90, 0),
+            (5, "char_358_lisa", 90, 0),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    // E2 解锁 [010]（基础 0.15），同组取最高 → 0.15 + 0.05×3 = 0.30 → 230。
+    assert_eq!(scale_of(&mut state, 1), Some(230));
+}
+
+#[test]
+fn dorm_unfull_member_count_scales_everyone() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 波卜（char_487_bobb）持有 dorm_rec_all&unfull[000]/[001]：
+    // [001] 基础 +0.2、每有 1 名心情未满成员 +0.01（同组取最高覆盖 [000] 的 0.15）。
+    let raw = synthetic_save_aps(
+        &[("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1])],
+        &[
+            (1, "char_487_bobb", 90, 2, MAX_AP),
+            (2, "char_284_spot", 90, 0, 6_120_000),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    // 1 名心情未满 → 0.2 + 0.01 = 0.21 → 221，且两人数值相同（全体加成，不是逐成员）。
+    assert_eq!(scale_of(&mut state, 1), Some(221));
+    assert_eq!(scale_of(&mut state, 2), Some(221));
+}
+
+#[test]
+fn dorm_tired_skill_grants_extra_only_to_low_mood_members() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 撷英调香师（char_1022_flwr2）持有 dorm_rec_all&tired[100]（无基础值）：
+    // 只有心情低于 20 点（7,200,000 AP）的成员额外 +0.1。
+    let raw = synthetic_save_aps(
+        &[("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1])],
+        &[
+            (1, "char_1022_flwr2", 90, 2, MAX_AP),
+            (2, "char_284_spot", 90, 0, 6_120_000),
+        ],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    // 她另有一条常规 dorm_rec_all +0.15（tired[100] 本身无基础值）。
+    assert_eq!(scale_of(&mut state, 1), Some(215), "满心情只吃常规 +0.15");
+    assert_eq!(scale_of(&mut state, 2), Some(225), "低于 20 点额外 +0.1");
 }

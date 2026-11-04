@@ -573,13 +573,27 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - **`dorm_recExcludeOther`**（自身 +N/时、且「无法获得其他来源提供的心情恢复效果」，目前也只有菲亚梅塔）：
   按独占口径只取自身技能点数（+2/时 → 档位 200），不叠加结构基础/氛围/中枢加成；
   参考实现按 `all` 处理会把它加给全宿舍并再叠加基础（得 605），与描述语义不符，本实现按描述实现并在模块文档记录偏离。
+- **宿舍条件/计数型技能**（`mood.rs` 的 `DormConditionKind`）：官方有一批描述里带「每名 / 每有 / 每级 /
+  低于 N」的宿舍技能，加成随基建状态变化，不能当固定值读：
+  - `&profession`「基建内每名<职业关键词>干员」→ 按子职业计数（如「行医」= `wandermedic`），每人 `+0.06/时`；
+  - `&group`「基建内每名<$cc.g.X>干员」→ 按 `character_table.Characters.GroupId` 计数（如「岁」= `sui`）；
+  - `&tired`「心情低于 N 点的干员额外 +0.1」→ 逐成员条件（N 点 = N×360000 AP）；
+  - `&unfull`「每有 1 名心情未满的干员额外 +0.01」→ 按宿舍内心情未满人数；
+  - `&lv`「当前宿舍每级额外 +0.02」→ 按宿舍等级；`dorm_powToRecAll`「每有 1 间发电站额外 +0.05」→ 按发电站数；
+  - 均支持「最多生效 N 名」上限；同种效果（去 `[xxx]` 后缀分组）按折算后的总值取最高，不与固定式技能叠加。
+  合成用例（真实内容包，条件型需要 E2 才解锁）：纯烬艾雅法拉（行医）单人在宿舍 → 全员 206，5 名行医触发上限 → 224；
+  余 + 年 2 名「岁」→ 212；响石 `&lv[100]` + 固定 `&lv[000]` 同组取最高 → L5 档位 225；
+  波卜 `&unfull[001]` + 1 名心情未满 → 全员 221；撷英调香师 `&tired[100]` → 满心情 215、低于 20 点者 225；
+  流明 `dorm_powToRecAll` + 3 间发电站（E2 解锁 [010]）→ 230。真实存档宿舍成员没有这类技能，oracle 仍 **changed = 0**。
+  未建模：`dorm_hireToRecAll` 的「每个招募位（不含初始招募位）」计数、`&tag` 的逐目标阵营加成、`&bd` 资源点倍率。
 - **真实存档对拍（oracle）**：312 个 `building.chars` 条目 / 43 名在岗干员，重算后 **changed = 0**：
   宿舍 405×12、制造 -55（含 -80 的 char_446_aroma）、贸易 -55/-30、发电 -65/-13、中枢/训练 0 全部逐值复现。
 - **性能**：`crates/dtnext-rules/examples/mood_bench.rs`（release、真实存档）首次 5.5–7.4ms（区间为机器噪声；
-  首次解析 building/roomSlots/troop 分区）、**稳态 0.155–0.177ms/次**（只做路径级读取，不克隆整棵子树；
+  首次解析 building/roomSlots/troop 分区）、**稳态 0.155–0.201ms/次**（只做路径级读取，不克隆整棵子树；
   在岗干员技能行每人只解析一次）。宿舍作用域 +5%、中枢心情投影 +13%；生产系数投影复用已读到的
   `charId` 建「在岗分布」走廊，稳态回到 0.155ms（首版重复读 `troop.chars` 时曾涨到 0.396ms，19×→ 优化）；
-  加工站 buff 投影再 +13%（实测首次 6.17ms、稳态 0.177ms）。
+  加工站 buff 投影再 +13%（6.17ms / 0.177ms）；宿舍条件/计数型技能再 +14%（6.11ms / 0.201ms，主要是构建
+  「基建内在岗干员」列表与房间计数，真实存档没有这类技能时也只在有条件的宿舍槽位上付出）。
 - **加工站 buff 投影**（`crates/dtnext-rules/src/workshop.rs`）：`rooms.WORKSHOP[slotId].buff` 的官方线格式——
   `rate[W_*]`（副产品概率倍率，中性 1）、`goldFree[W_*]`（龙门币减免）、`cost`/`costRe`/`costForce`/`costDevide`
   （四类心情消耗修正，官方结构每间只有一个对象）、`recovery {type, pace, recover}`（每 N 次无副产品恢复心情）。
@@ -786,9 +800,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第十七切片（B：规则引擎）：宿舍「患难之交」（`dorm_exchangeAp`，assignChar 换班后与前一位互换
   `ap`，WAL 重放保持）+ `dorm_recExcludeOther` 独占口径（自身 +N/时、屏蔽其他来源，档位 200）；
   17 rules 测试 + 4 shard 测试
-- [x] 第十八切片（B：规则引擎）：加工站 buff 线格式投影（`rooms.WORKSHOP[slot].buff`：rate 倍率 /
   goldFree / cost·costRe·costForce·costDevide / recovery；中性结构与官方逐字段对齐，真实存档 0 写入；
   随换班刷新、WAL 重放保持）；4 rules 测试 + 1 分片测试
+- [x] 第十九切片（B：规则引擎）：宿舍条件/计数型技能（`&profession` 子职业计数 / `&group` 阵营术语计数 /
+  `&tired` 心情阈值逐成员 / `&unfull` 未满人数 / `&lv` 宿舍等级 / `dorm_powToRecAll` 发电站数，均带
+  「最多生效 N 名」上限、同组取最高；真实存档 oracle 仍 changed=0）；5 rules 测试 + 1 分片测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE
@@ -798,8 +814,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 33、rules mood 17 + workshop 4 + shard mood_scale 4 + workshop_buff 1
-  （全仓 **289 passed / 0 failed / 56 suites**，提交前实测）
+  contract 33、rules mood 22 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1
+  （全仓 **295 passed / 0 failed / 57 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
