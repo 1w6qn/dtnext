@@ -104,6 +104,11 @@ impl Index {
         &b[start..end]
     }
 
+    /// 按索引顺序遍历 (主键字节, 记录在 FBO 内的绝对偏移)。
+    pub fn iter(&self) -> impl Iterator<Item = (&[u8], u32)> + '_ {
+        (0..self.count).map(move |i| (self.key(i), self.record_offset(i)))
+    }
+
     /// 二分查找主键，返回记录在 FBO 内的绝对偏移。键按字节序排序（u32 键存十进制文本）。
     pub fn find(&self, key: &[u8]) -> Option<u32> {
         let mut lo = 0usize;

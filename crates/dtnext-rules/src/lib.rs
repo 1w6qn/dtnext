@@ -4,8 +4,12 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod item;
+pub mod manufacture;
 
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
+pub use manufacture::{
+    accrue_manufacture, load_manufact_formulas, ManufactCost, ManufactFormula, ManufactureAccrual,
+};
 
 /// 规则错误：映射到旧实现的三层错误响应（GameError → 400 + code，内部错误 → 500）。
 #[derive(Debug, Clone)]

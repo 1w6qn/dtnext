@@ -390,6 +390,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-state",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
