@@ -193,6 +193,30 @@ struct FieldDef {
     /// client（默认，必须是客户端类字段）| compat（客户端类没有该字段，为兼容其它客户端保留）。
     #[serde(default)]
     source: Option<String>,
+    /// 值域约束（可选）：整数 min/max、字符串 non-empty/len-max。违反 → 400（与类型错误同层）。
+    #[serde(default)]
+    check: Option<CheckDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CheckDef {
+    #[serde(default)]
+    min: Option<i64>,
+    #[serde(default)]
+    max: Option<i64>,
+    #[serde(default)]
+    non_empty: Option<bool>,
+    #[serde(default)]
+    len_max: Option<usize>,
+}
+
+impl CheckDef {
+    fn has_integer_bounds(&self) -> bool {
+        self.min.is_some() || self.max.is_some()
+    }
+    fn has_string_bounds(&self) -> bool {
+        self.non_empty.is_some() || self.len_max.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,6 +342,8 @@ struct FieldRow {
     required: bool,
     /// 是否必须在客户端请求类里存在同名字段。
     client: bool,
+    /// 值域约束（生成到 parse 里）。
+    check: Option<CheckDef>,
 }
 #[derive(Debug, Clone, Deserialize)]
 struct EndpointDef {
@@ -492,6 +518,39 @@ struct Row {
     type_source: String,
 }
 
+/// 值域约束必须与该字段类型相容（fail-closed：写错组合直接让生成失败）。
+fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Result<()> {
+    match ty {
+        FieldTy::StrOrNumber => {
+            bail!("body field {name} in {path} is string-or-number; value checks are not supported");
+        }
+        FieldTy::I64 => {
+            if check.has_string_bounds() {
+                bail!("body field {name} in {path} is numeric but declares string checks");
+            }
+        }
+        FieldTy::Str => {
+            if check.has_integer_bounds() {
+                bail!("body field {name} in {path} is a string but declares min/max");
+            }
+        }
+        FieldTy::I64List | FieldTy::StringList => {
+            bail!("body field {name} in {path} is a list; list checks are not supported yet");
+        }
+    }
+    if let (Some(min), Some(max)) = (check.min, check.max) {
+        if min > max {
+            bail!("body field {name} in {path} declares min {min} > max {max}");
+        }
+    }
+    if let Some(limit) = check.len_max {
+        if limit == 0 {
+            bail!("body field {name} in {path} declares len_max = 0");
+        }
+    }
+    Ok(())
+}
+
 fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
     let mut rows = Vec::with_capacity(manifest.endpoints.len());
     let mut seen: BTreeSet<(String, Method)> = BTreeSet::new();
@@ -536,6 +595,10 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                         // 参考实现里这些字段都不是必填；留着以防以后写错。
                         bail!("required string-or-number field is not supported: {}", f.name);
                     }
+                    let field_ty = FieldTy::parse(&f.ty)?;
+                    if let Some(check) = &f.check {
+                        validate_check(check, field_ty, &f.name, &e.path)?;
+                    }
                     let client = match f.source.as_deref() {
                         None | Some("client") => true,
                         Some("compat") => false,
@@ -548,9 +611,10 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                     fields.push(FieldRow {
                         name: f.name.clone(),
                         wire: f.wire.clone(),
-                        ty: FieldTy::parse(&f.ty)?,
+                        ty: field_ty,
                         required: f.required,
                         client,
+                        check: f.check.clone(),
                     });
                 }
                 if mode == GenBodyMode::StrictObject && fields.is_empty() {
@@ -1198,6 +1262,47 @@ fn render_surface(surface: &[SurfaceRow], out: &mut String) {
 }
 
 /// 生成 request 模块：每个带 body 描述的端点一个请求 struct + parse。
+/// 生成 parse 里的一次字段提取；带值域约束时套上运行时校验函数（违反 → BodyError::OutOfRange/BadLength → 400）。
+fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
+    let raw = format!("body.{}(&[{}])?", field.ty.accessor(field.required), aliases);
+    let Some(check) = &field.check else {
+        return raw;
+    };
+    let field_name = format!("{:?}", field.wire[0]);
+    match field.ty {
+        FieldTy::I64 => {
+            let bound = |value: Option<i64>| match value {
+                Some(value) => format!("Some({value}i64)"),
+                None => "None".to_string(),
+            };
+            let func = if field.required {
+                "require_i64_in"
+            } else {
+                "require_i64_in_opt"
+            };
+            format!(
+                "crate::body::{func}({field_name}, {raw}, {}, {})?",
+                bound(check.min),
+                bound(check.max)
+            )
+        }
+        FieldTy::Str => {
+            let non_empty = check.non_empty.unwrap_or(false);
+            let len_max = match check.len_max {
+                Some(limit) => format!("Some({limit}usize)"),
+                None => "None".to_string(),
+            };
+            let func = if field.required {
+                "require_string"
+            } else {
+                "require_string_opt"
+            };
+            format!("crate::body::{func}({field_name}, {raw}, {non_empty}, {len_max})?")
+        }
+        _ => raw,
+    }
+}
+
 fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
     let bodied: Vec<(&Row, &BodyRow)> = rows
         .iter()
@@ -1255,10 +1360,9 @@ fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
                     .collect::<Vec<_>>()
                     .join(", ");
                 out.push_str(&format!(
-                    "                {}: body.{}(&[{}])?,\n",
+                    "                {}: {},\n",
                     field.name,
-                    field.ty.accessor(field.required),
-                    aliases
+                    render_field_expr(field, &aliases)
                 ));
             }
             out.push_str("            })\n");
