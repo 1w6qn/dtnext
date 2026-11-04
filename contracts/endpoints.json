@@ -111,6 +111,17 @@
       "priority": 1,
       "state": "implemented",
       "source": "client-observed"
+    },
+    {
+      "service": "building/batchChangeWorkChar",
+      "path": "/building/batchChangeWorkChar",
+      "method": "POST",
+      "request": "BatchChangeWorkCharRequest",
+      "response": "BatchChangeWorkCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed"
     }
   ]
 }

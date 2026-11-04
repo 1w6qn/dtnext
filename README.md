@@ -233,7 +233,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
 
-## M2：building 模块（第一 + 第二 + 第三 + 第四 + 第五切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻）
+## M2：building 模块（第一 … 第六切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班）
 
 - 契约：`contracts/endpoints.json` 的 building-sync 已标 implemented；`POST /building/sync` 请求为空对象，
   响应 `{"ts":N,"playerDataDelta":{"modified":{"building":<完整分区>,"event":{"building":T}},"deleted":{}}}`。
@@ -286,6 +286,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `building.chars[].changeScale`（依赖 buff 系统），也不维护 `building.chars[].roomSlotId`（参考实现同样不维护，保持兼容）；
   - malformed body（缺字段 / 非数组 / 非数字）→ 400 `{"status":1,"msg":"请求体格式错误","code":"BAD_REQUEST"}`；
     无 uid/secret → 401；WAL 记录 `OP_ASSIGN_CHAR=5`（payload `{roomSlotId,charInstIdList}`，重放幂等）。
+- 第六切片：批量换班 `POST /building/batchChangeWorkChar`（`dtnext-rules::room::batch_change_work_char`，
+  语义对齐 DoctorateTs `building/logic/chars.ts:848`）：
+  - **空体 `{}`/null = 全局自动换班**（官方客户端"换班"按钮的抓包行为）：遍历所有 roomSlots，对有
+    `building.rooms[roomType][slot].presetQueue` 的房间应用"预设队列里心情比例最高的一组"；没有队列的房间跳过；
+  - 心情比例 = 组内 `clamp(ap/8,640,000, 0, 1)` 的**平均值**（参考实现按平均比例而不是总和比较，避免人多组恒胜）；
+    排除含训练位干员（TRAINING 的 trainer/trainee）的组与含涣散（ap<=0）干员的组，平手取队列序号靠前者；
+  - **显式请求**（`roomSlotId|slotId` + `charInstIdList|charInstIds|list`）只改指定房间；只有 roomSlotId 时对该房间自动选组；
+    每个目标房间都先把这些干员从其它房间清成 -1，再整体写入目标列表（与参考实现一致的顺序语义：先处理的房间可能被后处理的房间再清一次）；
+  - 响应 **202 Accepted** + `{"playerDataDelta":{...}}`（无 ts、identity 不 gzip）；未知房间槽位 = 202 + 空 delta；
+    malformed body → 400；无 uid/secret → 401；WAL 记录 `OP_BATCH_CHANGE_WORK_CHAR=6`
+    （payload `{roomSlotId?,charInstIdList?}`，重放同样先选组再应用）；
+  - 真实存档确定结果（新 uid）：`slot_15` 由 `[141,11,22]`（心情 1,713,960）换成第二组 `[284,140,289]`（满心情）、
+    `slot_23` HIRE 换成 `[79]`、`slot_36` MEETING 的第二组含 TRAINING 的 253 被训练锁排除所以仍是 `[213,160]`、
+    `slot_34` CONTROL 按队列顺序重排为 `[170,190,128,278,307]`、训练室 `slot_13` 保持 `[129,253]`；
+  - 偏离参考（记在 `room.rs`）：房间遍历按键名排序（参考用对象插入顺序）、未实现 `pushMessage` 的 num 与
+    `_recomputeCharScales`（依赖 buff 系统）、显式未知槽位按 no-op 处理（参考实现会 500）。
 - 测试：`crates/dtnext-shard/tests/building_sync.rs`（5 个：完整 building/未来倒计时/event、gzip==identity 且缓存一致、
   ts 变化、minimal 种子、多玩家一致）；`crates/dtnext-shard/tests/building_accrual.rs`（4 个：真实存档+内容包，
   TS=1,760,000,000 时 3 个制造站计划耗尽/倒计时 -1/余料、增量推进（100s 不产出、+1h 产 2 份）、无配方退回旧行为、
@@ -299,7 +315,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   第五切片：`dtnext-rules/src/room.rs` 内置 8 个单测（派驻清旧槽/幂等/未知槽/超编/训练锁/训练室 trainer+trainee/清空/容量读取）、
   `crates/dtnext-shard/tests/assign_char.rs`（5 个：真实存档——delta 路径、超编不动状态、训练室同步、未知槽空 delta、
   drop 模拟崩溃后 WAL 重放仍在）、`crates/dtnext-net/tests/assign_char_http.rs`（4 个：identity 无 gzip、超编空 delta、
-  非法 body 400、401 + 未知槽）。
+  非法 body 400、401 + 未知槽）；第六切片：`dtnext-rules/src/room.rs` 内置 7 个批量换班单测（显式清人 + 逐位计数、
+  按平均心情比例选组、训练锁/涣散组排除、空体按槽位顺序全局轮换、未知槽 no-op、重复显式请求幂等、无队列房间跳过）、
+  `crates/dtnext-shard/tests/batch_change_work_char.rs`（5 个：真实存档——空体自动换班确定结果、显式跨房间移动、
+  重复请求空 delta、未知槽空 delta、drop 模拟崩溃后 WAL 重放两次换班）、`crates/dtnext-net/tests/batch_change_http.rs`
+  （4 个：空体 202 + delta、显式路径 delta、6 种畸形 body 400、401）。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -318,7 +338,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   实测：500 玩家每秒各 1 次 building/sync（500 req/s）→ p50 3.28ms / p99 7.40ms；500 玩家每秒各 1 次 building/sync +
   1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
   （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
-- 尚未做：其余房间交互端点（buildRoom/upgradeRoom/completeUpgradeRoom/degradeRoom/batchChangeWorkChar/batchRestChar/
+- 尚未做：其余房间交互端点（buildRoom/upgradeRoom/completeUpgradeRoom/degradeRoom/batchRestChar/usePresetQueue/
   accelerateOrder/deliveryOrder/settleSale/changeManufactureSolution/clue 系列等，参考实现共 64 个 building POST 端点）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
@@ -348,8 +368,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source）。
 - 生成器：tools/contract-gen（确定性输出、按 path 排序、重复端点报错、service 前导斜杠归一化）。
 - 契约 crate：crates/dtnext-contract（Endpoint 静态表 + find_by_path 二分 + find_by_service + implemented()）。
-- 当前 10 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem +
-  building-sync/building-settleManufacture/building-assignChar 均已实现。
+- 当前 11 个端点：server_time 两条 + login/syncData/syncStatus/syncPushMessage/useItem +
+  building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 
 ## 数据查询（dtnext-data）
@@ -397,16 +417,21 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 
 ## M2 验收（进行中）
 
-- [x] 契约：building-sync + building-settleManufacture + building-assignChar implemented（contract-gen 重新生成，10 端点）
+- [x] 契约：building-sync + building-settleManufacture + building-assignChar + building-batchChangeWorkChar implemented
+  （contract-gen 重新生成，11 端点）
 - [x] `/building/sync` 第一切片：完整 building + 强制 `event.building` + 时间线 tick + (ts, version) 缓存
 - [x] 第二切片：制造站生产累计（`building_data.ManufactFormulas` 14 条；processPoint/remain/output + lastUpdateTime + 重算倒计时）
 - [x] 第三切片：`/building/settleManufacture`（产出入包、扣材料/金币、部分结算、免费配方 supplement 补货、WAL 重放）
 - [x] 第四切片：被动结算（充能恢复 / 心情 AP / 信赖 favor；building_data 根记录常数；11 个单测 + 4 个分片测试）
 - [x] 第五切片：`/building/assignChar`（容量校验、训练锁、TRAINING trainer/trainee 同步、幂等、WAL 重放；8 单测 + 5 分片 + 4 HTTP 测试）
-- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR（重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
-- [x] 测试：rules accrue 11 + settle 7 + room 8、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4
-  + assign_char 5、net building_flow 1 + settle_http 4 + assign_char_http 4（全仓 **121 passed / 0 failed**）
+- [x] 第六切片：`/building/batchChangeWorkChar`（空体全局自动换班按平均心情比例选预设队列、显式跨房间清位、训练/涣散组排除、
+  202 + delta、WAL 重放；7 单测 + 5 分片 + 4 HTTP 测试）
+- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR
+  （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
+- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4
+  + assign_char 5 + batch_change_work_char 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4
+  （全仓 **137 passed / 0 failed**）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401）
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：其余房间交互端点（build/upgrade/batchChangeWorkChar/accelerateOrder/clue 系列）→ 事件驱动缓存失效（线索结算未实现）
+- [ ] M2 后续：其余房间交互端点（build/upgrade/batchRestChar/usePresetQueue/accelerateOrder/clue 系列）→ 事件驱动缓存失效（线索结算未实现）

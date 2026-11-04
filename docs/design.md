@@ -512,7 +512,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 + 第二 + 第三 + 第四 + 第五切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第六切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -527,8 +527,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 第五切片 /building/assignChar 是第一个房间交互端点：容量取 building_data.Rooms[roomId].Phases[level-1].MaxStationedNum，
 > 超编/未知槽/训练锁返回 200 + 空 delta（不写状态），TRAINING 同步 trainer/trainee 的 state/targetSkill/speed，
 > 响应只带变化路径（identity、无 ts），WAL 先写 OP_ASSIGN_CHAR 再改状态。这类端点不进入吞吐门槛口径：
-> 客户端按操作触发（非轮询），且变更本身很小。宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、
-> 其余 63 个 building POST 端点与线索结算属后续切片。
+> 客户端按操作触发（非轮询），且变更本身很小。
+> 第六切片 /building/batchChangeWorkChar：空体 `{}` 是官方客户端“换班”按钮的抓包行为，语义 = 全局自动换班——遍历所有
+> roomSlots，按 `presetQueue` 逐组算平均心情比例 `clamp(ap/8,640,000,0,1)`，排除含训练位干员与涣散（ap<=0）的组，
+> 严格大于才换（平手取先出现组），随后先清其它房间再整体写入；显式请求只改指定房间/排班。响应 **202** + delta，
+> 未知槽位 no-op，WAL 记 OP_BATCH_CHANGE_WORK_CHAR=6。为回放确定性房间按键名排序遍历（参考实现用对象插入顺序）。
+> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 62 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 
