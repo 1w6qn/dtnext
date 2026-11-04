@@ -31,8 +31,9 @@
 //! 资源点加成（`workshop_formula_frost`：情报储备按步长、乌萨斯特饮阈值）、具名干员进驻条件
 //! （`workshop_proc_probability&ext`，经 `CharNameIndex` 名字→charId 比对宿舍在岗）。资源点池读官方存档形态
 //! 在岗干员技能产出汇总（`resource_points`，含转化）；没有内容包时回退到 `rooms.*.*.buff.point` 存量求和。
-//! 仍未实现（参考实现有、这里记录偏离）：资源点生产端（约 50 条技能）、`workshop_formula_cost2` 等攻击型条件、
-//! `&bd` 倍率族、任务事件。
+//! `workshop_formula_cost2`（概率 + 「N 以上 -X 心情」两段）与 `workshop_formula_cost&dorm`（宿舍心情门槛成本）
+//! 都在此实现：后者只统计宿舍内心情低于描述阈值的在岗干员，达到步长门槛才让成本规则生效。
+//! 仍未实现（参考实现有、这里记录偏离）：资源点生产端（约 50 条技能）、`&bd` 倍率族、任务事件。
 
 use std::collections::{HashMap, HashSet};
 
@@ -373,8 +374,22 @@ fn parse_cost_rule(description: &str, buff_id: &str) -> Option<CostRule> {
     None
 }
 
+/// 「宿舍内每有<@cc.kw>10</>名心情<@cc.vup>12</>以下的干员时」→ `(12 点门槛, 10 名步长)`。
+fn dorm_cost_condition(description: &str) -> Option<(i64, i64)> {
+    let at = description.find("宿舍内每有")?;
+    let rest = &description[at..];
+    let step = first_tag_number(rest)? as i64;
+    let mood_at = rest.find("名心情")? + "名心情".len();
+    let threshold = first_tag_number(&rest[mood_at..])? as i64;
+    Some((threshold, step))
+}
+
 /// 适用当前配方的成本修正规则（配方类型过滤 + 同组取更高档）。
-fn collect_cost_rules(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> Vec<CostRule> {
+fn collect_cost_rules(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+) -> Vec<CostRule> {
     let mut by_group: HashMap<String, CostRule> = HashMap::new();
     for buff in buffs {
         if !buff.targets.is_empty()
@@ -385,8 +400,14 @@ fn collect_cost_rules(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> Vec<Co
         {
             continue;
         }
+        // 「宿舍内每有 N 名心情 X 以下的干员时」：只有达到门槛才让这条成本规则生效。
         if buff.description.contains("宿舍内每有") {
-            continue;
+            let Some((threshold, step)) = dorm_cost_condition(&buff.description) else {
+                continue;
+            };
+            if ctx.dorm_low_mood(threshold) < step {
+                continue;
+            }
         }
         let Some(rule) = parse_cost_rule(&buff.description, &buff.buff_id) else {
             continue;
@@ -409,8 +430,17 @@ fn collect_cost_rules(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> Vec<Co
 
 /// 每次合成的有效心情消耗（raw AP，>= 0）。
 pub fn effective_ap_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
+    effective_ap_cost_with(buffs, formula, &WorkshopProbContext::default())
+}
+
+/// 同 [`effective_ap_cost`]，但带上概率上下文（宿舍心情 / 资源点），用于「宿舍内每有 N 名」门槛。
+pub fn effective_ap_cost_with(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+) -> i64 {
     let base = formula.ap_cost.max(0);
-    let rules = collect_cost_rules(buffs, formula);
+    let rules = collect_cost_rules(buffs, formula, ctx);
     if rules.is_empty() {
         return base;
     }
@@ -1170,9 +1200,15 @@ pub fn plan_workshop_synthesis(
         }
         _ => Vec::new(),
     };
+    // 概率上下文（宿舍心情/资源点）同时服务于成本侧「宿舍内每有 N 名」门槛，所以提前算一次。
+    let prob_ctx = if can_bonus {
+        workshop_prob_context(state, names, Some(package))
+    } else {
+        WorkshopProbContext::default()
+    };
     let (ap_cost_per, gold_cost_per) = if can_bonus {
         (
-            effective_ap_cost(&buffs, formula),
+            effective_ap_cost_with(&buffs, formula, &prob_ctx),
             effective_gold_cost(&buffs, formula),
         )
     } else {
@@ -1238,7 +1274,6 @@ pub fn plan_workshop_synthesis(
     }
     // 副产物概率 = 配方基础概率 × 技能倍率（上限 1）。
     let multiplier = if can_bonus {
-        let prob_ctx = workshop_prob_context(state, names, Some(package));
         extra_outcome_multiplier(&buffs, formula, &prob_ctx)
     } else {
         1.0
