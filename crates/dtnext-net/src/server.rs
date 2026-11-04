@@ -9,6 +9,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
+use dtnext_contract::Handler;
 use dtnext_core::{respond, Clock};
 use dtnext_shard::{ShardRequest, ShardResult};
 
@@ -49,220 +50,209 @@ async fn handle(
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
 
+    // 路由唯一来源是契约表：path + method 查 endpoint，再按生成的 handler 分发。
+    // 未实现（planned）端点与未知路径一样返回 404（与旧行为一致）。
+    let Some(endpoint) = contract_endpoint(&method, &path) else {
+        return Ok(not_found(&method, &path));
+    };
+    let Some(handler) = endpoint.handler else {
+        return Ok(not_found(&method, &path));
+    };
+
     if method == Method::GET {
-        // 契约表是路由与实现的唯一映射来源；M0 只接了 server_time 两个端点。
-        if let Some(endpoint) = dtnext_contract::find_by_path(&path) {
-            if endpoint.method == dtnext_contract::Method::Get && endpoint.implemented {
-                match endpoint.path {
-                    "/general/v1/server_time" => {
-                        return Ok(json_ok(respond::server_time_body(clock.server_time_seconds())))
-                    }
-                    "/auth/general/v1/server_time" => {
-                        return Ok(json_ok(respond::server_time_body_auth(
-                            clock.server_time_seconds(),
-                        )))
-                    }
-                    _ => {}
-                }
-            }
-        }
+        let ts = clock.server_time_seconds();
+        return Ok(match handler {
+            Handler::ServerTime => json_ok(respond::server_time_body(ts)),
+            Handler::ServerTimeAuth => json_ok(respond::server_time_body_auth(ts)),
+            _ => not_found(&method, &path),
+        });
     }
 
-    if method == Method::POST {
-        // HTTP/1.1 keep-alive 要求请求体被读完；hyper 1.x 在 body 未消费时会关闭连接，
-        // 复用连接的客户端（包括真实游戏客户端）会看到 connection closed 抖动。
-        // 因此所有 POST 分支统一先取凭据/压缩偏好，再一次性读完 body，最后分发。
-        let uid = authenticate(&req, &state);
-        let accept_gzip = req
-            .headers()
-            .get(hyper::header::ACCEPT_ENCODING)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.to_ascii_lowercase().contains("gzip"))
-            .unwrap_or(false);
-        let body = read_body(req).await;
-
-        match path.as_str() {
-            "/account/login" => {
-                // body 描述与字段提取来自契约（contracts/endpoints.json 的 body 段）。
-                let token = dtnext_contract::request::LoginRequest::parse(&body)
-                    .ok()
-                    .and_then(|req| req.token)
-                    .unwrap_or_default();
-                return Ok(json_ok(state.login_body(&token).into_bytes()));
-            }
-            "/account/syncData" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let ts = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
-                    uid: uid_for_shard,
-                    ts,
-                    accept_gzip,
-                    reply,
-                })
-                .await;
-                return Ok(shard_response(out));
-            }
-            "/account/syncStatus" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let ts = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
-                    uid: uid_for_shard,
-                    ts,
-                    reply,
-                })
-                .await;
-                return Ok(shard_response(out));
-            }
-            "/account/syncPushMessage" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let ts = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
-                    uid: uid_for_shard,
-                    ts,
-                    reply,
-                })
-                .await;
-                return Ok(shard_response(out));
-            }
-            "/building/sync" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let ts = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuildingSync {
-                    uid: uid_for_shard,
-                    ts,
-                    accept_gzip,
-                    reply,
-                })
-                .await;
-                return Ok(shard_response(out));
-            }
-            "/building/settleManufacture" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let Some(req) =
-                    dtnext_contract::request::SettleManufactureRequest::parse(&body).ok()
-                else {
-                    return Ok(json_status(
-                        StatusCode::BAD_REQUEST,
-                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
-                            .as_bytes()
-                            .to_vec(),
-                    ));
-                };
-                let now = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleManufacture {
-                    uid: uid_for_shard,
-                    now,
-                    room_slot_ids: req.room_slot_ids.unwrap_or_default(),
-                    supplement: req.supplement.unwrap_or(0),
-                    reply,
-                })
-                .await;
-                return Ok(shard_response(out));
-            }
-            "/building/assignChar" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let Some(req) = dtnext_contract::request::AssignCharRequest::parse(&body).ok() else {
-                    return Ok(json_status(
-                        StatusCode::BAD_REQUEST,
-                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
-                            .as_bytes()
-                            .to_vec(),
-                    ));
-                };
-                let now = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::AssignChar {
-                    uid: uid_for_shard,
-                    now,
-                    room_slot_id: req.room_slot_id,
-                    char_inst_ids: req.char_inst_ids,
-                    reply,
-                })
-                .await;
-                return Ok(shard_response(out));
-            }
-            "/building/batchChangeWorkChar" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let Some(req) =
-                    dtnext_contract::request::BatchChangeWorkCharRequest::parse(&body).ok()
-                else {
-                    return Ok(json_status(
-                        StatusCode::BAD_REQUEST,
-                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
-                            .as_bytes()
-                            .to_vec(),
-                    ));
-                };
-                let now = clock.server_time_seconds();
-                let uid_for_shard = uid.clone();
-                let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchChangeWorkChar {
-                    uid: uid_for_shard,
-                    now,
-                    room_slot_id: req.room_slot_id,
-                    char_inst_ids: req.char_inst_ids,
-                    reply,
-                })
-                .await;
-                // 参考实现用 202 Accepted（客户端只读 body）。
-                return Ok(shard_accepted(out));
-            }
-            "/user/useItem" => {
-                let Some(uid) = uid else {
-                    return Ok(unauthorized());
-                };
-                let Some(req) = dtnext_contract::request::UseItemRequest::parse(&body).ok() else {
-                    return Ok(json_status(
-                        StatusCode::BAD_REQUEST,
-                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
-                            .as_bytes()
-                            .to_vec(),
-                    ));
-                };
-                let now = clock.server_time_seconds();
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                let msg = ShardRequest::UseItem {
-                    uid: uid.clone(),
-                    now,
-                    item_id: req.item_id,
-                    inst_id: req.inst_id,
-                    count: req.count.unwrap_or(0),
-                    reply: tx,
-                };
-                if state.handle_for(&uid).send(msg).is_err() {
-                    return Ok(service_unavailable());
-                }
-                let out = match rx.await {
-                    Ok(result) => Some(result),
-                    Err(_) => None,
-                };
-                return Ok(shard_response(out));
-            }
-            _ => {}
-        }
+    if method != Method::POST {
+        return Ok(not_found(&method, &path));
     }
 
-    Ok(not_found(&method, &path))
+    // HTTP/1.1 keep-alive 要求请求体被读完；hyper 1.x 在 body 未消费时会关闭连接，
+    // 复用连接的客户端（包括真实游戏客户端）会看到 connection closed 抖动。
+    // 因此所有 POST 分支统一先取凭据/压缩偏好，再一次性读完 body，最后鉴权 + 分发。
+    let uid = if endpoint.auth {
+        authenticate(&req, &state)
+    } else {
+        None
+    };
+    let accept_gzip = req
+        .headers()
+        .get(hyper::header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.to_ascii_lowercase().contains("gzip"))
+        .unwrap_or(false);
+    let body = read_body(req).await;
+
+    let uid = if endpoint.auth {
+        match uid {
+            Some(uid) => uid,
+            None => return Ok(unauthorized()),
+        }
+    } else {
+        String::new()
+    };
+
+    match handler {
+        Handler::Login => {
+            // body 描述与字段提取来自契约（contracts/endpoints.json 的 body 段）。
+            let token = dtnext_contract::request::LoginRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.token)
+                .unwrap_or_default();
+            Ok(json_ok(state.login_body(&token).into_bytes()))
+        }
+        Handler::SyncData => {
+            let ts = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
+                uid: uid_for_shard,
+                ts,
+                accept_gzip,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::SyncStatus => {
+            let ts = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
+                uid: uid_for_shard,
+                ts,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::SyncPushMessage => {
+            let ts = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
+                uid: uid_for_shard,
+                ts,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::BuildingSync => {
+            let ts = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuildingSync {
+                uid: uid_for_shard,
+                ts,
+                accept_gzip,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::SettleManufacture => {
+            let Some(req) = dtnext_contract::request::SettleManufactureRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleManufacture {
+                uid: uid_for_shard,
+                now,
+                room_slot_ids: req.room_slot_ids.unwrap_or_default(),
+                supplement: req.supplement.unwrap_or(0),
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::AssignChar => {
+            let Some(req) = dtnext_contract::request::AssignCharRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AssignChar {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                char_inst_ids: req.char_inst_ids,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
+        Handler::BatchChangeWorkChar => {
+            let Some(req) =
+                dtnext_contract::request::BatchChangeWorkCharRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchChangeWorkChar {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                char_inst_ids: req.char_inst_ids,
+                reply,
+            })
+            .await;
+            // 参考实现用 202 Accepted（客户端只读 body）。
+            Ok(shard_accepted(out))
+        }
+        Handler::UseItem => {
+            let Some(req) = dtnext_contract::request::UseItemRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let msg = ShardRequest::UseItem {
+                uid: uid.clone(),
+                now,
+                item_id: req.item_id,
+                inst_id: req.inst_id,
+                count: req.count.unwrap_or(0),
+                reply: tx,
+            };
+            if state.handle_for(&uid).send(msg).is_err() {
+                return Ok(service_unavailable());
+            }
+            let out = match rx.await {
+                Ok(result) => Some(result),
+                Err(_) => None,
+            };
+            Ok(shard_response(out))
+        }
+        Handler::ServerTime | Handler::ServerTimeAuth => Ok(not_found(&method, &path)),
+    }
 }
 
+/// 从契约表解析 (method, path) → endpoint；只返回已实现端点。
+fn contract_endpoint(
+    method: &Method,
+    path: &str,
+) -> Option<&'static dtnext_contract::Endpoint> {
+    let contract_method = match *method {
+        Method::GET => dtnext_contract::Method::Get,
+        Method::POST => dtnext_contract::Method::Post,
+        _ => return None,
+    };
+    dtnext_contract::find_endpoint(contract_method, path).filter(|endpoint| endpoint.implemented)
+}
+
+/// 统一的 400 响应体（与旧行为逐字节一致）。
+fn bad_request() -> Response<Full<Bytes>> {
+    json_status(
+        StatusCode::BAD_REQUEST,
+        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
+            .as_bytes()
+            .to_vec(),
+    )
+}
 /// 校验请求凭据并返回玩家 uid。
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
     state.authenticate(auth_uid(req).as_deref(), auth_secret(req).as_deref())
