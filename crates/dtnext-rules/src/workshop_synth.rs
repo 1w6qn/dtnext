@@ -19,13 +19,15 @@
 //!   charId → `ws_bonus{tier}_{threshold}`）：每合成一次累积 1 点，满格后下一次必出副产物；
 //!   `workshop_formula_recovery`（每 N 次没有副产物 → 恢复自身一次配方心情）落在
 //!   `rooms.WORKSHOP[slot].statistic.noAddition`；无进驻干员/涣散时概率锁定 0（但仍累积蓄力计数）。
+//!   命中副产物后还有 `workshop_formula_drop`：「产出 T{档} 品质的副产品时，副产品必定为 X」——
+//!   被抽中的副产物稀有度（`item_table.Items.Rarity`）等于档位时替换成指定物品（物品名按
+//!   `item_table.Items.Name` 索引换 itemId，索引缺失则保留原产物）。
 //! - 随机性重放：WAL 仍只记 `{formulaId, times}`，随机源由 `(uid, 记录 seq, ts, formulaId, times)`
 //!   哈希成固定种子（`SeededRng`）。同一条记录在实时执行与重放时种子相同、前置状态相同 ⇒ 结果一致。
 //!   这也意味着**同一玩家同一秒重复同样的合成请求可能得到相同随机结果**——可接受，且不需要把随机结果
 //!   写进 WAL。
 //!
-//! 仍未实现（参考实现有、这里记录偏离）：`workshop_formula_drop`（指定 T{档} 品质副产物必为 X，
-//! 需要物品名 → itemId 索引与稀有度表）、资源点（情报储备/人间烟火）相关的概率倍率与阈值类条件、任务事件。
+//! 仍未实现（参考实现有、这里记录偏离）：资源点（情报储备/人间烟火）相关的概率倍率与阈值类条件、任务事件。
 
 use std::collections::HashMap;
 
@@ -507,6 +509,136 @@ pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
     out
 }
 
+/// 物品基础信息（`item_table.Items` 的 `Name` / `Rarity`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemInfo {
+    pub name: String,
+    /// 稀有度（`workshop_formula_drop` 的 T{档} 与之比对）。
+    pub rarity: i64,
+}
+
+/// 物品目录：itemId → (名称, 稀有度) + 名称 → itemId。
+///
+/// `workshop_formula_drop` 类技能在描述里按中文物品名给出产物（例如「必定为 聚酸酯组」），
+/// 判定档位则要 `item_table.Items.Rarity`，所以两个方向都建索引。
+#[derive(Debug, Clone, Default)]
+pub struct ItemCatalog {
+    by_id: HashMap<String, ItemInfo>,
+    by_name: HashMap<String, String>,
+}
+
+impl ItemCatalog {
+    /// 物品稀有度；未知物品返回 None。
+    pub fn rarity(&self, item_id: &str) -> Option<i64> {
+        self.by_id.get(item_id).map(|info| info.rarity)
+    }
+
+    /// 物品中文名 → itemId；同名时取索引中先出现的一条。
+    pub fn id_by_name(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+}
+
+/// 读入 `item_table.Items` 建物品目录；内容包缺失/损坏时返回空目录（替换规则随之失效）。
+pub fn load_item_catalog(package: &Package) -> ItemCatalog {
+    let mut catalog = ItemCatalog::default();
+    let Some(table) = package.table("item_table") else {
+        return catalog;
+    };
+    let (Some(container), Some(index), Some(fbo)) = (
+        table.containers.get("Items"),
+        table.indexes.get("Items"),
+        table.fbo.as_ref(),
+    ) else {
+        return catalog;
+    };
+    let Some(class_name) = container.class.as_deref() else {
+        return catalog;
+    };
+    let Some(class) = package.schema.class(class_name) else {
+        return catalog;
+    };
+    for (key, offset) in index.iter() {
+        let Ok(item_id) = std::str::from_utf8(key) else {
+            continue;
+        };
+        let Some(record) = Record::new(fbo, offset as usize, class, &package.schema) else {
+            continue;
+        };
+        let Some(name) = record.str("Name") else {
+            continue;
+        };
+        let rarity = record.i64("Rarity").unwrap_or(0);
+        catalog
+            .by_id
+            .insert(item_id.to_string(), ItemInfo { name: name.to_string(), rarity });
+        catalog
+            .by_name
+            .entry(name.to_string())
+            .or_insert_with(|| item_id.to_string());
+    }
+    catalog
+}
+
+/// `workshop_formula_drop` 规则：「产出 T{档} 品质的副产品时，副产品必定为 {物品名}」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForcedDrop {
+    /// 触发档位（1/2/3，对齐 `item_table.Items.Rarity`）。
+    pub tier: i64,
+    /// 必定产出的物品中文名（调用方查 `ItemCatalog` 换 itemId）。
+    pub item_name: String,
+}
+
+/// 取某个富文本标签（形如 `<@cc.kw>…</>`）里的文本；标签缺失返回 None。
+fn tag_text_after<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
+    let rest = &text[text.find(anchor)? + anchor.len()..];
+    let end = rest.find("</>")?;
+    Some(rest[..end].trim())
+}
+
+/// 解析加工站「指定副产物」技能：命中的替换规则；没有则 None。
+///
+/// 真实描述举例：进驻加工站加工 精英材料 产出 T3 品质的副产品时，副产品必定为 聚酸酯组。
+/// `targets`（F_*）需与配方类型匹配（空 targets 视为任意）。
+pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Option<ForcedDrop> {
+    for buff in buffs {
+        let desc = buff.description.as_str();
+        if !desc.contains("品质的副产品时") || !desc.contains("必定为") {
+            continue;
+        }
+        if !targets_match(buff, formula_type) {
+            continue;
+        }
+        let Some(tier_tag) = tag_text_after(desc, "产出<@cc.kw>") else {
+            continue;
+        };
+        let Some(tier) = tier_tag
+            .strip_prefix('T')
+            .and_then(|digits| digits.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let Some(item_name) = tag_text_after(desc, "必定为<@cc.kw>") else {
+            continue;
+        };
+        if item_name.is_empty() {
+            continue;
+        }
+        return Some(ForcedDrop {
+            tier,
+            item_name: item_name.to_string(),
+        });
+    }
+    None
+}
 /// 合成随机源（实时与重放必须给出相同的值序列）。
 pub trait WorkshopRng {
     fn next_f64(&mut self) -> f64;
@@ -768,6 +900,7 @@ pub fn plan_workshop_synthesis(
     state: &mut PlayerState,
     formulas: &HashMap<String, WorkshopFormula>,
     bonus_map: &HashMap<String, Vec<String>>,
+    items: &ItemCatalog,
     package: &Package,
     formula_id: &str,
     times: i64,
@@ -909,6 +1042,12 @@ pub fn plan_workshop_synthesis(
     } else {
         None
     };
+    // 「产出 T{档} 品质的副产品时必定为 X」：只影响命中后的产物替换，不消耗随机数。
+    let forced_drop = if can_bonus {
+        forced_drop_from_buffs(&buffs, &ftype)
+    } else {
+        None
+    };
     let mut bonus: Vec<(String, i64)> = Vec::new();
     let mut no_bonus_crafts = 0i64;
     let mut touched: Vec<String> = Vec::new();
@@ -956,7 +1095,8 @@ pub fn plan_workshop_synthesis(
                 for item in &formula.extra_outcome_group {
                     pick -= item.weight.max(1) as f64;
                     if pick <= 0.0 {
-                        push_item(&mut bonus, &item.item_id, item.item_count.max(1));
+                        let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), items);
+                        push_item(&mut bonus, &item_id, item.item_count.max(1));
                         gained = true;
                         break;
                     }
@@ -1006,6 +1146,20 @@ pub fn plan_workshop_synthesis(
         update_bonus: !bonus_ids.is_empty(),
         no_addition,
     }))
+}
+
+/// 「必定为 X」替换：被抽中副产物的稀有度命中档位时换成 X；名称查不到则保留原产物。
+pub fn forced_drop_item(item_id: &str, forced: Option<&ForcedDrop>, items: &ItemCatalog) -> String {
+    let Some(forced) = forced else {
+        return item_id.to_string();
+    };
+    if items.rarity(item_id) != Some(forced.tier) {
+        return item_id.to_string();
+    }
+    match items.id_by_name(&forced.item_name) {
+        Some(forced_id) => forced_id.to_string(),
+        None => item_id.to_string(),
+    }
 }
 
 fn push_item(items: &mut Vec<(String, i64)>, item_id: &str, count: i64) {
@@ -1102,11 +1256,13 @@ pub fn workshop_synthesis(
     times: i64,
 ) -> Result<SynthesisOutcome, RuleError> {
     let bonus_map = load_workshop_bonus(package);
+    let items = load_item_catalog(package);
     let mut rng = SeededRng::new(0);
     match plan_workshop_synthesis(
         state,
         formulas,
         &bonus_map,
+        &items,
         package,
         formula_id,
         times,

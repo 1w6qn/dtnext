@@ -70,6 +70,34 @@ fn charged_bonus_seed(carbon: i64) -> Option<PlayerSeed> {
     )))
 }
 
+/// 强制指定副产物场景：char_4040_rockr（`workshop_formula_drop[020]`：T3 副产物必定为聚酸酯组，
+/// 另有 `workshop_proc_probability[031]` 把概率从 10% 提到 16.5%）。formula 12 的副产物池全是
+/// T3 物品，命中即被替换成 30033；种子给足心情与 T3 成本材料，连续合成 20 次。
+fn forced_drop_seed() -> Option<PlayerSeed> {
+    let path = PathBuf::from(REAL_SAVE);
+    if !path.is_file() {
+        eprintln!("skip: save not found {}", path.display());
+        return None;
+    }
+    let raw = std::fs::read(&path).unwrap();
+    let mut save: serde_json::Value = serde_json::from_slice(&raw).expect("parse real save");
+    for item in ["30084", "30094", "30104"] {
+        save["inventory"][item] = json!(200);
+    }
+    save["inventory"]["30014"] = json!(0);
+    save["inventory"]["30033"] = json!(0);
+    save["status"]["gold"] = json!(20_000);
+    save["building"]["roomSlots"]["slot_32"]["charInstIds"] = json!([999]);
+    save["troop"]["chars"]["999"] = json!({
+        "charId": "char_4040_rockr",
+        "level": 90,
+        "evolvePhase": 2,
+    });
+    save["building"]["chars"]["999"] = json!({ "ap": 60_000_000 });
+    Some(PlayerSeed::Json(Arc::new(
+        serde_json::to_vec(&save).expect("serialize seed"),
+    )))
+}
 fn open_pkg() -> Option<Arc<Package>> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../data/pkg")
@@ -277,5 +305,55 @@ async fn guaranteed_bonus_outcome_survives_crash_and_wal_replay() {
         replay_user["building"]["rooms"]["WORKSHOP"]["slot_32"]["statistic"],
         live_user["building"]["rooms"]["WORKSHOP"]["slot_32"]["statistic"],
         "无副产物计数一致"
+    );
+}
+
+
+#[tokio::test]
+async fn forced_drop_replacement_survives_crash_and_wal_replay() {
+    let Some(seed) = forced_drop_seed() else { return };
+    let Some(pkg) = open_pkg() else { return };
+    let log_dir = temp_log_dir("drop-replay");
+    let live_user;
+    {
+        let router = spawn(seed.clone(), Arc::clone(&pkg), Some(&log_dir));
+        let before = sync_data(&router, "frank").await["user"]["inventory"].clone();
+        // 20 次合成；副产物池全是 T3，命中时被替换成聚酸酯组 30033，池物品不再入库。
+        for i in 0..20 {
+            let resp = synthesize(&router, "frank", "12", 1).await;
+            if resp["results"].is_null() {
+                let sync = sync_data(&router, "frank").await;
+                panic!("iteration {i}: {resp} ap={}", sync["user"]["building"]["chars"]["999"]["ap"]);
+            }
+        }
+        let synced = sync_data(&router, "frank").await;
+        let inventory = &synced["user"]["inventory"];
+        let dropped = inventory["30033"].as_i64().unwrap_or(0);
+        assert!(dropped > 0, "20 次合成应至少命中一次副产物（种子固定）");
+        assert_eq!(inventory["30135"], json!(20), "主产物 20 份");
+        for item in [
+            "30014", "30024", "30034", "30044", "30054", "30064", "30074", "31014", "31024", "31034",
+            "31044", "31054", "31064", "31074", "31084", "31094", "31104", "31114",
+        ] {
+            assert_eq!(
+                inventory[item], before[item],
+                "池中 T3 物品 {item} 被替换，数量保持基线"
+            );
+        }
+        for item in ["30084", "30094", "30104"] {
+            assert_eq!(inventory[item], json!(180), "T3 成本材料各扣 20");
+        }
+        live_user = synced["user"].clone();
+        // 不调用 shutdown：drop 即崩溃语义（只 flush WAL，不写快照）。
+    }
+    let router = spawn(seed, pkg, Some(&log_dir));
+    let synced = sync_data(&router, "frank").await;
+    let replay_user = &synced["user"];
+    assert_eq!(replay_user["inventory"], live_user["inventory"], "重放后的背包一致");
+    assert_eq!(replay_user["status"]["gold"], live_user["status"]["gold"]);
+    assert_eq!(
+        replay_user["building"]["chars"]["999"]["ap"],
+        live_user["building"]["chars"]["999"]["ap"],
+        "重放后的心情一致"
     );
 }

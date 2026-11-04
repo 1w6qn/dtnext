@@ -690,8 +690,14 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   真实存档验证：formula 1（碳 3112 ×2 + 800 金币 → 3131 ×1）3 次后 3112 1948→1942、3131 0→3、gold −2400
   （空加工站，概率锁定 0）；合成用例：roll 0.0 必中副产物 3112、roll 0.99 全不中、ncdeer 预置 `[39,40]` + `bonusActive:0`
   → 一次蓄力满格后下一次必出并清零、thorns 两次无副产品后 ap 回补 360,000 且 `noAddition` 归 0。
-  **未实现**：`workshop_formula_drop`（指定 T{档} 品质副产物）、资源点倍率/阈值类条件、任务事件。
-- **尚未实现**（记录在模块文档偏离清单）：`workshop_formula_drop` 固定档位副产物、资源点（人间烟火）概率倍率、宿舍计数型技能
+ - **指定副产物**（B 第十一切片，同文件）：`workshop_formula_drop[0x0]`「产出 T{d} 品质的副产品时，副产品
+   必定为 X」（`Targets` 必须含配方类型，否则不生效）——抽中的副产物 `rarity == d` 时替换成 X，名称经
+   `item_table.Items` 的 name → id 索引查回，**不消耗额外随机数**。真实内容包 4 条（均为 `F_EVOLVE`、cond L1/P2）：
+   `char_4040_rockr` 聚酸酯组、`char_489_serum` 异铁组、`char_4117_ray` 固源岩组、`char_4169_caledo` 酮凝集组；
+   rockr 另有 `workshop_proc_probability[031]` +65% → formula 12 的实际命中率 16.5%。替换只影响命中后的产物，
+   概率判定链路不变；真实存档加工站空槽（概率锁定 0）⇒ 冒烟 identity 仍 193,017B。
+   **未实现**：资源点倍率/阈值类条件、任务事件。
+- **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
   `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` 判定不做：客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中。
@@ -989,6 +995,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `workshop_formula_recovery` 每 N 次无副产品回补配方心情并写 `statistic.noAddition`；
   种子 = FNV-1a(uid, seq, ts, formulaId, times) ⇒ 实时与 WAL 重放逐字一致；真实存档空加工站概率锁定 0、
   identity 仍 193,017B）；9 rules 测试 + 5 分片测试
+- [x] 第二十五切片（B：规则引擎）：加工站指定副产物 `workshop_formula_drop`（「产出 T{d} 品质的副产品时必定为 X」，
+  `Targets` 过滤配方类型，命中后按 rarity 档位把池物品替换成名称对应的 itemId、名称缺失保留原产物、不消耗随机数；
+  真实内容包 4 条持有者与替换物；真实存档 oracle 池物品不变）；4 rules 测试 + 1 分片测试（20 次合成后 T3 池物品
+  保持基线、替换物 30033 增加、drop 后 WAL 重放背包/金币/心情一致）
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1001,9 +1011,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 1、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 6 + workshop_synth 9、shard workshop_synthesis 5 +
+  body_checks_http 3、rules room_speed 6 + workshop_synth 13、shard workshop_synthesis 6 +
   net workshop_synthesis_http 4、contract 51
-  （全仓 **368 passed / 0 failed / 68 suites**，提交前实测）
+  （全仓 **373 passed / 0 failed / 68 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -1020,7 +1030,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：合成副产物概率与 `ws_bonus` 蓄力（随机，需先把结果写进 WAL）、`workshop_formula_recovery`
-  心情恢复计数、`control_mp_*` 资源点家族与阈值类条件技能、
+- [ ] 规则引擎后续：合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
+  `control_mp_*` 资源点家族与阈值类条件技能、
   中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` **判定不做**——
   客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍
