@@ -1,4 +1,4 @@
-# M2 building 模块：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方实测
+# M2 building 模块：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间实测
 
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
@@ -301,3 +301,48 @@
 - WAL 记 `OP_CHANGE_MANUFACTURE_SOLUTION=7`（payload `{roomSlotId,targetFormulaId,solutionCount}`，ts=请求 now，
   重放=重放同一 accrue+结算+切换；未知房间/配方在重放时同样 no-op）。
 - 偏离参考：不校验配方解锁状态（参考实现读玩家解锁数据，本项目暂用配方表存在性代替）。
+
+## 第八切片：建造房间（/building/buildRoom）
+
+第四个房间交互端点，也是第一个"会扣资源"的房间端点：按内容包相位做解锁/成本/电力三重校验，通过后扣材料与劳动力并启动建造计时。
+
+- 契约：POST /building/buildRoom，请求 BuildingBuildRoomRequest { roomSlotId: string, roomId: string }（strict-object，两字段必填）；
+  响应 HTTP 200 + {"playerDataDelta":{...}}（参考实现 routes.ts:206-211 用 res.send(player.delta)）、无 ts、identity 不 gzip。
+- 校验顺序（参考 building/logic/construction.ts:138-174，任一失败 = 200 + 空 delta 且不写状态）：
+  1. 槽位存在；2. 房间类型在内容包 building_data.Rooms 里；3. 解锁条件（Phase.UnlockCondId → RoomUnlockConds[condId].Number[*]，
+  Type 是 RoomType 位标志：FUNCTIONAL 统计非电梯/走廊且 level≥Level 的功能房间数，否则该类型最大等级≥Level）；
+  4. 成本（BuildCost.Items：GOLD 比 status.gold、其余比 inventory；Labor 比 building.status.labor.value）；
+  5. 电力（余额 − 原房间耗电 + 新房间耗电 ≥ 0；余额 = 全部已建房间相位电量求和，POWER 正其余负）。
+- 通过后：扣材料/金币/劳动力（labor 钳到 0）、slot.state=1（建造中）、roomId、level=1、维护 building.maxLevelReached、
+  slot.completeConstructTime = now + max(1, Time)（内容包 Time 全 0 ⇒ now+1），building.rooms[roomId][slotId] 缺失时补 {state:1}。
+- 内容包 L1 相位实测：POWER +60 电、MANUFACTURE/DORMITORY/MEETING/HIRE/TRADING/WORKSHOP −10、CONTROL/ELEVATOR/CORRIDOR/PRIVATE/RECYCLE 0；
+  建造成本 3131×1 + labor 10（TRAINING 3131×2）。
+- 受限于真实存档的满配状态（48/48 槽、电力余额恰为 0、inventory.3131=0）：默认玩家任何建造都会被成本校验拒绝；
+  补材料后"同槽位重建同类型房间"电力不变可以成功。TS=1,760,000,000 时 slot_25 重建 MANUFACTURE：
+
+| 项 | 重建前 | 重建后 |
+| --- | --- | --- |
+| roomSlots.slot_25.state / level | 2 / 3 | **1 / 1** |
+| completeConstructTime | 1737729759 | **1,760,000,001** |
+| inventory.3131 / building.status.labor.value | 5 / 225 | **4 / 215** |
+| building.maxLevelReached.MANUFACTURE | 缺失 | **1** |
+| 响应体（identity） | — | 116-118 B（路径 delta） |
+
+- 行为验证：crates/dtnext-rules/src/construction.rs 内置 8 个单测（位标志、真实内容包相位、空槽建造扣成本+计时+maxLevelReached+delta、
+  未知槽/未知房间、材料不足、电力不足、解锁不满足、同槽位重建保持电力）；crates/dtnext-shard/tests/build_room.rs 5 个
+  （无材料空 delta、补材料后重建 + syncData 一致、电力不足空 delta、未知槽、drop 模拟 kill -9 后 WAL 重放不重复扣费）；
+  crates/dtnext-net/tests/build_room_http.rs 4 个（200 路径 delta/无 gzip、无材料空 delta、4 种畸形 body 400、401）。
+- 单次实测（**debug** 二进制、frozen_time=1,760,000,000、同机回环，System.Net.Http.HttpClient 单连接、新 uid）：
+
+| 请求 | p50 | p99 | 响应体 |
+| --- | ---: | ---: | --- |
+| GET /general/v1/server_time（HTTP 客户端基线） | 1.08-1.24 ms | — | — |
+| POST /building/buildRoom（真实存档，成本拒绝路径，200 次） | **1.00 ms** | 1.39 ms | 48 B（空 delta） |
+| POST /building/buildRoom（碳材料 500 的种子，重建成功路径，20 次） | **1.31 ms** | 2.03 ms | 116-118 B（路径 delta） |
+
+- 解读：拒绝路径只读 building 分区槽树（48 槽 + 成本/电力求和）不写状态；成功路径多一次 WAL 追加 + 4 个字段写入与 delta 编码，
+  增量约 0.3 ms。该端点由客户端点击触发，不进入吞吐门槛口径。
+- WAL 记 OP_BUILD_ROOM=8（payload {roomSlotId,roomId}，ts=请求 now，重放 = 按同一状态重新过校验并扣成本——成本不会重复扣）。
+- 偏离参考：HasRoom 任务事件只记日志（无任务系统）、旧房间类型在 rooms[oldRoomId] 下的条目不清除（参考也不清除）、
+  building.chars[].roomSlotId 不维护（同参考）、不校验 MaxCount。实现备注：新房间对象逐字段写——PlayerState::set_value 传 Object
+  会按不透明 Raw 落盘，之后子树读不进来。

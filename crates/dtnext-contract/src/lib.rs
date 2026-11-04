@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 10, "10 endpoints map to client service codes");
+        assert_eq!(client, 11, "11 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            10,
+            11,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -203,6 +203,7 @@ mod tests {
             vec![
                 "/building/assignChar",
                 "/building/batchChangeWorkChar",
+                "/building/buildRoom",
                 "/building/changeManufactureSolution",
                 "/building/settleManufacture",
                 "/building/sync",
@@ -389,6 +390,30 @@ mod tests {
         assert_eq!(request.solution_count, 40);
         assert!(crate::request::BuildingChangeManufactRequest::parse(
             br#"{"roomSlotId":"slot_25","targetFormulaId":"1"}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn build_room_endpoint_is_wired() {
+        let endpoint =
+            find_endpoint(Method::Post, "/building/buildRoom").expect("buildRoom endpoint");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::BuildRoom));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+        assert_eq!(endpoint.request, Some("BuildingBuildRoomRequest"));
+        assert_eq!(endpoint.response, "BuildingBuildRoomResponse");
+
+        // strict-object + 两个必填字段：缺一个就 400（对齐客户端类字段）。
+        let request = crate::request::BuildingBuildRoomRequest::parse(
+            br#"{"roomSlotId":"slot_1","roomId":"MANUFACTURE"}"#,
+        )
+        .expect("valid body");
+        assert_eq!(request.room_slot_id, "slot_1");
+        assert_eq!(request.room_id, "MANUFACTURE");
+        assert!(crate::request::BuildingBuildRoomRequest::parse(
+            br#"{"roomSlotId":"slot_1"}"#
         )
         .is_err());
     }

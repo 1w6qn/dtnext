@@ -169,6 +169,23 @@ async fn handle(
             .await;
             Ok(shard_response(out))
         }
+        Handler::BuildRoom => {
+            let Some(req) = dtnext_contract::request::BuildingBuildRoomRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuildRoom {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                room_id: req.room_id,
+                reply,
+            })
+            .await;
+            Ok(shard_response(out))
+        }
         Handler::AssignChar => {
             let Some(req) = dtnext_contract::request::BuildingAssignCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

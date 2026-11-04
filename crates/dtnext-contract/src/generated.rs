@@ -44,6 +44,8 @@ pub enum Handler {
     AssignChar,
     /// `batch-change-work-char`
     BatchChangeWorkChar,
+    /// `build-room`
+    BuildRoom,
     /// `change-manufacture-solution`
     ChangeManufactureSolution,
     /// `settle-manufacture`
@@ -76,7 +78,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 12;
+pub const ENDPOINT_COUNT: usize = 13;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -86,6 +88,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/building/assignChar", path: "/building/assignChar", method: Method::Post, request: Some("BuildingAssignCharRequest"), response: "BuildingAssignCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::AssignChar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BuildingBatchChangeWorkCharRequest"), response: "BuildingBatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BatchChangeWorkChar), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/buildRoom", path: "/building/buildRoom", method: Method::Post, request: Some("BuildingBuildRoomRequest"), response: "BuildingBuildRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::BuildRoom), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/changeManufactureSolution", path: "/building/changeManufactureSolution", method: Method::Post, request: Some("BuildingChangeManufactRequest"), response: "BuildingChangeManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::ChangeManufactureSolution), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("BuildingSettleManufactRequest"), response: "BuildingSettleManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, implemented: true, source: "client-observed", handler: Some(Handler::SettleManufacture), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true, client_surface: true, client_types: true },
@@ -172,7 +175,7 @@ pub mod surface {
         ServiceCode { code: "BUILDING_ASSIGN_CHAR", path: "/building/assignChar", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BATCH_WORK", path: "/building/batchChangeWorkChar", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BATCH_REST", path: "/building/batchRestChar", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_BUILD_ROOM", path: "/building/buildRoom", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_BUILD_ROOM", path: "/building/buildRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BUY_LABOR", path: "/building/buyLabor", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_SET_BGM", path: "/building/changeBGM", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_CHANGE_DIY_SOLUTION", path: "/building/changeDiySolution", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -943,6 +946,25 @@ pub mod request {
             Ok(Self {
                 room_slot_id: body.string(&["roomSlotId", "slotId"])?,
                 char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
+            })
+        }
+    }
+
+    /// /building/buildRoom 的请求体（BuildingBuildRoomRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingBuildRoomRequest {
+        pub room_slot_id: String,
+        pub room_id: String,
+    }
+
+    impl BuildingBuildRoomRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                room_slot_id: body.required_string(&["roomSlotId"])?,
+                room_id: body.required_string(&["roomId"])?,
             })
         }
     }

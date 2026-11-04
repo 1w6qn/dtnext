@@ -234,7 +234,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
 
-## M2：building 模块（第一 … 第七切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方）
+## M2：building 模块（第一 … 第八切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间）
 
 - 契约：`contracts/endpoints.json` 的 building-sync 已标 implemented；`POST /building/sync` 请求为空对象，
   响应 `{"ts":N,"playerDataDelta":{"modified":{"building":<完整分区>,"event":{"building":T}},"deleted":{}}}`。
@@ -318,6 +318,31 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - `solutionCount` 会被钳制到 [0, 99]（`MANUFACT_INPUT_CAPACITY`）；停机房间（state=0）不累计但照样结算已有产出再开产；
   - 偏离参考：不校验配方解锁状态（参考实现读玩家解锁数据，本项目暂用配方表存在性代替）；
   - WAL 记录 `OP_CHANGE_MANUFACTURE_SOLUTION=7`（payload `{roomSlotId,targetFormulaId,solutionCount}`，重放=重放同一结算+切换）。
+- 第八切片：建造房间 `POST /building/buildRoom`（`dtnext-rules::construction::build_room`，
+  语义对齐 DoctorateTs `building/logic/construction.ts:138-174` 的 buildRoom 与 :176-194/:245-272/:310-317/:402-417）：
+  - 请求 `{roomSlotId: string, roomId: string}`（客户端类 `BuildingBuildRoomRequest`；strict-object，两字段必填）；
+    响应 **HTTP 200** + `{"playerDataDelta":{...}}`（对齐参考 `res.send(player.delta)`），无 ts、identity 不 gzip；
+  - 顺序与拒绝（全部 200 + 空 delta，不写状态）：未知槽位 → 未知房间类型（内容包无该 roomId）→ 解锁条件不满足
+    （`building_data.Rooms[roomId].Phases[0].UnlockCondId` → `RoomUnlockConds[condId].Number[*]`，Type 是
+    `RoomType` **位标志**而不是枚举序号：POWER=2 / MANUFACTURE=4 / CONTROL=1 / FUNCTIONAL=3710；FUNCTIONAL 时统计
+    非电梯/走廊且 level≥要求的功能房间数）→ 成本不足（items：GOLD 比 status.gold、其余比 inventory；
+    `BuildCost.Labor` 比 building.status.labor.value）→ 电力不足（当前余额 − 原房间耗电 + 新房间耗电 < 0，
+    余额 = 所有已建房间的相位电量求和，POWER 正其余负）；
+  - 通过后：扣材料/金币/劳动力（劳动力钳到 0）、`slot.state=1`（建造中，completeUpgradeRoom 才置 2）、
+    `slot.roomId`/`slot.level=1`、维护 `building.maxLevelReached[roomId]`（曾达等级）、
+    `slot.completeConstructTime = now + max(1, BuildCost.Time)`（官方数据 Time=0 ⇒ now+1），并在
+    `building.rooms[roomId][slotId]` 缺失时补 `{state:1}`（客户端按房间类型查房间对象）；
+  - 真实存档是满配布局（48/48 槽、电力余额恰为 0、材料 3131 = 0）⇒ 默认玩家任何建造都被成本校验拒绝（这正好是
+    smoke 的断言口径）；补材料后「同槽位重建同类型房间」电力不变可以成功：slot_25 重建 MANUFACTURE →
+    delta 带 `building.roomSlots.slot_25.state=1/completeConstructTime=TS+1`、`inventory.3131 5→4`、
+    `building.status.labor.value 225→215`、`building.maxLevelReached.MANUFACTURE=1`；
+  - 内容包数据实测（L1 相位）：POWER 电量 +60 / 其余 −10（CONTROL/ELEVATOR/CORRIDOR/PRIVATE/RECYCLE 为 0）、
+    建造成本统一 `3131 × 1（TRAINING ×2）+ labor 10`、Time 全 0；
+  - 偏离参考（记在 `construction.rs`）：HasRoom 任务事件只记日志（无任务系统）、旧房间类型在
+    `rooms[oldRoomId]` 下的条目不清除（参考同样不清除）、`building.chars[].roomSlotId` 不维护（同参考）、
+    不校验 `MaxCount`（参考也没有）；WAL 记录 `OP_BUILD_ROOM=8`（payload `{roomSlotId,roomId}`，重放=按同一状态
+    重新过校验并扣成本，成本不会被扣两次）；
+  - 实现备注：新房间对象逐字段写（`set_value` 传 Object 会按不透明 Raw 落盘，之后子树读不进来）。
 - 契约类型：该路径的客户端类名省略了 `Solution`（4 词路径对 3 词类名），启发式类型映射匹配不到；本轮给 type-map-gen 加
   **手工覆盖通道** `contracts/type-overrides.json`（`{path,request?,response?,evidence}`，evidence 必填，覆盖后
   confidence=`manual-override`、stats 里 `manual_overrides` 计数），生成期 fail-closed 校验路径必须在服务码面、类必须在类清单里。
@@ -343,7 +368,12 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   付费配方材料不足只结算可承担部分）、`crates/dtnext-shard/tests/change_solution.rs`（4 个：真实存档——切配方 + 99 份入包、
   同配方也先结算再重置、未知房间/未知配方空 delta、drop 模拟崩溃后 WAL 重放切换）、
   `crates/dtnext-net/tests/change_solution_http.rs`（4 个：200 + change/playerDataDelta、no-op 空 delta、6 种畸形 body 400、401）、
-  `dtnext-contract` 新增 2 个契约测试（手工覆盖标记 + 端点接线/必填字段）。
+  第八切片：`dtnext-rules/src/construction.rs` 内置 8 个单测（位标志映射 / 真实内容包相位（电量 −10、3131×1、labor 10）/
+  空槽建造扣成本+计时+maxLevelReached+delta 路径 / 未知槽位与未知房间 / 材料不足 / 电力不足 / 解锁条件不满足 /
+  同槽位重建保持电力并重启计时），`crates/dtnext-shard/tests/build_room.rs`（5 个：真实存档——无材料空 delta 且槽位不变、
+  补材料后重建 delta+syncData、电力不足空 delta 不扣材料、未知槽位空 delta、drop 模拟崩溃后 WAL 重放不重复扣费）、
+  `crates/dtnext-net/tests/build_room_http.rs`（4 个：200 + 路径 delta/无 gzip、无材料空 delta、4 种畸形 body 400、401）；
+  `dtnext-contract` 新增 3 个契约测试（手工覆盖标记 + changeManufactureSolution/buildRoom 端点接线与必填字段）。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -355,7 +385,10 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   且 slot_34 → [-1,-1,190,128,278]、持久化 trainer/trainee state=3/targetSkill -1/speed 1、畸形 body 400、无 secret 401；
   第七切片 change 段（frank 新 uid）：200 + identity + `change:false`，delta 带 `inventory.3003=2239` 与 slot_25
   `formulaId=1/remain=40/output=0/processPoint=0.0/completeWorkTime=-1`，随后 syncData 持久化一致；未知房间 slot_99 /
-  未知配方均 200 空 delta、3 种畸形 body 400、无 secret 401（startup 309-338ms）。
+  未知配方均 200 空 delta、3 种畸形 body 400、无 secret 401；第八切片 build 段（frank 新 uid）：满配存档无
+  carbon ⇒ `{"roomSlotId":"slot_25","roomId":"MANUFACTURE"}` 被成本校验拒绝，200 + identity +
+  `playerDataDelta.modified == {}`、无 ts，syncData 仍 `slot_25.state=2/roomId=MANUFACTURE/inventory.3131=0`、
+  4 种畸形 body 400、无 secret 401（startup 309-378ms）。
 - 负载（500 玩家，config/bench-m2-mixed.json，syncData 50% / buildingSync 30% / syncStatus 20%，冻结时钟 = 缓存命中口径）：
   总 **59,558 rps**、syncData 29,782 rps / **p99 2.88ms**、buildingSync 17,867 rps / **p99 2.51ms**、失败 0；
   明细见 docs/perf/2026-11-04-m2-building-sync.md。
@@ -365,7 +398,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   实测：500 玩家每秒各 1 次 building/sync（500 req/s）→ p50 3.28ms / p99 7.40ms；500 玩家每秒各 1 次 building/sync +
   1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
   （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
-- 尚未做：其余房间交互端点（buildRoom/upgradeRoom/completeUpgradeRoom/degradeRoom/batchRestChar/usePresetQueue/
+- 尚未做：其余房间交互端点（upgradeRoom/completeUpgradeRoom/degradeRoom/batchRestChar/usePresetQueue/
   accelerateOrder/deliveryOrder/settleSale/clue 系列等，参考实现共 64 个 building POST 端点）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
@@ -439,9 +472,9 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   标了 `compat`——这条差异现在被数据记录，而不是埋在代码注释里。
 - 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`；
   `contract.ps1 -Report` 追加类型映射统计（348 路径 / 173 请求+响应 / 166 未匹配 / ground truth 13/13）。
-- 当前 12 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
+- 当前 13 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar/
-  building-changeManufactureSolution 均已实现（10 个覆盖到客户端服务码）。
+  building-changeManufactureSolution/building-buildRoom 均已实现（11 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 - **客户端类型映射抽取（B 第四步）**：新增 `tools/type-map-gen`，扫客户端反编译树（Cpp2Il 产物：方法体被抹掉、
   调用点没有字面量，所以只靠路径/类名约定 + 极稀疏的 `BindToResponse<T>("path",…)` 字面量做证据），产出
@@ -471,6 +504,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     cargo run -p dtnext-data --example probe -- data/pkg/<content_hash> character_table Characters char_002_amiya
 
 输出：package content_hash / tables=63 / indexes 字段列表 / record_offset + 记录头部字节；未命中返回 <miss>。
+
+另外两个专用探针（实现 building 切片时用来核对内容包数值，参数省略时用默认内容包）：
+
+    cargo run -p dtnext-data --example record_probe    # building_data 根记录标量 + 房间相位/解锁条件类结构
+    cargo run -p dtnext-data --example formula_probe   # building_data.Rooms[roomType].Phases[0] 的电量/建造成本/解锁条件 id
 
 ## M0 验收（进行中）
 
@@ -512,7 +550,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 ## M2 验收（进行中）
 
 - [x] 契约：building-sync + building-settleManufacture + building-assignChar + building-batchChangeWorkChar +
-  building-changeManufactureSolution implemented（contract-gen 重新生成，12 端点）
+  building-changeManufactureSolution + building-buildRoom implemented（contract-gen 重新生成，13 端点 / 11 覆盖服务码）
 - [x] `/building/sync` 第一切片：完整 building + 强制 `event.building` + 时间线 tick + (ts, version) 缓存
 - [x] 第二切片：制造站生产累计（`building_data.ManufactFormulas` 14 条；processPoint/remain/output + lastUpdateTime + 重算倒计时）
 - [x] 第三切片：`/building/settleManufacture`（产出入包、扣材料/金币、部分结算、免费配方 supplement 补货、WAL 重放）
@@ -522,15 +560,18 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   202 + delta、WAL 重放；7 单测 + 5 分片 + 4 HTTP 测试）
 - [x] 第七切片：`/building/changeManufactureSolution`（先结算旧配方已产出再切目标配方、未知房间/配方 no-op、
   solutionCount 钳制 [0,99]、200 + change/delta、WAL 重放；6 单测 + 4 分片 + 4 HTTP + 2 契约测试；类型映射手工覆盖通道）
-- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION
+- [x] 第八切片：`/building/buildRoom`（成本/解锁/电力三重校验、建造计时、maxLevelReached、房间对象补齐、
+  200 + 空 delta 的业务拒绝、WAL 重放；8 单测 + 5 分片 + 4 HTTP + 1 契约测试）
+- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION + OP_BUILD_ROOM
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
-- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + change_solution 6、shard building_sync 5 + building_accrual 4 +
-  settle_flow 4 + passive_accrual 4 + assign_char 5 + batch_change_work_char 5 + change_solution 4、net building_flow 1 +
-  settle_http 4 + assign_char_http 4 + batch_change_http 4 + change_solution_http 4、contract 25
-  （全仓 **173 passed / 0 failed / 42 suites**）
+- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + change_solution 6 + construction 8、shard building_sync 5 +
+  building_accrual 4 + settle_flow 4 + passive_accrual 4 + assign_char 5 + batch_change_work_char 5 + change_solution 4 +
+  build_room 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + change_solution_http 4 +
+  build_room_http 4、contract 26（全仓 **191 passed / 0 failed / 44 suites**）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401）
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：其余房间交互端点（build/upgrade/batchRestChar/usePresetQueue/accelerateOrder/deliveryOrder/settleSale/clue 系列）→
+- [ ] M2 后续：其余房间交互端点（upgrade/completeUpgrade/degrade/batchRestChar/usePresetQueue/accelerateOrder/
+  deliveryOrder/settleSale/clue 系列）→
   事件驱动缓存失效（线索结算未实现）
