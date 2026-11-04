@@ -27,7 +27,10 @@
 //!   「每个进驻在<房间>的<派系>干员」、「每个存在 N 名<派系>干员的贸易站」、
 //!   「基建内每有 N 名<派系>干员（可带最多 +X% 上限）」等条件计数。
 //! - 生产系数只做线格式投影，不参与生产结算：制造站累计读取的是存档里房间
-//!   `buff.speed`（官方存档由服务端写入、已包含中枢加成），本端不重写房间 buff。
+//!   `buff.speed`（官方存档由服务端写入、已包含中枢加成），本端不重写房间 `buff.speed`。
+//! - 房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`（制造/贸易/人力/发电/会客）：
+//!   值为「点/小时 × 100」的消耗减少量（`心情每小时消耗 +0.25` → `-25`，`-0.25` → `+25`），
+//!   同组取最高档后折算；换班迁移时旧房间同名条目写 0（delta 只表达路径改写），涣散后技能失效归零。
 //! - 宿舍「患难之交」（`dorm_exchangeAp`）：`assignChar` 换班后、重算档位前，满心情的进驻者
 //!   与列表中「前一位」互换 `ap`（`apply_dorm_mood_exchange`）。
 //! - 宿舍 `dorm_recExcludeOther`（自身 +N/时、且无法获得其他来源恢复）：按独占口径只取自身点数，
@@ -1039,6 +1042,14 @@ pub fn recompute_char_scales(
     // 加工站房间 buff 投影（跟心情档位无关，但同样只依赖进驻干员，随换班一起刷新）。
     crate::workshop::apply_workshop_projection(state, package)?;
 
+    // 房间级心情消耗修正投影（apCost.self，复用上面已解析的激活技能）。
+    let cost_slots: Vec<(String, String, Vec<i64>)> = slots
+        .iter()
+        .filter(|(_, info)| is_cost_room(&info.room_type))
+        .map(|(slot_id, info)| (slot_id.clone(), info.room_type.clone(), info.members.clone()))
+        .collect();
+    write_room_ap_cost(state, &cost_slots, &active)?;
+
     Ok(MoodOutcome { changed, considered })
 }
 
@@ -1611,6 +1622,151 @@ fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> Result
         .set_i64(path, value)
         .map(|_| 1)
         .map_err(|err| RuleError::internal(err.to_string()))
+}
+
+/// 房间级心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self[<inst>]`。
+///
+/// 官方线格式（真实存档实测）：键为干员实例 id，值为「点/小时 × 100」的**消耗减少量**
+/// （正数 = 消耗变少）。例：`manu_formula_spd&cost` 的 `心情每小时消耗 +0.25` → `-25`；
+/// `trade_ord_spd&cost` 的 `心情每小时消耗 -0.25` → `+25`；`power_rec_spd&cost` 的
+/// `心情每小时消耗 -0.52` → `+52`。
+///
+/// 只投影输出房的 `self` 子表：`all`（房间级全体减免）暂留，`single/exclude` 属宿舍
+/// （已由宿舍投影处理），`TRAINING` 的 `apCost` 是数字（不处理）。
+/// 换班/涣散后不在目标集合里的旧条目写 0 而不是删除：delta 只表达「改路径」，
+/// 写 0 与官方的「条目缺失」语义等价（客户端按 0 处理）。
+const COST_ROOM_TYPES: [&str; 5] = ["MANUFACTURE", "TRADING", "HIRE", "POWER", "MEETING"];
+
+fn is_cost_room(room_type: &str) -> bool {
+    COST_ROOM_TYPES.contains(&room_type)
+}
+
+/// 扫 roomSlots 得到「需要投影心情消耗修正」的房间槽位（槽位名, 房间类型, 成员）。
+fn cost_room_slots(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
+    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for slot_id in slot_keys {
+        let room_type = state
+            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
+            .unwrap_or_default();
+        if !is_cost_room(&room_type) {
+            continue;
+        }
+        let members: Vec<i64> = state
+            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_i64())
+                    .filter(|id| *id > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push((slot_id, room_type, members));
+    }
+    out
+}
+
+/// 按已解析好的激活技能写入 `apCost.self`（热路径入口：复用 recompute 的 `active`）。
+fn write_room_ap_cost(
+    state: &mut PlayerState,
+    slots: &[(String, String, Vec<i64>)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> Result<usize, RuleError> {
+    let mut changed = 0;
+    for (slot_id, room_type, members) in slots {
+        let mut target: HashMap<i64, i64> = HashMap::new();
+        for inst in members.iter().copied() {
+            let Some(buffs) = active.get(&inst) else { continue };
+            let points = skill_mood_cost(buffs);
+            if points != 0.0 {
+                target.insert(inst, -points_to_scale(points));
+            }
+        }
+        let existing = state
+            .object_keys(&[
+                "building",
+                "rooms",
+                room_type.as_str(),
+                slot_id.as_str(),
+                "buff",
+                "apCost",
+                "self",
+            ])
+            .unwrap_or_default();
+        for key in existing {
+            let Ok(inst) = key.parse::<i64>() else { continue };
+            if target.contains_key(&inst) {
+                continue;
+            }
+            changed += write_i64_count(
+                state,
+                &[
+                    "building",
+                    "rooms",
+                    room_type.as_str(),
+                    slot_id.as_str(),
+                    "buff",
+                    "apCost",
+                    "self",
+                    key.as_str(),
+                ],
+                0,
+            )?;
+        }
+        for (inst, value) in target {
+            let key = inst.to_string();
+            changed += write_i64_count(
+                state,
+                &[
+                    "building",
+                    "rooms",
+                    room_type.as_str(),
+                    slot_id.as_str(),
+                    "buff",
+                    "apCost",
+                    "self",
+                    key.as_str(),
+                ],
+                value,
+            )?;
+        }
+    }
+    Ok(changed)
+}
+
+/// 独立入口（测试/工具）：自己解析在岗干员的激活技能后重算房间心情消耗修正。
+pub fn apply_room_ap_cost_projection(
+    state: &mut PlayerState,
+    package: &Package,
+) -> Result<usize, RuleError> {
+    let slots = cost_room_slots(state);
+    let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    for (_, room_type, members) in slots.iter() {
+        for inst in members.iter().copied() {
+            if active.contains_key(&inst) {
+                continue;
+            }
+            let key = inst.to_string();
+            let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+                continue;
+            };
+            let level = state
+                .get_i64(&["troop", "chars", key.as_str(), "level"])
+                .unwrap_or(1);
+            let phase = state
+                .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+                .unwrap_or(0);
+            let ap = state
+                .get_i64(&["building", "chars", key.as_str(), "ap"])
+                .unwrap_or(MAX_AP);
+            let buffs = active_buffs(package, &char_id, level, phase, room_type, ap <= 0);
+            active.insert(inst, buffs);
+        }
+    }
+    write_room_ap_cost(state, &slots, &active)
 }
 
 /// 单独重算控制中枢线格式投影（测试/工具入口；`recompute_char_scales` 内部走同一路径）。

@@ -586,6 +586,14 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   波卜 `&unfull[001]` + 1 名心情未满 → 全员 221；撷英调香师 `&tired[100]` → 满心情 215、低于 20 点者 225；
   流明 `dorm_powToRecAll` + 3 间发电站（E2 解锁 [010]）→ 230。真实存档宿舍成员没有这类技能，oracle 仍 **changed = 0**。
   未建模：`dorm_hireToRecAll` 的「每个招募位（不含初始招募位）」计数、`&tag` 的逐目标阵营加成、`&bd` 资源点倍率。
+- **房间心情消耗修正投影**：`rooms.<type>.<slot>.buff.apCost.self[<inst>]`（值为「点/小时 × 100」的
+  **消耗减少量**，正数 = 消耗变少）。技能描述里的「心情每小时消耗 +0.25 / -0.25 / -0.52」直接换算成
+  `-25 / +25 / +52`；同一干员多个消耗类技能按组名取最高档后折算。覆盖 MANUFACTURE / TRADING / HIRE /
+  POWER / MEETING（TRAINING 的 `apCost` 是数字、宿舍的 `all/single/exclude` 已由宿舍投影处理）。
+  真实存档逐值复现：制造 slot_25 `{"295": -25}`（aroma 配方 +0.25）、贸易 slot_14 三人各 `+25`、
+  发电 slot_7 `{"41": 52}`（therex -0.52），其余房间保持空表 ⇒ 重算 **0 写入**；换班把 aroma 移到 slot_15 时
+  新房间写 `-25`、旧房间的同名条目写 `0`（delta 只能表达路径改写，0 与官方「条目缺失」语义等价），
+  涣散（`ap <= 0`）时技能失效条目归零；分片层验证 delta 路径与 kill -9 后的 WAL 重放。
 - **真实存档对拍（oracle）**：312 个 `building.chars` 条目 / 43 名在岗干员，重算后 **changed = 0**：
   宿舍 405×12、制造 -55（含 -80 的 char_446_aroma）、贸易 -55/-30、发电 -65/-13、中枢/训练 0 全部逐值复现。
 - **性能**：`crates/dtnext-rules/examples/mood_bench.rs`（release、真实存档）首次 5.5–7.4ms（区间为机器噪声；
@@ -593,7 +601,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   在岗干员技能行每人只解析一次）。宿舍作用域 +5%、中枢心情投影 +13%；生产系数投影复用已读到的
   `charId` 建「在岗分布」走廊，稳态回到 0.155ms（首版重复读 `troop.chars` 时曾涨到 0.396ms，19×→ 优化）；
   加工站 buff 投影再 +13%（6.17ms / 0.177ms）；宿舍条件/计数型技能再 +14%（6.11ms / 0.201ms，主要是构建
-  「基建内在岗干员」列表与房间计数，真实存档没有这类技能时也只在有条件的宿舍槽位上付出）。
+  「基建内在岗干员」列表与房间计数，真实存档没有这类技能时也只在有条件的宿舍槽位上付出）；
+  房间 apCost 投影再 +19%（7.33ms / 0.239ms，复用上面已解析的激活技能；首版独立重解析时 0.270ms）。
 - **加工站 buff 投影**（`crates/dtnext-rules/src/workshop.rs`）：`rooms.WORKSHOP[slotId].buff` 的官方线格式——
   `rate[W_*]`（副产品概率倍率，中性 1）、`goldFree[W_*]`（龙门币减免）、`cost`/`costRe`/`costForce`/`costDevide`
   （四类心情消耗修正，官方结构每间只有一个对象）、`recovery {type, pace, recover}`（每 N 次无副产品恢复心情）。
@@ -805,6 +814,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第十九切片（B：规则引擎）：宿舍条件/计数型技能（`&profession` 子职业计数 / `&group` 阵营术语计数 /
   `&tired` 心情阈值逐成员 / `&unfull` 未满人数 / `&lv` 宿舍等级 / `dorm_powToRecAll` 发电站数，均带
   「最多生效 N 名」上限、同组取最高；真实存档 oracle 仍 changed=0）；5 rules 测试 + 1 分片测试
+- [x] 第二十切片（B：规则引擎）：房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`
+  （点/小时 × 100 的消耗减少量；制造/贸易/人力/发电/会客；aroma -25、midn 等 +25、therex +52 逐值复现，
+  真实存档重算 0 写入；换班迁移写 0 清理旧条目、涣散归零）；2 rules 测试 + 2 分片测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE
@@ -814,8 +826,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 33、rules mood 22 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1
-  （全仓 **295 passed / 0 failed / 57 suites**，提交前实测）
+  contract 33、rules mood 24 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 + room_ap_cost 2
+  （全仓 **299 passed / 0 failed / 58 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -828,6 +840,6 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：加工站配方级心情修正（apCost 通道）、宿舍「患难之交」心情互换、
-  宿舍计数型技能额外档位、中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` 子字段、
-  `control_mp_*` 资源点家族与阈值类条件技能
+- [ ] 规则引擎后续：房间生产系数投影（`manufacture/trading/power/hire/training.buff.speed`，
+  官方值含无法从数据分离的基础项，需先找到权威口径）、加工站配方级心情结算、中枢
+  `hire.spUp{base,up}`/`sSpeed`/`roomSpeed`/`point` 子字段、`control_mp_*` 资源点家族与阈值类条件技能

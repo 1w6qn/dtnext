@@ -3,11 +3,13 @@ use std::collections::HashMap;
 
 use dtnext_data::Package;
 use dtnext_rules::{
-    assign_char, headcount_relief, normalize_room_type, parse_control_dorm_points,
+    apply_room_ap_cost_projection, assign_char, headcount_relief, normalize_room_type,
+    parse_control_dorm_points,
     parse_mood_cost_points, parse_mood_eliminate, parse_room_wide_relief_points, points_to_scale,
     recompute_char_scales, MAX_AP,
 };
 use dtnext_state::PlayerState;
+use serde_json::{json, Value};
 
 const REAL_SAVE: &str = "D:/develop/DoctorateTs/data/user/databases/1.json";
 const PKG_HASH: &str =
@@ -899,4 +901,74 @@ fn dorm_tired_skill_grants_extra_only_to_low_mood_members() {
     // 她另有一条常规 dorm_rec_all +0.15（tired[100] 本身无基础值）。
     assert_eq!(scale_of(&mut state, 1), Some(215), "满心情只吃常规 +0.15");
     assert_eq!(scale_of(&mut state, 2), Some(225), "低于 20 点额外 +0.1");
+}
+
+fn ap_cost_self(state: &mut PlayerState, room_type: &str, slot: &str) -> HashMap<i64, i64> {
+    let mut out = HashMap::new();
+    let Some(value) = state.get(&["building", "rooms", room_type, slot, "buff", "apCost", "self"]) else {
+        return out;
+    };
+    if let Some(map) = value.as_object() {
+        for (key, v) in map {
+            if let (Ok(inst), Some(v)) = (key.parse::<i64>(), v.as_i64()) {
+                out.insert(inst, v);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn room_ap_cost_projection_matches_official_save() {
+    let Some(pkg) = open_pkg() else { return };
+    let Ok(raw) = std::fs::read_to_string(REAL_SAVE) else { return };
+    let mut state = PlayerState::from_save_str(&raw).unwrap();
+    // 官方存档已经是对的：重算必须一个字段都不改。
+    let wrote = apply_room_ap_cost_projection(&mut state, &pkg).unwrap();
+    assert_eq!(wrote, 0);
+    assert_eq!(
+        ap_cost_self(&mut state, "MANUFACTURE", "slot_25"),
+        HashMap::from([(295, -25)])
+    );
+    assert_eq!(
+        ap_cost_self(&mut state, "TRADING", "slot_14"),
+        HashMap::from([(28, 25), (29, 25), (50, 25)])
+    );
+    assert_eq!(ap_cost_self(&mut state, "POWER", "slot_7"), HashMap::from([(41, 52)]));
+    assert!(ap_cost_self(&mut state, "MANUFACTURE", "slot_5").is_empty());
+    assert!(ap_cost_self(&mut state, "MEETING", "slot_36").is_empty());
+    assert!(ap_cost_self(&mut state, "TRADING", "slot_24").is_empty());
+}
+
+#[test]
+fn room_ap_cost_projection_follows_assignment_and_dispersal() {
+    let Some(pkg) = open_pkg() else { return };
+    let Ok(raw) = std::fs::read_to_string(REAL_SAVE) else { return };
+    let mut state = PlayerState::from_save_str(&raw).unwrap();
+    // 295（char_446_aroma，配方心情消耗 +0.25/h）从 slot_25 换到 slot_15。
+    let members: Vec<i64> = state
+        .get(&["building", "roomSlots", "slot_25", "charInstIds"])
+        .and_then(|v| v.as_array().cloned())
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_i64())
+        .collect();
+    let moved: Vec<Value> = members
+        .iter()
+        .map(|id| if *id == 295 { json!(-1) } else { json!(*id) })
+        .collect();
+    state
+        .set_value(&["building", "roomSlots", "slot_25", "charInstIds"], Value::Array(moved))
+        .unwrap();
+    state
+        .set_value(&["building", "roomSlots", "slot_15", "charInstIds"], json!([141, 295, 22]))
+        .unwrap();
+    recompute_char_scales(&mut state, Some(&pkg)).unwrap();
+    // 新房间按技能写 -25；旧房间的旧条目写 0 清理（delta 只能表达路径改写）。
+    assert_eq!(ap_cost_self(&mut state, "MANUFACTURE", "slot_15"), HashMap::from([(295, -25)]));
+    assert_eq!(ap_cost_self(&mut state, "MANUFACTURE", "slot_25"), HashMap::from([(295, 0)]));
+    // 涣散（ap <= 0）时技能失效 → 条目归零。
+    state.set_i64(&["building", "chars", "295", "ap"], 0).unwrap();
+    recompute_char_scales(&mut state, Some(&pkg)).unwrap();
+    assert_eq!(ap_cost_self(&mut state, "MANUFACTURE", "slot_15"), HashMap::from([(295, 0)]));
 }
