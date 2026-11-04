@@ -400,6 +400,19 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   ——`ServiceCode { code, path, kind, refs, implemented }` 静态表（348 行）+ `find(path)` + `domain(path)`，
   `implemented` 由端点表覆盖情况回填；`-Report` 打印 44 域各自的 codes/done/pct（当前 account 4/4、
   building 4/64、user 1/23、其余 0）。
+- **请求体字段级 fail-closed（B 第五步）**：名字对齐之后把**字段**也对齐。`contracts/type-map.json` 的每条映射
+  带客户端类的字段清单（含继承链，如 `BuildingAssignCharRequest { roomSlotId: string, charInstIdList: List<int> }`），
+  `contract-gen` 逐字段校验：body 里声明为 client 的字段必须在客户端请求类里找到同名 wire 名，且类型能对上
+  （`string`→string/string-or-number、`int`→i64/string-or-number、`List<int>`→i64-list、`List<string>`→string-list，
+  其余复杂类型不校验）；客户端类没有的字段必须显式 `"source": "compat"` 并写明理由。
+- 实测校验确实会咬人（负例）：把 assignChar 的 `roomSlotId` 改成 `roomSlotIDX` →
+  `body field room_slot_id (roomSlotIDX) ... is not a field of client class BuildingAssignCharRequest (client fields: roomSlotId, charInstIdList)`；
+  把 settleManufacture 的 `roomSlotIdList` 类型改成 `i64` →
+  `... declares i64 but client class BuildingSettleManufactRequest has List<string> roomSlotIdList`，两例都退出码 1。
+- `BuildingBatchChangeWorkCharRequest` 在客户端**没有任何字段**（官方换班按钮的空体），所以清单里那两个兼容字段
+  标了 `compat`——这条差异现在被数据记录，而不是埋在代码注释里。
+- 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`；
+  `contract.ps1 -Report` 追加类型映射统计（348 路径 / 173 请求+响应 / 166 未匹配 / ground truth 13/13）。
 - 当前 11 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现
   （9 个覆盖到客户端服务码）。

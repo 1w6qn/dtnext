@@ -321,6 +321,20 @@
 > `BuildingBatchChangeWorkCharRequest`、`SyncStatusRequest`→`PlayerSyncStatusRequest`、syncData 响应→`SyncDataResponse`），
 > 并生成 `dtnext_contract::types`（348 行静态表 + `find(path)`）与 `Endpoint.client_surface/client_types` 标记。
 >
+> **B 第五步（2026-11-04）：请求体字段级 fail-closed**. 名字对齐之后把字段也对齐：`contracts/type-map.json` 的每条映射
+> 带客户端类字段清单（含继承链，例如 `BuildingAssignCharRequest { roomSlotId: string, charInstIdList: List<int> }`、
+> `BuildingSettleManufactRequest { roomSlotIdList: List<string>, supplement: int }`、`UseItemRequest { instId: int, itemId: string, cnt: int }`）。
+> `contract-gen` 逐字段校验：body 里声明为 client 的字段必须在客户端请求类里存在同名 wire 名，且类型能对上
+> （`string`→string/string-or-number、`int`→i64/string-or-number、`List<int>`→i64-list、`List<string>`→string-list，
+> 其余复杂类型不校验）；客户端类没有的字段必须显式 `"source": "compat"`。
+>
+> 负例实测（两例都以退出码 1 失败，消息点名客户端类与字段清单）：把 assignChar 的 `roomSlotId` 写成 `roomSlotIDX`；
+> 把 settleManufacture 的 `roomSlotIdList` 类型写成 `i64`。
+> `BuildingBatchChangeWorkCharRequest` 在客户端没有字段（官方换班空体），清单里的 `roomSlotId`/`charInstIdList`
+> 因此标 `compat`——差异被数据记录，不再埋在代码注释里。
+> 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`，
+> 为下一步生成响应类型/编码器准备好字段契约。
+>
 > 仍未做：响应类型与编码器生成（字段清单已有，缺 JSON 编码约定与 pivot 校验）、校验器（范围/枚举）、错误码枚举；
 > 166 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点被 Cpp2Il 抹掉）。
 ### 6.3 生成质量验收

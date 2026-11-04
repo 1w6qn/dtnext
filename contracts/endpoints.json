@@ -242,7 +242,8 @@
               "slotId"
             ],
             "ty": "string",
-            "required": false
+            "required": false,
+            "source": "compat"
           },
           {
             "name": "char_inst_ids",
@@ -252,7 +253,8 @@
               "list"
             ],
             "ty": "i64-list",
-            "required": false
+            "required": false,
+            "source": "compat"
           }
         ]
       },

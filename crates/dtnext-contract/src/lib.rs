@@ -311,6 +311,48 @@ mod tests {
     }
 
     #[test]
+    fn type_map_field_specs_come_from_the_client_classes() {
+        let fields = |path: &str| -> Vec<(&'static str, &'static str)> {
+            let mapping = types::find(path).unwrap_or_else(|| panic!("{path} mapping"));
+            mapping
+                .request_fields
+                .iter()
+                .map(|field| (field.name, field.ty))
+                .collect()
+        };
+        assert_eq!(
+            fields("/building/assignChar"),
+            vec![("roomSlotId", "string"), ("charInstIdList", "List<int>")]
+        );
+        assert_eq!(
+            fields("/building/settleManufacture"),
+            vec![("roomSlotIdList", "List<string>"), ("supplement", "int")]
+        );
+        assert_eq!(
+            fields("/user/useItem"),
+            vec![("instId", "int"), ("itemId", "string"), ("cnt", "int")]
+        );
+        // 官方客户端换班请求没有字段：清单里那两个字段必须显式标 compat。
+        assert!(fields("/building/batchChangeWorkChar").is_empty());
+
+        let sync_data = types::find("/account/syncData").expect("syncData mapping");
+        assert_eq!(
+            sync_data
+                .response_fields
+                .iter()
+                .map(|field| (field.name, field.ty))
+                .collect::<Vec<_>>(),
+            vec![("user", "JObject"), ("result", "int"), ("ts", "long")]
+        );
+        let login = types::find("/account/login").expect("login mapping");
+        assert!(login
+            .request_fields
+            .iter()
+            .any(|field| field.name == "token" && field.ty == "string"));
+        assert_eq!(login.response, Some("LoginResponse"));
+    }
+
+    #[test]
     fn routing_lookup_uses_method_and_path() {
         let general = find_endpoint(Method::Get, "/general/v1/server_time").expect("GET server_time");
         assert_eq!(general.handler, Some(Handler::ServerTime));

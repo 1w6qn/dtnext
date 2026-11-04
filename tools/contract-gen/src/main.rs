@@ -156,6 +156,15 @@ struct TypeRefDef {
     confidence: String,
     #[serde(default)]
     base: Option<String>,
+    #[serde(default)]
+    fields: Vec<FieldInfoDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct FieldInfoDef {
+    name: String,
+    #[serde(default)]
+    ty: String,
 }
 
 
@@ -178,6 +187,9 @@ struct FieldDef {
     ty: String,
     #[serde(default)]
     required: bool,
+    /// client（默认，必须是客户端类字段）| compat（客户端类没有该字段，为兼容其它客户端保留）。
+    #[serde(default)]
+    source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +265,15 @@ impl FieldTy {
             Self::StringList => "Option<Vec<String>>",
         }
     }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Str => "string",
+            Self::StrOrNumber => "string-or-number",
+            Self::I64 => "i64",
+            Self::I64List => "i64-list",
+            Self::StringList => "string-list",
+        }
+    }
     fn accessor(self, required: bool) -> &'static str {
         match (self, required) {
             (Self::Str, false) => "string",
@@ -292,6 +313,8 @@ struct FieldRow {
     wire: Vec<String>,
     ty: FieldTy,
     required: bool,
+    /// 是否必须在客户端请求类里存在同名字段。
+    client: bool,
 }
 #[derive(Debug, Clone, Deserialize)]
 struct EndpointDef {
@@ -480,11 +503,21 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                         // 参考实现里这些字段都不是必填；留着以防以后写错。
                         bail!("required string-or-number field is not supported: {}", f.name);
                     }
+                    let client = match f.source.as_deref() {
+                        None | Some("client") => true,
+                        Some("compat") => false,
+                        Some(other) => bail!(
+                            "body field {} in {} has unsupported source: {other}",
+                            f.name,
+                            e.path
+                        ),
+                    };
                     fields.push(FieldRow {
                         name: f.name.clone(),
                         wire: f.wire.clone(),
                         ty: FieldTy::parse(&f.ty)?,
                         required: f.required,
+                        client,
                     });
                 }
                 if mode == GenBodyMode::StrictObject && fields.is_empty() {
@@ -616,6 +649,77 @@ fn build_surface(surface: &SurfaceFile, rows: &[Row]) -> Result<Vec<SurfaceRow>>
     Ok(out)
 }
 
+/// 请求体字段校验（fail-closed）：body 里声明为 client 的字段必须能在客户端请求类里找到同名字段，
+/// 且类型能对上客户端字段类型（string/int/List<int>/List<string>）；客户端类没有的字段必须显式标
+/// source = compat（例如官方客户端空体的 batchChangeWorkChar，其它客户端仍可能带字段）。
+fn check_body_fields(row: &Row, request: &TypeRefDef) -> Result<()> {
+    let Some(body) = row.body.as_ref() else {
+        return Ok(());
+    };
+    for field in &body.fields {
+        if !field.client {
+            continue;
+        }
+        let matched = request
+            .fields
+            .iter()
+            .find(|client| field.wire.iter().any(|wire| wire == &client.name));
+        let Some(client) = matched else {
+            bail!(
+                "body field {} ({}) in {} is not a field of client class {} (client fields: {}); \
+                 mark it \"source\": \"compat\" if it is deliberate",
+                field.name,
+                field.wire.join("|"),
+                row.path,
+                request.class,
+                client_field_names(request)
+            );
+        };
+        if let Some(allowed) = allowed_field_types(&client.ty) {
+            if !allowed.contains(&field.ty) {
+                bail!(
+                    "body field {} in {} declares {} but client class {} has {} {}",
+                    field.name,
+                    row.path,
+                    field.ty.as_str(),
+                    request.class,
+                    client.ty,
+                    client.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn allowed_field_types(client_ty: &str) -> Option<&'static [FieldTy]> {
+    const STR: &[FieldTy] = &[FieldTy::Str, FieldTy::StrOrNumber];
+    const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StrOrNumber];
+    const INT_LIST: &[FieldTy] = &[FieldTy::I64List];
+    const STR_LIST: &[FieldTy] = &[FieldTy::StringList];
+    match client_ty.trim() {
+        "string" => Some(STR),
+        "int" | "long" | "short" | "byte" | "uint" | "ulong" => Some(INT),
+        "List<int>" | "List<long>" | "List<short>" => Some(INT_LIST),
+        "List<string>" => Some(STR_LIST),
+        _ => None,
+    }
+}
+
+fn client_field_names(request: &TypeRefDef) -> String {
+    let names: Vec<&str> = request
+        .fields
+        .iter()
+        .take(12)
+        .map(|field| field.name.as_str())
+        .collect();
+    if names.is_empty() {
+        "(none)".to_string()
+    } else {
+        names.join(", ")
+    }
+}
+
 /// 类型名校验（fail-closed）：声明为 client 的端点，其 request/response 类名与响应 envelope
 /// 必须与客户端类型映射一致；服务端自有类型必须显式标 type_source = internal。
 fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()> {
@@ -657,7 +761,9 @@ fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()> {
         }
         if let Some(declared) = row.request.as_ref() {
             match entry.request.as_ref() {
-                Some(request) if &request.class == declared => {}
+                Some(request) if &request.class == declared => {
+                    check_body_fields(row, request)?;
+                }
                 Some(request) => bail!(
                     "endpoint {} declares request {} but the client contract is {} ({})",
                     row.path,
@@ -702,7 +808,12 @@ fn alias_paths(surface: &[SurfaceRow]) -> Vec<&str> {
         .collect()
 }
 
-fn print_report(surface: &[SurfaceRow], rows: &[Row], file: &SurfaceFile) -> Result<()> {
+fn print_report(
+    surface: &[SurfaceRow],
+    rows: &[Row],
+    file: &SurfaceFile,
+    type_map: &TypeMapFile,
+) -> Result<()> {
     let covered = surface.iter().filter(|code| code.implemented).count();
     let implemented = rows.iter().filter(|row| row.implemented).count();
     println!("contract-gen surface report (schema v{})", file.version);
@@ -716,6 +827,15 @@ fn print_report(surface: &[SurfaceRow], rows: &[Row], file: &SurfaceFile) -> Res
     );
     println!("  endpoints: {} declared / {} implemented", rows.len(), implemented);
     println!("  covered service codes: {covered}");
+    println!(
+        "  type map: {} paths / {} request+response / {} unmatched / ground truth {}/{} bind pairs (source: {})",
+        type_map.mappings.len(),
+        type_map.stats.both,
+        type_map.stats.unmatched,
+        type_map.stats.bind_hits,
+        type_map.stats.bind_pairs,
+        type_map.source
+    );
     println!();
     let mut domains: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for code in surface {
@@ -845,15 +965,33 @@ fn render(
 }
 
 /// 生成 types 模块：客户端路径 -> 请求/响应类 + 由响应基类推出的 envelope。
+fn render_fields(reference: Option<&TypeRefDef>) -> String {
+    let Some(reference) = reference else {
+        return "[]".to_string();
+    };
+    let mut out = String::from("[");
+    for field in &reference.fields {
+        out.push_str(&format!(
+            "FieldSpec {{ name: {:?}, ty: {:?} }}, ",
+            field.name, field.ty
+        ));
+    }
+    out.push(']');
+    out
+}
+
 fn render_types(type_map: &TypeMapFile, out: &mut String) {
     out.push_str("\n/// 客户端路径 -> 请求/响应类映射（contracts/type-map.json 生成）。\n");
     out.push_str("pub mod types {\n");
     out.push_str("    use crate::EnvelopeKind;\n\n");
     out.push_str("    #[derive(Debug)]\n");
+    out.push_str("    pub struct FieldSpec {\n        pub name: &'static str,\n        pub ty: &'static str,\n    }\n\n");
+    out.push_str("    #[derive(Debug)]\n");
     out.push_str("    pub struct TypeMapping {\n");
     out.push_str("        pub path: &'static str,\n        pub request: Option<&'static str>,\n");
     out.push_str("        pub response: Option<&'static str>,\n        pub response_base: Option<&'static str>,\n");
-    out.push_str("        pub envelope: EnvelopeKind,\n        pub confidence: &'static str,\n    }\n\n");
+    out.push_str("        pub envelope: EnvelopeKind,\n        pub confidence: &'static str,\n");
+    out.push_str("        pub request_fields: &'static [FieldSpec],\n        pub response_fields: &'static [FieldSpec],\n    }\n\n");
     out.push_str(&format!(
         "    pub const MAPPING_COUNT: usize = {};\n\n",
         type_map.mappings.len()
@@ -885,9 +1023,11 @@ fn render_types(type_map: &TypeMapFile, out: &mut String) {
             .or(entry.request.as_ref())
             .map(|reference| reference.confidence.as_str())
             .unwrap_or("");
+        let request_fields = render_fields(entry.request.as_ref());
+        let response_fields = render_fields(entry.response.as_ref());
         out.push_str(&format!(
-            "        TypeMapping {{ path: {:?}, request: {}, response: {}, response_base: {}, envelope: {}, confidence: {:?} }},\n",
-            entry.path, request, response, response_base, envelope, confidence
+            "        TypeMapping {{ path: {:?}, request: {}, response: {}, response_base: {}, envelope: {}, confidence: {:?}, request_fields: &{}, response_fields: &{} }},\n",
+            entry.path, request, response, response_base, envelope, confidence, request_fields, response_fields
         ));
     }
     out.push_str("    ];\n\n");
@@ -1019,7 +1159,7 @@ fn main() -> Result<()> {
     validate_types(&rows, &type_map)?;
 
     if args.report {
-        return print_report(&surface, &rows, &surface_file);
+        return print_report(&surface, &rows, &surface_file, &type_map);
     }
 
     let rendered = render(&manifest, &surface, surface_file.version, &type_map)?;
