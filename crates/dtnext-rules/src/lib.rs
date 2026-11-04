@@ -10,6 +10,7 @@ pub mod manufacture;
 pub mod mood;
 pub mod reset;
 pub mod room;
+pub mod workshop;
 
 pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
@@ -40,6 +41,9 @@ pub use room::{
     add_preset_queue, assign_char, batch_change_work_char, batch_rest_char, delete_preset_queue,
     edit_preset_queue, room_capacity, use_one_preset_queue, AssignOutcome, AssignReject,
     BatchOutcome, PresetQueueOutcome, RestOutcome, UsePresetOutcome, FULL_AP,
+};
+pub use workshop::{
+    apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,
 };
 
 

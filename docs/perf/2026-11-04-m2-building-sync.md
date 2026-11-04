@@ -828,3 +828,59 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
   WAL 重放，`syncData` 仍是互换后的值（32 号 8,640,000、菲亚梅塔 1000）。
 - 全仓 `cargo test --workspace`：**284 passed / 0 failed / 54 suites**（17 rules mood + 4 shard mood_scale）；
   SMOKE-BUILDING 等冒烟回归全部通过，identity 193,017B / wire 27,915B 不变。
+
+## B 第六切片：加工站 buff 投影（`rooms.WORKSHOP[slotId].buff`）
+
+### 语义（参考实现 `workshop-buff.ts`）
+
+加工站的房间 buff 由进驻干员的 WORKSHOP 技能投影而来。技能行带 `Targets`（`F_BUILDING` / `F_EVOLVE` /
+`F_SKILL` / `F_ASC`），投影时换算成 `W_*` 键；一条技能有多个目标时，各结构的 `type` 取第一个目标。
+
+| 字段 | 来源子句 | 写入 |
+| --- | --- | --- |
+| `rate[W_*]` | 「副产品的产出概率 +X%」（子句内不含「每」） | 中性 1 乘 `1 + X/100` |
+| `goldFree[W_*]` | 「减免龙门币消耗」 | 置 1（其余键保持中性 0） |
+| `costForce {type,cost}` | 「心情消耗恒定为 X」 | 固定值 |
+| `costDevide {type,limit,denominator}` | 「心情消耗为 N 以上的配方全部除以 X」 | 分档除数 |
+| `cost {type,limit,reduction}` | 「心情消耗为 N 的配方全部 ±X」（无「以上」） | 分档减量 |
+| `costRe {type,from,change}` | 「心情消耗为 N 以上的配方全部 ±X」 | 分档增量（±） |
+| `recovery {type,pace,recover}` | 「每 N 次加工没有产出副产品」 | 恢复规则占位 |
+
+中性结构与真实官方存档逐字段一致：`rate` 5 键全 1、`cost/costRe/costForce/costDevide/recovery` 空对象、
+`frate []`、`goldFree {W_EVOLVE: 0}`、`fFix {asRarity: {}}`、`activeBonus {}`、
+`apRate {all: {"2880000": 1}}`、`costFormula: null`——**参考实现的中性结构与官方存档不同**
+（那里是 `goldFree {}`、`apRate {}`、`costFormula {formulaIds:[],reduction:0}`），本实现按官方线格式写。
+
+未投影：`frate`、`fFix`、`activeBonus`、`costFormula`，以及条件/资源点/计数型家族
+（`formula_dorm`、`formula_drop`、`&ext`、`formula_frost`、`formula_rub`、`formula_cost5`、`formula_cost&dorm`）。
+加工站配方级心情结算（`apCost` 通道）与 `recovery` 的实际生效仍未做（加工站端点尚未实现）。
+
+### 真实存档对拍
+
+真实存档 `rooms.WORKSHOP` 只有 slot_32（L3、`charInstIds: [-1]`、生产状态 `state: 2`），官方 buff 就是中性结构。
+全量重算（`apply_workshop_projection`）后 **changed = 0**：写回值与官方值逐字段相同，再跑一次仍 0。
+
+### 合成用例（真实内容包，真实 charId）
+
+| 干员 | 技能 | 投影结果 |
+| --- | --- | --- |
+| char_003_kalts | `workshop_proc_probability[040]` 任意材料 +70% | `rate` 四个 `W_*` = 1.7，`all` 保持 1 |
+| char_311_mudrok | `workshop_formula_cost4[000]` 恒定 2（F_EVOLVE） | `costForce {W_EVOLVE, 2}` |
+| char_248_mgllan | `workshop_formula_cost[000]` 4 以上 -2（四类目标） | `costRe {W_BUILDING, 4, -2}` |
+| char_421_crow | `workshop_formula_cost3[000]` 技巧概要 2 -1 | `cost {W_SKILL, 2, 1}` |
+| char_4067_lolxh | `workshop_formula_lolxh[000]` 4 以上除以 4 | `costDevide {W_BUILDING, 4, 4}` |
+| char_293_thorns | `workshop_formula_recovery[000]` 每 2 次无产出恢复 | `recovery {W_BUILDING, 2, 0}` |
+| char_423_blemsh | `workshop_formula_free[000]` 减免龙门币（F_EVOLVE） | `goldFree {W_EVOLVE: 1}` |
+| char_2014_nian | `workshop_formula_cost[010]`「相应配方全部 +2」 | 不投影（保持中性） |
+
+### 验证
+
+- `crates/dtnext-rules/tests/workshop.rs` 4 个：中性结构对拍（真实存档 changed=0、再跑仍 0）、
+  派驻 kalts 后 rate 倍率、六类技能家族各自字段、未支持家族保持中性形状。
+- `crates/dtnext-shard/tests/workshop_buff.rs` 1 个：初始 `syncData` 中性 → `assignChar [224]` 的 delta 带
+  `building.rooms.WORKSHOP.slot_32.buff.rate` 四键 1.7、`all` 仍 1 → 撤下恢复 1 → 再派驻后 drop（崩溃语义）
+  重建，WAL 重放后 `syncData` 仍是 1.7（投影由规则重算得到，不依赖快照推演）。
+- 全仓 `cargo test --workspace`：**289 passed / 0 failed / 56 suites**；SMOKE-BUILDING 等冒烟全通过。
+- 成本（`mood_bench`，release、真实存档）：首次 6.17 ms（首次解析 building/roomSlots/troop 分区）、
+  稳态 **0.177 ms/次**（第五切片 0.156 ms → 加工站投影 +13%；每间加工站取进驻干员、解析其 WORKSHOP
+  技能并逐字段比较，真实存档只有一间加工站，开销约 20 µs）。

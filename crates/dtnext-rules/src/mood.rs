@@ -32,7 +32,10 @@
 //!   与列表中「前一位」互换 `ap`（`apply_dorm_mood_exchange`）。
 //! - 宿舍 `dorm_recExcludeOther`（自身 +N/时、且无法获得其他来源恢复）：按独占口径只取自身点数，
 //!   不再叠加结构基础/氛围/中枢/其他宿舍技能（官方描述语义；参考实现把它当 all 处理会多算）。
-//! - 加工站配方级心情修正（apCost 通道）、宿舍计数型技能额外档位、中枢
+//! - 加工站房间 buff 投影（`rooms.WORKSHOP[slotId].buff`）在 `crate::workshop` 里：
+//!   副产品概率倍率 / 龙门币减免 / 四类心情消耗修正 / 心情恢复规则，随换班一起刷新；
+//!   加工站的配方级心情结算（apCost 通道）仍未实现。
+//! - 宿舍计数型技能额外档位、中枢
 //!   `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段、资源点（热情值）倍率与阈值类条件技能
 //!   （若/小于/指定干员入驻）尚未实现。
 use std::collections::{HashMap, HashSet};
@@ -73,6 +76,8 @@ pub struct ActiveBuff {
     pub room_type: Option<i64>,
     pub cond_level: i64,
     pub cond_phase: i64,
+    /// 适用配方类型（`F_*`；加工站投影换算为 `W_*`）；空 = 不限。
+    pub targets: Vec<String>,
 }
 
 /// 工作房是否消耗心情（CONTROL/TRAINING/其他不消耗）。
@@ -247,12 +252,21 @@ pub fn active_buffs(
                     continue;
                 }
             }
+            let mut targets = Vec::new();
+            if let Some(list) = buff.list("Targets") {
+                for k in 0..list.len() {
+                    if let Some(target) = list.str(k) {
+                        targets.push(target.to_string());
+                    }
+                }
+            }
             out.push(ActiveBuff {
                 buff_id: buff_id.to_string(),
                 description: buff.str("Description").unwrap_or_default().to_string(),
                 room_type: buff_room,
                 cond_level,
                 cond_phase,
+                targets,
             });
         }
     }
@@ -718,6 +732,10 @@ pub fn recompute_char_scales(
             control_projection_from_active(&members, &active, package, dorm_global, &occupancy);
         write_control_projection(state, control_slot.as_str(), &projection)?;
     }
+
+    // 加工站房间 buff 投影（跟心情档位无关，但同样只依赖进驻干员，随换班一起刷新）。
+    crate::workshop::apply_workshop_projection(state, package)?;
+
     Ok(MoodOutcome { changed, considered })
 }
 

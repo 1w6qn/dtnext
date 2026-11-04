@@ -517,16 +517,27 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   合成用例：kalts/amiya/lmlee/ascln → 0.02/0.07/0.25/0.05，hsgma2 与陈同驻 → 0.03，
   svash2 + 3 名谢拉格干员的贸易站 → 0.10；真实存档四个字段重算回 0（响应体积不变）。
   生产系数只做投影、不改生产结算：制造站累计读存档房间 `buff.speed`（官方存档已含中枢加成）。
+- **加工站 buff 投影**（`crates/dtnext-rules/src/workshop.rs`）：`rooms.WORKSHOP[slotId].buff` 按官方线格式写——
+  `rate[W_*]`（副产品概率倍率，中性 1）、`goldFree[W_*]`（龙门币减免）、`cost`/`costRe`/`costForce`/`costDevide`
+  （四类心情消耗修正，官方每间只有一个对象）、`recovery {type, pace, recover}`（每 N 次无副产品恢复心情）。
+  技能取自进驻干员的 WORKSHOP buff（`Targets` 的 `F_BUILDING/F_EVOLVE/F_SKILL/F_ASC` 换算成 `W_*`，
+  多目标时结构的 `type` 取第一个）。中性结构逐字段对齐真实存档（`goldFree {W_EVOLVE: 0}`、
+  `apRate {all:{"2880000":1}}`、`costFormula: null`、`fFix {asRarity:{}}`），真实存档 slot_32 空槽重算 **0 写入**。
+  合成用例（真实内容包）：kalts 任意材料 +70% → 四个 `W_*` rate = 1.7、`all` 保持 1；mudrok →
+  `costForce {W_EVOLVE, 2}`；mgllan → `costRe {W_BUILDING, 4, -2}`；crow → `cost {W_SKILL, 2, 1}`；
+  lolxh → `costDevide {W_BUILDING, 4, 4}`；thorns → `recovery {W_BUILDING, 2, 0}`；blemsh → `goldFree.W_EVOLVE = 1`。
+  未投影：`frate`/`fFix`/`activeBonus`/`costFormula` 与条件、资源点、计数型技能（`formula_dorm`/`formula_drop`/
+  `&ext`/`formula_frost`/`formula_rub`/`formula_cost5`/`formula_cost&dorm`）；加工站配方级心情结算（apCost 通道）仍未做。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
-- **成本**：稳态 0.155–0.176 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次）；
+- **成本**：稳态 0.155–0.177 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次；
+  加工站 buff 投影再 +13%）；
   首次 5.5–7.4 ms（机器噪声区间；首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）。
-- **未实现**：加工站配方级心情修正（apCost 通道）、宿舍「患难之交」心情互换、
-  宿舍计数型技能（`&profession`/`&tired` 额外档位）、中枢 `hire.spUp{base,up}` 与
+- **未实现**：加工站配方级心情结算（apCost 通道）、宿舍计数型技能（`&profession`/`&tired` 额外档位）、中枢 `hire.spUp{base,up}` 与
   `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）未建模。
 
