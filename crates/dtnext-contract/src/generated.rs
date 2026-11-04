@@ -1283,3 +1283,152 @@ pub mod request {
         }
     }
 }
+
+/// 响应体编码：字段顺序/种类来自契约，花括号与逗号由运行时统一拼。
+pub mod response {
+    use crate::encode::{body, Part};
+
+    /// /account/syncPushMessage 的响应体（成功状态 200）。
+    pub fn sync_push_message_body(now: i64, next: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("now", Part::I64(now)),
+            ("next", Part::I64(next)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /account/syncStatus 的响应体（成功状态 200）。
+    pub fn sync_status_body(ts: i64, result: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("ts", Part::I64(ts)),
+            ("result", Part::Json(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/addPresetQueue 的响应体（成功状态 200）。
+    pub fn add_preset_queue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/assignChar 的响应体（成功状态 200）。
+    pub fn assign_char_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/batchChangeWorkChar 的响应体（成功状态 202）。
+    pub fn batch_change_work_char_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/batchRestChar 的响应体（成功状态 200）。
+    pub fn batch_rest_char_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/buildRoom 的响应体（成功状态 200）。
+    pub fn build_room_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/changeBGM 的响应体（成功状态 200）。
+    pub fn change_bgm_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/changeManufactureSolution 的响应体（成功状态 200）。
+    pub fn change_manufacture_solution_body(change: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("change", Part::Bool(change)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/completeUpgradeRoom 的响应体（成功状态 202）。
+    pub fn complete_upgrade_room_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/degradeRoom 的响应体（成功状态 200）。
+    pub fn degrade_room_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/deletePresetQueue 的响应体（成功状态 200）。
+    pub fn delete_preset_queue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/editPresetQueue 的响应体（成功状态 200）。
+    pub fn edit_preset_queue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/setBuildingAssist 的响应体（成功状态 200）。
+    pub fn set_building_assist_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/settleManufacture 的响应体（成功状态 200）。
+    pub fn settle_manufacture_body(supplement: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("supplement", Part::I64(supplement)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/sync 的响应体（成功状态 200）。
+    pub fn building_sync_body(ts: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("ts", Part::I64(ts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/upgradeRoom 的响应体（成功状态 200）。
+    pub fn upgrade_room_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/useOnePresetQueue 的响应体（成功状态 202）。
+    pub fn use_one_preset_queue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/useItem 的响应体（成功状态 200）。
+    pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// 生成的响应体编码函数数量。
+    pub const RESPONSE_COUNT: usize = 19;
+}

@@ -56,7 +56,23 @@
       "source": "client-observed",
       "handler": "sync-push-message",
       "auth": true,
-      "type_source": "internal"
+      "type_source": "internal",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "now",
+            "kind": "i64"
+          },
+          {
+            "name": "next",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "account/syncStatus",
@@ -70,7 +86,24 @@
       "state": "implemented",
       "source": "client-observed",
       "handler": "sync-status",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "ts",
+            "kind": "i64"
+          },
+          {
+            "name": "result",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "/general/v1/server_time",
@@ -125,7 +158,15 @@
         ]
       },
       "handler": "add-preset-queue",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/assignChar",
@@ -160,7 +201,15 @@
         ]
       },
       "handler": "assign-char",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/batchChangeWorkChar",
@@ -200,7 +249,15 @@
         ]
       },
       "handler": "batch-change-work-char",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/batchRestChar",
@@ -230,7 +287,15 @@
         ]
       },
       "handler": "batch-rest-char",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/buildRoom",
@@ -265,7 +330,15 @@
         ]
       },
       "handler": "build-room",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/changeBGM",
@@ -296,7 +369,15 @@
         ]
       },
       "handler": "change-bgm",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/changeManufactureSolution",
@@ -339,7 +420,19 @@
         ]
       },
       "handler": "change-manufacture-solution",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "change",
+            "kind": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/completeUpgradeRoom",
@@ -357,7 +450,15 @@
         "fields": []
       },
       "handler": "complete-upgrade-room",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/degradeRoom",
@@ -392,7 +493,15 @@
         ]
       },
       "handler": "degrade-room",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/deletePresetQueue",
@@ -430,7 +539,15 @@
         ]
       },
       "handler": "delete-preset-queue",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/editPresetQueue",
@@ -478,7 +595,15 @@
         ]
       },
       "handler": "edit-preset-queue",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/setBuildingAssist",
@@ -513,7 +638,15 @@
         ]
       },
       "handler": "set-building-assist",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/settleManufacture",
@@ -548,7 +681,19 @@
         ]
       },
       "handler": "settle-manufacture",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "supplement",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/sync",
@@ -562,7 +707,19 @@
       "state": "implemented",
       "source": "traffic-top",
       "handler": "building-sync",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "ts",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/upgradeRoom",
@@ -597,7 +754,15 @@
         ]
       },
       "handler": "upgrade-room",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/useOnePresetQueue",
@@ -626,7 +791,15 @@
         ]
       },
       "handler": "use-one-preset-queue",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "/general/v1/server_time",
@@ -689,7 +862,19 @@
         ]
       },
       "handler": "use-item",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

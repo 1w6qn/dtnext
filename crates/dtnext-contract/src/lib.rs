@@ -3,15 +3,16 @@
 //! 客户端路径 -> 请求/响应类映射由 contracts/type-map.json 生成到 `generated::types`。
 //!
 //! 目标（design §6）：请求/响应类型、校验器、编码器都由客户端契约生成；
-//! 当前已生成端点表、请求体解析（含值域校验）、路由/handler 注册表、服务码覆盖表与类型映射表。
+//! 当前已生成端点表、请求体解析（含值域校验）、路由/handler 注册表、响应体编码器、服务码覆盖表与类型映射表。
 
 pub mod body;
+pub mod encode;
 pub mod generated;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
-    all, errors, find_by_path, find_by_service, find_endpoint, implemented, request, surface,
-    types, Endpoint, EnvelopeKind, Handler, Method,
+    all, errors, find_by_path, find_by_service, find_endpoint, implemented, request, response,
+    surface, types, Endpoint, EnvelopeKind, Handler, Method,
 };
 
 #[cfg(test)]
@@ -911,5 +912,52 @@ mod tests {
                 .supplement,
             Some(-1)
         );
+    }
+    /// 生成的响应体编码器必须逐字节复刻旧实现的信封（字段顺序来自契约 manifest）。
+    #[test]
+    fn generated_response_bodies_match_the_legacy_wire_bytes() {
+        use crate::encode::EMPTY_DELTA;
+        assert_eq!(response::RESPONSE_COUNT, 19);
+
+        let empty_delta = r#"{"playerDataDelta":{"modified":{},"deleted":{}}}"#;
+        assert_eq!(response::assign_char_body(EMPTY_DELTA), empty_delta.as_bytes());
+        assert_eq!(
+            response::batch_change_work_char_body(EMPTY_DELTA),
+            empty_delta.as_bytes()
+        );
+        assert_eq!(
+            response::build_room_body(EMPTY_DELTA),
+            empty_delta.as_bytes()
+        );
+        assert_eq!(
+            response::building_sync_body(1_760_000_000, EMPTY_DELTA),
+            br#"{"ts":1760000000,"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::sync_status_body(1_760_000_000, b"{}", EMPTY_DELTA),
+            br#"{"ts":1760000000,"result":{},"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::sync_push_message_body(1_760_000_000, 1_760_000_060, EMPTY_DELTA),
+            br#"{"now":1760000000,"next":1760000060,"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::settle_manufacture_body(2, EMPTY_DELTA),
+            br#"{"supplement":2,"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::use_item_body(b"[]", EMPTY_DELTA),
+            br#"{"items":[],"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+        assert_eq!(
+            response::change_manufacture_solution_body(false, EMPTY_DELTA),
+            br#"{"change":false,"playerDataDelta":{"modified":{},"deleted":{}}}"#
+        );
+
+        // 非空 delta 必须原样嵌入（不重复包裹/不加引号）。
+        let delta = br#""modified":{"building":{"roomSlots":{}}},"deleted":{}"#;
+        let body = response::assign_char_body(delta);
+        let parsed: serde_json::Value = serde_json::from_slice(&body).expect("valid json");
+        assert!(parsed["playerDataDelta"]["modified"]["building"]["roomSlots"].is_object());
     }
 }

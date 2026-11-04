@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dtnext_contract::errors;
+use dtnext_contract::encode::EMPTY_DELTA;
+use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::{BuildingConstants, ManufactFormula, RuleError};
 use dtnext_state::PlayerState;
@@ -2075,6 +2076,7 @@ impl PlayerWorker {
         formulas: &HashMap<String, ManufactFormula>,
         constants: &BuildingConstants,
     ) -> Result<ShardReply> {
+
         if self.building_ticked_ts != Some(ts) {
             building::tick(&mut self.player, formulas, constants, ts)?;
             self.building_ticked_ts = Some(ts);
@@ -2084,74 +2086,51 @@ impl PlayerWorker {
             if cache.ts == ts && cache.version == version {
                 if accept_gzip {
                     if let Some(gz) = &cache.gzip {
-                        return Ok(ShardReply {
-                            bytes: gz.clone(),
-                            gzip: true,
-                        });
+                        return Ok(ShardReply { bytes: gz.clone(), gzip: true });
                     }
                 } else {
-                    return Ok(ShardReply {
-                        bytes: cache.identity.clone(),
-                        gzip: false,
-                    });
+                    return Ok(ShardReply { bytes: cache.identity.clone(), gzip: false });
                 }
             }
         }
         // 无论 tick 是否改动，modified.building（完整分区）与 modified.event.building
         // 都必须随响应下发：客户端据此渲染房间倒计时并调度下一次 sync。
         let forced: [&[&str]; 2] = [&["building"], &["event", "building"]];
-        let delta = match self.player.take_delta_json_with_forced(&forced) {
-            Some(json) => json[1..json.len() - 1].to_string(),
-            None => r#""playerDataDelta":{"modified":{},"deleted":{}}"#.to_string(),
+        let part = match self.player.take_delta_json_with_forced(&forced) {
+            Some(json) => delta_part(&json).unwrap_or_else(|| {
+                tracing::warn!("unexpected forced delta shape; falling back to empty delta");
+                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+            }),
+            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
         };
-        let ts_text = ts.to_string();
-        let mut body = Vec::with_capacity(delta.len() + 48);
-        body.extend_from_slice(b"{\"ts\":");
-        body.extend_from_slice(ts_text.as_bytes());
-        body.push(b',');
-        body.extend_from_slice(delta.as_bytes());
-        body.push(b'}');
-        let identity = Bytes::from(body);
+        let identity = Bytes::from(response::building_sync_body(ts, part.as_bytes()));
         let gzip = if accept_gzip {
             gzip_compress(&identity).ok().map(Bytes::from)
         } else {
             None
         };
         let reply = match &gzip {
-            Some(gz) => ShardReply {
-                bytes: gz.clone(),
-                gzip: true,
-            },
-            None => ShardReply {
-                bytes: identity.clone(),
-                gzip: false,
-            },
+            Some(gz) => ShardReply { bytes: gz.clone(), gzip: true },
+            None => ShardReply { bytes: identity.clone(), gzip: false },
         };
-        self.building_cache = Some(BodyCache {
-            ts,
-            version,
-            identity,
-            gzip,
-        });
+        self.building_cache = Some(BodyCache { ts, version, identity, gzip });
         Ok(reply)
     }
 
     fn sync_status_reply(&mut self, ts: i64) -> ShardReply {
-        let mut body = format!(r#"{{"ts":{},"result":{{}},"#, ts);
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+
+        let part = self.take_delta_part();
         ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::sync_status_body(ts, b"{}", part.as_bytes())),
             gzip: false,
         }
     }
 
     fn sync_push_message_reply(&mut self, ts: i64) -> ShardReply {
-        let mut body = format!(r#"{{"now":{},"next":{},"#, ts, ts + 60);
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+
+        let part = self.take_delta_part();
         ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::sync_push_message_body(ts, ts + 60, part.as_bytes())),
             gzip: false,
         }
     }
@@ -2166,13 +2145,12 @@ impl PlayerWorker {
         supplement: i64,
         formulas: &HashMap<String, ManufactFormula>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome =
             dtnext_rules::settle_manufacture(&mut self.player, formulas, room_slot_ids, supplement, ts)?;
-        let mut body = format!(r#"{{"supplement":{},"#, outcome.rooms);
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::settle_manufacture_body(outcome.rooms as i64, part.as_bytes())),
             gzip: false,
         })
     }
@@ -2184,6 +2162,7 @@ impl PlayerWorker {
         char_inst_ids: &[i64],
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome =
             dtnext_rules::assign_char(&mut self.player, package, room_slot_id, char_inst_ids)?;
         if let Some(reject) = outcome.reject {
@@ -2193,11 +2172,9 @@ impl PlayerWorker {
                 "assignChar rejected; returning empty delta"
             );
         }
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::assign_char_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2211,6 +2188,7 @@ impl PlayerWorker {
         char_inst_ids: Option<&[i64]>,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::batch_change_work_char(
             &mut self.player,
             package,
@@ -2223,11 +2201,9 @@ impl PlayerWorker {
             slots = ?outcome.changed_slots,
             "batchChangeWorkChar applied"
         );
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::batch_change_work_char_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2238,6 +2214,7 @@ impl PlayerWorker {
         char_inst_ids: Option<&[i64]>,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::batch_rest_char(&mut self.player, package, char_inst_ids)?;
         tracing::info!(
             removed = outcome.removed,
@@ -2245,11 +2222,9 @@ impl PlayerWorker {
             changed = outcome.changed,
             "batchRestChar applied"
         );
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::batch_rest_char_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2260,6 +2235,7 @@ impl PlayerWorker {
         room_slot_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome =
             dtnext_rules::use_one_preset_queue(&mut self.player, package, room_slot_id)?;
         tracing::info!(
@@ -2268,11 +2244,9 @@ impl PlayerWorker {
             chars = ?outcome.char_inst_ids,
             "useOnePresetQueue applied"
         );
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::use_one_preset_queue_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2291,7 +2265,11 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "addPresetQueue applied"
         );
-        self.preset_queue_body()
+                let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::add_preset_queue_body(part.as_bytes())),
+            gzip: false,
+        })
     }
 
     /// 模块 #2：/building/deletePresetQueue —— 按下标删除，响应 {playerDataDelta}（HTTP 200）。
@@ -2308,7 +2286,11 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "deletePresetQueue applied"
         );
-        self.preset_queue_body()
+                let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::delete_preset_queue_body(part.as_bytes())),
+            gzip: false,
+        })
     }
 
     /// 模块 #2：/building/editPresetQueue —— 覆盖指定下标，响应 {playerDataDelta}（HTTP 200）。
@@ -2327,7 +2309,11 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "editPresetQueue applied"
         );
-        self.preset_queue_body()
+                let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::edit_preset_queue_body(part.as_bytes())),
+            gzip: false,
+        })
     }
 
     /// 模块 #2：/building/changeBGM —— 未知音乐按参考实现回 400（BGM_UNKNOWN，body 来自契约）。
@@ -2339,7 +2325,11 @@ impl PlayerWorker {
             return Err(business_error(errors::BGM_UNKNOWN));
         }
         tracing::info!(music = music_id, changed = outcome.changed, "changeBGM applied");
-        self.delta_body()
+                let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_bgm_body(part.as_bytes())),
+            gzip: false,
+        })
     }
 
     /// 模块 #2：/building/setBuildingAssist —— 未知实例按参考实现回 400（CHAR_INST_NOT_FOUND）。
@@ -2351,31 +2341,15 @@ impl PlayerWorker {
             return Err(business_error(errors::CHAR_INST_NOT_FOUND));
         }
         tracing::info!(slot = slot_type, inst = char_inst_id, changed = outcome.changed, "setBuildingAssist applied");
-        self.delta_body()
-    }
-
-    /// 公共响应体：{"playerDataDelta":{...}}（不缓存、不压缩）。
-    fn delta_body(&mut self) -> ShardResult {
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+                let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::set_building_assist_body(part.as_bytes())),
             gzip: false,
         })
     }
 
-    /// 预设队列三条端点的公共响应体：{"playerDataDelta":{...}}（不缓存、不压缩）。
-    fn preset_queue_body(&mut self) -> std::result::Result<ShardReply, RuleError> {
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
-        Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
-            gzip: false,
-        })
-    }
-
+    
+    
     /// 模块 #2：/building/changeManufactureSolution →
     /// 先结算当前方案已产出，再切到目标配方；响应 {"change":false,<delta inner>}（对齐参考实现 res.send({change, ...player.delta})）。
     fn change_manufacture_solution_response(
@@ -2386,6 +2360,7 @@ impl PlayerWorker {
         solution_count: i64,
         ts: i64,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::change_manufacture_solution(
             &mut self.player,
             formulas,
@@ -2402,11 +2377,9 @@ impl PlayerWorker {
             settled = outcome.settled,
             "changeManufactureSolution applied"
         );
-        let mut body = String::from("{\"change\":false,");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::change_manufacture_solution_body(false, part.as_bytes())),
             gzip: false,
         })
     }
@@ -2418,6 +2391,7 @@ impl PlayerWorker {
         target_level: i64,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::upgrade_room(
             &mut self.player,
             package,
@@ -2432,11 +2406,9 @@ impl PlayerWorker {
                 "upgradeRoom rejected; returning empty delta"
             );
         }
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::upgrade_room_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2446,17 +2418,16 @@ impl PlayerWorker {
         &mut self,
         now: i64,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::complete_upgrade_room(&mut self.player, now)?;
         tracing::info!(
             completed = outcome.completed.len(),
             event_building = outcome.event_building,
             "completeUpgradeRoom applied"
         );
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::complete_upgrade_room_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2467,6 +2438,7 @@ impl PlayerWorker {
         room_slot_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::degrade_room(&mut self.player, package, room_slot_id)?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
@@ -2475,11 +2447,9 @@ impl PlayerWorker {
                 "degradeRoom rejected; returning empty delta"
             );
         }
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::degrade_room_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2492,6 +2462,7 @@ impl PlayerWorker {
         room_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
+
         let outcome = dtnext_rules::build_room(
             &mut self.player,
             package,
@@ -2507,11 +2478,9 @@ impl PlayerWorker {
                 "buildRoom rejected; returning empty delta"
             );
         }
-        let mut body = String::from("{");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::build_room_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -2524,6 +2493,7 @@ impl PlayerWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
+
         let package = self
             .package
             .clone()
@@ -2536,30 +2506,42 @@ impl PlayerWorker {
         let outcome = dtnext_rules::use_item(&package, &mut self.player, now, &req)?;
 
         // 响应形状对齐旧实现：{items:[ItemBundle...], playerDataDelta:{modified,deleted}}
-        let mut body = String::with_capacity(96 + outcome.items.len() * 48);
-        body.push_str("{\"items\":[");
-        for (i, item) in outcome.items.iter().enumerate() {
-            if i > 0 {
-                body.push(',');
+        let mut items = String::with_capacity(8 + outcome.items.len() * 48);
+        items.push('[');
+        for (index, item) in outcome.items.iter().enumerate() {
+            if index > 0 {
+                items.push(',');
             }
-            body.push_str(&item.to_json().to_string());
+            items.push_str(&item.to_json().to_string());
         }
-        body.push_str("],");
-        body.push_str(&self.take_delta_inner());
-        body.push('}');
+        items.push(']');
+        let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body.into_bytes()),
+            bytes: Bytes::from(response::use_item_body(items.as_bytes(), part.as_bytes())),
             gzip: false,
         })
     }
 
-    /// 取出 delta 的内层（去掉最外层大括号）；无脏分区时给空增量。
-    fn take_delta_inner(&mut self) -> String {
+    /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
+    /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
+    fn take_delta_part(&mut self) -> String {
+
         match self.player.take_delta_json() {
-            Some(json) => json[1..json.len() - 1].to_string(),
-            None => r#""playerDataDelta":{"modified":{},"deleted":{}}"#.to_string(),
+            Some(json) => delta_part(&json).unwrap_or_else(|| {
+                tracing::warn!("unexpected delta shape; falling back to empty delta");
+                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+            }),
+            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
         }
     }
+}
+
+/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
+fn delta_part(json: &str) -> Option<String> {
+    const PREFIX: &str = "{\"playerDataDelta\":{";
+    json.strip_prefix(PREFIX)?
+        .strip_suffix("}}")
+        .map(|inner| inner.to_string())
 }
 
 fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {

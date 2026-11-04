@@ -219,6 +219,61 @@ impl CheckDef {
     }
 }
 
+/// 响应体结构（可选）：声明顶层字段顺序与种类，由生成器产出 `response::<handler>_body`。
+#[derive(Debug, Clone, Deserialize)]
+struct ResponseDef {
+    fields: Vec<ResponseFieldDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ResponseFieldDef {
+    /// JSON 顶层字段名（同时用于生成函数参数名，delta 字段除外）。
+    name: String,
+    /// i64 | bool | json | delta
+    kind: String,
+    /// client（默认，必须是客户端响应类字段）| compat（客户端类没有、为兼容保留）。
+    #[serde(default)]
+    source: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RespKind {
+    I64,
+    Bool,
+    Json,
+    Delta,
+}
+
+impl RespKind {
+    fn parse(text: &str) -> Result<Self> {
+        Ok(match text {
+            "i64" => RespKind::I64,
+            "bool" => RespKind::Bool,
+            "json" => RespKind::Json,
+            "delta" => RespKind::Delta,
+            other => bail!("unsupported response field kind: {other}"),
+        })
+    }
+
+    fn rust_type(self) -> &'static str {
+        match self {
+            RespKind::I64 => "i64",
+            RespKind::Bool => "bool",
+            RespKind::Json => "&[u8]",
+            RespKind::Delta => "&[u8]",
+        }
+    }
+
+    fn part(self) -> &'static str {
+        match self {
+            RespKind::I64 => "Part::I64",
+            RespKind::Bool => "Part::Bool",
+            RespKind::Json => "Part::Json",
+            RespKind::Delta => "Part::Delta",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GenBodyMode {
     Lenient,
@@ -366,6 +421,9 @@ struct EndpointDef {
     /// 请求体描述（可选）：有它才生成 parse 与字段提取。
     #[serde(default)]
     body: Option<BodyDef>,
+    /// 响应体描述（可选）：有它才生成 `response::<handler>_body` 编码器。
+    #[serde(default)]
+    response_layout: Option<ResponseDef>,
     /// 业务 handler 名（kebab-case，实现端点必填）：生成 Handler 枚举与路由表用。
     #[serde(default)]
     handler: Option<String>,
@@ -497,6 +555,13 @@ fn normalize_service(raw: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ResponseFieldRow {
+    name: String,
+    kind: RespKind,
+    client: bool,
+}
+
 struct Row {
     service: String,
     path: String,
@@ -510,6 +575,8 @@ struct Row {
     implemented: bool,
     source: String,
     body: Option<BodyRow>,
+    /// 响应体字段顺序（声明的顶层键）。
+    response_layout: Option<Vec<ResponseFieldRow>>,
     handler: Option<String>,
     auth: bool,
     /// 是否要求该路径能对上客户端 ServiceCode（generic 端点不要求）。
@@ -623,6 +690,62 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                 Some(BodyRow { mode, fields })
             }
         };
+        let response_layout = match &e.response_layout {
+            None => None,
+            Some(def) => {
+                if e.state != "implemented" {
+                    bail!("planned endpoint {} must not declare a response layout", e.path);
+                }
+                if def.fields.is_empty() {
+                    bail!("response layout in {} has no fields", e.path);
+                }
+                let mut fields = Vec::with_capacity(def.fields.len());
+                let mut seen_names: BTreeSet<String> = BTreeSet::new();
+                let mut deltas = 0usize;
+                for f in &def.fields {
+                    if f.name.is_empty()
+                        || !f.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        || f.name.starts_with(|c: char| c.is_ascii_digit())
+                    {
+                        bail!("response field name must be alphanumeric/underscore: {}", f.name);
+                    }
+                    if !seen_names.insert(f.name.clone()) {
+                        bail!("duplicate response field in {}: {}", e.path, f.name);
+                    }
+                    let kind = RespKind::parse(&f.kind)?;
+                    let client = match f.source.as_deref() {
+                        None | Some("client") => true,
+                        Some("compat") => false,
+                        Some(other) => bail!(
+                            "response field {} in {} has unsupported source: {other}",
+                            f.name,
+                            e.path
+                        ),
+                    };
+                    if kind == RespKind::Delta {
+                        deltas += 1;
+                    } else if !is_rust_ident(&f.name) {
+                        bail!(
+                            "response field {} in {} is used as a function parameter and must be snake_case",
+                            f.name,
+                            e.path
+                        );
+                    }
+                    fields.push(ResponseFieldRow {
+                        name: f.name.clone(),
+                        kind,
+                        client,
+                    });
+                }
+                if deltas != 1 {
+                    bail!(
+                        "response layout in {} must declare exactly one delta field (found {deltas})",
+                        e.path
+                    );
+                }
+                Some(fields)
+            }
+        };
         let handler = match &e.handler {
             None => None,
             Some(name) => {
@@ -668,6 +791,7 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             implemented: e.state == "implemented",
             source: e.source.clone(),
             body,
+            response_layout,
             handler,
             auth: e.auth,
             client_surface,
@@ -867,6 +991,66 @@ fn client_field_names(request: &TypeRefDef) -> String {
     }
 }
 
+/// 响应体布局校验（fail-closed）：声明为 client 的字段必须在客户端响应类里存在，且种类相容。
+fn check_response_layout(row: &Row, layout: &[ResponseFieldRow], response: &TypeRefDef) -> Result<()> {
+    let declared: Vec<&str> = response.fields.iter().map(|f| f.name.as_str()).collect();
+    // 客户端类没有析出字段（例如 syncPushMessage）时不猜，交给响应形状测试兜底。
+    if declared.is_empty() {
+        return Ok(());
+    }
+    for field in layout {
+        if !field.client {
+            continue;
+        }
+        let Some(info) = response.fields.iter().find(|info| info.name == field.name) else {
+            bail!(
+                "response layout field {} for {} is not a field of client class {} (client fields: {:?})",
+                field.name,
+                row.path,
+                response.class,
+                declared
+            );
+        };
+        match field.kind {
+            RespKind::I64 => {
+                if !matches!(
+                    info.ty.as_str(),
+                    "long" | "int" | "short" | "sbyte" | "byte" | "uint" | "ulong" | "ushort"
+                ) {
+                    bail!(
+                        "response field {} in {} declares i64 but client class field type is {}",
+                        field.name,
+                        row.path,
+                        info.ty
+                    );
+                }
+            }
+            RespKind::Bool => {
+                if info.ty != "bool" {
+                    bail!(
+                        "response field {} in {} declares bool but client class field type is {}",
+                        field.name,
+                        row.path,
+                        info.ty
+                    );
+                }
+            }
+            RespKind::Delta => {
+                if !info.ty.contains("PlayerDataDelta") {
+                    bail!(
+                        "response field {} in {} declares delta but client class field type is {}",
+                        field.name,
+                        row.path,
+                        info.ty
+                    );
+                }
+            }
+            RespKind::Json => {}
+        }
+    }
+    Ok(())
+}
+
 /// 类型名校验（fail-closed）：声明为 client 的端点，其 request/response 类名与响应 envelope
 /// 必须与客户端类型映射一致；服务端自有类型必须显式标 type_source = internal。
 fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()> {
@@ -944,6 +1128,9 @@ fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()> {
                     declared
                 );
             }
+        }
+        if let Some(layout) = &row.response_layout {
+            check_response_layout(row, layout, response)?;
         }
     }
     Ok(())
@@ -1125,6 +1312,7 @@ fn render(
     render_types(type_map, &mut out);
     render_errors(errors, &mut out);
     render_requests(&rows, &mut out)?;
+    render_responses(&rows, &mut out)?;
     Ok(out)
 }
 
@@ -1370,6 +1558,67 @@ fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
         out.push_str("        }\n");
         out.push_str("    }\n");
     }
+    out.push_str("}\n");
+    Ok(())
+}
+
+
+/// 生成 response 模块：每个声明了 response_layout 的端点得到一个
+/// `<handler>_body(...) -> Vec<u8>` 编码函数（字段顺序与种类来自契约）。
+fn render_responses(rows: &[Row], out: &mut String) -> Result<()> {
+    let laid_out: Vec<(&Row, &Vec<ResponseFieldRow>)> = rows
+        .iter()
+        .filter_map(|row| row.response_layout.as_ref().map(|layout| (row, layout)))
+        .collect();
+    if laid_out.is_empty() {
+        return Ok(());
+    }
+    out.push_str("\n/// 响应体编码：字段顺序/种类来自契约，花括号与逗号由运行时统一拼。\n");
+    out.push_str("pub mod response {\n");
+    out.push_str("    use crate::encode::{body, Part};\n");
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for (row, layout) in &laid_out {
+        let handler = row
+            .handler
+            .as_deref()
+            .context("response layout on endpoint without handler")?;
+        let func = format!("{}_body", handler.replace('-', "_"));
+        if !seen.insert(func.clone()) {
+            bail!("duplicate generated response function: {func}");
+        }
+        out.push_str(&format!(
+            "\n    /// {} 的响应体（成功状态 {}）。\n",
+            row.path, row.status
+        ));
+        let params: Vec<String> = layout
+            .iter()
+            .map(|field| {
+                let param = if field.kind == RespKind::Delta {
+                    "delta".to_string()
+                } else {
+                    field.name.clone()
+                };
+                format!("{param}: {}", field.kind.rust_type())
+            })
+            .collect();
+        out.push_str(&format!("    pub fn {func}({}) -> Vec<u8> {{\n", params.join(", ")));
+        out.push_str("        body(&[\n");
+        for field in *layout {
+            let param = if field.kind == RespKind::Delta {
+                "delta".to_string()
+            } else {
+                field.name.clone()
+            };
+            let part = format!("{}({param})", field.kind.part());
+            out.push_str(&format!("            ({:?}, {}),\n", field.name, part));
+        }
+        out.push_str("        ])\n");
+        out.push_str("    }\n");
+    }
+    out.push_str(&format!(
+        "\n    /// 生成的响应体编码函数数量。\n    pub const RESPONSE_COUNT: usize = {};\n",
+        laid_out.len()
+    ));
     out.push_str("}\n");
     Ok(())
 }
