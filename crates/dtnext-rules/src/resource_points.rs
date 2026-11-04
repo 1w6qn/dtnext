@@ -8,7 +8,8 @@
 //!
 //! 资源池是**基建全局**口径（产出方与消费方常不在同一房间）：把全部在岗干员的产出汇总、套用转化后返回；
 //! 官方线格式把资源点落在**持有者所在房间**的 `buff.point`（真实存档仅 `MANUFACTURE.slot_25.buff.point
-//! = {bd_malist: 64}`），本模块只负责池，房间投影留后续切片。
+//! = {bd_malist: 64}`）：`write_from_active` 负责把每名在岗干员的产出投影回房间，`resource_pool_from_state`
+//! 负责全局池（含转化）。
 //!
 //! 未覆盖（记录偏离）：`每有 N 名<$cc.g.X>` 派系/子职业计数、`每个招募位`、依赖子资源
 //! （小节/梦境/记忆碎片）的产出。
@@ -19,6 +20,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::mood::{active_buffs, ActiveBuff, MOOD_AP_PER_POINT};
+use crate::RuleError;
 
 /// 资源点产出上下文（数值口径，不含持有者个人状态）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -472,4 +474,125 @@ pub fn resource_pool_from_state(
 pub fn apply_transformations(pool: &mut HashMap<String, i64>, buffs: &[ActiveBuff]) {
     let rules = transformation_rules(buffs);
     apply_rules(pool, &rules);
+}
+
+/// 房间投影：把每名在岗干员的产出写回其所在房间的 `buff.point`（官方线格式口径）。
+///
+/// `slots` 是 (槽位, 房间类型, 等级, 在岗实例) 列表，与 `mood::recompute_char_scales` 共用一次扫描；
+/// `active` 是每个在岗实例已解析的激活技能。写盘口径：
+/// - 只处理**已有 `buff` 对象**的房间（不凭空创建房间 buff）；
+/// - 产出里 ≤0 的标签不创建，官方 `point: {}` 保持空对象；
+/// - 不再产出的旧标签归零（状态层没有键删除，沿用 apCost 投影的「写 0 等价于缺失」约定）。
+pub fn write_from_active(
+    state: &mut PlayerState,
+    slots: &[(String, String, i64, Vec<i64>)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> Result<usize, RuleError> {
+    let mut ctx = ResourcePointCtx::default();
+    for (_, room_type, level, members) in slots {
+        if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
+            ctx.facility_level_sum += *level;
+        }
+        if room_type == "DORMITORY" && !members.is_empty() {
+            ctx.dorm_occupants += members.len() as i64;
+            ctx.dorm_level_sum += *level;
+        }
+    }
+    let mut produced: HashMap<(String, String), HashMap<String, i64>> = HashMap::new();
+    for (slot_id, room_type, _, members) in slots {
+        for inst in members {
+            let Some(buffs) = active.get(inst) else {
+                continue;
+            };
+            let key = inst.to_string();
+            let ap = state
+                .get_i64(&["building", "chars", key.as_str(), "ap"])
+                .unwrap_or(crate::mood::MAX_AP);
+            let out = resource_point_produce(buffs, &ctx, Some(ap));
+            if out.is_empty() {
+                continue;
+            }
+            let room = produced
+                .entry((room_type.clone(), slot_id.clone()))
+                .or_default();
+            for (tag, value) in out {
+                *room.entry(tag).or_insert(0) += value;
+            }
+        }
+    }
+    let mut changed = 0usize;
+    for (slot_id, room_type, _, _) in slots {
+        let base = |state: &mut PlayerState| -> bool {
+            state
+                .get(&["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff"])
+                .is_some()
+        };
+        if !base(state) {
+            continue;
+        }
+        let path_point = ["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point"];
+        let current = state.object_keys(&path_point).unwrap_or_default();
+        let desired = produced
+            .get(&(room_type.clone(), slot_id.clone()))
+            .cloned()
+            .unwrap_or_default();
+        for tag in &current {
+            let have = state
+                .get_i64(&["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point", tag.as_str()])
+                .unwrap_or(0);
+            let want = desired.get(tag).copied().unwrap_or(0);
+            if have != want {
+                state.set_i64(
+                    &["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point", tag.as_str()],
+                    want,
+                )?;
+                changed += 1;
+            }
+        }
+        for (tag, want) in &desired {
+            if *want <= 0 || current.iter().any(|existing| existing == tag) {
+                continue;
+            }
+            state.set_i64(
+                &["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point", tag.as_str()],
+                *want,
+            )?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// 独立入口：从当前状态与内容包重算房间资源点投影（测试/工具用）。
+pub fn apply_resource_point_projection(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+) -> Result<usize, RuleError> {
+    let Some(package) = package else {
+        return Ok(0);
+    };
+    let (chars, _ctx) = stationed_chars(state);
+    let mut by_slot: HashMap<(String, String, i64), Vec<i64>> = HashMap::new();
+    let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    for ch in &chars {
+        let buffs = active_buffs(
+            package,
+            &ch.char_id,
+            ch.level,
+            ch.evolve_phase,
+            &ch.room_type,
+            false,
+        );
+        by_slot
+            .entry((ch.room_slot.clone(), ch.room_type.clone(), ch.level))
+            .or_default()
+            .push(ch.inst_id);
+        active.insert(ch.inst_id, buffs);
+    }
+    let mut slots: Vec<(String, String, i64, Vec<i64>)> = by_slot
+        .into_iter()
+        .map(|((slot, room, level), members)| (slot, room, level, members))
+        .collect();
+    slots.sort_by(|left, right| left.0.cmp(&right.0));
+    write_from_active(state, &slots, &active)
 }

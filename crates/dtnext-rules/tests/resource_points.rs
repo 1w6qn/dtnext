@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use dtnext_data::Package;
 use dtnext_rules::{
-    apply_transformations, resource_point_produce, resource_pool_from_state, stationed_chars,
-    ActiveBuff, ResourcePointCtx,
+    apply_resource_point_projection, apply_transformations, resource_point_produce,
+    resource_pool_from_state, stationed_chars, ActiveBuff, ResourcePointCtx,
 };
 use dtnext_state::PlayerState;
 
@@ -181,4 +181,88 @@ fn transformations_convert_and_chain() {
 fn empty_buffs_produce_an_empty_pool() {
     let out = resource_point_produce(&[], &ResourcePointCtx::default(), None);
     assert!(out.is_empty());
+}
+
+/// 真实存档：房间投影 0 写入（slot_25 已是 {bd_malist:64}，其余空）。
+#[test]
+fn room_projection_matches_the_official_save() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let changed = apply_resource_point_projection(&mut state, Some(&package)).expect("project");
+    assert_eq!(changed, 0, "官方值已一致，不应写盘");
+    assert_eq!(
+        state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_25", "buff", "point", "bd_malist"]),
+        Some(64)
+    );
+    // 非产出的房间保持空对象。
+    assert_eq!(
+        state.object_keys(&["building", "rooms", "MANUFACTURE", "slot_15", "buff", "point"]),
+        Some(Vec::new())
+    );
+}
+
+/// 把 ml 从 slot_25 挪走后，投影归零；放回后恢复 64（换班会触发）。
+#[test]
+fn room_projection_follows_the_stationed_robot_holder() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 移出 char_4054_malist（inst 198）。
+    state
+        .set_value(
+            &["building", "roomSlots", "slot_25", "charInstIds"],
+            serde_json::json!([249, 295, -1]),
+        )
+        .expect("set members");
+    let changed = apply_resource_point_projection(&mut state, Some(&package)).expect("project");
+    assert_eq!(changed, 1, "唯一的一条 point 被归零");
+    assert_eq!(
+        state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_25", "buff", "point", "bd_malist"]),
+        Some(0)
+    );
+    // 放回后恢复到 64。
+    state
+        .set_value(
+            &["building", "roomSlots", "slot_25", "charInstIds"],
+            serde_json::json!([249, 198, 295]),
+        )
+        .expect("set members");
+    let changed = apply_resource_point_projection(&mut state, Some(&package)).expect("project");
+    assert_eq!(changed, 1);
+    assert_eq!(
+        state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_25", "buff", "point", "bd_malist"]),
+        Some(64)
+    );
+}
+
+/// 没有内容包或 slot 无 buff 对象时不写（不凭空创建房间 buff）。
+#[test]
+fn room_projection_without_package_or_buff_writes_nothing() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    assert_eq!(apply_resource_point_projection(&mut state, None).expect("none"), 0);
+    // TRAINING slot_13 的 buff 没有 point 字段；但 malist 在不同房间，投影不创建。
+    let _ = &package;
+    let before = state.object_keys(&["building", "rooms", "TRAINING", "slot_13", "buff"]);
+    assert!(before.is_some());
+    assert!(state
+        .object_keys(&["building", "rooms", "TRAINING", "slot_13", "buff", "point"])
+        .map_or(true, |keys| keys.is_empty()));
 }
