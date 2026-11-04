@@ -585,7 +585,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   「每个存在 N 名<派系>干员的贸易站」、「基建内每有 N 名<派系>干员（含『最多 +X%』上限）」。
   合成用例：kalts/amiya/lmlee/ascln → 0.02/0.07/0.25/0.05，hsgma2 与陈同驻 → 0.03，
   svash2 + 3 名谢拉格干员的贸易站 → 0.10；真实存档四个字段重算回 0（响应体积不变）。
-  生产系数只做投影、不改生产结算：制造站累计读存档房间 `buff.speed`（官方存档已含中枢加成）。
+  中枢生产系数只做投影、不改生产结算：制造站累计读存档房间 `buff.speed`（官方存档已含中枢加成）；房间自身的 `buff.speed` 由 `crate::room_speed` 按技能与基础系数重算（见下）。
 - **加工站 buff 投影**（`crates/dtnext-rules/src/workshop.rs`）：`rooms.WORKSHOP[slotId].buff` 按官方线格式写——
   `rate[W_*]`（副产品概率倍率，中性 1）、`goldFree[W_*]`（龙门币减免）、`cost`/`costRe`/`costForce`/`costDevide`
   （四类心情消耗修正，官方每间只有一个对象）、`recovery {type, pace, recover}`（每 N 次无副产品恢复心情）。
@@ -610,6 +610,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   MANUFACTURE/TRADING/HIRE/POWER/MEETING（TRAINING 的 `apCost` 是数字、宿舍的 `all/single/exclude` 归宿舍投影）。
   真实存档逐值复现（制造 slot_25 `{"295": -25}`、贸易 slot_14 三人各 `+25`、发电 slot_7 `{"41": 52}`）⇒ 重算 0 写入；
   换班迁移时新房间写值、旧房间同名条目写 0（delta 只表达路径改写，0 与官方「条目缺失」等价），涣散后技能失效归零。
+- **房间生产系数投影**：`rooms.<room>.<slot>.buff.speed`（POWER 是 `buff.laborSpeed`）= 每个在岗干员
+  `*_spd` 族技能百分比（同组去 `[xxx]` 后缀取最高）之和 + 房间基础系数；基础系数由官方存档 7 个房间实例
+  反推（制造/贸易 +0.03、发电/人力/训练 +0.05，见 `crates/dtnext-rules/src/room_speed.rs`）。
+  fail-safe：房间内出现计数型/条件型技能（描述含「每…间/条/名/个/级/点」）或 buff 带 `sSpeed`/
+  `flag.ignoreGlobalSpeed` 特殊分流时整间跳过、保留官方值；会客室线索速度口径未确认也跳过。
+  真实存档重算 0 写入；换班热路径复用 `recompute_char_scales` 已解析的在岗干员与激活技能（避免二次解析）。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -618,10 +624,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   首次 5.5–7.4 ms（机器噪声区间；首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
-  生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）。
-- **未实现**：房间生产系数投影（`manufacture/trading/power/hire/training.buff.speed`，官方值含无法从数据分离的基础项）、加工站配方级心情结算（apCost 通道）、`dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、中枢 `hire.spUp{base,up}` 与
-  `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）
-  与阈值类条件（若/小于/指定干员入驻）未建模。
+  生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
+  房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）。
+- **未实现**：加工站配方级心情结算（apCost 通道）、`dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
+  中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
+  （若/小于/指定干员入驻）未建模。中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` **判定不做**：客户端反编译树
+  全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
 
 ### 9.3 定时器
 
@@ -797,7 +805,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > OP_SET_BUILDING_ASSIST=18；业务错误码进 contracts/errors.json（body 逐字节稳定、不带具体 id），由
 > dtnext_contract::errors 生成、分片层 business_error() 直出。setBuildingAssist 的类名省略 Building 前置词，
 > 类型映射加第 5 条手工覆盖。剩余 48 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）
-> 与事件驱动缓存失效属后续切片；个别房间生产系数 buff.speed 因官方值含无法从数据分离的基础项，暂按官方值透传。
+> 与事件驱动缓存失效属后续切片；房间生产系数 `buff.speed` 已由规则引擎投影（基础系数 +0.03/+0.05 由官方存档反推；计数型技能房间 fail-safe 透传官方值）。
 
 ### 12.2 容量推算
 

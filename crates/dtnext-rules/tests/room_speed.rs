@@ -1,0 +1,152 @@
+//! 房间生产系数投影（`buff.speed` / POWER 的 `buff.laborSpeed`）：真实存档对拍 + 换人/涣散行为。
+use dtnext_data::Package;
+use dtnext_rules::{apply_room_speed_projection, recompute_char_scales};
+use dtnext_state::PlayerState;
+use serde_json::Value;
+
+const REAL_SAVE: &str = "D:/develop/DoctorateTs/data/user/databases/1.json";
+const PKG_HASH: &str =
+    "7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793";
+
+fn open_pkg() -> Option<Package> {
+    Package::open(&format!("../../data/pkg/{PKG_HASH}")).ok()
+}
+
+fn read_save() -> Option<Value> {
+    let raw = std::fs::read_to_string(REAL_SAVE).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn load(save: &Value) -> PlayerState {
+    PlayerState::from_save_str(&serde_json::to_string(save).unwrap()).expect("import save")
+}
+
+fn speed(state: &mut PlayerState, room: &str, slot: &str) -> Option<f64> {
+    state
+        .get(&["building", "rooms", room, slot, "buff", "speed"])
+        .and_then(|value| value.as_f64())
+}
+
+fn labor_speed(state: &mut PlayerState, slot: &str) -> Option<f64> {
+    state
+        .get(&["building", "rooms", "POWER", slot, "buff", "laborSpeed"])
+        .and_then(|value| value.as_f64())
+}
+
+#[test]
+fn real_save_speeds_are_already_canonical() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let mut state = load(&save);
+    let written = apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert_eq!(
+        written, 0,
+        "简单房间（制造 slot_15、贸易 slot_14、发电三间、人力 slot_23、训练 slot_13）的技能和 + 基础系数应逐值复现官方下发值"
+    );
+    assert!(
+        state.take_delta_json().is_none(),
+        "没有变化就不应产生 delta（客户端会因此少收无用路径）"
+    );
+}
+
+#[test]
+fn count_based_rooms_keep_official_values() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+
+    // slot_25：malist「每 16 个工程机器人 +5%」计数型；官方 0.78，若按普通求和只剩 0.05。
+    assert_eq!(speed(&mut state, "MANUFACTURE", "slot_25"), Some(0.78));
+    // slot_5：带 sSpeed 0.75 / flag.ignoreGlobalSpeed=1 的特殊分流房间。
+    assert_eq!(speed(&mut state, "MANUFACTURE", "slot_5"), Some(0.78));
+    // slot_24：archet「每间宿舍每级 +2%」计数型；官方 0.78。
+    assert_eq!(speed(&mut state, "TRADING", "slot_24"), Some(0.78));
+    // slot_6：生产线计数型；官方 0.48。
+    assert_eq!(speed(&mut state, "TRADING", "slot_6"), Some(0.48));
+    // 会客室线索速度口径不同：官方 0，若按技能求和会得 0.5。
+    assert_eq!(speed(&mut state, "MEETING", "slot_36"), Some(0.0));
+}
+
+#[test]
+fn dispersed_skill_holder_falls_back_to_base() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 193 = char_377_gdglow（power_rec_spd +20%）；涣散后技能失效，落回基础 +5%。
+    save["building"]["chars"]["193"]["ap"] = Value::from(0);
+    let mut state = load(&save);
+    let written = apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert!(written >= 1, "涣散应至少改写发电 slot_26 的 laborSpeed");
+    assert_eq!(labor_speed(&mut state, "slot_26"), Some(0.05));
+}
+
+#[test]
+fn swapping_power_member_rewrites_speed() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // slot_16 原是 179（官方 0.20 = 技能 15% + 基础 5%）；换成 41 后应为 0.15
+    // （官方存档 slot_7 正是 [41] + 基础 5% = 0.15，即 41 的技能提供 +10%）。
+    save["building"]["roomSlots"]["slot_16"]["charInstIds"] = serde_json::json!([41, -1]);
+    let mut state = load(&save);
+    let written = apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert!(written >= 1);
+    assert_eq!(labor_speed(&mut state, "slot_16"), Some(0.15));
+}
+
+#[test]
+fn empty_and_non_production_rooms_are_skipped() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 空发电站：官方 0.15 保留（不写基础值，避免凭空改变客户端显示）。
+    save["building"]["roomSlots"]["slot_7"]["charInstIds"] = serde_json::json!([]);
+    let mut state = load(&save);
+    apply_room_speed_projection(&mut state, Some(&package)).expect("projection");
+    assert_eq!(labor_speed(&mut state, "slot_7"), Some(0.15));
+}
+
+#[test]
+fn recompute_char_scales_refreshes_speeds_too() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut save) = read_save() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    // 把 slot_16 的官方值改脏，换班热路径（recompute_char_scales）必须把它算回去。
+    save["building"]["rooms"]["POWER"]["slot_16"]["buff"]["laborSpeed"] = Value::from(0.99);
+    let mut state = load(&save);
+    recompute_char_scales(&mut state, Some(&package)).expect("recompute");
+    assert_eq!(labor_speed(&mut state, "slot_16"), Some(0.20));
+}

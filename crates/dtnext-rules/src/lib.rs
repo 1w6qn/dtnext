@@ -10,6 +10,7 @@ pub mod manufacture;
 pub mod mood;
 pub mod reset;
 pub mod room;
+pub mod room_speed;
 pub mod settings;
 pub mod workshop;
 
@@ -34,6 +35,7 @@ pub use mood::{
     DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
 };
 pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
+pub use room_speed::apply_room_speed_projection;
 pub use manufacture::{
     accrue_manufacture, change_manufacture_solution, load_manufact_formulas, settle_manufacture,
     ChangeSolutionOutcome, ManufactCost, ManufactFormula, ManufactureAccrual, SettleOutcome,
