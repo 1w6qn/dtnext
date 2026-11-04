@@ -574,7 +574,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 … 第六切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第七切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -594,7 +594,13 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > roomSlots，按 `presetQueue` 逐组算平均心情比例 `clamp(ap/8,640,000,0,1)`，排除含训练位干员与涣散（ap<=0）的组，
 > 严格大于才换（平手取先出现组），随后先清其它房间再整体写入；显式请求只改指定房间/排班。响应 **202** + delta，
 > 未知槽位 no-op，WAL 记 OP_BATCH_CHANGE_WORK_CHAR=6。为回放确定性房间按键名排序遍历（参考实现用对象插入顺序）。
-> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 62 个 building POST 端点与线索结算属后续切片。
+> 第七切片 /building/changeManufactureSolution：先把当前配方 accrue 到 now 并结算已产出（复用 settle 内部逻辑），
+> 再把房间切到目标配方从头累计（state=1、formulaId=target、cwt=-1、remain=min(99,solutionCount)、output=0、pp=0）；
+> 未知房间/未知配方（=未解锁的替身判断）返回 200 + 空 delta；响应 `{"change":false,"playerDataDelta":{...}}`（参考实现
+> `res.send({change, ...player.delta})`，抓包 change 恒 false）、WAL 记 OP_CHANGE_MANUFACTURE_SOLUTION=7。
+> 该路径的客户端类名省略了 Solution，启发式类型映射匹配不到，因此类型映射新增手工覆盖通道
+> `contracts/type-overrides.json`（evidence 必填、生成期 fail-closed 校验路径/类名），覆盖条目 confidence 记 manual-override。
+> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 61 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 

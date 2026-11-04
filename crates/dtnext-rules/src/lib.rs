@@ -14,8 +14,9 @@ pub use accrue::{
 };
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use manufacture::{
-    accrue_manufacture, load_manufact_formulas, settle_manufacture, ManufactCost, ManufactFormula,
-    ManufactureAccrual, SettleOutcome, MANUFACT_INPUT_CAPACITY,
+    accrue_manufacture, change_manufacture_solution, load_manufact_formulas, settle_manufacture,
+    ChangeSolutionOutcome, ManufactCost, ManufactFormula, ManufactureAccrual, SettleOutcome,
+    MANUFACT_INPUT_CAPACITY,
 };
 pub use room::{
     assign_char, batch_change_work_char, room_capacity, AssignOutcome, AssignReject, BatchOutcome,

@@ -204,6 +204,26 @@ async fn handle(
             // 参考实现用 202 Accepted（客户端只读 body）。
             Ok(shard_accepted(out))
         }
+        Handler::ChangeManufactureSolution => {
+            let Some(req) =
+                dtnext_contract::request::BuildingChangeManufactRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeManufactureSolution {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                target_formula_id: req.target_formula_id,
+                solution_count: req.solution_count,
+                reply,
+            })
+            .await;
+            // 参考实现用 200 + {change, ...delta}。
+            Ok(shard_response(out))
+        }
         Handler::UseItem => {
             let Some(req) = dtnext_contract::request::UseItemRequest::parse(&body).ok() else {
                 return Ok(bad_request());

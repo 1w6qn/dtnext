@@ -34,6 +34,9 @@ struct Args {
     /// Service-code surface manifest; provides the full path list.
     #[arg(long, default_value = "contracts/service-codes.json")]
     service_codes: PathBuf,
+    /// 手工覆盖清单：启发式匹配不到的路径用人工证据补上。
+    #[arg(long, default_value = "contracts/type-overrides.json")]
+    overrides: PathBuf,
     #[arg(long, default_value = "contracts/type-map.json")]
     out: PathBuf,
     /// Verify the output file is up to date instead of writing it.
@@ -88,6 +91,26 @@ struct FieldInfo {
     ty: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct OverrideFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    overrides: Vec<OverrideDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct OverrideDef {
+    path: String,
+    #[serde(default)]
+    request: Option<String>,
+    #[serde(default)]
+    response: Option<String>,
+    /// 证据（必填）：类名来自哪里、为什么启发式匹配不到。
+    #[serde(default)]
+    evidence: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct Bind {
     path: String,
@@ -102,7 +125,7 @@ struct Scan {
     files: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct TypeRef {
     class: String,
     confidence: &'static str,
@@ -117,6 +140,9 @@ struct Mapping {
     response: Option<TypeRef>,
     /// Envelope inferred from the response base chain: delta / init / plain.
     envelope: &'static str,
+    /// Set for manual overrides: why the heuristic could not find this mapping.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,6 +158,7 @@ struct Stats {
     unmatched: usize,
     bind_pairs: usize,
     bind_hits: usize,
+    manual_overrides: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,7 +181,11 @@ fn main() -> Result<()> {
         bail!("service-code manifest has no paths");
     }
     let scan = scan_tree(&args.reference)?;
-    let rendered = render(&manifest, &scan)?;
+    let overrides = load_overrides(&args.overrides)?;
+    if overrides.version > 0 {
+        println!("type-map-gen: overrides manifest version {}", overrides.version);
+    }
+    let rendered = render(&manifest, &scan, &overrides)?;
 
     if args.check {
         let existing = std::fs::read_to_string(&args.out).unwrap_or_default();
@@ -165,9 +196,10 @@ fn main() -> Result<()> {
             );
         }
         println!(
-            "type-map-gen: up to date ({} paths, {} files scanned)",
+            "type-map-gen: up to date ({} paths, {} files scanned, {} manual overrides)",
             manifest.codes.len(),
-            scan.files
+            scan.files,
+            overrides.overrides.len()
         );
         return Ok(());
     }
@@ -177,13 +209,34 @@ fn main() -> Result<()> {
     }
     std::fs::write(&args.out, &rendered)?;
     println!(
-        "type-map-gen: wrote {} ({} paths, {} files, {} classes)",
+        "type-map-gen: wrote {} ({} paths, {} files, {} classes, {} manual overrides)",
         args.out.display(),
         manifest.codes.len(),
         scan.files,
-        scan.classes.len()
+        scan.classes.len(),
+        overrides.overrides.len()
     );
     Ok(())
+}
+
+fn load_overrides(path: &Path) -> Result<OverrideFile> {
+    if !path.exists() {
+        return Ok(OverrideFile {
+            version: 0,
+            overrides: Vec::new(),
+        });
+    }
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("read type overrides {}", path.display()))?;
+    if text.trim().is_empty() {
+        return Ok(OverrideFile {
+            version: 0,
+            overrides: Vec::new(),
+        });
+    }
+    let parsed: OverrideFile =
+        serde_json::from_str(&text).context("parse type overrides json")?;
+    Ok(parsed)
 }
 
 fn scan_tree(root: &Path) -> Result<Scan> {
@@ -482,14 +535,71 @@ fn resolved_fields(class: &str, classes: &BTreeMap<String, ClassInfo>) -> Vec<Fi
     out
 }
 
-fn render(manifest: &ServiceCodeManifest, scan: &Scan) -> Result<String> {
+fn override_type_ref(class: &str, scan: &Scan, path: &str) -> Result<TypeRef> {
+    if !scan.classes.contains_key(class) {
+        bail!(
+            "type override for {} references unknown client class {}",
+            path,
+            class
+        );
+    }
+    Ok(TypeRef {
+        class: class.to_string(),
+        confidence: "manual-override",
+        base: scan.classes.get(class).and_then(|info| info.base.clone()),
+        fields: resolved_fields(class, &scan.classes),
+    })
+}
+
+/// 应用手工覆盖：启发式覆盖不到的路径必须由人工证据补（evidence 非空）。
+fn apply_overrides(
+    mappings: &mut [Mapping],
+    overrides: &OverrideFile,
+    scan: &Scan,
+) -> Result<usize> {
+    let mut applied = 0usize;
+    for def in &overrides.overrides {
+        if def.evidence.trim().is_empty() {
+            bail!("type override for {} needs evidence", def.path);
+        }
+        if def.request.is_none() && def.response.is_none() {
+            bail!(
+                "type override for {} declares neither request nor response",
+                def.path
+            );
+        }
+        let path = normalize_path(&def.path);
+        let Some(index) = mappings.iter().position(|mapping| mapping.path == path) else {
+            bail!("type override for {} is not a service path", path);
+        };
+        let request = match def.request.as_deref() {
+            None => mappings[index].request.clone(),
+            Some(class) => Some(override_type_ref(class, scan, &path)?),
+        };
+        let response = match def.response.as_deref() {
+            None => mappings[index].response.clone(),
+            Some(class) => Some(override_type_ref(class, scan, &path)?),
+        };
+        let envelope = response
+            .as_ref()
+            .map(|reference| response_envelope(&reference.class, &scan.classes))
+            .unwrap_or("plain");
+        mappings[index] = Mapping {
+            path,
+            request,
+            response,
+            envelope,
+            evidence: Some(def.evidence.clone()),
+        };
+        applied += 1;
+    }
+    Ok(applied)
+}
+
+fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile) -> Result<String> {
     let request_classes = scan.classes.keys().filter(|name| name.ends_with("Request")).count();
     let response_classes = scan.classes.keys().filter(|name| name.ends_with("Response")).count();
     let mut mappings: Vec<Mapping> = Vec::new();
-    let mut both = 0usize;
-    let mut request_only = 0usize;
-    let mut response_only = 0usize;
-    let mut unmatched = 0usize;
     for row in &manifest.codes {
         let path = normalize_path(&row.path);
         let words = path_words(&path);
@@ -509,20 +619,28 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan) -> Result<String> {
             .as_ref()
             .map(|reference| response_envelope(&reference.class, &scan.classes))
             .unwrap_or("plain");
-        match (&request, &response) {
-            (Some(_), Some(_)) => both += 1,
-            (Some(_), None) => request_only += 1,
-            (None, Some(_)) => response_only += 1,
-            (None, None) => unmatched += 1,
-        }
         mappings.push(Mapping {
             path,
             request,
             response,
             envelope,
+            evidence: None,
         });
     }
     mappings.sort_by(|a, b| a.path.cmp(&b.path));
+    let applied_overrides = apply_overrides(&mut mappings, overrides, scan)?;
+    let mut both = 0usize;
+    let mut request_only = 0usize;
+    let mut response_only = 0usize;
+    let mut unmatched = 0usize;
+    for mapping in &mappings {
+        match (&mapping.request, &mapping.response) {
+            (Some(_), Some(_)) => both += 1,
+            (Some(_), None) => request_only += 1,
+            (None, Some(_)) => response_only += 1,
+            (None, None) => unmatched += 1,
+        }
+    }
     let bind_hits = scan
         .binds
         .iter()
@@ -549,6 +667,7 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan) -> Result<String> {
         unmatched,
         bind_pairs: scan.binds.len(),
         bind_hits,
+        manual_overrides: applied_overrides,
     };
     let out = TypeMapFile {
         version: 1,

@@ -33,7 +33,8 @@ use tokio::sync::oneshot;
 
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
-    OP_BUILDING_SYNC, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_USE_ITEM,
+    OP_BUILDING_SYNC, OP_CHANGE_MANUFACTURE_SOLUTION, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA,
+    OP_USE_ITEM,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -183,6 +184,15 @@ pub enum ShardRequest {
         now: i64,
         room_slot_id: Option<String>,
         char_inst_ids: Option<Vec<i64>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：更换制造方案（先结算已产出再切配方；WAL op=7）。
+    ChangeManufactureSolution {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        target_formula_id: String,
+        solution_count: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -390,6 +400,23 @@ fn run_shard(
                 );
                 let _ = reply.send(out);
             }
+            ShardRequest::ChangeManufactureSolution {
+                uid,
+                now,
+                room_slot_id,
+                target_formula_id,
+                solution_count,
+                reply,
+            } => {
+                let out = worker.change_manufacture_solution(
+                    &uid,
+                    now,
+                    &room_slot_id,
+                    &target_formula_id,
+                    solution_count,
+                );
+                let _ = reply.send(out);
+            }
             ShardRequest::UseItem {
                 uid,
                 now,
@@ -586,6 +613,37 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .batch_change_work_char_response(room_slot_id, char_inst_ids)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/changeManufactureSolution（先写 WAL，再结算+切配方，响应带 delta）。
+    fn change_manufacture_solution(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        target_formula_id: &str,
+        solution_count: i64,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "roomSlotId": room_slot_id,
+            "targetFormulaId": target_formula_id,
+            "solutionCount": solution_count,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_MANUFACTURE_SOLUTION, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let formulas = &self.manufact_formulas;
+        player
+            .change_manufacture_solution_response(
+                formulas,
+                room_slot_id,
+                target_formula_id,
+                solution_count,
+                now,
+            )
             .map_err(ShardError::from)
     }
 
@@ -1085,6 +1143,56 @@ fn apply_record(
                 ),
             }
         }
+        OP_CHANGE_MANUFACTURE_SOLUTION => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay changeManufactureSolution payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let target_formula_id = payload
+                .get("targetFormulaId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let solution_count = payload
+                .get("solutionCount")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            if room_slot_id.is_empty() || target_formula_id.is_empty() {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay changeManufactureSolution skipped: missing roomSlotId/targetFormulaId"
+                );
+                return;
+            }
+            match dtnext_rules::change_manufacture_solution(
+                state,
+                formulas,
+                room_slot_id,
+                target_formula_id,
+                solution_count,
+                record.ts,
+            ) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeManufactureSolution failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         op => tracing::warn!(
             seq = record.seq,
             op,
@@ -1341,6 +1449,41 @@ impl PlayerWorker {
             "batchChangeWorkChar applied"
         );
         let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/changeManufactureSolution →
+    /// 先结算当前方案已产出，再切到目标配方；响应 {"change":false,<delta inner>}（对齐参考实现 res.send({change, ...player.delta})）。
+    fn change_manufacture_solution_response(
+        &mut self,
+        formulas: &HashMap<String, dtnext_rules::ManufactFormula>,
+        room_slot_id: &str,
+        target_formula_id: &str,
+        solution_count: i64,
+        ts: i64,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome = dtnext_rules::change_manufacture_solution(
+            &mut self.player,
+            formulas,
+            room_slot_id,
+            target_formula_id,
+            solution_count,
+            ts,
+        )?;
+        tracing::info!(
+            room = room_slot_id,
+            target = target_formula_id,
+            found = outcome.found,
+            accepted = outcome.accepted,
+            settled = outcome.settled,
+            "changeManufactureSolution applied"
+        );
+        let mut body = String::from("{\"change\":false,");
         body.push_str(&self.take_delta_inner());
         body.push('}');
         Ok(ShardReply {

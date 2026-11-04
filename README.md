@@ -234,7 +234,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
 
-## M2：building 模块（第一 … 第六切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班）
+## M2：building 模块（第一 … 第七切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方）
 
 - 契约：`contracts/endpoints.json` 的 building-sync 已标 implemented；`POST /building/sync` 请求为空对象，
   响应 `{"ts":N,"playerDataDelta":{"modified":{"building":<完整分区>,"event":{"building":T}},"deleted":{}}}`。
@@ -303,6 +303,24 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `slot_34` CONTROL 按队列顺序重排为 `[170,190,128,278,307]`、训练室 `slot_13` 保持 `[129,253]`；
   - 偏离参考（记在 `room.rs`）：房间遍历按键名排序（参考用对象插入顺序）、未实现 `pushMessage` 的 num 与
     `_recomputeCharScales`（依赖 buff 系统）、显式未知槽位按 no-op 处理（参考实现会 500）。
+- 第七切片：更换制造方案 `POST /building/changeManufactureSolution`（`dtnext-rules::manufacture::change_manufacture_solution`，
+  语义对齐 DoctorateTs `building/logic/manufacture.ts:242-276`）：
+  - 请求 `{roomSlotId: string, targetFormulaId: string, solutionCount: number}`（客户端类
+    `BuildingChangeManufactRequest`；strict-object，三个字段都必填）；响应 **HTTP 200** +
+    `{"change":false,"playerDataDelta":{...}}`（对齐参考 `res.send({change, ...player.delta})`，抓包里 change 恒 false）、
+    无 ts、identity 不 gzip；delta 只带变化路径（building.roomSlots 的房间 + inventory）；
+  - 语义：未知房间 → 200 + 空 delta（no-op）；目标配方不在内容包配方表（本项目用它代替"未解锁"）→ 200 + 空 delta
+    （**不结算、不切换**）；否则先把当前方案 accrue 到 now 并结算已产出（物品入包、扣材料/金币，复用 settle 内部逻辑），
+    再把房间切到目标配方从头累计：`state=1`、`formulaId=target`、`lastUpdateTime=now`、`completeWorkTime=-1`、
+    `remainSolutionCnt=min(99, max(0, solutionCount))`、`outputSolutionCnt=0`、`processPoint=0`；
+  - 真实存档 slot_25（旧配方 4 号 → 3003，4320 点/份）在 TS=1,760,000,000 切到 1 号配方（→ 2001，2700 点/份）：
+    先结算 99 份（inventory.3003 2140→2239），remain=40/state=1/倒计时 -1；
+  - `solutionCount` 会被钳制到 [0, 99]（`MANUFACT_INPUT_CAPACITY`）；停机房间（state=0）不累计但照样结算已有产出再开产；
+  - 偏离参考：不校验配方解锁状态（参考实现读玩家解锁数据，本项目暂用配方表存在性代替）；
+  - WAL 记录 `OP_CHANGE_MANUFACTURE_SOLUTION=7`（payload `{roomSlotId,targetFormulaId,solutionCount}`，重放=重放同一结算+切换）。
+- 契约类型：该路径的客户端类名省略了 `Solution`（4 词路径对 3 词类名），启发式类型映射匹配不到；本轮给 type-map-gen 加
+  **手工覆盖通道** `contracts/type-overrides.json`（`{path,request?,response?,evidence}`，evidence 必填，覆盖后
+  confidence=`manual-override`、stats 里 `manual_overrides` 计数），生成期 fail-closed 校验路径必须在服务码面、类必须在类清单里。
 - 测试：`crates/dtnext-shard/tests/building_sync.rs`（5 个：完整 building/未来倒计时/event、gzip==identity 且缓存一致、
   ts 变化、minimal 种子、多玩家一致）；`crates/dtnext-shard/tests/building_accrual.rs`（4 个：真实存档+内容包，
   TS=1,760,000,000 时 3 个制造站计划耗尽/倒计时 -1/余料、增量推进（100s 不产出、+1h 产 2 份）、无配方退回旧行为、
@@ -320,7 +338,12 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   按平均心情比例选组、训练锁/涣散组排除、空体按槽位顺序全局轮换、未知槽 no-op、重复显式请求幂等、无队列房间跳过）、
   `crates/dtnext-shard/tests/batch_change_work_char.rs`（5 个：真实存档——空体自动换班确定结果、显式跨房间移动、
   重复请求空 delta、未知槽空 delta、drop 模拟崩溃后 WAL 重放两次换班）、`crates/dtnext-net/tests/batch_change_http.rs`
-  （4 个：空体 202 + delta、显式路径 delta、6 种畸形 body 400、401）。
+  （4 个：空体 202 + delta、显式路径 delta、6 种畸形 body 400、401）；第七切片：`crates/dtnext-rules/tests/change_solution.rs`
+  （6 个：合成配方——先结算再重置进度、未知房间 no-op、未知配方不结算不切换、solutionCount 钳制 [0,99]、停机房间切换、
+  付费配方材料不足只结算可承担部分）、`crates/dtnext-shard/tests/change_solution.rs`（4 个：真实存档——切配方 + 99 份入包、
+  同配方也先结算再重置、未知房间/未知配方空 delta、drop 模拟崩溃后 WAL 重放切换）、
+  `crates/dtnext-net/tests/change_solution_http.rs`（4 个：200 + change/playerDataDelta、no-op 空 delta、6 种畸形 body 400、401）、
+  `dtnext-contract` 新增 2 个契约测试（手工覆盖标记 + 端点接线/必填字段）。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -329,7 +352,10 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   carol supplement=1 回填 remain=99/output=0/process=0、契约 identity/无 ts/`{}`→supplement 0、非法 JSON 400、
   混合列表 supplement=2、401 通过；第五切片 assign 段（dave 新 uid）：slot_3 ← [11,-1,-1,-1,-1] 且 slot_15 →
   [141,-1,22]、syncData 持久化、重复提交空 modified（幂等）、超编 slot_25 与未知 slot_99 空 delta、训练 slot_13 [170,307]
-  且 slot_34 → [-1,-1,190,128,278]、持久化 trainer/trainee state=3/targetSkill -1/speed 1、畸形 body 400、无 secret 401。
+  且 slot_34 → [-1,-1,190,128,278]、持久化 trainer/trainee state=3/targetSkill -1/speed 1、畸形 body 400、无 secret 401；
+  第七切片 change 段（frank 新 uid）：200 + identity + `change:false`，delta 带 `inventory.3003=2239` 与 slot_25
+  `formulaId=1/remain=40/output=0/processPoint=0.0/completeWorkTime=-1`，随后 syncData 持久化一致；未知房间 slot_99 /
+  未知配方均 200 空 delta、3 种畸形 body 400、无 secret 401（startup 309-338ms）。
 - 负载（500 玩家，config/bench-m2-mixed.json，syncData 50% / buildingSync 30% / syncStatus 20%，冻结时钟 = 缓存命中口径）：
   总 **59,558 rps**、syncData 29,782 rps / **p99 2.88ms**、buildingSync 17,867 rps / **p99 2.51ms**、失败 0；
   明细见 docs/perf/2026-11-04-m2-building-sync.md。
@@ -340,7 +366,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
   （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
 - 尚未做：其余房间交互端点（buildRoom/upgradeRoom/completeUpgradeRoom/degradeRoom/batchRestChar/usePresetQueue/
-  accelerateOrder/deliveryOrder/settleSale/changeManufactureSolution/clue 系列等，参考实现共 64 个 building POST 端点）、
+  accelerateOrder/deliveryOrder/settleSale/clue 系列等，参考实现共 64 个 building POST 端点）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## 模块 #1：/user/useItem（M0）
@@ -413,9 +439,9 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   标了 `compat`——这条差异现在被数据记录，而不是埋在代码注释里。
 - 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`；
   `contract.ps1 -Report` 追加类型映射统计（348 路径 / 173 请求+响应 / 166 未匹配 / ground truth 13/13）。
-- 当前 11 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
-  building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现
-  （9 个覆盖到客户端服务码）。
+- 当前 12 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
+  building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar/
+  building-changeManufactureSolution 均已实现（10 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 - **客户端类型映射抽取（B 第四步）**：新增 `tools/type-map-gen`，扫客户端反编译树（Cpp2Il 产物：方法体被抹掉、
   调用点没有字面量，所以只靠路径/类名约定 + 极稀疏的 `BindToResponse<T>("path",…)` 字面量做证据），产出
@@ -433,6 +459,12 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   （server_time 两条、syncPushMessage）。生成 `dtnext_contract::types`：`TypeMapping { path, request, response,
   response_base, envelope, confidence }` 静态表（348 行）+ `find(path)`；`Endpoint` 新增 `client_surface`/
   `client_types` 两个标记，契约测试据此断言「已实现端点用的是客户端契约类、envelope 与响应基类一致」。
+- **手工类型覆盖（B 第六步）**：类型映射是启发式的，总会有类名与路径词序对不上的路径（例如
+  `/building/changeManufactureSolution` 4 词路径对 `BuildingChangeManufactRequest` 3 词类名，类名省略了 Solution）。
+  新增 `contracts/type-overrides.json`：`{path, request?, response?, evidence}`，evidence **必填**（说明类从哪来、
+  为什么启发式匹配不到），生成期校验 path 必须在服务码面里、类必须在扫描到的类清单里；覆盖后该条 confidence 记
+  `manual-override`、type-map stats 记 `manual_overrides` 计数（当前 1 条），契约测试断言覆盖条目与字段清单。
+  这是 166 条未匹配路径的现实出口：人工核对 + 留证据，而不是放宽启发式。
 
 ## 数据查询（dtnext-data）
 
@@ -479,8 +511,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 
 ## M2 验收（进行中）
 
-- [x] 契约：building-sync + building-settleManufacture + building-assignChar + building-batchChangeWorkChar implemented
-  （contract-gen 重新生成，11 端点）
+- [x] 契约：building-sync + building-settleManufacture + building-assignChar + building-batchChangeWorkChar +
+  building-changeManufactureSolution implemented（contract-gen 重新生成，12 端点）
 - [x] `/building/sync` 第一切片：完整 building + 强制 `event.building` + 时间线 tick + (ts, version) 缓存
 - [x] 第二切片：制造站生产累计（`building_data.ManufactFormulas` 14 条；processPoint/remain/output + lastUpdateTime + 重算倒计时）
 - [x] 第三切片：`/building/settleManufacture`（产出入包、扣材料/金币、部分结算、免费配方 supplement 补货、WAL 重放）
@@ -488,12 +520,17 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - [x] 第五切片：`/building/assignChar`（容量校验、训练锁、TRAINING trainer/trainee 同步、幂等、WAL 重放；8 单测 + 5 分片 + 4 HTTP 测试）
 - [x] 第六切片：`/building/batchChangeWorkChar`（空体全局自动换班按平均心情比例选预设队列、显式跨房间清位、训练/涣散组排除、
   202 + delta、WAL 重放；7 单测 + 5 分片 + 4 HTTP 测试）
-- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR
+- [x] 第七切片：`/building/changeManufactureSolution`（先结算旧配方已产出再切目标配方、未知房间/配方 no-op、
+  solutionCount 钳制 [0,99]、200 + change/delta、WAL 重放；6 单测 + 4 分片 + 4 HTTP + 2 契约测试；类型映射手工覆盖通道）
+- [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
-- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4
-  + assign_char 5 + batch_change_work_char 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4
-  （全仓 **137 passed / 0 failed**）
-- [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401）
+- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + change_solution 6、shard building_sync 5 + building_accrual 4 +
+  settle_flow 4 + passive_accrual 4 + assign_char 5 + batch_change_work_char 5 + change_solution 4、net building_flow 1 +
+  settle_http 4 + assign_char_http 4 + batch_change_http 4 + change_solution_http 4、contract 25
+  （全仓 **173 passed / 0 failed / 42 suites**）
+- [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
+  assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401）
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：其余房间交互端点（build/upgrade/batchRestChar/usePresetQueue/accelerateOrder/clue 系列）→ 事件驱动缓存失效（线索结算未实现）
+- [ ] M2 后续：其余房间交互端点（build/upgrade/batchRestChar/usePresetQueue/accelerateOrder/deliveryOrder/settleSale/clue 系列）→
+  事件驱动缓存失效（线索结算未实现）

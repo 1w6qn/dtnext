@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 9, "9 endpoints map to client service codes");
+        assert_eq!(client, 10, "10 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            9,
+            10,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -203,6 +203,7 @@ mod tests {
             vec![
                 "/building/assignChar",
                 "/building/batchChangeWorkChar",
+                "/building/changeManufactureSolution",
                 "/building/settleManufacture",
                 "/building/sync",
             ]
@@ -277,13 +278,14 @@ mod tests {
 
     #[test]
     fn type_map_records_confidence_tiers() {
-        const TIERS: [&str; 6] = [
+        const TIERS: [&str; 7] = [
             "exact",
             "domain-stripped",
             "suffix",
             "prefix-exact",
             "prefix-domain-stripped",
             "prefix-suffix",
+            "manual-override",
         ];
         for mapping in types::MAPPINGS {
             if mapping.request.is_none() && mapping.response.is_none() {
@@ -350,6 +352,45 @@ mod tests {
             .iter()
             .any(|field| field.name == "token" && field.ty == "string"));
         assert_eq!(login.response, Some("LoginResponse"));
+    }
+
+    #[test]
+    fn manual_type_override_is_marked_in_the_type_map() {
+        // 启发式覆盖不到的路径（类名省略了 Solution）必须由手工覆盖补上，
+        // 且覆盖记录要能被识别（confidence = manual-override）。
+        let mapping = types::find("/building/changeManufactureSolution").expect("override mapping");
+        assert_eq!(mapping.confidence, "manual-override");
+        assert_eq!(mapping.request, Some("BuildingChangeManufactRequest"));
+        assert_eq!(mapping.response, Some("BuildingChangeManufactResponse"));
+        assert_eq!(mapping.envelope, EnvelopeKind::Delta);
+        assert!(mapping.request_fields.iter().any(|field| field.name == "roomSlotId"));
+        assert!(mapping.request_fields.iter().any(|field| field.name == "targetFormulaId"));
+        assert!(mapping.request_fields.iter().any(|field| field.name == "solutionCount"));
+    }
+
+    #[test]
+    fn change_manufacture_solution_endpoint_is_wired() {
+        let endpoint = find_endpoint(Method::Post, "/building/changeManufactureSolution")
+            .expect("changeManufactureSolution endpoint");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::ChangeManufactureSolution));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+        assert_eq!(endpoint.request, Some("BuildingChangeManufactRequest"));
+        assert_eq!(endpoint.response, "BuildingChangeManufactResponse");
+
+        // strict-object + 三个必填字段：缺一个就 400（对齐客户端类字段）。
+        let request = crate::request::BuildingChangeManufactRequest::parse(
+            br#"{"roomSlotId":"slot_25","targetFormulaId":"1","solutionCount":40}"#,
+        )
+        .expect("valid body");
+        assert_eq!(request.room_slot_id, "slot_25");
+        assert_eq!(request.target_formula_id, "1");
+        assert_eq!(request.solution_count, 40);
+        assert!(crate::request::BuildingChangeManufactRequest::parse(
+            br#"{"roomSlotId":"slot_25","targetFormulaId":"1"}"#
+        )
+        .is_err());
     }
 
     #[test]

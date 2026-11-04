@@ -37,6 +37,14 @@
 #      TRAINING crew slot_13 [129,253] stay put; a second {} leaves syncData
 #      roomSlots identical; malformed bodies -> 400 code BAD_REQUEST; missing secret
 #      -> 401; every response is 202 identity JSON (no gzip/ts).
+#  10) changeManufactureSolution: frank (fresh uid) switches MANUFACTURE slot_25 from
+#      the seed formula "4" (item 3003) to formula "1" (item 2001, 4800 points):
+#      HTTP 200 identity {"change":false,...}; the response delta settles the 99
+#      accumulated 3003 units into inventory (2140 -> 2239) and resets the room
+#      (formulaId "1", remainSolutionCnt 40, outputSolutionCnt 0, completeWorkTime
+#      -1); syncData confirms; unknown room slot_99 and unknown formula F_NO_SUCH
+#      are no-ops with an empty modified (no switch, no second settle); malformed
+#      bodies -> 400 code BAD_REQUEST; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -771,6 +779,95 @@ snapshot_interval_ms = 0
     $batchAnon = Send-Raw '/building/batchChangeWorkChar' '{}' @{ uid = 'erin'; seqnum = '1' }
     Assert-True ($batchAnon.Status -eq 401) "unauthenticated batchChangeWorkChar status $($batchAnon.Status) (expected 401)"
     Write-Step 'batch ok: explicit slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; auto slot_15 [284,140,289] slot_23 [79] slot_36 [213,160] slot_34 [170,190,128,278,307]; slot_3/slot_13 kept; second auto roomSlots identical; 400 BAD_REQUEST; 401 anon'
+
+    # ---- 10) changeManufactureSolution: settle old formula + switch + 400/401 ----
+    # Seed slot_25 MANUFACTURE runs formula "4" (item 3003): 26 unsold + 73 accrued
+    # at the frozen far-future time = 99 settled into inventory (3003: 2140 -> 2239).
+    # Switching to formula "1" (item 2001, 4800 points) starts a fresh cycle:
+    # state 1, remainSolutionCnt = requested (clamped to 99), output 0, process 0.
+    Write-Step 'changeManufactureSolution: frank slot_25 formula 4 -> 1 (settles 99x3003)'
+    $frank = Login 'frank'
+    Assert-True ($frank.result -eq 0 -and $frank.uid -eq 'frank') "frank login: $($frank | ConvertTo-Json -Compress)"
+    $frankHeaders = @{ uid = 'frank'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $frankPlain = @{ uid = 'frank'; secret = '1'; seqnum = '1' }
+
+    $swChg = [System.Diagnostics.Stopwatch]::StartNew()
+    $chg1 = Send-Raw '/building/changeManufactureSolution' '{"roomSlotId":"slot_25","targetFormulaId":"1","solutionCount":40}' $frankHeaders
+    $swChg.Stop()
+    $chgMs = $swChg.ElapsedMilliseconds
+    Assert-True ($chg1.Status -eq 200) "changeManufactureSolution status $($chg1.Status) (expected 200, body: $(Body-Snippet $chg1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($chg1.ContentEncoding)) "changeManufactureSolution must stay identity (Content-Encoding '$($chg1.ContentEncoding)')"
+    Assert-True (-not ($chg1.Bytes.Length -ge 2 -and $chg1.Bytes[0] -eq 0x1f -and $chg1.Bytes[1] -eq 0x8b)) 'changeManufactureSolution body has gzip magic'
+    $chg1Body = Parse-JsonBytes $chg1.Bytes 'frank changeManufactureSolution'
+    $chg1Change = Get-JsonChild $chg1Body 'change' 'changeManufactureSolution body'
+    Assert-True ($chg1Change -is [bool]) "change is not a boolean: $($chg1Change | ConvertTo-Json -Compress)"
+    Assert-True (-not $chg1Change) "change should be false (reference sends false), got $chg1Change"
+    $chg1Slot = Get-PathChild $chg1Body 'playerDataDelta.modified.building.rooms.MANUFACTURE.slot_25' 'changeManufactureSolution delta'
+    $chg1Formula = Get-JsonChild $chg1Slot 'formulaId' 'changeManufactureSolution slot_25'
+    Assert-True ($chg1Formula -eq '1') "response slot_25.formulaId = '$chg1Formula' (expected 1)"
+    Assert-Num (Get-JsonChild $chg1Slot 'remainSolutionCnt' 'changeManufactureSolution slot_25') 40 'response slot_25.remainSolutionCnt'
+    Assert-Num (Get-JsonChild $chg1Slot 'outputSolutionCnt' 'changeManufactureSolution slot_25') 0 'response slot_25.outputSolutionCnt'
+    Assert-Num (Get-JsonChild $chg1Slot 'completeWorkTime' 'changeManufactureSolution slot_25') -1 'response slot_25.completeWorkTime'
+    $chg1Inv = Get-PathChild $chg1Body 'playerDataDelta.modified.inventory' 'changeManufactureSolution delta'
+    Assert-Num (Get-JsonChild $chg1Inv '3003' 'changeManufactureSolution inventory') 2239 'response inventory.3003 (2140 seed + 99 settled)'
+
+    $swF0 = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncF0 = Send-Raw '/account/syncData' '{"platform":2}' $frankPlain
+    $swF0.Stop()
+    $chgSyncMs = $swF0.ElapsedMilliseconds
+    Assert-True ($syncF0.Status -eq 200) "frank syncData status $($syncF0.Status)"
+    $syncF0Body = Parse-JsonBytes $syncF0.Bytes 'frank syncData after change'
+    Assert-Num (Get-PathChild $syncF0Body 'user.inventory.3003' 'frank syncData') 2239 'persisted inventory.3003 (2140 + 99)'
+    $f0Slot25 = Get-PathChild $syncF0Body 'user.building.rooms.MANUFACTURE.slot_25' 'frank syncData'
+    $f0Formula = Get-JsonChild $f0Slot25 'formulaId' 'frank syncData slot_25'
+    Assert-True ($f0Formula -eq '1') "persisted slot_25.formulaId = '$f0Formula' (expected 1)"
+    Assert-Num (Get-JsonChild $f0Slot25 'remainSolutionCnt' 'frank syncData slot_25') 40 'persisted slot_25.remainSolutionCnt'
+    Assert-Num (Get-JsonChild $f0Slot25 'outputSolutionCnt' 'frank syncData slot_25') 0 'persisted slot_25.outputSolutionCnt'
+
+    # Unknown room slot: silent no-op (no settle, no switch).
+    $swNoop = [System.Diagnostics.Stopwatch]::StartNew()
+    $chg2 = Send-Raw '/building/changeManufactureSolution' '{"roomSlotId":"slot_99","targetFormulaId":"1","solutionCount":10}' $frankHeaders
+    $swNoop.Stop()
+    $chgNoopMs = $swNoop.ElapsedMilliseconds
+    Assert-True ($chg2.Status -eq 200) "unknown-room changeManufactureSolution status $($chg2.Status) (expected 200)"
+    $chg2Body = Parse-JsonBytes $chg2.Bytes 'frank unknown-room change'
+    $chg2Change = Get-JsonChild $chg2Body 'change' 'unknown-room change body'
+    Assert-True ($chg2Change -is [bool]) "unknown-room change is not a boolean: $($chg2Change | ConvertTo-Json -Compress)"
+    Assert-True (-not $chg2Change) "unknown-room change should be false, got $chg2Change"
+    $chg2Modified = Get-PathChild $chg2Body 'playerDataDelta.modified' 'unknown-room change body'
+    Assert-True (@($chg2Modified.PSObject.Properties).Count -eq 0) "unknown-room change modified must be empty, got $($chg2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # Unknown formula: no switch and (crucially) no settle of pending output.
+    $chg3 = Send-Raw '/building/changeManufactureSolution' '{"roomSlotId":"slot_25","targetFormulaId":"F_NO_SUCH","solutionCount":10}' $frankHeaders
+    Assert-True ($chg3.Status -eq 200) "unknown-formula changeManufactureSolution status $($chg3.Status) (expected 200)"
+    $chg3Body = Parse-JsonBytes $chg3.Bytes 'frank unknown-formula change'
+    $chg3Change = Get-JsonChild $chg3Body 'change' 'unknown-formula change body'
+    Assert-True ($chg3Change -is [bool]) "unknown-formula change is not a boolean: $($chg3Change | ConvertTo-Json -Compress)"
+    Assert-True (-not $chg3Change) "unknown-formula change should be false, got $chg3Change"
+    $chg3Modified = Get-PathChild $chg3Body 'playerDataDelta.modified' 'unknown-formula change body'
+    Assert-True (@($chg3Modified.PSObject.Properties).Count -eq 0) "unknown-formula change modified must be empty, got $($chg3Body | ConvertTo-Json -Compress -Depth 8)"
+    $syncF1 = Send-Raw '/account/syncData' '{"platform":2}' $frankPlain
+    Assert-True ($syncF1.Status -eq 200) "frank syncData after no-ops status $($syncF1.Status)"
+    $syncF1Body = Parse-JsonBytes $syncF1.Bytes 'frank syncData after no-ops'
+    $f1Slot25 = Get-PathChild $syncF1Body 'user.building.rooms.MANUFACTURE.slot_25' 'frank syncData after no-ops'
+    $f1Formula = Get-JsonChild $f1Slot25 'formulaId' 'frank syncData after no-ops slot_25'
+    Assert-True ($f1Formula -eq '1') "unknown-formula request must not switch: formulaId '$f1Formula' (expected 1)"
+    Assert-Num (Get-JsonChild $f1Slot25 'remainSolutionCnt' 'frank syncData after no-ops slot_25') 40 'unknown-formula request must not reset remainSolutionCnt'
+    Assert-Num (Get-PathChild $syncF1Body 'user.inventory.3003' 'frank syncData after no-ops') 2239 'unknown-formula request must not settle again (inventory.3003)'
+
+    # Malformed bodies -> 400 with code BAD_REQUEST (auth is checked first).
+    Write-Step 'changeManufactureSolution: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badChgBody in @('{}', '{"roomSlotId":"slot_25","targetFormulaId":"1"}', 'not json')) {
+        $badChg = Send-Raw '/building/changeManufactureSolution' $badChgBody $frankHeaders
+        Assert-True ($badChg.Status -eq 400) "malformed changeManufactureSolution body '$badChgBody' status $($badChg.Status) (expected 400)"
+        $badChgJson = Parse-JsonBytes $badChg.Bytes 'malformed changeManufactureSolution body'
+        Assert-Num (Get-JsonChild $badChgJson 'status' 'malformed changeManufactureSolution body') 1 'malformed changeManufactureSolution status field'
+        $badChgCode = Get-JsonChild $badChgJson 'code' 'malformed changeManufactureSolution body'
+        Assert-True ($badChgCode -eq 'BAD_REQUEST') "malformed changeManufactureSolution code = '$badChgCode' (expected BAD_REQUEST)"
+    }
+    $chgAnon = Send-Raw '/building/changeManufactureSolution' '{"roomSlotId":"slot_25","targetFormulaId":"1","solutionCount":10}' @{ uid = 'frank'; seqnum = '1' }
+    Assert-True ($chgAnon.Status -eq 401) "unauthenticated changeManufactureSolution status $($chgAnon.Status) (expected 401)"
+    Write-Step "changeSolution ok: slot_25 formula 4->1, settled 99x3003 (inv 2140->2239), remain 40 output 0 completeWorkTime -1; unknown room/formula empty delta; 400/401 ok; change=$chgMs ms sync=$chgSyncMs ms noop=$chgNoopMs ms"
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -782,6 +879,7 @@ snapshot_interval_ms = 0
         "settle 401 bad-secret/anon ok; " +
         "assign: slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22] idempotent+capacity+slot_99 empty delta, training 170/307 state 3, 400 BAD_REQUEST, 401 anon; " +
         "batch: explicit slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; auto slot_15 [284,140,289] slot_23 [79] slot_36 [213,160] slot_34 [170,190,128,278,307] slot_3/slot_13 kept; second auto roomSlots identical; 400 BAD_REQUEST, 401 anon; " +
+        "changeSolution: slot_25 formula 4->1 in $($chgMs) ms (sync $($chgSyncMs) ms, noop $($chgNoopMs) ms), settled 99x3003 (inv 2140->2239), remain 40 output 0 completeWorkTime -1; unknown room/formula empty delta; 400 BAD_REQUEST, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

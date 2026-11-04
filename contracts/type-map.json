@@ -8,12 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 173,
+    "both": 174,
     "request_only": 6,
     "response_only": 3,
-    "unmatched": 166,
+    "unmatched": 165,
     "bind_pairs": 13,
-    "bind_hits": 13
+    "bind_hits": 13,
+    "manual_overrides": 1
   },
   "ground_truth": [
     {
@@ -717,9 +718,42 @@
     },
     {
       "path": "/building/changeManufactureSolution",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingChangeManufactRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "targetFormulaId",
+            "ty": "string"
+          },
+          {
+            "name": "solutionCount",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingChangeManufactResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "change",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/Building/BuildingChangeManufactRequest.cs（roomSlotId/targetFormulaId/solutionCount）与 BuildingChangeManufactResponse.cs（change:bool，基类 PlayerDeltaResponse）；类名省略了 Solution，4 词路径对 3 词类名，启发式 suffix/prefix 均不命中。"
     },
     {
       "path": "/building/changePresetName",
