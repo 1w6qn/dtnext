@@ -622,10 +622,17 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   （`building.maxLevelReached` 合并）+ `dungeon.stages[stageId].state >= rank`；成本修正从加工站干员的
   WORKSHOP 技能描述解析（`心情消耗恒定为 N` 覆盖、`N 的配方全部 ±X` 等值档、`N 以上的配方全部 ±X` 阈值档、
   `全部除以 D`、`减免龙门币消耗`），同组去 `[xxx]` 后缀取更高档且 absolute 优先、`Targets` 的 `F_*` 与配方
-  `BuffType`（`W_*`）逐条比对。确定性：可合成次数按「材料 → 龙门币手续费 → 干员心情」依次钳制后扣减并加主产物；
+  `BuffType`（`W_*`）逐条比对。可合成次数按「材料 → 龙门币手续费 → 干员心情」依次钳制；
   无进驻干员/涣散时技能不生效也不扣心情；响应 200 identity 无 ts（`{results, playerDataDelta}`，
-  `results.count` 是合成次数），不可承担/未解锁 → `results: null` + 空 delta；WAL 只记 `{formulaId, times}`，
-  重放逐字重算（尚无随机数，副产物概率/`ws_bonus` 蓄力/心情恢复计数留到随机状态先落 WAL 之后）。
+  `results.count` 是合成次数），不可承担/未解锁 → `results: null` + 空 delta。
+- **合成副产物与蓄力**（同一文件）：先算计划（`plan_workshop_synthesis`，只读状态）→ 写 WAL → 再执行
+  （`apply_workshop_synthesis`），因此随机结果不需要写进 WAL：种子 = FNV-1a(uid, 记录 seq, ts, formulaId, times)
+  走 splitmix64，实时与重放逐字一致（无持久化分片用进程内计数器补 seq）。副产物 = 配方 `ExtraOutcomeRate`
+  × 「副产品的产出概率」技能倍率（锚点子句第一个 `<@cc.vup/vdown>`，`宿舍内每有` 按宿舍低心情人数放大，
+  同组去 `[xxx]` 取最高后连乘、上限 1）逐次判定，命中按 `ExtraOutcomeGroup` 权重抽一件；
+  `WorkshopBonus`（charId → `ws_bonus{tier}_{threshold}`）每合成累积 1 点，满格后 `bonusActive = 1`、
+  下一次必出并把首个蓄力位清零；`workshop_formula_recovery` 的余数写 `statistic.noAddition` 并按
+  `apCostPer × 触发次数` 回补心情（上限 8,640,000）。未实现：`workshop_formula_drop`、资源点倍率/阈值条件、任务事件。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
