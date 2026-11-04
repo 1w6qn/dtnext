@@ -303,9 +303,26 @@
   + `domain(path)`；`implemented` 由端点表回填，`scripts/contract.ps1 -Report` 打印 44 域的 codes/done/pct。
   当前覆盖率：account 4/4、building 4/64、user 1/23，其余 0（共 9 个服务码被 11 个端点覆盖）。
 
-> 这解决了 6.1 的"ServiceCode 表"输入缺口，但**没有**解决 6.1 的"客户端反编译类"缺口：
-> 路径 → request/response 类型映射仍需抽取器（见 docs/data/03-protocol.md §一.5，标注为最大缺口）。
-> 仍未做：响应类型与编码器生成、校验器（范围/枚举）、错误码枚举、契约来源替换为客户端反编译类。
+> 这解决了 6.1 的"ServiceCode 表"输入缺口。
+>
+> **B 第四步（2026-11-04）：客户端类型映射抽取 + 类型名 fail-closed**. 6.1 的"客户端反编译类"缺口有了第一版
+> 机器可读输入：`tools/type-map-gen` 扫反编译树（23,170 个 .cs / 24,518 个类）产出 `contracts/type-map.json`。
+> Cpp2Il 产物把方法体抹成 `return default`，调用点没有字面量，所以证据只有两种：
+> ① 路径/类名约定（分词后重排匹配：`exact` > `domain-stripped` > `suffix` > `prefix-*` 三档前缀容错）；
+> ② 极稀疏的 `BindToResponse<T>("path", …)` 字面量（13 条去重后）——作为 ground truth 校验：**13/13 命中**。
+> 覆盖：348 条路径中 173 条同时拿到请求+响应类、6 条只有请求、3 条只有响应、166 条未匹配。
+> 每条映射还带响应基类（据此推 envelope：`PlayerDeltaResponse`→delta、`PlayerInitResponse`→init、无基类→plain）
+> 与类字段清单（含继承链，供下一步生成请求/响应类型用）。
+>
+> `contract-gen` 现在做类型名 fail-closed 校验：声明为 client 类型的端点，request/response 类名与 envelope 必须与
+> 类型映射一致；服务端自有类型必须显式 `"type_source": "internal"`（server_time 两条、syncPushMessage 没有客户端类）。
+> 这轮直接修正了 5 个凭空发明的类型名（`AssignCharRequest`→`BuildingAssignCharRequest`、
+> `SettleManufactureRequest`→`BuildingSettleManufactRequest`、`BatchChangeWorkCharRequest`→
+> `BuildingBatchChangeWorkCharRequest`、`SyncStatusRequest`→`PlayerSyncStatusRequest`、syncData 响应→`SyncDataResponse`），
+> 并生成 `dtnext_contract::types`（348 行静态表 + `find(path)`）与 `Endpoint.client_surface/client_types` 标记。
+>
+> 仍未做：响应类型与编码器生成（字段清单已有，缺 JSON 编码约定与 pivot 校验）、校验器（范围/枚举）、错误码枚举；
+> 166 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点被 Cpp2Il 抹掉）。
 ### 6.3 生成质量验收
 
 1. 抓包中每个请求 body 都能被生成解码器解析（字段覆盖率报告）。

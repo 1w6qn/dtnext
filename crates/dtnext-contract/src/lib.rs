@@ -1,16 +1,17 @@
 //! 协议契约：端点表由 tools/contract-gen 从 contracts/endpoints.json 生成，
-//! 客户端全量 ServiceCode 面由 contracts/service-codes.json 生成到 `generated::surface`。
+//! 客户端全量 ServiceCode 面由 contracts/service-codes.json 生成到 `generated::surface`，
+//! 客户端路径 -> 请求/响应类映射由 contracts/type-map.json 生成到 `generated::types`。
 //!
 //! 目标（design §6）：请求/响应类型、校验器、编码器都由客户端契约生成；
-//! 当前已生成端点表、请求体解析、路由/handler 注册表与服务码覆盖表。
+//! 当前已生成端点表、请求体解析、路由/handler 注册表、服务码覆盖表与类型映射表。
 
 pub mod body;
 pub mod generated;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
-    all, find_by_path, find_by_service, find_endpoint, implemented, request, surface, Endpoint,
-    EnvelopeKind, Handler, Method,
+    all, find_by_path, find_by_service, find_endpoint, implemented, request, surface, types,
+    Endpoint, EnvelopeKind, Handler, Method,
 };
 
 #[cfg(test)]
@@ -47,7 +48,7 @@ mod tests {
     #[test]
     fn generated_request_parsers_follow_the_manifest() {
         use crate::request::{
-            AssignCharRequest, BatchChangeWorkCharRequest, LoginRequest, SettleManufactureRequest,
+            BuildingAssignCharRequest, BuildingBatchChangeWorkCharRequest, LoginRequest, BuildingSettleManufactRequest,
             UseItemRequest,
         };
 
@@ -68,34 +69,34 @@ mod tests {
         assert!(UseItemRequest::parse(br#"{"itemId":30011}"#).is_err());
 
         // nullable-object：空体/null 都用默认值，非法 JSON 报错。
-        let settle = SettleManufactureRequest::parse(b"").unwrap();
+        let settle = BuildingSettleManufactRequest::parse(b"").unwrap();
         assert_eq!(settle.room_slot_ids, None);
         assert_eq!(settle.supplement, None);
-        assert!(SettleManufactureRequest::parse(b"null").is_ok());
-        assert!(SettleManufactureRequest::parse(b"not json").is_err());
-        let settle = SettleManufactureRequest::parse(
+        assert!(BuildingSettleManufactRequest::parse(b"null").is_ok());
+        assert!(BuildingSettleManufactRequest::parse(b"not json").is_err());
+        let settle = BuildingSettleManufactRequest::parse(
             br#"{"roomSlotIdList":["slot_25"],"supplement":2}"#,
         )
         .unwrap();
         assert_eq!(settle.room_slot_ids, Some(vec!["slot_25".to_string()]));
         assert_eq!(settle.supplement, Some(2));
-        assert!(SettleManufactureRequest::parse(br#"{"roomSlotIdList":"slot_25"}"#).is_err());
+        assert!(BuildingSettleManufactRequest::parse(br#"{"roomSlotIdList":"slot_25"}"#).is_err());
 
         // strict-object：从 build_rows 带过来的必填校验。
-        assert!(AssignCharRequest::parse(b"{}").is_err());
-        assert!(AssignCharRequest::parse(br#"{"roomSlotId":"slot_3"}"#).is_err());
+        assert!(BuildingAssignCharRequest::parse(b"{}").is_err());
+        assert!(BuildingAssignCharRequest::parse(br#"{"roomSlotId":"slot_3"}"#).is_err());
         let assign =
-            AssignCharRequest::parse(br#"{"roomSlotId":"slot_3","charInstIdList":[11,-1]}"#)
+            BuildingAssignCharRequest::parse(br#"{"roomSlotId":"slot_3","charInstIdList":[11,-1]}"#)
                 .unwrap();
         assert_eq!(assign.room_slot_id, "slot_3");
         assert_eq!(assign.char_inst_ids, vec![11, -1]);
 
         // optional-object + 别名：空体是官方"自动换班"，字段可缺省。
-        let batch = BatchChangeWorkCharRequest::parse(b"{}").unwrap();
+        let batch = BuildingBatchChangeWorkCharRequest::parse(b"{}").unwrap();
         assert_eq!(batch.room_slot_id, None);
         assert_eq!(batch.char_inst_ids, None);
         let batch =
-            BatchChangeWorkCharRequest::parse(br#"{"slotId":"slot_3","charInstIds":[11,"22"]}"#)
+            BuildingBatchChangeWorkCharRequest::parse(br#"{"slotId":"slot_3","charInstIds":[11,"22"]}"#)
                 .unwrap();
         assert_eq!(batch.room_slot_id.as_deref(), Some("slot_3"));
         assert_eq!(batch.char_inst_ids, Some(vec![11, 22]));
@@ -107,15 +108,15 @@ mod tests {
         assert_eq!(crate::request::LoginRequest::BODY_MODE, BodyMode::Lenient);
         assert_eq!(crate::request::UseItemRequest::BODY_MODE, BodyMode::StrictObject);
         assert_eq!(
-            crate::request::SettleManufactureRequest::BODY_MODE,
+            crate::request::BuildingSettleManufactRequest::BODY_MODE,
             BodyMode::NullableObject
         );
         assert_eq!(
-            crate::request::AssignCharRequest::BODY_MODE,
+            crate::request::BuildingAssignCharRequest::BODY_MODE,
             BodyMode::StrictObject
         );
         assert_eq!(
-            crate::request::BatchChangeWorkCharRequest::BODY_MODE,
+            crate::request::BuildingBatchChangeWorkCharRequest::BODY_MODE,
             BodyMode::OptionalObject
         );
     }
@@ -224,6 +225,89 @@ mod tests {
             Some("BUILDING_VISIT_BUILDING"),
             "alias pair keeps the first row after sorting"
         );
+    }
+
+    #[test]
+    fn type_map_covers_the_whole_client_surface() {
+        assert_eq!(types::MAPPING_COUNT, surface::ALL.len());
+        assert_eq!(types::MAPPINGS.len(), surface::ALL.len());
+        let mapped: std::collections::BTreeSet<&str> =
+            types::MAPPINGS.iter().map(|mapping| mapping.path).collect();
+        let surface_paths: std::collections::BTreeSet<&str> =
+            surface::ALL.iter().map(|code| code.path).collect();
+        assert_eq!(mapped, surface_paths);
+        let paths: Vec<&str> = types::MAPPINGS.iter().map(|mapping| mapping.path).collect();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted, "MAPPINGS must stay sorted by path");
+    }
+
+    #[test]
+    fn implemented_endpoints_use_the_client_contract_types() {
+        for endpoint in all() {
+            if !endpoint.implemented {
+                continue;
+            }
+            let mapping = types::find(endpoint.path);
+            if !endpoint.client_types {
+                // server_time / syncPushMessage 的类型由服务端定义，不要求对上客户端类。
+                continue;
+            }
+            let mapping = mapping
+                .unwrap_or_else(|| panic!("{} has no client type mapping", endpoint.path));
+            assert_eq!(
+                mapping.response,
+                Some(endpoint.response),
+                "{} response must be the client contract class",
+                endpoint.path
+            );
+            assert_eq!(mapping.envelope, endpoint.envelope, "{}", endpoint.path);
+        }
+        // syncData 是唯一的 init 包络；业务端点都是 delta。
+        let sync_data = types::find("/account/syncData").expect("syncData mapping");
+        assert_eq!(sync_data.envelope, EnvelopeKind::Init);
+        assert_eq!(sync_data.response_base, Some("PlayerInitResponse"));
+        let building_sync = types::find("/building/sync").expect("building/sync mapping");
+        assert_eq!(building_sync.envelope, EnvelopeKind::Delta);
+        assert_eq!(building_sync.response_base, Some("PlayerDeltaResponse"));
+        let login = types::find("/account/login").expect("login mapping");
+        assert_eq!(login.envelope, EnvelopeKind::Plain);
+        assert_eq!(login.response_base, None);
+    }
+
+    #[test]
+    fn type_map_records_confidence_tiers() {
+        const TIERS: [&str; 6] = [
+            "exact",
+            "domain-stripped",
+            "suffix",
+            "prefix-exact",
+            "prefix-domain-stripped",
+            "prefix-suffix",
+        ];
+        for mapping in types::MAPPINGS {
+            if mapping.request.is_none() && mapping.response.is_none() {
+                continue;
+            }
+            assert!(
+                TIERS.contains(&mapping.confidence),
+                "{} has unknown confidence {:?}",
+                mapping.path,
+                mapping.confidence
+            );
+        }
+        assert_eq!(
+            types::find("/building/assignChar").map(|mapping| mapping.confidence),
+            Some("exact")
+        );
+        assert_eq!(
+            types::find("/building/settleManufacture").map(|mapping| mapping.confidence),
+            Some("prefix-exact"),
+            "manufacture ~ manufact needs the prefix tier"
+        );
+        // 客户端没有 syncPushMessage 的请求/响应类（推送轮询由服务端定义）。
+        let push = types::find("/account/syncPushMessage").expect("push mapping");
+        assert!(push.request.is_none() && push.response.is_none());
     }
 
     #[test]

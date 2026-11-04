@@ -1,0 +1,6507 @@
+{
+  "version": 1,
+  "source": "reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)",
+  "note": "Path->type candidates derived from client class-name conventions; method bodies are stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: run scripts/type-map.ps1 against the reference tree.",
+  "stats": {
+    "files": 23170,
+    "classes": 24518,
+    "request_classes": 747,
+    "response_classes": 686,
+    "paths": 348,
+    "both": 173,
+    "request_only": 6,
+    "response_only": 3,
+    "unmatched": 166,
+    "bind_pairs": 13,
+    "bind_hits": 13
+  },
+  "ground_truth": [
+    {
+      "path": "/shop/getCashGoodList",
+      "response": "GetCashGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/ShopCashState.cs:126"
+    },
+    {
+      "path": "/shop/getClassicGoodList",
+      "response": "GetClassicGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopClassicView.cs:82"
+    },
+    {
+      "path": "/shop/getEPGSGoodList",
+      "response": "GetEPGSGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopEPGSView.cs:29"
+    },
+    {
+      "path": "/shop/getExtraGoodList",
+      "response": "GetExtraGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopExtraView.cs:91"
+    },
+    {
+      "path": "/shop/getFurniGoodList",
+      "response": "BuildingGetFurnitureGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/ShopFurnState.cs:209"
+    },
+    {
+      "path": "/shop/getGPGoodList",
+      "response": "GetGPGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/ShopGPState.cs:155"
+    },
+    {
+      "path": "/shop/getGoodPurchaseState",
+      "response": "GetGoodPurchaseStateResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/ShopRecommendState.cs:175"
+    },
+    {
+      "path": "/shop/getHighGoodList",
+      "response": "GetHighGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopHighView.cs:88"
+    },
+    {
+      "path": "/shop/getLMTGSGoodList",
+      "response": "GetLMTGSGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopLMTGSView.cs:186"
+    },
+    {
+      "path": "/shop/getLowGoodList",
+      "response": "GetLowGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopLowView.cs:108"
+    },
+    {
+      "path": "/shop/getRepGoodList",
+      "response": "GetREPGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/QCShopREPView.cs:50"
+    },
+    {
+      "path": "/shop/getSkinGoodList",
+      "response": "GetSkinGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/ShopSkinState.cs:126"
+    },
+    {
+      "path": "/shop/getSocialGoodList",
+      "response": "GetSocialGoodListResponse",
+      "location": "Assembly-CSharp/Torappu.UI.Shop/ShopSocialState.cs:78"
+    }
+  ],
+  "mappings": [
+    {
+      "path": "/account/login",
+      "request": {
+        "class": "LoginRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "assetsVersion",
+            "ty": "string"
+          },
+          {
+            "name": "clientVersion",
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "ty": "PlatformKey"
+          },
+          {
+            "name": "deviceId",
+            "ty": "string"
+          },
+          {
+            "name": "deviceId2",
+            "ty": "string"
+          },
+          {
+            "name": "deviceId3",
+            "ty": "string"
+          },
+          {
+            "name": "networkVersion",
+            "ty": "string"
+          },
+          {
+            "name": "udtVersion",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "LoginResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "secret",
+            "ty": "string"
+          },
+          {
+            "name": "serviceLicenseVersion",
+            "ty": "int"
+          },
+          {
+            "name": "majorVersion",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/account/syncData",
+      "request": {
+        "class": "SyncDataRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "platform",
+            "ty": "PlatformKey"
+          }
+        ]
+      },
+      "response": {
+        "class": "SyncDataResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerInitResponse",
+        "fields": [
+          {
+            "name": "user",
+            "ty": "JObject"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "init"
+    },
+    {
+      "path": "/account/syncPushMessage",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/account/syncStatus",
+      "request": {
+        "class": "PlayerSyncStatusRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "modules",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "PlayerSyncStatusResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/arcade/battleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/arcade/battleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/football/battleFinish",
+      "request": {
+        "class": "Act1FootballBattleFinishRequest",
+        "confidence": "suffix",
+        "base": "DefaultFinishBattleRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "Act1FootballBattleFinishResponse",
+        "confidence": "suffix",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/football/battleStart",
+      "request": {
+        "class": "Act1FootballBattleStartRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "Act1FootballBattleStartResponse",
+        "confidence": "suffix",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/getChainLogInFinalRewards",
+      "request": {
+        "class": "GetChainLogInFinalRewardsRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetChainLogInFinalRewardsResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<ActivityItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/getChainLogInReward",
+      "request": {
+        "class": "GetChainLogInRewardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "index",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetChainLogInRewardResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "reward",
+            "ty": "ActivityItemModel"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/getOpenServerCheckInReward",
+      "request": {
+        "class": "GetOpenServerCheckInRewardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "index",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetOpenServerCheckInRewardResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "reward",
+            "ty": "ActivityItemModel"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/vecBreakV2/battleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/vecBreakV2/battleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/vecBreakV2/changeBuffList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/vecBreakV2/defendBattleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/vecBreakV2/defendBattleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/vecBreakV2/setDefend",
+      "request": {
+        "class": "VecBreakV2SetDefendRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "VecBreakV2SetDefendResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/admin/cheat",
+      "request": {
+        "class": "CheatRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "cmd",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CheatResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/admin/getVersion",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/background/setBackground",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/accelerateOrder",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/accelerateSolution",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/addPresetQueue",
+      "request": {
+        "class": "BuildingAddPresetQueueRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingAddPresetQueueResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/assignChar",
+      "request": {
+        "class": "BuildingAssignCharRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "charInstIdList",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingAssignCharResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/batchChangeWorkChar",
+      "request": {
+        "class": "BuildingBatchChangeWorkCharRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingBatchChangeWorkCharResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/batchRestChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/buildRoom",
+      "request": {
+        "class": "BuildingBuildRoomRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "roomId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingBuildRoomResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/buyLabor",
+      "request": {
+        "class": "BuildingBuyLaborRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "costAp",
+            "ty": "int"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingBuyLaborResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/changeBGM",
+      "request": {
+        "class": "BuildingChangeBGMRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "musicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingChangeBGMResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/changeDiySolution",
+      "request": {
+        "class": "BuildingDIYChangeDIYSolutionRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "solution",
+            "ty": "PlayerBuildingDIYSolution"
+          }
+        ]
+      },
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/changeManufactureSolution",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/changePresetName",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/changeSaleSolution",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/changeStrategy",
+      "request": {
+        "class": "BuildingTradingChangeStrategyRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "strategy",
+            "ty": "BuildingData.OrderType"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingTradingChangeStrategyResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/cleanRoomSlot",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/completeUpgradeRoom",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/completeUpgradeSpecialization",
+      "request": {
+        "class": "CompleteUpgradeSpecializationRequest",
+        "confidence": "domain-stripped",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "CompleteUpgradeSpecializationResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/confirmMessageBoardReward",
+      "request": {
+        "class": "BuildingPayloadConfirmMessageBoardRewardRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingPayloadConfirmMessageBoardRewardResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "reward",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/confirmPrivateDormIntimacy",
+      "request": {
+        "class": "BuildingPayloadConfirmPrivateDormIntimacyRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingPayloadConfirmPrivateDormIntimacyResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/degradeRoom",
+      "request": {
+        "class": "BuildingDegradeRoomRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "targetLevel",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingDegradeRoomResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "payback",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/deleteOrder",
+      "request": {
+        "class": "BuildingTradingDeleteOrderRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "orderId",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingTradingDeleteOrderResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/deleteOwnClue",
+      "request": {
+        "class": "BuildingMeetingClueDeleteOwnClueRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "clueId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingMeetingClueDeleteOwnClueResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/deletePresetQueue",
+      "request": {
+        "class": "BuildingDeletePresetQueueRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingDeletePresetQueueResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/deleteReceiveClue",
+      "request": {
+        "class": "BuildingMeetingClueDeleteReceiveClueRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "clueId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingMeetingClueDeleteReceiveClueResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/deliveryBatchOrder",
+      "request": {
+        "class": "BuildingDeliveryBatchOrderRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "slotList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingDeliveryBatchOrderResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/deliveryOrder",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/editLockQueue",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/editPresetQueue",
+      "request": {
+        "class": "BuildingEditPresetQueueRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          },
+          {
+            "name": "queue",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingEditPresetQueueResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/gainAllIntimacy",
+      "request": {
+        "class": "BuildingGainAllIntimacyRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingGainAllIntimacyResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "normal",
+            "ty": "int"
+          },
+          {
+            "name": "assist",
+            "ty": "int"
+          },
+          {
+            "name": "privateRelated",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/gainAssistIntimacy",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/gainIntimacy",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getAssistReport",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getClueBox",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getClueFriendList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getDailyClue",
+      "request": {
+        "class": "BuildingMeetingClueGetDailyClueRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueGetDailyClueResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/getInfoShareReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getInfoShareVisitorsNum",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getMeetingroomReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getMessageBoardContent",
+      "request": {
+        "class": "BuildingPayloadGetMessageBoardContentRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingPayloadGetMessageBoardContentResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/getOthersMessageBoardContent",
+      "request": {
+        "class": "BuildingPayloadGetOthersMessageBoardContentRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "uid",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingPayloadGetOthersMessageBoardContentResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/getRecentVisitors",
+      "request": {
+        "class": "BuildingGetRecentVisitorsRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingGetRecentVisitorsResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/getThumbnailUrl",
+      "request": {
+        "class": "ArtMagazineGetThumbnailUrlRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ArtMagazineGetThumbnailUrlResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/putClueToTheBoard",
+      "request": {
+        "class": "BuildingMeetingCluePutClueToTheBoardRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "clueId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingMeetingCluePutClueToTheBoardResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/putClueToTheBoardAuto",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/receiveClueToStock",
+      "request": {
+        "class": "BuildingMeetingClueReceiveClueToStockRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "clues",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingMeetingClueReceiveClueToStockResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/saveDiyPresetSolution",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/sendClue",
+      "request": {
+        "class": "BuildingMeetingClueAutoSendClueRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueAutoSendClueResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          },
+          {
+            "name": "soptAdd",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/sendClueAuto",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/sendEmoji",
+      "request": {
+        "class": "BuildingSendEmojiRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          },
+          {
+            "name": "emoji",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingSendEmojiResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "nextTs",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/setBuildingAssist",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/setPrivateDormOwner",
+      "request": {
+        "class": "BuildingPayloadSetPrivateDormOwnerRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "charInsId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingPayloadSetPrivateDormOwnerResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/settleManufacture",
+      "request": {
+        "class": "BuildingSettleManufactRequest",
+        "confidence": "prefix-exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotIdList",
+            "ty": "List<string>"
+          },
+          {
+            "name": "supplement",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingSettleManufactResponse",
+        "confidence": "prefix-exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "supplement",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/settleSale",
+      "request": {
+        "class": "BuildingSettleSaleRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingSettleSaleResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/startInfoShare",
+      "request": {
+        "class": "BuildingMeetingClueStartInfoShareRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingMeetingClueStartInfoShareResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/sync",
+      "request": {
+        "class": "BuildingSyncRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingSyncResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/takeClueFromBoard",
+      "request": {
+        "class": "BuildingMeetingClueTakeClueFromBoardRequest",
+        "confidence": "suffix",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "type",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingMeetingClueTakeClueFromBoardResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/upgradeDiyLevel",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/upgradeRoom",
+      "request": {
+        "class": "BuildingUpgradeRoomRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "targetLevel",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingUpgradeRoomResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/upgradeSpecialization",
+      "request": {
+        "class": "UpgradeSpecializationRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "skillIndex",
+            "ty": "int"
+          },
+          {
+            "name": "targetLevel",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeSpecializationResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/useOnePresetQueue",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/building/visitBuilding",
+      "request": {
+        "class": "VisitBuildingRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "VisitBuildingResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/visitBuilding",
+      "request": {
+        "class": "VisitBuildingRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "VisitBuildingResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/workshopDecomposition",
+      "request": {
+        "class": "BuildingWorkshopDecompositionRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "furniId",
+            "ty": "string"
+          },
+          {
+            "name": "times",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingWorkshopDecompositionResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "results",
+            "ty": "ItemBundle"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/building/workshopSynthesis",
+      "request": {
+        "class": "BuildingWorkshopSynthesisRequest",
+        "confidence": "exact",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "formulaId",
+            "ty": "string"
+          },
+          {
+            "name": "times",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingWorkshopSynthesisResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "results",
+            "ty": "ItemBundle"
+          },
+          {
+            "name": "additional",
+            "ty": "List<ItemBundle>"
+          },
+          {
+            "name": "recoverCost",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/businessCard/editNameCard",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/businessCard/getOtherPlayerNameCard",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/campaignV2/battleFinish",
+      "request": {
+        "class": "CrisisV2BattleFinishRequest",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "battleLog",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisV2BattleFinishResponse",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "mapId",
+            "ty": "string"
+          },
+          {
+            "name": "isNewRecord",
+            "ty": "bool"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/campaignV2/battleStart",
+      "request": {
+        "class": "CrisisV2BattleStartRequest",
+        "confidence": "suffix",
+        "base": "CrisisStartBattleBaseRequest",
+        "fields": [
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          },
+          {
+            "name": "mapId",
+            "ty": "string"
+          },
+          {
+            "name": "runeSlots",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisV2BattleStartResponse",
+        "confidence": "suffix",
+        "base": "CrisisStartBattleBaseResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/campaignV2/battleSweep",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/campaignV2/getBreakReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/campaignV2/getExMissionReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/captcha/v1/register",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/char/changeMarkStar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/addonStage/battleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/addonStage/battleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/addonStory/unlock",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/batchSetCharVoiceLan",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/boostPotential",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/changeCharSkin",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/changeCharTemplate",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/changeSkinSpState",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/completeUpgradeSpecialization",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/evolveChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/evolveCharUseItem",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/getSpCharMissionReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/lockChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/sellChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/setCharVoiceLan",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/setDefaultSkill",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/setEquipment",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/unlockEquipment",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/upgradeChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/upgradeCharLevelMaxUseItem",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/upgradeEquipment",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/upgradeSkill",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/upgradeSpecialization",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charBuild/upgradeSpecializedSkillUseItem",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charRotation/createPreset",
+      "request": {
+        "class": "CharRotationCreatePresetRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CharRotationCreatePresetResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/charRotation/deletePreset",
+      "request": {
+        "class": "CharRotationDeletePresetRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CharRotationDeletePresetResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/charRotation/setCurrent",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/charRotation/updatePreset",
+      "request": {
+        "class": "CharRotationUpdatePresetRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CharRotationUpdatePresetResponse",
+        "confidence": "exact",
+        "base": "ExaminResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "ExaminResultType"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisis/battleFinish",
+      "request": {
+        "class": "HandBookAddonStageBattleFinishRequest",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleFinishResponse",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisis/battleStart",
+      "request": {
+        "class": "HandBookAddonStageBattleStartRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "stageType",
+            "ty": "StageType"
+          }
+        ]
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleStartResponse",
+        "confidence": "suffix",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisis/buyGoods",
+      "request": {
+        "class": "Act5D1BuyGoodsRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "Act5D1BuyGoodsResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisis/challengeRewardAll",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisis/challengeRewardPoint",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisis/challengeRewardTask",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisis/getAllItems",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisis/getGoodList",
+      "request": {
+        "class": "VoucherSkinGetGoodListRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "VoucherSkinGetGoodListResponse",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodList",
+            "ty": "List<ShopSkinItemViewModel>"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisis/getInfo",
+      "request": {
+        "class": "CrisisV2GetInfoRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CrisisV2GetInfoResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          },
+          {
+            "name": "info",
+            "ty": "CrisisV2CacheServerData"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisis/unlockMapRank",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisis/unlockRune",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisisV2/battleFinish",
+      "request": {
+        "class": "CrisisV2BattleFinishRequest",
+        "confidence": "exact",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "battleLog",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisV2BattleFinishResponse",
+        "confidence": "exact",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "mapId",
+            "ty": "string"
+          },
+          {
+            "name": "isNewRecord",
+            "ty": "bool"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisisV2/battleStart",
+      "request": {
+        "class": "CrisisV2BattleStartRequest",
+        "confidence": "exact",
+        "base": "CrisisStartBattleBaseRequest",
+        "fields": [
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          },
+          {
+            "name": "mapId",
+            "ty": "string"
+          },
+          {
+            "name": "runeSlots",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisV2BattleStartResponse",
+        "confidence": "exact",
+        "base": "CrisisStartBattleBaseResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisisV2/buyGood",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisisV2/confirmMissions",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisisV2/getGoodList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/crisisV2/getInfo",
+      "request": {
+        "class": "CrisisV2GetInfoRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CrisisV2GetInfoResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          },
+          {
+            "name": "info",
+            "ty": "CrisisV2CacheServerData"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/crisisV2/getSnapshot",
+      "request": {
+        "class": "CrisisV2GetSnapshotRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CrisisV2GetSnapshotResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/depot/getCharGachaVoucherDetail",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/depot/getMaterialVoucherDetail",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/depot/getVoucherDetail",
+      "request": {
+        "class": "GetVoucherDetailRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetVoucherDetailResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "voucherType",
+            "ty": "OptionalVoucherType"
+          },
+          {
+            "name": "pickNum",
+            "ty": "int"
+          },
+          {
+            "name": "voucherBgDec",
+            "ty": "string"
+          },
+          {
+            "name": "itemList",
+            "ty": "List<ItemBundle>"
+          },
+          {
+            "name": "validTimeInfo",
+            "ty": "OptionalVoucherValidInfo"
+          },
+          {
+            "name": "voucherDescDetail",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/depot/useCharGachaVoucher",
+      "request": {
+        "class": "UseCharGachaVoucherRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "UseCharGachaVoucherResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "charGet",
+            "ty": "List<GachaResult>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/depot/useFullPotentialItem",
+      "request": {
+        "class": "UseFullPotentialItemRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "itemId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "UseFullPotentialItemResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/depot/useMaterialVoucher",
+      "request": {
+        "class": "UseMaterialVoucherRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UseMaterialVoucherResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "itemGet",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/depot/useOptionVoucher",
+      "request": {
+        "class": "UseOptionalVoucherRequest",
+        "confidence": "prefix-domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "choices",
+            "ty": "List<OptionalChoiceItem>"
+          },
+          {
+            "name": "voucherCount",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UseOptionalVoucherResponse",
+        "confidence": "prefix-domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "itemGet",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/depot/voucherGacha",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/gacha/advancedGacha",
+      "request": {
+        "class": "AdvancedGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "poolId",
+            "ty": "string"
+          },
+          {
+            "name": "useTkt",
+            "ty": "GachaType"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "AdvancedGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "charGet",
+            "ty": "GachaResult"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/boostNormalGacha",
+      "request": {
+        "class": "BoostNormalGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "int"
+          },
+          {
+            "name": "buy",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BoostNormalGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/buyRecruitSlot",
+      "request": {
+        "class": "BuyRecruitSlotRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyRecruitSlotResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/cancelNormalGacha",
+      "request": {
+        "class": "CancelNormalGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CancelNormalGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/choosePoolUp",
+      "request": {
+        "class": "ChoosePoolUpRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "poolId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChoosePoolUpResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/finishNormalGacha",
+      "request": {
+        "class": "FinishNormalGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "FinishNormalGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "charGet",
+            "ty": "GachaResult"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/getFreeChar",
+      "request": {
+        "class": "GetFreeCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "poolId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetFreeCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/getPoolDetail",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/gacha/normalGacha",
+      "request": {
+        "class": "NormalGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "int"
+          },
+          {
+            "name": "tagList",
+            "ty": "int[]"
+          },
+          {
+            "name": "specialTagId",
+            "ty": "int"
+          },
+          {
+            "name": "duration",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "NormalGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/refreshTags",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/gacha/syncNormalGacha",
+      "request": {
+        "class": "SyncNormalGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "SyncNormalGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/gacha/tenAdvancedGacha",
+      "request": {
+        "class": "TenAdvancedGachaRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "poolId",
+            "ty": "string"
+          },
+          {
+            "name": "useTkt",
+            "ty": "GachaType"
+          },
+          {
+            "name": "itemList",
+            "ty": "List<CombineGachaItem>"
+          }
+        ]
+      },
+      "response": {
+        "class": "TenAdvancedGachaResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "gachaResultList",
+            "ty": "GachaResult[]"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/homeTheme/change",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/invite/processInvite",
+      "request": {
+        "class": "ProcessInviteRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ProcessInviteResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/invite/refreshInviteList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/invite/sendInvite",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/invite/switchInviteAccept",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/mail/getMetaInfoList",
+      "request": {
+        "class": "GetMetaInfoListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "from",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetMetaInfoListResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "List<MailMetaInfo>"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/mail/listMailBox",
+      "request": {
+        "class": "ListMailBoxRequest",
+        "confidence": "domain-stripped",
+        "base": "ListMailBoxCommonRequest",
+        "fields": [
+          {
+            "name": "mailIdList",
+            "ty": "List<long>"
+          },
+          {
+            "name": "sysMailIdList",
+            "ty": "List<long>"
+          },
+          {
+            "name": "surveyMailIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ListMailBoxResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "type",
+            "ty": "ItemType"
+          },
+          {
+            "name": "id",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mail/receiveAllMail",
+      "request": {
+        "class": "ReceiveAllMailRequest",
+        "confidence": "domain-stripped",
+        "base": "ReceiveAllCommonMailRequest",
+        "fields": [
+          {
+            "name": "mailIdList",
+            "ty": "List<long>"
+          },
+          {
+            "name": "sysMailIdList",
+            "ty": "List<long>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ReceiveAllMailResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<MailGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mail/receiveMail",
+      "request": {
+        "class": "ReceiveMailRequest",
+        "confidence": "domain-stripped",
+        "base": "ReceiveCommonMailRequest",
+        "fields": [
+          {
+            "name": "mailId",
+            "ty": "long"
+          },
+          {
+            "name": "type",
+            "ty": "MailFromInfo"
+          }
+        ]
+      },
+      "response": {
+        "class": "ReceiveMailResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "items",
+            "ty": "List<MailGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mail/removeAllReceivedMail",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/mailCollection/getList",
+      "request": {
+        "class": "MailCollectionGetListRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "MailCollectionGetListResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "unlockIdList",
+            "ty": "List<string>"
+          },
+          {
+            "name": "extraData",
+            "ty": "List<MailArchiveItemData>"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/medal/rewardMedal",
+      "request": {
+        "class": "GetRewardMedalRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "medalId",
+            "ty": "string"
+          },
+          {
+            "name": "group",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetRewardMedalResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/medal/setCustomData",
+      "request": {
+        "class": "MedalSetCustomDataRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "MedalSetCustomDataResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mission/autoConfirmMissions",
+      "request": {
+        "class": "AutoConfirmMissionsRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "type",
+            "ty": "MissionType"
+          }
+        ]
+      },
+      "response": {
+        "class": "AutoConfirmMissionsResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mission/confirmMission",
+      "request": {
+        "class": "ConfirmMissionRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ConfirmMissionResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mission/confirmMissionGroup",
+      "request": {
+        "class": "ConfirmMissionGroupRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionGroupId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ConfirmMissionGroupResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<MissionGroupRewards>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/mission/confirmMissionList",
+      "request": {
+        "class": "ConfirmMissionListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionIds",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/mission/confirmMultiGroupMissionList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/mission/exchangeMissionRewards",
+      "request": {
+        "class": "ExchangeMissionRewardsRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "targetRewardsId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ExchangeMissionRewardsResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/npcAudio/changeLan",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/online/v1/loginout",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/online/v1/ping",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/pay/confirmOrder",
+      "request": {
+        "class": "PayConfirmOrderRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "orderId",
+            "ty": "string"
+          },
+          {
+            "name": "enterTs",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "PayConfirmOrderResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "checkInItems",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/pay/confirmOrderAppstore",
+      "request": null,
+      "response": {
+        "class": "PayConfirmOrderAppstoreResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/pay/confirmOrderAppstoreNew",
+      "request": {
+        "class": "PayConfirmOrderAppstoreNewRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "PayConfirmOrderAppstoreNewResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/pay/createOrder",
+      "request": {
+        "class": "PayCreateOrderRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "storeId",
+            "ty": "int"
+          },
+          {
+            "name": "goodId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "PayCreateOrderResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "orderId",
+            "ty": "string"
+          },
+          {
+            "name": "extension",
+            "ty": "string"
+          },
+          {
+            "name": "orderIdList",
+            "ty": "List<string>"
+          },
+          {
+            "name": "alertMinor",
+            "ty": "bool"
+          },
+          {
+            "name": "errMsg",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/pay/createOrderAppstore",
+      "request": null,
+      "response": {
+        "class": "PayCreateOrderAppstoreResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/pay/getUnconfirmedOrderIdList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/performanceStory/startStory",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/battleFinish",
+      "request": {
+        "class": "HandBookAddonStageBattleFinishRequest",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleFinishResponse",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/quest/battleStart",
+      "request": {
+        "class": "HandBookAddonStageBattleStartRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "stageType",
+            "ty": "StageType"
+          }
+        ]
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleStartResponse",
+        "confidence": "suffix",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/quest/changeSquadName",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/finishStoryStage",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/getAssistList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/getBattleReplay",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/getCowLevelReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/getMainlineCache",
+      "request": {
+        "class": "GetMainlineCacheRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetMainlineCacheResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/quest/getMainlineRecordRewards",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/saveBattleReplay",
+      "request": {
+        "class": "SaveBattleReplayRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "battleReplay",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SaveBattleReplayResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/quest/squadFormation",
+      "request": {
+        "class": "SquadFormationRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "squadId",
+            "ty": "string"
+          },
+          {
+            "name": "slots",
+            "ty": "RequestSquadSlot[]"
+          },
+          {
+            "name": "changeSkill",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "SquadFormationResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/quest/unlockHideStage",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/quest/unlockStageFog",
+      "request": null,
+      "response": {
+        "class": "UnlockStageFogResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/recalRune/battleFinish",
+      "request": {
+        "class": "RecalRuneBattleFinishRequest",
+        "confidence": "exact",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "battleLog",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RecalRuneBattleFinishResponse",
+        "confidence": "exact",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "seasonId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "state",
+            "ty": "int"
+          },
+          {
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "newRecord",
+            "ty": "bool"
+          },
+          {
+            "name": "runes",
+            "ty": "List<string>"
+          },
+          {
+            "name": "hp",
+            "ty": "int"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/recalRune/battleStart",
+      "request": {
+        "class": "RecalRuneBattleStartRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "seasonId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "runes",
+            "ty": "List<string>"
+          },
+          {
+            "name": "slots",
+            "ty": "List<RequestSquadSlot>"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          }
+        ]
+      },
+      "response": {
+        "class": "RecalRuneBattleStartResponse",
+        "confidence": "exact",
+        "base": "CrisisStartBattleBaseResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/recalRune/gainSeasonReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/reslock/lockConsumable",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/reslock/lockInventory",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/reslock/unlockConsumable",
+      "request": {
+        "class": "ItemRepoResUnlockConsumableRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "ItemRepoResUnlockConsumableResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/reslock/unlockInventory",
+      "request": {
+        "class": "ItemRepoResUnlockInventoryRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "ItemRepoResUnlockInventoryResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/retro/getRetroPassReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/retro/getRetroTrailReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/retro/unlockRetroBlock",
+      "request": {
+        "class": "RetroUnlockRetroBlockRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "retroId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RetroUnlockRetroBlockResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/rlv2/activeRecruitTicket",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/bankPut",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/bankWithdraw",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/battleFinish",
+      "request": {
+        "class": "CrisisV2BattleFinishRequest",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "battleLog",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisV2BattleFinishResponse",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "mapId",
+            "ty": "string"
+          },
+          {
+            "name": "isNewRecord",
+            "ty": "bool"
+          },
+          {
+            "name": "ts",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/rlv2/chooseBattleReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/chooseInitialExploreTool",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/chooseInitialRecruitSet",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/chooseInitialRelic",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/closeRecruitTicket",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/confirmTraderReturn",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/confirmZoneReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/copper/gild",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/diceChoice",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/expeditionChoice",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/finishBattleReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/finishEvent",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/game/confirmExpeditonReturn",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/getTicketAssistList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/moveAndBattleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/moveTo",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/nodeMission/closeTip",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/nodeMission/confirm",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/nodeMission/giveUp",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/readEndingChange",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/recruitAssistChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/recruitChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/refreshShop",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/rerollNode",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/sacrificeChoice",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/selectChoice",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/setPinned",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/shopAction",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/shopBattleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/specialZone/leave",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/stashRecruitTicket",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/upgradeNode",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/useStashedTicket",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/roguelike/chooseInitialScene",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/roguelike/upgradeChar",
+      "request": {
+        "class": "UpgradeCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/rune/battleFinish",
+      "request": {
+        "class": "HandBookAddonStageBattleFinishRequest",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleFinishResponse",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/rune/battleStart",
+      "request": {
+        "class": "HandBookAddonStageBattleStartRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "stageType",
+            "ty": "StageType"
+          }
+        ]
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleStartResponse",
+        "confidence": "suffix",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/setting/perf/setLowPower",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/shop/buyCashGood",
+      "request": {
+        "class": "BuyCashGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyCashGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyClassicGood",
+      "request": {
+        "class": "BuyClassicGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyClassicGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyEPGSGood",
+      "request": {
+        "class": "BuyEPGSGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyEPGSGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyExtraGood",
+      "request": {
+        "class": "BuyExtraGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyExtraGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyFurniGood",
+      "request": {
+        "class": "BuildingBuyFurnitureGoodRequest",
+        "confidence": "prefix-suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingBuyFurnitureGoodResponse",
+        "confidence": "prefix-suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyFurniGroup",
+      "request": {
+        "class": "BuyFurnGroupRequest",
+        "confidence": "prefix-domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "BuyFurnGroupResponse",
+        "confidence": "prefix-domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyGPGood",
+      "request": {
+        "class": "BuyGPGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "enterTs",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyGPGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyGPGoodWithTicket",
+      "request": {
+        "class": "BuyGpGoodWithTicketRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "ticketId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyGpGoodWithTicketResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyGachaSkinGood",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/shop/buyHighGood",
+      "request": {
+        "class": "BuyHighGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyHighGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyLMTGSGood",
+      "request": {
+        "class": "BuyLMTGSGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyLMTGSGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyLowGood",
+      "request": {
+        "class": "BuyLowGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyLowGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buyRepGood",
+      "request": {
+        "class": "BuyREPGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyREPGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/buySkinGood",
+      "request": {
+        "class": "BuySkinGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "isSpecial",
+            "ty": "bool"
+          },
+          {
+            "name": "enterTs",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/shop/buySocialGood",
+      "request": {
+        "class": "BuySocialGoodRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuySocialGoodResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/checkForbidden",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/shop/decomposeClassicPotentialItem",
+      "request": {
+        "class": "DecomposeClassicPotentialItemRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "DecomposeClassicPotentialItemResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/decomposePotentialItem",
+      "request": {
+        "class": "DecomposePotentialItemRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "DecomposePotentialItemResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getCashGoodList",
+      "request": {
+        "class": "GetCashGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetCashGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<CashShopObject>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getCashGoodPurchaseResult",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/shop/getClassicGoodList",
+      "request": {
+        "class": "GetClassicGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetClassicGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<QCObject>"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getEPGSGoodList",
+      "request": {
+        "class": "GetEPGSGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetEPGSGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<EPGSGood>"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getExtraGoodList",
+      "request": {
+        "class": "GetExtraGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetExtraGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<ExtraQCObject>"
+          },
+          {
+            "name": "lastClick",
+            "ty": "long"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getFurniGoodList",
+      "request": {
+        "class": "BuildingGetFurnitureGoodListRequest",
+        "confidence": "prefix-suffix",
+        "base": "BuildingRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "BuildingGetFurnitureGoodListResponse",
+        "confidence": "prefix-suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getGPGoodList",
+      "request": {
+        "class": "GetGPGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetGPGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getGoodPurchaseState",
+      "request": {
+        "class": "GetGoodPurchaseStateRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodIdMap",
+            "ty": "ShopPurchaseState"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetGoodPurchaseStateResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getHighGoodList",
+      "request": {
+        "class": "GetHighGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetHighGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<QCObject>"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getLMTGSGoodList",
+      "request": {
+        "class": "GetLMTGSGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetLMTGSGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<LMTGSGood>"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getLowGoodList",
+      "request": {
+        "class": "GetLowGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetLowGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<QCObject>"
+          },
+          {
+            "name": "groups",
+            "ty": "List<string>"
+          },
+          {
+            "name": "groupsInfo",
+            "ty": "List<LowGoodGroupUnlock>"
+          },
+          {
+            "name": "shopEndTime",
+            "ty": "long"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          },
+          {
+            "name": "type",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getRepGoodList",
+      "request": {
+        "class": "GetREPGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetREPGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<REPGood>"
+          },
+          {
+            "name": "newFlag",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getSkinGoodList",
+      "request": {
+        "class": "GetSkinGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetSkinGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<ShopSkinItemViewModel>"
+          },
+          {
+            "name": "gachaGoodList",
+            "ty": "List<ShopBlindboxItemViewModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getSocialGoodList",
+      "request": {
+        "class": "GetSocialGoodListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetSocialGoodListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "goodList",
+            "ty": "List<SocialShopData>"
+          },
+          {
+            "name": "costSocialPoint",
+            "ty": "int"
+          },
+          {
+            "name": "creditGroup",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/shop/getVoucherSkinGoodList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/shop/useVoucherSkin",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/deleteFriend",
+      "request": {
+        "class": "DeleteFriendRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "DeleteFriendResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/social/getFriendAndRequestSendList",
+      "request": {
+        "class": "GetFriendAndRequestSendListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetFriendAndRequestSendListResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendsList",
+            "ty": "List<FriendSimpleInfo>"
+          },
+          {
+            "name": "requestSendIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/getFriendList",
+      "request": {
+        "class": "GetFriendListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "idList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetFriendListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "friends",
+            "ty": "List<FriendDataWithNameCard>"
+          },
+          {
+            "name": "friendAlias",
+            "ty": "List<string>"
+          },
+          {
+            "name": "resultIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/social/getFriendRequestList",
+      "request": {
+        "class": "GetFriendRequestListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "idList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/getSortListInfo",
+      "request": {
+        "class": "GetSortListInfoRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "type",
+            "ty": "FriendServiceType"
+          },
+          {
+            "name": "sortKeyList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetSortListInfoResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "List<FriendSortViewModel>"
+          },
+          {
+            "name": "starFriendList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/social/processFriendRequest",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/receiveSocialPoint",
+      "request": {
+        "class": "ReceiveSocialPointRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ReceiveSocialPointResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "reward",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/social/searchPlayer",
+      "request": {
+        "class": "SearchPlayerRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "idList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SearchPlayerResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "players",
+            "ty": "List<FriendDataWithNameCard>"
+          },
+          {
+            "name": "friendStatusList",
+            "ty": "List<FriendStatus>"
+          },
+          {
+            "name": "resultIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/sendFriendRequest",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/setAssistCharList",
+      "request": {
+        "class": "SetAssistCharListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "assistCharList",
+            "ty": "List<RequestAssistChar>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetAssistCharListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/social/setCardShowMedal",
+      "request": {
+        "class": "SetCardShowMedalRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "type",
+            "ty": "NameCardMedalType"
+          },
+          {
+            "name": "customIndex",
+            "ty": "string"
+          },
+          {
+            "name": "templateGroup",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetCardShowMedalResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/social/setFriendAlias",
+      "request": {
+        "class": "SetFriendAliasRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          },
+          {
+            "name": "alias",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/social/setStarFriendList",
+      "request": {
+        "class": "SetStarFriendListRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "idList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetStarFriendListResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/story/finishStory",
+      "request": {
+        "class": "FinishStoryRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "storyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "FinishStoryResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "ItemBundle[]"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/storyreview/markStoryAcceKnown",
+      "request": {
+        "class": "MarkStoryAcceKnownRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/storyreview/readStory",
+      "request": {
+        "class": "ReadStoryRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "storyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ReadStoryResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "readCount",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/storyreview/rewardGroup",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/storyreview/trailReward",
+      "request": {
+        "class": "RetroTrailRewardRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "retroId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RetroTrailRewardResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/storyreview/unlockStoryByCoin",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/survey/startSurvey",
+      "request": {
+        "class": "StartSurveyRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "surveyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "StartSurveyResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "url",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/templateShop/buyGood",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/templateShop/getGoodList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/templateTrap/setTrapSquad",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/tower/battleFinish",
+      "request": {
+        "class": "HandBookAddonStageBattleFinishRequest",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleRequest",
+        "fields": []
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleFinishResponse",
+        "confidence": "suffix",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/tower/battleStart",
+      "request": {
+        "class": "HandBookAddonStageBattleStartRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": [
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "stageType",
+            "ty": "StageType"
+          }
+        ]
+      },
+      "response": {
+        "class": "HandBookAddonStageBattleStartResponse",
+        "confidence": "suffix",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/tower/chooseSubGodCard",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/tower/createGame",
+      "request": {
+        "class": "Act12D6CreateGameRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "Act12D6CreateGameResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/tower/initCard",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/tower/initGame",
+      "request": {
+        "class": "ClimbTowerInitGameRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ClimbTowerInitGameResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/tower/initGodCard",
+      "request": {
+        "class": "ClimbTowerInitGodCardRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ClimbTowerInitGodCardResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/tower/layerReward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/tower/recruit",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/tower/seasonMissonsAward",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/tower/settleGame",
+      "request": {
+        "class": "ExploreSettleGameRequest",
+        "confidence": "suffix",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ExploreSettleGameResponse",
+        "confidence": "suffix",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/tower/sweepGame",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/trainingGround/battleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/trainingGround/battleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/auth",
+      "request": {
+        "class": "AuthRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "AuthResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/authenticateUserIdentity",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/bindNickName",
+      "request": {
+        "class": "BindNickNameRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "nickName",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BindNickNameResponse",
+        "confidence": "domain-stripped",
+        "base": "ExaminResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "ExaminResultType"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/buyAp",
+      "request": {
+        "class": "BuyApRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "BuyApResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/changeAvatar",
+      "request": {
+        "class": "ChangeAvatarRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "type",
+            "ty": "PlayerAvatarType"
+          },
+          {
+            "name": "id",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangeAvatarResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/changePassword",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/changePhone",
+      "request": {
+        "class": "ChangePhoneRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ChangePhoneResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/changePhoneCheck",
+      "request": {
+        "class": "ChangePhoneCheckRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ChangePhoneCheckResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/changeResume",
+      "request": {
+        "class": "ChangeResumeRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "resume",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangeResumeResponse",
+        "confidence": "domain-stripped",
+        "base": "ExaminResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "ExaminResultType"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/changeSecretary",
+      "request": {
+        "class": "ChangeSecretaryRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "skinId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangeSecretaryResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/checkIdCard",
+      "request": {
+        "class": "CheckIdCardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CheckIdCardResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/checkIn",
+      "request": {
+        "class": "CheckInRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CheckInResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "type",
+            "ty": "ItemType"
+          },
+          {
+            "name": "id",
+            "ty": "string"
+          },
+          {
+            "name": "charGet",
+            "ty": "GachaResult"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/exchangeDiamondShard",
+      "request": {
+        "class": "ExchangeDiamondShardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "ExchangeDiamondShardResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/login",
+      "request": {
+        "class": "LoginRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "assetsVersion",
+            "ty": "string"
+          },
+          {
+            "name": "clientVersion",
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "ty": "PlatformKey"
+          },
+          {
+            "name": "deviceId",
+            "ty": "string"
+          },
+          {
+            "name": "deviceId2",
+            "ty": "string"
+          },
+          {
+            "name": "deviceId3",
+            "ty": "string"
+          },
+          {
+            "name": "networkVersion",
+            "ty": "string"
+          },
+          {
+            "name": "udtVersion",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "LoginResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "secret",
+            "ty": "string"
+          },
+          {
+            "name": "serviceLicenseVersion",
+            "ty": "int"
+          },
+          {
+            "name": "majorVersion",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/loginBySmsCode",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/receiveTeamCollectionReward",
+      "request": {
+        "class": "ReceiveTeamCollectionRewardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ReceiveTeamCollectionRewardResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<HandBookMissionReward>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/register",
+      "request": {
+        "class": "UserRegisterRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "UserRegisterResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/sendSmsCode",
+      "request": {
+        "class": "UserSendSmsCodeRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "UserSendSmsCodeResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/updateAgreement",
+      "request": {
+        "class": "UpdateAgreementRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "UpdateAgreementResponse",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "envelope": "plain"
+    },
+    {
+      "path": "/user/useItem",
+      "request": {
+        "class": "UseItemRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "int"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "cnt",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UseItemResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/useItems",
+      "request": {
+        "class": "UseItemsRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "UseItemResponse",
+        "confidence": "prefix-domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/useRenameCard",
+      "request": {
+        "class": "UseRenameCardRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": [
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "int"
+          },
+          {
+            "name": "nickName",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "UseRenameCardResponse",
+        "confidence": "domain-stripped",
+        "base": "ExaminResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "ExaminResultType"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/user/v1/guestLogin",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/vecBreakV2/getSeasonRecord",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    }
+  ]
+}

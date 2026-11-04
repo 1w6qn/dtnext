@@ -14,7 +14,8 @@
       "source": "client-observed",
       "handler": "server-time",
       "auth": false,
-      "surface": "generic"
+      "surface": "generic",
+      "type_source": "internal"
     },
     {
       "service": "/general/v1/server_time",
@@ -28,7 +29,8 @@
       "source": "client-observed",
       "handler": "server-time-auth",
       "auth": false,
-      "surface": "generic"
+      "surface": "generic",
+      "type_source": "internal"
     },
     {
       "service": "account/login",
@@ -61,7 +63,7 @@
       "path": "/account/syncData",
       "method": "POST",
       "request": "SyncDataRequest",
-      "response": "PlayerInitResponse",
+      "response": "SyncDataResponse",
       "envelope": "init",
       "priority": 0,
       "state": "implemented",
@@ -73,8 +75,8 @@
       "service": "account/syncStatus",
       "path": "/account/syncStatus",
       "method": "POST",
-      "request": "SyncStatusRequest",
-      "response": "PlayerDeltaResponse",
+      "request": "PlayerSyncStatusRequest",
+      "response": "PlayerSyncStatusResponse",
       "envelope": "delta",
       "priority": 0,
       "state": "implemented",
@@ -93,7 +95,8 @@
       "state": "implemented",
       "source": "client-observed",
       "handler": "sync-push-message",
-      "auth": true
+      "auth": true,
+      "type_source": "internal"
     },
     {
       "service": "building/sync",
@@ -112,8 +115,8 @@
       "service": "building/settleManufacture",
       "path": "/building/settleManufacture",
       "method": "POST",
-      "request": "SettleManufactureRequest",
-      "response": "SettleManufactureResponse",
+      "request": "BuildingSettleManufactRequest",
+      "response": "BuildingSettleManufactResponse",
       "envelope": "delta",
       "priority": 1,
       "state": "implemented",
@@ -146,8 +149,8 @@
       "service": "building/assignChar",
       "path": "/building/assignChar",
       "method": "POST",
-      "request": "AssignCharRequest",
-      "response": "AssignCharResponse",
+      "request": "BuildingAssignCharRequest",
+      "response": "BuildingAssignCharResponse",
       "envelope": "delta",
       "priority": 1,
       "state": "implemented",
@@ -223,8 +226,8 @@
       "service": "building/batchChangeWorkChar",
       "path": "/building/batchChangeWorkChar",
       "method": "POST",
-      "request": "BatchChangeWorkCharRequest",
-      "response": "BatchChangeWorkCharResponse",
+      "request": "BuildingBatchChangeWorkCharRequest",
+      "response": "BuildingBatchChangeWorkCharResponse",
       "envelope": "delta",
       "priority": 1,
       "state": "implemented",

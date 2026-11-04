@@ -1,0 +1,568 @@
+//! type-map-gen: extract the client "service path -> request/response class" map.
+//!
+//! usage:
+//!   type-map-gen --reference <reference/arknights-2.7.71-csharp>
+//!                --service-codes contracts/service-codes.json
+//!                --out contracts/type-map.json [--check]
+//!
+//! confidence tiers, best first:
+//!   exact                    class words equal the path words (/building/assignChar -> BuildingAssignCharRequest)
+//!   domain-stripped          class words equal the path words without the leading domain (/user/useItem -> UseItemRequest)
+//!   suffix                   class words end with the trailing path words (/account/syncStatus -> PlayerSyncStatusRequest)
+//!   prefix-exact / prefix-domain-stripped / prefix-suffix
+//!                            same three tiers, but a token may be a prefix of the other (manufacture ~ manufact)
+//!
+//! The decompiled client is Cpp2Il output: method bodies are stubbed, so call sites carry no
+//! literals. The only literal evidence is the rare BindToResponse<T>("path", ...) binding, which is
+//! recorded as ground truth; everything else is derived from the path/class-name conventions.
+//!
+//! Output is deterministic: sorted by path, no timestamps, no absolute machine paths.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use clap::Parser;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Parser)]
+#[command(name = "type-map-gen", about = "DoctorateNext client type-map extractor")]
+struct Args {
+    /// Root of the decompiled client tree (e.g. reference/arknights-2.7.71-csharp).
+    #[arg(long)]
+    reference: PathBuf,
+    /// Service-code surface manifest; provides the full path list.
+    #[arg(long, default_value = "contracts/service-codes.json")]
+    service_codes: PathBuf,
+    #[arg(long, default_value = "contracts/type-map.json")]
+    out: PathBuf,
+    /// Verify the output file is up to date instead of writing it.
+    #[arg(long)]
+    check: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServiceCodeManifest {
+    #[serde(default)]
+    codes: Vec<ServiceCodeRow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServiceCodeRow {
+    path: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tier {
+    PrefixSuffix,
+    PrefixStripped,
+    PrefixExact,
+    Suffix,
+    DomainStripped,
+    Exact,
+}
+
+impl Tier {
+    fn as_str(self) -> &'static str {
+        match self {
+            Tier::Exact => "exact",
+            Tier::DomainStripped => "domain-stripped",
+            Tier::Suffix => "suffix",
+            Tier::PrefixExact => "prefix-exact",
+            Tier::PrefixStripped => "prefix-domain-stripped",
+            Tier::PrefixSuffix => "prefix-suffix",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ClassInfo {
+    base: Option<String>,
+    root_protocol: bool,
+    fields: Vec<FieldInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct FieldInfo {
+    name: String,
+    ty: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Bind {
+    path: String,
+    response: String,
+    location: String,
+}
+
+#[derive(Debug, Default)]
+struct Scan {
+    classes: BTreeMap<String, ClassInfo>,
+    binds: Vec<Bind>,
+    files: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct TypeRef {
+    class: String,
+    confidence: &'static str,
+    base: Option<String>,
+    fields: Vec<FieldInfo>,
+}
+
+#[derive(Debug, Serialize)]
+struct Mapping {
+    path: String,
+    request: Option<TypeRef>,
+    response: Option<TypeRef>,
+    /// Envelope inferred from the response base chain: delta / init / plain.
+    envelope: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct Stats {
+    files: usize,
+    classes: usize,
+    request_classes: usize,
+    response_classes: usize,
+    paths: usize,
+    both: usize,
+    request_only: usize,
+    response_only: usize,
+    unmatched: usize,
+    bind_pairs: usize,
+    bind_hits: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct TypeMapFile {
+    version: u32,
+    source: String,
+    note: String,
+    stats: Stats,
+    ground_truth: Vec<Bind>,
+    mappings: Vec<Mapping>,
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let text = std::fs::read_to_string(&args.service_codes)
+        .with_context(|| format!("read service codes {}", args.service_codes.display()))?;
+    let manifest: ServiceCodeManifest =
+        serde_json::from_str(&text).context("parse service codes json")?;
+    if manifest.codes.is_empty() {
+        bail!("service-code manifest has no paths");
+    }
+    let scan = scan_tree(&args.reference)?;
+    let rendered = render(&manifest, &scan)?;
+
+    if args.check {
+        let existing = std::fs::read_to_string(&args.out).unwrap_or_default();
+        if existing != rendered {
+            bail!(
+                "generated file is stale: {} (run without --check to regenerate)",
+                args.out.display()
+            );
+        }
+        println!(
+            "type-map-gen: up to date ({} paths, {} files scanned)",
+            manifest.codes.len(),
+            scan.files
+        );
+        return Ok(());
+    }
+
+    if let Some(parent) = args.out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&args.out, &rendered)?;
+    println!(
+        "type-map-gen: wrote {} ({} paths, {} files, {} classes)",
+        args.out.display(),
+        manifest.codes.len(),
+        scan.files,
+        scan.classes.len()
+    );
+    Ok(())
+}
+
+fn scan_tree(root: &Path) -> Result<Scan> {
+    if !root.is_dir() {
+        bail!("reference tree not found: {}", root.display());
+    }
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .with_context(|| format!("read dir {}", dir.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("cs") {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+
+    let mut scan = Scan::default();
+    for path in &paths {
+        let source = std::fs::read_to_string(path).unwrap_or_default();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        scan.files += 1;
+        scan_file(&source, &relative, is_root_protocol(&relative), &mut scan);
+    }
+    scan.binds.sort_by(|a, b| a.path.cmp(&b.path).then(a.response.cmp(&b.response)));
+    scan.binds.dedup_by(|a, b| a.path == b.path && a.response == b.response);
+    Ok(scan)
+}
+
+/// Protocol classes live directly under Assembly-CSharp/Torappu/*.cs (one class per file).
+fn is_root_protocol(relative: &str) -> bool {
+    let parts: Vec<&str> = relative.split('/').collect();
+    parts.len() == 3
+        && parts[0] == "Assembly-CSharp"
+        && parts[1] == "Torappu"
+        && parts[2].ends_with(".cs")
+}
+
+fn scan_file(source: &str, relative: &str, root_protocol: bool, scan: &mut Scan) {
+    let mut current: Option<String> = None;
+    let mut in_body = false;
+    for raw_line in source.lines() {
+        let line = raw_line.trim();
+        if let Some((name, base)) = parse_class_decl(line) {
+            scan.classes.entry(name.clone()).or_insert(ClassInfo {
+                base,
+                root_protocol,
+                fields: Vec::new(),
+            });
+            current = Some(name);
+            in_body = true;
+            continue;
+        }
+        if !in_body {
+            continue;
+        }
+        if line == "}" {
+            in_body = false;
+            current = None;
+            continue;
+        }
+        if !root_protocol {
+            continue;
+        }
+        let Some(class_name) = current.as_ref() else { continue };
+        let Some(field) = parse_field(line) else { continue };
+        if let Some(info) = scan.classes.get_mut(class_name) {
+            if !info.fields.iter().any(|existing| existing.name == field.name) {
+                info.fields.push(field);
+            }
+        }
+    }
+    for bind in parse_binds(source, relative) {
+        scan.binds.push(bind);
+    }
+}
+
+fn parse_class_decl(line: &str) -> Option<(String, Option<String>)> {
+    if !line.starts_with("public ") || !line.contains(" class ") {
+        return None;
+    }
+    let after = &line[line.find(" class ")? + " class ".len()..];
+    let name: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if name.is_empty() {
+        return None;
+    }
+    let rest = &after[name.len()..];
+    let base = rest.split_once(':').and_then(|(_, tail)| {
+        let candidate = tail
+            .trim()
+            .split(|c: char| c == ' ' || c == '{' || c == ',' || c == '<')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if candidate.is_empty() || candidate == "where" {
+            None
+        } else {
+            Some(candidate.to_string())
+        }
+    });
+    Some((name, base))
+}
+
+fn parse_field(line: &str) -> Option<FieldInfo> {
+    if !line.starts_with("public ") || !line.ends_with(';') || line.contains('(') {
+        return None;
+    }
+    let rest = line["public ".len()..].trim_end_matches(';').trim();
+    let (ty, name) = rest.split_once(' ')?;
+    let ty = ty.trim();
+    let name = name.trim();
+    if ty.is_empty() || name.is_empty() {
+        return None;
+    }
+    if ty.contains(' ') || ty == "static" || ty == "const" || ty == "readonly" {
+        return None;
+    }
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(FieldInfo {
+        name: name.to_string(),
+        ty: ty.to_string(),
+    })
+}
+
+fn parse_binds(source: &str, relative: &str) -> Vec<Bind> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(found) = source[cursor..].find("BindToResponse") {
+        let after_name = cursor + found + "BindToResponse".len();
+        let line_no = source[..cursor + found].lines().count();
+        cursor = after_name;
+        let Some(rest) = source[after_name..].strip_prefix('<') else {
+            continue;
+        };
+        let Some(gt) = rest.find('>') else { continue };
+        let class = rest[..gt].trim();
+        let tail = rest[gt + 1..].trim_start();
+        let Some(tail) = tail.strip_prefix('(') else { continue };
+        let tail = tail.trim_start();
+        let Some(tail) = tail.strip_prefix('"') else { continue };
+        let Some(end) = tail.find('"') else { continue };
+        out.push(Bind {
+            path: normalize_path(&tail[..end]),
+            response: class.to_string(),
+            location: format!("{relative}:{line_no}"),
+        });
+    }
+    out
+}
+
+fn normalize_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{}", trimmed.trim_start_matches('/'))
+    }
+}
+
+fn split_words(input: &str) -> Vec<String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut words = Vec::new();
+    let mut start = 0usize;
+    for i in 1..chars.len() {
+        let prev = chars[i - 1];
+        let cur = chars[i];
+        let next_lower = chars.get(i + 1).map(|c| c.is_ascii_lowercase()).unwrap_or(false);
+        let boundary = (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && cur.is_ascii_uppercase()
+            || (prev.is_ascii_uppercase() && cur.is_ascii_uppercase() && next_lower)
+            || (prev.is_ascii_alphabetic() && cur.is_ascii_digit())
+            || (prev.is_ascii_digit() && cur.is_ascii_alphabetic());
+        if boundary {
+            if start < i {
+                words.push(chars[start..i].iter().collect::<String>().to_ascii_lowercase());
+            }
+            start = i;
+        }
+    }
+    if start < chars.len() {
+        words.push(chars[start..].iter().collect::<String>().to_ascii_lowercase());
+    }
+    words
+}
+
+fn path_words(path: &str) -> Vec<String> {
+    path.split('/')
+        .filter(|segment| !segment.is_empty())
+        .flat_map(split_words)
+        .collect()
+}
+
+fn token_matches(left: &str, right: &str, allow_prefix: bool) -> bool {
+    if left == right {
+        return true;
+    }
+    if !allow_prefix || left.len() < 4 || right.len() < 4 {
+        return false;
+    }
+    left.starts_with(right) || right.starts_with(left)
+}
+
+fn tier_for(candidate: &[String], path: &[String], allow_prefix: bool) -> Option<Tier> {
+    let same = |left: &str, right: &str| token_matches(left, right, allow_prefix);
+    if candidate.len() == path.len() && candidate.iter().zip(path).all(|(c, p)| same(c, p)) {
+        return Some(if allow_prefix { Tier::PrefixExact } else { Tier::Exact });
+    }
+    let stripped = &path[1.min(path.len())..];
+    if candidate.len() == stripped.len() && candidate.iter().zip(stripped).all(|(c, p)| same(c, p)) {
+        return Some(if allow_prefix { Tier::PrefixStripped } else { Tier::DomainStripped });
+    }
+    if path.len() >= 3 && !stripped.is_empty() && stripped.len() <= candidate.len() {
+        let tail = &candidate[candidate.len() - stripped.len()..];
+        if tail.iter().zip(stripped).all(|(c, p)| same(c, p)) {
+            return Some(if allow_prefix { Tier::PrefixSuffix } else { Tier::Suffix });
+        }
+    }
+    None
+}
+
+fn best_match(
+    words: &[String],
+    classes: &BTreeMap<String, ClassInfo>,
+    suffix: &str,
+) -> Option<(String, Tier)> {
+    let mut candidates: Vec<(Tier, bool, usize, &str)> = Vec::new();
+    for (name, info) in classes {
+        if !name.ends_with(suffix) {
+            continue;
+        }
+        let mut class_words = split_words(name);
+        if class_words.len() < 2 {
+            continue;
+        }
+        class_words.pop();
+        if let Some(tier) = tier_for(&class_words, words, false).or_else(|| tier_for(&class_words, words, true)) {
+            candidates.push((tier, info.root_protocol, class_words.len(), name.as_str()));
+        }
+    }
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.cmp(&a.1))
+            .then(b.2.cmp(&a.2))
+            .then(a.3.cmp(b.3))
+    });
+    candidates
+        .first()
+        .map(|(tier, _, _, name)| ((*name).to_string(), *tier))
+}
+
+fn response_envelope(class: &str, classes: &BTreeMap<String, ClassInfo>) -> &'static str {
+    let mut cursor = Some(class.to_string());
+    for _ in 0..6 {
+        let Some(name) = cursor else { break };
+        match name.as_str() {
+            "PlayerDeltaResponse" => return "delta",
+            "PlayerInitResponse" => return "init",
+            _ => {}
+        }
+        cursor = classes.get(&name).and_then(|info| info.base.clone());
+    }
+    "plain"
+}
+
+fn resolved_fields(class: &str, classes: &BTreeMap<String, ClassInfo>) -> Vec<FieldInfo> {
+    let mut chain: Vec<Vec<FieldInfo>> = Vec::new();
+    let mut cursor = Some(class.to_string());
+    for _ in 0..6 {
+        let Some(name) = cursor else { break };
+        let Some(info) = classes.get(&name) else { break };
+        chain.push(info.fields.clone());
+        cursor = info.base.clone();
+    }
+    let mut out: Vec<FieldInfo> = Vec::new();
+    for fields in chain.iter().rev() {
+        for field in fields {
+            if !out.iter().any(|existing| existing.name == field.name) {
+                out.push(field.clone());
+            }
+        }
+    }
+    out
+}
+
+fn render(manifest: &ServiceCodeManifest, scan: &Scan) -> Result<String> {
+    let request_classes = scan.classes.keys().filter(|name| name.ends_with("Request")).count();
+    let response_classes = scan.classes.keys().filter(|name| name.ends_with("Response")).count();
+    let mut mappings: Vec<Mapping> = Vec::new();
+    let mut both = 0usize;
+    let mut request_only = 0usize;
+    let mut response_only = 0usize;
+    let mut unmatched = 0usize;
+    for row in &manifest.codes {
+        let path = normalize_path(&row.path);
+        let words = path_words(&path);
+        let request = best_match(&words, &scan.classes, "Request").map(|(class, tier)| TypeRef {
+            fields: resolved_fields(&class, &scan.classes),
+            base: scan.classes.get(&class).and_then(|info| info.base.clone()),
+            class,
+            confidence: tier.as_str(),
+        });
+        let response = best_match(&words, &scan.classes, "Response").map(|(class, tier)| TypeRef {
+            fields: resolved_fields(&class, &scan.classes),
+            base: scan.classes.get(&class).and_then(|info| info.base.clone()),
+            class,
+            confidence: tier.as_str(),
+        });
+        let envelope = response
+            .as_ref()
+            .map(|reference| response_envelope(&reference.class, &scan.classes))
+            .unwrap_or("plain");
+        match (&request, &response) {
+            (Some(_), Some(_)) => both += 1,
+            (Some(_), None) => request_only += 1,
+            (None, Some(_)) => response_only += 1,
+            (None, None) => unmatched += 1,
+        }
+        mappings.push(Mapping {
+            path,
+            request,
+            response,
+            envelope,
+        });
+    }
+    mappings.sort_by(|a, b| a.path.cmp(&b.path));
+    let bind_hits = scan
+        .binds
+        .iter()
+        .filter(|bind| {
+            mappings.iter().any(|mapping| {
+                mapping.path == bind.path
+                    && mapping
+                        .response
+                        .as_ref()
+                        .map(|response| response.class == bind.response)
+                        .unwrap_or(false)
+            })
+        })
+        .count();
+    let stats = Stats {
+        files: scan.files,
+        classes: scan.classes.len(),
+        request_classes,
+        response_classes,
+        paths: mappings.len(),
+        both,
+        request_only,
+        response_only,
+        unmatched,
+        bind_pairs: scan.binds.len(),
+        bind_hits,
+    };
+    let out = TypeMapFile {
+        version: 1,
+        source: "reference/arknights-2.7.71-csharp (Cpp2Il decompiled client 2.7.71)".to_string(),
+        note: "Path->type candidates derived from client class-name conventions; method bodies are \
+               stubbed by Cpp2Il so call sites carry no literals. ground_truth holds the rare \
+               BindToResponse<T>(\"path\") bindings used to measure the heuristic. Do not hand-edit: \
+               run scripts/type-map.ps1 against the reference tree."
+            .to_string(),
+        stats,
+        ground_truth: scan.binds.clone(),
+        mappings,
+    };
+    let mut text = serde_json::to_string_pretty(&out)?;
+    text.push('\n');
+    Ok(text)
+}

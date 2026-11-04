@@ -32,9 +32,10 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
     tools/
       data-package/             # 官方 .dat → 内容包 + 主键索引 + schema.json
       contract-gen/             # contracts/endpoints.json → Rust 契约表
+      type-map-gen/             # 客户端反编译树 → contracts/type-map.json（路径 → 请求/响应类）
     scripts/
       env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 smoke-recovery.ps1 smoke-building.ps1
-      bench.ps1 bench-multi.ps1 contract.ps1 fix-integrity.ps1
+      bench.ps1 bench-multi.ps1 contract.ps1 type-map.ps1 fix-integrity.ps1
     docs/                       # 设计与数据清单
 
 ## 构建与运行（Windows / 本机）
@@ -368,6 +369,12 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     # 打印客户端服务码面的按域覆盖率（写行前先看还差多少）
     pwsh scripts/contract.ps1 -Report
 
+    # 重新生成客户端类型映射（需要反编译树；用 -Reference 或 $env:ARKNIGHTS_REF 指定）
+    pwsh scripts/type-map.ps1
+
+    # 校验类型映射是否最新（需要反编译树）
+    pwsh scripts/type-map.ps1 -Check
+
 - 清单：contracts/endpoints.json（service/path/method/request/response/envelope/priority/state/source/body/surface）；
   客户端路径面：contracts/service-codes.json（348 个全局 ServiceCode）。
 - 生成器：tools/contract-gen（确定性输出、按 path 排序、重复端点报错、service 前导斜杠归一化）。
@@ -397,9 +404,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar 均已实现
   （9 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
-- 仍未做：响应类型与编码器生成、校验器（范围/枚举）与错误码枚举；端点表的 request/response 类型仍靠手写，
-  后续替换为客户端反编译类（`*Request`/`*Response`，763/702 个）的自动抽取——路径面已由服务码清单锚定，
-  抽取器只需要补「路径 → 类型」映射（该映射是文档记录的最大缺口）。
+- **客户端类型映射抽取（B 第四步）**：新增 `tools/type-map-gen`，扫客户端反编译树（Cpp2Il 产物：方法体被抹掉、
+  调用点没有字面量，所以只靠路径/类名约定 + 极稀疏的 `BindToResponse<T>("path",…)` 字面量做证据），产出
+  `contracts/type-map.json`：348 条路径 → 请求/响应类候选 + 置信档（`exact` / `domain-stripped` / `suffix` /
+  `prefix-*`）+ 响应基类推出的 envelope（`PlayerDeltaResponse`→delta、`PlayerInitResponse`→init、无基类→plain）
+  + 类字段清单（含继承链）。规模：23,170 个 .cs / 24,518 个类 / 747 个 `*Request` / 686 个 `*Response`；
+  348 条路径里 173 条同时拿到请求+响应类、6 条只有请求、3 条只有响应、166 条未匹配；13 条字面量 ground truth
+  **13/13 命中**（`/shop/*GoodList` 系列）。
+- 该映射直接**修正了手写清单里 5 个凭空发明的类型名**（真实客户端类）：`AssignCharRequest`→
+  `BuildingAssignCharRequest`、`SettleManufactureRequest`→`BuildingSettleManufactRequest`（manufacture ~ manufact，
+  `prefix-exact` 档才匹配得上）、`BatchChangeWorkCharRequest`→`BuildingBatchChangeWorkCharRequest`、
+  `SyncStatusRequest`→`PlayerSyncStatusRequest`、syncData 响应→`SyncDataResponse`（基类 `PlayerInitResponse`）。
+- 生成器现在**类型名 fail-closed**：声明为 client 类型的端点，其 request/response 类名与 envelope 必须与
+  `contracts/type-map.json` 一致，否则 `contract-gen` 报错；服务端自有类型必须显式标 `"type_source": "internal"`
+  （server_time 两条、syncPushMessage）。生成 `dtnext_contract::types`：`TypeMapping { path, request, response,
+  response_base, envelope, confidence }` 静态表（348 行）+ `find(path)`；`Endpoint` 新增 `client_surface`/
+  `client_types` 两个标记，契约测试据此断言「已实现端点用的是客户端契约类、envelope 与响应基类一致」。
 
 ## 数据查询（dtnext-data）
 

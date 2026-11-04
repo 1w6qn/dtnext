@@ -21,6 +21,9 @@ struct Args {
     /// 客户端 ServiceCode 面清单：用于路径校验与覆盖率报告。
     #[arg(long, default_value = "contracts/service-codes.json")]
     surface: PathBuf,
+    /// 客户端路径 -> 请求/响应类映射（type-map-gen 生成）：用于类型名校验。
+    #[arg(long, default_value = "contracts/type-map.json")]
+    type_map: PathBuf,
     /// 只校验输出是否与生成结果一致（不一致退出码 1）
     #[arg(long)]
     check: bool,
@@ -104,6 +107,55 @@ struct SurfaceRow {
     kind: SurfaceKind,
     refs: u32,
     implemented: bool,
+}
+
+/// 客户端类型映射清单（contracts/type-map.json）：服务路径 -> 请求/响应类。
+#[derive(Debug, Default, Deserialize)]
+struct TypeMapFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    stats: TypeMapStats,
+    #[serde(default)]
+    mappings: Vec<TypeMapEntry>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TypeMapStats {
+    #[serde(default)]
+    files: usize,
+    #[serde(default)]
+    classes: usize,
+    #[serde(default)]
+    both: usize,
+    #[serde(default)]
+    unmatched: usize,
+    #[serde(default)]
+    bind_pairs: usize,
+    #[serde(default)]
+    bind_hits: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct TypeMapEntry {
+    path: String,
+    #[serde(default)]
+    request: Option<TypeRefDef>,
+    #[serde(default)]
+    response: Option<TypeRefDef>,
+    #[serde(default)]
+    envelope: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct TypeRefDef {
+    class: String,
+    #[serde(default)]
+    confidence: String,
+    #[serde(default)]
+    base: Option<String>,
 }
 
 
@@ -268,6 +320,9 @@ struct EndpointDef {
     /// client（默认，路径必须出现在客户端服务码面）| generic（不属服务码面，如 server_time）。
     #[serde(default)]
     surface: Option<String>,
+    /// client（默认，类型名必须是客户端类）| internal（服务端自有类型，如 server_time 的响应）。
+    #[serde(default)]
+    type_source: Option<String>,
 }
 
 fn default_auth() -> bool {
@@ -329,6 +384,13 @@ impl Envelope {
             Envelope::Init => "EnvelopeKind::Init",
         }
     }
+    fn as_str(self) -> &'static str {
+        match self {
+            Envelope::Plain => "plain",
+            Envelope::Delta => "delta",
+            Envelope::Init => "init",
+        }
+    }
 }
 
 fn is_handler_name(name: &str) -> bool {
@@ -370,6 +432,8 @@ struct Row {
     auth: bool,
     /// 是否要求该路径能对上客户端 ServiceCode（generic 端点不要求）。
     client_surface: bool,
+    /// client | internal：类型名是否必须是客户端契约类。
+    type_source: String,
 }
 
 fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
@@ -443,6 +507,11 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             Some("generic") => false,
             Some(other) => bail!("endpoint {} has unsupported surface class: {other}", e.path),
         };
+        let type_source = match e.type_source.as_deref() {
+            None | Some("client") => "client".to_string(),
+            Some("internal") => "internal".to_string(),
+            Some(other) => bail!("endpoint {} has unsupported type source: {other}", e.path),
+        };
         rows.push(Row {
             service: normalize_service(&e.service),
             path: e.path.clone(),
@@ -457,6 +526,7 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             handler,
             auth: e.auth,
             client_surface,
+            type_source,
         });
     }
     for row in &rows {
@@ -546,6 +616,75 @@ fn build_surface(surface: &SurfaceFile, rows: &[Row]) -> Result<Vec<SurfaceRow>>
     Ok(out)
 }
 
+/// 类型名校验（fail-closed）：声明为 client 的端点，其 request/response 类名与响应 envelope
+/// 必须与客户端类型映射一致；服务端自有类型必须显式标 type_source = internal。
+fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()> {
+    let lookup: BTreeMap<&str, &TypeMapEntry> = type_map
+        .mappings
+        .iter()
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect();
+    for row in rows {
+        if row.type_source == "internal" {
+            continue;
+        }
+        if !row.client_surface {
+            bail!(
+                "endpoint {} is generic surface but keeps client types (set \"type_source\": \"internal\")",
+                row.path
+            );
+        }
+        let Some(entry) = lookup.get(row.path.as_str()) else {
+            bail!(
+                "endpoint {} has no client type mapping (run scripts/type-map.ps1, or mark \"type_source\": \"internal\")",
+                row.path
+            );
+        };
+        let Some(response) = entry.response.as_ref() else {
+            bail!(
+                "client type map has no response class for {} (mark \"type_source\": \"internal\" if it is not a client contract)",
+                row.path
+            );
+        };
+        if response.class != row.response {
+            bail!(
+                "endpoint {} declares response {} but the client contract is {} ({})",
+                row.path,
+                row.response,
+                response.class,
+                response.confidence
+            );
+        }
+        if let Some(declared) = row.request.as_ref() {
+            match entry.request.as_ref() {
+                Some(request) if &request.class == declared => {}
+                Some(request) => bail!(
+                    "endpoint {} declares request {} but the client contract is {} ({})",
+                    row.path,
+                    declared,
+                    request.class,
+                    request.confidence
+                ),
+                None => bail!(
+                    "endpoint {} declares request {} but the client contract has no request class",
+                    row.path,
+                    declared
+                ),
+            }
+        }
+        if entry.envelope != row.envelope.as_str() {
+            bail!(
+                "endpoint {} declares envelope {} but client response {} implies {}",
+                row.path,
+                row.envelope.as_str(),
+                response.class,
+                entry.envelope
+            );
+        }
+    }
+    Ok(())
+}
+
 fn unique_path_count(surface: &[SurfaceRow]) -> usize {
     surface
         .iter()
@@ -597,12 +736,30 @@ fn print_report(surface: &[SurfaceRow], rows: &[Row], file: &SurfaceFile) -> Res
     Ok(())
 }
 
-fn render(manifest: &Manifest, surface: &[SurfaceRow], surface_version: u32) -> Result<String> {
+fn render(
+    manifest: &Manifest,
+    surface: &[SurfaceRow],
+    surface_version: u32,
+    type_map: &TypeMapFile,
+) -> Result<String> {
     let rows = build_rows(manifest)?;
     let mut out = String::new();
     out.push_str("//! @generated by contract-gen from contracts/endpoints.json and contracts/service-codes.json; DO NOT EDIT.\n");
     out.push_str(&format!("//! manifest schema_version = {}\n", manifest.version));
     out.push_str(&format!("//! service-code manifest schema_version = {}\n", surface_version));
+    out.push_str(&format!(
+        "//! type-map schema_version = {} ({} paths, {} request+response, {} bind pairs, {} bind hits)\n",
+        type_map.version,
+        type_map.mappings.len(),
+        type_map.stats.both,
+        type_map.stats.bind_pairs,
+        type_map.stats.bind_hits
+    ));
+    out.push_str(&format!("//! type-map source: {}\n", type_map.source));
+    out.push_str(&format!(
+        "//! client scan: {} files / {} classes / {} paths unmatched\n",
+        type_map.stats.files, type_map.stats.classes, type_map.stats.unmatched
+    ));
     out.push_str("\n");
     out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n");
     out.push_str("pub enum Method {\n    Get,\n    Post,\n}\n\n");
@@ -644,6 +801,8 @@ fn render(manifest: &Manifest, surface: &[SurfaceRow], surface_version: u32) -> 
     out.push_str("    pub auth: bool,\n");
     out.push_str("    /// 该路径是否必须出现在客户端 ServiceCode 面（server_time 这类为 false）。\n");
     out.push_str("    pub client_surface: bool,\n");
+    out.push_str("    /// 类型名是否必须是客户端契约类（server_time/syncPushMessage 为 false）。\n");
+    out.push_str("    pub client_types: bool,\n");
     out.push_str("}\n\n");
     out.push_str(&format!("pub const ENDPOINT_COUNT: usize = {};\n\n", rows.len()));
     out.push_str("pub static ENDPOINTS: &[Endpoint] = &[\n");
@@ -657,8 +816,8 @@ fn render(manifest: &Manifest, surface: &[SurfaceRow], surface_version: u32) -> 
             None => "None".to_string(),
         };
         out.push_str(&format!(
-            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?}, handler: {}, auth: {}, client_surface: {} }},\n",
-            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source, handler, r.auth, r.client_surface
+            "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, implemented: {}, source: {:?}, handler: {}, auth: {}, client_surface: {}, client_types: {} }},\n",
+            r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.implemented, r.source, handler, r.auth, r.client_surface, r.type_source == "client"
         ));
     }
     out.push_str("];\n\n");
@@ -680,8 +839,61 @@ fn render(manifest: &Manifest, surface: &[SurfaceRow], surface_version: u32) -> 
     out.push_str("/// 已实现端点（M0 用于状态页/验收）。\n");
     out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
     render_surface(surface, &mut out);
+    render_types(type_map, &mut out);
     render_requests(&rows, &mut out)?;
     Ok(out)
+}
+
+/// 生成 types 模块：客户端路径 -> 请求/响应类 + 由响应基类推出的 envelope。
+fn render_types(type_map: &TypeMapFile, out: &mut String) {
+    out.push_str("\n/// 客户端路径 -> 请求/响应类映射（contracts/type-map.json 生成）。\n");
+    out.push_str("pub mod types {\n");
+    out.push_str("    use crate::EnvelopeKind;\n\n");
+    out.push_str("    #[derive(Debug)]\n");
+    out.push_str("    pub struct TypeMapping {\n");
+    out.push_str("        pub path: &'static str,\n        pub request: Option<&'static str>,\n");
+    out.push_str("        pub response: Option<&'static str>,\n        pub response_base: Option<&'static str>,\n");
+    out.push_str("        pub envelope: EnvelopeKind,\n        pub confidence: &'static str,\n    }\n\n");
+    out.push_str(&format!(
+        "    pub const MAPPING_COUNT: usize = {};\n\n",
+        type_map.mappings.len()
+    ));
+    out.push_str("    pub static MAPPINGS: &[TypeMapping] = &[\n");
+    for entry in &type_map.mappings {
+        let envelope = match entry.envelope.as_str() {
+            "delta" => "EnvelopeKind::Delta",
+            "init" => "EnvelopeKind::Init",
+            _ => "EnvelopeKind::Plain",
+        };
+        let request = match entry.request.as_ref() {
+            Some(reference) => format!("Some({:?})", reference.class),
+            None => "None".to_string(),
+        };
+        let response = match entry.response.as_ref() {
+            Some(reference) => format!("Some({:?})", reference.class),
+            None => "None".to_string(),
+        };
+        let response_base = entry
+            .response
+            .as_ref()
+            .and_then(|reference| reference.base.as_ref())
+            .map(|base| format!("Some({base:?})"))
+            .unwrap_or_else(|| "None".to_string());
+        let confidence = entry
+            .response
+            .as_ref()
+            .or(entry.request.as_ref())
+            .map(|reference| reference.confidence.as_str())
+            .unwrap_or("");
+        out.push_str(&format!(
+            "        TypeMapping {{ path: {:?}, request: {}, response: {}, response_base: {}, envelope: {}, confidence: {:?} }},\n",
+            entry.path, request, response, response_base, envelope, confidence
+        ));
+    }
+    out.push_str("    ];\n\n");
+    out.push_str("    /// 按路径精确查找（MAPPINGS 按 path 排序）。\n");
+    out.push_str("    pub fn find(path: &str) -> Option<&'static TypeMapping> {\n");
+    out.push_str("        MAPPINGS.iter().find(|mapping| mapping.path == path)\n    }\n}\n");
 }
 
 /// 生成 surface 模块：客户端全量 ServiceCode 与覆盖标记。
@@ -800,12 +1012,17 @@ fn main() -> Result<()> {
     let surface_file: SurfaceFile =
         serde_json::from_str(&surface_text).context("parse service-code manifest json")?;
     let surface = build_surface(&surface_file, &rows)?;
+    let type_map_text = std::fs::read_to_string(&args.type_map)
+        .with_context(|| format!("read type map {}", args.type_map.display()))?;
+    let type_map: TypeMapFile =
+        serde_json::from_str(&type_map_text).context("parse type map json")?;
+    validate_types(&rows, &type_map)?;
 
     if args.report {
         return print_report(&surface, &rows, &surface_file);
     }
 
-    let rendered = render(&manifest, &surface, surface_file.version)?;
+    let rendered = render(&manifest, &surface, surface_file.version, &type_map)?;
 
     if args.check {
         let existing = std::fs::read_to_string(&args.out).unwrap_or_default();
@@ -816,10 +1033,11 @@ fn main() -> Result<()> {
             );
         }
         println!(
-            "contract-gen: up to date ({} endpoints, {} service codes, {} covered)",
+            "contract-gen: up to date ({} endpoints, {} service codes, {} covered, {} type mappings)",
             manifest.endpoints.len(),
             surface.len(),
-            surface.iter().filter(|code| code.implemented).count()
+            surface.iter().filter(|code| code.implemented).count(),
+            type_map.mappings.len()
         );
         return Ok(());
     }
@@ -829,11 +1047,12 @@ fn main() -> Result<()> {
     }
     std::fs::write(&args.out, &rendered)?;
     println!(
-        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered)",
+        "contract-gen: wrote {} ({} endpoints, {} service codes, {} covered, {} type mappings)",
         args.out.display(),
         manifest.endpoints.len(),
         surface.len(),
-        surface.iter().filter(|code| code.implemented).count()
+        surface.iter().filter(|code| code.implemented).count(),
+        type_map.mappings.len()
     );
     Ok(())
 }
