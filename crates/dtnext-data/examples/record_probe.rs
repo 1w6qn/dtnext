@@ -11,7 +11,7 @@ fn main() -> anyhow::Result<()> {
     let (classes, enums) = p.schema_stats();
     println!("open: {} tables, schema {} classes / {} enums, {:?}", p.table_count(), classes, enums, t0.elapsed());
 
-    for (id, want) in [("30011", "源石"), ("30012", "?"), ("2001", "?")] {
+    for (id, _want) in [("30011", "源石"), ("30012", "?"), ("2001", "?")] {
         match p.record("item_table", "Items", id) {
             Some(rec) => {
                 let ty = rec.i64("ItemType").unwrap_or(-1);

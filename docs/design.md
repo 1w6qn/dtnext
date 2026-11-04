@@ -574,7 +574,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 … 第九切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第十切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -617,7 +617,13 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > OP_UPGRADE_ROOM=9 / OP_COMPLETE_UPGRADE_ROOM=10 / OP_DEGRADE_ROOM=11；completeUpgradeRoom 的客户端类名是
 > BuildingUpgradeCompleteRoom*（词序倒置），类型映射加入第 2 条手工覆盖。单次延迟（debug、单连接）upgrade 成功 p50 1.44ms、
 > 满级拒绝 1.11ms、complete 202 1.20ms、degrade 1.05ms。
-> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 57 个 building POST 端点与线索结算属后续切片。
+> 第十切片 /building/batchRestChar（批量休息）：客户端请求类没有任何字段（官方空体），body 用 optional-object +
+> 兼容字段 charInstIdList|charInstIds|list。语义 = ① 显式清岗：列表里 >0 的 instId 从所有房间的 charInstIds 位置换成 -1；
+> ② 自动补宿舍：候选 = building.chars 中不在任何房间且 ap<=0 的干员（按 instId 升序），宿舍按 (床位数降序, 槽位名升序)
+> 依次填，空床直接入住（宿舍锁定也填），占床且未锁且床主满心情（>=8,640,000）→ 让位替换。响应 **200**（与
+> batchChangeWorkChar 的 202 不同）+ {"playerDataDelta":{...}}，不缓存、不带 ts；WAL 记 OP_BATCH_REST_CHAR=12。
+> 参考实现的 _recomputeCharScales 与 pushMessage 未实现（buff 系统依赖）。真实存档空气体恒为空 delta（没有 ap<=0 的空闲干员）。
+> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 54 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 

@@ -425,3 +425,64 @@
   `OP_DEGRADE_ROOM=11`（payload `{roomSlotId}`）；重放按同一状态重过校验（成本不会重复扣，降级不会扣两次）。
 - 偏离参考：不实现 `IAlertResponse` 的 alert 列表、degradeRoom 不返回 payback、upgrade 不写 completeConstructTime（同参考）；
   房间遍历按键名排序（回放确定性）。
+
+## 第十切片：批量休息（/building/batchRestChar）
+
+第九切片补完了房间等级，本切片回到"人"：官方客户端的休息按钮（把心情耗尽的干员从岗位撤下、自动塞进宿舍）。
+
+### 契约
+
+| 端点 | 请求 | 响应 | 状态码 |
+| --- | --- | --- | --- |
+| `POST /building/batchRestChar` | `BuildingBatchChangeRestCharRequest` **无任何字段**（官方空体）；本项目兼容 `charInstIdList|charInstIds|list`（i64-list，optional-object） | `{"playerDataDelta":{...}}`（路径 delta、无 ts、identity） | **200** |
+
+注意与 `/building/batchChangeWorkChar` 的区别：那条是 **202 Accepted**，这条是 **200**（参考实现 `res.send(player.delta)`）。
+路径 `batchRestChar` 与客户端类名 `BuildingBatchChangeRestChar*` 中间差一个 Change，启发式类型映射不命中，
+`contracts/type-overrides.json` 增加第 3 条手工覆盖（confidence=manual-override，evidence 记录词形差异）。
+
+### 语义（对齐 DoctorateTs building/logic/chars.ts:914-944 / :956-1002）
+
+1. **显式清岗**：列表里 >0 的 instId 从**所有**房间的 `charInstIds` 位置换成 -1（同一干员占多个位置会多次计数）；
+   有变化才写回整个数组，未知 id 忽略。空列表 / 缺字段 = 只做第 2 步。
+2. **自动补宿舍**（`_fillDormEmptySlots`）：候选 = `building.chars` 里**不在任何房间**且 `ap<=0`（缺省按 0）的干员，按 instId 升序；
+   宿舍按 **(床位数降序, 槽位名升序)** 依次填：空床（<=0）直接入住——**即使宿舍锁定**；占床且宿舍未锁
+   （`building.presetQueues[slotId].locked != true`）且床主心情满（>= 8,640,000）→ 让位替换。
+3. 参考实现末尾的 `_recomputeCharScales`（心情档位重算）与 `pushMessage('buildingBatchRestChar')` 未实现：前者依赖 buff 系统，
+   后者本项目还没有 push 队列；都记在 `room.rs` 的偏离里。
+
+### 真实存档验证（D:\develop\DoctorateTs\data\user\databases\1.json，TS=1,760,000,000）
+
+| 观察 | 值 |
+| --- | --- |
+| `building.chars` | 312 个，只有 43 个被房间占用 |
+| 未占用且 `ap<=0` 的干员 | **0 个**（未上阵干员基本满心情 8,640,000） |
+| 宿舍槽位 | slot_28 [27,79,263,46,53]、slot_20 [205,279,289,135,19]、slot_9 [-1,32,121,-1,-1]、slot_3 全空 |
+| `presetQueues` | 存档里不存在（旧存档惰性初始化）⇒ 全部宿舍视为未锁 |
+
+| 操作 | 结果 |
+| --- | --- |
+| `{"charInstIdList":[11]}` | 200，`slot_15 [141,11,22] → [141,-1,22]`，syncData 一致 |
+| `{}`（真实存档） | 200，逐字节 `{"playerDataDelta":{"modified":{},"deleted":{}}}`（没有可补的干员，也没有可让位的空床） |
+| `{}`（种子：某空闲干员 ap=0 + slot_20 锁 + 0 号床空出） | 200，slot_20 → `[<候选>,279,289,135,19]`（锁宿舍只填空床，不赶人） |
+| `{}`（种子：某空闲干员 ap=0，不锁） | 200，slot_20 0 号床的满心情干员被换成候选（让位语义） |
+
+### 测试
+
+- `crates/dtnext-rules/src/room.rs` `mod rest_tests`：7 个（显式清岗 + 自动补床、锁宿舍只填空床、空体只补床、
+  重复请求幂等、床位数多的宿舍优先、无候选 no-op、未知 id 忽略）。
+- `crates/dtnext-shard/tests/batch_rest_char.rs`：5 个（真实存档 + 内容包；显式清岗 delta + syncData、真实存档空体空 delta、
+  锁宿舍只填空床、未锁宿舍满心情让位、drop 模拟 kill -9 后 WAL 重放）。
+- `crates/dtnext-net/tests/batch_rest_http.rs`：4 个（200 + 路径 delta 无 gzip、空体 200 空 delta、5 种畸形 body 400、401）。
+- `dtnext-contract` 30 个契约测试（含 batchRestChar 手工覆盖标记、optional-object 空体/别名/元素类型拒绝）。
+
+### 单次实测
+
+smoke `rest` 段（debug、frozen_time=1,760,000,000、单连接）：首个请求 54-117 ms（两次独立运行；该 uid 第一次物化，
+building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 111 B（路径 delta）、空体 no-op 响应 48 B。
+批量休息是点击触发端点，不进吞吐门槛口径。
+
+### WAL 与偏离
+
+- WAL：`OP_BATCH_REST_CHAR=12`（payload `{charInstIdList}`），重放 = 在同一状态上重跑同一函数（幂等：清岗再清为 no-op，
+  补床时占位与心情已变，最多再补剩余空床）。
+- 偏离：不实现 `_recomputeCharScales`、不发 pushMessage；宿舍排序用 (长度降序, 槽位名升序) 而非参考的 JS 对象插入序（回放确定性）。

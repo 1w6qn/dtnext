@@ -42,6 +42,9 @@ pub const OP_SETTLE_MANUFACTURE: u16 = 4;
 pub const OP_ASSIGN_CHAR: u16 = 5;
 /// WAL 操作码：building/batchChangeWorkChar（payload = {roomSlotId?,charInstIdList?}，ts=请求 now）。
 pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
+
+/// 模块 #2：/building/batchRestChar（显式清岗 + 自动补宿舍）。
+pub const OP_BATCH_REST_CHAR: u16 = 12;
 /// WAL 操作码：building/changeManufactureSolution（payload = {roomSlotId,targetFormulaId,solutionCount}）。
 pub const OP_CHANGE_MANUFACTURE_SOLUTION: u16 = 7;
 /// 建造房间（payload {roomSlotId, roomId}；重放按条件重新判定，成本扣减幂等来自状态）。

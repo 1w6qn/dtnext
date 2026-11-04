@@ -13,8 +13,6 @@ use dtnext_shard::{PlayerSeed, ShardOptions, ShardReply, ShardRequest, ShardResu
 const REAL_SAVE: &str = r"D:\develop\DoctorateTs\data\user\databases\1.json";
 const PKG_HASH: &str = "7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793";
 const TS: i64 = 1_760_000_000;
-const CARBON_1: &str = "3131";
-const CARBON_2: &str = "3132";
 const CARBON_3: &str = "3133";
 
 fn load_save() -> Option<serde_json::Value> {
