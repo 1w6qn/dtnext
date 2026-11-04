@@ -3,8 +3,9 @@ use std::collections::HashMap;
 
 use dtnext_data::Package;
 use dtnext_rules::{
-    headcount_relief, normalize_room_type, parse_control_dorm_points, parse_mood_cost_points,
-    parse_mood_eliminate, parse_room_wide_relief_points, points_to_scale, recompute_char_scales,
+    assign_char, headcount_relief, normalize_room_type, parse_control_dorm_points,
+    parse_mood_cost_points, parse_mood_eliminate, parse_room_wide_relief_points, points_to_scale,
+    recompute_char_scales, MAX_AP,
 };
 use dtnext_state::PlayerState;
 
@@ -636,4 +637,86 @@ fn control_projection_counts_faction_members_in_target_room() {
     recompute_char_scales(&mut state, Some(&package)).expect("recompute");
     let qualified = control_speed(&mut state, "trading", "speed").unwrap_or(0.0);
     assert!((qualified - 0.10).abs() < 1e-9, "达标贸易站应为 +10%，实际 {qualified}");
+}
+
+fn ap_of(state: &mut PlayerState, inst: i64) -> Option<i64> {
+    let key = inst.to_string();
+    state.get_i64(&["building", "chars", key.as_str(), "ap"])
+}
+
+#[test]
+fn dorm_exchange_swaps_mood_with_previous_position() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 1 = 陈（无患难之交），2 = 菲亚梅塔 char_300_phenxi（dorm_exchangeAp）；菲亚梅塔在位置 1。
+    let raw = synthetic_save(
+        &[("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1])],
+        &[(1, "char_010_chen", 90, 2), (2, "char_300_phenxi", 90, 0)],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    // 前一位心情 1000，菲亚梅塔满心情 → 互换。
+    state
+        .set_i64(&["building", "chars", "1", "ap"], 1000)
+        .expect("set ap");
+    // 宿舍氛围 5000 → 常规成员档位 = 1.5 + 0.5 + 2.0 = 4.0 → 400。
+    state
+        .set_i64(
+            &["building", "rooms", "DORMITORY", "slot_3", "comfort"],
+            5000,
+        )
+        .expect("set comfort");
+    let outcome = assign_char(&mut state, Some(&package), "slot_3", &[1, 2, -1, -1, -1])
+        .expect("assign");
+    assert!(outcome.changed, "assignment itself counts as change");
+    assert_eq!(ap_of(&mut state, 2), Some(1000), "满心情者拿到前一位的心情");
+    assert_eq!(ap_of(&mut state, 1), Some(MAX_AP), "前一位拿到满心情");
+    // 菲亚梅塔另有 dorm_recExcludeOther（自身 +2/时、不叠加其他来源）→ 档位 200；
+    // 陈按常规宿舍公式（L5 comfort 0）+ 中枢加成 → 400。
+    assert_eq!(scale_of(&mut state, 2), Some(200));
+    assert_eq!(scale_of(&mut state, 1), Some(400));
+}
+
+fn scale_of(state: &mut PlayerState, inst: i64) -> Option<i64> {
+    let key = inst.to_string();
+    state.get_i64(&["building", "chars", key.as_str(), "changeScale"])
+}
+
+#[test]
+fn dorm_exchange_is_skipped_when_skill_holder_is_not_full() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let raw = synthetic_save(
+        &[("slot_3", "DORMITORY", 5, vec![1, 2, -1, -1, -1])],
+        &[(1, "char_010_chen", 90, 2), (2, "char_300_phenxi", 90, 0)],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    state
+        .set_i64(&["building", "chars", "1", "ap"], 1000)
+        .expect("set ap");
+    state
+        .set_i64(&["building", "chars", "2", "ap"], 500)
+        .expect("set ap");
+    assign_char(&mut state, Some(&package), "slot_3", &[1, 2, -1, -1, -1]).expect("assign");
+    assert_eq!(ap_of(&mut state, 2), Some(500));
+    assert_eq!(ap_of(&mut state, 1), Some(1000));
+}
+
+#[test]
+fn dorm_exchange_needs_a_previous_occupant() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // 菲亚梅塔在位置 0 且满心情：前面没有进驻者，不互换。
+    let raw = synthetic_save(
+        &[("slot_3", "DORMITORY", 5, vec![-1, 2, -1, -1, -1])],
+        &[(2, "char_300_phenxi", 90, 0)],
+    );
+    let mut state = PlayerState::from_save_str(&raw).expect("import");
+    assign_char(&mut state, Some(&package), "slot_3", &[2, -1, -1, -1, -1]).expect("assign");
+    assert_eq!(ap_of(&mut state, 2), Some(MAX_AP));
 }

@@ -23,7 +23,7 @@ pub use construction::{
 };
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use mood::{
-    active_buffs, buff_group_key, classify_dorm_scope, headcount_relief, normalize_room_type,
+    active_buffs, apply_dorm_mood_exchange, buff_group_key, classify_dorm_scope, headcount_relief, normalize_room_type,
     parse_control_dorm_points, parse_mood_cost_points, parse_mood_eliminate,
     parse_room_wide_relief_points, parse_vup_values, points_to_scale, recompute_char_scales,
     recompute_control_projection, split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff,

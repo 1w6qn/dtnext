@@ -799,3 +799,32 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
   房间派系人数门槛；真实存档 oracle 增加「先改脏再回写 0」断言）。
 - 全仓 **280 passed / 0 failed / 54 suites**；SMOKE / SMOKE-MULTI / SMOKE-RECOVERY /
   SMOKE-BUILDING 全绿（identity 193,017B、wire 27,915B 与切片前逐字节一致）。
+
+## B 第五切片：宿舍「患难之交」与独占恢复
+
+### 语义
+
+| 项 | 内容 | 本端实现 |
+| --- | --- | --- |
+| `dorm_exchangeAp`（患难之交） | 「进驻宿舍时，如果自身为满心情，则与当前宿舍前一位进驻的干员互换心情」 | `assignChar` 换班后、重算档位前，从列表第 2 位起逐个检查；持有者满心情（`ap >= 8640000`，缺失按满）且前一位非空位时互换 `ap` |
+| `dorm_recExcludeOther`（独占恢复） | 「自身心情每小时恢复 +2，同时无法获得其他来源提供的心情恢复效果」 | 该干员宿舍档位只取自身技能点数 → `200`，不叠加结构基础/氛围/中枢/其他宿舍技能 |
+
+两条技能在当前内容包里**都只有 `char_300_phenxi`（菲亚梅塔）持有**，而真实存档里她没有进驻任何宿舍
+（rank 未招募：`troop.chars` / `building.chars` 都没有她的条目），所以 oracle 结果不变（312 条目 `changed = 0`）。
+
+### 与参考实现的偏离
+
+参考实现 `_applyDormMoodExchange`（`logic/chars.ts:756`）的互换逻辑与本实现一致；但
+`_recomputeCharScales` 对 `dorm_recExcludeOther` 走 `classifyDormBuff` 的默认分支（当作 `all`），
+于是 +2 会加到全宿舍、且持有者自己仍叠加结构基础（L5 宿舍 → 605）。这与技能描述「自身恢复、无法获得其他来源」
+矛盾，本实现改按描述语义：`split_dorm_buffs` 把该前缀拆成独立的 `exclude_self`，该干员的宿舍档位只取自身点数。
+
+### 验证
+
+- 规则层 3 个新测试（`crates/dtnext-rules/tests/mood.rs`）：互换发生（满心情者拿 1000、前一位拿满）、
+  持有者非满心情时不互换、位置 0 无前一位时不互换；同时断言宿舍档位（菲亚梅塔 200、同宿舍常规成员 400）。
+- 分片层 1 个新测试（`crates/dtnext-shard/tests/mood_scale.rs`）：真实存档注入菲亚梅塔条目 + 把宿舍在住干员
+  心情改成 1000，`assignChar` 后 delta 直接带 `building.chars.<inst>.ap` 互换两条路径；drop 模拟 kill -9 后
+  WAL 重放，`syncData` 仍是互换后的值（32 号 8,640,000、菲亚梅塔 1000）。
+- 全仓 `cargo test --workspace`：**284 passed / 0 failed / 54 suites**（17 rules mood + 4 shard mood_scale）；
+  SMOKE-BUILDING 等冒烟回归全部通过，identity 193,017B / wire 27,915B 不变。

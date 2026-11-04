@@ -566,16 +566,20 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   （制造站累计读的是存档里房间 `buff.speed`，官方存档该值已含中枢加成）。
 - **其它**：控制中枢/训练室/其他房间基础 0；注意力涣散（`ap ≤ 0`）时技能失效；
   房间级 `所有/全体干员心情每小时消耗 -X` 取同房间最高档叠加；`消除…心情消耗` 使该房间基础归零。
-- **接线**：`assignChar` / `batchChangeWorkChar` / `batchRestChar` / `useOnePresetQueue` 在改完排班后立即重算，
-  因此这些端点的 delta 会带 `building.chars.<instId>.changeScale` 路径（真实存档上重算 = 官方值，delta 保持为空）。
+- **宿舍「患难之交」**（`dorm_exchangeAp`，当前内容包只有 `char_300_phenxi` 持有）：`assignChar` 换班后、
+  重算档位前，从列表第 2 位起逐个检查——若该位干员满心情则与「前一位」互换 `ap`（任一方为空位 `-1` 跳过）。
+  分片集成用例：把菲亚梅塔派进已有住户的宿舍，delta 直接带 `building.chars.<inst>.ap` 两条互换路径，
+  kill -9 后 WAL 重放仍是互换后的值。
+- **`dorm_recExcludeOther`**（自身 +N/时、且「无法获得其他来源提供的心情恢复效果」，目前也只有菲亚梅塔）：
+  按独占口径只取自身技能点数（+2/时 → 档位 200），不叠加结构基础/氛围/中枢加成；
+  参考实现按 `all` 处理会把它加给全宿舍并再叠加基础（得 605），与描述语义不符，本实现按描述实现并在模块文档记录偏离。
 - **真实存档对拍（oracle）**：312 个 `building.chars` 条目 / 43 名在岗干员，重算后 **changed = 0**：
   宿舍 405×12、制造 -55（含 -80 的 char_446_aroma）、贸易 -55/-30、发电 -65/-13、中枢/训练 0 全部逐值复现。
 - **性能**：`crates/dtnext-rules/examples/mood_bench.rs`（release、真实存档）首次 5.5–7.4ms（区间为机器噪声；
   首次解析 building/roomSlots/troop 分区）、**稳态 0.155–0.176ms/次**（只做路径级读取，不克隆整棵子树；
   在岗干员技能行每人只解析一次）。宿舍作用域 +5%、中枢心情投影 +13%；生产系数投影复用已读到的
   `charId` 建「在岗分布」走廊，稳态回到 0.155ms（首版重复读 `troop.chars` 时曾涨到 0.396ms，19×→ 优化）。
-- **尚未实现**（记录在模块文档偏离清单）：加工站配方级心情修正（apCost 通道）、
-  宿舍「患难之交」（`dorm_exchangeAp`）心情互换、宿舍计数型技能
+- **尚未实现**（记录在模块文档偏离清单）：加工站配方级心情修正（apCost 通道）、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、中枢 `hire.spUp{base,up}` 与
   `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 的资源点家族
   （人间烟火 `&bd` 系列）与阈值类条件（若/小于/指定干员入驻）。
@@ -768,6 +772,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `meeting.speedUp` / `training.speed`，小数比例；`control_prod/tra/meeting/train` 前缀映射 +
   同种取最高后求和 + token/房间派系计数/基建派系计数（含上限）条件；真实存档全 0、合成用例
   0.02/0.07/0.25/0.05 与 0.03/0.10）；14 rules 测试
+- [x] 第十七切片（B：规则引擎）：宿舍「患难之交」（`dorm_exchangeAp`，assignChar 换班后与前一位互换
+  `ap`，WAL 重放保持）+ `dorm_recExcludeOther` 独占口径（自身 +N/时、屏蔽其他来源，档位 200）；
+  17 rules 测试 + 4 shard 测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE
@@ -777,7 +784,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 33、rules mood 14 + shard mood_scale 3（全仓 **280 passed / 0 failed / 54 suites**，提交前实测）
+  contract 33、rules mood 17 + shard mood_scale 4（全仓 **284 passed / 0 failed / 54 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
