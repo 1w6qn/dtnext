@@ -76,7 +76,7 @@
       "response": "BuildingSyncResponse",
       "envelope": "delta",
       "priority": 0,
-      "state": "planned",
+      "state": "implemented",
       "source": "traffic-top"
     },
     {

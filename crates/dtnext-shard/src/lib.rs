@@ -11,6 +11,7 @@
 //!
 //! 仍未完成：类型化状态（M1 ③）、replay/校验工具、fsync 级耐久性（当前只 flush）。
 
+mod building;
 mod persist;
 
 use std::collections::hash_map::DefaultHasher;
@@ -30,7 +31,9 @@ use dtnext_rules::RuleError;
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
-use persist::{ColdStore, Record, Snapshot, WalWriter, OP_SYNC_DATA, OP_USE_ITEM};
+use persist::{
+    ColdStore, Record, Snapshot, WalWriter, OP_BUILDING_SYNC, OP_SYNC_DATA, OP_USE_ITEM,
+};
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
 pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
@@ -148,6 +151,13 @@ pub enum ShardRequest {
     SyncPushMessage {
         uid: String,
         ts: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：基建同步（时间线 tick + 完整 building + 独立字节缓存）。
+    BuildingSync {
+        uid: String,
+        ts: i64,
+        accept_gzip: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -311,6 +321,15 @@ fn run_shard(
                 let out = worker.sync_push_message(&uid, ts);
                 let _ = reply.send(out);
             }
+            ShardRequest::BuildingSync {
+                uid,
+                ts,
+                accept_gzip,
+                reply,
+            } => {
+                let out = worker.building_sync(&uid, ts, accept_gzip);
+                let _ = reply.send(out);
+            }
             ShardRequest::UseItem {
                 uid,
                 now,
@@ -413,6 +432,17 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         Ok(player.sync_push_message_reply(ts))
+    }
+
+    /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
+    fn building_sync(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(ts, uid, OP_BUILDING_SYNC, &[]);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .building_sync_response(ts, accept_gzip)
+            .map_err(anyhow_to_shard)
     }
 
     fn use_item(
@@ -756,6 +786,17 @@ fn apply_record(package: Option<&Arc<Package>>, state: &mut PlayerState, record:
                 ),
             }
         }
+        OP_BUILDING_SYNC => {
+            // tick 只依赖 (状态, ts)，重放幂等。
+            if let Err(err) = building::tick(state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay building/sync tick failed; skipping"
+                );
+            }
+        }
         op => tracing::warn!(
             seq = record.seq,
             op,
@@ -771,6 +812,10 @@ struct PlayerWorker {
     /// 共享只读内容包（mmap + schema）；分片内解码记录零拷贝。
     package: Option<Arc<Package>>,
     cache: Option<BodyCache>,
+    /// /building/sync 响应缓存（与 syncData 缓存独立，318 号测例口径）。
+    building_cache: Option<BodyCache>,
+    /// 最近一次已做时间线 tick 的 ts（同一秒重复请求不重复遍历房间树）。
+    building_ticked_ts: Option<i64>,
     /// 最近一次访问序号（LRU）。
     last_used: u64,
 }
@@ -789,6 +834,8 @@ impl PlayerWorker {
             player,
             package,
             cache: None,
+            building_cache: None,
+            building_ticked_ts: None,
             last_used: 0,
         }
     }
@@ -849,6 +896,72 @@ impl PlayerWorker {
             gzip,
         });
         reply
+    }
+
+    /// 模块 #2：/building/sync —— 推进时间线 + 恒下发完整 building + 独立缓存。
+    ///
+    /// 响应形状对齐旧实现：{ts, playerDataDelta:{modified,deleted}}，其中 modified.building
+    /// 恒为完整分区（客户端据此渲染房间倒计时并调度下一次 sync，只给增量会触发无限 sync）。
+    fn building_sync_response(&mut self, ts: i64, accept_gzip: bool) -> Result<ShardReply> {
+        if self.building_ticked_ts != Some(ts) {
+            building::tick(&mut self.player, ts)?;
+            self.building_ticked_ts = Some(ts);
+        }
+        let version = self.player.version();
+        if let Some(cache) = &self.building_cache {
+            if cache.ts == ts && cache.version == version {
+                if accept_gzip {
+                    if let Some(gz) = &cache.gzip {
+                        return Ok(ShardReply {
+                            bytes: gz.clone(),
+                            gzip: true,
+                        });
+                    }
+                } else {
+                    return Ok(ShardReply {
+                        bytes: cache.identity.clone(),
+                        gzip: false,
+                    });
+                }
+            }
+        }
+        // 无论 tick 是否改动，modified.building（完整分区）与 modified.event.building
+        // 都必须随响应下发：客户端据此渲染房间倒计时并调度下一次 sync。
+        let forced: [&[&str]; 2] = [&["building"], &["event", "building"]];
+        let delta = match self.player.take_delta_json_with_forced(&forced) {
+            Some(json) => json[1..json.len() - 1].to_string(),
+            None => r#""playerDataDelta":{"modified":{},"deleted":{}}"#.to_string(),
+        };
+        let ts_text = ts.to_string();
+        let mut body = Vec::with_capacity(delta.len() + 48);
+        body.extend_from_slice(b"{\"ts\":");
+        body.extend_from_slice(ts_text.as_bytes());
+        body.push(b',');
+        body.extend_from_slice(delta.as_bytes());
+        body.push(b'}');
+        let identity = Bytes::from(body);
+        let gzip = if accept_gzip {
+            gzip_compress(&identity).ok().map(Bytes::from)
+        } else {
+            None
+        };
+        let reply = match &gzip {
+            Some(gz) => ShardReply {
+                bytes: gz.clone(),
+                gzip: true,
+            },
+            None => ShardReply {
+                bytes: identity.clone(),
+                gzip: false,
+            },
+        };
+        self.building_cache = Some(BodyCache {
+            ts,
+            version,
+            identity,
+            gzip,
+        });
+        Ok(reply)
     }
 
     fn sync_status_reply(&mut self, ts: i64) -> ShardReply {

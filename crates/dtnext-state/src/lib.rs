@@ -208,7 +208,18 @@ impl PlayerState {
     /// 只包含脏路径的当前值（旧实现 patchesToObject 同形状），而不是整个分区；
     /// 分区被整体替换时（whole）才下发完整分区。无脏分区返回 None，读取即清空。
     pub fn take_delta_json(&mut self) -> Option<String> {
-        if !self.parts.iter().any(|part| part.dirty) {
+        self.take_delta_json_with_forced(&[])
+    }
+
+    /// 生成增量；forced 中的路径即使未标脏也强制下发当前值。
+    ///
+    /// forced 元素为完整路径：单元素 = 整分区（下发完整分区字节），
+    /// 多元素 = 分区内路径。用于 building/sync 这类"响应恒带某些字段"的端点
+    /// （modified.building 与 modified.event.building 必须每次都出现）。
+    /// 读取即清空脏标记；无脏分区且 forced 为空时返回 None。
+    pub fn take_delta_json_with_forced(&mut self, forced: &[&[&str]]) -> Option<String> {
+        let dirty = self.parts.iter().any(|part| part.dirty);
+        if !dirty && forced.is_empty() {
             return None;
         }
         let mut node = DeltaNode::default();
@@ -235,6 +246,35 @@ impl PlayerState {
                 path.extend(segments.iter().cloned());
                 node.insert(&path, bytes);
             }
+        }
+        // forced 路径：先收集字节再插入，避免与 parts 的可变借用重叠。
+        let mut extra: Vec<(Vec<String>, Vec<u8>)> = Vec::with_capacity(forced.len());
+        for path in forced {
+            let Some((head, rest)) = path.split_first() else {
+                continue;
+            };
+            let Some(&idx) = self.index.get(*head) else {
+                continue;
+            };
+            let part = &mut self.parts[idx];
+            let mut full = Vec::with_capacity(rest.len() + 1);
+            full.push(part.key.clone());
+            if rest.is_empty() {
+                extra.push((full, part.encoded()));
+                continue;
+            }
+            let rest_owned: Vec<String> = rest.iter().map(|seg| (*seg).to_string()).collect();
+            let Ok(tree) = part.tree_mut() else {
+                continue;
+            };
+            let Some(bytes) = tree.value_bytes(&rest_owned) else {
+                continue;
+            };
+            full.extend(rest_owned);
+            extra.push((full, bytes));
+        }
+        for (path, bytes) in extra {
+            node.insert(&path, bytes);
         }
         for part in &mut self.parts {
             part.dirty = false;
@@ -359,6 +399,21 @@ impl PlayerState {
         self.parts.push(part);
         self.full = None;
         Ok(idx)
+    }
+
+    /// 把整个分区标记为脏：下一次 delta 下发完整分区（building/sync 的恒全量响应使用）。
+    ///
+    /// 不创建不存在的分区；不额外升版本（脏路径/整分区替换已经升过版本，
+    /// 这里只提升 delta 粒度）。
+    pub fn mark_partition_whole(&mut self, key: &str) -> bool {
+        let Some(&idx) = self.index.get(key) else {
+            return false;
+        };
+        let part = &mut self.parts[idx];
+        part.dirty = true;
+        part.whole = true;
+        self.full = None;
+        true
     }
 
     /// 标脏：segments 为空表示整个分区变了，否则记录分区内的脏路径。
@@ -499,6 +554,28 @@ mod tests {
         state.clear_dirty();
         assert!(state.dirty_partitions().is_empty());
         assert!(state.take_delta_json().is_none());
+    }
+
+    #[test]
+    fn forced_delta_paths_are_always_emitted() {
+        let mut state = PlayerState::default_minimal();
+        // 无脏分区也能强制下发：整分区 + 分区内路径。
+        let forced: [&[&str]; 2] = [&["pushFlags"], &["status", "level"]];
+        let delta: Value =
+            serde_json::from_str(&state.take_delta_json_with_forced(&forced).expect("forced delta"))
+                .unwrap();
+        let modified = &delta["playerDataDelta"]["modified"];
+        assert_eq!(modified["pushFlags"]["status"], 0);
+        assert_eq!(modified["status"]["level"], 1);
+        // 读取即清空：再取普通 delta 为空。
+        assert!(state.take_delta_json().is_none());
+        // 脏改动与 forced 合并，且 forced 不额外升版本。
+        state.set_i64(&["pushFlags", "status"], 9).unwrap();
+        let version = state.version();
+        let delta2: Value =
+            serde_json::from_str(&state.take_delta_json_with_forced(&forced).unwrap()).unwrap();
+        assert_eq!(delta2["playerDataDelta"]["modified"]["pushFlags"]["status"], 9);
+        assert_eq!(state.version(), version);
     }
 
     #[test]
