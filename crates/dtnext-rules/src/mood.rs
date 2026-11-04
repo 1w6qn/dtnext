@@ -20,8 +20,17 @@
 //!   global.apCost（各持有者最大）、apCost.<instId>（各持有者叠加）、其他设施 apCost、
 //!   dormitory.recover；派系条件按描述里的 `<$cc.g.sp>`/`<$cc.g.X>`/`<$cc.tag.X>`/
 //!   `<$cc.nation.X>` 对照 character_table.Characters 计数。真实存档复现 25/75/10/5。
+//! - 中枢生产系数（control_prod/tra/meeting/hire/train 前缀）投影到
+//!   `rooms.CONTROL[slotId].buff` 的 `manufacture.speed` / `trading.speed` /
+//!   `meeting.speedUp` / `training.speed`（小数比例，如 +7% → 0.07；与房间 buff.speed 同口径），
+//!   同种效果（buffId 去 `[xxx]` 后缀）取最高后跨技能求和；支持 token（与某派系同驻中枢）、
+//!   「每个进驻在<房间>的<派系>干员」、「每个存在 N 名<派系>干员的贸易站」、
+//!   「基建内每有 N 名<派系>干员（可带最多 +X% 上限）」等条件计数。
+//! - 生产系数只做线格式投影，不参与生产结算：制造站累计读取的是存档里房间
+//!   `buff.speed`（官方存档由服务端写入、已包含中枢加成），本端不重写房间 buff。
 //! - 加工站配方级心情修正（apCost 通道）、宿舍「患难之交」（dorm_exchangeAp）互换、
-//!   宿舍计数型技能额外档位、中枢生产系数（speed/sSpeed/training.speed）尚未实现。
+//!   宿舍计数型技能额外档位、中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段、
+//!   资源点（热情值）倍率与阈值类条件技能（若/小于/指定干员入驻）尚未实现。
 use std::collections::HashMap;
 
 use dtnext_data::Package;
@@ -439,6 +448,7 @@ pub fn recompute_char_scales(
 
     // 在岗干员事实 + 其房间类型下激活的技能行（每人一次）。
     let mut facts: HashMap<i64, (i64, i64, bool)> = HashMap::new();
+    let mut char_ids: HashMap<i64, String> = HashMap::new();
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
     let mut insts: Vec<i64> = assigned.keys().copied().collect();
     insts.sort_unstable();
@@ -464,6 +474,7 @@ pub fn recompute_char_scales(
             active_buffs(package, &char_id, level, phase, &room_type, dispersed),
         );
         facts.insert(inst, (level, phase, dispersed));
+        char_ids.insert(inst, char_id);
     }
 
     // 控制中枢 → 宿舍全局加成（同组取最高档）。
@@ -637,7 +648,22 @@ pub fn recompute_char_scales(
     for (slot_id, dorm) in dorm_info.iter() {
         write_dorm_projection(state, slot_id.as_str(), dorm, dorm_global)?;
     }
-    // 控制中枢线格式投影（global/逐干员/其他设施 apCost + dormitory.recover）。
+    // 基建在岗干员分布（控制中枢生产系数里「每个进驻在制造站的 X 干员」类条件计数）。
+    // 复用上面已读到的 charId（不重复读 troop.chars）。
+    let mut occupancy = RoomOccupancy::default();
+    for (_, info) in slots.iter() {
+        let mut chars = Vec::with_capacity(info.members.len());
+        for inst in info.members.iter() {
+            if let Some(char_id) = char_ids.get(inst) {
+                chars.push(char_id.clone());
+            }
+        }
+        if chars.is_empty() {
+            continue;
+        }
+        occupancy.slots.push((info.room_type.clone(), chars));
+    }
+    // 控制中枢线格式投影（心情恢复 + 生产系数）。
     if let Some(control_slot) = slots
         .iter()
         .find(|(_, info)| info.room_type == "CONTROL")
@@ -657,7 +683,7 @@ pub fn recompute_char_scales(
             })
             .collect();
         let projection =
-            control_projection_from_active(&members, &active, package, dorm_global);
+            control_projection_from_active(&members, &active, package, dorm_global, &occupancy);
         write_control_projection(state, control_slot.as_str(), &projection)?;
     }
     Ok(MoodOutcome { changed, considered })
@@ -751,8 +777,8 @@ fn write_i64_if_changed(
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-/// 控制中枢线格式投影值（点/小时已换算为 ×100 的整数）。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// 控制中枢线格式投影值（心情类已换算为 ×100 的整数；生产系数为小数比例）。
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ControlProjection {
     /// `buff.global.apCost`：中枢内所有干员心情恢复（同种效果取最高）。
     pub global_ap_cost: i64,
@@ -762,6 +788,14 @@ pub struct ControlProjection {
     pub room_ap_costs: Vec<(&'static str, i64)>,
     /// `buff.dormitory.recover`：宿舍全局恢复。
     pub dorm_recover: i64,
+    /// `buff.manufacture.speed`：所有制造站生产力（小数，0.02 = +2%）。
+    pub manufacture_speed: f64,
+    /// `buff.trading.speed`：所有贸易站订单效率。
+    pub trading_speed: f64,
+    /// `buff.meeting.speedUp`：会客室线索搜集速度。
+    pub meeting_speed_up: f64,
+    /// `buff.training.speed`：训练室专精速度。
+    pub training_speed: f64,
 }
 
 /// 其他设施（room2）心情恢复作用域，官方键名与存档一致。
@@ -772,6 +806,208 @@ const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
 const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
 /// 控制中枢心情类 buff 前缀（`_double`/`_reset` 另有特判，不在此族）。
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
+
+/// 控制中枢全局生产系数：buffId 前缀 → 目标房间（与参考实现 `CONTROL_TARGET_PREFIX` 同口径）。
+fn control_target_room(buff_id: &str) -> Option<&'static str> {
+    const TABLE: &[(&str, &'static str)] = &[
+        ("control_prod_", "MANUFACTURE"),
+        ("control_token_prod_", "MANUFACTURE"),
+        ("control_bd_spd", "MANUFACTURE"),
+        ("control_tra_", "TRADING"),
+        ("control_token_tra_", "TRADING"),
+        ("control_dorm_", "DORMITORY"),
+        ("control_upMeeting", "MEETING"),
+        ("control_meeting", "MEETING"),
+        ("control_train_spd", "TRAINING"),
+        ("control_hire_", "HIRE"),
+    ];
+    TABLE
+        .iter()
+        .find(|(prefix, _)| buff_id.starts_with(prefix))
+        .map(|(_, room)| *room)
+}
+
+/// 中文房间名 → 房间类型（条件技能描述里的「进驻在<X>的干员」）。
+fn room_name_to_type(text: &str) -> Option<&'static str> {
+    const TABLE: &[(&str, &'static str)] = &[
+        ("制造站", "MANUFACTURE"),
+        ("贸易站", "TRADING"),
+        ("会客室", "MEETING"),
+        ("发电站", "POWER"),
+        ("宿舍", "DORMITORY"),
+        ("办公室", "HIRE"),
+        ("训练室", "TRAINING"),
+        ("加工站", "WORKSHOP"),
+        ("控制中枢", "CONTROL"),
+    ];
+    TABLE
+        .iter()
+        .find(|(name, _)| text.contains(name))
+        .map(|(_, room)| *room)
+}
+
+/// 基建在岗干员分布（控制中枢全局系数的条件技能计数用）。
+#[derive(Debug, Clone, Default)]
+struct RoomOccupancy {
+    /// 每个房间槽位：(房间类型, 在岗干员 charId)。
+    slots: Vec<(String, Vec<String>)>,
+}
+
+impl RoomOccupancy {
+    fn members(&self) -> impl Iterator<Item = &str> + '_ {
+        self.slots
+            .iter()
+            .flat_map(|(_, chars)| chars.iter().map(|char_id| char_id.as_str()))
+    }
+
+    /// 基建内在岗干员里属于该派系的人数。
+    fn members_matching(&self, package: &Package, kind: FactionKind, term: &str) -> usize {
+        self.members()
+            .filter(|char_id| char_in_faction(package, char_id, kind, term))
+            .count()
+    }
+
+    /// 指定房间类型内属于该派系的人数（各槽位合计）。
+    fn room_members_matching(
+        &self,
+        room: &str,
+        package: &Package,
+        kind: FactionKind,
+        term: &str,
+    ) -> usize {
+        self.slots
+            .iter()
+            .filter(|(room_type, _)| room_type == room)
+            .map(|(_, chars)| {
+                chars
+                    .iter()
+                    .filter(|char_id| char_in_faction(package, char_id, kind, term))
+                    .count()
+            })
+            .sum()
+    }
+
+    /// 指定房间类型里「该派系人数 ≥ need」的槽位数（「每个存在 N 名…的贸易站」）。
+    fn rooms_with_at_least(
+        &self,
+        room: &str,
+        package: &Package,
+        kind: FactionKind,
+        term: &str,
+        need: usize,
+    ) -> usize {
+        self.slots
+            .iter()
+            .filter(|(room_type, _)| room_type == room)
+            .filter(|(_, chars)| {
+                chars
+                    .iter()
+                    .filter(|char_id| char_in_faction(package, char_id, kind, term))
+                    .count()
+                    >= need
+            })
+            .count()
+    }
+}
+
+/// 描述里所有带 `%` 的数值（`<@cc.vup>+2%</>` → 0.02、`<@cc.vdown>-15%</>` → -0.15）。
+pub fn parse_percent_values(description: &str) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut rest = description;
+    loop {
+        let up = rest.find("<@cc.vup>").map(|pos| (pos, "<@cc.vup>".len()));
+        let down = rest
+            .find("<@cc.vdown>")
+            .map(|pos| (pos, "<@cc.vdown>".len()));
+        let (start, tag_len) = match (up, down) {
+            (None, None) => break,
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (Some(a), Some(b)) => {
+                if a.0 <= b.0 {
+                    a
+                } else {
+                    b
+                }
+            }
+        };
+        let after = &rest[start + tag_len..];
+        let Some(end) = after.find('<') else { break };
+        let raw = after[..end].trim();
+        if let Some(number) = raw.strip_suffix('%') {
+            if let Ok(value) = number.trim().parse::<f64>() {
+                out.push(value / 100.0);
+            }
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// 一条控制中枢生产系数技能的取值（目标房间 + 小数比例）。
+///
+/// 描述条件支持：`当与<派系>干员一起工作`（token 类）、`如果有 N 台以上<tag>进驻在发电站`、
+/// `每个存在 N 名<派系>干员的贸易站`、`每个进驻在<房间>的<派系>干员`、
+/// `基建内每有 1 名<派系>干员`（可带「最多 +X%」上限）。资源点（热情值）倍率、
+/// 阈值类（若/小于/指定干员入驻）与无法识别的条件按 0 处理（记录在模块偏离清单）。
+fn control_coefficient_value(
+    buff: &ActiveBuff,
+    self_inst: i64,
+    members: &[(i64, String)],
+    occupancy: &RoomOccupancy,
+    package: &Package,
+) -> Option<(&'static str, f64)> {
+    let target = control_target_room(&buff.buff_id)?;
+    let description = buff.description.as_str();
+    let percentages = parse_percent_values(description);
+    let base = percentages.first().copied()?;
+    // token 类：「当与 X 干员进驻控制中枢一起工作时」。
+    if description.contains("当与") && description.contains("一起工作") {
+        let (kind, term) = parse_faction_term(description)?;
+        // 「一起工作」指的是另一名干员（持有者自身属该派系时不算）。
+        let matched = members.iter().any(|(inst, char_id)| {
+            *inst != self_inst && char_in_faction(package, char_id, kind, term)
+        });
+        return Some((target, if matched { base } else { 0.0 }));
+    }
+    // 数量门槛类：「如果有 2 台以上<tag>进驻在发电站」。
+    if description.contains("台以上") {
+        let need = parse_vup_values(description).first().copied().unwrap_or(0.0);
+        let (kind, term) = parse_faction_term(description)?;
+        let count = occupancy.room_members_matching("POWER", package, kind, term);
+        return Some((target, if count as f64 >= need { base } else { 0.0 }));
+    }
+    // 房间计数类：「每个存在 3 名<派系>干员的贸易站」。
+    if description.contains("每个存在") {
+        let need = parse_vup_values(description).first().copied().unwrap_or(0.0);
+        let (kind, term) = parse_faction_term(description)?;
+        let room = room_name_to_type(description).unwrap_or(target);
+        let rooms = occupancy.rooms_with_at_least(room, package, kind, term, need as usize);
+        return Some((target, base * rooms as f64));
+    }
+    // 房间派系计数类：「每个进驻在制造站的<派系>干员」。
+    if description.contains("每个进驻在") {
+        let (kind, term) = parse_faction_term(description)?;
+        let room = room_name_to_type(description).unwrap_or(target);
+        let count = occupancy.room_members_matching(room, package, kind, term);
+        return Some((target, base * count as f64));
+    }
+    // 全基建派系计数类：「基建内（不包含副手…）每有 1 名<派系>干员」，可带上限。
+    if description.contains("每有") && description.contains("干员") && !description.contains("热情值") {
+        let (kind, term) = parse_faction_term(description)?;
+        let count = occupancy.members_matching(package, kind, term);
+        let mut value = base * count as f64;
+        if let Some(cap) = percentages.get(1).copied() {
+            value = value.min(cap);
+        }
+        return Some((target, value));
+    }
+    // 其余带条件的变体（阈值、指定干员入驻、外势/实地比较等）暂不计入。
+    if description.contains("当") || description.contains("若") || description.contains("小于") {
+        return Some((target, 0.0));
+    }
+    Some((target, base))
+}
 
 /// 派系/阵营关键词种类（官方富文本 `<$cc.g.X>` / `<$cc.tag.X>` / `<$cc.nation.X>`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -841,6 +1077,7 @@ fn control_projection_from_active(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: &Package,
     dorm_global: f64,
+    occupancy: &RoomOccupancy,
 ) -> ControlProjection {
     let has_mowang = members
         .iter()
@@ -910,6 +1147,35 @@ fn control_projection_from_active(
         }
         room_ap_costs.push((room, points_to_scale(points)));
     }
+    // 生产系数（control_prod/tra/meeting/hire/train）：同种效果取最高后跨技能求和。
+    let mut prod_best: HashMap<&'static str, HashMap<String, f64>> = HashMap::new();
+    for (inst, _char_id) in members {
+        let Some(buffs) = active.get(inst) else { continue };
+        for buff in buffs {
+            if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
+                continue;
+            }
+            let Some((target, value)) =
+                control_coefficient_value(buff, *inst, members, occupancy, package)
+            else {
+                continue;
+            };
+            let group = buff_group_key(&buff.buff_id).to_string();
+            let entry = prod_best
+                .entry(target)
+                .or_default()
+                .entry(group)
+                .or_insert(f64::MIN);
+            if value > *entry {
+                *entry = value;
+            }
+        }
+    }
+    let mut prod_totals: HashMap<&'static str, f64> = HashMap::new();
+    for (target, groups) in prod_best {
+        let total: f64 = groups.values().copied().filter(|value| *value > f64::MIN).sum();
+        prod_totals.insert(target, total);
+    }
     ControlProjection {
         global_ap_cost: points_to_scale(global_points),
         per_inst_ap_cost: members
@@ -918,13 +1184,18 @@ fn control_projection_from_active(
             .collect(),
         room_ap_costs,
         dorm_recover: points_to_scale(dorm_global),
+        manufacture_speed: prod_totals.get("MANUFACTURE").copied().unwrap_or(0.0),
+        trading_speed: prod_totals.get("TRADING").copied().unwrap_or(0.0),
+        meeting_speed_up: prod_totals.get("MEETING").copied().unwrap_or(0.0),
+        training_speed: prod_totals.get("TRAINING").copied().unwrap_or(0.0),
     }
 }
 
 /// 写控制中枢线格式投影（`rooms.CONTROL[slotId].buff`）。
 ///
-/// 只写心情相关字段：`global.apCost`、逐干员 `apCost`、各房间 `apCost`、`dormitory.recover`；
-/// 生产/贸易/会客的 `speed`/`speedUp` 与 `training.speed` 属生产系数，留待后续切片。
+/// 心情字段：`global.apCost`、逐干员 `apCost`、各房间 `apCost`、`dormitory.recover`；
+/// 生产系数：制造/贸易 `speed`、会客 `speedUp`、训练 `speed`（小数比例，官方存档同样口径）。
+/// `hire.spUp{base,up}`、`sSpeed`/`roomSpeed` 等子字段仍未投影（记录在模块偏离清单）。
 fn write_control_projection(
     state: &mut PlayerState,
     slot_id: &str,
@@ -948,7 +1219,30 @@ fn write_control_projection(
     }
     let dorm_path: Vec<&str> = base.iter().copied().chain(["dormitory", "recover"]).collect();
     written += write_i64_count(state, &dorm_path, projection.dorm_recover)?;
+    let speed_fields: [(&str, &str, f64); 4] = [
+        ("manufacture", "speed", projection.manufacture_speed),
+        ("trading", "speed", projection.trading_speed),
+        ("meeting", "speedUp", projection.meeting_speed_up),
+        ("training", "speed", projection.training_speed),
+    ];
+    for (room, field, value) in speed_fields {
+        let path: Vec<&str> = base.iter().copied().chain([room, field]).collect();
+        written += write_f64_count(state, &path, value)?;
+    }
     Ok(written)
+}
+
+/// 写 f64 字段（值不同才算变更，1e-9 内视为同值），返回是否写入。
+fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> Result<usize, RuleError> {
+    if let Some(current) = state.get(path).and_then(|stored| stored.as_f64()) {
+        if (current - value).abs() < 1e-9 {
+            return Ok(0);
+        }
+    }
+    state
+        .set_value(path, serde_json::Value::from(value))
+        .map(|_| 1)
+        .map_err(|err| RuleError::internal(err.to_string()))
 }
 
 /// 写 i64 字段（值不同才算变更），返回是否写入。
@@ -973,20 +1267,27 @@ pub fn recompute_control_projection(
         return Ok(ControlProjection::default());
     };
     let mut control_slot: Option<(String, Vec<i64>)> = None;
+    let mut occupancy = RoomOccupancy::default();
     for slot_id in slot_keys {
         let room_type = state
             .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
             .unwrap_or_default();
-        if room_type != "CONTROL" {
-            continue;
-        }
         let members: Vec<i64> = state
             .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
             .and_then(|value| value.as_array().cloned())
             .map(|ids| ids.iter().filter_map(|id| id.as_i64()).filter(|id| *id > 0).collect())
             .unwrap_or_default();
-        control_slot = Some((slot_id, members));
-        break;
+        let mut chars = Vec::with_capacity(members.len());
+        for inst in members.iter().copied() {
+            let key = inst.to_string();
+            if let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) {
+                chars.push(char_id);
+            }
+        }
+        if room_type == "CONTROL" && control_slot.is_none() {
+            control_slot = Some((slot_id.clone(), members.clone()));
+        }
+        occupancy.slots.push((room_type, chars));
     }
     let Some((slot_id, members)) = control_slot else {
         return Ok(ControlProjection::default());
@@ -1022,7 +1323,8 @@ pub fn recompute_control_projection(
         facts.push((inst, char_id));
     }
     let dorm_global: f64 = dorm_best.values().copied().filter(|v| *v > f64::MIN).sum();
-    let projection = control_projection_from_active(&facts, &active, package, dorm_global);
+    let projection =
+        control_projection_from_active(&facts, &active, package, dorm_global, &occupancy);
     write_control_projection(state, slot_id.as_str(), &projection)?;
     Ok(projection)
 }

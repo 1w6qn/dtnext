@@ -502,16 +502,27 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   魔王额外 +0.1）与 `control_mp_lonely`（部分设施 +0.1）取较高者落到对应设施，`control_dorm_rec` → `dormitory.recover`。
   真实存档复现 `global = 25`、5 名中枢干员 `apCost = 75`、5 个设施 `apCost = 10`、`dormitory.recover = 5`；
   changeScale 不含这部分（官方存档中枢成员也是 0）。
+- **控制中枢生产系数投影**：同一投影写官方线格式的 `manufacture.speed`/`trading.speed`/
+  `meeting.speedUp`/`training.speed`（小数比例，与房间 `buff.speed` 同口径；真实存档 0.78/0.45/0.65 即同单位）。
+  来源是中枢成员的 `control_prod_*`/`control_bd_spd*`/`control_tra_*`/`control_meeting*`/
+  `control_upMeeting*`/`control_train_spd*` 技能（前缀映射目标房间），同种效果（去 `[xxx]` 后缀）取最高后求和；
+  条件技能支持 token（与某派系同驻中枢，持有者自身不算）、「每个进驻在<房间>的<派系>干员」、
+  「每个存在 N 名<派系>干员的贸易站」、「基建内每有 N 名<派系>干员（含『最多 +X%』上限）」。
+  合成用例：kalts/amiya/lmlee/ascln → 0.02/0.07/0.25/0.05，hsgma2 与陈同驻 → 0.03，
+  svash2 + 3 名谢拉格干员的贸易站 → 0.10；真实存档四个字段重算回 0（响应体积不变）。
+  生产系数只做投影、不改生产结算：制造站累计读存档房间 `buff.speed`（官方存档已含中枢加成）。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
-- **成本**：稳态 0.176 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次）；
-  首次 7.44 ms（首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
+- **成本**：稳态 0.155–0.176 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次）；
+  首次 5.5–7.4 ms（机器噪声区间；首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
-  `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢投影 +13%。
+  `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
+  生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）。
 - **未实现**：加工站配方级心情修正（apCost 通道）、宿舍「患难之交」心情互换、
-  宿舍计数型技能（`&profession`/`&tired` 额外档位）、中枢生产系数（`speed`/`sSpeed`/`training.speed` 仍写 0）、
-  `control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）未建模。
+  宿舍计数型技能（`&profession`/`&tired` 额外档位）、中枢 `hire.spUp{base,up}` 与
+  `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）
+  与阈值类条件（若/小于/指定干员入驻）未建模。
 
 ### 9.3 定时器
 

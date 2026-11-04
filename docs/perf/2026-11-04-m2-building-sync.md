@@ -735,3 +735,67 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 中枢生产系数（`manufacture.speed/sSpeed`、`training.speed` 仍写 0）、
 `control_mp_*` 的资源点家族（人间烟火 `&bd1..3`、`&bd_up`）、加工站配方级 apCost 通道、
 宿舍「患难之交」(`dorm_exchangeAp`) 心情互换、宿舍计数型技能额外档位。
+
+## B 第四切片：控制中枢生产系数投影
+
+### 语义
+
+第三切片已把中枢的心情恢复投影到 `rooms.CONTROL[slotId].buff`；本切片补同一条线格式里的**生产系数**
+（官方由服务端算好下发，客户端据此显示各设施加成）：
+
+| 字段 | 目标 | 来源 buffId 前缀 |
+| --- | --- | --- |
+| `manufacture.speed` | 制造站生产力 | `control_prod_` / `control_token_prod_` / `control_bd_spd` |
+| `trading.speed` | 贸易站订单效率 | `control_tra_` / `control_token_tra_` |
+| `meeting.speedUp` | 会客室线索搜集 | `control_meeting` / `control_upMeeting` |
+| `training.speed` | 训练室专精速度 | `control_train_spd` |
+单位是**小数比例**（与房间 `buff.speed` 同口径：真实存档制造 0.78、贸易 0.78、人力 0.45、训练 0.65），
+即「所有制造站生产力 +2%」→ `0.02`。叠加口径：同种效果（buffId 去 `[xxx]` 后缀）取最高，跨技能求和。
+
+条件技能（描述解析，不依赖客户端代码）：
+
+| 条件形态 | 计数范围 | 例 |
+| --- | --- | --- |
+| `当与<派系>干员进驻控制中枢一起工作时` | 中枢内其他成员（持有者自身同派系不算） | hsgma2 `control_token_prod_spd3`（与龙门近卫局同驻 +3%） |
+| `每个进驻在<房间>的<派系>干员` | 该房间内的派系人数 | gnosis `control_tra_limit&spd`（谢拉格） |
+| `每个存在 N 名<派系>干员的贸易站` | 达标的贸易站槽位数 | svash2 `control_tra_limit&spd3`（3 名谢拉格 +10%） |
+| `基建内每有 N 名<派系>干员` | 全部在岗派系人数，可带「最多 +X%」上限 | varkis `control_meeting&mp_cost`（米诺斯） |
+| 无条件「所有…」 | 直接取数值 | kalts `control_prod_spd`（制造 +2%） |
+
+派系判定沿用第三切片的 `<$cc.g.sp>`（异格）/`<$cc.g.X>`（GroupId）/`<$cc.tag.X>`（TeamId）/`<$cc.nation.X>`
+（NationId）→ `character_table.Characters`。资源点（热情值）倍率、阈值类条件（若/小于/指定干员入驻）与
+`hire.spUp{base,up}`、`sSpeed`/`roomSpeed` 子字段仍未建模。
+### 对拍与合成用例
+
+- 真实存档：中枢 5 名成员（170/307/190/128/278）没有任何 `control_prod/tra/meeting/train` 技能，
+  官方 buff 里四个字段都是 0；重算把「先改脏成 0.5」的四个字段写回 0，`changeScale` 与响应体积不变
+  （identity 193,017B / wire 27,915B）。
+- 合成用例（真实 charId + 真实内容包，`crates/dtnext-rules/tests/mood.rs`）：
+  - kalts（制造 +2%，cond 1/2）/ amiya（贸易 +7%）/ lmlee（会客 +25%，cond 1/2）/ ascln（训练 +5%；其贸易 +7%
+    与 amiya 同组取最高不叠加）→ `manufacture 0.02 / trading 0.07 / meeting.speedUp 0.25 / training.speed 0.05`；
+  - hsgma2（`control_token_prod_spd3`：与龙门近卫局同驻中枢时制造 +3%）单独 → 0，与陈（`GroupId=lgd`）
+    同驻 → `0.03`。这条用例抓到一个实现 bug：token 判定最初把持有者自身算进派系人数（hsgma2 自己就是 lgd），
+    已改为排除自己；
+  - svash2（`control_tra_limit&spd3`：每个存在 3 名谢拉格干员的贸易站 +10%）+ 2 名谢拉格 → 0，
+    + 3 名（`char_172_svrash`/`char_198_blackd`/`char_199_yak`）→ `trading 0.10`。
+
+### 成本（release、真实存档、`mood_bench`）
+
+| 切片 | 首次 | 稳态 |
+| --- | --- | --- |
+| 第一切片（changeScale） | 6.02 ms | 0.149 ms/op |
+| 第二切片（宿舍作用域） | 6.90 ms | 0.156 ms/op |
+| 第三切片（中枢心情投影） | 7.44 ms | 0.176 ms/op |
+| 第四切片（首版：重复读 `troop.chars`） | 12.03 ms | 0.396 ms/op |
+| 第四切片（复用已读 charId 建在岗分布） | **5.55 ms** | **0.155 ms/op** |
+
+条件技能需要「谁在哪个房间」的上下文：首版在换班热路径上又读了一遍 48 个槽位的 `charInstIds` 与
+43 名在岗干员的 `troop.chars[].charId`，稳态翻倍到 0.396 ms；改为在上面的在岗干员事实循环里顺带存
+`charId`、再用槽位成员表拼在岗分布后回到 0.155 ms。
+
+### 测试
+
+- `crates/dtnext-rules/tests/mood.rs` 14 个（新增 3 个：无条件技能四目标、token 条件「单独不算」、
+  房间派系人数门槛；真实存档 oracle 增加「先改脏再回写 0」断言）。
+- 全仓 **280 passed / 0 failed / 54 suites**；SMOKE / SMOKE-MULTI / SMOKE-RECOVERY /
+  SMOKE-BUILDING 全绿（identity 193,017B、wire 27,915B 与切片前逐字节一致）。
