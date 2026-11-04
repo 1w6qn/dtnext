@@ -416,3 +416,61 @@ fn reset_room_after_settle(
     set_process_point(state, slot_id, 0.0)?;
     Ok(())
 }
+
+/// 更换制造方案的结果（对应客户端响应的 change 字段，抓包恒 false）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChangeSolutionOutcome {
+    /// 房间是否存在：false 时按参考实现直接 return（不改状态、空 delta）。
+    pub found: bool,
+    /// 目标配方是否可用：false 时按"未解锁"拒绝（不结算已产出、不切换）。
+    pub accepted: bool,
+    /// 切换前结算掉的方案数（供测试/日志核对）。
+    pub settled: i64,
+}
+
+/// 更换制造站配方（对应 DoctorateTs logic/manufacture.ts:242-276 changeManufactureSolution）。
+///
+/// 语义：未知房间 → no-op；目标配方不在配方表（=未解锁）→ no-op；
+/// 否则先把当前方案推进到 ts 并结算已产出（物品进包/扣材料/金币），
+/// 再把房间切到目标配方从头累计：state=1、formulaId=target、completeWorkTime=-1、
+/// remainSolutionCnt=min(99, max(0, solutionCount))、outputSolutionCnt=0、processPoint=0。
+/// 偏离：参考实现还会校验配方解锁状态（player.labor/unlock 数据），本项目暂用配方表存在性代替。
+pub fn change_manufacture_solution(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    room_slot_id: &str,
+    target_formula_id: &str,
+    solution_count: i64,
+    ts: i64,
+) -> Result<ChangeSolutionOutcome, RuleError> {
+    let mut out = ChangeSolutionOutcome::default();
+    if state.get(&path(room_slot_id, "state")).is_none() {
+        return Ok(out);
+    }
+    out.found = true;
+    if !formulas.contains_key(target_formula_id) {
+        return Ok(out);
+    }
+    // 先推进并结算当前方案：与参考实现 _accrueManufacture + _settleManufactureInternal 一致。
+    accrue_manufacture(state, formulas, room_slot_id, ts)?;
+    let harvested = state
+        .get_i64(&path(room_slot_id, "outputSolutionCnt"))
+        .unwrap_or(0);
+    out.settled = harvested;
+    let mut settled = SettleOutcome::default();
+    settle_room_internal(state, formulas, room_slot_id, harvested, &mut settled)?;
+    // 切到目标配方：产出从 0 开始累计，排产份数按请求的 solutionCount（上限 99）。
+    set_field(state, room_slot_id, "state", 1)?;
+    state.set_value(
+        &path(room_slot_id, "formulaId"),
+        serde_json::Value::from(target_formula_id),
+    )?;
+    set_field(state, room_slot_id, "lastUpdateTime", ts)?;
+    set_field(state, room_slot_id, "completeWorkTime", -1)?;
+    let count = solution_count.max(0).min(MANUFACT_INPUT_CAPACITY);
+    set_field(state, room_slot_id, "remainSolutionCnt", count)?;
+    set_field(state, room_slot_id, "outputSolutionCnt", 0)?;
+    set_process_point(state, room_slot_id, 0.0)?;
+    out.accepted = true;
+    Ok(out)
+}

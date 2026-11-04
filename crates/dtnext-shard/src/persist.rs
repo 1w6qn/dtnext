@@ -42,6 +42,8 @@ pub const OP_SETTLE_MANUFACTURE: u16 = 4;
 pub const OP_ASSIGN_CHAR: u16 = 5;
 /// WAL 操作码：building/batchChangeWorkChar（payload = {roomSlotId?,charInstIdList?}，ts=请求 now）。
 pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
+/// WAL 操作码：building/changeManufactureSolution（payload = {roomSlotId,targetFormulaId,solutionCount}）。
+pub const OP_CHANGE_MANUFACTURE_SOLUTION: u16 = 7;
 
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";

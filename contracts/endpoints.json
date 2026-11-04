@@ -260,6 +260,48 @@
       },
       "handler": "batch-change-work-char",
       "auth": true
+    },
+    {
+      "service": "building/changeManufactureSolution",
+      "path": "/building/changeManufactureSolution",
+      "method": "POST",
+      "request": "BuildingChangeManufactRequest",
+      "response": "BuildingChangeManufactResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "target_formula_id",
+            "wire": [
+              "targetFormulaId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "solution_count",
+            "wire": [
+              "solutionCount"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "handler": "change-manufacture-solution",
+      "auth": true
     }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
+  "overrides": [
+    {
+      "path": "/building/changeManufactureSolution",
+      "request": "BuildingChangeManufactRequest",
+      "response": "BuildingChangeManufactResponse",
+      "evidence": "客户端 Torappu/Building/BuildingChangeManufactRequest.cs（roomSlotId/targetFormulaId/solutionCount）与 BuildingChangeManufactResponse.cs（change:bool，基类 PlayerDeltaResponse）；类名省略了 Solution，4 词路径对 3 词类名，启发式 suffix/prefix 均不命中。"
+    }
+  ]
+}

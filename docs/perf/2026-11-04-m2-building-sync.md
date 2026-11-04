@@ -1,4 +1,4 @@
-# M2 building 模块：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻实测
+# M2 building 模块：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方实测
 
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
@@ -256,3 +256,48 @@
 - WAL 记 `OP_BATCH_CHANGE_WORK_CHAR=6`（payload 为请求原样，重放时重新选组，因此选组必须确定性——
   这也是本实现房间按键名排序的原因）。
 - 未做：`pushMessage("buildingBatchChangeWorkChar")`、`_recomputeCharScales`、`usePresetQueue`/队列编辑端点。
+
+## 第七切片：更换制造方案（/building/changeManufactureSolution）
+
+第三个房间交互端点：把制造站从当前配方切到目标配方，切换前先把旧配方已产出结算掉。
+
+- 契约：`POST /building/changeManufactureSolution`，请求 `BuildingChangeManufactRequest`
+  `{ roomSlotId: string, targetFormulaId: string, solutionCount: number }`（strict-object，三字段必填）；
+  响应 **HTTP 200** + `{"change":false,"playerDataDelta":{...}}`（参考实现 `routes.ts:395-403` 用
+  `res.send({change, ...player.delta})`，抓包里 `change` 恒 false）、无 ts、identity 不 gzip。
+  客户端类名省略了 Solution（`BuildingChangeManufactRequest`），启发式类型映射匹配不到 → 类型映射的手工覆盖通道
+  `contracts/type-overrides.json` 补这一条（confidence=manual-override）。
+- 语义（参考 `building/logic/manufacture.ts:242-276 changeManufactureSolution`）：
+  1. 未知 roomSlotId → no-op（200 + 空 delta）；
+  2. 目标配方不在 `building_data.ManufactFormulas`（参考实现是"未解锁"）→ no-op：**不结算、不切换**；
+  3. 否则 `accrue_manufacture` 到 now → 用 settle 内部逻辑把 `outputSolutionCnt` 结算入包（扣材料/金币）；
+  4. 切到目标配方从头累计：`state=1`、`formulaId=target`、`lastUpdateTime=now`、`completeWorkTime=-1`、
+     `remainSolutionCnt=min(99, max(0, solutionCount))`、`outputSolutionCnt=0`、`processPoint=0`。
+- 真实存档 slot_25（旧配方 4 号 → 3003 赤金，4320 点/份；目标 1 号 → 2001，2700 点/份）在 TS=1,760,000,000：
+
+| 项 | 切换前 | 切换后 |
+| --- | --- | --- |
+| formulaId | "4" | **"1"** |
+| remainSolutionCnt / outputSolutionCnt | 73 / 26（+ accrue 后 99 待结算） | **40 / 0** |
+| processPoint / completeWorkTime | 2838.7 / 1737729759 | **0.0 / -1** |
+| lastUpdateTime | 1737728926 | **1,760,000,000** |
+| inventory.3003 | 2140 | **2239**（+99 份已结算） |
+| 响应体（identity） | — | 269 B（首次，含 inventory 改动）；后续切换 152 B |
+
+- 行为验证：`crates/dtnext-rules/tests/change_solution.rs` 6 个（先结算再重置、未知房间、未知配方、solutionCount 钳制 [0,99]、
+  停机房间切换、付费配方材料不足只结算可承担部分）；`crates/dtnext-shard/tests/change_solution.rs` 4 个（真实存档切配方 + 99 份入包、
+  同配方也先结算再重置、no-op 空 delta、drop 模拟 kill -9 后 WAL 重放）；`crates/dtnext-net/tests/change_solution_http.rs` 4 个
+  （200 + change/delta、no-op 空 delta、6 种畸形 body 400、401）；`dtnext-contract` +2（手工覆盖标记、端点接线/必填字段）。
+- 单次实测（**debug** 二进制、真实存档、frozen_time=1,760,000,000、同机回环，`System.Net.Http.HttpClient` 单连接，
+  frank 新 uid，交替在 1 号/4 号配方之间切换 100 次——状态稳定后每次只改 formulaId/remain 两个字段）：
+
+| 请求 | p50 | p99 | 响应体 |
+| --- | ---: | ---: | --- |
+| GET /general/v1/server_time（HTTP 客户端基线） | 0.97-1.24 ms | — | — |
+| POST /building/changeManufactureSolution（交替切换 100 次） | **0.61-0.66 ms** | 11.7-12.7 ms（单次 GC/调度抖动） | 63 B（空 delta）/ 152 B（路径 delta） |
+
+- 解读：稳态切换只写 `building.rooms.MANUFACTURE.<slot>` 的 2 个路径，成本低于 assignChar（不需要扫全部 roomSlots）；
+  首次切换还要结算 99 份（写 inventory + building），响应 269 B。该端点由客户端点击触发，不进入吞吐门槛口径。
+- WAL 记 `OP_CHANGE_MANUFACTURE_SOLUTION=7`（payload `{roomSlotId,targetFormulaId,solutionCount}`，ts=请求 now，
+  重放=重放同一 accrue+结算+切换；未知房间/配方在重放时同样 no-op）。
+- 偏离参考：不校验配方解锁状态（参考实现读玩家解锁数据，本项目暂用配方表存在性代替）。
