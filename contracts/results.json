@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "note": "业务 result 码：HTTP 200 + {\"result\":N} 的固定响应体（客户端按 result 分支处理）。与 errors.json（传输层错误：4xx/5xx + msg）互补。",
+  "results": [
+    {
+      "code": "LOGIN_INVALID_TOKEN",
+      "result": 3,
+      "body": "{\"result\":3}",
+      "note": "login 的 token 为空/非法（参考实现 account/routes.ts:45 res.send({result:3})，HTTP 200）"
+    }
+  ]
+}

@@ -504,11 +504,14 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   assist 迁移 309→0 号位为 [47,302,-1,294,259]、未知实例 400 CHAR_INST_NOT_FOUND、drop 模拟崩溃后 WAL 重放保持）、
   `crates/dtnext-net/tests/building_settings_http.rs`（6 个：200 + delta 无 gzip 且无 ts、同值空 delta、未知曲目 400、
   assist 路径 delta、未知实例 400、6 种畸形 body 400、两端口 401）；
-  `dtnext-contract` 现共 **47** 个契约测试（新增手工覆盖标记 for setBuildingAssist + 两端点接线/空体拒绝 +
+  `dtnext-contract` 现共 **50** 个契约测试（新增手工覆盖标记 for setBuildingAssist + 两端点接线/空体拒绝 +
   业务错误码字节 for BGM_UNKNOWN/CHAR_INST_NOT_FOUND + 值域校验：cnt=0/负数拒绝、musicId 空/129 字符拒绝、
-  128 字符通过、clamp 字段负数放行）；`crates/dtnext-net/tests/body_checks_http.rs`（3 个：useItem cnt 越界 400、
-  changeBGM 空/129 字符 400 且 128 字符落到业务错误、401 优先于解析）。
-  全仓 **337 passed / 0 failed / 62 suites**。
+  128 字符通过、clamp 字段负数放行 + 动态错误模板字节 for RULE_*/INTERNAL_SERVER_ERROR/SHARD_ERROR（含引号转义）
+  + 业务 result 字节 for LOGIN_INVALID_TOKEN）；`crates/dtnext-net/tests/body_checks_http.rs`（3 个：useItem cnt 越界 400、
+  changeBGM 空/129 字符 400 且 128 字符落到业务错误、401 优先于解析）；
+  `crates/dtnext-shard/tests/rule_error.rs`（2 个：RuleError→400/500 信封与 ShardError 动态 503/500 均由契约模板生成、
+  引号/反斜杠经 JSON 转义后仍是合法 body）。
+  全仓 **342 passed / 0 failed / 63 suites**。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -799,6 +802,21 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `dtnext-shard` 的 19 个响应构造全部改为调用生成函数（`take_delta_part()` 给出 brace-less 增量），
   空增量用 `encode::EMPTY_DELTA`，字节与旧实现逐字节一致（契约测试
   `generated_response_bodies_match_the_legacy_wire_bytes` + 全部冒烟/byte 断言复核）。
+- **业务 result 码与动态错误模板（B 第十一步）**：契约最后两类手写响应也搬进清单。
+  - 新增 `contracts/results.json`（`{ version, results: [{ code, result, body, note }] }`）：业务 result 码是
+    **HTTP 200 + 固定 `{"result":N}`** 响应体（客户端按 `result` 分支，不是传输层错误）。首个条目
+    `LOGIN_INVALID_TOKEN`（result 3）由 `dtnext_contract::results::body_bytes` 供 login 失败分支使用。
+  - `contracts/errors.json` 支持**动态文案模板**：body 里允许一个 `{msg}` 占位符，生成
+    `body_with_msg(def, msg)`（`encode::fill_template` 做 JSON 转义后填入）。新增 4 条：
+    `INTERNAL_SERVER_ERROR`（500 `{"status":500,"msg":"…"}`）、`SHARD_ERROR`（503 同形）、
+    `RULE_BAD_REQUEST`（400 `{"status":1,"msg":"…","code":"BAD_REQUEST"}`）、`RULE_INTERNAL_ERROR`
+    （500 同形）；`wire_code` 让生成标识与线上 code 分离（规则层错误生成名是 `RULE_*`，线上仍是 `BAD_REQUEST`/
+    `INTERNAL_ERROR`）。
+  - `dtnext-shard` 的 `ShardError::{unavailable,internal}` 与 `From<RuleError>` 全部改走模板；
+    `dtnext-rules` 里手写的 `RuleError::to_body`（serde_json 拼 body）已删除——规则层只给文案，不再知道信封形状。
+  - 校验：模板必须恰好一个 `{msg}`、填入样例后是含 `msg` 的 JSON 对象、body 里的 `code` 必须等于 `wire_code`；
+    results body 必须是 JSON 对象、`result` 与声明值一致、标识唯一。字节由契约测试
+    `dynamic_error_templates_match_the_legacy_bodies` / `business_results_match_the_legacy_bodies` 锁定。
 
 ## 数据查询（dtnext-data）
 
@@ -823,13 +841,15 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 主键索引 sidecar（schema 驱动，54 表 / 258 容器 / 102,671 键）
 - [x] dtnext-data：mmap 内容包 + 索引二分查找（probe 验证）
 - [x] contract-gen 骨架（8 端点、生成器 + 契约 crate + 接入 net）
-- [x] 契约：统一错误响应与成功状态码生成（contracts/errors.json 3 条错误定义；端点 status 200/202；21 端点 / 19 覆盖服务码）
+- [x] 契约：统一错误响应与成功状态码生成（contracts/errors.json 9 条错误定义，含 4 条 `{msg}` 动态模板；`wire_code` 分离；端点 status 200/202；23 端点 / 21 覆盖服务码）
 - [x] 契约：响应字段抽取修正 + 响应形状一致性（type-map 字段含初始化器，stats 177 命中 / 162 未匹配；
   delta 端点必须声明 playerDataDelta；net response_shape 覆盖 19 个 POST 端点 + 2 个 GET server_time）
 - [x] 契约：请求体值域校验生成（`body.fields[].check` → 生成 parse 内校验；OutOfRange/BadLength → 400；
   useItem cnt≥1、changeBGM musicId 非空≤128；参考 clamp 字段保持放行）
 - [x] 契约：响应体编码器生成（19 个端点 `response_layout` → `response::<handler>_body`；delta/i64/bool/json
   四种字段；客户端响应类字段与种类 fail-closed；shard 全部改调生成函数，字节与旧实现一致）
+- [x] 契约：业务 result 码与动态错误模板（`contracts/results.json` 1 条业务 result；`errors.json` 4 条动态模板；
+  shard 的 503/500 与规则层 400/500 动态错误改走生成模板；`RuleError::to_body` 删除；字节与旧实现一致）
 - [x] login / syncData 全量路径（dtnext-state 桥接导入旧存档；release 4.1-4.8ms / 1.32MB）
 - [x] syncStatus / syncPushMessage（空增量 + ts / now-next 时间窗）
 - [x] syncData identity/gzip 字节缓存：identity 缓存命中 ~1.5ms；gzip 215,770B（16.3%）命中 ~0.6-1.1ms
@@ -924,7 +944,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5、net response_shape 2 + building_settings_http 6 + body_checks_http 3、
   contract 47
-  （全仓 **337 passed / 0 failed / 62 suites**，提交前实测）
+  （全仓 **342 passed / 0 failed / 63 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；

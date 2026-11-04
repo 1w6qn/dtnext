@@ -48,6 +48,16 @@ pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
     out
 }
 
+/// 把模板里的 `{msg}` 替换为 JSON 转义后的文案（用于错误响应的动态 msg）。
+///
+/// 模板本身是合法 JSON（`{msg}` 位于字符串字面量内）；转义规则与 `serde_json` 一致：
+/// 引号/反斜杠/控制字符转义，非 ASCII 原样保留。
+pub fn fill_template(template: &str, msg: &str) -> Vec<u8> {
+    let quoted = serde_json::to_string(msg).unwrap_or_else(|_| "\"\"".to_string());
+    let inner = &quoted[1..quoted.len().saturating_sub(1)];
+    template.replace("{msg}", inner).into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,5 +90,19 @@ mod tests {
         let encoded = body(&[("playerDataDelta", Part::Delta(br#""modified":{"x":{"y":[1,2]}},"deleted":{}"#))]);
         let parsed: serde_json::Value = serde_json::from_slice(&encoded).expect("valid json");
         assert_eq!(parsed["playerDataDelta"]["modified"]["x"]["y"][1], 2);
+    }
+
+    #[test]
+    fn fill_template_escapes_messages_as_json_strings() {
+        assert_eq!(
+            fill_template(r#"{"status":503,"msg":"{msg}"}"#, "boom"),
+            br#"{"status":503,"msg":"boom"}"#
+        );
+        assert_eq!(
+            fill_template(r#"{"msg":"{msg}"}"#, "say \"hi\"\\now"),
+            br#"{"msg":"say \"hi\"\\now"}"#
+        );
+        let unicode = fill_template(r#"{"msg":"{msg}"}"#, "未知干员实例");
+        assert_eq!(unicode, "{\"msg\":\"未知干员实例\"}".as_bytes());
     }
 }

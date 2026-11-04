@@ -109,22 +109,22 @@ pub struct ShardError {
 pub type ShardResult = std::result::Result<ShardReply, ShardError>;
 
 impl ShardError {
-    pub fn unavailable(msg: impl Into<String>) -> Self {
-        let msg = msg.into();
-        let body = serde_json::json!({ "status": 503, "msg": msg });
+    /// 动态错误：状态码与 body 模板来自契约 errors 表，文案 JSON 转义后填入。
+    pub fn dynamic(def: errors::ErrorDef, msg: impl AsRef<str>) -> Self {
         Self {
-            status: 503,
-            body: Bytes::from(serde_json::to_vec(&body).unwrap_or_default()),
+            status: def.status,
+            body: Bytes::from(errors::body_with_msg(def, msg.as_ref())),
         }
     }
 
+    /// 分片不可用（内容包未加载等）→ 503，文案来自契约模板 SHARD_ERROR。
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Self::dynamic(errors::SHARD_ERROR, msg.into())
+    }
+
+    /// 分片内部错误 → 500，文案来自契约模板 INTERNAL_SERVER_ERROR。
     pub fn internal(msg: impl Into<String>) -> Self {
-        let msg = msg.into();
-        let body = serde_json::json!({ "status": 500, "msg": msg });
-        Self {
-            status: 500,
-            body: Bytes::from(serde_json::to_vec(&body).unwrap_or_default()),
-        }
+        Self::dynamic(errors::INTERNAL_SERVER_ERROR, msg.into())
     }
 }
 
@@ -138,10 +138,11 @@ fn business_error(def: errors::ErrorDef) -> ShardError {
 
 impl From<RuleError> for ShardError {
     fn from(err: RuleError) -> Self {
-        Self {
-            status: err.status(),
-            body: Bytes::from(err.to_body()),
-        }
+        let def = match &err {
+            RuleError::BadRequest(_) => errors::RULE_BAD_REQUEST,
+            RuleError::Internal(_) => errors::RULE_INTERNAL_ERROR,
+        };
+        Self::dynamic(def, err.message())
     }
 }
 

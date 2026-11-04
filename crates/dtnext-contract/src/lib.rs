@@ -3,7 +3,8 @@
 //! 客户端路径 -> 请求/响应类映射由 contracts/type-map.json 生成到 `generated::types`。
 //!
 //! 目标（design §6）：请求/响应类型、校验器、编码器都由客户端契约生成；
-//! 当前已生成端点表、请求体解析（含值域校验）、路由/handler 注册表、响应体编码器、服务码覆盖表与类型映射表。
+//! 当前已生成端点表、请求体解析（含值域校验）、路由/handler 注册表、响应体编码器、统一错误响应（含 {msg}
+//! 动态模板）、业务 result 码、服务码覆盖表与类型映射表。
 
 pub mod body;
 pub mod encode;
@@ -12,7 +13,7 @@ pub mod generated;
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
     all, errors, find_by_path, find_by_service, find_endpoint, implemented, request, response,
-    surface, types, Endpoint, EnvelopeKind, Handler, Method,
+    results, surface, types, Endpoint, EnvelopeKind, Handler, Method,
 };
 
 #[cfg(test)]
@@ -755,7 +756,7 @@ mod tests {
 
     #[test]
     fn error_definitions_match_the_legacy_bodies() {
-        assert_eq!(errors::ALL.len(), 5);
+        assert_eq!(errors::ALL.len(), 9);
         let bad = errors::find("BAD_REQUEST").expect("bad request");
         assert_eq!(bad.status, 400);
         assert_eq!(
@@ -774,14 +775,15 @@ mod tests {
             errors::body_bytes(*unavailable),
             "{\"status\":503,\"msg\":\"shard unavailable\"}".as_bytes()
         );
-        // 错误码唯一、状态码都是 4xx/5xx、body 是 JSON 对象。
+        // 错误码唯一、状态码都是 4xx/5xx、body（模板填一个样例后）是 JSON 对象。
         let mut codes: Vec<&str> = errors::ALL.iter().map(|def| def.code).collect();
         codes.sort_unstable();
         codes.dedup();
         assert_eq!(codes.len(), errors::ALL.len());
         for def in errors::ALL {
             assert!((400..=599).contains(&def.status));
-            let parsed: serde_json::Value = serde_json::from_str(def.body).expect("json body");
+            let sample = def.body.replace("{msg}", "x");
+            let parsed: serde_json::Value = serde_json::from_str(&sample).expect("json body");
             assert!(parsed.is_object());
         }
         // 业务错误：状态码 400、body 带稳定 code（不带具体的音乐 id / 干员实例 id）。
@@ -798,6 +800,53 @@ mod tests {
             "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}".as_bytes()
         );
         assert!(errors::find("NOPE").is_none());
+    }
+
+    /// 动态错误模板：填文案后的字节必须与旧实现（serde_json 输出）逐字节一致。
+    #[test]
+    fn dynamic_error_templates_match_the_legacy_bodies() {
+        assert_eq!(errors::RULE_BAD_REQUEST.wire_code, "BAD_REQUEST");
+        assert_eq!(
+            errors::body_with_msg(errors::RULE_BAD_REQUEST, "物品不足"),
+            "{\"status\":1,\"msg\":\"物品不足\",\"code\":\"BAD_REQUEST\"}".as_bytes()
+        );
+        assert_eq!(
+            errors::body_with_msg(errors::RULE_INTERNAL_ERROR, "boom"),
+            "{\"status\":1,\"msg\":\"boom\",\"code\":\"INTERNAL_ERROR\"}".as_bytes()
+        );
+        assert_eq!(
+            errors::body_with_msg(errors::INTERNAL_SERVER_ERROR, "状态损坏"),
+            "{\"status\":500,\"msg\":\"状态损坏\"}".as_bytes()
+        );
+        assert_eq!(
+            errors::body_with_msg(errors::SHARD_ERROR, "内容包未加载"),
+            "{\"status\":503,\"msg\":\"内容包未加载\"}".as_bytes()
+        );
+        // 静态定义忽略 msg，仍是逐字节稳定的 body。
+        assert_eq!(
+            errors::body_with_msg(errors::BAD_REQUEST, "ignored"),
+            errors::body_bytes(errors::BAD_REQUEST)
+        );
+        // 引号/反斜杠按 JSON 规则转义，不破坏响应体。
+        let escaped = errors::body_with_msg(errors::RULE_BAD_REQUEST, "say \"hi\" \\ ok");
+        let parsed: serde_json::Value = serde_json::from_slice(&escaped).expect("json body");
+        assert_eq!(parsed["msg"], "say \"hi\" \\ ok");
+    }
+
+    /// 业务 result 码：HTTP 200 + `{"result":N}`，body 必须与旧实现逐字节一致。
+    #[test]
+    fn business_results_match_the_legacy_bodies() {
+        assert_eq!(results::ALL.len(), 1);
+        let invalid = results::LOGIN_INVALID_TOKEN;
+        assert_eq!(invalid.result, 3);
+        assert_eq!(results::body_bytes(invalid), "{\"result\":3}".as_bytes());
+        assert!(results::find("LOGIN_INVALID_TOKEN").is_some());
+        assert!(results::find("NOPE").is_none());
+        for def in results::ALL {
+            let parsed: serde_json::Value = serde_json::from_slice(results::body_bytes(*def))
+                .expect("result body is json");
+            assert_eq!(parsed["result"].as_i64(), Some(def.result));
+        }
     }
 
     /// 响应字段抽取必须覆盖带初始化器的字段（Cpp2Il 反编译形如 `public long ts = -1L;`）。

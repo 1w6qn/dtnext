@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "统一错误响应：dtnext-net 直接按 code 生成响应，body 与旧实现逐字节一致。只收录 JSON 错误；404 仍是 Express 默认 HTML（动态插入 method/path）。",
+  "note": "统一错误响应：dtnext-net / dtnext-shard 按 code 生成响应。静态 body 与旧实现逐字节一致；body 含 {msg} 占位符的是动态文案模板（body_with_msg 做 JSON 转义后填入）。wire_code 只用于模板（生成常量名与线上 code 不同时，如规则层错误）。只收录 JSON 错误；404 仍是 Express 默认 HTML（动态插入 method/path）。",
   "errors": [
     {
       "code": "BAD_REQUEST",
@@ -31,6 +31,32 @@
       "status": 400,
       "body": "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}",
       "note": "setBuildingAssist 的 charInstId 不在 troop.chars 里（-1 表示清空该位，放行）；参考实现 BadRequestError/CHAR_INST_NOT_FOUND，静态 body 不带具体 id"
+    },
+    {
+      "code": "INTERNAL_SERVER_ERROR",
+      "status": 500,
+      "body": "{\"status\":500,\"msg\":\"{msg}\"}",
+      "note": "分片内部错误的动态文案模板（ShardError::internal；旧实现 serde_json 同形状）"
+    },
+    {
+      "code": "SHARD_ERROR",
+      "status": 503,
+      "body": "{\"status\":503,\"msg\":\"{msg}\"}",
+      "note": "分片不可用的动态文案模板（ShardError::unavailable，如内容包未加载）"
+    },
+    {
+      "code": "RULE_BAD_REQUEST",
+      "status": 400,
+      "body": "{\"status\":1,\"msg\":\"{msg}\",\"code\":\"BAD_REQUEST\"}",
+      "wire_code": "BAD_REQUEST",
+      "note": "规则层可纠正错误（RuleError::BadRequest）的动态文案模板；线上 code 是 BAD_REQUEST"
+    },
+    {
+      "code": "RULE_INTERNAL_ERROR",
+      "status": 500,
+      "body": "{\"status\":1,\"msg\":\"{msg}\",\"code\":\"INTERNAL_ERROR\"}",
+      "wire_code": "INTERNAL_ERROR",
+      "note": "规则层内部错误（RuleError::Internal）的动态文案模板；线上 code 是 INTERNAL_ERROR"
     }
   ]
 }

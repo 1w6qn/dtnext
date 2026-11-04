@@ -388,9 +388,24 @@
 > - `dtnext-shard` 的 19 个响应构造改调生成函数（`take_delta_part()` 提供 brace-less 增量），
 >   字节与旧实现逐字节一致（契约测试 `generated_response_bodies_match_the_legacy_wire_bytes` + 冒烟复核）。
 >
-> 仍未做：枚举/跨字段校验（当前只有单字段范围/长度）、记录级/业务错误码枚举（`contracts/errors.json` 目前只
-> 覆盖传输层错误，业务 `result` 仍由 handler 手写）；162 条未匹配路径需要抓包或更强证据（`BindToResponse`
-> 之外的调用点被 Cpp2Il 抹掉）。
+> **B 第十一步（2026-11-05）：业务 result 码与动态错误模板**. 契约最后两类手写响应搬进清单：
+>
+> - `contracts/results.json`（`{ version, results: [{ code, result, body, note }] }`）描述业务 result 码：
+>   **HTTP 200 + 固定 `{"result":N}`** 响应体，生成 `dtnext_contract::results::{ResultDef, ALL, find, body_bytes}`；
+>   首个条目 `LOGIN_INVALID_TOKEN`（result 3）已在 login 失败分支生效。业务 result 与传输层错误形状不同
+>   （200 而非 4xx/5xx，无 msg），所以单独成表而不是塞进 errors.json。
+> - `contracts/errors.json` 增加**动态文案模板**：body 内允许一个 `{msg}` 占位符，生成 `body_with_msg(def, msg)`
+>   （`encode::fill_template` 用 `serde_json` 转义后替换）。新增 `INTERNAL_SERVER_ERROR`（500）、`SHARD_ERROR`（503）、
+>   `RULE_BAD_REQUEST`（400）与 `RULE_INTERNAL_ERROR`（500）；`wire_code` 字段把生成标识与线上 code 分开
+>   （规则层生成名 `RULE_*`，线上仍是 `BAD_REQUEST`/`INTERNAL_ERROR`）。
+> - `dtnext-shard::ShardError::{unavailable,internal}` 与 `From<RuleError>` 改走模板；`dtnext-rules` 的手写
+>   `RuleError::to_body` 删除——规则层只产生文案，信封与状态码归契约。
+> - 校验与测试：模板恰好一个 `{msg}`、填入样例后是含 msg 的 JSON 对象、body code == wire_code；results body
+>   的 result 与声明值一致；契约测试 `dynamic_error_templates_match_the_legacy_bodies`、
+>   `business_results_match_the_legacy_bodies` 锁住字节。
+>
+> 仍未做：枚举/跨字段校验（当前只有单字段范围/长度）；162 条未匹配路径需要抓包或更强证据（`BindToResponse`
+> 之外的调用点被 Cpp2Il 抹掉）；规则层仍自行决定用哪个错误码（只是不再拼 body）。
 ### 6.3 生成质量验收
 
 1. 抓包中每个请求 body 都能被生成解码器解析（字段覆盖率报告）。
