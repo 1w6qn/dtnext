@@ -9,11 +9,18 @@ use http_body_util::{BodyExt, Full};
 use hyper::Request;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
+use serde::Deserialize;
+use serde_json::Value;
+
+type BenchClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
 
 #[derive(Debug, Parser)]
-#[command(name = "dtnext-bench", about = "DoctorateNext load generator (M0)")]
+#[command(
+    name = "dtnext-bench",
+    about = "DoctorateNext load generator (single endpoint, or M1 mixed multi-player)"
+)]
 struct Args {
-    /// target URL
+    /// 单端点模式：target URL（--mix 时忽略）
     #[arg(long, default_value = "http://127.0.0.1:8443/general/v1/server_time")]
     url: String,
     /// HTTP method
@@ -28,7 +35,7 @@ struct Args {
     /// 总请求数上限（0 = 按 duration 压满）
     #[arg(long, default_value_t = 0)]
     requests: u64,
-    /// request header，形如 "uid: 1"（可重复）
+    /// request header，形如 "uid: 1"（可重复；单端点模式或无 uid 轮转时使用）
     #[arg(long = "header")]
     headers: Vec<String>,
     /// concurrent connections
@@ -37,64 +44,263 @@ struct Args {
     /// duration in seconds
     #[arg(long, default_value_t = 5)]
     duration: u64,
+    /// 混合负载 spec（JSON 文件）；设置后按 weight 轮转请求
+    #[arg(long)]
+    mix: Option<String>,
+    /// 混合负载 base URL（拼到 spec 的 path 前）
+    #[arg(long, default_value = "http://127.0.0.1:19100")]
+    base_url: String,
+    /// dev 鉴权 uid 数量（0 = 不轮转；>0 时每请求轮换 uid，secret 用 --secret）
+    #[arg(long, default_value_t = 0)]
+    uid_count: u64,
+    #[arg(long, default_value = "p")]
+    uid_prefix: String,
+    #[arg(long, default_value = "1")]
+    secret: String,
+    /// 预热秒数：不计入统计（让玩家状态物化、响应缓存变热）
+    #[arg(long, default_value_t = 0)]
+    warmup: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct MixSpec {
+    #[serde(default)]
+    requests: Vec<MixRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MixRequest {
+    name: String,
+    #[serde(default = "default_method")]
+    method: String,
+    path: String,
+    #[serde(default = "default_weight")]
+    weight: u32,
+    #[serde(default)]
+    body: Value,
+    #[serde(default = "default_true")]
+    auth: bool,
+    /// 每请求固定 header，形如 "Accept-Encoding: gzip"（可重复）
+    #[serde(default)]
+    headers: Vec<String>,
+}
+
+fn default_method() -> String {
+    "POST".to_string()
+}
+
+fn default_weight() -> u32 {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+struct Op {
+    name: String,
+    method: String,
+    uri: String,
+    body: Bytes,
+    auth: bool,
+    headers: Vec<(String, String)>,
+}
+
+fn parse_headers(raw: &[String]) -> Vec<(String, String)> {
+    raw.iter()
+        .filter_map(|item| item.split_once(':'))
+        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+        .collect()
+}
+
+struct PhaseStats {
+    ok: u64,
+    failed: u64,
+    elapsed: f64,
+    per_op: Vec<Histogram<u64>>,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let histogram = Arc::new(Mutex::new(Histogram::<u64>::new(3)?));
+    let (ops, schedule) = build_ops(&args)?;
+    let ops = Arc::new(ops);
+    let schedule = Arc::new(schedule);
+    let client: BenchClient = Client::builder(TokioExecutor::new()).build_http();
+
+    if args.warmup > 0 {
+        let warm = run_phase(
+            &args,
+            &client,
+            Arc::clone(&ops),
+            Arc::clone(&schedule),
+            false,
+            Duration::from_secs(args.warmup),
+        )
+        .await;
+        println!(
+            "warmup: ok={} failed={} elapsed={:.2}s",
+            warm.ok, warm.failed, warm.elapsed
+        );
+    }
+    let stats = run_phase(
+        &args,
+        &client,
+        Arc::clone(&ops),
+        Arc::clone(&schedule),
+        true,
+        Duration::from_secs(args.duration),
+    )
+    .await;
+
+    let elapsed = stats.elapsed.max(0.001);
+    println!(
+        "ok={} failed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
+        stats.ok,
+        stats.failed,
+        elapsed,
+        stats.ok as f64 / elapsed,
+        ops.len(),
+        args.uid_count
+    );
+    for (idx, op) in ops.iter().enumerate() {
+        let hist = &stats.per_op[idx];
+        if hist.is_empty() {
+            continue;
+        }
+        println!(
+            "{:<18} ok={:<8} rps={:<9.0} p50={:>6}us p90={:>6}us p99={:>6}us max={:>7}us",
+            op.name,
+            hist.len(),
+            hist.len() as f64 / elapsed,
+            hist.value_at_quantile(0.50),
+            hist.value_at_quantile(0.90),
+            hist.value_at_quantile(0.99),
+            hist.max()
+        );
+    }
+    Ok(())
+}
+
+fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
+    let Some(path) = &args.mix else {
+        let body = match &args.body_file {
+            Some(path) => Bytes::from(std::fs::read(path)?),
+            None => Bytes::from(args.body.clone().unwrap_or_default().into_bytes()),
+        };
+        let method = args.method.to_uppercase();
+        let op = Op {
+            name: format!("{method} {}", args.url),
+            method,
+            uri: args.url.clone(),
+            body,
+            auth: true,
+            headers: parse_headers(&args.headers),
+        };
+        return Ok((vec![op], vec![0]));
+    };
+
+    let text = std::fs::read_to_string(path)?;
+    let spec: MixSpec = serde_json::from_str(&text)?;
+    anyhow::ensure!(!spec.requests.is_empty(), "mix spec has no requests");
+    let base = args.base_url.trim_end_matches('/');
+    let mut ops = Vec::with_capacity(spec.requests.len());
+    let mut schedule = Vec::new();
+    for (idx, req) in spec.requests.iter().enumerate() {
+        anyhow::ensure!(req.weight > 0, "request weight must be > 0");
+        let body = if req.body.is_null() {
+            Bytes::new()
+        } else {
+            Bytes::from(serde_json::to_vec(&req.body)?)
+        };
+        ops.push(Op {
+            name: req.name.clone(),
+            method: req.method.to_uppercase(),
+            uri: format!("{base}{}", req.path),
+            body,
+            auth: req.auth,
+            headers: parse_headers(&req.headers),
+        });
+        for _ in 0..req.weight {
+            schedule.push(idx);
+        }
+    }
+    Ok((ops, schedule))
+}
+
+async fn run_phase(
+    args: &Args,
+    client: &BenchClient,
+    ops: Arc<Vec<Op>>,
+    schedule: Arc<Vec<usize>>,
+    record: bool,
+    duration: Duration,
+) -> PhaseStats {
+    let hist = Arc::new(Mutex::new(
+        (0..ops.len())
+            .map(|_| Histogram::<u64>::new(3).expect("histogram"))
+            .collect::<Vec<_>>(),
+    ));
     let ok = Arc::new(AtomicU64::new(0));
     let failed = Arc::new(AtomicU64::new(0));
-    let start = Instant::now();
-    let deadline = start + Duration::from_secs(args.duration);
-
-    let body_bytes = match &args.body_file {
-        Some(path) => std::fs::read(path)?,
-        None => args.body.clone().unwrap_or_default().into_bytes(),
-    };
-    let body = Bytes::from(body_bytes);
-    let limit = args.requests;
     let issued = Arc::new(AtomicU64::new(0));
+    let uid_seq = Arc::new(AtomicU64::new(0));
+    let uid_count = (args.uid_count > 0).then_some(args.uid_count);
+    let start = Instant::now();
+    let deadline = start + duration;
+    let limit = args.requests;
+
     let mut tasks = Vec::with_capacity(args.connections);
     for _ in 0..args.connections {
         let client = client.clone();
-        let url = args.url.clone();
-        let method = args.method.clone();
-        let headers = args.headers.clone();
-        let body = body.clone();
-        let histogram = Arc::clone(&histogram);
+        let ops = Arc::clone(&ops);
+        let schedule = Arc::clone(&schedule);
+        let hist = Arc::clone(&hist);
         let ok = Arc::clone(&ok);
         let failed = Arc::clone(&failed);
         let issued = Arc::clone(&issued);
+        let uid_seq = Arc::clone(&uid_seq);
+        let uid_prefix = args.uid_prefix.clone();
+        let secret = args.secret.clone();
         tasks.push(tokio::spawn(async move {
             while Instant::now() < deadline {
-                if limit > 0 && issued.fetch_add(1, Ordering::Relaxed) >= limit {
+                let seq = issued.fetch_add(1, Ordering::Relaxed);
+                if limit > 0 && seq >= limit {
                     break;
                 }
-                let started = Instant::now();
-                let mut builder = Request::builder().method(method.as_str()).uri(&url);
-                for raw in &headers {
-                    if let Some((name, value)) = raw.split_once(':') {
-                        builder = builder.header(name.trim(), value.trim());
+                let op_idx = schedule[(seq as usize) % schedule.len()];
+                let op = &ops[op_idx];
+                let mut builder = Request::builder().method(op.method.as_str()).uri(&op.uri);
+                for (name, value) in &op.headers {
+                    builder = builder.header(name.as_str(), value.as_str());
+                }
+                if let Some(count) = uid_count {
+                    if op.auth {
+                        let uid_no = uid_seq.fetch_add(1, Ordering::Relaxed) % count;
+                        builder = builder
+                            .header("uid", format!("{uid_prefix}{uid_no}"))
+                            .header("secret", secret.as_str());
                     }
                 }
-                let req = match builder.body(Full::new(body.clone())) {
+                let req = match builder.body(Full::new(op.body.clone())) {
                     Ok(req) => req,
                     Err(_) => {
                         failed.fetch_add(1, Ordering::Relaxed);
-                        return;
+                        break;
                     }
                 };
+                let started = Instant::now();
                 match client.request(req).await {
                     Ok(resp) => {
                         let status = resp.status();
                         let _ = resp.into_body().collect().await;
                         if status.is_success() {
                             ok.fetch_add(1, Ordering::Relaxed);
-                            let micros = started.elapsed().as_micros().max(1) as u64;
-                            if let Ok(mut hist) = histogram.lock() {
-                                let _ = hist.record(micros);
+                            if record {
+                                let micros = started.elapsed().as_micros().max(1) as u64;
+                                if let Ok(mut guard) = hist.lock() {
+                                    let _ = guard[op_idx].record(micros);
+                                }
                             }
                         } else {
                             failed.fetch_add(1, Ordering::Relaxed);
@@ -110,27 +316,15 @@ async fn main() -> anyhow::Result<()> {
     for task in tasks {
         let _ = task.await;
     }
-
     let elapsed = start.elapsed().as_secs_f64().max(0.001);
-    let total_ok = ok.load(Ordering::Relaxed);
-    let total_failed = failed.load(Ordering::Relaxed);
-    println!(
-        "ok={} failed={} elapsed={:.3}s rps={:.0}",
-        total_ok,
-        total_failed,
+    let per_op = hist
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
+    PhaseStats {
+        ok: ok.load(Ordering::Relaxed),
+        failed: failed.load(Ordering::Relaxed),
         elapsed,
-        total_ok as f64 / elapsed
-    );
-    if total_ok > 0 {
-        if let Ok(hist) = histogram.lock() {
-            println!(
-                "latency us: p50={} p90={} p99={} max={}",
-                hist.value_at_quantile(0.50),
-                hist.value_at_quantile(0.90),
-                hist.value_at_quantile(0.99),
-                hist.max()
-            );
-        }
+        per_op,
     }
-    Ok(())
 }
