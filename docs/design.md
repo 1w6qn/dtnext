@@ -469,6 +469,35 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 - 迭代顺序：所有 HashMap 迭代改为有序容器或显式排序；
 - 外部副作用不进状态计算。
 
+#### 实现现状（M2 第二次实现：心情档位引擎，2026-11）
+
+`changeScale`（基建里干员心情的 raw AP/秒消耗/恢复速率）是此前明确记录的功能缺口：派驻/换班后不重算。
+现在按参考实现的语义在 `crates/dtnext-rules/src/mood.rs` 落地，并用官方存档对拍验证：
+
+- **完全数据驱动**：干员 -> 基建技能来自内容包 `building_data.Chars[charId].BuffChar[].BuffData[]{BuffId, Cond{Level, Phase}}`，
+  技能定义在 `building_data.Buffs[buffId]`；没有硬编码干员表。技能可用条件按 `Cond.Level/Cond.Phase` 过滤，
+  目标房间按 `Buff.RoomType` 位标志过滤（实测 1=CONTROL、2=POWER、4=MANUFACTURE、512=TRADING、16=DORMITORY…），
+  干员注意力涣散（`ap <= 0`）时技能失效。
+- **速率换算**：心情 1 点 = 360,000 raw AP，1 点/小时 = 100 raw AP/秒，故 `changeScale` 直接用
+  `round(点/小时 × 100)`。
+- **宿舍**：`round((1.5 + 0.1×level + comfort×0.0004 + 控制中枢宿舍全局加成) × 100)`；
+  中枢 `control_dorm_rec` 的「所有宿舍干员心情每小时恢复 +0.05」按同组取最高档折算为 +5。
+- **输出房**（制造/贸易/加工/会客/人力/发电）：基础 -65，制造/贸易另有头数减免（2 人 +5、3 人 +10），
+  再叠加房间级减免与技能自身的心情消耗修正（`心情每小时消耗<@cc.vdown>+0.25</>` → -25；
+  `<@cc.vup>-0.25</>` → +25；同组取已解锁最高档）。
+  **与参考实现的偏离**：参考实现把输出房基础写成 -55 再叠加头数减免（3 人得 -45），但官方存档
+  MANUFACTURE/TRADING 3 人房是 -55，只有「基础 -65 + 减免 +10」能同时解释存档里的 -55/-80/-30/-13，
+  因此按实测口径实现（偏离写在模块文档里）。
+- **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
+  因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径。
+- **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
+- **成本**：稳态 0.149 ms/次（release，真实存档；只做路径级读取，在岗干员技能行每人只解析一次）；
+  首次 6.02 ms（首次解析 building/roomSlots/troop 分区，与玩家物化一次性成本合并）。
+  首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
+  `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次。
+- **未实现**：宿舍技能作用域细分（all/self/single/shared）、控制中枢心情恢复与「其他设施恢复」、
+  加工站配方级心情修正（apCost 通道）、宿舍「患难之交」心情互换。
+
 ### 9.3 定时器
 
 - 每分片一个时间轮（最小堆），保存"下次该做什么"；到点生成命令；

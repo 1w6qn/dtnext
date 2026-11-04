@@ -589,3 +589,58 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 | editPresetQueue（真改状态，A/B 两组交替） | 25 | **0.62 ms** | 0.92 ms | 1.05 ms | 只写 building 分区一条路径 |
 | addPresetQueue + deletePresetQueue 一对 | 25 | **1.25 ms** | 1.54 ms | 1.99 ms | 两次 WAL flush + 两次 delta |
 | deletePresetQueue 越界 no-op | 25 | 0.57 ms | 0.77 ms | 0.99 ms | 提前返回 |
+
+## B 切片：心情档位引擎（changeScale 重算）
+
+### 契约与语义
+
+- 端点无变化；这是规则引擎切片：`assignChar` / `batchChangeWorkChar` / `batchRestChar` /
+  `useOnePresetQueue` 在改完排班后调用 `recompute_char_scales(state, package)`，
+  把 `building.chars[instId].changeScale`（心情 raw AP/秒）重算到正确值。
+- 数据源：`building_data.Chars[charId].BuffChar[].BuffData[]{BuffId, Cond{Level, Phase}}`
+  + `building_data.Buffs[buffId]{RoomType(位标志), Description}`，无硬编码干员表。
+- 公式（点/小时 → raw AP/秒，×100）：
+  - 宿舍：`1.5 + 0.1×level + comfort×0.0004 + 中枢宿舍加成`（L5/comfort 5000 → 400；中枢 +0.05 点/时 → 405）
+  - 输出房：`-65 + 头数减免(制造/贸易 2 人 +5、3 人 +10) + 房间级减免 - 技能消耗`
+  - 其它（中枢/训练/走道…）：0
+  - 涣散（`ap <= 0`）：技能失效
+
+### oracle：真实存档逐值复现
+
+| 项目 | 值 |
+| --- | --- |
+| `building.chars` 条目 | 312 |
+| 在岗干员 | 43 |
+| 重算后 **changed** | **0** |
+| 宿舍 `changeScale` | 405 × 12（L5、comfort 5000、中枢 +0.05） |
+| 制造 3 人房 | -55（其中 char_446_aroma 技能消耗 +0.25 → -80） |
+| 贸易 3 人房 | -55；slot_14 -30（`trade_ord_spd&cost` 消耗 -0.25） |
+| 发电 | -65；slot_7 -13（技能减免） |
+| 中枢 / 训练 | 0 |
+
+与参考实现的偏离：参考 `_workBaseScale` 用 -55 再叠加头数减免（3 人 → -45），
+官方存档实际是 -55，只有「基础 -65 + 减免 +10」能同时解释 -55/-80/-30/-13，故按实测口径实现。
+
+### 成本（release，真实存档，`cargo run --release -p dtnext-rules --example mood_bench`）
+
+| 阶段 | 优化前 | 优化后 |
+| --- | --- | --- |
+| 首次（含 building/roomSlots/troop 分区解析） | 6.020 ms | 6.020 ms |
+| 稳态 | 2.889 ms/op | **0.149 ms/op** |
+
+优化前每轮克隆 `building.chars` / `troop.chars` 整棵子树，且每名在岗干员解析两次技能行；
+改为状态层新增的 `get_str` / `object_keys` 路径级读取 + 每人在岗只解析一次后，
+稳态下降约 19×。首次成本与玩家物化（190KB building 分区解析）合并支付，不额外叠加。
+
+### 测试
+
+- `crates/dtnext-rules/tests/mood.rs` 6 个：oracle 逐值（changed=0）、无内容包不覆盖、
+  在岗/未进驻档位、宿舍等级/氛围/中枢加成、涣散失效、真实描述文本解析器。
+- `crates/dtnext-shard/tests/mood_scale.rs` 3 个：派驻宿舍后 delta 带 `changeScale=405`、
+  休息后离岗干员归 0、崩溃（drop）后 WAL 重放仍一致。
+- 全仓 **272 passed / 0 failed / 54 suites**。
+
+### 未实现
+
+宿舍技能作用域细分（all/self/single/shared）、控制中枢心情恢复与「其他设施恢复」、
+加工站配方级心情修正（apCost）、宿舍「患难之交」(`dorm_exchangeAp`) 心情互换。

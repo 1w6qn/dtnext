@@ -740,10 +740,10 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ASSIGN_CHAR, &payload);
-        let package = self.package.as_deref();
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
-            .assign_char_response(room_slot_id, char_inst_ids, package)
+            .assign_char_response(room_slot_id, char_inst_ids, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -763,9 +763,10 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_CHANGE_WORK_CHAR, &payload);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
-            .batch_change_work_char_response(room_slot_id, char_inst_ids)
+            .batch_change_work_char_response(room_slot_id, char_inst_ids, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -781,9 +782,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charInstIdList": char_inst_ids });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_REST_CHAR, &payload);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
-            .batch_rest_char_response(char_inst_ids)
+            .batch_rest_char_response(char_inst_ids, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -794,9 +796,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": room_slot_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_USE_ONE_PRESET_QUEUE, &payload);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
-            .use_one_preset_queue_response(room_slot_id)
+            .use_one_preset_queue_response(room_slot_id, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -1444,6 +1447,7 @@ fn apply_record(
                 });
             match dtnext_rules::batch_change_work_char(
                 state,
+                package.map(|pkg| pkg.as_ref()),
                 room_slot_id.as_deref(),
                 char_inst_ids.as_deref(),
             ) {
@@ -1477,7 +1481,11 @@ fn apply_record(
                         .filter_map(|item| item.as_i64())
                         .collect::<Vec<i64>>()
                 });
-            match dtnext_rules::batch_rest_char(state, char_inst_ids.as_deref()) {
+            match dtnext_rules::batch_rest_char(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                char_inst_ids.as_deref(),
+            ) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -1508,7 +1516,7 @@ fn apply_record(
                 );
                 return;
             };
-            match dtnext_rules::use_one_preset_queue(state, slot_id) {
+            match dtnext_rules::use_one_preset_queue(state, package.map(|pkg| pkg.as_ref()), slot_id) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -2056,9 +2064,14 @@ impl PlayerWorker {
         &mut self,
         room_slot_id: Option<&str>,
         char_inst_ids: Option<&[i64]>,
+        package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome =
-            dtnext_rules::batch_change_work_char(&mut self.player, room_slot_id, char_inst_ids)?;
+        let outcome = dtnext_rules::batch_change_work_char(
+            &mut self.player,
+            package,
+            room_slot_id,
+            char_inst_ids,
+        )?;
         tracing::info!(
             auto = outcome.auto,
             changed = outcome.changed_count,
@@ -2078,8 +2091,9 @@ impl PlayerWorker {
     fn batch_rest_char_response(
         &mut self,
         char_inst_ids: Option<&[i64]>,
+        package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::batch_rest_char(&mut self.player, char_inst_ids)?;
+        let outcome = dtnext_rules::batch_rest_char(&mut self.player, package, char_inst_ids)?;
         tracing::info!(
             removed = outcome.removed,
             filled = outcome.filled,
@@ -2099,8 +2113,10 @@ impl PlayerWorker {
     fn use_one_preset_queue_response(
         &mut self,
         room_slot_id: &str,
+        package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::use_one_preset_queue(&mut self.player, room_slot_id)?;
+        let outcome =
+            dtnext_rules::use_one_preset_queue(&mut self.player, package, room_slot_id)?;
         tracing::info!(
             slot = room_slot_id,
             applied = outcome.applied,

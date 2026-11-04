@@ -183,6 +183,9 @@ pub fn assign_char(
         changed |= sync_training_room(state, room_slot_id, char_inst_ids[0], char_inst_ids[1])?;
     }
 
+    // 换班后立即重算心情档位（官方客户端不等下一次 sync）。
+    crate::mood::recompute_char_scales(state, package)?;
+
     Ok(AssignOutcome {
         changed,
         reject: None,
@@ -498,6 +501,7 @@ pub struct BatchOutcome {
 /// 批量换班：显式列表 / 单房间自动 / 空体全局自动。
 pub fn batch_change_work_char(
     state: &mut PlayerState,
+    package: Option<&Package>,
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
 ) -> Result<BatchOutcome, RuleError> {
@@ -562,6 +566,7 @@ pub fn batch_change_work_char(
             outcome.changed_slots.push(sid);
         }
     }
+    crate::mood::recompute_char_scales(state, package)?;
     Ok(outcome)
 }
 
@@ -742,6 +747,7 @@ pub struct RestOutcome {
 /// 批量休息：清空指定干员的岗位 → 用空床安排「不在房间且 AP 为 0」的干员入住宿舍。
 pub fn batch_rest_char(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_inst_ids: Option<&[i64]>,
 ) -> Result<RestOutcome, RuleError> {
     let mut outcome = RestOutcome::default();
@@ -867,6 +873,7 @@ pub fn batch_rest_char(
     }
 
     outcome.changed = outcome.removed > 0 || outcome.filled > 0;
+    crate::mood::recompute_char_scales(state, package)?;
     Ok(outcome)
 }
 
@@ -939,7 +946,7 @@ mod batch_tests {
     fn explicit_list_clears_other_rooms_and_counts_positions() {
         let mut state = new_state();
         let outcome =
-            batch_change_work_char(&mut state, Some("slot_15"), Some(&[11, 22, -1])).unwrap();
+            batch_change_work_char(&mut state, None, Some("slot_15"), Some(&[11, 22, -1])).unwrap();
         assert!(!outcome.auto);
         assert_eq!(outcome.changed_slots, vec!["slot_15".to_string()]);
         // 22 和 44 被 11/22 替换：位置 0、1 变化，位置 2 的 -1 不变。
@@ -953,7 +960,7 @@ mod batch_tests {
     fn auto_picks_group_with_highest_ap_ratio() {
         let mut state = new_state();
         // [11,22,-1] 平均比例 (1.0+0.5)/2=0.75，[44,-1,-1] 约 0.00001 → 选第一组。
-        let outcome = batch_change_work_char(&mut state, Some("slot_15"), None).unwrap();
+        let outcome = batch_change_work_char(&mut state, None, Some("slot_15"), None).unwrap();
         assert!(!outcome.auto);
         assert_eq!(list_values(&mut state, "slot_15"), vec![11, 22, -1]);
         assert_eq!(list_values(&mut state, "slot_25"), vec![-1, -1, -1]);
@@ -963,7 +970,7 @@ mod batch_tests {
     fn auto_skips_dispersed_and_training_groups() {
         let mut state = new_state();
         // POWER 队列唯一一组含涣散干员 33（ap=0）→ 跳过，状态不动。
-        let outcome = batch_change_work_char(&mut state, Some("slot_26"), None).unwrap();
+        let outcome = batch_change_work_char(&mut state, None, Some("slot_26"), None).unwrap();
         assert_eq!(outcome.changed_count, 0);
         assert!(outcome.changed_slots.is_empty());
 
@@ -975,7 +982,7 @@ mod batch_tests {
                 serde_json::json!([[55, 22, -1], [44, -1, -1]]),
             )
             .unwrap();
-        let outcome = batch_change_work_char(&mut state, Some("slot_15"), None).unwrap();
+        let outcome = batch_change_work_char(&mut state, None, Some("slot_15"), None).unwrap();
         assert_eq!(outcome.changed_slots, vec!["slot_15".to_string()]);
         assert_eq!(list_values(&mut state, "slot_15"), vec![44, -1, -1]);
     }
@@ -983,7 +990,7 @@ mod batch_tests {
     #[test]
     fn empty_body_rotates_all_queued_rooms_sequentially() {
         let mut state = new_state();
-        let outcome = batch_change_work_char(&mut state, None, None).unwrap();
+        let outcome = batch_change_work_char(&mut state, None, None, None).unwrap();
         assert!(outcome.auto);
         // 按键名排序：slot_15 → slot_25 → slot_26（POWER 因涣散跳过）。
         assert_eq!(
@@ -1002,7 +1009,7 @@ mod batch_tests {
     fn unknown_slot_is_noop() {
         let mut state = new_state();
         let outcome =
-            batch_change_work_char(&mut state, Some("slot_99"), Some(&[11])).unwrap();
+            batch_change_work_char(&mut state, None, Some("slot_99"), Some(&[11])).unwrap();
         assert_eq!(outcome.changed_count, 0);
         assert!(outcome.changed_slots.is_empty());
         assert!(
@@ -1016,11 +1023,11 @@ mod batch_tests {
     fn repeated_explicit_batch_is_idempotent() {
         let mut state = new_state();
         let first =
-            batch_change_work_char(&mut state, Some("slot_15"), Some(&[11, 22, -1])).unwrap();
+            batch_change_work_char(&mut state, None, Some("slot_15"), Some(&[11, 22, -1])).unwrap();
         assert_eq!(first.changed_count, 2);
         assert!(state.take_delta_json().is_some());
         let second =
-            batch_change_work_char(&mut state, Some("slot_15"), Some(&[11, 22, -1])).unwrap();
+            batch_change_work_char(&mut state, None, Some("slot_15"), Some(&[11, 22, -1])).unwrap();
         assert_eq!(second.changed_count, 0);
         assert!(second.changed_slots.is_empty());
         assert!(
@@ -1033,7 +1040,7 @@ mod batch_tests {
     fn only_room_slot_without_queue_is_noop() {
         let mut state = new_state();
         // 训练室没有 presetQueue → 自动换班跳过。
-        let outcome = batch_change_work_char(&mut state, Some("slot_13"), None).unwrap();
+        let outcome = batch_change_work_char(&mut state, None, Some("slot_13"), None).unwrap();
         assert_eq!(outcome.changed_count, 0);
         assert_eq!(list_values(&mut state, "slot_13"), vec![55, -1]);
     }
@@ -1085,7 +1092,7 @@ mod rest_tests {
     #[test]
     fn explicit_list_clears_rooms_and_fills_dorm() {
         let mut state = new_state();
-        let outcome = batch_rest_char(&mut state, Some(&[4])).unwrap();
+        let outcome = batch_rest_char(&mut state, None, Some(&[4])).unwrap();
         assert_eq!(outcome.removed, 1, "4 号从制造站清下");
         assert_eq!(outcome.filled, 2, "两个候选按 instId 升序入住");
         assert!(outcome.changed);
@@ -1105,7 +1112,7 @@ mod rest_tests {
                 Value::Bool(true),
             )
             .unwrap();
-        let outcome = batch_rest_char(&mut state, None).unwrap();
+        let outcome = batch_rest_char(&mut state, None, None).unwrap();
         // 锁定宿舍不赶人，但空床仍然可以入住。
         assert_eq!(list_values(&mut state, "slot_2"), vec![2, 1]);
         assert_eq!(list_values(&mut state, "slot_3"), Vec::<i64>::new());
@@ -1116,7 +1123,7 @@ mod rest_tests {
     #[test]
     fn empty_body_fills_empty_beds_only() {
         let mut state = new_state();
-        let outcome = batch_rest_char(&mut state, None).unwrap();
+        let outcome = batch_rest_char(&mut state, None, None).unwrap();
         assert_eq!(outcome.removed, 0);
         // 未锁定时满心情的 2 号让位；两个候选（1、3）都进 slot_2。
         assert_eq!(!outcome.changed, false);
@@ -1127,9 +1134,9 @@ mod rest_tests {
     #[test]
     fn second_call_is_idempotent() {
         let mut state = new_state();
-        batch_rest_char(&mut state, Some(&[4])).unwrap();
+        batch_rest_char(&mut state, None, Some(&[4])).unwrap();
         let before = list_values(&mut state, "slot_2");
-        let outcome = batch_rest_char(&mut state, Some(&[4])).unwrap();
+        let outcome = batch_rest_char(&mut state, None, Some(&[4])).unwrap();
         assert_eq!(outcome.changed, false);
         assert_eq!(outcome.removed, 0);
         assert_eq!(outcome.filled, 0);
@@ -1152,7 +1159,7 @@ mod rest_tests {
         state
             .set_value(&["building", "roomSlots", "slot_9", "charInstIds"], serde_json::json!([-1, -1, -1]))
             .unwrap();
-        let outcome = batch_rest_char(&mut state, None).unwrap();
+        let outcome = batch_rest_char(&mut state, None, None).unwrap();
         assert_eq!(outcome.filled, 2);
         assert_eq!(list_values(&mut state, "slot_9"), vec![1, 3, -1]);
         // slot_2 保持原样（满心情干员没有被赶走，因为候选已经用完）。
@@ -1175,7 +1182,7 @@ mod rest_tests {
                 Value::from(100),
             )
             .unwrap();
-        let outcome = batch_rest_char(&mut state, None).unwrap();
+        let outcome = batch_rest_char(&mut state, None, None).unwrap();
         assert_eq!(outcome.changed, false);
         assert_eq!(outcome.filled, 0);
     }
@@ -1183,7 +1190,7 @@ mod rest_tests {
     #[test]
     fn unknown_list_ids_are_ignored() {
         let mut state = new_state();
-        let outcome = batch_rest_char(&mut state, Some(&[999, -1, 0])).unwrap();
+        let outcome = batch_rest_char(&mut state, None, Some(&[999, -1, 0])).unwrap();
         assert_eq!(outcome.removed, 0);
         // 没人离岗，但空床仍会补人（候选 1、3）——与参考实现一致（_fillDormEmptySlots 无条件执行）。
         assert_eq!(outcome.filled, 2);
@@ -1212,6 +1219,7 @@ pub struct UsePresetOutcome {
 /// 应用房间预设队列里心情比例最高的一组（自动换班）。
 pub fn use_one_preset_queue(
     state: &mut PlayerState,
+    package: Option<&Package>,
     room_slot_id: &str,
 ) -> Result<UsePresetOutcome, RuleError> {
     let training = training_inst_ids(state);
@@ -1243,6 +1251,8 @@ pub fn use_one_preset_queue(
         chars = ?group,
         "useOnePresetQueue applied"
     );
+    crate::mood::recompute_char_scales(state, package)?;
+
     Ok(UsePresetOutcome {
         applied: true,
         char_inst_ids: group,
@@ -1307,7 +1317,7 @@ mod preset_tests {
     #[test]
     fn picks_highest_ratio_group_and_applies_it() {
         let mut state = new_state();
-        let outcome = use_one_preset_queue(&mut state, "slot_15").unwrap();
+        let outcome = use_one_preset_queue(&mut state, None, "slot_15").unwrap();
         assert!(outcome.applied);
         assert_eq!(outcome.char_inst_ids, vec![11, 22, -1]);
         assert_eq!(list_values(&mut state, "slot_15"), vec![11, 22, -1]);
@@ -1317,7 +1327,7 @@ mod preset_tests {
     fn skips_training_and_dispersed_groups() {
         let mut state = new_state();
         // [55,...] 含训练位干员、[33,...] 含涣散（ap=0）→ 只剩 [22,...]。
-        let outcome = use_one_preset_queue(&mut state, "slot_25").unwrap();
+        let outcome = use_one_preset_queue(&mut state, None, "slot_25").unwrap();
         assert!(outcome.applied);
         assert_eq!(outcome.char_inst_ids, vec![22, -1, -1]);
         assert_eq!(list_values(&mut state, "slot_25"), vec![22, -1, -1]);
@@ -1328,8 +1338,8 @@ mod preset_tests {
     #[test]
     fn unknown_slot_or_empty_queue_is_noop() {
         let mut state = new_state();
-        assert!(!use_one_preset_queue(&mut state, "slot_99").unwrap().applied);
-        assert!(!use_one_preset_queue(&mut state, "slot_26").unwrap().applied);
+        assert!(!use_one_preset_queue(&mut state, None, "slot_99").unwrap().applied);
+        assert!(!use_one_preset_queue(&mut state, None, "slot_26").unwrap().applied);
         // 没有脏路径时 take_delta_json 返回 None（分片层把它渲染成空 delta）。
         assert!(state.take_delta_json().is_none());
     }
@@ -1337,11 +1347,11 @@ mod preset_tests {
     #[test]
     fn repeated_use_is_idempotent() {
         let mut state = new_state();
-        let first = use_one_preset_queue(&mut state, "slot_25").unwrap();
+        let first = use_one_preset_queue(&mut state, None, "slot_25").unwrap();
         assert!(first.applied);
         let delta = state.take_delta_json().expect("first call writes a delta");
         assert!(delta.contains("charInstIds"));
-        let second = use_one_preset_queue(&mut state, "slot_25").unwrap();
+        let second = use_one_preset_queue(&mut state, None, "slot_25").unwrap();
         assert!(second.applied, "参考实现无条件应用（同值写入不产生脏路径）");
         assert!(
             state.take_delta_json().is_none(),
