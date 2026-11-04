@@ -112,6 +112,8 @@ const CASES: &[(&str, &str)] = &[
     ("/building/batchChangeWorkChar", "{}"),
     ("/building/batchRestChar", "{}"),
     ("/building/buildRoom", r#"{"roomSlotId":"slot_99","roomId":"MANUFACTURE"}"#),
+    ("/building/changeBGM", r#"{"musicId":"bgm_bg_default"}"#),
+    ("/building/setBuildingAssist", r#"{"type":0,"charInstId":47}"#),
     (
         "/building/changeManufactureSolution",
         r#"{"roomSlotId":"slot_99","targetFormulaId":"1","solutionCount":1}"#,

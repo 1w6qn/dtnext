@@ -231,6 +231,39 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ChangeBgm => {
+            let Some(req) = dtnext_contract::request::BuildingChangeBGMRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeBgm {
+                uid: uid_for_shard,
+                now,
+                music_id: req.music_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetBuildingAssist => {
+            let Some(req) = dtnext_contract::request::BuildingSetAssistRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetBuildingAssist {
+                uid: uid_for_shard,
+                now,
+                slot_type: req.slot_type,
+                char_inst_id: req.char_inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::AssignChar => {
             let Some(req) = dtnext_contract::request::BuildingAssignCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

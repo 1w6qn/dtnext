@@ -10,6 +10,7 @@ pub mod manufacture;
 pub mod mood;
 pub mod reset;
 pub mod room;
+pub mod settings;
 pub mod workshop;
 
 pub use accrue::{
@@ -43,6 +44,11 @@ pub use room::{
     edit_preset_queue, room_capacity, use_one_preset_queue, AssignOutcome, AssignReject,
     BatchOutcome, PresetQueueOutcome, RestOutcome, UsePresetOutcome, FULL_AP,
 };
+pub use settings::{
+    change_bgm, char_inst_exists, music_known, set_building_assist, AssistReject,
+    ChangeBgmOutcome, ChangeBgmReject, SetAssistOutcome,
+};
+
 pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,
 };

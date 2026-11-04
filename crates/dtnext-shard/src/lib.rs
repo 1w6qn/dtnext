@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
+use dtnext_contract::errors;
 use dtnext_data::Package;
 use dtnext_rules::{BuildingConstants, ManufactFormula, RuleError};
 use dtnext_state::PlayerState;
@@ -35,8 +36,9 @@ use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR,
     OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR, OP_DELETE_PRESET_QUEUE,
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
-    OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_COMPLETE_UPGRADE_ROOM,
-    OP_DEGRADE_ROOM, OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
+    OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
+    OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_SET_BUILDING_ASSIST, OP_SETTLE_MANUFACTURE,
+    OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -122,6 +124,14 @@ impl ShardError {
             status: 500,
             body: Bytes::from(serde_json::to_vec(&body).unwrap_or_default()),
         }
+    }
+}
+
+/// 业务错误 → HTTP 400 响应（状态码与 body 来自契约 errors 表，分片直接回给 reactor）。
+fn business_error(def: errors::ErrorDef) -> ShardError {
+    ShardError {
+        status: def.status,
+        body: Bytes::from_static(errors::body_bytes(def)),
     }
 }
 
@@ -263,6 +273,21 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         room_slot_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：切换基建背景音乐（只写 building.music；WAL op=17）。
+    ChangeBgm {
+        uid: String,
+        now: i64,
+        music_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：设置基建助战干员（同一干员只占一个位；WAL op=18）。
+    SetBuildingAssist {
+        uid: String,
+        now: i64,
+        slot_type: i64,
+        char_inst_id: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -568,6 +593,25 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.degrade_room(&uid, now, &room_slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeBgm {
+                uid,
+                now,
+                music_id,
+                reply,
+            } => {
+                let out = worker.change_bgm(&uid, now, &music_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetBuildingAssist {
+                uid,
+                now,
+                slot_type,
+                char_inst_id,
+                reply,
+            } => {
+                let out = worker.set_building_assist(&uid, now, slot_type, char_inst_id);
                 let _ = reply.send(out);
             }
             ShardRequest::UseItem {
@@ -961,6 +1005,35 @@ impl ShardWorker {
         player
             .degrade_room_response(room_slot_id, package)
             .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/changeBGM（先写 WAL，再校验音乐表并写 selected/inUse；未知音乐 → 400）。
+    fn change_bgm(&mut self, uid: &str, now: i64, music_id: &str) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "musicId": music_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_BGM, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_bgm_response(music_id, package.as_deref())
+    }
+
+    /// 模块 #2：/building/setBuildingAssist（先写 WAL，再写入助战位；未知实例 → 400）。
+    fn set_building_assist(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_type: i64,
+        char_inst_id: i64,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "type": slot_type, "charInstId": char_inst_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_BUILDING_ASSIST, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_building_assist_response(slot_type, char_inst_id)
     }
 
     fn use_item(
@@ -1593,6 +1666,78 @@ fn apply_record(
                 ),
             }
         }
+        OP_CHANGE_BGM => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay changeBGM payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(music_id) = payload.get("musicId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay changeBGM has no musicId; skipping"
+                );
+                return;
+            };
+            match dtnext_rules::change_bgm(state, package.map(|pkg| pkg.as_ref()), music_id) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeBGM failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_SET_BUILDING_ASSIST => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay setBuildingAssist payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_type) = payload.get("type").and_then(serde_json::Value::as_i64) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay setBuildingAssist has no type; skipping"
+                );
+                return;
+            };
+            let Some(char_inst_id) =
+                payload.get("charInstId").and_then(serde_json::Value::as_i64)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay setBuildingAssist has no charInstId; skipping"
+                );
+                return;
+            };
+            match dtnext_rules::set_building_assist(state, slot_type, char_inst_id) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setBuildingAssist failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_EDIT_PRESET_QUEUE => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -2183,6 +2328,41 @@ impl PlayerWorker {
             "editPresetQueue applied"
         );
         self.preset_queue_body()
+    }
+
+    /// 模块 #2：/building/changeBGM —— 未知音乐按参考实现回 400（BGM_UNKNOWN，body 来自契约）。
+    fn change_bgm_response(&mut self, music_id: &str, package: Option<&Package>) -> ShardResult {
+        let outcome = dtnext_rules::change_bgm(&mut self.player, package, music_id)
+            .map_err(ShardError::from)?;
+        if let Some(reject) = outcome.reject {
+            tracing::warn!(music = music_id, reject = ?reject, "changeBGM rejected");
+            return Err(business_error(errors::BGM_UNKNOWN));
+        }
+        tracing::info!(music = music_id, changed = outcome.changed, "changeBGM applied");
+        self.delta_body()
+    }
+
+    /// 模块 #2：/building/setBuildingAssist —— 未知实例按参考实现回 400（CHAR_INST_NOT_FOUND）。
+    fn set_building_assist_response(&mut self, slot_type: i64, char_inst_id: i64) -> ShardResult {
+        let outcome = dtnext_rules::set_building_assist(&mut self.player, slot_type, char_inst_id)
+            .map_err(ShardError::from)?;
+        if let Some(reject) = outcome.reject {
+            tracing::warn!(slot = slot_type, inst = char_inst_id, reject = ?reject, "setBuildingAssist rejected");
+            return Err(business_error(errors::CHAR_INST_NOT_FOUND));
+        }
+        tracing::info!(slot = slot_type, inst = char_inst_id, changed = outcome.changed, "setBuildingAssist applied");
+        self.delta_body()
+    }
+
+    /// 公共响应体：{"playerDataDelta":{...}}（不缓存、不压缩）。
+    fn delta_body(&mut self) -> ShardResult {
+        let mut body = String::from("{");
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
     }
 
     /// 预设队列三条端点的公共响应体：{"playerDataDelta":{...}}（不缓存、不压缩）。

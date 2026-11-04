@@ -984,3 +984,55 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 - 公式限定的消耗修正（如「贵金属配方 +0.25」）目前按房间类型一律计入，不检查当前生产配方是否匹配。
 - 房间生产系数 `buff.speed`（制造/贸易/发电/人力/训练）未投影：官方值里包含无法从数据分离的基础项
   （实测 hire/training/power 比技能和恰高 0.05、制造/贸易高 0.03），口径未确认前不写，避免下发错误值。
+
+## M2 第十三切片：基建设置（changeBGM / setBuildingAssist）
+
+### 契约与语义
+
+| 端点 | 请求（客户端类） | 响应 | 状态 |
+| --- | --- | --- | --- |
+| `/building/changeBGM` | `BuildingChangeBGMRequest{musicId:string}`（exact 映射） | `BuildingChangeBGMResponse : PlayerDeltaResponse` | 200 + delta（无 ts、identity、不 gzip） |
+| `/building/setBuildingAssist` | `BuildingSetAssistRequest{type:int,charInstId:int}`（手工覆盖第 5 条） | `BuildingSetAssistResponse : PlayerDeltaResponse` | 200 + delta |
+
+- changeBGM：权威表 = 内容包 `building_data.MusicData.MusicDatas`（实测全部已解锁/未解锁曲目都在表里）。
+  命中才写 `building.music.selected` 与 `building.music.inUse=true`；未知 id 与**内容包缺失**都回 400
+  `BGM_UNKNOWN`（fail-closed）。同值重复 → 空 delta。
+- setBuildingAssist：`charInstId != -1` 必须在 `troop.chars` 里（-1 = 清空位，放行）；同一干员已在其它位时
+  先置 -1 再写目标位；未知实例回 400 `CHAR_INST_NOT_FOUND`；`type` 越界 no-op + warn（参考实现会撑稀疏数组）。
+- 两条都是 200 + `{"playerDataDelta":{...}}`；WAL 记 `OP_CHANGE_BGM=17` / `OP_SET_BUILDING_ASSIST=18`。
+- 业务错误码进 `contracts/errors.json`（body 逐字节稳定、不带具体 id），由 `dtnext_contract::errors` 生成，
+  分片层 `business_error()` 直出，HTTP 层不再拼错误 body。
+
+### 真实存档验证
+
+| 操作 | 结果 |
+| --- | --- |
+| `{\"musicId\":\"bgm_bg_default\"}` | 200，`modified.building.music.selected = \"bgm_bg_default\"`（原 `bgm_building_default`），`inUse` 保持 true |
+| 同值再设 | 200，`playerDataDelta.modified == {}` |
+| `{\"musicId\":\"bgm_nope\"}` | 400，48B `{\"status\":1,\"msg\":\"未知背景音乐\",\"code\":\"BGM_UNKNOWN\"}` |
+| `{\"type\":0,\"charInstId\":47}` | 200，`modified.building.assist = [47,302,-1,294,259]`（原 `[309,302,47,294,259]`，47 原在 2 号位被清空） |
+| 同值再设 | 200，空 delta |
+| `charInstId = 987654321` | 400，56B `{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}` |
+| `type = 9` | 200，空 delta（越界 no-op） |
+| drop 模拟 kill -9 | WAL 重放后 `music.selected` 与 `assist` 保持 |
+
+### 单次延迟
+
+debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient、单分片、uid judy：
+
+| 请求 | 延迟 |
+| --- | --- |
+| GET `/general/v1/server_time` 基线 | 1.13 ms |
+| changeBGM 首次（玩家首次物化） | 53.07 ms（响应 98B） |
+| setBuildingAssist 首次应用 | 14.13 ms（响应 89B） |
+| changeBGM 同值（空 delta） | p50 **0.609 ms** / p90 0.796 / p99 0.929（n=30） |
+| setBuildingAssist 同值（空 delta） | p50 **0.682 ms** / p90 0.897 / p99 0.970（n=30） |
+
+稳态成本主要是 WAL flush + 一次权威表扫描（MusicDatas 36 条）/ troop.chars 键扫描（312 条，只取键名不克隆子树）；
+这两个端点是操作触发型（非轮询），不进入吞吐门槛口径。
+
+### 尚未实现 / 偏离
+
+- BGM 的 `music.state`（每首曲目的 progress/unlock）不写：参考实现只改 selected/inUse，解锁状态由活动/商店驱动。
+- setBuildingAssist 不触发 SetBuildingAssist 任务事件（本项目无任务系统）。
+- 业务拒绝的 body 不带具体 id（参考实现消息里带 id），换取字节稳定、可进契约表。

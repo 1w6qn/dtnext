@@ -8,6 +8,7 @@ license.workspace = true
 anyhow = { workspace = true }
 bytes = { workspace = true }
 crc32fast = { workspace = true }
+dtnext-contract = { path = "../dtnext-contract" }
 dtnext-data = { path = "../dtnext-data" }
 dtnext-rules = { path = "../dtnext-rules" }
 dtnext-state = { path = "../dtnext-state" }
