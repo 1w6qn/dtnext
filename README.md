@@ -705,7 +705,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     干员；条件加成同样同组取最高后连乘。实测：spikes（E1 解锁阈值 20 档）在 3 名 3 点心情干员下 1.10、3 名 6 点
     心情干员下 1.15、全满心情 1.0；rfrost 3 点情报储备 + 4 瓶乌萨斯特饮 → 1.5 → 1.80；cathy 白铁在宿舍 → 1.60；
     真实存档宿舍 12 人、`bd_malist` 64 点，加工站空槽 ⇒ oracle 不变（identity 仍 193,017B）。
-    **未实现**：`workshop_formula_cost2` 等攻击型条件、任务事件。
+    **未实现**：任务事件（`cost2` 两段已有回归测试、`cost&dorm` 门槛成本由 B 第十八切片补齐，见 §M2 清单）。
   - **资源点生产端**（B 第十三切片，新 `crates/dtnext-rules/src/resource_points.rs`）：把「在岗干员技能 → 资源点池」
     从「读官方存档存量」改为**实时产出汇总**，覆盖四类产出：`(该)宿舍内每有 N 名干员 → +M`（× 宿舍在岗人数）、
     `当自身心情大于/处于 N 时 → +M`（阈值 N×360000 AP）、`当前宿舍每级提供 N 层/个 <资源>`（× **有干员**宿舍
@@ -748,6 +748,17 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     真实存档投影 **0 写入**（slot_5 的 speed/sSpeed/flag 逐值一致）；换成三名普通 +25% 干员后 sSpeed 0.75→**0**、
     flag 1→**0** 而 speed 仍 0.78；weedy + 两名 +25% 干员 → speed **0.48**（0.03+0.45）、sSpeed 0.45；拆掉一间发电站 →
     speed **0.53**、sSpeed 0.50；WAL 重放后保持一致。13 rules 测试（原 10 + sSpeed/归零/发电站计数各 1）+ 3 分片测试。
+  - **宿舍门槛成本与 `cost2` 两段回归**（B 第十八切片，`workshop_synth.rs`）：`workshop_formula_cost2` 的
+    「副产物概率 + 心情消耗为 N 以上的配方 -X」本来就能被通用解析器拆成概率段（`extra_outcome_multiplier`）与
+    成本段（`parse_cost_rule` 的 delta 分支），但此前没有测试同时锁定两段，文档里还挂着「攻击型条件未实现」；
+    本切片补 `cost2_combines_probability_and_threshold_cost` 固化（blemsh E2 + formula 12 → 1,440,000 且概率 1.4；
+    ju E2 → 2,160,000 且 1.8）。真正新增的是 `workshop_formula_cost&dorm`（ironmn「宿舍内每有 10 名心情 12 以下的
+    干员时，心情消耗为 4 的配方心情消耗全部 -1」）：此前与参考实现一样对含「宿舍内每有」的成本描述整条 `continue`，
+    现在由 `dorm_cost_condition` 解析（门槛 N、步长 M），只有 `ctx.dorm_low_mood(N) >= M` 才让规则参与求值。
+    成本计算拆出 `effective_ap_cost_with(buffs, formula, ctx)`（旧 `effective_ap_cost` 用默认上下文委托，两参调用不变）；
+    `plan_workshop_synthesis` 把 `prob_ctx` 提前构造一次、成本与概率共用（顺带去掉重复构造）。实测 ironmn +
+    formula 15（4 点、W_EVOLVE）在 9 名 10 点心情宿舍下不变（1,440,000）、10 名 → 1,080,000、10 名 14 点心情 → 不变。
+    19 rules 测试（原 17 + cost2/宿舍门槛各 1）。
 - **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
@@ -1072,6 +1083,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   （`manu_prod_spd&power`/`&manu`/`&trade` 按设施数折算、sSpeed 单列、归零只抹普通生产力；真实存档 slot_5
   0.78/0.75/1 逐值复现 0 写入，换普通干员 → sSpeed 0、flag 0，weedy+2 名 +25% → 0.48/0.45，拆发电站 → 0.53/0.50，
   WAL 重放保持）；3 rules 测试 + 2 分片测试
+- [x] 第三十二切片（B：规则引擎）：加工站 `workshop_formula_cost2` 阈值心情成本 + `workshop_formula_cost&dorm`
+  宿舍心情门槛成本（cost2 概率段与「N 以上 -X」同技能求值：blemsh 1.4×/-4、ju 1.8×/-2；cost&dorm 按宿舍内
+  心情低于阈值的在岗人数过步长门槛：ironmn 9 名 10 点心情不变、10 名 → 4 点档 -1、14 点心情不计；
+  `effective_ap_cost_with` 暴露上下文、`plan_workshop_synthesis` 复用同一 `prob_ctx`）；2 rules 测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1084,9 +1099,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 3、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 13 + workshop_synth 17 + resource_points 10、shard workshop_synthesis 6 + resource_point 3 +
+  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 10、shard workshop_synthesis 6 + resource_point 3 +
   net workshop_synthesis_http 4、contract 51
-  （全仓 **399 passed / 0 failed / 70 suites**，提交前实测）
+  （全仓 **401 passed / 0 failed / 70 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -1103,7 +1118,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：`workshop_formula_cost2` 等攻击型条件、
+- [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
   无权威口径可对拍

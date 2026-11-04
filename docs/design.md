@@ -642,7 +642,15 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
    宿舍心情阈值（`workshop_formula_dorm` 的 4/20/12 点从描述解析，人数 = `ap < N×360000`）、资源点按步长
    加成（`workshop_formula_frost`：每位情报储备 +5%、乌萨斯特饮 ≥4 瓶 +15%）、具名干员进驻宿舍
    （`workshop_proc_probability&ext`：`CharNameIndex` 由 `character_table.Characters` 的 Name→charId 建索引）。
-   未实现：`workshop_formula_cost2` 等攻击型条件、任务事件。
+   - **阈值心情成本与宿舍门槛成本**（同一文件）：`workshop_formula_cost2` 的「概率 + 心情消耗为 N 以上的配方 -X」
+   两段本就分别由 `extra_outcome_multiplier` 与 `parse_cost_rule` 的 delta 分支覆盖，本切片补回归测试锁定
+   （blemsh E2 + formula 12 = 1,440,000 且 ×1.4；ju E2 = 2,160,000 且 ×1.8）。新增的是 `workshop_formula_cost&dorm`
+   （「宿舍内每有 M 名心情 N 以下的干员时，心情消耗为 K 的配方 -1」）：由 `dorm_cost_condition` 解析门槛 N 与步长 M，
+   只有 `ctx.dorm_low_mood(N) >= M` 才让这条规则参与求值——参考实现对该族整条 skip，本端首次建模。
+   成本计算拆出 `effective_ap_cost_with(buffs, formula, ctx)`，`effective_ap_cost` 以默认上下文委托；
+   `plan_workshop_synthesis` 先构造一次 `prob_ctx`，成本与概率共用。实测 ironmn + formula 15（4 点 W_EVOLVE）
+   在 9 名 10 点心情宿舍下 1,440,000、10 名 → 1,080,000、14 点心情不计。
+   未实现：任务事件。
   - **资源点生产端**（新 `crates/dtnext-rules/src/resource_points.rs`）：`stationed_chars` 一次扫描 roomSlots 得到
    在岗干员与三个口径（宿舍在岗人数、**有干员**宿舍等级和、除通道/电梯外设施等级和）；
    `resource_point_produce` 按子句分派四类产出：宿舍人数乘算（`(该)宿舍内每有 N 名干员`）、自身心情档位

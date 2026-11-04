@@ -4,7 +4,8 @@
 //! （L3，`charInstIds: [-1]`），`inventory.3112 = 1948`；内容包缺失时跳过。
 use dtnext_data::Package;
 use dtnext_rules::{
-    active_buffs, apply_workshop_synthesis, effective_ap_cost, effective_gold_cost,
+    active_buffs, apply_workshop_synthesis, effective_ap_cost, effective_ap_cost_with,
+    effective_gold_cost,
     extra_outcome_multiplier,
     forced_drop_from_buffs, forced_drop_item, formula_unlocked, load_char_names, load_item_catalog,
     load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis, workshop_prob_context,
@@ -643,3 +644,56 @@ fn probability_context_reads_dorms_and_room_resource_points() {
     assert_eq!(stored.point("bd_malist"), 64);
 }
 
+
+/// `workshop_formula_cost2`：同一技能两段——副产物概率 + 「N 以上配方 -X 心情」。
+#[test]
+fn cost2_combines_probability_and_threshold_cost() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let f12 = formulas.get("12").expect("formula 12");
+    let ctx = WorkshopProbContext::default();
+    // blemsh E2（cost2[000]）：精英材料概率 +40%，8 点以上 -4 → 12 号配方 8 点变 4 点。
+    let blemsh = active_buffs(&package, "char_423_blemsh", 90, 2, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost_with(&blemsh, f12, &ctx), 1_440_000);
+    assert!(
+        (extra_outcome_multiplier(&blemsh, f12, &ctx) - 1.4).abs() < 1e-9,
+        "概率段应乘 1.4"
+    );
+    // ju E2（cost2[111]）：概率 +80%，4 点以上 -2 → 8 点变 6 点。
+    let ju = active_buffs(&package, "char_4221_ju", 90, 2, "WORKSHOP", false);
+    assert_eq!(effective_ap_cost_with(&ju, f12, &ctx), 2_160_000);
+    assert!((extra_outcome_multiplier(&ju, f12, &ctx) - 1.8).abs() < 1e-9);
+}
+
+/// `workshop_formula_cost&dorm`：宿舍内心情低于 12 点的在岗干员达到 10 名才让 4 点档 -1。
+#[test]
+fn dorm_conditioned_cost_needs_ten_low_mood_chars() {
+    let Some((package, formulas)) = formulas() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    // formula 15 是 4 点心情的 W_EVOLVE 配方（formula 5 是 W_BUILDING，会被 F_EVOLVE 过滤）。
+    let f15 = formulas.get("15").expect("formula 15（4 点心情的精英材料）");
+    assert_eq!(f15.ap_cost, 1_440_000, "15 号配方原始心情消耗应为 4 点");
+    let ironmn = active_buffs(&package, "char_4072_ironmn", 90, 0, "WORKSHOP", false);
+    // 9 名低心情：未达门槛，保持 4 点。
+    let nine = WorkshopProbContext {
+        dorm_aps: vec![3_600_000; 9],
+        ..WorkshopProbContext::default()
+    };
+    assert_eq!(effective_ap_cost_with(&ironmn, f15, &nine), 1_440_000);
+    // 10 名低心情（10 点 < 12 点）：-1 点。
+    let ten = WorkshopProbContext {
+        dorm_aps: vec![3_600_000; 10],
+        ..WorkshopProbContext::default()
+    };
+    assert_eq!(effective_ap_cost_with(&ironmn, f15, &ten), 1_080_000);
+    // 心情 14 点（5,040,000 AP）不算「12 点以下」→ 不生效。
+    let high = WorkshopProbContext {
+        dorm_aps: vec![5_040_000; 10],
+        ..WorkshopProbContext::default()
+    };
+    assert_eq!(effective_ap_cost_with(&ironmn, f15, &high), 1_440_000);
+}

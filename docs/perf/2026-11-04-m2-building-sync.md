@@ -1540,3 +1540,44 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
   （仓库容量/他人生产力折算）、`manu_prod_spd_bd` 之外的资源点上限、`manu_token_prod_spd`（作业平台进驻发电站）等族。
 - `sSpeed` 是否也应收录资源点/宿舍等级类计数目前没有官方样本（真实存档里只有设施数量族写入 sSpeed）；
   本端按「设施数量族」口径实现并在模块文档记录该推断。
+
+## B 第十八切片：宿舍门槛成本与 cost2 两段回归
+
+`workshop_formula_cost&dorm` 此前与参考实现一致——`collect_cost_rules` 里凡描述含「宿舍内每有」的成本规则整条 `continue`，
+所以 ironmn 的「宿舍内每有 10 名心情 12 以下的干员时，心情消耗为 4 的配方心情消耗全部 -1」不会生效。
+`workshop_formula_cost2` 的两段（概率 + 「8 以上 -4」）本来就能被通用解析器拆开，但没有测试同时锁住两段。
+
+### 语义
+
+| 口径 | 规则 |
+| --- | --- |
+| 门槛解析 | `dorm_cost_condition(desc)`：「宿舍内每有」后第一个 tag 数字 = 步长 M，「名心情」后第一个 = 门槛 N（点数 ×360000 = raw AP） |
+| 生效条件 | `ctx.dorm_low_mood(N) >= M` 才让该成本规则参与求值，否则跳过（替代原先的无条件跳过） |
+| 上下文 API | `effective_ap_cost_with(buffs, formula, ctx)`；`effective_ap_cost` 用默认上下文委托，两参调用不变 |
+| 复用 | `plan_workshop_synthesis` 先构造一次 `prob_ctx`，成本与概率共用（去掉重复构造） |
+
+### 行为验证
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| blemsh E2 + formula 12 | 8 点 -4 → 1,440,000，概率 ×1.4 | 通过 |
+| ju E2 + formula 12 | 8 点 -2 → 2,160,000，概率 ×1.8 | 通过 |
+| ironmn + formula 15，宿舍 9 名 10 点心情 | 未达 10 名门槛 → 1,440,000 | 通过 |
+| ironmn + formula 15，宿舍 10 名 10 点心情 | -1 点 → 1,080,000 | 通过 |
+| ironmn + formula 15，宿舍 10 名 14 点心情 | 14 点 > 12 点门槛不计 → 1,440,000 | 通过 |
+
+注：formula 5/11 是 `W_BUILDING`，会被 `F_EVOLVE` 目标过滤，4 点精英材料要用 formula 15/16/17/18。
+
+### 测试与成本
+
+- rules `tests/workshop_synth.rs` 17→**19**（新增 `cost2_combines_probability_and_threshold_cost`、
+  `dorm_conditioned_cost_needs_ten_low_mood_chars`）。
+- 全仓 **401 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
+  （SMOKE OK、SMOKE-MULTI OK、SMOKE-RECOVERY OK recovered 821 ms、SMOKE-BUILDING OK startup 890 ms / identity 193,017 B → wire 27,915 B）。
+- `mood_bench`（release、真实存档）：同会话多次稳态落在 **0.335–0.971 ms/op**（首测受机器负载影响偏高）；
+  把本切片两个源文件 stash 掉的同机基线 **0.478**、恢复后复测 **0.335**。本切片只动加工站合成路径，
+  `recompute_char_scales` 没有代码变化，差异属于测量噪声（历史噪声带 0.276–0.477）。
+
+### 未覆盖
+
+- 仍未实现：任务事件、资源点生产端（约 50 条技能）、`&bd` 倍率族。

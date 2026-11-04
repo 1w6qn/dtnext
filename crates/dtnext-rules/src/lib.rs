@@ -62,7 +62,7 @@ pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,
 };
 pub use workshop_synth::{
-    apply_workshop_synthesis, effective_ap_cost, effective_gold_cost, extra_outcome_multiplier,
+    apply_workshop_synthesis, effective_ap_cost, effective_ap_cost_with, effective_gold_cost, extra_outcome_multiplier,
     forced_drop_from_buffs, forced_drop_item, formula_unlocked, load_char_names, load_item_catalog,
     load_workshop_bonus, load_workshop_formulas, plan_workshop_synthesis, synthesis_seed,
     workshop_prob_context, workshop_synthesis, ws_bonus_threshold, CharNameIndex, ExtraOutcomeItem,
