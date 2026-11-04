@@ -375,10 +375,22 @@
 > - 测试：contract `value_checks_run_inside_generated_parsers`、`crates/dtnext-net/tests/body_checks_http.rs`
 >   （400 body 字节、鉴权优先、128 字符通过长度检查后落到业务错误）。
 >
-> 仍未做：响应**编码器**生成（字段清单与运行时形状一致性已有，缺 JSON 编码约定与 pivot 校验）、
-> 枚举/跨字段校验（当前只有单字段范围/长度）、记录级/业务错误码枚举（`contracts/errors.json` 目前只覆盖传输层
-> 错误，业务 `result` 仍由 handler 手写）；162 条未匹配路径需要抓包或更强证据（`BindToResponse` 之外的调用点
-> 被 Cpp2Il 抹掉）。
+> **B 第十步（2026-11-05）：响应体编码器生成**. 响应信封从 shard 手写搬到契约：
+>
+> - `contracts/endpoints.json` 的 `response_layout.fields` 声明顶层字段顺序与种类：`i64`、`bool`、`json`（调用方
+>   给已序列化片段）、`delta`（brace-less 增量，运行时装花括号）。`contract-gen` 生成
+>   `dtnext_contract::response::<handler>_body(...) -> Vec<u8>`（当前 19 个端点）。
+> - 运行时 `dtnext_contract::encode::body(&[(&str, Part)])` 统一拼 `{"k":v,...}`，`EMPTY_DELTA` 给空增量；
+>   生成期 fail-closed：只有已实现端点可声明 layout、字段名去重、必须且只能有一个 delta 字段、
+>   声明为 client 的字段必须在客户端响应类里存在且种类相容（i64↔数值、bool↔bool、delta↔PlayerDataDelta）。
+> - `syncStatus` 的 `result:{}` 是客户端类没有的兼容字段（抓包实测），标 `source: compat`；
+>   `syncData`（需要 `user` 整段拼接）、login、server_time 仍手写，是仅剩的三个信封例外。
+> - `dtnext-shard` 的 19 个响应构造改调生成函数（`take_delta_part()` 提供 brace-less 增量），
+>   字节与旧实现逐字节一致（契约测试 `generated_response_bodies_match_the_legacy_wire_bytes` + 冒烟复核）。
+>
+> 仍未做：枚举/跨字段校验（当前只有单字段范围/长度）、记录级/业务错误码枚举（`contracts/errors.json` 目前只
+> 覆盖传输层错误，业务 `result` 仍由 handler 手写）；162 条未匹配路径需要抓包或更强证据（`BindToResponse`
+> 之外的调用点被 Cpp2Il 抹掉）。
 ### 6.3 生成质量验收
 
 1. 抓包中每个请求 body 都能被生成解码器解析（字段覆盖率报告）。
