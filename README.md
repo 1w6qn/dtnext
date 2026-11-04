@@ -551,7 +551,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 16 个）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
-## B：规则引擎（心情档位 changeScale）
+## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
 M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班后干员心情档位立即生效」——这是客户端
 渲染心情与 AP 累计速率的基础，也是此前明确的偏离项（换班后 `building.chars[].changeScale` 不重算）。
@@ -665,7 +665,23 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `costForce {W_EVOLVE, 2}`；mgllan → `costRe {W_BUILDING, 4, -2}`；crow → `cost {W_SKILL, 2, 1}`；
   lolxh → `costDevide {W_BUILDING, 4, 4}`；thorns → `recovery {W_BUILDING, 2, 0}`；blemsh → `goldFree.W_EVOLVE = 1`。
   随换班一起刷新（`recompute_char_scales` 末尾调用），分片层验证派驻/撤下/WAL 重放。
-- **尚未实现**（记录在模块文档偏离清单）：加工站配方级心情结算（apCost 通道）、宿舍计数型技能
+- **加工站合成**（`crates/dtnext-rules/src/workshop_synth.rs` + `/building/workshopSynthesis`）：配方表来自
+  `building_data.WorkshopFormulas`（68 条：`ItemId`/`Count`、`GoldCost` 手续费、`ApCost` 心情、`BuffType`、
+  `Costs` 材料、`RequireRooms`（房间类型位标志 + 曾达等级 + 房间数）、`RequireStages`（通关星数））。
+  解锁判定 `formula_unlocked` = 房间曾达等级/数量（`roomSlots` 计数 + `building.maxLevelReached` 合并）+
+  `dungeon.stages[stageId].state >= rank`；满配真实存档只有 6 条需要未通关主线的配方（63–68）未解锁。
+  心情/龙门币成本修正来自加工站干员的 WORKSHOP 技能描述（`心情消耗恒定为 N` 覆盖、`N 的配方全部 ±X`、
+  `N 以上的配方全部 ±X`、`N 以上的配方全部除以 D`、`减免龙门币消耗`），同组去 `[xxx]` 后缀取更高档、
+  `absolute` 优先、`Targets` 的 `F_*` 与配方 `BuffType`（`W_*`）逐条比对。合成本身是**确定性**的：
+  可合成次数按「材料成本 → 龙门币手续费 → 干员心情」依次钳制，扣材料/手续费/心情后加主产物
+  `count × 次数`；无进驻干员或涣散（`ap <= 0`）时技能不生效也不扣心情；`times <= 0`、未知配方、未解锁、
+  一件都合不起 → no-op（`results: null` + 空 delta）。响应 200 identity、无 ts：`{results, playerDataDelta}`，
+  `results = {type: 3 (MATERIAL), id, count: 合成次数}`。WAL `OP_WORKSHOP_SYNTHESIS(19)` 只记 `{formulaId, times}`，
+  重放逐字重算（不引入随机数）。真实存档验证：formula 1（碳 3112 ×2 + 800 金币 → 3131 ×1，心情 1 点）
+  3 次后 3112 1948→1942、3131 0→3、gold −2400；材料只够 2 次时按 2 次结算；formula 12（缺 30084）与
+  formula 68（缺主线）分别按「不可承担」「未解锁」no-op。**未实现**：副产物概率与 `ws_bonus` 蓄力（随机，
+  需先把结果写进 WAL）、`workshop_formula_recovery` 心情恢复计数、`workshop_formula_drop` 固定档位、任务事件。
+- **尚未实现**（记录在模块文档偏离清单）：合成副产物概率 / `ws_bonus` 蓄力 / 心情恢复计数（随机或计数型，需先落 WAL）、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
   `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` 判定不做：客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中。
@@ -740,11 +756,12 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   标了 `compat`——这条差异现在被数据记录，而不是埋在代码注释里。
 - 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`；
   `contract.ps1 -Report` 追加类型映射统计（348 路径 / 178 请求+响应 / 161 未匹配 / ground truth 13/13）。
-- 当前 21 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
+- 当前 24 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar/building-batchRestChar/
   building-changeManufactureSolution/building-buildRoom/building-upgradeRoom/building-completeUpgradeRoom/
   building-degradeRoom/building-useOnePresetQueue/building-addPresetQueue/building-deletePresetQueue/
-  building-editPresetQueue/building-changeBGM/building-setBuildingAssist 均已实现（21 个覆盖到客户端服务码）。
+  building-editPresetQueue/building-changeBGM/building-setBuildingAssist/building-workshopSynthesis
+  均已实现（22 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 - **客户端类型映射抽取（B 第四步）**：新增 `tools/type-map-gen`，扫客户端反编译树（Cpp2Il 产物：方法体被抹掉、
   调用点没有字面量，所以只靠路径/类名约定 + 极稀疏的 `BindToResponse<T>("path",…)` 字面量做证据），产出
@@ -951,9 +968,16 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   +0.05，官方存档 7 个房间实例反推）；真实存档重算 **0 写入**（identity 仍 193,017B）；计数型技能与
   `sSpeed`/`ignoreGlobalSpeed` 特殊分流房间、会客室线索速度整间跳过保留官方值；涣散/换人/换班热路径
   即时生效、WAL 重放保持）；6 rules 测试 + 1 分片测试
+- [x] 第二十三切片（B：规则引擎）：加工站合成 `/building/workshopSynthesis`（`building_data.WorkshopFormulas` 68 条；
+  解锁 = 房间类型位标志 + 曾达等级 + 房间数 + 主线星数，满配存档只有 63–68 未解锁；心情/龙门币成本按 WORKSHOP 技能
+  描述修正（`恒定为 N` 覆盖、`±X` 等值/阈值档、`除以 D`、`减免龙门币消耗`），同组取更高档且 absolute 优先；
+  合成确定性命中「材料 → 手续费 → 干员心情」依次钳制、无干员/涣散不扣心情；200 identity 无 ts，
+  `{results:{type:3,id,count:次数}}`，不可承担/未解锁 → `results:null` + 空 delta；真实存档 formula1 ×3
+  （3112 1948→1942、3131 0→3、gold −2400）、×1 第二单、formula12/68 no-op 全部复现；6 rules 测试 + 4 分片 + 4 HTTP 测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
-  OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST
+  OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
+  OP_WORKSHOP_SYNTHESIS（只记 `{formulaId, times}`，重放逐字重算不引入随机）
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
 - [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + rest 7 + preset 4 + preset_crud 7 + change_solution 6 + construction 8 +
   lifecycle 10 + reset 1、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4 + assign_char 5 +
@@ -962,8 +986,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 1、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 6、contract 50
-  （全仓 **349 passed / 0 failed / 65 suites**，提交前实测）
+  body_checks_http 3、rules room_speed 6 + workshop_synth 6、shard workshop_synthesis 4 +
+  net workshop_synthesis_http 4、contract 51
+  （全仓 **364 passed / 0 failed / 68 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -971,13 +996,16 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   第十二切片 preset-CRUD 段（judy 新 uid）：add 20-13ms（200、identity、无 ts、delta presetQueue 两组）、edit index 1 → [5,6,-1,-1,-1] 2-10ms、
   delete 别名 roomSlotId 8ms 回到一组、syncData 逐项核对、空体/缺 queue/同值 200 空 modified、5 种畸形 body 400 BAD_REQUEST、
   三路径无 secret 401；第十三切片 settings 段（kate 新 uid）：changeBGM 切曲 + 重复空 modified + 400 BGM_UNKNOWN、
-  setBuildingAssist 跨位迁移 + type 越界空 delta + 400 CHAR_INST_NOT_FOUND、syncData 持久化、5 种畸形 400、两路径 401
-  （startup 551-1230ms））
+  setBuildingAssist 跨位迁移 + type 越界空 delta + 400 CHAR_INST_NOT_FOUND、syncData 持久化、5 种畸形 400、两路径 401；
+  第十七段合成（leo 新 uid）：formula1 ×3 1948→1942/0→3/gold −2400 + syncData + 第二单 1940/4/5726306、
+  formula12（缺料）与 68（锁关）`results:null` 空 delta、6 种畸形 400、401
+  （startup 430-1230ms））
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：加工站配方级心情结算（`apCost` 通道）、`control_mp_*` 资源点家族与阈值类条件技能、
+- [ ] 规则引擎后续：合成副产物概率与 `ws_bonus` 蓄力（随机，需先把结果写进 WAL）、`workshop_formula_recovery`
+  心情恢复计数、`control_mp_*` 资源点家族与阈值类条件技能、
   中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` **判定不做**——
   客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍

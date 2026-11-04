@@ -74,6 +74,8 @@ pub enum Handler {
     UpgradeRoom,
     /// `use-one-preset-queue`
     UseOnePresetQueue,
+    /// `workshop-synthesis`
+    WorkshopSynthesis,
     /// `server-time`
     ServerTime,
     /// `use-item`
@@ -102,7 +104,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 23;
+pub const ENDPOINT_COUNT: usize = 24;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -126,6 +128,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/upgradeRoom", path: "/building/upgradeRoom", method: Method::Post, request: Some("BuildingUpgradeRoomRequest"), response: "BuildingUpgradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeRoom), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/useOnePresetQueue", path: "/building/useOnePresetQueue", method: Method::Post, request: Some("BuildingUsePresetQueueRequest"), response: "BuildingUsePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::UseOnePresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
 ];
@@ -266,7 +269,7 @@ pub mod surface {
         ServiceCode { code: "BUILDING_VISIT_BUILDING", path: "/building/visitBuilding", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "SOCIAL_VISIT_BUILDING", path: "/building/visitBuilding", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_WORKSHOP_FURN_DECOMPOSITE", path: "/building/workshopDecomposition", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_WORKSHOP_SYNTHESIS", path: "/building/workshopSynthesis", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_WORKSHOP_SYNTHESIS", path: "/building/workshopSynthesis", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "EDIT_NAME_CARD", path: "/businessCard/editNameCard", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "GET_OTHER_PLAYER_NAME_CARD", path: "/businessCard/getOtherPlayerNameCard", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "CAMP_BATTLE_FINISH", path: "/campaignV2/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -1315,6 +1318,25 @@ pub mod request {
         }
     }
 
+    /// /building/workshopSynthesis 的请求体（BuildingWorkshopSynthesisRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingWorkshopSynthesisRequest {
+        pub formula_id: String,
+        pub times: i64,
+    }
+
+    impl BuildingWorkshopSynthesisRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                formula_id: body.required_string(&["formulaId"])?,
+                times: body.required_i64(&["times"])?,
+            })
+        }
+    }
+
     /// /user/useItem 的请求体（UseItemRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseItemRequest {
@@ -1474,6 +1496,14 @@ pub mod response {
         ])
     }
 
+    /// /building/workshopSynthesis 的响应体（成功状态 200）。
+    pub fn workshop_synthesis_body(results: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("results", Part::Json(results)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/useItem 的响应体（成功状态 200）。
     pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -1483,5 +1513,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 19;
+    pub const RESPONSE_COUNT: usize = 20;
 }

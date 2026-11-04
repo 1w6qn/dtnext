@@ -131,6 +131,7 @@ const CASES: &[(&str, &str)] = &[
         "/building/editPresetQueue",
         r#"{"slotId":"slot_99","index":0,"charInstIdList":[11,-1,-1]}"#,
     ),
+    ("/building/workshopSynthesis", r#"{"formulaId":"1","times":1}"#),
 ];
 
 /// 服务里有意多发的键（客户端类未声明但协议需要）：(path, key) -> 证据。

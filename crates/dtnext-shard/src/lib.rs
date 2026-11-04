@@ -29,7 +29,7 @@ use bytes::Bytes;
 use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
-use dtnext_rules::{BuildingConstants, ManufactFormula, RuleError};
+use dtnext_rules::{BuildingConstants, ManufactFormula, RuleError, WorkshopFormula};
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
@@ -39,7 +39,7 @@ use persist::{
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
     OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_SET_BUILDING_ASSIST, OP_SETTLE_MANUFACTURE,
-    OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM,
+    OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -299,6 +299,14 @@ pub enum ShardRequest {
         item_id: String,
         inst_id: Option<String>,
         count: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：加工站合成（配方解锁 + 成本修正 + 确定性消耗；WAL op=19）。
+    WorkshopSynthesis {
+        uid: String,
+        now: i64,
+        formula_id: String,
+        times: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -627,6 +635,16 @@ fn run_shard(
                 let out = worker.use_item(&uid, now, &item_id, inst_id.as_deref(), count);
                 let _ = reply.send(out);
             }
+            ShardRequest::WorkshopSynthesis {
+                uid,
+                now,
+                formula_id,
+                times,
+                reply,
+            } => {
+                let out = worker.workshop_synthesis(&uid, now, &formula_id, times);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -650,6 +668,8 @@ struct ShardWorker {
     package: Option<Arc<Package>>,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
+    /// 内容包里的加工站配方（B：加工站合成）；缺包时为空表，合成 no-op。
+    workshop_formulas: HashMap<String, WorkshopFormula>,
     /// 基建顶层常数（M2 被动结算：充能恢复、信赖）；缺包时用内置默认值。
     building_constants: BuildingConstants,
     max_players: usize,
@@ -694,10 +714,15 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_building_constants)
             .unwrap_or_default();
+        let workshop_formulas = package
+            .as_deref()
+            .map(dtnext_rules::load_workshop_formulas)
+            .unwrap_or_default();
         Self {
             seed,
             package,
             manufact_formulas,
+            workshop_formulas,
             building_constants,
             max_players,
             players: HashMap::new(),
@@ -1058,6 +1083,30 @@ impl ShardWorker {
         player.use_item_response(now, item_id, inst_id, count)
     }
 
+    /// 模块 #2：/building/workshopSynthesis（先写 WAL，再合成，响应带 results + delta）。
+    fn workshop_synthesis(
+        &mut self,
+        uid: &str,
+        now: i64,
+        formula_id: &str,
+        times: i64,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "formulaId": formula_id,
+            "times": times,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_WORKSHOP_SYNTHESIS, &payload);
+        let formulas = &self.workshop_formulas;
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .workshop_synthesis_response(formula_id, times, formulas, package.as_deref())
+            .map_err(ShardError::from)
+    }
+
     /// 取玩家；不存在则先从持久化状态物化（快照/cold/种子 + 尾部 WAL 重放）。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
         self.access_seq += 1;
@@ -1072,6 +1121,7 @@ impl ShardWorker {
                         &self.seed,
                         self.package.as_ref(),
                         &self.manufact_formulas,
+                        &self.workshop_formulas,
                         &self.building_constants,
                         uid,
                     )
@@ -1135,6 +1185,7 @@ impl ShardWorker {
             seed,
             package,
             manufact_formulas,
+            workshop_formulas,
             building_constants,
             players,
             store,
@@ -1181,6 +1232,7 @@ impl ShardWorker {
                 seed,
                 package.as_ref(),
                 manufact_formulas,
+                workshop_formulas,
                 building_constants,
                 uid,
             )?;
@@ -1287,6 +1339,7 @@ impl ShardStore {
         seed: &PlayerSeed,
         package: Option<&Arc<Package>>,
         formulas: &HashMap<String, ManufactFormula>,
+        workshop_formulas: &HashMap<String, WorkshopFormula>,
         constants: &BuildingConstants,
         uid: &str,
     ) -> Result<PlayerState> {
@@ -1320,7 +1373,14 @@ impl ShardStore {
         if let Some(records) = self.pending.remove(uid) {
             for record in records {
                 if record.seq >= base_seq {
-                    apply_record(package, formulas, constants, &mut state, &record);
+                    apply_record(
+                        package,
+                        formulas,
+                        workshop_formulas,
+                        constants,
+                        &mut state,
+                        &record,
+                    );
                 }
             }
         }
@@ -1337,6 +1397,7 @@ impl ShardStore {
 fn apply_record(
     package: Option<&Arc<Package>>,
     formulas: &HashMap<String, ManufactFormula>,
+    workshop_formulas: &HashMap<String, WorkshopFormula>,
     constants: &BuildingConstants,
     state: &mut PlayerState,
     record: &Record,
@@ -1446,6 +1507,50 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay settleManufacture failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_WORKSHOP_SYNTHESIS => {
+            let Some(package) = package else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay workshopSynthesis without a content package; skipping"
+                );
+                return;
+            };
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay workshopSynthesis payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let formula_id = payload
+                .get("formulaId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let times = payload
+                .get("times")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            if let Err(err) = dtnext_rules::workshop_synthesis(
+                state,
+                workshop_formulas,
+                package.as_ref(),
+                formula_id,
+                times,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay workshopSynthesis failed; skipping (original request did not apply)"
                 );
             }
         }
@@ -2152,6 +2257,56 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::settle_manufacture_body(outcome.rooms as i64, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/workshopSynthesis —— 合成，响应 {results, playerDataDelta}。
+    ///
+    /// `results` 在无实际合成时为 `null`（与参考实现一致），成功时为 `{type:3,id,count}`
+    /// （`3` = `ItemType.MATERIAL`，`count` 是合成次数而不是产物总数）。
+    fn workshop_synthesis_response(
+        &mut self,
+        formula_id: &str,
+        times: i64,
+        formulas: &HashMap<String, WorkshopFormula>,
+        package: Option<&Package>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let Some(package) = package else {
+            // 没有内容包就没有配方表，按 no-op 返回（保持客户端交互不报错）。
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::workshop_synthesis_body(b"null", EMPTY_DELTA)),
+                gzip: false,
+            });
+        };
+        let outcome = dtnext_rules::workshop_synthesis(
+            &mut self.player,
+            formulas,
+            package,
+            formula_id,
+            times,
+        )?;
+        tracing::info!(
+            formula = formula_id,
+            applied = outcome.applied,
+            ap_cost = outcome.ap_cost_per,
+            gold_cost = outcome.gold_cost_per,
+            "workshopSynthesis applied"
+        );
+        let results = match (&outcome.item_id, outcome.applied) {
+            (Some(item_id), applied) if applied > 0 => {
+                let bundle = serde_json::json!({
+                    "type": 3,
+                    "id": item_id,
+                    "count": applied,
+                });
+                serde_json::to_vec(&bundle).unwrap_or_else(|_| b"null".to_vec())
+            }
+            _ => b"null".to_vec(),
+        };
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::workshop_synthesis_body(&results, part.as_bytes())),
             gzip: false,
         })
     }

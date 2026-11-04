@@ -1100,3 +1100,72 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 - 基础系数是**反推值**而非数据表字段（内容包没有该常量）；若日后发现官方改口径，只需改 `room_speed.rs` 常量。
 - 计数型技能（每 N 个/每间/每条…）与 sSpeed 特殊分流未建模，这些房间永远保留官方值（换班后会短暂陈旧）。
 - 中枢 `hire.spUp{base,up}` / `sSpeed` / `roomSpeed` 判定不做：客户端反编译树全树搜索 spUp/roomSpeed/speedUp 零命中。
+
+## B 第十切片：加工站合成（`/building/workshopSynthesis`）
+
+### 契约
+
+| 项 | 值 |
+| --- | --- |
+| 路径 / 方法 | `POST /building/workshopSynthesis`（服务码 `BUILDING_WORKSHOP_SYNTHESIS`） |
+| 请求（客户端类） | `BuildingWorkshopSynthesisRequest { formulaId: string, times: int }` |
+| 响应（客户端类） | `BuildingWorkshopSynthesisResponse`（`results` + `playerDataDelta`） |
+| HTTP / 编码 | 200、identity（不 gzip）、无 `ts` |
+| WAL | `OP_WORKSHOP_SYNTHESIS(19)`，payload `{formulaId, times}` |
+
+### 语义（`crates/dtnext-rules/src/workshop_synth.rs`）
+
+- 只有**确定性**部分：配方解锁、成本修正（心情 + 龙门币）、材料/手续费/心情扣减、主产物增加。
+- 可合成次数 `affordable = min(times, 材料上限, 手续费上限, 心情上限)`；`0` → no-op（`results: null` + 空 delta）。
+- 主产物 `inventory[itemId] += count × affordable`；`results = {type: 3, id: itemId, count: affordable}`
+  （`count` 是**次数**，不是件数——与参考实现一致）。
+- 无进驻干员或涣散（`ap <= 0`）时成本技能不生效、也不扣心情，仍按基础成本结算。
+- 未做：副产物概率、`ws_bonus` 蓄力、`workshop_formula_recovery` 心情恢复计数、`workshop_formula_drop`、任务事件。
+
+### 成本修正实测（内容包 68 条配方 + 真实存档技能）
+
+| 加工站干员 | 技能 | 基线 formula 12（`ApCost 2 880 000`、`GoldCost` 1 000） |
+| --- | --- | --- |
+| 无干员 | — | 2 880 000 / 1 000 |
+| `char_311_mudrok` | `workshop_formula_cost4[000]` 恒定为 2 | **720 000** / 1 000 |
+| `char_248_mgllan` | `workshop_formula_cost[000]` 4 以上 −2 | **2 160 000** / 1 000 |
+| `char_4067_lolxh` | `workshop_formula_lolxh[000]` ÷4 | **720 000** / 1 000 |
+| `char_423_blemsh` | `workshop_formula_free[000]` 减免龙门币（`W_EVOLVE`） | 2 880 000 / **0** |
+| `char_421_crow` | `workshop_formula_cost3[000]`（`W_SKILL`） | 2 880 000 / 1 000（不命中 `W_EVOLVE`） |
+
+### 真实存档验证（`/building/workshopSynthesis`，TS 冻结）
+
+| 场景 | 结果 |
+| --- | --- |
+| formula 1 ×3（3112 碳 1948，gold 5 729 506） | 3112 → **1942**、3131 → **3**、gold → **5 727 106**、干员心情 −1 点 |
+| 紧接 formula 1 ×1 | 3112 → **1940**、3131 → **4**、gold → **5 726 306** |
+| formula 12（缺 30084） | `results: null` + 空 `modified` |
+| formula 68（需 `main_17-10` 未通关） | `results: null` + 空 `modified` |
+| 材料只够 2 次时 ×9 | `count = 2`（钳制到材料上限） |
+| 空 body / 缺 `formulaId` / 缺 `times` / `times` 非数字 / 非 JSON | 400 `BAD_REQUEST` |
+
+### 测试
+
+- `crates/dtnext-rules/tests/workshop_synth.rs` 6 个（68 条配方与解锁、7 个干员成本修正、扣减、钳制、no-op、无干员）。
+- `crates/dtnext-shard/tests/workshop_synthesis.rs` 4 个（results + delta、不可承担、无干员、kill -9 后 WAL 重放）。
+- `crates/dtnext-net/tests/workshop_synthesis_http.rs` 4 个（200 identity、钳制、6 种畸形 400、401）。
+- 契约测试 51（`workshop_synthesis_endpoint_is_wired`、legacy wire bytes 含 `workshop_synthesis_body`）。
+- `scripts/smoke-building.ps1` 第 17 段（leo uid）：formula1 ×3 / ×1、formula 12/68 no-op、6 种畸形 400、401；
+  **SMOKE-BUILDING OK**（startup 430–1087 ms，合成 ×3 16–28 ms）。
+- 全仓 **364 passed / 0 failed / 68 suites**。
+
+### 单次响应（debug、`frozen_time = 1 760 000 000`、单连接 HttpClient）
+
+| 请求 | p50 | p90 | p99 | 响应体 |
+| --- | --- | --- | --- | --- |
+| `GET /general/v1/server_time`（基线） | 1.507 ms | — | — | 40 B |
+| 首次合成（玩家首次物化） | 69.024 ms | — | — | 151 B |
+| formula 1 ×1（成功，n=30） | 1.393 ms | 1.922 ms | 2.629 ms | 151 B |
+| formula 12（材料不足，n=30） | 1.354 ms | 1.579 ms | 1.959 ms | 63 B |
+| 畸形 body（400，n=30） | 0.636 ms | 0.885 ms | 5.693 ms | 48 B |
+
+### 偏离 / 未实现
+
+- 参考实现里 `formulaId` 缺失会回退到 `rooms.MANUFACTURE[slot].formulaId`（它自己的 bug）——本端不复制。
+- 副产物概率、`ws_bonus` 蓄力、心情恢复计数、任务事件均未做；这些都需要先把随机结果写进 WAL 再重放。
+- `nian` 的「相应配方全部 +2」类技能不投影成本（保持基础值），与参考实现的未覆盖范围一致。

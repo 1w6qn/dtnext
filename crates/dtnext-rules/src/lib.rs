@@ -13,6 +13,7 @@ pub mod room;
 pub mod room_speed;
 pub mod settings;
 pub mod workshop;
+pub mod workshop_synth;
 
 pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
@@ -53,6 +54,10 @@ pub use settings::{
 
 pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,
+};
+pub use workshop_synth::{
+    effective_ap_cost, effective_gold_cost, formula_unlocked, load_workshop_formulas,
+    workshop_synthesis, FormulaCost, SynthesisOutcome, UnlockRoom, UnlockStage, WorkshopFormula,
 };
 
 
