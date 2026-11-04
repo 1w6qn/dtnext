@@ -91,6 +91,17 @@
       "source": "client-observed"
     },
     {
+      "service": "building/assignChar",
+      "path": "/building/assignChar",
+      "method": "POST",
+      "request": "AssignCharRequest",
+      "response": "AssignCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "state": "implemented",
+      "source": "client-observed"
+    },
+    {
       "service": "user/useItem",
       "path": "/user/useItem",
       "method": "POST",

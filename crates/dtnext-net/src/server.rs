@@ -175,6 +175,30 @@ async fn handle(
                 .await;
                 return Ok(shard_response(out));
             }
+            "/building/assignChar" => {
+                let Some(uid) = uid else {
+                    return Ok(unauthorized());
+                };
+                let Some((room_slot_id, char_inst_ids)) = parse_assign_char(&body) else {
+                    return Ok(json_status(
+                        StatusCode::BAD_REQUEST,
+                        "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}"
+                            .as_bytes()
+                            .to_vec(),
+                    ));
+                };
+                let now = clock.server_time_seconds();
+                let uid_for_shard = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::AssignChar {
+                    uid: uid_for_shard,
+                    now,
+                    room_slot_id,
+                    char_inst_ids,
+                    reply,
+                })
+                .await;
+                return Ok(shard_response(out));
+            }
             "/user/useItem" => {
                 let Some(uid) = uid else {
                     return Ok(unauthorized());
@@ -264,6 +288,29 @@ fn parse_settle_manufacture(body: &[u8]) -> Option<(Vec<String>, i64)> {
         _ => return None,
     };
     Some((room_slot_ids, supplement))
+}
+
+/// 解析 assignChar 请求体：{roomSlotId: string, charInstIdList: number[]}。
+///
+/// 参考实现缺字段时返回业务错误 {result:1}；这里按 M0 的错误表返回 400（字段确实非法），
+/// 未知房间槽位则交给规则层做 200 空 delta 的兼容处理。
+fn parse_assign_char(body: &[u8]) -> Option<(String, Vec<i64>)> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let room_slot_id = value
+        .get("roomSlotId")
+        .and_then(|item| item.as_str())?
+        .to_string();
+    let list = value.get("charInstIdList")?.as_array()?;
+    let mut char_inst_ids = Vec::with_capacity(list.len());
+    for item in list {
+        let id = match item {
+            serde_json::Value::Number(number) => number.as_i64()?,
+            serde_json::Value::String(text) => text.parse().ok()?,
+            _ => return None,
+        };
+        char_inst_ids.push(id);
+    }
+    Some((room_slot_id, char_inst_ids))
 }
 
 fn auth_uid(req: &Request<Incoming>) -> Option<String> {

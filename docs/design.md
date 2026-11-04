@@ -512,7 +512,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 + 第二 + 第三 + 第四切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 + 第二 + 第三 + 第四 + 第五切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -523,7 +523,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 总 59,558 rps（见 docs/perf/2026-11-04-m2-building-sync.md）。
 > 实时时钟口径（每秒被动结算 + 缓存每秒失效）下，单玩家每秒 building/sync 的 CPU 成本约 3.5ms
 > （被动结算 1.5-2ms、房间 0.3ms、delta 编码 0.8-1.4ms、gzip 0.3-0.5ms），即单分片线程约 285 玩家 @1Hz；
-> 500 玩家 1Hz 轮询实测 p99 7.4ms（单请求延迟），需要更多分片数扛更高并发。房间交互端点与线索结算属后续切片。
+> 500 玩家 1Hz 轮询实测 p99 7.4ms（单请求延迟），需要更多分片数扛更高并发。
+> 第五切片 /building/assignChar 是第一个房间交互端点：容量取 building_data.Rooms[roomId].Phases[level-1].MaxStationedNum，
+> 超编/未知槽/训练锁返回 200 + 空 delta（不写状态），TRAINING 同步 trainer/trainee 的 state/targetSkill/speed，
+> 响应只带变化路径（identity、无 ts），WAL 先写 OP_ASSIGN_CHAR 再改状态。这类端点不进入吞吐门槛口径：
+> 客户端按操作触发（非轮询），且变更本身很小。宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、
+> 其余 63 个 building POST 端点与线索结算属后续切片。
 
 ### 12.2 容量推算
 

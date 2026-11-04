@@ -22,6 +22,13 @@
 #      0, processPoint 0, inventory 3003 +99; bad secret and no auth -> 401; settle
 #      stays identity JSON (no gzip/ts), {} settles 0 rooms, invalid JSON -> 400 and
 #      supplement counts the requested slot list length (unknown slotId skipped).
+#   8) assignChar: dave (fresh uid) assigns [11,-1,-1,-1,-1] to dorm slot_3 -> path
+#      delta moves 11 out of manufacture slot_15 ([141,-1,22]); syncData persists it;
+#      repeating the same body is an empty delta; over-capacity slot_25 (4 ids vs
+#      MaxStationedNum 3) and unknown slot_99 stay empty deltas; training slot_13
+#      [170,307] syncs the roster (clears them from CONTROL slot_34) and sets
+#      trainer/trainee (state 3, targetSkill -1, speed 1); malformed bodies -> 400
+#      code BAD_REQUEST; missing secret -> 401.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -146,6 +153,13 @@ function Get-JsonChild($Obj, [string]$Name, [string]$Ctx) {
     $prop = $Obj.PSObject.Properties[$Name]
     if ($null -eq $prop) { throw ("missing " + $Ctx + "." + $Name) }
     return $prop.Value
+}
+
+# Walk a dotted property path (throws with context when a level is missing).
+function Get-PathChild($Obj, [string]$Path, [string]$Ctx) {
+    $cur = $Obj
+    foreach ($seg in $Path.Split('.')) { $cur = Get-JsonChild $cur $seg $Ctx }
+    return $cur
 }
 
 function Parse-JsonBytes([byte[]]$Bytes, [string]$Ctx) {
@@ -555,6 +569,106 @@ snapshot_interval_ms = 0
     Assert-True ($anonKeys -eq $settleAnonKeys) "unauthenticated envelope keys differ: settle [$settleAnonKeys] vs sync [$anonKeys]"
     Assert-Num $settleAnonBody.status 401 'unauthenticated settleManufacture body status'
     Write-Step "settle ok: alice stop state=0 formula-empty inv3003 $aliceInvBefore->$settleAliceInv; carol refill state=1 remain=$settleHarvest inv3003 $carolInvBefore->$($carolInvBefore + $settleHarvest)"
+
+    # ---- 8) assignChar: roster delta, idempotency, capacity, training, errors --
+    # Seed room slots used below:
+    #   slot_3  DORMITORY   L5 [-1,-1,-1,-1,-1]
+    #   slot_15 MANUFACTURE L3 [141,11,22]
+    #   slot_25 MANUFACTURE L3 [249,198,295] (capacity 3; see building_data.Rooms)
+    #   slot_13 TRAINING    L3 [129,253] (trainer 129, trainee 253 state 2)
+    #   slot_34 CONTROL     L5 [170,307,190,128,278]
+    Write-Step 'assignChar: dave slot_3 <- [11,-1,-1,-1,-1] (11 leaves slot_15)'
+    $dave = Login 'dave'
+    Assert-True ($dave.result -eq 0 -and $dave.uid -eq 'dave') "dave login: $($dave | ConvertTo-Json -Compress)"
+    $authDave = @{ uid = 'dave'; secret = '1'; seqnum = '1' }
+
+    $assign1 = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_3","charInstIdList":[11,-1,-1,-1,-1]}' $authDave
+    Assert-True ($assign1.Status -eq 200) "dave assignChar status $($assign1.Status) (body: $(Body-Snippet $assign1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($assign1.ContentEncoding)) "assignChar response must stay identity (Content-Encoding '$($assign1.ContentEncoding)')"
+    Assert-True (-not ($assign1.Bytes.Length -ge 2 -and $assign1.Bytes[0] -eq 0x1f -and $assign1.Bytes[1] -eq 0x8b)) 'assignChar response body has gzip magic'
+    $assign1Body = Parse-JsonBytes $assign1.Bytes 'dave assignChar'
+    Assert-True ($null -eq $assign1Body.PSObject.Properties['ts']) 'assignChar response unexpectedly has a ts field'
+    $assign1Slots = Get-PathChild $assign1Body 'playerDataDelta.modified.building.roomSlots' 'assignChar delta'
+    $slot3Ids = @((Get-JsonChild $assign1Slots 'slot_3' 'assignChar roomSlots').charInstIds)
+    Assert-True (($slot3Ids -join ',') -eq '11,-1,-1,-1,-1') "assignChar slot_3.charInstIds = [$($slot3Ids -join ',')] (expected 11,-1,-1,-1,-1)"
+    $slot15Ids = @((Get-JsonChild $assign1Slots 'slot_15' 'assignChar roomSlots').charInstIds)
+    Assert-True (($slot15Ids -join ',') -eq '141,-1,22') "assignChar slot_15.charInstIds = [$($slot15Ids -join ',')] (expected 141,-1,22; 11 moved out)"
+
+    # Next full sync must show the same roster (the interaction delta is a path patch).
+    $syncD0 = Send-Raw '/account/syncData' '{"platform":2}' $authDave
+    Assert-True ($syncD0.Status -eq 200) "dave syncData status $($syncD0.Status)"
+    $syncD0Body = Parse-JsonBytes $syncD0.Bytes 'dave syncData'
+    $daveSlot3 = @((Get-PathChild $syncD0Body 'user.building.roomSlots.slot_3' 'dave syncData').charInstIds)
+    $daveSlot15 = @((Get-PathChild $syncD0Body 'user.building.roomSlots.slot_15' 'dave syncData').charInstIds)
+    Assert-True (($daveSlot3 -join ',') -eq '11,-1,-1,-1,-1') "dave syncData slot_3 = [$($daveSlot3 -join ',')] (expected 11,-1,-1,-1,-1)"
+    Assert-True (($daveSlot15 -join ',') -eq '141,-1,22') "dave syncData slot_15 = [$($daveSlot15 -join ',')] (expected 141,-1,22)"
+
+    # Repeating the identical assignment is a no-op -> empty modified with no version bump.
+    $assign2 = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_3","charInstIdList":[11,-1,-1,-1,-1]}' $authDave
+    Assert-True ($assign2.Status -eq 200) "repeated assignChar status $($assign2.Status)"
+    $assign2Body = Parse-JsonBytes $assign2.Bytes 'dave repeated assignChar'
+    $assign2Modified = Get-PathChild $assign2Body 'playerDataDelta.modified' 'repeated assignChar'
+    Assert-True (@($assign2Modified.PSObject.Properties).Count -eq 0) "repeated assignChar modified should be empty, got $($assign2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # Over capacity: slot_25 is a L3 manufacture room -> MaxStationedNum 3, so 4 ids reject.
+    $assign3 = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_25","charInstIdList":[11,22,33,44]}' $authDave
+    Assert-True ($assign3.Status -eq 200) "over-capacity assignChar status $($assign3.Status) (business rejects stay 200)"
+    $assign3Body = Parse-JsonBytes $assign3.Bytes 'dave over-capacity assignChar'
+    $assign3Modified = Get-PathChild $assign3Body 'playerDataDelta.modified' 'over-capacity assignChar'
+    Assert-True (@($assign3Modified.PSObject.Properties).Count -eq 0) "over-capacity assignChar modified should be empty, got $($assign3Body | ConvertTo-Json -Compress -Depth 8)"
+
+    $syncD1 = Send-Raw '/account/syncData' '{"platform":2}' $authDave
+    Assert-True ($syncD1.Status -eq 200) "dave syncData after over-capacity status $($syncD1.Status)"
+    $syncD1Body = Parse-JsonBytes $syncD1.Bytes 'dave syncData after over-capacity'
+    $slot25Ids = @((Get-PathChild $syncD1Body 'user.building.roomSlots.slot_25' 'dave syncData').charInstIds)
+    Assert-True (($slot25Ids -join ',') -eq '249,198,295') "dave syncData slot_25 = [$($slot25Ids -join ',')] (expected unchanged 249,198,295)"
+
+    # Unknown slot id: silent no-op with an empty delta.
+    $assign4 = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_99","charInstIdList":[11,-1,-1,-1,-1]}' $authDave
+    Assert-True ($assign4.Status -eq 200) "unknown-slot assignChar status $($assign4.Status)"
+    $assign4Body = Parse-JsonBytes $assign4.Bytes 'dave unknown-slot assignChar'
+    $assign4Modified = Get-PathChild $assign4Body 'playerDataDelta.modified' 'unknown-slot assignChar'
+    Assert-True (@($assign4Modified.PSObject.Properties).Count -eq 0) "unknown-slot assignChar modified should be empty, got $($assign4Body | ConvertTo-Json -Compress -Depth 8)"
+
+    # Training room: [trainer, trainee] = [170, 307]; both leave CONTROL slot_34.
+    Write-Step 'assignChar: dave training slot_13 <- [170,307] (roster + trainer/trainee)'
+    $assign5 = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_13","charInstIdList":[170,307]}' $authDave
+    Assert-True ($assign5.Status -eq 200) "training assignChar status $($assign5.Status) (body: $(Body-Snippet $assign5.Bytes))"
+    $assign5Body = Parse-JsonBytes $assign5.Bytes 'dave training assignChar'
+    $assign5Slots = Get-PathChild $assign5Body 'playerDataDelta.modified.building.roomSlots' 'training assignChar delta'
+    $trSlot13 = @((Get-JsonChild $assign5Slots 'slot_13' 'training roomSlots').charInstIds)
+    Assert-True (($trSlot13 -join ',') -eq '170,307') "training slot_13.charInstIds = [$($trSlot13 -join ',')] (expected 170,307)"
+    $ctrlSlot34 = @((Get-JsonChild $assign5Slots 'slot_34' 'training roomSlots').charInstIds)
+    Assert-True (($ctrlSlot34 -join ',') -eq '-1,-1,190,128,278') "training assign cleared 170/307 from slot_34: [$($ctrlSlot34 -join ',')] (expected -1,-1,190,128,278)"
+
+    $syncD2 = Send-Raw '/account/syncData' '{"platform":2}' $authDave
+    Assert-True ($syncD2.Status -eq 200) "dave syncData after training assign status $($syncD2.Status)"
+    $syncD2Body = Parse-JsonBytes $syncD2.Bytes 'dave syncData after training assign'
+    $trSlot13Persisted = @((Get-PathChild $syncD2Body 'user.building.roomSlots.slot_13' 'dave syncData').charInstIds)
+    Assert-True (($trSlot13Persisted -join ',') -eq '170,307') "persisted training slot_13 = [$($trSlot13Persisted -join ',')] (expected 170,307)"
+    Assert-Num (Get-PathChild $syncD2Body 'user.building.rooms.TRAINING.slot_13.trainer.charInstId' 'dave syncData TRAINING') 170 'persisted TRAINING trainer.charInstId'
+    Assert-Num (Get-PathChild $syncD2Body 'user.building.rooms.TRAINING.slot_13.trainer.state' 'dave syncData TRAINING') 3 'persisted TRAINING trainer.state'
+    Assert-Num (Get-PathChild $syncD2Body 'user.building.rooms.TRAINING.slot_13.trainee.charInstId' 'dave syncData TRAINING') 307 'persisted TRAINING trainee.charInstId'
+    Assert-Num (Get-PathChild $syncD2Body 'user.building.rooms.TRAINING.slot_13.trainee.state' 'dave syncData TRAINING') 3 'persisted TRAINING trainee.state'
+    Assert-Num (Get-PathChild $syncD2Body 'user.building.rooms.TRAINING.slot_13.trainee.targetSkill' 'dave syncData TRAINING') -1 'persisted TRAINING trainee.targetSkill'
+    Assert-Num (Get-PathChild $syncD2Body 'user.building.rooms.TRAINING.slot_13.trainee.speed' 'dave syncData TRAINING') 1 'persisted TRAINING trainee.speed'
+
+    # Malformed bodies -> 400 with code BAD_REQUEST (auth is checked first).
+    Write-Step 'assignChar: malformed bodies -> 400 BAD_REQUEST'
+    foreach ($badAssignBody in @(
+        '{"roomSlotId":"slot_3"}',
+        '{"roomSlotId":"slot_3","charInstIdList":"not-an-array"}'
+    )) {
+        $badAssign = Send-Raw '/building/assignChar' $badAssignBody $authDave
+        Assert-True ($badAssign.Status -eq 400) "malformed assignChar body '$badAssignBody' status $($badAssign.Status) (expected 400)"
+        $badAssignJson = Parse-JsonBytes $badAssign.Bytes 'malformed assignChar body'
+        Assert-Num (Get-JsonChild $badAssignJson 'status' 'malformed assignChar body') 1 'malformed assignChar body status field'
+        $badAssignCode = Get-JsonChild $badAssignJson 'code' 'malformed assignChar body'
+        Assert-True ($badAssignCode -eq 'BAD_REQUEST') "malformed assignChar body code = '$badAssignCode' (expected BAD_REQUEST)"
+    }
+    $assignAnon = Send-Raw '/building/assignChar' '{"roomSlotId":"slot_3","charInstIdList":[11,-1,-1,-1,-1]}' @{ uid = 'dave'; seqnum = '1' }
+    Assert-True ($assignAnon.Status -eq 401) "unauthenticated assignChar status $($assignAnon.Status) (expected 401)"
+    Write-Step 'assign ok: slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22]; idempotent/capacity/slot_99 empty delta; training trainer=170 trainee=307 state=3; 400/401 ok'
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -563,7 +677,9 @@ snapshot_interval_ms = 0
         "settle alice: stop state 0 formula empty inv3003 +$settleHarvest; " +
         "settle carol: refill state 1 remain=$settleHarvest output 0 process 0 inv3003 +$settleHarvest; " +
         "settle contract: identity/no-ts, empty=0, invalid=400, mixed supplement=2; " +
-        "settle 401 bad-secret/anon ok; startup=$($startupMs) ms"
+        "settle 401 bad-secret/anon ok; " +
+        "assign: slot_3 [11,-1,-1,-1,-1] slot_15 [141,-1,22] idempotent+capacity+slot_99 empty delta, training 170/307 state 3, 400 BAD_REQUEST, 401 anon; " +
+        "startup=$($startupMs) ms"
 }
 catch {
     $fail = $_.Exception.Message

@@ -6,6 +6,7 @@
 pub mod accrue;
 pub mod item;
 pub mod manufacture;
+pub mod room;
 
 pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
@@ -16,6 +17,8 @@ pub use manufacture::{
     accrue_manufacture, load_manufact_formulas, settle_manufacture, ManufactCost, ManufactFormula,
     ManufactureAccrual, SettleOutcome, MANUFACT_INPUT_CAPACITY,
 };
+pub use room::{assign_char, room_capacity, AssignOutcome, AssignReject};
+
 
 /// 规则错误：映射到旧实现的三层错误响应（GameError → 400 + code，内部错误 → 500）。
 #[derive(Debug, Clone)]

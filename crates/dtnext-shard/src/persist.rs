@@ -38,6 +38,8 @@ pub const OP_USE_ITEM: u16 = 2;
 pub const OP_BUILDING_SYNC: u16 = 3;
 /// WAL 操作码：building/settleManufacture（payload = {roomSlotIdList,supplement}，ts=请求 now）。
 pub const OP_SETTLE_MANUFACTURE: u16 = 4;
+/// WAL 操作码：building/assignChar（payload = {roomSlotId,charInstIdList}，ts=请求 now）。
+pub const OP_ASSIGN_CHAR: u16 = 5;
 
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";
