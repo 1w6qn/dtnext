@@ -1,4 +1,4 @@
-# M2 /building/sync：第一 + 第二 + 第三切片实测
+# M2 building 模块：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻实测
 
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
@@ -83,8 +83,10 @@
 
 ## 尚未做（M2 后续切片）
 
-- 房间交互端点（放置/收取/升级等 63 个 building 域端点，见 docs/data/03-protocol.md:58）。
-- 线索（clue）结算；发电站 buff 技能解析（labor.buffSpeed 重算）。
+- 其余房间交互端点（buildRoom/upgradeRoom/completeUpgradeRoom/degradeRoom/batchChangeWorkChar/batchRestChar/
+  accelerateOrder/deliveryOrder/settleSale/changeManufactureSolution/clue 系列等，总共 64 个 building POST 端点，见
+  docs/data/03-protocol.md:58）；`/building/assignChar` 已在第五切片实现。
+- 线索（clue）结算；发电站 buff 技能解析（labor.buffSpeed 重算）；宿舍心情互换与换班后 changeScale 重算。
 - 缓存 key 目前是 (ts, version)；事件驱动的失效（如生产完成）要等结算接入。
 - 生产累计依赖房间自维护的 lastUpdateTime（存档里的 saveTime/tailTime 是相对值，不可用）；信任客户端回写的 time 字段。
 
@@ -182,3 +184,33 @@
   与分片数线性扩展；500 玩家 1Hz 只需约 2 个分片线程。冻结口径的 59.5k rps 是缓存命中吞吐，两者不要混用。
 - 后续优化方向：跳过无变化 baseline 的写入（276 个 changeScale=0 干员的 lastApAddTime）、
   按分区缓存编码结果、事件驱动失效替代每秒全量重编码（生产完成时才需要完整 building）。
+
+## 第五切片：干员派驻（/building/assignChar）
+
+第一个房间交互端点（客户端点击派驻触发，不是轮询），因此不进入吞吐门槛口径，只记录单次成本与响应形状。
+
+- 契约：`POST /building/assignChar`，请求 `{ roomSlotId: string, charInstIdList: number[] }`；
+  响应 `{"playerDataDelta":{...}}`（**无 ts**、固定 identity、不 gzip）。delta 只带变化路径，
+  例如 `modified.building.roomSlots.slot_15.charInstIds = [11,22,-1]`（111 B）；幂等重派返回
+  `{"playerDataDelta":{"modified":{},"deleted":{}}}`（48 B）。
+- 参考实现 DoctorateTs `building/logic/chars.ts:660-745`：清目标干员的旧房间 → 写目标列表 → TRAINING 同步
+  trainer/trainee（state=3、targetSkill=-1、speed=1）；容量取 `building_data.Rooms[roomId].Phases[level-1].MaxStationedNum`
+  （真实值 MANUFACTURE L3=3、DORMITORY L5=5、CONTROL L5=5）。
+- 业务拒绝（未知槽 / 超编 / 训练锁）返回 200 + 空 delta 且不写状态；malformed body 400。WAL 先写
+  OP_ASSIGN_CHAR=5（payload `{roomSlotId,charInstIdList}`）再改状态，崩溃后重放同一逻辑。
+- 单次实测（release、真实存档、frozen_time=1,760,000,000、同机回环）：
+
+| 指标 | 值 |
+| --- | --- |
+| 响应体（真实变更） | 111 B identity（路径级 delta，无 gzip） |
+| 响应体（同值重派） | 48 B identity（空 modified） |
+| 客户端总耗时 p50 / p99 | 6.81 ms / 14.56 ms（`Invoke-WebRequest`，同脚本 GET server_time 基线 5.46 ms） |
+| 净服务端成本（总耗时 − HTTP 客户端基线） | 约 1.5 ms/次（含 48 槽扫描、状态改动、WAL 追加+flush、delta 编码） |
+| 200 次连续派驻（交替两个 3 元组，耗时含 PowerShell 客户端开销） | 单连接 141 req/s（客户端限制，不是服务端上限） |
+
+- 成本构成解读：assign 要扫描 48 个 roomSlots 把目标干员从旧槽清掉（跳过目标槽保证幂等），
+  并对 TRAINING 房写 trainer/trainee；这部分是 O(房间数) 的槽树遍历，与 building/sync 的 O(312 干员 AP) 不同量级。
+  单次约 1.5 ms 主要来自 WAL 追加 flush 与 building 分区编码（若该玩家 building 分区尚未被 sync 解析过，
+  首派约有 3-4 ms 的一次性解析成本，与 building/sync 相同）。
+- 未做：宿舍心情互换（`_applyDormMoodExchange`）、换班后 `changeScale` 重算（依赖 buff 系统）、
+  `building.chars[].roomSlotId`（参考实现也不维护，保持兼容）。

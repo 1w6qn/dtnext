@@ -32,8 +32,8 @@ use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
 use persist::{
-    ColdStore, Record, Snapshot, WalWriter, OP_BUILDING_SYNC, OP_SETTLE_MANUFACTURE,
-    OP_SYNC_DATA, OP_USE_ITEM,
+    ColdStore, Record, Snapshot, WalWriter, OP_ASSIGN_CHAR, OP_BUILDING_SYNC,
+    OP_SETTLE_MANUFACTURE, OP_SYNC_DATA, OP_USE_ITEM,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -167,6 +167,14 @@ pub enum ShardRequest {
         now: i64,
         room_slot_ids: Vec<String>,
         supplement: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：房间交互（干员派驻/换班；WAL op=5）。
+    AssignChar {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        char_inst_ids: Vec<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -349,6 +357,16 @@ fn run_shard(
                 let out = worker.settle_manufacture(&uid, now, &room_slot_ids, supplement);
                 let _ = reply.send(out);
             }
+            ShardRequest::AssignChar {
+                uid,
+                now,
+                room_slot_id,
+                char_inst_ids,
+                reply,
+            } => {
+                let out = worker.assign_char(&uid, now, &room_slot_id, &char_inst_ids);
+                let _ = reply.send(out);
+            }
             ShardRequest::UseItem {
                 uid,
                 now,
@@ -500,6 +518,29 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
             .settle_manufacture_response(now, room_slot_ids, supplement, formulas)
+            .map_err(ShardError::from)
+    }
+
+    /// 模块 #2：/building/assignChar（先写 WAL，再改房间槽位，响应带 delta）。
+    fn assign_char(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        char_inst_ids: &[i64],
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "roomSlotId": room_slot_id,
+            "charInstIdList": char_inst_ids,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_ASSIGN_CHAR, &payload);
+        let package = self.package.as_deref();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player
+            .assign_char_response(room_slot_id, char_inst_ids, package)
             .map_err(ShardError::from)
     }
 
@@ -914,6 +955,52 @@ fn apply_record(
                 );
             }
         }
+        OP_ASSIGN_CHAR => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay assignChar payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if room_slot_id.is_empty() {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay assignChar skipped: missing roomSlotId"
+                );
+                return;
+            }
+            let char_inst_ids: Vec<i64> = payload
+                .get("charInstIdList")
+                .and_then(|value| value.as_array())
+                .map(|list| list.iter().filter_map(|item| item.as_i64()).collect())
+                .unwrap_or_default();
+            match dtnext_rules::assign_char(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                &room_slot_id,
+                &char_inst_ids,
+            ) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay assignChar failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         op => tracing::warn!(
             seq = record.seq,
             op,
@@ -1120,6 +1207,31 @@ impl PlayerWorker {
         let outcome =
             dtnext_rules::settle_manufacture(&mut self.player, formulas, room_slot_ids, supplement, ts)?;
         let mut body = format!(r#"{{"supplement":{},"#, outcome.rooms);
+        body.push_str(&self.take_delta_inner());
+        body.push('}');
+        Ok(ShardReply {
+            bytes: Bytes::from(body.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/assignChar —— 派驻干员，响应 {playerDataDelta}。
+    fn assign_char_response(
+        &mut self,
+        room_slot_id: &str,
+        char_inst_ids: &[i64],
+        package: Option<&Package>,
+    ) -> std::result::Result<ShardReply, RuleError> {
+        let outcome =
+            dtnext_rules::assign_char(&mut self.player, package, room_slot_id, char_inst_ids)?;
+        if let Some(reject) = outcome.reject {
+            tracing::warn!(
+                slot = room_slot_id,
+                reject = ?reject,
+                "assignChar rejected; returning empty delta"
+            );
+        }
+        let mut body = String::from("{");
         body.push_str(&self.take_delta_inner());
         body.push('}');
         Ok(ShardReply {
