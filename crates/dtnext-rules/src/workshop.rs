@@ -1,0 +1,257 @@
+//! 加工站房间 buff 线格式投影（`rooms.WORKSHOP[slotId].buff`）。
+//!
+//! 官方由服务端把技能效果算好下发（副产品概率倍率 / 配方心情消耗修正 / 龙门币减免 /
+//! 心情恢复），客户端据此展示。此前本端从不写该字段，客户端只能看到默认值。
+//!
+//! 字段与中性值取自真实官服存档 `data/user/databases/1.json`（`rooms.WORKSHOP.slot_32.buff`）：
+//! `rate` 是**倍率**（中性 1）、`goldFree` 中性含 `W_EVOLVE: 0`、`apRate` 中性为
+//! `{all: {"2880000": 1}}`、`costFormula` 为 `null`、`fFix` 为 `{asRarity: {}}`。
+//! 技能族 → 字段的映射与参考实现 `app/game/modules/building/workshop-buff.ts` 一致：
+//! - `副产品的产出概率提升 X%`（子句内不含「每」）→ `rate[W_*] = 倍率 × (1 + X/100)`；
+//! - `减免龙门币消耗` → `goldFree[W_*] = 1`；
+//! - `每 N 次加工没有产出副产品…恢复自身一次心情` → `recovery {type, pace: N, recover: 0}`；
+//! - `相应配方的心情消耗恒定为 X` → `costForce {type, cost: X}`；
+//! - `心情消耗为 N 以上的配方全部除以 X` → `costDevide {type, limit: N, denominator: X}`；
+//! - `心情消耗为 N 的配方全部 ±X`（无「以上」）→ `cost {type, limit: N, reduction: |X|}`；
+//! - `心情消耗为 N 以上的配方全部 ±X` → `costRe {type, from: N, change: X}`。
+//!
+//! 未投影（参考实现同样不产生）：`frate`（加工站充能）、`fFix`（固定副产物）、`activeBonus`、
+//! `costFormula`（按配方 id 的减免）、以及条件/计数型技能（`workshop_formula_dorm`、
+//! `workshop_formula_drop`、`&ext`、`workshop_formula_frost` 资源点加成等）。
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Value};
+
+use crate::{active_buffs, ActiveBuff, RuleError};
+
+const WORKSHOP_ROOM: &str = "WORKSHOP";
+
+/// 中性投影（无进驻干员/无相关技能时与官方默认结构一致）。
+pub fn neutral_workshop_buff() -> Value {
+    json!({
+        "rate": {"all": 1, "W_EVOLVE": 1, "W_BUILDING": 1, "W_ASC": 1, "W_SKILL": 1},
+        "cost": {"type": "", "limit": 0, "reduction": 0},
+        "costRe": {"type": "", "from": 0, "change": 0},
+        "frate": [],
+        "recovery": {"type": "", "pace": 0, "recover": 0},
+        "goldFree": {"W_EVOLVE": 0},
+        "costForce": {"type": "", "cost": 0},
+        "fFix": {"asRarity": {}},
+        "activeBonus": {},
+        "apRate": {"all": {"2880000": 1}},
+        "costDevide": {"type": "", "limit": 0, "denominator": 1},
+        "costFormula": null,
+    })
+}
+
+/// `F_EVOLVE` → `W_EVOLVE`（官方配方 buffType 命名）。
+fn to_buff_type(target: &str) -> String {
+    if target.starts_with("W_") {
+        target.to_string()
+    } else {
+        format!("W_{}", target.trim_start_matches("F_"))
+    }
+}
+
+fn buff_types(buff: &ActiveBuff) -> Vec<String> {
+    buff.targets.iter().map(|t| to_buff_type(t)).collect()
+}
+
+/// 关键词之后的同一子句（到 `，,；;。` 或换行为止）。
+fn clause_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
+    let start = description.find(anchor)? + anchor.len();
+    let rest = &description[start..];
+    let end = rest
+        .char_indices()
+        .find(|(_, c)| matches!(c, '，' | ',' | '；' | ';' | '。' | '\n'))
+        .map(|(i, _)| i)
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// 标签 `<@cc.vup>` / `<@cc.vdown>` / `<@cc.kw>` 内的数值（按出现顺序）。
+fn first_tag_number(text: &str, tag: &str) -> Option<f64> {
+    let start = text.find(tag)? + tag.len();
+    let rest = &text[start..];
+    let end = rest.find('<')?;
+    parse_number(&rest[..end])
+}
+
+/// `anchor` 之前最近的 `tag` 标签数值。
+fn tag_number_before(text: &str, anchor: &str, tag: &str) -> Option<f64> {
+    let idx = text.find(anchor)?;
+    let head = &text[..idx];
+    let start = head.rfind(tag)? + tag.len();
+    let rest = &head[start..];
+    let end = rest.find('<')?;
+    parse_number(&rest[..end])
+}
+
+/// JSON 数值：整数值写成整数（与官方存档一致，如 `cost: 2` 而非 `2.0`）。
+fn json_number(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < 9.0e15 {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+fn parse_number(raw: &str) -> Option<f64> {
+    let cleaned = raw.trim().trim_end_matches('%').trim();
+    cleaned.parse::<f64>().ok()
+}
+
+/// `description` 里第一个带 `%` 的数值标签（返回小数，`vup` 正/`vdown` 负）。
+fn first_percent(text: &str) -> Option<f64> {
+    let mut from = 0;
+    while let Some(offset) = text[from..].find("<@cc.") {
+        let start = from + offset;
+        let rest = &text[start..];
+        let tag_end = rest.find('>')? + 1;
+        let tag = &rest[..tag_end];
+        let negative = tag.contains("vdown");
+        let body = &rest[tag_end..];
+        let number_end = body.find('<')?;
+        let raw = &body[..number_end];
+        if raw.trim().ends_with('%') {
+            let value = parse_number(raw)?;
+            return Some(if negative { -value / 100.0 } else { value / 100.0 });
+        }
+        from = start + tag_end + number_end;
+    }
+    None
+}
+
+/// 单条技能对投影的贡献（就地修改 `out`）。
+fn project_buff(out: &mut Value, buff: &ActiveBuff) {
+    let description = buff.description.as_str();
+    let types = buff_types(buff);
+    let first_type = types.first().cloned().unwrap_or_default();
+    // 副产物概率倍率（条件/计数型另在结算处理，这里只投影固定值）。
+    if let Some(clause) = clause_after(description, "副产品的产出概率") {
+        if !clause.contains('每') {
+            if let Some(percent) = first_percent(clause) {
+                for target in &types {
+                    let path = ["rate", target.as_str()];
+                    let current = out
+                        .pointer(&format!("/rate/{target}"))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0);
+                    let next = (current * (1.0 + percent) * 100.0).round() / 100.0;
+                    out[path[0]][path[1]] = json_number(next);
+                }
+            }
+        }
+    }
+    // 龙门币手续费减免。
+    if description.contains("减免龙门币消耗") {
+        for target in &types {
+            out["goldFree"][target.as_str()] = json!(1);
+        }
+    }
+    // 心情恢复（每 N 次加工没有产出副产品，恢复一次心情）。
+    if description.contains("次加工没有产出副产品") {
+        if let Some(pace) = tag_number_before(description, "次加工没有产出副产品", "<@cc.vup>") {
+            out["recovery"] = json!({"type": first_type, "pace": pace.round() as i64, "recover": 0});
+        }
+        return;
+    }
+    // 心情消耗恒定为 X。
+    if description.contains("心情消耗恒定为") {
+        if let Some(cost) = first_tag_number(&description[description.find("心情消耗恒定为").unwrap_or(0)..], "<@cc.vup>") {
+            out["costForce"] = json!({"type": first_type, "cost": json_number(cost)});
+        }
+        return;
+    }
+    // 以上配方全部除以 X（先于 ±change 判断）。
+    if description.contains("全部除以") {
+        let denominator = first_tag_number(&description[description.find("全部除以").unwrap_or(0)..], "<@cc.vup>");
+        let limit = tag_number_before(description, "以上", "<@cc.kw>");
+        if let (Some(denominator), Some(limit)) = (denominator, limit) {
+            out["costDevide"] = json!({
+                "type": first_type,
+                "limit": limit.round() as i64,
+                "denominator": json_number(denominator),
+            });
+        }
+        return;
+    }
+    // 心情消耗为 N 的配方全部 ±X（无「以上」）。
+    if let Some(exact) = description.find("心情消耗为") {
+        let limit = first_tag_number(&description[exact..], "<@cc.kw>");
+        let change_at = description[exact..].find("全部").map(|i| i + exact);
+        if let (Some(limit), Some(change_at)) = (limit, change_at) {
+            let between = &description[exact..change_at];
+            let change = first_tag_number(&description[change_at..], "<@cc.vup>")
+                .or_else(|| first_tag_number(&description[change_at..], "<@cc.vdown>"));
+            if let Some(change) = change {
+                if between.contains("以上") {
+                    out["costRe"] = json!({
+                        "type": first_type,
+                        "from": limit.round() as i64,
+                        "change": json_number(change),
+                    });
+                } else {
+                    out["cost"] = json!({
+                        "type": first_type,
+                        "limit": limit.round() as i64,
+                        "reduction": json_number(change.abs()),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// 按干员技能生成加工站投影（无相关技能 = 中性结构）。
+pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
+    let mut out = neutral_workshop_buff();
+    for buff in active_buffs(package, char_id, level, phase, WORKSHOP_ROOM, false) {
+        project_buff(&mut out, &buff);
+    }
+    out
+}
+
+/// 重算所有加工站槽位的 `rooms.WORKSHOP[slotId].buff`；返回发生写入的槽位数。
+pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> Result<usize, RuleError> {
+    let Some(slot_keys) = state.object_keys(&["building", "rooms", WORKSHOP_ROOM]) else {
+        return Ok(0);
+    };
+    let mut changed = 0_usize;
+    for slot_id in slot_keys {
+        let stationed = state
+            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_i64())
+                    .find(|id| *id > 0)
+            })
+            .flatten();
+        let projection = match stationed {
+            Some(inst) => {
+                let key = inst.to_string();
+                let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+                    continue;
+                };
+                let level = state
+                    .get_i64(&["troop", "chars", key.as_str(), "level"])
+                    .unwrap_or(1);
+                let phase = state
+                    .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+                    .unwrap_or(0);
+                workshop_buff_for(package, &char_id, level, phase)
+            }
+            None => neutral_workshop_buff(),
+        };
+        let path = ["building", "rooms", WORKSHOP_ROOM, slot_id.as_str(), "buff"];
+        if state.get(&path) == Some(projection.clone()) {
+            continue;
+        }
+        state
+            .set_value(&path, projection)
+            .map_err(|err| RuleError::internal(err.to_string()))?;
+        changed += 1;
+    }
+    Ok(changed)
+}

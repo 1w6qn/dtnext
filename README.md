@@ -576,10 +576,21 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - **真实存档对拍（oracle）**：312 个 `building.chars` 条目 / 43 名在岗干员，重算后 **changed = 0**：
   宿舍 405×12、制造 -55（含 -80 的 char_446_aroma）、贸易 -55/-30、发电 -65/-13、中枢/训练 0 全部逐值复现。
 - **性能**：`crates/dtnext-rules/examples/mood_bench.rs`（release、真实存档）首次 5.5–7.4ms（区间为机器噪声；
-  首次解析 building/roomSlots/troop 分区）、**稳态 0.155–0.176ms/次**（只做路径级读取，不克隆整棵子树；
+  首次解析 building/roomSlots/troop 分区）、**稳态 0.155–0.177ms/次**（只做路径级读取，不克隆整棵子树；
   在岗干员技能行每人只解析一次）。宿舍作用域 +5%、中枢心情投影 +13%；生产系数投影复用已读到的
-  `charId` 建「在岗分布」走廊，稳态回到 0.155ms（首版重复读 `troop.chars` 时曾涨到 0.396ms，19×→ 优化）。
-- **尚未实现**（记录在模块文档偏离清单）：加工站配方级心情修正（apCost 通道）、宿舍计数型技能
+  `charId` 建「在岗分布」走廊，稳态回到 0.155ms（首版重复读 `troop.chars` 时曾涨到 0.396ms，19×→ 优化）；
+  加工站 buff 投影再 +13%（实测首次 6.17ms、稳态 0.177ms）。
+- **加工站 buff 投影**（`crates/dtnext-rules/src/workshop.rs`）：`rooms.WORKSHOP[slotId].buff` 的官方线格式——
+  `rate[W_*]`（副产品概率倍率，中性 1）、`goldFree[W_*]`（龙门币减免）、`cost`/`costRe`/`costForce`/`costDevide`
+  （四类心情消耗修正，官方结构每间只有一个对象）、`recovery {type, pace, recover}`（每 N 次无副产品恢复心情）。
+  技能来自进驻干员的 WORKSHOP buff（`Targets` 的 `F_*` 换算成 `W_*`，同条技能多目标时 `type` 取第一个）。
+  中性结构逐字段对齐真实存档（`goldFree` 含 `W_EVOLVE: 0`、`apRate {all:{"2880000":1}}`、`costFormula: null`、
+  `fFix {asRarity:{}}`）；真实存档 slot_32 空槽重算后 **0 写入**（与官方值逐字段相同）。合成用例：
+  kalts（任意材料 +70%）→ `rate.W_EVOLVE/W_BUILDING/W_SKILL/W_ASC = 1.7`、`all` 保持 1；mudrok →
+  `costForce {W_EVOLVE, 2}`；mgllan → `costRe {W_BUILDING, 4, -2}`；crow → `cost {W_SKILL, 2, 1}`；
+  lolxh → `costDevide {W_BUILDING, 4, 4}`；thorns → `recovery {W_BUILDING, 2, 0}`；blemsh → `goldFree.W_EVOLVE = 1`。
+  随换班一起刷新（`recompute_char_scales` 末尾调用），分片层验证派驻/撤下/WAL 重放。
+- **尚未实现**（记录在模块文档偏离清单）：加工站配方级心情结算（apCost 通道）、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、中枢 `hire.spUp{base,up}` 与
   `sSpeed`/`roomSpeed`/`point`/`notOwned` 子字段、`control_mp_*` 的资源点家族
   （人间烟火 `&bd` 系列）与阈值类条件（若/小于/指定干员入驻）。
@@ -775,6 +786,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第十七切片（B：规则引擎）：宿舍「患难之交」（`dorm_exchangeAp`，assignChar 换班后与前一位互换
   `ap`，WAL 重放保持）+ `dorm_recExcludeOther` 独占口径（自身 +N/时、屏蔽其他来源，档位 200）；
   17 rules 测试 + 4 shard 测试
+- [x] 第十八切片（B：规则引擎）：加工站 buff 线格式投影（`rooms.WORKSHOP[slot].buff`：rate 倍率 /
+  goldFree / cost·costRe·costForce·costDevide / recovery；中性结构与官方逐字段对齐，真实存档 0 写入；
+  随换班刷新、WAL 重放保持）；4 rules 测试 + 1 分片测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE
@@ -784,7 +798,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 33、rules mood 17 + shard mood_scale 4（全仓 **284 passed / 0 failed / 54 suites**，提交前实测）
+  contract 33、rules mood 17 + workshop 4 + shard mood_scale 4 + workshop_buff 1
+  （全仓 **289 passed / 0 failed / 56 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；

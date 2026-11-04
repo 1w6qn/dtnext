@@ -338,6 +338,7 @@ fn dorm_scope_classification_matches_official_buff_ids() {
         room_type: Some(16),
         cond_level: 1,
         cond_phase: 0,
+        targets: Vec::new(),
     };
     let split = split_dorm_buffs(std::slice::from_ref(&buff));
     assert_eq!(split.single.len(), 1);
@@ -352,6 +353,7 @@ fn dorm_scope_classification_matches_official_buff_ids() {
         room_type: Some(16),
         cond_level: 0,
         cond_phase: 0,
+        targets: Vec::new(),
     };
     let split = split_dorm_buffs(std::slice::from_ref(&point));
     assert!(split.all.is_empty() && split.single.is_empty());
