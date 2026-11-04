@@ -700,13 +700,21 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     ① `workshop_formula_dorm[0x0]`「宿舍内每有 1 名心情 N 以下的干员 +5%」，阈值 N 从描述解析（真实包有 4/20/12
     三档，此前硬编码 4 点会把 20/12 档算错），人数 = 宿舍在岗干员里 `ap < N×360000` 的数量；
     ② `workshop_formula_frost[000]`（rfrost）「基础 50%，每 1 点情报储备（`bd_ash`）额外 +5%；乌萨斯特饮
-    （`bd_tachanka`）达到 4 瓶再 +15%」，资源点池按官方存档形态 `building.rooms.<type>.<slot>.buff.point`
-    全基建求和（生产端未实现，只消费存量）；③ `workshop_proc_probability&ext[001]`（cathy）「如果白铁进驻在
+    （`bd_tachanka`）达到 4 瓶再 +15%」，资源点池由在岗干员技能产出汇总（B 第十三切片，见下条 bullet）；③ `workshop_proc_probability&ext[001]`（cathy）「如果白铁进驻在
     宿舍额外 +10%」，具名条件经新 `CharNameIndex`（`character_table.Characters` 的 Name→charId）比对宿舍在岗
     干员；条件加成同样同组取最高后连乘。实测：spikes（E1 解锁阈值 20 档）在 3 名 3 点心情干员下 1.10、3 名 6 点
     心情干员下 1.15、全满心情 1.0；rfrost 3 点情报储备 + 4 瓶乌萨斯特饮 → 1.5 → 1.80；cathy 白铁在宿舍 → 1.60；
     真实存档宿舍 12 人、`bd_malist` 64 点，加工站空槽 ⇒ oracle 不变（identity 仍 193,017B）。
-    **未实现**：资源点生产端（约 50 条技能）与 `workshop_formula_cost2` 等攻击型条件、任务事件。
+    **未实现**：`workshop_formula_cost2` 等攻击型条件、任务事件。
+  - **资源点生产端**（B 第十三切片，新 `crates/dtnext-rules/src/resource_points.rs`）：把「在岗干员技能 → 资源点池」
+    从「读官方存档存量」改为**实时产出汇总**，覆盖四类产出：`(该)宿舍内每有 N 名干员 → +M`（× 宿舍在岗人数）、
+    `当自身心情大于/处于 N 时 → +M`（阈值 N×360000 AP）、`当前宿舍每级提供 N 层/个 <资源>`（× **有干员**宿舍
+    等级和）、无条件 `<$cc.bd_x> … +M`；`manu_constrLv` 的工程机器人按官方口径
+    `min(上限 64, 除通道/电梯外设施等级和)`（真实存档 73 → 64，与官方 `buff.point.bd_malist=64` 吻合）；
+    转化规则 `每 N 点 X 转化为 M 点 Y` 链式套用最多 4 轮。真实存档 oracle：池**恰好** `{bd_malist: 64}`
+    （其余 42 名在岗干员无产出）；没有内容包时 `workshop_prob_context` 回退读 `rooms.*.buff.point` 存量。
+    未覆盖（模块文档偏离清单）：派系/子职业计数（`每有 N 名<$cc.g.X>`）、每个招募位、依赖子资源（小节/梦境/
+    记忆碎片）的产出。7 rules 测试。
 - **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
@@ -1013,6 +1021,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   的资源点加成读官方存档 `rooms.*.buff.point` 全基建求和、`workshop_proc_probability&ext` 的具名干员条件经
   `CharNameIndex` 比对宿舍在岗；`WorkshopProbContext` 一次扫描供三条技能复用；实测 1.10/1.15/1.80/1.60）；
   4 rules 测试（阈值三档、资源点 1.8、白铁 1.6、真实存档上下文 12 人/64 点）
+- [x] 第二十七切片（B：规则引擎）：资源点生产端（新 `resource_points` 模块——宿舍人数/自身心情档位/宿舍等级/
+  工程机器人 `min(64, 设施等级和)`/无条件产出 + `每 N 点 X 转化为 M 点 Y` 转化链；池由**在岗干员技能产出**汇总，
+  `workshop_prob_context` 接入，无内容包时回退读房间 `buff.point` 存量；真实存档池恰好 `{bd_malist: 64}`）；
+  7 rules 测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1025,9 +1037,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 1、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 6 + workshop_synth 17、shard workshop_synthesis 6 +
+  body_checks_http 3、rules room_speed 6 + workshop_synth 17 + resource_points 7、shard workshop_synthesis 6 +
   net workshop_synthesis_http 4、contract 51
-  （全仓 **377 passed / 0 failed / 68 suites**，提交前实测）
+  （全仓 **384 passed / 0 failed / 69 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -1044,7 +1056,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
   预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
   事件驱动缓存失效（线索结算未实现）
-- [ ] 规则引擎后续：资源点**生产端**（约 50 条技能，产出到 `buff.point`）与 `workshop_formula_cost2` 等攻击型条件、
+- [ ] 规则引擎后续：资源点**房间投影**（把池写回持有者所在房间的 `buff.point`）与 `workshop_formula_cost2` 等攻击型条件、
   `control_mp_*` 资源点家族与阈值类条件技能、
   中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` **判定不做**——
   客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍

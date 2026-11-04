@@ -1,0 +1,475 @@
+//! 基建资源点引擎（B 第十三切片）：在岗干员技能**产出**资源点 + 转化 + 汇总成池。
+//!
+//! 官方机制（真实内容包 `building_data.Buffs` 共 10 类资源点、约 50 条技能）：
+//! - 产出：`该宿舍内每有 N 名干员 → +M`、`当自身心情大于/处于 N 时 → +M`、无条件 `<$cc.bd_x>…+M`、
+//!   `基建内除活动室外每间设施每级 +1 个工程机器人（上限 64）`、`当前宿舍每级提供 N 层/个 <资源>`；
+//! - 转化：`每 N 点 X 转化为 M 点 Y`（可链式，最多 4 轮至稳定）；
+//! - 消费：`每 N 点 X … +Y%`（本模块不算，由各消费方用自己的倍数换算，例如加工站 frost）。
+//!
+//! 资源池是**基建全局**口径（产出方与消费方常不在同一房间）：把全部在岗干员的产出汇总、套用转化后返回；
+//! 官方线格式把资源点落在**持有者所在房间**的 `buff.point`（真实存档仅 `MANUFACTURE.slot_25.buff.point
+//! = {bd_malist: 64}`），本模块只负责池，房间投影留后续切片。
+//!
+//! 未覆盖（记录偏离）：`每有 N 名<$cc.g.X>` 派系/子职业计数、`每个招募位`、依赖子资源
+//! （小节/梦境/记忆碎片）的产出。
+
+use std::collections::HashMap;
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+
+use crate::mood::{active_buffs, ActiveBuff, MOOD_AP_PER_POINT};
+
+/// 资源点产出上下文（数值口径，不含持有者个人状态）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResourcePointCtx {
+    /// 基建内宿舍在岗干员总数（`(该)宿舍内每有 N 名干员` 口径）。
+    pub dorm_occupants: i64,
+    /// 全宿舍等级之和（`当前宿舍每级提供 N 层/个` 口径）。
+    pub dorm_level_sum: i64,
+    /// 除通道/电梯外每间设施等级之和（`manu_constrLv` 工程机器人口径）。
+    pub facility_level_sum: i64,
+}
+
+/// 该玩家在岗干员的一条资源池输入。
+#[derive(Debug, Clone)]
+pub struct StationedChar {
+    pub inst_id: i64,
+    pub room_slot: String,
+    pub room_type: String,
+    pub char_id: String,
+    pub level: i64,
+    pub evolve_phase: i64,
+    pub ap: i64,
+}
+
+/// 扫一次 `roomSlots` 得到在岗干员与三个计数口径。
+pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, ResourcePointCtx) {
+    let mut chars = Vec::new();
+    let mut ctx = ResourcePointCtx::default();
+    let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
+        return (chars, ctx);
+    };
+    for slot_id in slot_ids {
+        let room_type = state
+            .get_str(&["building", "roomSlots", &slot_id, "roomId"])
+            .unwrap_or_default();
+        if room_type.is_empty() {
+            continue;
+        }
+        let level = state
+            .get_i64(&["building", "roomSlots", &slot_id, "level"])
+            .unwrap_or(1);
+        if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
+            ctx.facility_level_sum += level;
+        }
+        let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"])
+        else {
+            continue;
+        };
+        let Some(list) = members.as_array() else {
+            continue;
+        };
+        let mut dorm_members = 0i64;
+        for inst in list.iter().filter_map(|value| value.as_i64()) {
+            if inst <= 0 {
+                continue;
+            }
+            if room_type == "DORMITORY" {
+                dorm_members += 1;
+            }
+            let key = inst.to_string();
+            let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
+                continue;
+            };
+            let char_level = state
+                .get_i64(&["troop", "chars", &key, "level"])
+                .unwrap_or(1);
+            let evolve_phase = state
+                .get_i64(&["troop", "chars", &key, "evolvePhase"])
+                .unwrap_or(0);
+            let ap = state
+                .get_i64(&["building", "chars", &key, "ap"])
+                .unwrap_or(crate::mood::MAX_AP);
+            chars.push(StationedChar {
+                inst_id: inst,
+                room_slot: slot_id.clone(),
+                room_type: room_type.clone(),
+                char_id,
+                level: char_level,
+                evolve_phase,
+                ap,
+            });
+        }
+        if dorm_members > 0 {
+            // 官方 dormLevelSum 口径：只统计有干员的宿舍等级（真实存档 3 间 L5 = 15）。
+            ctx.dorm_occupants += dorm_members;
+            ctx.dorm_level_sum += level;
+        }
+    }
+    (chars, ctx)
+}
+/// 解析出的富文本数值：值与是否带 `%`。
+#[derive(Debug, Clone, Copy)]
+struct TagNumber {
+    value: f64,
+    has_percent: bool,
+    /// 数值结束位置（闭合标签 `<` 之前）。
+    end: usize,
+}
+
+/// 从 `<@cc.vup>` / `<@cc.vdown>` 标签处解析数值。
+fn parse_tag_number_at(text: &str, tag_start: usize) -> Option<TagNumber> {
+    let rest = &text[tag_start..];
+    let close = rest.find(">")?;
+    let inner = &rest[close + 1..];
+    let end = inner.find("<")?;
+    let raw = inner[..end].trim();
+    let has_percent = raw.ends_with("%");
+    let value = raw.trim_end_matches("%").parse::<f64>().ok()?;
+    Some(TagNumber { value, has_percent, end: tag_start + close + 1 + end })
+}
+
+/// `from` 之后第一个富文本数值标签的位置（vup/vdown 取靠前者）。
+fn next_number_tag(text: &str, from: usize) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for tag in ["<@cc.vup>", "<@cc.vdown>"] {
+        if let Some(pos) = text[from..].find(tag) {
+            let at = from + pos;
+            best = Some(best.map_or(at, |cur| cur.min(at)));
+        }
+    }
+    best
+}
+
+/// `from` 之后第一个富文本数值。
+fn first_number_after(text: &str, from: usize) -> Option<TagNumber> {
+    let at = next_number_tag(text, from)?;
+    parse_tag_number_at(text, at)
+}
+
+/// `at` 之前紧邻的富文本数值（标签与 `at` 之间只允许 `</>`/点/层/个/空白）。
+fn number_before(text: &str, at: usize) -> Option<TagNumber> {
+    let head = &text[..at];
+    let mut cursor = 0;
+    let mut found: Option<usize> = None;
+    while let Some(pos) = head[cursor..].find("<@cc.") {
+        let tag_at = cursor + pos;
+        if let Some(parsed) = parse_tag_number_at(head, tag_at) {
+            let gap = head[parsed.end..].trim_start_matches(|c: char| c == '<' || c == '/' || c == '>' || c == ' ');
+            if gap.is_empty() || gap == "点" || gap == "层" || gap == "个" || gap == "处" {
+                found = Some(tag_at);
+            }
+        }
+        cursor = tag_at + 4;
+        if cursor >= head.len() {
+            break;
+        }
+    }
+    let tag_at = found?;
+    parse_tag_number_at(head, tag_at)
+}
+
+/// 文本里所有资源点标记（`<$cc.bd_x>` → `bd_x`），按出现顺序。
+fn resource_tags(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    while let Some(pos) = text[cursor..].find("<$cc.") {
+        let start = cursor + pos + 5;
+        let Some(end) = text[start..].find(">") else {
+            break;
+        };
+        let tag = &text[start..start + end];
+        if tag.starts_with("bd_") {
+            out.push(tag);
+        }
+        cursor = start + end;
+    }
+    out
+}
+
+/// 某个资源点标记在文本里的首次位置（`<$cc.bd_x>` 的起始偏移）。
+fn resource_tag_position(text: &str, tag: &str) -> Option<usize> {
+    text.find(&format!("<$cc.{tag}>"))
+}
+
+/// 取某个资源点标记的数值：优先标签之后的 `+N`，否则取标签紧前方的数值。
+fn value_for_tag(text: &str, tag: &str) -> Option<f64> {
+    let pos = resource_tag_position(text, tag)?;
+    if let Some(after) = first_number_after(text, pos) {
+        return Some(after.value);
+    }
+    number_before(text, pos).map(|before| before.value)
+}
+
+/// 是否是「每（有）N 点/瓶/个/层 <资源> …」的**消费**子句（产出判断要跳过）。
+fn is_consumption_clause(text: &str) -> bool {
+    let mut cursor = 0;
+    while let Some(pos) = text[cursor..].find("每") {
+        let mut start = cursor + pos + 3;
+        let rest = text[start..].trim_start();
+        start += text[start..].len() - rest.len();
+        let rest = rest.strip_prefix("有").unwrap_or(rest);
+        start += text[start..].len() - rest.len();
+        if let Some(rest) = rest.strip_prefix("<@cc.vup>") {
+            if let Some(end) = rest.find("</>") {
+                let after = &rest[end + 3..];
+                if after.starts_with("点")
+                    || after.starts_with("瓶")
+                    || after.starts_with("个")
+                    || after.starts_with("层")
+                {
+                    return true;
+                }
+            }
+        }
+        cursor = start;
+        if cursor >= text.len() {
+            break;
+        }
+    }
+    false
+}
+
+/// 去掉子句里的「…转化为…」尾巴（转化部分由池处理，子句前半段仍是产出）。
+fn strip_transformation(clause: &str) -> &str {
+    let Some(convert) = clause.find("转化为") else {
+        return clause;
+    };
+    match clause[..convert].rfind("每") {
+        Some(cut) => &clause[..cut],
+        None => clause,
+    }
+}
+
+/// 单名干员的资源点产出（不含转化）。
+pub fn resource_point_produce(
+    buffs: &[ActiveBuff],
+    ctx: &ResourcePointCtx,
+    self_ap: Option<i64>,
+) -> HashMap<String, i64> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for buff in buffs {
+        let desc = buff.description.as_str();
+        if !desc.contains("<$cc.") && !desc.contains("工程机器人") {
+            continue;
+        }
+        for clause in desc.split("；").flat_map(|part| part.split(";")) {
+            if !clause.contains("<$cc.") && !(clause.contains("工程机器人") && clause.contains("每级")) {
+                continue;
+            }
+            let cleaned = strip_transformation(clause);
+            let is_robot = cleaned.contains("工程机器人") && cleaned.contains("每级");
+            if !cleaned.contains("<$cc.") && !is_robot {
+                continue;
+            }
+            if is_consumption_clause(cleaned) {
+                continue;
+            }
+            if cleaned.contains("每个招募位") || cleaned.contains("名<$cc.") {
+                continue;
+            }
+            // 1) 工程机器人：基建内除通道/电梯外每间设施每级 +1，受「上限 N 个」限制。
+            if is_robot {
+                let cap = cleaned
+                    .find("上限")
+                    .and_then(|pos| first_number_after(cleaned, pos))
+                    .map(|number| number.value as i64)
+                    .unwrap_or(i64::MAX);
+                let robots = ctx.facility_level_sum.min(cap.max(0));
+                if robots > 0 {
+                    *out.entry("bd_malist".to_string()).or_insert(0) += robots;
+                }
+                continue;
+            }
+            // 2) 宿舍人数乘算：`(该)宿舍内每有 N 名干员 → +M`。
+            if let Some(pos) = cleaned.find("宿舍内每有") {
+                if !cleaned.contains("名干员") {
+                    continue;
+                }
+                let Some(step) = first_number_after(cleaned, pos) else {
+                    continue;
+                };
+                let step = step.value as i64;
+                if step <= 0 || ctx.dorm_occupants <= 0 {
+                    continue;
+                }
+                for tag in resource_tags(cleaned) {
+                    if let Some(value) = value_for_tag(cleaned, tag) {
+                        let gain = (value as i64) * ctx.dorm_occupants / step;
+                        if gain != 0 {
+                            *out.entry(tag.to_string()).or_insert(0) += gain;
+                        }
+                    }
+                }
+                continue;
+            }
+            // 3) 宿舍等级：`当前宿舍每级提供 N 层/个 <资源>`。
+            if let Some(pos) = cleaned.find("当前宿舍每级提供") {
+                let Some(step) = first_number_after(cleaned, pos) else {
+                    continue;
+                };
+                for tag in resource_tags(cleaned) {
+                    let gain = (step.value as i64) * ctx.dorm_level_sum;
+                    if gain != 0 {
+                        *out.entry(tag.to_string()).or_insert(0) += gain;
+                    }
+                }
+                continue;
+            }
+            // 4) 自身心情档位：`当自身心情大于 N 时` / `当自身心情处于 N 以下时`。
+            let mood = if let Some(pos) = cleaned.find("当自身心情大于") {
+                Some((pos, true))
+            } else {
+                cleaned.find("当自身心情处于").map(|pos| (pos, false))
+            };
+            if let Some((pos, greater)) = mood {
+                let Some(threshold) = first_number_after(cleaned, pos) else {
+                    continue;
+                };
+                let Some(ap) = self_ap else {
+                    continue;
+                };
+                let need = (threshold.value as i64) * MOOD_AP_PER_POINT;
+                let ok = if greater { ap > need } else { ap <= need };
+                if !ok {
+                    continue;
+                }
+                for tag in resource_tags(cleaned) {
+                    if let Some(value) = value_for_tag(cleaned, tag) {
+                        *out.entry(tag.to_string()).or_insert(0) += value as i64;
+                    }
+                }
+                continue;
+            }
+            // 5) 无条件产出：标签后的数值优先，否则标签前的数值；带 % 的是加成，不是资源点。
+            for tag in resource_tags(cleaned) {
+                let pos = resource_tag_position(cleaned, tag);
+                let value = pos
+                    .and_then(|pos| first_number_after(cleaned, pos))
+                    .filter(|number| !number.has_percent)
+                    .or_else(|| pos.and_then(|pos| number_before(cleaned, pos)))
+                    .filter(|number| !number.has_percent);
+                if let Some(number) = value {
+                    *out.entry(tag.to_string()).or_insert(0) += number.value as i64;
+                }
+            }
+        }
+    }
+    out
+}
+/// `from` 之后第一个资源点标记。
+fn resource_tag_after(text: &str, from: usize) -> Option<&str> {
+    let pos = text[from..].find("<$cc.")? + from + 5;
+    let end = text[pos..].find(">")?;
+    let tag = &text[pos..pos + end];
+    if tag.starts_with("bd_") {
+        Some(tag)
+    } else {
+        None
+    }
+}
+
+/// 从全部描述里提取「每 N 点/层/个 X 转化为 M 点 Y」规则。
+fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<(i64, String, String)> {
+    let mut rules = Vec::new();
+    for buff in buffs {
+        let desc = buff.description.as_str();
+        if !desc.contains("转化为") {
+            continue;
+        }
+        for clause in desc.split("；").flat_map(|part| part.split(";")) {
+            let Some(convert) = clause.find("转化为") else {
+                continue;
+            };
+            let head = &clause[..convert];
+            let Some(per_pos) = head.rfind("每") else {
+                continue;
+            };
+            let Some(per) = first_number_after(head, per_pos) else {
+                continue;
+            };
+            let per_value = per.value as i64;
+            if per_value <= 0 {
+                continue;
+            }
+            let Some(from_tag) = resource_tag_after(head, per_pos) else {
+                continue;
+            };
+            let tail = &clause[convert + "转化为".len()..];
+            let Some(multiplier) = first_number_after(tail, 0) else {
+                continue;
+            };
+            let Some(to_tag) = resource_tag_after(tail, 0) else {
+                continue;
+            };
+            if from_tag == to_tag {
+                continue;
+            }
+            rules.push((
+                per_value,
+                from_tag.to_string(),
+                to_tag.to_string(),
+            ));
+            let _ = multiplier;
+        }
+    }
+    rules
+}
+
+/// 套用转化规则（最多 4 轮，直到不再变化）。
+fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[(i64, String, String)]) {
+    for _ in 0..4 {
+        let mut changed = false;
+        for (per, from, to) in rules {
+            let have = pool.get(from).copied().unwrap_or(0);
+            if have < *per {
+                continue;
+            }
+            let gained = have / per;
+            let spent = gained * per;
+            if gained <= 0 {
+                continue;
+            }
+            pool.insert(from.clone(), have - spent);
+            *pool.entry(to.clone()).or_insert(0) += gained;
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// 基建内全部在岗干员产出的资源点汇总（含转化）。
+pub fn resource_pool_from_state(
+    state: &mut PlayerState,
+    package: &Package,
+) -> HashMap<String, i64> {
+    let (chars, ctx) = stationed_chars(state);
+    let mut pool: HashMap<String, i64> = HashMap::new();
+    let mut rules: Vec<(i64, String, String)> = Vec::new();
+    for ch in &chars {
+        let buffs = active_buffs(
+            package,
+            &ch.char_id,
+            ch.level,
+            ch.evolve_phase,
+            &ch.room_type,
+            false,
+        );
+        for (tag, value) in resource_point_produce(&buffs, &ctx, Some(ch.ap)) {
+            *pool.entry(tag).or_insert(0) += value;
+        }
+        rules.extend(transformation_rules(&buffs));
+    }
+    apply_rules(&mut pool, &rules);
+    pool.retain(|_, value| *value > 0);
+    pool
+}
+
+/// 把一组技能的转化规则套到已有资源池上（供测试与房间投影复用）。
+pub fn apply_transformations(pool: &mut HashMap<String, i64>, buffs: &[ActiveBuff]) {
+    let rules = transformation_rules(buffs);
+    apply_rules(pool, &rules);
+}

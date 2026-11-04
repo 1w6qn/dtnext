@@ -1294,3 +1294,54 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 - `workshop_formula_cost2` 等「攻击型/每」条件、`&rd`/`&bd` 倍率族；`workshop_formula_rub` 的
   「原始心情消耗为 N」过滤已建模（成本说明），资源点倍率未建模。
 - 任务事件。
+
+## B 第十三切片：资源点生产端（在岗技能 → 池 → 转化）
+
+上一片的资源点池只读官方存档存量（`rooms.*.buff.point`），相当于把「产出」当成外部输入。本切片把生产端补上：
+池由**当前在岗干员的技能实时产出**汇总，再套转化规则。参考实现 `resource-points.ts#resourcePointProduce` 与
+`logic/chars.ts:332-393` 的口径是「全基建一个池」（产出方与消费方常不在同一房间），本模块只负责池，
+房间投影留后续切片。
+
+### 语义
+
+| 家族 | 真实技能（内容包） | 折算 |
+| --- | --- | --- |
+| 宿舍人数 | `dorm_bd_num[000]`、`control_dorm_bd[000]`「该宿舍内每有 N 名干员 → +M」 | `M × 宿舍在岗人数 / N`（整除） |
+| 自身心情档位 | `control_costToBD[000]`「当自身心情大于/处于 12 时」；`control_mp_cost&bd1/bd2` | `ap > N×360000` / `ap ≤ N×360000` 才产出 |
+| 宿舍等级 | `dorm_rec_bd_dungeon[000]`「当前宿舍每级提供 N 层 `bd_dungeon`」 | `N × 有干员宿舍等级和`（真实存档 3×5 = 15） |
+| 工程机器人 | `manu_constrLv[000]`「除活动室外每间设施每级 +1，上限 64」 | `min(64, 除通道/电梯外设施等级和)`（真实存档 73 → 64） |
+| 无条件 | `control_mp_cost&bd2[010]`「`bd_felyne` +8」 | 标签后数值（带 `%` 的是加成，跳过） |
+| 转化 | `manu_bd_to_bd[000]`「每 5 点 `bd_b1` 转化为 1 点 `bd_C`」 | `gained = have / N`，链式最多 4 轮至稳定 |
+
+不产出（记录偏离）：消费子句（`每 N 点/瓶/个 X … +Y%`）、派系/子职业计数（`每有 N 名<$cc.g.X>`）、
+每个招募位、依赖子资源（小节/梦境/记忆碎片）的产出。
+
+### 真实存档 oracle
+
+`crates/dtnext-rules/tests/resource_points.rs#real_save_pool_is_exactly_the_engineering_robots`：
+
+| 量 | 值 |
+| --- | --- |
+| 在岗干员 | 43 |
+| 宿舍在岗人数 / 有干员宿舍等级和 | 12 / 15 |
+| 除通道/电梯外设施等级和 | 73 |
+| 产出池 | **恰好** `{bd_malist: 64}`（`min(64, 73)`；其余 42 人无产出） |
+| 官方存档 `MANUFACTURE.slot_25.buff.point` | `{"bd_malist": 64}` ✅ |
+
+没有内容包时 `workshop_prob_context` 回退到读 `rooms.*.buff.point` 存量，行为与上一片逐字节一致
+（真实存档空加工站 ⇒ 概率锁定 0，冒烟 identity 仍 193,017 B）。
+
+### 测试与回归
+
+- rules 新增 7 个测试：真实存档池精确相等、宿舍人数乘算（12 人 / 每 2 名→6）、心情档位互斥（大于 12 只命中「大于」、
+  等于 12 命中「以下」、未达标不产出）、工程机器人上限与宿舍等级乘算、消费/派系/招募位子句不产出、转化链
+  （12 点 `bd_b1` → 2 点 `bd_b1` + 2 点 `bd_C`，再转 `bd_D`）、空技能表。
+- `workshop_prob_context` 签名新增 `package: Option<&Package>`；`plan_workshop_synthesis` 传 `Some(package)`，
+  真实存档 `point("bd_malist") == 64` 断言不变（from 产出而非存量）。
+- 全仓 **384 passed / 0 failed / 69 suites**；`cargo build --workspace --all-targets` 0 warning；
+  四冒烟全绿（SMOKE / SMOKE-MULTI / SMOKE-RECOVERY / SMOKE-BUILDING，identity 193,017 B → wire 27,915 B 不变）。
+
+### 成本
+
+资源点汇总只在加工站概率条件里调用（`can_bonus` 为真时），真实存档加工站空槽不触发，mood 稳态成本不变；
+一次全量扫描 = 48 个 roomSlots + 43 名在岗干员的 buff 行（与 mood 重算共享同一份技能解析口径，未额外缓存）。

@@ -638,11 +638,20 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
    name → id 索引，名称查不到保留原产物），**不消耗额外随机数**；`ItemCatalog` 由分包一次性建双向索引。
    真实内容包 4 条（均 `F_EVOLVE`、cond L1/P2）：rockr→聚酸酯组、serum→异铁组、ray→固源岩组、caledo→酮凝集组。
   - **概率条件项**（同一文件）：`WorkshopProbContext` 一次扫描提供宿舍在岗心情/名字与全基建资源点池
-   （`rooms.*.*.buff.point` 求和，生产端未实现只消费存量），`extra_outcome_multiplier` 再叠加三类条件：
+   （由在岗干员技能实时产出汇总，见下条；无内容包时回退读 `rooms.*.*.buff.point` 存量），`extra_outcome_multiplier` 再叠加三类条件：
    宿舍心情阈值（`workshop_formula_dorm` 的 4/20/12 点从描述解析，人数 = `ap < N×360000`）、资源点按步长
    加成（`workshop_formula_frost`：每位情报储备 +5%、乌萨斯特饮 ≥4 瓶 +15%）、具名干员进驻宿舍
    （`workshop_proc_probability&ext`：`CharNameIndex` 由 `character_table.Characters` 的 Name→charId 建索引）。
-   未实现：资源点**生产端**（约 50 条技能）与 `workshop_formula_cost2` 等攻击型条件、任务事件。
+   未实现：`workshop_formula_cost2` 等攻击型条件、任务事件。
+  - **资源点生产端**（新 `crates/dtnext-rules/src/resource_points.rs`）：`stationed_chars` 一次扫描 roomSlots 得到
+   在岗干员与三个口径（宿舍在岗人数、**有干员**宿舍等级和、除通道/电梯外设施等级和）；
+   `resource_point_produce` 按子句分派四类产出：宿舍人数乘算（`(该)宿舍内每有 N 名干员`）、自身心情档位
+   （`当自身心情大于/处于 N 时`，阈值 N×360000 AP；同描述两子句按档位互斥）、宿舍等级（`当前宿舍每级提供 N 层/个`）、
+   无条件标签（标签后数值优先，带 % 的视为加成跳过）；`manu_constrLv` 工程机器人 = `min(上限, 设施等级和)`。
+   消费子句（`每 N 点/瓶/个 X`）、派系/子职业计数（`名<$cc.g.X>`）、每个招募位不产出（文档记录偏离）。
+   `resource_pool_from_state` 汇总全部在岗干员产出后套 `每 N 点 X 转化为 M 点 Y` 规则（最多 4 轮至稳定），
+   再丢掉 ≤0 的键。真实存档 oracle：池**恰好** `{bd_malist: 64}`（73 → 上限 64；其余 42 人无产出），
+   与官方存档 `MANUFACTURE.slot_25.buff.point` 一致。房间投影（把池写回持有者房间的 `buff.point`）留后续切片。
 - **接线**：`assignChar`/`batchChangeWorkChar`/`batchRestChar`/`useOnePresetQueue` 改完排班后同步重算，
   因此端点 delta 会带 `building.chars.<instId>.changeScale` 路径（中枢 buff 投影走整分区脏标记 `building`）。
 - **oracle**：真实存档 312 个 `building.chars` 条目、43 名在岗干员，重算后 **changed = 0**（逐值等于官方值）。
@@ -652,7 +661,8 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   首版实现因克隆整棵 `building`/`troop` 子树达 2.889 ms/次，改为状态层新增的
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
-  房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）。
+  房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）；
+  资源点生产端只在加工站概率条件里按需调用（真实存档空加工站不触发，稳态不变）。
 - **未实现**：合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
   `dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
   中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
