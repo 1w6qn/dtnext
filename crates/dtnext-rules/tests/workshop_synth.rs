@@ -633,10 +633,13 @@ fn probability_context_reads_dorms_and_room_resource_points() {
         return;
     };
     let names = load_char_names(&package);
-    let ctx = workshop_prob_context(&mut state, &names);
+    let ctx = workshop_prob_context(&mut state, &names, Some(&package));
     assert_eq!(ctx.dorm_aps.len(), 12, "真实存档宿舍在岗 5+5+2");
     assert!(!ctx.dorm_names.is_empty(), "宿舍成员名字应可解析");
-    assert_eq!(ctx.point("bd_malist"), 64, "制造站 slot_25 的工程机器人");
+    assert_eq!(ctx.point("bd_malist"), 64, "工程机器人：min(64, 设施等级和 73)");
     assert_eq!(ctx.point("bd_ash"), 0);
+    // 存量回退口径：不传内容包时读房间 buff.point（官方存档同样 64）。
+    let stored = workshop_prob_context(&mut state, &names, None);
+    assert_eq!(stored.point("bd_malist"), 64);
 }
 

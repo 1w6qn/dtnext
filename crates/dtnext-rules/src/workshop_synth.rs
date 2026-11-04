@@ -30,7 +30,7 @@
 //! 概率条件项（B 第十二切片）：宿舍心情阈值（`workshop_formula_dorm` 的 4/20/12 点从描述解析）、
 //! 资源点加成（`workshop_formula_frost`：情报储备按步长、乌萨斯特饮阈值）、具名干员进驻条件
 //! （`workshop_proc_probability&ext`，经 `CharNameIndex` 名字→charId 比对宿舍在岗）。资源点池读官方存档形态
-//! `rooms.*.*.buff.point` 全基建求和（生产端未实现，只消费存量）。
+//! 在岗干员技能产出汇总（`resource_points`，含转化）；没有内容包时回退到 `rooms.*.*.buff.point` 存量求和。
 //! 仍未实现（参考实现有、这里记录偏离）：资源点生产端（约 50 条技能）、`workshop_formula_cost2` 等攻击型条件、
 //! `&bd` 倍率族、任务事件。
 
@@ -850,10 +850,10 @@ fn dorm_mood_threshold(desc: &str) -> i64 {
         .unwrap_or(4)
 }
 
-/// 一次合成的概率上下文：宿舍成员心情 / 宿舍成员名字 / 全基建资源点存量。
+/// 一次合成的概率上下文：宿舍成员心情 / 宿舍成员名字 / 全基建资源点池。
 ///
-/// 资源点池按官方存档形态（`building.rooms.<type>.<slot>.buff.point`）汇总；生产端
-/// （约 50 条资源点技能）尚未实现，这里只消费存量（文档已记偏离）。
+/// 资源点池由在岗干员的技能产出汇总（含转化，见 `resource_points` 模块）；
+/// 找不到内容包时回退为官方存档形态 `building.rooms.<type>.<slot>.buff.point` 的存量求和。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkshopProbContext {
     pub dorm_aps: Vec<i64>,
@@ -878,6 +878,7 @@ impl WorkshopProbContext {
 pub fn workshop_prob_context(
     state: &mut PlayerState,
     names: &CharNameIndex,
+    package: Option<&Package>,
 ) -> WorkshopProbContext {
     let mut ctx = WorkshopProbContext::default();
     if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
@@ -910,8 +911,10 @@ pub fn workshop_prob_context(
             }
         }
     }
-    // 资源点：官方存档把各类产出落在房间的 buff.point 上，全基建求和。
-    if let Some(room_types) = state.object_keys(&["building", "rooms"]) {
+    // 资源点：优先用技能产出汇总（生产端 + 转化）；没有内容包时回退到官方存档存量。
+    if let Some(package) = package {
+        ctx.resource_points = crate::resource_points::resource_pool_from_state(state, package);
+    } else if let Some(room_types) = state.object_keys(&["building", "rooms"]) {
         for room_type in room_types {
             let Some(slot_ids) = state.object_keys(&["building", "rooms", &room_type]) else {
                 continue;
@@ -1235,7 +1238,7 @@ pub fn plan_workshop_synthesis(
     }
     // 副产物概率 = 配方基础概率 × 技能倍率（上限 1）。
     let multiplier = if can_bonus {
-        let prob_ctx = workshop_prob_context(state, names);
+        let prob_ctx = workshop_prob_context(state, names, Some(package));
         extra_outcome_multiplier(&buffs, formula, &prob_ctx)
     } else {
         1.0
