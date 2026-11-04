@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 177,
+    "both": 178,
     "request_only": 6,
     "response_only": 3,
-    "unmatched": 162,
+    "unmatched": 161,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 4
+    "manual_overrides": 5
   },
   "ground_truth": [
     {
@@ -1473,9 +1473,34 @@
     },
     {
       "path": "/building/setBuildingAssist",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingSetAssistRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "type",
+            "ty": "int"
+          },
+          {
+            "name": "charInstId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingSetAssistResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/BuildingSetAssistRequest.cs（type:int、charInstId:int）与 Torappu/BuildingSetAssistResponse.cs（基类 PlayerDeltaResponse）；路径 3 词、类名只有 2 词（省略 Building 前置词），suffix/prefix 启发式都不命中。"
     },
     {
       "path": "/building/setPrivateDormOwner",

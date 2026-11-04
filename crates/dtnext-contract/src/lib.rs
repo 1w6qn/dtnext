@@ -178,10 +178,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 19, "19 endpoints map to client service codes");
+        assert_eq!(client, 21, "21 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            19,
+            21,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -206,11 +206,13 @@ mod tests {
                 "/building/batchChangeWorkChar",
                 "/building/batchRestChar",
                 "/building/buildRoom",
+                "/building/changeBGM",
                 "/building/changeManufactureSolution",
                 "/building/completeUpgradeRoom",
                 "/building/degradeRoom",
             "/building/deletePresetQueue",
             "/building/editPresetQueue",
+                "/building/setBuildingAssist",
                 "/building/settleManufacture",
                 "/building/sync",
                 "/building/upgradeRoom",
@@ -653,6 +655,75 @@ mod tests {
     }
 
     #[test]
+    fn change_bgm_endpoint_is_wired() {
+        let endpoint = find_endpoint(Method::Post, "/building/changeBGM").expect("changeBGM");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::ChangeBgm));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.status, 200);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+        assert_eq!(endpoint.request, Some("BuildingChangeBGMRequest"));
+        assert_eq!(endpoint.response, "BuildingChangeBGMResponse");
+
+        let request = crate::request::BuildingChangeBGMRequest::parse(br#"{"musicId":"bgm_bg_default"}"#)
+            .expect("musicId body");
+        assert_eq!(request.music_id, "bgm_bg_default");
+        assert!(crate::request::BuildingChangeBGMRequest::parse(br#"{}"#).is_err());
+        assert!(crate::request::BuildingChangeBGMRequest::parse(br#"{"musicId":5}"#).is_err());
+        assert!(crate::request::BuildingChangeBGMRequest::parse(b"not json").is_err());
+        assert_eq!(
+            types::find("/building/changeBGM").map(|mapping| mapping.confidence),
+            Some("exact"),
+            "类名字母大小写不敏感匹配，不需要手工覆盖"
+        );
+    }
+
+    #[test]
+    fn set_building_assist_manual_override_is_marked() {
+        let mapping = types::find("/building/setBuildingAssist").expect("assist mapping");
+        assert_eq!(mapping.confidence, "manual-override");
+        assert_eq!(mapping.request, Some("BuildingSetAssistRequest"));
+        assert_eq!(mapping.response, Some("BuildingSetAssistResponse"));
+        assert_eq!(mapping.response_base, Some("PlayerDeltaResponse"));
+        assert_eq!(mapping.envelope, EnvelopeKind::Delta);
+        let fields: Vec<(&str, &str)> = mapping
+            .request_fields
+            .iter()
+            .map(|field| (field.name, field.ty))
+            .collect();
+        assert_eq!(fields, vec![("type", "int"), ("charInstId", "int")]);
+        // 证据（类名省略 Building 前置词、启发式不命中）记录在 contracts/type-overrides.json 的 evidence 字段：
+        // 生成物只保留结论，避免把中文证据打进二进制。
+        assert_eq!(
+            types::find("/building/setBuildingAssist").map(|mapping| mapping.request),
+            Some(Some("BuildingSetAssistRequest"))
+        );
+    }
+
+    #[test]
+    fn set_building_assist_endpoint_is_wired() {
+        let endpoint =
+            find_endpoint(Method::Post, "/building/setBuildingAssist").expect("setBuildingAssist");
+        assert!(endpoint.implemented);
+        assert_eq!(endpoint.handler, Some(Handler::SetBuildingAssist));
+        assert!(endpoint.auth);
+        assert_eq!(endpoint.status, 200);
+        assert_eq!(endpoint.envelope, EnvelopeKind::Delta);
+
+        let request = crate::request::BuildingSetAssistRequest::parse(br#"{"type":0,"charInstId":47}"#)
+            .expect("assist body");
+        assert_eq!(request.slot_type, 0);
+        assert_eq!(request.char_inst_id, 47);
+        // -1 是"清空该位"的合法标记，必须在类型层放行。
+        let clear = crate::request::BuildingSetAssistRequest::parse(br#"{"type":1,"charInstId":-1}"#)
+            .expect("clear body");
+        assert_eq!(clear.char_inst_id, -1);
+        assert!(crate::request::BuildingSetAssistRequest::parse(br#"{"type":0}"#).is_err());
+        assert!(crate::request::BuildingSetAssistRequest::parse(br#"{"charInstId":47}"#).is_err());
+        assert!(crate::request::BuildingSetAssistRequest::parse(br#"{"type":"x","charInstId":47}"#).is_err());
+    }
+
+    #[test]
     fn success_status_comes_from_the_manifest() {
         let accepted: Vec<&str> = implemented()
             .filter(|endpoint| endpoint.status == 202)
@@ -683,7 +754,7 @@ mod tests {
 
     #[test]
     fn error_definitions_match_the_legacy_bodies() {
-        assert_eq!(errors::ALL.len(), 3);
+        assert_eq!(errors::ALL.len(), 5);
         let bad = errors::find("BAD_REQUEST").expect("bad request");
         assert_eq!(bad.status, 400);
         assert_eq!(
@@ -712,6 +783,19 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(def.body).expect("json body");
             assert!(parsed.is_object());
         }
+        // 业务错误：状态码 400、body 带稳定 code（不带具体的音乐 id / 干员实例 id）。
+        let bgm = errors::find("BGM_UNKNOWN").expect("bgm unknown");
+        assert_eq!(bgm.status, 400);
+        assert_eq!(
+            errors::body_bytes(*bgm),
+            "{\"status\":1,\"msg\":\"未知背景音乐\",\"code\":\"BGM_UNKNOWN\"}".as_bytes()
+        );
+        let inst = errors::find("CHAR_INST_NOT_FOUND").expect("char inst not found");
+        assert_eq!(inst.status, 400);
+        assert_eq!(
+            errors::body_bytes(*inst),
+            "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}".as_bytes()
+        );
         assert!(errors::find("NOPE").is_none());
     }
 

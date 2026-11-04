@@ -268,6 +268,33 @@
       "auth": true
     },
     {
+      "service": "building/changeBGM",
+      "path": "/building/changeBGM",
+      "method": "POST",
+      "request": "BuildingChangeBGMRequest",
+      "response": "BuildingChangeBGMResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "music_id",
+            "wire": [
+              "musicId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "change-bgm",
+      "auth": true
+    },
+    {
       "service": "building/changeManufactureSolution",
       "path": "/building/changeManufactureSolution",
       "method": "POST",
@@ -447,6 +474,41 @@
         ]
       },
       "handler": "edit-preset-queue",
+      "auth": true
+    },
+    {
+      "service": "building/setBuildingAssist",
+      "path": "/building/setBuildingAssist",
+      "method": "POST",
+      "request": "BuildingSetAssistRequest",
+      "response": "BuildingSetAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "slot_type",
+            "wire": [
+              "type"
+            ],
+            "ty": "i64",
+            "required": true
+          },
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "handler": "set-building-assist",
       "auth": true
     },
     {

@@ -234,7 +234,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
 
-## M2：building 模块（第一 … 第十二切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间 + 房间生命周期 + 批量休息 + 预设队列使用 + 预设队列增删改）
+## M2：building 模块（第一 … 第十三切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间 + 房间生命周期 + 批量休息 + 预设队列使用 + 预设队列增删改 + 基建设置）
 
 - 契约：`contracts/endpoints.json` 的 building-sync 已标 implemented；`POST /building/sync` 请求为空对象，
   响应 `{"ts":N,"playerDataDelta":{"modified":{"building":<完整分区>,"event":{"building":T}},"deleted":{}}}`。
@@ -421,6 +421,27 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `OP_EDIT_PRESET_QUEUE=16`（`{slotId,index?,queue}`），重放=同一状态重放同一操作（幂等）；
   - 单次延迟（debug、真实存档、冻结时钟、单连接、uid judy）：GET server_time 基线 0.97ms；**首次** 44.1ms（玩家首次物化）；
     editPresetQueue（真改状态）**p50 0.62ms / p99 1.05ms**、add+delete 一对 p50 1.25ms、越界 delete no-op p50 0.57ms。
+- 第十三切片：基建设置 `POST /building/changeBGM` + `/building/setBuildingAssist`
+  （`dtnext-rules/src/settings.rs`，语义对齐 DoctorateTs `building/logic/misc.ts:33` 与 `logic/chars.ts:99`；
+  `routes.ts` 两条都是 `res.send(player.delta)` ⇒ **200** + delta，无 ts、identity 不 gzip）：
+  - 契约：changeBGM 是客户端 exact 匹配（`BuildingChangeBGMRequest{musicId}`、响应
+    `BuildingChangeBGMResponse : PlayerDeltaResponse`）；setBuildingAssist **手工覆盖第五条**
+    （路径 3 词对类名 `BuildingSetAssistRequest{type,charInstId}` 2 词，suffix/prefix 启发式都不命中）；
+    body 都是 strict-object、响应 `{"playerDataDelta":{...}}`；
+  - changeBGM 语义：只有 id 在内容包 `building_data.MusicData.MusicDatas` 里才写
+    `building.music.selected=id` 与 `building.music.inUse=true`；未知 id / **内容包缺失**都回 400
+    `{"status":1,"msg":"未知背景音乐","code":"BGM_UNKNOWN"}`（fail-closed：宁可拒绝也不写客户端不认的 BGM）；
+    同值重复 → 空 delta；
+  - setBuildingAssist 语义：`charInstId != -1` 时必须真实存在于 `troop.chars`（-1 是"清空该位"的既有标记，
+    放行）；同一干员已在 assist 其它位时先置 -1 再写目标位（同一干员只占一个位）；未知实例回 400
+    `{"status":1,"msg":"未知干员实例","code":"CHAR_INST_NOT_FOUND"}`；`type` 越界（>= 数组长度或 < 0）no-op + warn
+    （参考实现会把 JS 数组撑成稀疏数组，本端不做）；
+  - 真实存档：`music.selected="bgm_building_default"`、`inUse=true`；`assist=[309,302,47,294,259]`，
+    set `{type:0,charInstId:47}` → `[47,302,-1,294,259]`（47 原在 2 号位被清空）；
+  - WAL：`OP_CHANGE_BGM=17`（payload `{musicId}`）、`OP_SET_BUILDING_ASSIST=18`（payload `{type,charInstId}`），
+    重放=同一权威表校验后同一写入；业务拒绝不进 WAL（拒绝请求没有改状态）；
+  - 业务错误码进契约：`contracts/errors.json` 新增 `BGM_UNKNOWN` / `CHAR_INST_NOT_FOUND`（400，
+    body 逐字节稳定、不带具体 id），由 `dtnext_contract::errors` 生成、分片层 `business_error()` 直接回给 reactor。
 - 契约类型：两条路径的类名与路径词序不一致，启发式类型映射匹配不到：`/building/changeManufactureSolution` 的客户端类名
   省略了 `Solution`（4 词路径对 3 词类名）、`/building/completeUpgradeRoom` 的类名是
   `BuildingUpgradeCompleteRoom*`（词序倒置）。第七切片给 type-map-gen 加 **手工覆盖通道**
@@ -428,7 +449,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   confidence=`manual-override`、stats 里 `manual_overrides` 计数），生成期 fail-closed 校验路径必须在服务码面、类必须在类清单里；
   第九切片用到第二处（completeUpgradeRoom）、第十切片用到第三处（`batchRestChar` 与类名 `BatchChangeRestChar` 中间多一个 Change）
      ——第十一切片用到第四处（`/building/useOnePresetQueue` 与 `BuildingUsePresetQueue*` 少一个 One），
-  现 4 条覆盖，`type-map.json` 的 `stats.manual_overrides=4`。
+  第十三切片用到第五处（`/building/setBuildingAssist` 与 `BuildingSetAssist*` 少一个 Building 前置词），
+   现 5 条覆盖，`type-map.json` 的 `stats.manual_overrides=5`。
 - 测试：`crates/dtnext-shard/tests/building_sync.rs`（5 个：完整 building/未来倒计时/event、gzip==identity 且缓存一致、
   ts 变化、minimal 种子、多玩家一致）；`crates/dtnext-shard/tests/building_accrual.rs`（4 个：真实存档+内容包，
   TS=1,760,000,000 时 3 个制造站计划耗尽/倒计时 -1/余料、增量推进（100s 不产出、+1h 产 2 份）、无配方退回旧行为、
@@ -476,8 +498,15 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   delete/edit 下标语义与越界空 delta、同值 edit 空 delta、drop 模拟崩溃后 WAL 重放、两玩家队列互不影响）、
   `crates/dtnext-net/tests/preset_queue_crud_http.rs`（4 个：200 + delta 无 gzip 且无 ts、空体/别名/缺 queue/同值 edit 空 delta、
   6 种畸形 body 400、三端点 401）；
-  `dtnext-contract` 现共 35 个契约测试（新增手工覆盖标记 for useOnePresetQueue + 端点接线/空体可解析/别名 + 预设队列 CRUD 接线 + 错误定义字节/202 集合）。
-  全仓 **263 passed / 0 failed / 52 suites**。
+  第十三切片：`crates/dtnext-rules/src/settings.rs` 内置 8 个单测（音乐表命中/未知/缺内容包 fail-closed、
+  changeBGM 写入与同值不标脏、assist 跨位迁移/同值 no-op/-1 清位/未知实例拒绝/越界 no-op）、
+  `crates/dtnext-shard/tests/building_settings.rs`（5 个：真实存档——切 BGM + delta + syncData、未知曲目 400 BGM_UNKNOWN、
+  assist 迁移 309→0 号位为 [47,302,-1,294,259]、未知实例 400 CHAR_INST_NOT_FOUND、drop 模拟崩溃后 WAL 重放保持）、
+  `crates/dtnext-net/tests/building_settings_http.rs`（6 个：200 + delta 无 gzip 且无 ts、同值空 delta、未知曲目 400、
+  assist 路径 delta、未知实例 400、6 种畸形 body 400、两端口 401）；
+  `dtnext-contract` 现共 **40** 个契约测试（新增手工覆盖标记 for setBuildingAssist + 两端点接线/空体拒绝 +
+  业务错误码字节 for BGM_UNKNOWN/CHAR_INST_NOT_FOUND）。
+  全仓 **327 passed / 0 failed / 61 suites**。
 - 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
@@ -499,7 +528,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   7 种畸形 body 400 BAD_REQUEST、三端点无 secret 401；第十切片 rest 段（heidi 新 uid）：slot_15 [141,11,22] → [141,-1,22]
   in 117ms（**200** 不是 202）、syncData 一致、空体逐字节 no-op、5 种畸形 body 400 BAD_REQUEST、无 secret 401；
   第十一切片 preset 段（ivy 新 uid）：slot_34 `[170,307,190,128,278] → [170,190,128,278,307]` in 46-138ms（**202**）、
-  syncData 一致、slot_36 与空体 202 空 modified、4 种畸形 body 400 BAD_REQUEST、无 secret 401（startup 335-364ms）。
+  syncData 一致、slot_36 与空体 202 空 modified、4 种畸形 body 400 BAD_REQUEST、无 secret 401；
+  第十三切片 settings 段（kate 新 uid，section 16）：changeBGM `bgm_building_default → bgm_bg_default`（200、identity、
+  无 ts、17-18ms）、重复空 modified、assist `[309,302,47,294,259] → [47,302,-1,294,259]`（25/15ms）、type 9 空 delta、
+  syncData 逐项核对、400 `BGM_UNKNOWN`(48B)/`CHAR_INST_NOT_FOUND`(56B) 逐字节断言、5 种畸形 body 400 BAD_REQUEST、
+  两路径无 secret 401（startup 551-1230ms，机器负载）。
 - 负载（500 玩家，config/bench-m2-mixed.json，syncData 50% / buildingSync 30% / syncStatus 20%，冻结时钟 = 缓存命中口径）：
   总 **59,558 rps**、syncData 29,782 rps / **p99 2.88ms**、buildingSync 17,867 rps / **p99 2.51ms**、失败 0；
   明细见 docs/perf/2026-11-04-m2-building-sync.md。
@@ -510,7 +543,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
   （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
 - 尚未做：其余房间交互端点（accelerateOrder/deliveryOrder/
-  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 14 个）、
+  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 16 个）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## B：规则引擎（心情档位 changeScale）
@@ -687,19 +720,19 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - `BuildingBatchChangeWorkCharRequest` 在客户端**没有任何字段**（官方换班按钮的空体），所以清单里那两个兼容字段
   标了 `compat`——这条差异现在被数据记录，而不是埋在代码注释里。
 - 生成的 `dtnext_contract::types` 增加 `FieldSpec { name, ty }` 与每条的 `request_fields`/`response_fields`；
-  `contract.ps1 -Report` 追加类型映射统计（348 路径 / 173 请求+响应 / 166 未匹配 / ground truth 13/13）。
+  `contract.ps1 -Report` 追加类型映射统计（348 路径 / 178 请求+响应 / 161 未匹配 / ground truth 13/13）。
 - 当前 21 个端点：server_time 两条（generic）+ login/syncData/syncStatus/syncPushMessage/useItem +
   building-sync/building-settleManufacture/building-assignChar/building-batchChangeWorkChar/building-batchRestChar/
   building-changeManufactureSolution/building-buildRoom/building-upgradeRoom/building-completeUpgradeRoom/
   building-degradeRoom/building-useOnePresetQueue/building-addPresetQueue/building-deletePresetQueue/
-  building-editPresetQueue 均已实现（19 个覆盖到客户端服务码）。
+  building-editPresetQueue/building-changeBGM/building-setBuildingAssist 均已实现（21 个覆盖到客户端服务码）。
 - dtnext-net 的 server_time 路由已改为从契约表取路径与实现状态；tests/smoke 通过。
 - **客户端类型映射抽取（B 第四步）**：新增 `tools/type-map-gen`，扫客户端反编译树（Cpp2Il 产物：方法体被抹掉、
   调用点没有字面量，所以只靠路径/类名约定 + 极稀疏的 `BindToResponse<T>("path",…)` 字面量做证据），产出
   `contracts/type-map.json`：348 条路径 → 请求/响应类候选 + 置信档（`exact` / `domain-stripped` / `suffix` /
   `prefix-*`）+ 响应基类推出的 envelope（`PlayerDeltaResponse`→delta、`PlayerInitResponse`→init、无基类→plain）
   + 类字段清单（含继承链）。规模：23,170 个 .cs / 24,518 个类 / 747 个 `*Request` / 686 个 `*Response`；
-  348 条路径里 177 条同时拿到请求+响应类、6 条只有请求、3 条只有响应、162 条未匹配；13 条字面量 ground truth
+  348 条路径里 178 条同时拿到请求+响应类、6 条只有请求、3 条只有响应、161 条未匹配；13 条字面量 ground truth
   **13/13 命中**（`/shop/*GoodList` 系列）。
 - 该映射直接**修正了手写清单里 5 个凭空发明的类型名**（真实客户端类）：`AssignCharRequest`→
   `BuildingAssignCharRequest`、`SettleManufactureRequest`→`BuildingSettleManufactRequest`（manufacture ~ manufact，
@@ -715,7 +748,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   新增 `contracts/type-overrides.json`：`{path, request?, response?, evidence}`，evidence **必填**（说明类从哪来、
   为什么启发式匹配不到），生成期校验 path 必须在服务码面里、类必须在扫描到的类清单里；覆盖后该条 confidence 记
   `manual-override`、type-map stats 记 `manual_overrides` 计数（当前 1 条），契约测试断言覆盖条目与字段清单。
-  这是 162 条未匹配路径的现实出口：人工核对 + 留证据，而不是放宽启发式。
+  这是 161 条未匹配路径的现实出口：人工核对 + 留证据，而不是放宽启发式。
 - **统一错误响应与成功状态码生成（B 第七步）**：`dtnext-net` 里最后两块手写常量也搬进契约——新增
   `contracts/errors.json`（`{ version, errors: [{ code, status, body, note }] }`，body 必须与旧实现**逐字节一致**），
   生成 `dtnext_contract::errors`:
@@ -797,7 +830,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 契约：building-sync + building-settleManufacture + building-assignChar + building-batchChangeWorkChar +
   building-changeManufactureSolution + building-buildRoom + building-upgradeRoom + building-completeUpgradeRoom +
   building-degradeRoom + building-batchRestChar + building-useOnePresetQueue +
-  building-addPresetQueue/deletePresetQueue/editPresetQueue implemented（contract-gen 重新生成，21 端点 / 19 覆盖服务码）
+  building-addPresetQueue/deletePresetQueue/editPresetQueue/building-changeBGM/building-setBuildingAssist implemented
+  （contract-gen 重新生成，23 端点 / 21 覆盖服务码 / 5 错误定义）
 - [x] `/building/sync` 第一切片：完整 building + 强制 `event.building` + 时间线 tick + (ts, version) 缓存
 - [x] 第二切片：制造站生产累计（`building_data.ManufactFormulas` 14 条；processPoint/remain/output + lastUpdateTime + 重算倒计时）
 - [x] 第三切片：`/building/settleManufacture`（产出入包、扣材料/金币、部分结算、免费配方 supplement 补货、WAL 重放）
@@ -844,25 +878,31 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第二十切片（B：规则引擎）：房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`
   （点/小时 × 100 的消耗减少量；制造/贸易/人力/发电/会客；aroma -25、midn 等 +25、therex +52 逐值复现，
   真实存档重算 0 写入；换班迁移写 0 清理旧条目、涣散归零）；2 rules 测试 + 2 分片测试
+- [x] 第二十一切片（M2：基建设置）：`/building/changeBGM` + `/building/setBuildingAssist`（200 + delta 无 ts；
+  changeBGM 用内容包 MusicData.MusicDatas 做权威校验、未知/缺包 fail-closed 400 BGM_UNKNOWN；
+  assist 校验 troop.chars 实例、同干员跨位迁移、-1 清位、越界 no-op 400 CHAR_INST_NOT_FOUND；
+  业务错误码进契约 errors.json；8 rules 测试 + 5 分片 + 6 HTTP + 3 契约测试）
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
-  OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE
+  OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
 - [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + rest 7 + preset 4 + preset_crud 7 + change_solution 6 + construction 8 +
   lifecycle 10 + reset 1、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4 + assign_char 5 +
   batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
   room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 37、rules mood 24 + workshop 4 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 + room_ap_cost 2、
-  net response_shape 2
-  （全仓 **305 passed / 0 failed / 59 suites**，提交前实测）
+  contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
+  room_ap_cost 2 + building_settings 5、net response_shape 2 + building_settings_http 6
+  （全仓 **327 passed / 0 failed / 61 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
   第十/十一切片 rest + preset 段：rest 200 + 空体 no-op + 400/401；preset slot_34 202 重排、slot_36 与空体 no-op、400/401；
   第十二切片 preset-CRUD 段（judy 新 uid）：add 20-13ms（200、identity、无 ts、delta presetQueue 两组）、edit index 1 → [5,6,-1,-1,-1] 2-10ms、
   delete 别名 roomSlotId 8ms 回到一组、syncData 逐项核对、空体/缺 queue/同值 200 空 modified、5 种畸形 body 400 BAD_REQUEST、
-  三路径无 secret 401（startup 332-420ms））
+  三路径无 secret 401；第十三切片 settings 段（kate 新 uid）：changeBGM 切曲 + 重复空 modified + 400 BGM_UNKNOWN、
+  setBuildingAssist 跨位迁移 + type 越界空 delta + 400 CHAR_INST_NOT_FOUND、syncData 持久化、5 种畸形 400、两路径 401
+  （startup 551-1230ms））
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、

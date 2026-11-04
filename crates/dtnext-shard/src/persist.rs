@@ -48,6 +48,12 @@ pub const OP_BATCH_REST_CHAR: u16 = 12;
 
 /// 模块 #2：/building/useOnePresetQueue（应用心情比例最高的预设队列）。
 pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
+
+/// /building/changeBGM：payload {musicId}，重放按同一权威表校验后写 selected/inUse。
+pub const OP_CHANGE_BGM: u16 = 17;
+
+/// /building/setBuildingAssist：payload {type,charInstId}。
+pub const OP_SET_BUILDING_ASSIST: u16 = 18;
 /// 模块 #2：/building/addPresetQueue（payload = {slotId,charInstIdList?}，ts=请求 now）。
 pub const OP_ADD_PRESET_QUEUE: u16 = 14;
 /// 模块 #2：/building/deletePresetQueue（payload = {slotId,index?}，ts=请求 now）。

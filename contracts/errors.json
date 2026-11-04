@@ -19,6 +19,18 @@
       "status": 503,
       "body": "{\"status\":503,\"msg\":\"shard unavailable\"}",
       "note": "分片线程已退出或通道关闭"
+    },
+    {
+      "code": "BGM_UNKNOWN",
+      "status": 400,
+      "body": "{\"status\":1,\"msg\":\"未知背景音乐\",\"code\":\"BGM_UNKNOWN\"}",
+      "note": "changeBGM 的 musicId 不在 building_data.MusicData.MusicDatas 里（参考实现 BadRequestError/BGM_UNKNOWN；静态 body 不带具体 id 以保持字节稳定）"
+    },
+    {
+      "code": "CHAR_INST_NOT_FOUND",
+      "status": 400,
+      "body": "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}",
+      "note": "setBuildingAssist 的 charInstId 不在 troop.chars 里（-1 表示清空该位，放行）；参考实现 BadRequestError/CHAR_INST_NOT_FOUND，静态 body 不带具体 id"
     }
   ]
 }

@@ -685,7 +685,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 | 玩家常驻 | — | ≤600KB |
 | 分片玩家表 | — | ≤1GB（超限 LRU） |
 
-> 实现现状（M2 第一 … 第十二切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
+> 实现现状（M2 第一 … 第十三切片，2026-11-04）：`/building/sync` 用强制 delta 直写字节，恒带完整
 > building 分区与 `event.building`；identity 193,017B、gzip 27,915B（14.5%），缓存命中 identity 0-1ms（HTTP 层）。
 > 第二切片加入制造站生产累计：按 `building_data.ManufactFormulas` 推进 processPoint/remain/output、
 > 刷新 lastUpdateTime 并重算倒计时（只累计不结算）。第三切片 `/building/settleManufacture` 把累计产出结算
@@ -746,7 +746,15 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 只有干员组数组，没有名称/锁定（参考实现的 building.presetQueues[slot].name/locked 是私服扩展，未实现）。
 > 响应 200 + {"playerDataDelta":{...}}（identity、无 ts），WAL 记 OP_ADD_PRESET_QUEUE=14 / OP_DELETE_PRESET_QUEUE=15 /
 > OP_EDIT_PRESET_QUEUE=16；单次延迟 edit 真改状态 p50 0.62ms、add+delete 一对 1.25ms。
-> 宿舍心情互换、换班后 changeScale 重算（等待 buff 系统）、pushMessage 队列、其余 50 个 building POST 端点与线索结算属后续切片。
+> 第十三切片基建设置：/building/changeBGM 只在 id 命中内容包 building_data.MusicData.MusicDatas 时写
+> building.music.selected 与 inUse=true（未知 id 或内容包缺失 fail-closed 回 400 BGM_UNKNOWN），同值重复空 delta；
+> /building/setBuildingAssist 校验 charInstId 真实存在于 troop.chars（-1 = 清空位放行），同一干员已在其它位则先置 -1
+> 再写目标位，未知实例回 400 CHAR_INST_NOT_FOUND，type 越界 no-op（参考实现会把 JS 数组撑成稀疏数组）。
+> 两条都是 200 + {"playerDataDelta":{...}}（identity、无 ts），WAL 记 OP_CHANGE_BGM=17 /
+> OP_SET_BUILDING_ASSIST=18；业务错误码进 contracts/errors.json（body 逐字节稳定、不带具体 id），由
+> dtnext_contract::errors 生成、分片层 business_error() 直出。setBuildingAssist 的类名省略 Building 前置词，
+> 类型映射加第 5 条手工覆盖。剩余 48 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）
+> 与事件驱动缓存失效属后续切片；个别房间生产系数 buff.speed 因官方值含无法从数据分离的基础项，暂按官方值透传。
 
 ### 12.2 容量推算
 

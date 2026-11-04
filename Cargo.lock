@@ -404,6 +404,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "crc32fast",
+ "dtnext-contract",
  "dtnext-data",
  "dtnext-rules",
  "dtnext-state",

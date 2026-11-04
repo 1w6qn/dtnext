@@ -81,6 +81,14 @@
 #      (delete also accepts the roomSlotId alias); {} on all three, edit without
 #      queue and a same-value edit are 200 empty deltas; malformed bodies -> 400
 #      code BAD_REQUEST; missing secret -> 401.
+#  16) building settings: kate (fresh uid) switches BGM bgm_building_default ->
+#      bgm_bg_default (200 + delta selected, identity/no ts), repeat is an empty
+#      delta, unknown track -> 400 byte-exact BGM_UNKNOWN; setBuildingAssist moves
+#      47 from assist[2] to slot 0 -> [47,302,-1,294,259] (duplicate cleared),
+#      repeat empty, unknown inst -> 400 byte-exact CHAR_INST_NOT_FOUND, type 9
+#      out of range -> 200 empty delta; syncData confirms music.selected and the
+#      assist array; malformed bodies -> 400 code BAD_REQUEST; missing secret ->
+#      401. NOTE: judy is already used by section 15, so this section uses kate.
 #
 # Pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 # The server always gets Stop-Process in finally.
@@ -118,6 +126,17 @@ function Assert-Num($Value, [double]$Expected, [string]$Message) {
     if (-not (Test-Number $Value)) { throw ("ASSERT FAILED: " + $Message + ": not numeric (" + $Value + ")") }
     if ([math]::Abs([double]$Value - $Expected) -gt 0.000001) {
         throw ("ASSERT FAILED: " + $Message + " = " + $Value + " (expected " + $Expected + ")")
+    }
+}
+
+function Assert-BytesEqual([byte[]]$Actual, [byte[]]$Expected, [string]$Message) {
+    if ($Actual.Length -ne $Expected.Length) {
+        throw ("ASSERT FAILED: " + $Message + ": length " + $Actual.Length + " vs " + $Expected.Length + " (" + (Body-Snippet $Actual) + ")")
+    }
+    for ($i = 0; $i -lt $Actual.Length; $i++) {
+        if ($Actual[$i] -ne $Expected[$i]) {
+            throw ("ASSERT FAILED: " + $Message + ": byte " + $i + " differs (" + (Body-Snippet $Actual) + ")")
+        }
     }
 }
 
@@ -1364,6 +1383,150 @@ snapshot_interval_ms = 0
     }
     Write-Step "presetCrud ok: add/edit/delete 200 identity no-ts in $crudAddMs/$crudEditMs/$($crudDelMs) ms (sync $($crudSyncMs+$crudSync2Ms+$crudSync3Ms) ms), no-op empty deltas, 400 BAD_REQUEST 5/5, 401 anon"
 
+    # ---- 16) building settings: changeBGM + setBuildingAssist (200 + delta) ----
+    # Both endpoints answer 200 (contract status; not 202) with {playerDataDelta},
+    # identity JSON and no ts. Seed save: music.selected = bgm_building_default,
+    # building.assist = [309,302,47,294,259]. BGM id is validated against the
+    # content package (building_data.MusicData.MusicDatas); unknown track ->
+    # byte-stable 400 BGM_UNKNOWN. setBuildingAssist only accepts an existing
+    # troop.chars instance (-1 clears a slot); 47 already sits at index 2, so
+    # moving it to slot 0 must clear index 2 -> [47,302,-1,294,259]; an
+    # out-of-range type is a 200 no-op. kate is a fresh uid (judy belongs to
+    # section 15).
+    Write-Step 'settings: kate baseline music.selected + assist from the real save'
+    $kate = Login 'kate'
+    Assert-True ($kate.result -eq 0 -and $kate.uid -eq 'kate') "kate login: $($kate | ConvertTo-Json -Compress)"
+    $setHeaders = @{ uid = 'kate'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $setPlain = @{ uid = 'kate'; secret = '1'; seqnum = '1' }
+
+    $syncK0 = Send-Raw '/account/syncData' '{"platform":2}' $setPlain
+    Assert-True ($syncK0.Status -eq 200) "kate baseline syncData status $($syncK0.Status)"
+    $syncK0Body = Parse-JsonBytes $syncK0.Bytes 'kate baseline syncData'
+    $kMusic0 = $syncK0Body.user.building.music.selected
+    Assert-True ($kMusic0 -eq 'bgm_building_default') "kate baseline music.selected = '$kMusic0' (expected bgm_building_default)"
+    $kAssist0 = @(Get-PathChild $syncK0Body 'user.building.assist' 'kate baseline syncData')
+    Compare-Json $kAssist0 @(309, 302, 47, 294, 259) 'kate baseline building.assist'
+
+    # Static business-error bodies are byte-stable contract strings (the msg field
+    # is CJK; build it from code points so this file stays pure ASCII).
+    $bgmUnknownMsg = -join @(0x672A, 0x77E5, 0x80CC, 0x666F, 0x97F3, 0x4E50 | ForEach-Object { [char]$_ })
+    $bgmUnknownJson = '{"status":1,"msg":"' + $bgmUnknownMsg + '","code":"BGM_UNKNOWN"}'
+    $charUnknownMsg = -join @(0x672A, 0x77E5, 0x5E72, 0x5458, 0x5B9E, 0x4F8B | ForEach-Object { [char]$_ })
+    $charUnknownJson = '{"status":1,"msg":"' + $charUnknownMsg + '","code":"CHAR_INST_NOT_FOUND"}'
+
+    Write-Step 'settings: changeBGM bgm_building_default -> bgm_bg_default'
+    $swBgm = [System.Diagnostics.Stopwatch]::StartNew()
+    $bgm1 = Send-Raw '/building/changeBGM' '{"musicId":"bgm_bg_default"}' $setHeaders
+    $swBgm.Stop()
+    $bgmMs = $swBgm.ElapsedMilliseconds
+    Assert-True ($bgm1.Status -eq 200) "changeBGM status $($bgm1.Status) (expected 200, not 202; body: $(Body-Snippet $bgm1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($bgm1.ContentEncoding)) "changeBGM must stay identity (Content-Encoding '$($bgm1.ContentEncoding)')"
+    $bgm1Body = Parse-JsonBytes $bgm1.Bytes 'kate changeBGM'
+    Assert-True ($null -eq $bgm1Body.PSObject.Properties['ts']) "changeBGM must not carry ts: $($bgm1Body | ConvertTo-Json -Compress -Depth 8)"
+    $bgmSelected = Get-PathChild $bgm1Body 'playerDataDelta.modified.building.music.selected' 'changeBGM delta'
+    Assert-True ($bgmSelected -eq 'bgm_bg_default') "changeBGM delta selected = '$bgmSelected' (expected bgm_bg_default)"
+
+    $swBgmSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncKB = Send-Raw '/account/syncData' '{"platform":2}' $setPlain
+    $swBgmSync.Stop()
+    $bgmSyncMs = $swBgmSync.ElapsedMilliseconds
+    Assert-True ($syncKB.Status -eq 200) "kate syncData after changeBGM status $($syncKB.Status)"
+    $syncKBBody = Parse-JsonBytes $syncKB.Bytes 'kate syncData after changeBGM'
+    $kMusic1 = $syncKBBody.user.building.music.selected
+    Assert-True ($kMusic1 -eq 'bgm_bg_default') "kate syncData music.selected = '$kMusic1' (expected bgm_bg_default)"
+
+    $bgm2 = Send-Raw '/building/changeBGM' '{"musicId":"bgm_bg_default"}' $setHeaders
+    Assert-True ($bgm2.Status -eq 200) "repeat changeBGM status $($bgm2.Status) (expected 200)"
+    Assert-True ([string]::IsNullOrEmpty($bgm2.ContentEncoding)) "repeat changeBGM must stay identity"
+    $bgm2Body = Parse-JsonBytes $bgm2.Bytes 'kate repeat changeBGM'
+    Assert-True ($null -eq $bgm2Body.PSObject.Properties['ts']) "repeat changeBGM must not carry ts"
+    $bgm2Mod = Get-PathChild $bgm2Body 'playerDataDelta.modified' 'repeat changeBGM body'
+    Assert-True (@($bgm2Mod.PSObject.Properties).Count -eq 0) "repeat changeBGM modified must be empty, got $($bgm2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    Write-Step 'settings: unknown BGM -> 400 byte-exact BGM_UNKNOWN'
+    $bgmBad = Send-Raw '/building/changeBGM' '{"musicId":"bgm_not_a_real_track"}' $setHeaders
+    Assert-True ($bgmBad.Status -eq 400) "unknown changeBGM status $($bgmBad.Status) (expected 400, body: $(Body-Snippet $bgmBad.Bytes))"
+    Assert-BytesEqual $bgmBad.Bytes ([System.Text.Encoding]::UTF8.GetBytes($bgmUnknownJson)) 'unknown BGM 400 body'
+    $bgmBadJson = Parse-JsonBytes $bgmBad.Bytes 'unknown changeBGM body'
+    Assert-True ((Get-JsonChild $bgmBadJson 'code' 'unknown changeBGM body') -eq 'BGM_UNKNOWN') 'unknown changeBGM code must be BGM_UNKNOWN'
+    $syncKF = Send-Raw '/account/syncData' '{"platform":2}' $setPlain
+    Assert-True ($syncKF.Status -eq 200) "kate syncData after unknown changeBGM status $($syncKF.Status)"
+    $syncKFBody = Parse-JsonBytes $syncKF.Bytes 'kate syncData after unknown changeBGM'
+    $kMusic2 = $syncKFBody.user.building.music.selected
+    Assert-True ($kMusic2 -eq 'bgm_bg_default') "unknown changeBGM must leave selected = '$kMusic2' (expected bgm_bg_default)"
+
+    Write-Step 'settings: setBuildingAssist type 0 <- inst 47 (clears the duplicate slot 2)'
+    $swAssist = [System.Diagnostics.Stopwatch]::StartNew()
+    $assist1 = Send-Raw '/building/setBuildingAssist' '{"type":0,"charInstId":47}' $setHeaders
+    $swAssist.Stop()
+    $assistMs = $swAssist.ElapsedMilliseconds
+    Assert-True ($assist1.Status -eq 200) "setBuildingAssist status $($assist1.Status) (expected 200, body: $(Body-Snippet $assist1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($assist1.ContentEncoding)) "setBuildingAssist must stay identity (Content-Encoding '$($assist1.ContentEncoding)')"
+    $assist1Body = Parse-JsonBytes $assist1.Bytes 'kate setBuildingAssist'
+    Assert-True ($null -eq $assist1Body.PSObject.Properties['ts']) "setBuildingAssist must not carry ts: $($assist1Body | ConvertTo-Json -Compress -Depth 8)"
+    $assistDelta = @(Get-PathChild $assist1Body 'playerDataDelta.modified.building.assist' 'setBuildingAssist delta')
+    Compare-Json $assistDelta @(47, 302, -1, 294, 259) 'setBuildingAssist delta building.assist'
+
+    $swAssistSync = [System.Diagnostics.Stopwatch]::StartNew()
+    $syncKA = Send-Raw '/account/syncData' '{"platform":2}' $setPlain
+    $swAssistSync.Stop()
+    $assistSyncMs = $swAssistSync.ElapsedMilliseconds
+    Assert-True ($syncKA.Status -eq 200) "kate syncData after setBuildingAssist status $($syncKA.Status)"
+    $syncKABody = Parse-JsonBytes $syncKA.Bytes 'kate syncData after setBuildingAssist'
+    $kAssist1 = @(Get-PathChild $syncKABody 'user.building.assist' 'kate syncData after setBuildingAssist')
+    Compare-Json $kAssist1 @(47, 302, -1, 294, 259) 'kate syncData building.assist'
+
+    $assist2 = Send-Raw '/building/setBuildingAssist' '{"type":0,"charInstId":47}' $setHeaders
+    Assert-True ($assist2.Status -eq 200) "repeat setBuildingAssist status $($assist2.Status) (expected 200)"
+    $assist2Body = Parse-JsonBytes $assist2.Bytes 'kate repeat setBuildingAssist'
+    $assist2Mod = Get-PathChild $assist2Body 'playerDataDelta.modified' 'repeat setBuildingAssist body'
+    Assert-True (@($assist2Mod.PSObject.Properties).Count -eq 0) "repeat setBuildingAssist modified must be empty, got $($assist2Body | ConvertTo-Json -Compress -Depth 8)"
+
+    Write-Step 'settings: unknown assist inst -> 400 byte-exact CHAR_INST_NOT_FOUND; type 9 -> 200 empty'
+    $assistBad = Send-Raw '/building/setBuildingAssist' '{"type":0,"charInstId":987654321}' $setHeaders
+    Assert-True ($assistBad.Status -eq 400) "unknown setBuildingAssist status $($assistBad.Status) (expected 400, body: $(Body-Snippet $assistBad.Bytes))"
+    Assert-BytesEqual $assistBad.Bytes ([System.Text.Encoding]::UTF8.GetBytes($charUnknownJson)) 'unknown assist 400 body'
+    $assistBadJson = Parse-JsonBytes $assistBad.Bytes 'unknown setBuildingAssist body'
+    Assert-True ((Get-JsonChild $assistBadJson 'code' 'unknown setBuildingAssist body') -eq 'CHAR_INST_NOT_FOUND') 'unknown assist code must be CHAR_INST_NOT_FOUND'
+
+    $assistType9 = Send-Raw '/building/setBuildingAssist' '{"type":9,"charInstId":47}' $setHeaders
+    Assert-True ($assistType9.Status -eq 200) "out-of-range setBuildingAssist type status $($assistType9.Status) (expected 200)"
+    Assert-True ([string]::IsNullOrEmpty($assistType9.ContentEncoding)) "out-of-range setBuildingAssist must stay identity"
+    $assistType9Body = Parse-JsonBytes $assistType9.Bytes 'out-of-range setBuildingAssist type'
+    $assistType9Mod = Get-PathChild $assistType9Body 'playerDataDelta.modified' 'out-of-range setBuildingAssist type body'
+    Assert-True (@($assistType9Mod.PSObject.Properties).Count -eq 0) "out-of-range type modified must be empty, got $($assistType9Body | ConvertTo-Json -Compress -Depth 8)"
+
+    $syncKZ = Send-Raw '/account/syncData' '{"platform":2}' $setPlain
+    Assert-True ($syncKZ.Status -eq 200) "kate syncData after rejected assist calls status $($syncKZ.Status)"
+    $syncKZBody = Parse-JsonBytes $syncKZ.Bytes 'kate syncData after rejected assist calls'
+    $kAssist2 = @(Get-PathChild $syncKZBody 'user.building.assist' 'kate syncData after rejected assist calls')
+    Compare-Json $kAssist2 @(47, 302, -1, 294, 259) 'kate syncData assist after rejects'
+    $kMusic3 = $syncKZBody.user.building.music.selected
+    Assert-True ($kMusic3 -eq 'bgm_bg_default') "final music.selected = '$kMusic3' (expected bgm_bg_default)"
+
+    Write-Step 'settings: malformed bodies -> 400 BAD_REQUEST'
+    $badSettingsCases = @(
+        @{ Path = 'changeBGM'; Body = '{}' },
+        @{ Path = 'changeBGM'; Body = '{"musicId":5}' },
+        @{ Path = 'changeBGM'; Body = 'not json' },
+        @{ Path = 'setBuildingAssist'; Body = '{"type":0}' },
+        @{ Path = 'setBuildingAssist'; Body = 'not json' }
+    )
+    foreach ($setCase in $badSettingsCases) {
+        $badSet = Send-Raw ("/building/" + $setCase.Path) $setCase.Body $setHeaders
+        Assert-True ($badSet.Status -eq 400) "malformed $($setCase.Path) '$($setCase.Body)' status $($badSet.Status) (expected 400)"
+        $badSetJson = Parse-JsonBytes $badSet.Bytes ("malformed " + $setCase.Path + " body")
+        Assert-Num (Get-JsonChild $badSetJson 'status' 'malformed settings body') 1 'malformed settings status field'
+        $badSetCode = Get-JsonChild $badSetJson 'code' 'malformed settings body'
+        Assert-True ($badSetCode -eq 'BAD_REQUEST') "malformed $($setCase.Path) code = '$badSetCode' (expected BAD_REQUEST)"
+    }
+
+    foreach ($setPath in @('changeBGM', 'setBuildingAssist')) {
+        $setAnon = Send-Raw ("/building/" + $setPath) '{"musicId":"bgm_bg_default"}' @{ uid = 'kate'; seqnum = '1' }
+        Assert-True ($setAnon.Status -eq 401) "unauthenticated $setPath status $($setAnon.Status) (expected 401)"
+    }
+    Write-Step "settings ok: bgm bgm_building_default->bgm_bg_default in $bgmMs ms (sync $bgmSyncMs ms); assist [309,302,47,294,259]->[47,302,-1,294,259] in $assistMs ms (sync $assistSyncMs ms); 400 BGM_UNKNOWN/CHAR_INST_NOT_FOUND byte-exact; 400 BAD_REQUEST 5/5, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -1381,6 +1544,7 @@ snapshot_interval_ms = 0
         "batchRestChar: slot_15 [141,11,22] -> [141,-1,22] in $($restMs) ms (200 not 202, sync $($restSyncMs) ms), empty body byte-exact no-op; 400 BAD_REQUEST 5/5, 401 anon; " +
         "usePreset: slot_34 -> [170,190,128,278,307] in $($presetMs) ms (202, sync $($presetSyncMs) ms); slot_36/{} no-op (noop $presetNoopMs ms, empty $presetEmptyMs ms) rosters unchanged; 400 BAD_REQUEST 4/4, 401 anon; " +
         "presetCrud: add/edit/delete 2->1 groups 200 identity no-ts in $($crudAddMs)/$($crudEditMs)/$($crudDelMs) ms (sync $($crudSyncMs+$crudSync2Ms+$crudSync3Ms) ms); {} / no-queue / same-value empty delta; 400 BAD_REQUEST 5/5, 401 anon; " +
+        "settings: bgm bgm_building_default->bgm_bg_default in $($bgmMs) ms (200 identity no-ts, sync $($bgmSyncMs) ms), repeat empty, unknown 400 BGM_UNKNOWN byte-exact; assist [309,302,47,294,259]->[47,302,-1,294,259] in $($assistMs) ms (200, sync $($assistSyncMs) ms), repeat/type9 empty, unknown 400 CHAR_INST_NOT_FOUND byte-exact; 400 BAD_REQUEST 5/5, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

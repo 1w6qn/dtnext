@@ -25,6 +25,12 @@
       "request": "BuildingUsePresetQueueRequest",
       "response": "BuildingUsePresetQueueResponse",
       "evidence": "客户端服务码 BUILDING_USE_PRESET_QUEUE 的路径是 /building/useOnePresetQueue（多一个 One），而 CS 类名是 BuildingUsePresetQueue*（无 One），word-boundary 分词启发式不命中；请求类字段 slotId:string / index:int，响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/building/setBuildingAssist",
+      "request": "BuildingSetAssistRequest",
+      "response": "BuildingSetAssistResponse",
+      "evidence": "客户端 Torappu/BuildingSetAssistRequest.cs（type:int、charInstId:int）与 Torappu/BuildingSetAssistResponse.cs（基类 PlayerDeltaResponse）；路径 3 词、类名只有 2 词（省略 Building 前置词），suffix/prefix 启发式都不命中。"
     }
   ]
 }
