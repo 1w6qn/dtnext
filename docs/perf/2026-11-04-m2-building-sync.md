@@ -2121,3 +2121,55 @@ getMessageBoardContent / getOthersMessageBoardContent / sendEmoji / startInfoSha
   `visitBuilding` 稳态 <1ms。均不在秒级热路径。
 - 已知取舍：任务事件（VisitBuilding/StartInfoShare）不 emit（无任务系统）；访客 = 好友列表，无真实访问时间线，
   留言板访客明细（thisWeekVisitors/lastWeekVisitors/todayVisit）维持空/0；跨日判定用 WAL 记录 ts，重放与实时一致。
+
+## 第四十五切片：building/sync 每 tick 深拷贝消除（性能）
+
+实时时钟口径下 building/sync 的 CPU 成本此前约 **3.5ms/玩家/秒**，其中最大的一块不是业务计算，而是每 tick 对
+大分区做整对象深拷贝。本切片把 tick 路径上的读写全部改成「键集合 + 标量叶子」，行为不变。
+
+### 剖面（release、真实存档、临时 `eprintln!` instrumentation，验完已移除）
+
+| 阶段 | 优化前 | 优化后 | 说明 |
+| --- | ---: | ---: | --- |
+| 被动结算（312 干员 AP） | 2.0-4.5 ms | **0.5-1.6 ms** | `accrue_char_ap` 原先 `player.get(["building","chars"])` 克隆 76,769B / 312 人云对象（1.2-1.8ms），AP 循环本身只 0.2-0.5ms |
+| 被动结算（48 人信赖） | 0.5-1.5 ms | 含在上面 | `accrue_favor` 原先逐人克隆 `building.chars`/`troop.chars`/`charGroup` 对象 |
+| 房间倒计时 | 0.2-1.0 ms | **0.02-0.115 ms** | `tick` 原先克隆 `building.rooms`（32,412B） |
+| tick 合计 | 2.9-5.6 ms | **约 1.5 ms** | 典型值 |
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/accrue.rs` | `accrue_char_ap`：`player.object_keys(["building","chars"])` 取 instId，再逐标量 `get_f64/get_str/set_value`（`lastApAddTime`/`changeScale`/`ap`），不再克隆整个 chars。`accrue_favor` 同样改为「先取 target 列表 → 取 `building.chars`/`troop.chars`/`troop.charGroup` 的键集合做存在性判断 → 逐标量读改写」，不再按人克隆对象 |
+| `crates/dtnext-shard/src/building.rs` | `tick` 用 `object_keys` 逐层遍历 `rooms → roomType → slotId`，房间字段按标量叶子读；`tick_manufacture` 去掉 `room: &Map<String,Value>` 参数改为内部标量读；`refreshed_cwt` 改为 `(player, rtype, slot_id, ts)` |
+
+### 踩坑：整体写回的 `Value::Object` 会塌成原始字节叶子
+
+新代码改成读 live state 后，TRADING 的 `completeWorkTime` 与旧实现不一致（1800000001 vs 1800000600）：
+`accrue_trading` 用 `state.set_value(&tr_path(slot_id,"next"), Value::Object(next))` 整体写回，`PlayerState`
+把非整数 JSON 落成 `Val::Raw` 字节叶子，之后 `get_i64([... "next","maxPoint"])` 读不进去 → 走 600s 兜底。
+旧实现因为克隆了 `building.rooms`（Raw 重新解析成对象）才“碰巧”正确。修法：TRADING 分支整体克隆 `next` 这个
+小子对象再读 `maxPoint/processPoint/speed`；MANUFACTURE 的 `buff.speed` 同样整体读 `buff` 小子对象。
+
+### 等价性验证（禁测试政策：新旧二进制对拍，不写自动化测试）
+
+- 取旧实现编译产物 `tmp/perf-old.exe`（`git stash` → release build → 复制 → `stash pop`），新实现 `tmp/perf-new.exe`。
+- 冻结时刻对拍：frozen_time ∈ {1700000000, 1800000000, 1900000000}，各起一次服务端、同 uid 连续 2 次
+  `POST /building/sync`。三组响应体长度 192,499 / 193,639 / 193,645 B 完全相同，两次调用字节一致（缓存命中路径）；
+  新旧 JSON 逐字段深比较 **全部 IDENTICAL**（含 TRADING 倒计时、event.building）。
+- 两次 tick 的 WAL 重放对拍：旧二进制在 T1=1700000000 打一 tick 并 kill（只留 WAL），复制日志后分别用旧/新二进制
+  在 T2=1700003600 重放再打第二 tick；两份响应 **逐字段一致**，`event.building` 从 T1 的 1700000833 推进到
+  1700004433（证明第二 tick 确实作用于重放后的状态），服务端日志无重放告警。
+
+### 负载（release、本机回环、同一轮对照）
+
+| 口径 | 旧实现 | 新实现 |
+| --- | ---: | ---: |
+| 冻结时钟 500 玩家混合（cache-hit 门槛） | 44,822 rps；syncData p99 3.60ms / buildingSync p99 3.19ms | **46,573 rps**；syncData p99 3.61ms / buildingSync p99 3.32ms（门槛仍是 p99 ≤20ms，通过） |
+| 实时 1000 req/s 混合（4 分片，`-Mix config/bench-m2-realtime.json -RealTime -Rate 1000`） | buildingSync p50 4.59ms / p99 33.44ms；syncStatus p99 22.59ms；syncData p99 21.47ms | buildingSync p50 **3.06ms** / p99 **22.30ms**（−33%）；syncStatus p99 **12.30ms**；syncData p99 **19.98ms** |
+| 失败数 | 0 | 0 |
+
+- 冻结口径新旧差异在噪声内（缓存命中路径本切片未触碰），实时口径单请求延迟降约三分之一；按 tick 1.5ms + 编码/压缩
+  计算，单分片线程的实时容量从约 285 玩家 @1Hz 提升到约 **400-450 玩家 @1Hz**（估算值）。
+- 仍未做：`event.building` 每秒都变导致 (ts, version) 缓存每秒失效，接下来是「按分区缓存编码结果 + 结算/生产完成时
+  主动失效」，否则光靠压 tick 成本收益递减。

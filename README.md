@@ -784,8 +784,19 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     同日重复/陌生 uid/自访 → 空 delta；kill -9 后同一 WAL 重启（9 条记录，无重放告警）→ 重复访问仍空 delta
     （计数与好友列表已重放）、再访问新好友 1004 → socialPoint **148**（证明重放起点正确）、count 3；
     次日（frozen_time +86400）→ `visitCreditDay=19676`、count 重置 1、socialPoint 178；畸形 body 400、无 secret 401。
+- 第四十五切片（M2：性能，building/sync tick 深拷贝消除）：实时时钟口径每玩家每秒约 3.5ms 里最大的一块是
+  tick 对大分区的整对象深拷贝——`accrue_char_ap` 克隆整个 `building.chars`（真实存档 312 人 / 76,769B，1.2-1.8ms）、
+  `accrue_favor` 逐人克隆对象（0.5-1.5ms）、`building::tick` 克隆 `building.rooms`（32,412B，0.3-0.5ms）。
+  改为「`object_keys` 取键 + 标量叶子读写」（`crates/dtnext-rules/src/accrue.rs`、`crates/dtnext-shard/src/building.rs`）后
+  剖面 tick 2.9-5.6ms → **约 1.5ms**（被动结算 0.5-1.6ms、房间倒计时 0.02-0.115ms）；
+  与旧二进制对拍（3 个冻结时刻 × 2 次调用 + 两次 tick 的 WAL 重放）响应逐字段一致；
+  冻结门槛不变（46,573 rps、buildingSync p99 3.32ms ≤20ms），实时 1000 req/s 混合负载 buildingSync
+  p50 4.59→**3.06ms**、p99 33.44→**22.30ms**（−33%）。
+  **踩坑提醒**：`accrue_trading` 把 `next` 整体写回会塌成原始字节叶子，tick 里必须整体克隆这个小对象再读
+  `maxPoint/processPoint/speed`，否则落 600s 兜底。
 - 尚未做：building 的 64 个 POST 服务码已全部实现（覆盖清单见 `scripts/contract.ps1 -Report`）；剩余是
-  社交扩展（好友上限/助战名片缓存/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效）、任务系统事件
+  社交扩展（好友上限/助战名片缓存/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效；本切片已把每秒
+  tick 的固定成本压到约 1.5ms，下一步是按分区缓存编码结果）、任务系统事件
   （StartInfoShare/VisitBuilding 这类任务推进目前不 emit）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
@@ -1386,6 +1397,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   累积、封顶 100）/ `visitBuilding`（真实好友计次、每日 10 次、同好友每日 1 次、+30 socialPoint）；
   WAL OP_VISIT_BUILDING=45 + OP_CLUE 新 op infoShareReward；端点 74→79、服务码覆盖 72→78（building **64/64**）；
   真实存档多 uid 验证 + kill -9 后 WAL 重放（计数/好友列表/社交点延续）+ 跨日重置
+- [x] 第四十五切片（M2：性能，building/sync 每 tick 深拷贝消除）：`accrue_char_ap`/`accrue_favor` 与
+  `building::tick` 改为 `object_keys` + 标量叶子读写（不再克隆 76KB building.chars / 32KB rooms / 逐人对象），
+  剖面 tick 2.9-5.6ms → 约 1.5ms；旧/新二进制对拍（3 冻结时刻 × 2 次调用 + 两次 tick 的 WAL 重放）响应逐字段一致；
+  冻结门槛 46,573 rps / buildingSync p99 3.32ms，实时 1000 req/s 混合 buildingSync p50 4.59→3.06ms、p99 33.44→22.30ms
+  （TRADING 的 `next` 是原始字节叶子，必须整体克隆再读）
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1394,7 +1410,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：事件驱动缓存失效（结算/生产完成时主动失效）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务系统事件
+- [ ] M2 后续：按分区缓存编码结果 + 事件驱动缓存失效（结算/生产完成时主动失效；tick 深拷贝已消除）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务系统事件
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
