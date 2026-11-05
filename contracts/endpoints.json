@@ -2454,6 +2454,432 @@
           }
         ]
       }
+    },
+    {
+      "service": "social/getFriendList",
+      "path": "/social/getFriendList",
+      "method": "POST",
+      "request": "GetFriendListRequest",
+      "response": "GetFriendListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id_list",
+            "wire": [
+              "idList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-friend-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "friends",
+            "kind": "json"
+          },
+          {
+            "name": "friend_alias",
+            "kind": "json",
+            "wire": "friendAlias",
+            "source": "compat"
+          },
+          {
+            "name": "result_id_list",
+            "kind": "json",
+            "wire": "resultIdList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/getFriendAndRequestSendList",
+      "path": "/social/getFriendAndRequestSendList",
+      "method": "POST",
+      "request": "GetFriendAndRequestSendListRequest",
+      "response": "GetFriendAndRequestSendListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id_list",
+            "wire": [
+              "idList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-friend-and-request-send-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "friends",
+            "kind": "json"
+          },
+          {
+            "name": "friend_alias",
+            "kind": "json",
+            "wire": "friendAlias",
+            "source": "compat"
+          },
+          {
+            "name": "result_id_list",
+            "kind": "json",
+            "wire": "resultIdList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/getFriendRequestList",
+      "path": "/social/getFriendRequestList",
+      "method": "POST",
+      "request": "GetFriendRequestListRequest",
+      "response": "GetFriendRequestListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id_list",
+            "wire": [
+              "idList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-friend-request-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "request_list",
+            "kind": "json",
+            "wire": "requestList",
+            "source": "compat"
+          },
+          {
+            "name": "result_id_list",
+            "kind": "json",
+            "wire": "resultIdList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/sendFriendRequest",
+      "path": "/social/sendFriendRequest",
+      "method": "POST",
+      "request": "SocialSendFriendRequestRequest",
+      "response": "SendFriendRequestResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "send-friend-request",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/processFriendRequest",
+      "path": "/social/processFriendRequest",
+      "method": "POST",
+      "request": "SocialProcessFriendRequestRequest",
+      "response": "ProcessFriendRequestResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "action",
+            "wire": [
+              "action"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "process-friend-request",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "friend_num",
+            "kind": "i64",
+            "wire": "friendNum",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/deleteFriend",
+      "path": "/social/deleteFriend",
+      "method": "POST",
+      "request": "DeleteFriendRequest",
+      "response": "DeleteFriendResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId",
+              "id"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "delete-friend",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/setFriendAlias",
+      "path": "/social/setFriendAlias",
+      "method": "POST",
+      "request": "SetFriendAliasRequest",
+      "response": "SetFriendAliasResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "alias",
+            "wire": [
+              "alias"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-friend-alias",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/setStarFriendList",
+      "path": "/social/setStarFriendList",
+      "method": "POST",
+      "request": "SetStarFriendListRequest",
+      "response": "SetStarFriendListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id_list",
+            "wire": [
+              "idList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-star-friend-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "new_id_list",
+            "kind": "json",
+            "source": "compat",
+            "wire": "newIdList"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/searchPlayer",
+      "path": "/social/searchPlayer",
+      "method": "POST",
+      "request": "SearchPlayerRequest",
+      "response": "SearchPlayerResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id_list",
+            "wire": [
+              "idList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "search-player",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "players",
+            "kind": "json"
+          },
+          {
+            "name": "friend_status_list",
+            "kind": "json",
+            "wire": "friendStatusList",
+            "source": "compat"
+          },
+          {
+            "name": "result_id_list",
+            "kind": "json",
+            "wire": "resultIdList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta",
+            "source": "compat"
+          }
+        ]
+      }
     }
   ]
 }

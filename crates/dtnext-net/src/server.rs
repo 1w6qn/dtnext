@@ -915,6 +915,214 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::GetFriendList => {
+            let Some(req) =
+                dtnext_contract::request::GetFriendListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let id_list = req.id_list.unwrap_or_default();
+            let aliases = state.social().read(|social| {
+                social
+                    .friends(&uid)
+                    .into_iter()
+                    .map(|friend| friend.alias)
+                    .collect::<Vec<_>>()
+            });
+            let Some(profiles) = social_profiles(&state, &id_list).await else {
+                return Ok(service_unavailable());
+            };
+            Ok(json_ok(dtnext_contract::response::get_friend_list_body(
+                &json_array(&profiles),
+                &json_serialize(&aliases),
+                &json_serialize(&id_list),
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::GetFriendAndRequestSendList => {
+            let Some(req) =
+                dtnext_contract::request::GetFriendAndRequestSendListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let id_list = req.id_list.unwrap_or_default();
+            let aliases = state.social().read(|social| {
+                social
+                    .friends(&uid)
+                    .into_iter()
+                    .map(|friend| friend.alias)
+                    .collect::<Vec<_>>()
+            });
+            let Some(profiles) = social_profiles(&state, &id_list).await else {
+                return Ok(service_unavailable());
+            };
+            Ok(json_ok(
+                dtnext_contract::response::get_friend_and_request_send_list_body(
+                    &json_array(&profiles),
+                    &json_serialize(&aliases),
+                    &json_serialize(&id_list),
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
+        }
+        Handler::GetFriendRequestList => {
+            let Some(req) =
+                dtnext_contract::request::GetFriendRequestListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let id_list = req.id_list.unwrap_or_default();
+            let Some(profiles) = social_profiles(&state, &id_list).await else {
+                return Ok(service_unavailable());
+            };
+            Ok(json_ok(dtnext_contract::response::get_friend_request_list_body(
+                &json_array(&profiles),
+                &json_serialize(&id_list),
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::SendFriendRequest => {
+            let Some(req) =
+                dtnext_contract::request::SocialSendFriendRequestRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let friend_id = req.friend_id.unwrap_or_default();
+            if friend_id.is_empty() {
+                return Ok(social_bad_request("缺少好友 uid"));
+            }
+            let now = clock.server_time_seconds();
+            if let Err(reject) =
+                state
+                    .social()
+                    .update(|social| social.send_request(&uid, &friend_id, now))
+            {
+                return Ok(social_reject(&reject));
+            }
+            let target_for_shard = friend_id.clone();
+            let out = send_to_shard(&state, &friend_id, |reply| ShardRequest::SetPushFlag {
+                uid: target_for_shard,
+                now,
+                key: "hasFriendRequest".to_string(),
+                value: 1,
+                reply,
+            })
+            .await;
+            Ok(social_delta_reply(
+                out,
+                dtnext_contract::response::send_friend_request_body,
+            ))
+        }
+        Handler::ProcessFriendRequest => {
+            let Some(req) =
+                dtnext_contract::request::SocialProcessFriendRequestRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let friend_id = req.friend_id.unwrap_or_default();
+            let action = req.action.unwrap_or(0);
+            if friend_id.is_empty() {
+                return Ok(social_bad_request("缺少好友 uid"));
+            }
+            let now = clock.server_time_seconds();
+            let (friend_num, clear_red_dot) = state.social().update(|social| {
+                let friend_num = social.process_request(&uid, &friend_id, action, now) as i64;
+                let clear_red_dot = social.requests(&uid).is_empty();
+                (friend_num, clear_red_dot)
+            });
+            if !clear_red_dot {
+                return Ok(json_ok(
+                    dtnext_contract::response::process_friend_request_body(
+                        friend_num,
+                        dtnext_contract::encode::EMPTY_DELTA,
+                    ),
+                ));
+            }
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetPushFlag {
+                uid: uid_for_shard,
+                now,
+                key: "hasFriendRequest".to_string(),
+                value: 0,
+                reply,
+            })
+            .await;
+            Ok(social_delta_reply(out, |delta| {
+                dtnext_contract::response::process_friend_request_body(friend_num, delta)
+            }))
+        }
+        Handler::DeleteFriend => {
+            let Some(req) =
+                dtnext_contract::request::DeleteFriendRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let friend_id = req.friend_id.unwrap_or_default();
+            if friend_id.is_empty() {
+                return Ok(social_bad_request("缺少好友 uid"));
+            }
+            state.social().update(|social| {
+                social.delete_friend(&uid, &friend_id);
+            });
+            Ok(json_ok(dtnext_contract::response::delete_friend_body(
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::SetFriendAlias => {
+            let Some(req) =
+                dtnext_contract::request::SetFriendAliasRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let friend_id = req.friend_id.unwrap_or_default();
+            if friend_id.is_empty() {
+                return Ok(social_bad_request("缺少好友 uid"));
+            }
+            let alias = req.alias.unwrap_or_default();
+            state
+                .social()
+                .update(|social| social.set_alias(&uid, &friend_id, &alias));
+            Ok(json_ok(dtnext_contract::response::set_friend_alias_body(
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::SetStarFriendList => {
+            let Some(req) =
+                dtnext_contract::request::SetStarFriendListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let id_list = req.id_list.unwrap_or_default();
+            let applied = state.social().update(|social| social.set_star(&uid, &id_list));
+            Ok(json_ok(dtnext_contract::response::set_star_friend_list_body(
+                0,
+                &json_serialize(&applied),
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::SearchPlayer => {
+            let Some(req) =
+                dtnext_contract::request::SearchPlayerRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let id_list = req.id_list.unwrap_or_default();
+            let statuses = state.social().read(|social| {
+                id_list
+                    .iter()
+                    .map(|other| social.friend_status(&uid, other))
+                    .collect::<Vec<_>>()
+            });
+            let Some(profiles) = social_profiles(&state, &id_list).await else {
+                return Ok(service_unavailable());
+            };
+            Ok(json_ok(dtnext_contract::response::search_player_body(
+                &json_array(&profiles),
+                &json_serialize(&statuses),
+                &json_serialize(&id_list),
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()
@@ -1155,6 +1363,73 @@ where
         return None;
     }
     rx.await.ok()
+}
+
+/// 按顺序取一批账号的好友名片 JSON（分片只读；陌生 uid 不物化）。
+///
+/// 任一账号取不到（分片不可用/内容包缺失）就整体失败，避免返回半截好友列表。
+async fn social_profiles(state: &ServerState, uids: &[String]) -> Option<Vec<Vec<u8>>> {
+    let mut profiles = Vec::with_capacity(uids.len());
+    for uid in uids {
+        let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
+            uid: uid.clone(),
+            reply,
+        })
+        .await?;
+        profiles.push(out.ok()?.bytes.to_vec());
+    }
+    Some(profiles)
+}
+
+/// 把一堆已经是合法 JSON 的片段按原样拼成数组（好友名片）。
+fn json_array(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + items.iter().map(Vec::len).sum::<usize>() + items.len());
+    out.push(b'[');
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        if item.is_empty() {
+            out.extend_from_slice(b"null");
+        } else {
+            out.extend_from_slice(item);
+        }
+    }
+    out.push(b']');
+    out
+}
+
+/// 社交响应里的字符串/整数数组字段。
+fn json_serialize<T: serde::Serialize>(value: &T) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap_or_else(|_| b"[]".to_vec())
+}
+
+/// 社交业务拒绝（缺参/重复申请/冷却）：400 + 动态文案，线上 code 仍是 BAD_REQUEST。
+fn social_bad_request(msg: &str) -> Response<Full<Bytes>> {
+    json_status(
+        StatusCode::BAD_REQUEST,
+        dtnext_contract::errors::body_with_msg(dtnext_contract::errors::RULE_BAD_REQUEST, msg),
+    )
+}
+
+/// 社交规则拒绝 → 400。
+fn social_reject(reject: &dtnext_social::SocialReject) -> Response<Full<Bytes>> {
+    social_bad_request(&reject.message())
+}
+
+/// 把分片返回的 delta 内层片段包进社交响应体；分片错误/不可用原样透传。
+fn social_delta_reply(
+    out: Option<ShardResult>,
+    encode: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Response<Full<Bytes>> {
+    match out {
+        Some(Ok(reply)) => json_ok(encode(&reply.bytes)),
+        Some(Err(err)) => json_status(
+            StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            err.body.to_vec(),
+        ),
+        None => service_unavailable(),
+    }
 }
 
 /// 统一错误响应：状态码与 body 都来自契约表（contracts/errors.json）。

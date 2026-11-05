@@ -15,4 +15,6 @@ tracing = { workspace = true }
 dtnext-core = { path = "../dtnext-core" }
 dtnext-contract = { path = "../dtnext-contract" }
 dtnext-shard = { path = "../dtnext-shard" }
+dtnext-social = { path = "../dtnext-social" }
+serde = { workspace = true }
 serde_json = { workspace = true }

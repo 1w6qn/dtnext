@@ -10,6 +10,7 @@ members = [
     "crates/dtnext-state",
     "crates/dtnext-shard",
     "crates/dtnext-rules",
+    "crates/dtnext-social",
     "tools/contract-gen",
     "tools/data-package",
     "tools/type-map-gen",

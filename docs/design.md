@@ -177,6 +177,11 @@
 - **强一致的双写**（交易、赠送）：使用"发起方日志先记意图 + 对方分片幂等执行 + 回执"的两阶段记录；不引入分布式事务，只保证最终一次生效。
 - **多人玩法**：实时会话服独立进程（§9.6），主服只签发票据与收结算，不做实时广播。
 
+**v1 实现（第四十二切片）**：好友/申请/备注/星标这层跨账号关系目前由 reactor 侧 `SocialStore`
+统一持有（单进程互斥 + JSON 快照，见 §8.9），没有走分片消息；只有「好友申请红点」这类玩家状态字段
+通过 `SetPushFlag` 落到目标玩家所在分片（WAL OP_SET_PUSH_FLAG=44）。分片消息 + 副本索引留到多分片
+社交（跨分片好友上限、在线状态、访客）时再上。
+
 ### 3.6 负载不均
 
 大 R 玩家（活跃、重请求多）可能压垮单个分片。措施：① 分片内按玩家做请求限流与重请求预算；② 玩家可被迁移到其他分片（状态 = 快照块，迁移是拷贝 + 双写切换，低频）；③ 极端情况把单个玩家的重请求（战斗验证）丢到独立 worker 池。默认不实现自动迁移（v1），先做限流与预算，实测有热点再迁移。
@@ -520,6 +525,16 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 - import：读旧实现的 gzip JSON 存档（或官方存档）→ 转成新状态 → 生成初始日志记录（Import op）→ 建快照；
 - export：从快照/日志导出旧格式 JSON，用于回滚或迁移到其他实现；
 - 导入是单向工具，不是运行时依赖。
+
+### 8.9 跨玩家数据：社交关系
+
+好友/申请/备注/星标是跨账号数据，不能塞进单玩家 WAL（一次操作要同时改两个账号，且要能按账号查询）。
+v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一份 `data/social.json`：
+`players[uid] = {friends[{uid,alias,create_ts,star}], requests[{from,ts}], request_log[{to,ts}]}`，纯状态机在
+`crates/dtnext-social`；配置项 `social_path` 可改。每次更新先改内存再整体写盘（`<path>.tmp` + rename，
+单进程单写者、社交写频率低，秒级规模足够；文件损坏 fail-fast 拒绝启动而不是静默清空）。
+好友关系本身不写分片 WAL；只有「红点」这类玩家状态字段通过 `SetPushFlag` 落到玩家分片（OP_SET_PUSH_FLAG=44）。
+后续要做跨分片社交时，按 §3.5 的副本索引 + 命令消息改造，这份 JSON 快照保留为管理面导入口。
 
 ---
 
@@ -995,7 +1010,25 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > WAL payload 显式记 `instant` 使重放与配置解耦。WAL 记 OP_UPGRADE_SPECIALIZATION=42 / OP_COMPLETE_UPGRADE_SPECIALIZATION=43。
 > 已知取舍：训练加速（协助位 +5%、`train_spd_reduceTime` 满 5 小时 −50%、`train_spd&profession` 职业加速）未实现，
 > 时长按官方 `LvlUpTime` 计，客户端只读服务端下发的 `completeUpgradeTime/maxPoint`，表现一致但训练偏慢。
-> 剩余 **11** 个 building POST 服务码（留言板与访客社交等依赖好友系统的端点）与事件驱动缓存失效属后续切片。
+> 第四十二切片社交好友（9 端点）：跨玩家关系不进玩家存档，由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`，
+> `data/social.json`，配置项 `social_path`）持有；纯状态机在 `crates/dtnext-social`（`SocialState{players[uid]:
+> PlayerSocial{friends,requests,request_log}}`）。写端点校验顺序 自己 → 已是好友 → 已有未处理申请 → 冷却
+> （`requestSameFriendCd` = 14400s，拒绝一律 400 BAD_REQUEST + 文案：「不能向自己发送好友请求」「对方已是你的好友」
+> 「好友请求已发送，请勿重复发送」「申请过于频繁，请 N 分钟后再试」）；`processFriendRequest` action=1 时双向登记好友
+> 并清双方收件箱，返回 `friendNum`；`deleteFriend` 双向删除并清星标；
+> `setFriendAlias` 只改已有好友行（非好友静默忽略）；`setStarFriendList` 覆盖式、仅好友、去重、上限
+> `maxStarFriendNum`=5 并回 `newIdList`。红点走玩家状态：sendFriendRequest 对目标、processFriendRequest 在本账号
+> 收件箱清空时对本账号各发一次 `SetPushFlag{key:"hasFriendRequest", value}`（WAL `OP_SET_PUSH_FLAG=44`，重放逐字写
+> `pushFlags`）；好友图本身不写 WAL，由 SocialStore 直接落盘（每次 update 先改内存再 `<path>.tmp` + rename 整体写，
+> 文件损坏 fail-fast 拒绝启动）。读端点按请求 `idList` 逐个取名片：`social_profile`（`crates/dtnext-rules/src/social_profile.rs`）
+> 只读状态拼 FriendDataWithNameCard（nickName / nickNumber（存档里可能是数字）/ level / avatar / assistCharList（引用
+> 不存在的干员实例跳过）/ teamV2 / board / infoShare / nameCardStyle / medalBoard…，缺失字段给协议默认值），uid 用查询方
+> 指定账号覆盖种子存档里的 status.uid；`friendAlias` 返回调用方全部好友备注、`resultIdList` 原样回显；`searchPlayer`
+> envelope 为 plain 并附 `friendStatusList`（0 陌生人 / 1 已发送 / 2 好友）。非驻留账号名片回退种子基线（不物化陌生 uid，
+> 避免好友列表/搜索把陌生账号全部拉进分片内存；已知限制：重启后尚未登录的玩家名片是种子基线，不含 WAL 增量），
+> 模板按分片缓存一次（`ShardWorker::profile_baseline`，实测 65ms/次 → p50 0.53ms/次）。契约 60 → 69 端点
+> （服务码覆盖 58 → 67，RESPONSE_COUNT 56 → 65）。
+> 剩余 **11** 个 building POST 服务码（留言板与访客社交等依赖好友系统的端点）；留言板/访客端点现在可以直接建在好友系统之上。事件驱动缓存失效仍属后续。
 
 ### 12.2 容量推算
 

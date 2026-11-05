@@ -374,10 +374,12 @@ dependencies = [
  "dtnext-contract",
  "dtnext-core",
  "dtnext-shard",
+ "dtnext-social",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
@@ -409,6 +411,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "dtnext-social"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

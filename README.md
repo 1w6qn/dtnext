@@ -710,10 +710,36 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `/building/sync`（时钟 +28801s）把 trainee 推到 `state=2` 且 `processPoint=28800`，complete → 专一、trainee/trainer
     复位、材料只在起训时扣一次；武道用构造种子（教官 `char_4121_zuole` 精二 + 近卫 `char_010_chen` inst160）验证
     `cnt 3→0/activated=false/reset=true` 且同请求 `instant=true`；畸形 body 400 BAD_REQUEST、无 secret 401。
-- 尚未做：留言板与访客社交
+- 第四十二切片：社交好友 9 个端点（`dtnext-social` 纯状态机 + `dtnext-rules::social_profile` 名片投影 + reactor
+  `crates/dtnext-net/src/social.rs` 的 `SocialStore`）：
+  - 跨玩家关系不放进玩家存档：`data/social.json`（`players[uid] = {friends[{uid,alias,create_ts,star}],
+    requests[{from,ts}], request_log[{to,ts}]}`），配置项 `social_path` 可改；SocialStore 先改内存再整体落盘
+    （`<path>.tmp` + rename），文件损坏 fail-fast 拒绝启动；
+  - `sendFriendRequest`（200，body `{friendId}`）校验顺序 自己 → 已是好友 → 已有未处理申请 → 冷却
+    （`requestSameFriendCd` = 14400s），成功后对方收件箱 +1、自己 requestLog upsert，并向目标分片发
+    `SetPushFlag{hasFriendRequest:1}`（响应 delta 带目标红点）；
+  - `processFriendRequest`（200，body `{friendId,action}`）：action=1 双向登记好友并清双方收件箱，返回 `friendNum`；
+    本账号收件箱清空时给自己发 `SetPushFlag{hasFriendRequest:0}`（清红点）；
+  - `deleteFriend`（200）双向删除并清星标；`setFriendAlias`（200）只改已有好友行（非好友静默忽略）；
+  - `setStarFriendList`（200）覆盖式设置星标：仅好友、去重、上限 `maxStarFriendNum` = 5，返回 `newIdList` 实际生效列表；
+  - 读端点 `getFriendList` / `getFriendAndRequestSendList` / `getFriendRequestList`（200）按请求 `idList` 逐个取名片
+    （`social_profile`：nickName/nickNumber/level/avatar/assistCharList/teamV2/medalBoard/board/infoShare/nameCardStyle…，
+    字段缺失给协议默认值），`friendAlias` 返回调用方全部好友备注、`resultIdList` 原样回显；`searchPlayer`（200，
+    envelope **plain**）额外给 `friendStatusList`（0 陌生人 / 1 已发送 / 2 好友）；
+  - 非驻留账号名片回退种子基线（不物化陌生 uid），模板按分片缓存一次（实测 65ms/次 → p50 0.53ms/次）；
+  - 契约 60 → **69** 端点：9 条生成 9 个 handler / 请求体 / `*_body`，客户端服务码覆盖 58 → **67** 个，
+    `RESPONSE_COUNT` 56 → 65；
+  - WAL：`OP_SET_PUSH_FLAG=44`（payload `{key,value}`，重放逐字写 pushFlags）；好友图本身不写 WAL（SocialStore 自己落盘）；
+  - 验证：真实存档 + 内容包 + 冻结时钟（4 个 uid 1001/1002/1003/1004）——申请红点、名片（nickName `1w6qn`、
+    assistCharList 3 条）、重复申请 400「请勿重复发送」、接受后 `friendNum=1` 且红点清 0、备注与星标过滤
+    （`newIdList` 只 `["1002"]`）、searchPlayer 状态 0/1/2、冷却 400「申请过于频繁」、自己申请 400「不能向自己」、
+    畸形 body 400 BAD_REQUEST、无 secret 401、双向删好友；kill -9 后同一 WAL 重启（snapshot_interval_ms=0）→
+    accept 1004 时红点 1→0（WAL 重放）+ 好友图跨重启保持；getFriendList 稳态 p50 0.53ms / p95 0.84ms。
+- 尚未做：留言板与访客社交（依赖好友系统；好友系统已在第四十二切片落地，可直接在其上实现）
   （confirmMessageBoardReward / getMessageBoardContent / getOthersMessageBoardContent / getRecentVisitors / sendEmoji /
-  startInfoShare / getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等（依赖好友系统），
-  参考实现共 64 个 building POST 服务码，现已实现 53 个（剩 11 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
+  startInfoShare / getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等，
+  参考实现共 64 个 building POST 服务码，现已实现 53 个（剩 11 个）、社交扩展（好友上限/助战名片缓存/红点推送面）、
+  事件驱动缓存失效（结算/生产完成时主动失效）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1298,6 +1324,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   起训写 trainee.maxPoint 与 completeUpgradeTime）、`completeUpgradeSpecialization`（先 accrue 再结算，未完成空 delta）；
   武道 `train_spd_bd&reduceTime` 满 3 点 + 近卫 + 目标 1 级 → 立即完成并清点数；WAL OP_UPGRADE_SPECIALIZATION=42 /
   OP_COMPLETE_UPGRADE_SPECIALIZATION=43；服务码覆盖 56→58（building 51→53）；真实存档验证专一/二/三与 WAL 重放
+- [x] 第四十二切片（M2：社交好友）：9 个端点 —— 申请 `sendFriendRequest`（红点经 SetPushFlag、冷却 14400s）/`processFriendRequest`
+  （接受双向登记、清收件箱与红点）/ 删好友 / 备注 / 星标 `setStarFriendList`（仅好友、上限 5）/ 读 `getFriendList` /
+  `getFriendAndRequestSendList` / `getFriendRequestList` / `searchPlayer`（friendStatusList 0/1/2）；跨玩家关系落
+  `data/social.json`（SocialStore 内存 + tmp+rename 整体落盘），WAL 只记 OP_SET_PUSH_FLAG=44；端点 60→69、服务码覆盖
+  58→67；真实存档 4 个 uid 全链路验证 + kill -9 后 WAL 重放红点 1→0 + 好友图跨重启保持；非驻留名片模板缓存 65ms/次 → 0.53ms/次
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1306,7 +1337,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：依赖好友系统的留言板/访客社交 → 事件驱动缓存失效
+- [ ] M2 后续：留言板/访客社交（好友系统已就绪）→ 事件驱动缓存失效
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），

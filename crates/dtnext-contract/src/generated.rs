@@ -150,6 +150,24 @@ pub enum Handler {
     WorkshopSynthesis,
     /// `server-time`
     ServerTime,
+    /// `delete-friend`
+    DeleteFriend,
+    /// `get-friend-and-request-send-list`
+    GetFriendAndRequestSendList,
+    /// `get-friend-list`
+    GetFriendList,
+    /// `get-friend-request-list`
+    GetFriendRequestList,
+    /// `process-friend-request`
+    ProcessFriendRequest,
+    /// `search-player`
+    SearchPlayer,
+    /// `send-friend-request`
+    SendFriendRequest,
+    /// `set-friend-alias`
+    SetFriendAlias,
+    /// `set-star-friend-list`
+    SetStarFriendList,
     /// `use-item`
     UseItem,
 }
@@ -176,7 +194,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 60;
+pub const ENDPOINT_COUNT: usize = 69;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -238,6 +256,15 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/workshopDecomposition", path: "/building/workshopDecomposition", method: Method::Post, request: Some("BuildingWorkshopDecompositionRequest"), response: "BuildingWorkshopDecompositionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopDecomposition), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/social/getFriendList", path: "/social/getFriendList", method: Method::Post, request: Some("GetFriendListRequest"), response: "GetFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendList), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/social/getFriendRequestList", path: "/social/getFriendRequestList", method: Method::Post, request: Some("GetFriendRequestListRequest"), response: "GetFriendRequestListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendRequestList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/social/processFriendRequest", path: "/social/processFriendRequest", method: Method::Post, request: Some("SocialProcessFriendRequestRequest"), response: "ProcessFriendRequestResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ProcessFriendRequest), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/social/searchPlayer", path: "/social/searchPlayer", method: Method::Post, request: Some("SearchPlayerRequest"), response: "SearchPlayerResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SearchPlayer), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/social/sendFriendRequest", path: "/social/sendFriendRequest", method: Method::Post, request: Some("SocialSendFriendRequestRequest"), response: "SendFriendRequestResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SendFriendRequest), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/social/setFriendAlias", path: "/social/setFriendAlias", method: Method::Post, request: Some("SetFriendAliasRequest"), response: "SetFriendAliasResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetFriendAlias), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/social/setStarFriendList", path: "/social/setStarFriendList", method: Method::Post, request: Some("SetStarFriendListRequest"), response: "SetStarFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetStarFriendList), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
 ];
 
@@ -581,19 +608,19 @@ pub mod surface {
         ServiceCode { code: "SHOP_SOCIAL_LIST", path: "/shop/getSocialGoodList", kind: MatchKind::Segment, refs: 3, implemented: false },
         ServiceCode { code: "SHOP_GET_VOUCHER_SKIN_GOOD_LIST", path: "/shop/getVoucherSkinGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "SHOP_USE_VOUCHER_SKIN", path: "/shop/useVoucherSkin", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_DELETE", path: "/social/deleteFriend", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_GET_FRIEND_AND_REQUEST_SEND_LIST", path: "/social/getFriendAndRequestSendList", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_GET_FRIEND_LIST", path: "/social/getFriendList", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_GET_FRIEND_REQUEST_LIST", path: "/social/getFriendRequestList", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SOCIAL_FRIEND_DELETE", path: "/social/deleteFriend", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SOCIAL_GET_FRIEND_AND_REQUEST_SEND_LIST", path: "/social/getFriendAndRequestSendList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SOCIAL_FRIEND_GET_FRIEND_LIST", path: "/social/getFriendList", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "SOCIAL_FRIEND_GET_FRIEND_REQUEST_LIST", path: "/social/getFriendRequestList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SOCIAL_GET_SORT_FRIEND_INFO", path: "/social/getSortListInfo", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_DEAL_REQUEST", path: "/social/processFriendRequest", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SOCIAL_FRIEND_DEAL_REQUEST", path: "/social/processFriendRequest", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SOCIAL_RECIEVE_SOCIRAL_POINT", path: "/social/receiveSocialPoint", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_SEARCH_FRIEND", path: "/social/searchPlayer", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_SEND_REQUEST", path: "/social/sendFriendRequest", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SOCIAL_FRIEND_SEARCH_FRIEND", path: "/social/searchPlayer", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SOCIAL_FRIEND_SEND_REQUEST", path: "/social/sendFriendRequest", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SOCIAL_FRIEND_SET_ASSIST_CHAR", path: "/social/setAssistCharList", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SET_CARD_SHOW_MEDAL_REQUEST", path: "/social/setCardShowMedal", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_FRIEND_SET_FRIEND_ALIAS", path: "/social/setFriendAlias", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SOCIAL_SET_STAR_FRIEND_LIST", path: "/social/setStarFriendList", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SOCIAL_FRIEND_SET_FRIEND_ALIAS", path: "/social/setFriendAlias", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SOCIAL_SET_STAR_FRIEND_LIST", path: "/social/setStarFriendList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "FINISH_STORY", path: "/story/finishStory", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "MARK_STORY_ACCE_KNOWN", path: "/storyreview/markStoryAcceKnown", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "STORY_REVIEW_READ", path: "/storyreview/readStory", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -2088,6 +2115,163 @@ pub mod request {
         }
     }
 
+    /// /social/deleteFriend 的请求体（DeleteFriendRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct DeleteFriendRequest {
+        pub friend_id: Option<String>,
+    }
+
+    impl DeleteFriendRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                friend_id: body.string(&["friendId", "id"])?,
+            })
+        }
+    }
+
+    /// /social/getFriendAndRequestSendList 的请求体（GetFriendAndRequestSendListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetFriendAndRequestSendListRequest {
+        pub id_list: Option<Vec<String>>,
+    }
+
+    impl GetFriendAndRequestSendListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.string_list(&["idList"])?,
+            })
+        }
+    }
+
+    /// /social/getFriendList 的请求体（GetFriendListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetFriendListRequest {
+        pub id_list: Option<Vec<String>>,
+    }
+
+    impl GetFriendListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.string_list(&["idList"])?,
+            })
+        }
+    }
+
+    /// /social/getFriendRequestList 的请求体（GetFriendRequestListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetFriendRequestListRequest {
+        pub id_list: Option<Vec<String>>,
+    }
+
+    impl GetFriendRequestListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.string_list(&["idList"])?,
+            })
+        }
+    }
+
+    /// /social/processFriendRequest 的请求体（SocialProcessFriendRequestRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SocialProcessFriendRequestRequest {
+        pub friend_id: Option<String>,
+        pub action: Option<i64>,
+    }
+
+    impl SocialProcessFriendRequestRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                friend_id: body.string(&["friendId"])?,
+                action: body.i64(&["action"])?,
+            })
+        }
+    }
+
+    /// /social/searchPlayer 的请求体（SearchPlayerRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SearchPlayerRequest {
+        pub id_list: Option<Vec<String>>,
+    }
+
+    impl SearchPlayerRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.string_list(&["idList"])?,
+            })
+        }
+    }
+
+    /// /social/sendFriendRequest 的请求体（SocialSendFriendRequestRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SocialSendFriendRequestRequest {
+        pub friend_id: Option<String>,
+    }
+
+    impl SocialSendFriendRequestRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                friend_id: body.string(&["friendId"])?,
+            })
+        }
+    }
+
+    /// /social/setFriendAlias 的请求体（SetFriendAliasRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetFriendAliasRequest {
+        pub friend_id: Option<String>,
+        pub alias: Option<String>,
+    }
+
+    impl SetFriendAliasRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                friend_id: body.string(&["friendId"])?,
+                alias: body.string(&["alias"])?,
+            })
+        }
+    }
+
+    /// /social/setStarFriendList 的请求体（SetStarFriendListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetStarFriendListRequest {
+        pub id_list: Option<Vec<String>>,
+    }
+
+    impl SetStarFriendListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.string_list(&["idList"])?,
+            })
+        }
+    }
+
     /// /user/useItem 的请求体（UseItemRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseItemRequest {
@@ -2516,6 +2700,83 @@ pub mod response {
         ])
     }
 
+    /// /social/deleteFriend 的响应体（成功状态 200）。
+    pub fn delete_friend_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/getFriendAndRequestSendList 的响应体（成功状态 200）。
+    pub fn get_friend_and_request_send_list_body(friends: &[u8], friend_alias: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("friends", Part::Json(friends)),
+            ("friendAlias", Part::Json(friend_alias)),
+            ("resultIdList", Part::Json(result_id_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/getFriendList 的响应体（成功状态 200）。
+    pub fn get_friend_list_body(friends: &[u8], friend_alias: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("friends", Part::Json(friends)),
+            ("friendAlias", Part::Json(friend_alias)),
+            ("resultIdList", Part::Json(result_id_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/getFriendRequestList 的响应体（成功状态 200）。
+    pub fn get_friend_request_list_body(request_list: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("requestList", Part::Json(request_list)),
+            ("resultIdList", Part::Json(result_id_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/processFriendRequest 的响应体（成功状态 200）。
+    pub fn process_friend_request_body(friend_num: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("friendNum", Part::I64(friend_num)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/searchPlayer 的响应体（成功状态 200）。
+    pub fn search_player_body(players: &[u8], friend_status_list: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("players", Part::Json(players)),
+            ("friendStatusList", Part::Json(friend_status_list)),
+            ("resultIdList", Part::Json(result_id_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/sendFriendRequest 的响应体（成功状态 200）。
+    pub fn send_friend_request_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/setFriendAlias 的响应体（成功状态 200）。
+    pub fn set_friend_alias_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /social/setStarFriendList 的响应体（成功状态 200）。
+    pub fn set_star_friend_list_body(result: i64, new_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("newIdList", Part::Json(new_id_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/useItem 的响应体（成功状态 200）。
     pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -2525,5 +2786,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 56;
+    pub const RESPONSE_COUNT: usize = 65;
 }

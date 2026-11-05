@@ -115,12 +115,20 @@ async fn main() -> anyhow::Result<()> {
         auth_mode = ?auth_mode,
         "shard runtime ready"
     );
+    let social_path = cfg
+        .social_path
+        .clone()
+        .unwrap_or_else(|| "data/social.json".to_string());
+    let social = dtnext_net::SocialStore::open(&social_path)
+        .with_context(|| format!("open social state: {social_path}"))?;
+    tracing::info!(path = %social_path, "social state ready");
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
         cfg.major_version.clone(),
         auth_mode,
         router,
+        social,
     ));
     let clock = Clock::new(frozen);
     tracing::info!("dtnext ready");

@@ -1,0 +1,291 @@
+//! 社交关系（好友 / 好友申请 / 星标 / 备注 / 申请冷却）的纯状态机。
+//!
+//! 关系数据是跨玩家的，不能放进单个玩家存档，因此单独持有：
+//! reactor 侧 SocialStore 负责加载/落盘，本模块只做内存状态与规则校验。
+//! 语义对齐参考实现（DoctorateTs social-service / friend-repo）：
+//! - 好友关系双向登记，但删除/接受由调用方决定写哪两个方向；
+//! - 好友申请是「收件箱」语义（to 收到 from 的申请）；
+//! - 「对同一好友重复申请」有冷却（官方 gamedata_const.requestSameFriendCd = 14400s）；
+//! - 星标好友最多 5 个，非好友 id 静默剔除、重复 id 去重。
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// 星标好友数量上限（官方 gamedata_const.maxStarFriendNum 实测 5）。
+pub const MAX_STAR_FRIENDS: usize = 5;
+/// 对同一账号重复申请好友的冷却秒数（官方 gamedata_const.requestSameFriendCd 实测 14400）。
+pub const REQUEST_SAME_FRIEND_CD: i64 = 14_400;
+
+/// 一条好友关系（单向行；双向关系 = 两行）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Friend {
+    pub uid: String,
+    #[serde(default)]
+    pub alias: String,
+    #[serde(default)]
+    pub create_ts: i64,
+    #[serde(default)]
+    pub star: bool,
+}
+
+/// 一条收到的申请。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FriendRequest {
+    pub from: String,
+    #[serde(default)]
+    pub ts: i64,
+}
+
+/// 申请冷却基准（与申请行解耦：申请被处理/撤回后仍保留）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RequestLog {
+    /// 申请接收方。
+    pub to: String,
+    pub ts: i64,
+}
+
+/// 单个账号的社交数据。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlayerSocial {
+    /// 好友行（按成为好友的时间升序）。
+    #[serde(default)]
+    pub friends: Vec<Friend>,
+    /// 收到的好友申请（收件箱）。
+    #[serde(default)]
+    pub requests: Vec<FriendRequest>,
+    /// 对他人发起申请的冷却记录。
+    #[serde(default)]
+    pub request_log: Vec<RequestLog>,
+}
+
+/// 社交业务拒绝（reactor 侧统一映射成 400 BAD_REQUEST + 文案）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SocialReject {
+    /// 不能向自己发申请。
+    SelfRequest,
+    /// 对方已是好友。
+    AlreadyFriend,
+    /// 已有未处理的申请。
+    AlreadyRequested,
+    /// 冷却中。
+    Cooldown { left_secs: i64 },
+}
+
+impl SocialReject {
+    /// 展示文案（写入 400 响应体的 msg）。
+    pub fn message(&self) -> String {
+        match self {
+            SocialReject::SelfRequest => "不能向自己发送好友请求".to_string(),
+            SocialReject::AlreadyFriend => "对方已是你的好友".to_string(),
+            SocialReject::AlreadyRequested => "好友请求已发送，请勿重复发送".to_string(),
+            SocialReject::Cooldown { left_secs } => {
+                let left_min = (*left_secs + 59) / 60;
+                format!("申请过于频繁，请 {left_min} 分钟后再试")
+            }
+        }
+    }
+}
+
+/// 全局社交关系状态（players[uid] = 该账号的社交数据）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SocialState {
+    #[serde(default)]
+    pub players: BTreeMap<String, PlayerSocial>,
+}
+
+impl SocialState {
+    fn player_mut(&mut self, uid: &str) -> &mut PlayerSocial {
+        self.players.entry(uid.to_string()).or_default()
+    }
+
+    /// 好友行（拷贝；顺序 = 成为好友的时间升序）。
+    pub fn friends(&self, uid: &str) -> Vec<Friend> {
+        self.players
+            .get(uid)
+            .map(|player| player.friends.clone())
+            .unwrap_or_default()
+    }
+
+    /// 好友 uid 列表（顺序同 friends）。
+    pub fn friend_ids(&self, uid: &str) -> Vec<String> {
+        self.friends(uid).into_iter().map(|friend| friend.uid).collect()
+    }
+
+    /// 是否已是好友。
+    pub fn has_friend(&self, uid: &str, friend_uid: &str) -> bool {
+        self.players
+            .get(uid)
+            .map(|player| player.friends.iter().any(|friend| friend.uid == friend_uid))
+            .unwrap_or(false)
+    }
+
+    /// to 的收件箱里是否有来自 from 的未处理申请。
+    pub fn has_request(&self, to: &str, from: &str) -> bool {
+        self.players
+            .get(to)
+            .map(|player| player.requests.iter().any(|request| request.from == from))
+            .unwrap_or(false)
+    }
+
+    /// 收到的申请（发件人 uid 列表，按时间升序）。
+    pub fn requests(&self, uid: &str) -> Vec<String> {
+        self.players
+            .get(uid)
+            .map(|player| {
+                player
+                    .requests
+                    .iter()
+                    .map(|request| request.from.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 星标好友（按好友顺序）。
+    pub fn stars(&self, uid: &str) -> Vec<String> {
+        self.friends(uid)
+            .into_iter()
+            .filter(|friend| friend.star)
+            .map(|friend| friend.uid)
+            .collect()
+    }
+
+    /// 对某账号的最近一次申请时间（0 = 无记录）。
+    pub fn last_request_ts(&self, from: &str, to: &str) -> i64 {
+        self.players
+            .get(from)
+            .and_then(|player| {
+                player
+                    .request_log
+                    .iter()
+                    .find(|log| log.to == to)
+                    .map(|log| log.ts)
+            })
+            .unwrap_or(0)
+    }
+
+    /// 发送好友申请。
+    ///
+    /// 校验顺序与参考实现一致：自己 → 已是好友 → 已有未处理申请 → 冷却。
+    pub fn send_request(&mut self, from: &str, to: &str, now: i64) -> Result<(), SocialReject> {
+        if from == to {
+            return Err(SocialReject::SelfRequest);
+        }
+        if self.has_friend(from, to) {
+            return Err(SocialReject::AlreadyFriend);
+        }
+        if self.has_request(to, from) {
+            return Err(SocialReject::AlreadyRequested);
+        }
+        let last = self.last_request_ts(from, to);
+        if REQUEST_SAME_FRIEND_CD > 0 && last > 0 && now - last < REQUEST_SAME_FRIEND_CD {
+            return Err(SocialReject::Cooldown {
+                left_secs: REQUEST_SAME_FRIEND_CD - (now - last),
+            });
+        }
+        let player = self.player_mut(to);
+        player.requests.push(FriendRequest {
+            from: from.to_string(),
+            ts: now,
+        });
+        let from_player = self.player_mut(from);
+        from_player.request_log.retain(|log| log.to != to);
+        from_player.request_log.push(RequestLog {
+            to: to.to_string(),
+            ts: now,
+        });
+        Ok(())
+    }
+
+    /// 处理收到的申请：先删除收件箱里的该条申请；action == 1 时双向成为好友。
+    ///
+    /// 返回处理后的好友数量（响应里的 friendNum）。
+    pub fn process_request(&mut self, uid: &str, friend_uid: &str, action: i64, now: i64) -> usize {
+        let player = self.player_mut(uid);
+        player.requests.retain(|request| request.from != friend_uid);
+        if action == 1 && uid != friend_uid {
+            add_friend_row(player, friend_uid, now);
+            let other = self.player_mut(friend_uid);
+            add_friend_row(other, uid, now);
+            other.requests.retain(|request| request.from != uid);
+        }
+        self.players
+            .get(uid)
+            .map(|player| player.friends.len())
+            .unwrap_or(0)
+    }
+
+    /// 删除好友（双向；同时清掉双方的星标位）。返回是否真的删掉了关系。
+    pub fn delete_friend(&mut self, uid: &str, friend_uid: &str) -> bool {
+        let mut removed = false;
+        if let Some(player) = self.players.get_mut(uid) {
+            let before = player.friends.len();
+            player.friends.retain(|friend| friend.uid != friend_uid);
+            removed |= player.friends.len() != before;
+        }
+        if let Some(player) = self.players.get_mut(friend_uid) {
+            player.friends.retain(|friend| friend.uid != uid);
+        }
+        removed
+    }
+
+    /// 设置好友备注（非好友时无行可改，静默忽略；与参考实现一致）。
+    pub fn set_alias(&mut self, uid: &str, friend_uid: &str, alias: &str) {
+        if let Some(player) = self.players.get_mut(uid) {
+            if let Some(friend) = player
+                .friends
+                .iter_mut()
+                .find(|friend| friend.uid == friend_uid)
+            {
+                friend.alias = alias.to_string();
+            }
+        }
+    }
+
+    /// 覆盖式设置星标好友：仅好友、去重、按 MAX_STAR_FRIENDS 截断。
+    ///
+    /// 返回实际生效的星标列表（客户端按它渲染）。
+    pub fn set_star(&mut self, uid: &str, id_list: &[String]) -> Vec<String> {
+        let player = self.player_mut(uid);
+        let mut applied: Vec<String> = Vec::new();
+        for id in id_list {
+            if id.is_empty() || applied.contains(id) {
+                continue;
+            }
+            if applied.len() >= MAX_STAR_FRIENDS {
+                break;
+            }
+            if !player.friends.iter().any(|friend| &friend.uid == id) {
+                continue;
+            }
+            applied.push(id.clone());
+        }
+        for friend in player.friends.iter_mut() {
+            friend.star = applied.contains(&friend.uid);
+        }
+        applied
+    }
+
+    /// 搜索结果里的好友状态：2 = 已是好友，1 = 我已发申请（对方收件箱里有我），0 = 其它。
+    pub fn friend_status(&self, uid: &str, other_uid: &str) -> i64 {
+        if self.has_friend(uid, other_uid) {
+            return 2;
+        }
+        if self.has_request(other_uid, uid) {
+            return 1;
+        }
+        0
+    }
+}
+
+fn add_friend_row(player: &mut PlayerSocial, uid: &str, now: i64) {
+    if player.friends.iter().any(|friend| friend.uid == uid) {
+        return;
+    }
+    player.friends.push(Friend {
+        uid: uid.to_string(),
+        alias: String::new(),
+        create_ts: now,
+        star: false,
+    });
+}

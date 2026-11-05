@@ -35,6 +35,9 @@ pub struct Config {
     /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）
     #[serde(default)]
     pub specialization_time_zero: bool,
+    /// 社交关系（好友/申请/星标）持久化文件路径；缺省 `data/social.json`
+    #[serde(default)]
+    pub social_path: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -68,6 +71,7 @@ impl Default for Config {
             max_players_per_shard: default_max_players_per_shard(),
             snapshot_interval_ms: default_snapshot_interval_ms(),
             specialization_time_zero: false,
+            social_path: None,
             log: LogConfig::default(),
         }
     }
