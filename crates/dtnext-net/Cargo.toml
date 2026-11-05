@@ -16,10 +16,3 @@ dtnext-core = { path = "../dtnext-core" }
 dtnext-contract = { path = "../dtnext-contract" }
 dtnext-shard = { path = "../dtnext-shard" }
 serde_json = { workspace = true }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["io-util"] }
-dtnext-state = { path = "../dtnext-state" }
-dtnext-shard = { path = "../dtnext-shard" }
-dtnext-data = { path = "../dtnext-data" }
-flate2 = { workspace = true }

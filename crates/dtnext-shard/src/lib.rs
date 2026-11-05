@@ -29,7 +29,9 @@ use bytes::Bytes;
 use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
-use dtnext_rules::{BuildingConstants, ManufactFormula, RuleError, WorkshopFormula};
+use dtnext_rules::{
+    BuildingConstants, ManufactFormula, RuleError, TradingConstants, WorkshopFormula,
+};
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
@@ -42,6 +44,7 @@ use persist::{
     OP_BUY_LABOR, OP_CLEAN_ROOM_SLOT, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA, OP_UPGRADE_ROOM,
     OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
+use persist::{OP_ACCELERATE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_SETTLE_SALE};
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
 pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
@@ -331,6 +334,37 @@ pub enum ShardRequest {
         now: i64,
         formula_id: String,
         times: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：贸易站结算（结算每个房间的全部库存订单；WAL op=23）。
+    SettleSale {
+        uid: String,
+        now: i64,
+        room_slot_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：交付单笔贸易订单（按 instId，缺省队首；WAL op=24）。
+    DeliveryOrder {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        order_id: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：批量交付贸易订单（每个房间全部库存；WAL op=25）。
+    DeliveryBatchOrder {
+        uid: String,
+        now: i64,
+        slot_list: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：无人机加速贸易订单（消耗 labor 后立即结算；WAL op=26）。
+    AccelerateOrder {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        order_id: Option<i64>,
+        cost: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -698,6 +732,45 @@ fn run_shard(
                 let out = worker.workshop_synthesis(&uid, now, &formula_id, times);
                 let _ = reply.send(out);
             }
+            ShardRequest::SettleSale {
+                uid,
+                now,
+                room_slot_ids,
+                reply,
+            } => {
+                let out = worker.settle_sale(&uid, now, &room_slot_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DeliveryOrder {
+                uid,
+                now,
+                slot_id,
+                order_id,
+                reply,
+            } => {
+                let out = worker.delivery_order(&uid, now, &slot_id, order_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DeliveryBatchOrder {
+                uid,
+                now,
+                slot_list,
+                reply,
+            } => {
+                let out = worker.delivery_batch_order(&uid, now, &slot_list);
+                let _ = reply.send(out);
+            }
+            ShardRequest::AccelerateOrder {
+                uid,
+                now,
+                slot_id,
+                order_id,
+                cost,
+                reply,
+            } => {
+                let out = worker.accelerate_order(&uid, now, &slot_id, order_id, cost);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -731,6 +804,8 @@ struct ShardWorker {
     char_names: dtnext_rules::CharNameIndex,
     /// 基建顶层常数（M2 被动结算：充能恢复、信赖）；缺包时用内置默认值。
     building_constants: BuildingConstants,
+    /// 贸易站常数（赤金汇率、站级订单上限、加速单位）；缺包时用内置默认值。
+    trading: TradingConstants,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -775,6 +850,10 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_building_constants)
             .unwrap_or_default();
+        let trading = package
+            .as_deref()
+            .map(dtnext_rules::load_trading_constants)
+            .unwrap_or_default();
         let workshop_formulas = package
             .as_deref()
             .map(dtnext_rules::load_workshop_formulas)
@@ -800,6 +879,7 @@ impl ShardWorker {
             item_catalog,
             char_names,
             building_constants,
+            trading,
             max_players,
             players: HashMap::new(),
             access_seq: 0,
@@ -844,8 +924,9 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         let formulas = &self.manufact_formulas;
         let constants = &self.building_constants;
+        let trading = &self.trading;
         player
-            .building_sync_response(ts, accept_gzip, formulas, constants)
+            .building_sync_response(ts, accept_gzip, formulas, constants, trading)
             .map_err(anyhow_to_shard)
     }
 
@@ -1187,6 +1268,64 @@ impl ShardWorker {
         player.clean_room_slot_response(room_slot_id, package.as_deref())
     }
 
+    /// 模块 #2：/building/settleSale（先写 WAL，再结算每个房间的全部贸易订单）。
+    fn settle_sale(&mut self, uid: &str, now: i64, room_slot_ids: &[String]) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "roomSlotIdList": room_slot_ids });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SETTLE_SALE, &payload);
+        let trading = self.trading;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.settle_sale_response(now, room_slot_ids, &trading)
+    }
+
+    /// 模块 #2：/building/deliveryOrder（先写 WAL，再交付单笔贸易订单）。
+    fn delivery_order(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: &str,
+        order_id: Option<i64>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_DELIVERY_ORDER, &payload);
+        let trading = self.trading;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.delivery_order_response(now, slot_id, order_id, &trading)
+    }
+
+    /// 模块 #2：/building/deliveryBatchOrder（先写 WAL，再批量交付贸易订单）。
+    fn delivery_batch_order(&mut self, uid: &str, now: i64, slot_list: &[String]) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotList": slot_list });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_DELIVERY_BATCH_ORDER, &payload);
+        let trading = self.trading;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.delivery_batch_order_response(now, slot_list, &trading)
+    }
+
+    /// 模块 #2：/building/accelerateOrder（先写 WAL，再用无人机加速并结算）。
+    fn accelerate_order(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: &str,
+        order_id: Option<i64>,
+        cost: Option<i64>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_ACCELERATE_ORDER, &payload);
+        let trading = self.trading;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.accelerate_order_response(now, slot_id, order_id, cost, &trading)
+    }
+
     fn use_item(
         &mut self,
         uid: &str,
@@ -1289,6 +1428,7 @@ impl ShardWorker {
                         &self.item_catalog,
                         &self.char_names,
                         &self.building_constants,
+                        &self.trading,
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -1356,6 +1496,7 @@ impl ShardWorker {
             item_catalog,
             char_names,
             building_constants,
+            trading,
             players,
             store,
             ..
@@ -1406,6 +1547,7 @@ impl ShardWorker {
                 item_catalog,
                 char_names,
                 building_constants,
+                trading,
                 uid,
             )?;
             writer.add(uid, state.user_bytes())?;
@@ -1516,6 +1658,7 @@ impl ShardStore {
         item_catalog: &dtnext_rules::ItemCatalog,
         char_names: &dtnext_rules::CharNameIndex,
         constants: &BuildingConstants,
+        trading: &TradingConstants,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -1556,6 +1699,7 @@ impl ShardStore {
                         item_catalog,
                         char_names,
                         constants,
+                        trading,
                         &mut state,
                         &record,
                     );
@@ -1580,6 +1724,7 @@ fn apply_record(
     item_catalog: &dtnext_rules::ItemCatalog,
     char_names: &dtnext_rules::CharNameIndex,
     constants: &BuildingConstants,
+    trading: &TradingConstants,
     state: &mut PlayerState,
     record: &Record,
 ) {
@@ -1645,7 +1790,7 @@ fn apply_record(
         }
         OP_BUILDING_SYNC => {
             // tick 只依赖 (状态, ts)，重放幂等。
-            if let Err(err) = building::tick(state, formulas, constants, record.ts) {
+            if let Err(err) = building::tick(state, formulas, constants, trading, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -2132,6 +2277,175 @@ fn apply_record(
                 ),
             }
         }
+        OP_SETTLE_SALE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay settleSale payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_ids: Vec<String> = payload
+                .get("roomSlotIdList")
+                .and_then(|value| value.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            // 与实时路径同序：先在记录时刻推进订单时间模型，再结算。
+            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay settleSale accrue failed"
+                );
+            }
+            match dtnext_rules::settle_sale(state, trading, &room_slot_ids, record.ts) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay settleSale failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_DELIVERY_ORDER => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay deliveryOrder payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay deliveryOrder has no slotId; skipping"
+                );
+                return;
+            };
+            let order_id = payload.get("orderId").and_then(serde_json::Value::as_i64);
+            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay deliveryOrder accrue failed"
+                );
+            }
+            match dtnext_rules::delivery_order(state, slot_id, order_id) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay deliveryOrder failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_DELIVERY_BATCH_ORDER => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay deliveryBatchOrder payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let slot_list: Vec<String> = payload
+                .get("slotList")
+                .and_then(|value| value.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay deliveryBatchOrder accrue failed"
+                );
+            }
+            match dtnext_rules::delivery_batch(state, &slot_list) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay deliveryBatchOrder failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_ACCELERATE_ORDER => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay accelerateOrder payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay accelerateOrder has no slotId; skipping"
+                );
+                return;
+            };
+            let Some(order_id) = payload.get("orderId").and_then(serde_json::Value::as_i64) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay accelerateOrder has no orderId; skipping"
+                );
+                return;
+            };
+            let cost = payload.get("cost").and_then(serde_json::Value::as_i64);
+            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay accelerateOrder accrue failed"
+                );
+            }
+            match dtnext_rules::accelerate_order(state, trading, slot_id, order_id, cost) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay accelerateOrder failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_EDIT_PRESET_QUEUE => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -2468,10 +2782,11 @@ impl PlayerWorker {
         accept_gzip: bool,
         formulas: &HashMap<String, ManufactFormula>,
         constants: &BuildingConstants,
+        trading: &TradingConstants,
     ) -> Result<ShardReply> {
 
         if self.building_ticked_ts != Some(ts) {
-            building::tick(&mut self.player, formulas, constants, ts)?;
+            building::tick(&mut self.player, formulas, constants, trading, ts)?;
             self.building_ticked_ts = Some(ts);
         }
         let version = self.player.version();
@@ -2835,6 +3150,114 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::clean_room_slot_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/settleSale —— 结算每个房间的全部库存订单，响应 {playerDataDelta}。
+    fn settle_sale_response(
+        &mut self,
+        ts: i64,
+        room_slot_ids: &[String],
+        trading: &TradingConstants,
+    ) -> ShardResult {
+        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        let outcome = dtnext_rules::settle_sale(&mut self.player, trading, room_slot_ids, ts)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            rooms = room_slot_ids.len(),
+            orders = outcome.settled_orders,
+            "settleSale"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::settle_sale_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/deliveryOrder —— 交付单笔订单（按 instId，缺省队首），响应 {playerDataDelta}。
+    fn delivery_order_response(
+        &mut self,
+        ts: i64,
+        slot_id: &str,
+        order_id: Option<i64>,
+        trading: &TradingConstants,
+    ) -> ShardResult {
+        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::delivery_order(&mut self.player, slot_id, order_id).map_err(ShardError::from)?;
+        tracing::info!(
+            slot = slot_id,
+            order_id = order_id,
+            delivered = outcome.delivered,
+            gains = outcome.gains.len(),
+            "deliveryOrder"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::delivery_order_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/deliveryBatchOrder —— 批量交付，响应 {delivered, playerDataDelta}。
+    fn delivery_batch_order_response(
+        &mut self,
+        ts: i64,
+        slot_list: &[String],
+        trading: &TradingConstants,
+    ) -> ShardResult {
+        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        let delivered =
+            dtnext_rules::delivery_batch(&mut self.player, slot_list).map_err(ShardError::from)?;
+        let mut map = serde_json::Map::new();
+        for (slot_id, gains) in &delivered {
+            let bundles: Vec<serde_json::Value> =
+                gains.iter().map(|bundle| bundle.to_json()).collect();
+            map.insert(slot_id.clone(), serde_json::Value::Array(bundles));
+        }
+        let delivered_bytes = serde_json::to_vec(&map).unwrap_or_else(|_| b"{}".to_vec());
+        tracing::info!(rooms = slot_list.len(), "deliveryBatchOrder");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::delivery_batch_order_body(
+                &delivered_bytes,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/accelerateOrder —— 用无人机加速订单，响应 {result, playerDataDelta}。
+    ///
+    /// 客户端响应类只有 result:int（无自定义内容），这里恒回 0（与服务端权威结果无关）。
+    fn accelerate_order_response(
+        &mut self,
+        ts: i64,
+        slot_id: &str,
+        order_id: Option<i64>,
+        cost: Option<i64>,
+        trading: &TradingConstants,
+    ) -> ShardResult {
+        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        if let Some(order_id) = order_id {
+            let outcome =
+                dtnext_rules::accelerate_order(&mut self.player, trading, slot_id, order_id, cost)
+                    .map_err(ShardError::from)?;
+            tracing::info!(
+                slot = slot_id,
+                order_id = order_id,
+                applied = outcome.applied,
+                drone_cost = outcome.drone_cost,
+                "accelerateOrder"
+            );
+        } else {
+            tracing::warn!(slot = slot_id, "accelerateOrder missing orderId; empty delta");
+        }
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::accelerate_order_body(0, part.as_bytes())),
             gzip: false,
         })
     }

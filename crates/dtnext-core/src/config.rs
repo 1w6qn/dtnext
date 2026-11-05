@@ -104,30 +104,3 @@ fn default_log_filter() -> String {
     "info".to_string()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn defaults_are_stable() {
-        let cfg = Config::from_toml("").unwrap();
-        assert_eq!(cfg.listen, "127.0.0.1:8443");
-        assert_eq!(cfg.shards, 0);
-        assert_eq!(cfg.auth_mode, "single");
-        assert_eq!(cfg.max_players_per_shard, 512);
-        assert_eq!(cfg.snapshot_interval_ms, 60_000);
-        assert_eq!(cfg.log.filter, "info");
-        assert!(cfg.frozen_time.is_none());
-    }
-
-    #[test]
-    fn parses_full_config() {
-        let text = "listen = \"0.0.0.0:9000\"\nshards = 4\nfrozen_time = 1700000000\nauth_mode = \"real\"\n[log]\nfilter = \"debug\"\n";
-        let cfg = Config::from_toml(text).unwrap();
-        assert_eq!(cfg.listen, "0.0.0.0:9000");
-        assert_eq!(cfg.shards, 4);
-        assert_eq!(cfg.frozen_time, Some(1_700_000_000));
-        assert_eq!(cfg.auth_mode, "real");
-        assert_eq!(cfg.log.filter, "debug");
-    }
-}

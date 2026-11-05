@@ -25,20 +25,3 @@ impl Clock {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frozen_clock_is_stable() {
-        let clock = Clock::new(Some(1_700_000_000));
-        assert_eq!(clock.server_time_seconds(), 1_700_000_000);
-        assert_eq!(clock.server_time_seconds(), 1_700_000_000);
-    }
-
-    #[test]
-    fn live_clock_is_reasonable() {
-        let t = Clock::new(None).server_time_seconds();
-        assert!(t > 1_600_000_000, "unexpected time: {t}");
-    }
-}

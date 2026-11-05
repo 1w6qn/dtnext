@@ -1,5 +1,8 @@
 # M2 building 模块：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间实测
 
+> **测试策略（2026-11-05 起）：本项目不写自动化测试；本文历史章节里的测试文件路径、通过计数与 smoke 记录
+> 均为当时的历史材料，已随测试全量移除，只作归档参考。**
+
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
 
@@ -674,7 +677,7 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 本实现重算时按上述形状回写，实测：真实存档 4 个宿舍被逐值复现（`all=5`、`single={null,0}`）；
 把投影改成脏值（999/123）后重算会回到官方值。
 
-### 测试与成本
+### 验证与成本
 
 - `crates/dtnext-rules/tests/mood.rs` 9 个：在原有 6 个基础上新增宿舍作用域分发
   （amiya all/0.15、hibisc single/0.55、kroos self/0.7、beagle single&oneself 0.2+0.4、coldst shared/0.8，
@@ -1373,7 +1376,7 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 | 分片 assignChar（198 → slot_15） | delta：slot_25.buff.point.bd_malist=0、slot_15=64；syncData 一致 | 通过 |
 | 同上的 WAL 崩溃重放 | 重建后 slot_15 仍 64（重放走 `recompute_char_scales`） | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - rules `tests/resource_points.rs` 新增 3 个（共 10）；新 `crates/dtnext-shard/tests/resource_point.rs` 2 个。
 - 全仓 **389 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿。
@@ -1422,7 +1425,7 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 | 空宿舍 slot_3 L5→L1 | 宿舍等级和 20→16 → TRADING slot_24 0.78→0.70 | 通过 |
 | 分片 assignChar + WAL 重放 | delta 带 speed 0.58 / point 0，重建后仍 0.58 | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - rules `tests/room_speed.rs` 6→**8**（新增池折算、宿舍等级折算）；shard `tests/resource_point.rs` 2→**3**。
 - 全仓 **392 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿。
@@ -1472,7 +1475,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 | 撤下至简（slot_25 换 `[249,295,-1]`，杜林族 0） | slot_6 0.48 → **0.28** | 通过 |
 | 分片 assignChar 撤下机器人持有者 | delta 同时带 `TRADING.slot_6.buff.speed = 0.28` 与 `MANUFACTURE.slot_25` 的 0.58/point 0；WAL 重放后仍 0.28 | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - rules `tests/room_speed.rs` 8→**10**（新增产线数、杜林族提供者各 1）；shard `tests/resource_point.rs` 仍 3（扩展 slot_6 断言）。
 - 全仓 **394 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
@@ -1526,7 +1529,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 | slot_7 改成 CORRIDOR（发电站 3→2） | weedy 0.30 + 0.10 + 0.10 → speed **0.53**、sSpeed **0.50** | 通过 |
 | 分片 assignChar delta | `buff.sSpeed` / `buff.flag.ignoreGlobalSpeed` 路径直接进 delta，syncData 一致 | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - rules `tests/room_speed.rs` 10→**13**（新增 sSpeed/flag 迁移、归零语义、发电站计数）；shard `tests/room_speed_projection.rs` 1→**3**。
 - 全仓 **399 passed / 0 failed / 70 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
@@ -1568,7 +1571,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 
 注：formula 5/11 是 `W_BUILDING`，会被 `F_EVOLVE` 目标过滤，4 点精英材料要用 formula 15/16/17/18。
 
-### 测试与成本
+### 验证与成本
 
 - rules `tests/workshop_synth.rs` 17→**19**（新增 `cost2_combines_probability_and_threshold_cost`、
   `dorm_conditioned_cost_needs_ten_low_mood_chars`）。
@@ -1603,7 +1606,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 | cello（inst 256）站进 `slot_9`（宿舍 12→13 人） | 13 点无声共鸣 → `floor(13/5)=2` 档 × 0.01 + 0.2 基础 = +0.22 点/时 → 405→**427** | 通过 |
 | 撤下 cello | 回到 405 | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - 新增 `crates/dtnext-rules/tests/dorm_resource_recovery.rs`（1 测试，含真实存档 0 写入断言）。
 - 全仓 **402 passed / 0 failed / 71 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
@@ -1645,7 +1648,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 | 火龙S黑角（inst 225，L1P0 即生效）进 `slot_34` | 1 名怪物猎人小队 × 2 → `bd_felyne = 2` | 通过 |
 | 步长用例：3 名、每有 2 名、+2 | `floor(3/2) × 2 = 2` | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - `crates/dtnext-rules/tests/resource_points.rs` 10 → **13**（新增步长/派系计数单测、彩虹小队与怪物猎人两条真实存档用例）。
 - 全仓 **405 passed / 0 failed / 71 suites**；`cargo build --workspace --all-targets` 0 warning。
@@ -1687,7 +1690,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 | 删除 `building.status.labor` | 拒绝（NoLabor），零写入 | 通过 |
 | HTTP：`{"costAp":10}`（真实存档满仓） | 200 identity 无 ts，delta 仅 `status.ap=843`，19ms | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - `crates/dtnext-rules/tests/labor.rs`（6）、`crates/dtnext-shard/tests/buy_labor.rs`（3，含崩溃重放）、
   `crates/dtnext-net/tests/buy_labor_http.rs`（4）；`smoke-building.ps1` 第十八段。
@@ -1725,7 +1728,7 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 | HTTP：compat `{"slotId":"slot_44","charInstId":81}` | slot_44 owners=[81]，35ms | 通过 |
 | HTTP：5 种 set 畸形 / 4 种 clean 畸形 / 两路径无 secret | 400 BAD_REQUEST / 401 | 通过 |
 
-### 测试与成本
+### 验证与成本
 
 - `crates/dtnext-rules/tests/housing.rs`（8）、`crates/dtnext-shard/tests/housing.rs`（5，含崩溃重放）、
   `crates/dtnext-net/tests/housing_http.rs`（6）；`smoke-building.ps1` 第十九段。
@@ -1733,3 +1736,47 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 - 成本：一次指派 = 至多 48 槽扫描 + 2 个干员对象读写；HTTP 端到端 32ms / 35ms（含进程内分片往返）。
   `mood_bench`（release、真实存档）两次 0.524 / 0.339 ms/op——首测与阶段内其他负载重叠，复测落在历史噪声带
   `0.276–0.477` 内；本切片不在心情热路径上。
+> **测试策略（2026-11-05 起）：本项目不写自动化测试，历史章节里的测试文件与通过计数均已移除。**
+
+## 第三十七切片：贸易站订单链路（`settleSale` / `deliveryOrder` / `deliveryBatchOrder` / `accelerateOrder`）
+
+### 问题
+
+贸易站的订单队列此前只有 `refreshed_cwt` 的时间估算：没有订单推进、没有结算入口，玩家点「收取」时客户端会打到
+未实现的端点。参考实现 `building/logic/trading.ts` 是权威口径（733 行，含特殊订单与暖机分布，本切片只做主线贵金属/源石线）。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/trading.rs`（新） | `accrue_trading`（`elapsed × (1 + buff.speed)` 推进 `processPoint`、越阈值生成订单到站级上限）、`generate_order`（站级分布 + splitmix64 确定性抽签）、`settle_sale` / `delivery_order` / `delivery_batch` / `accelerate_order`、`load_trading_constants`（goldRate 500 / reduceTimeUnit 180 / orderLimit 6-8-10 均来自内容包，缺省值兜底） |
+| `crates/dtnext-shard/src/building.rs` | `tick(...)` 增加 `trading: &TradingConstants` 参数并调用 `accrue_trading`；`refreshed_cwt` 的 TRADING 分支 `processPoint` 改按 `as_f64` 读（旧代码 `as_i64` 对浮点永远 None，退化成 600s 兜底） |
+| `crates/dtnext-shard/src/persist.rs` | `OP_SETTLE_SALE = 23` / `OP_DELIVERY_ORDER = 24` / `OP_DELIVERY_BATCH_ORDER = 25` / `OP_ACCELERATE_ORDER = 26`；重放先按记录 ts 推进时间线再调规则层 |
+| `crates/dtnext-shard/src/lib.rs` | `ShardWorker.trading` 常量字段；`ShardStore::materialize` / `apply_record` / `building_sync` 全链路透传；4 个 worker 入口 + 4 个 response 方法 |
+| `contracts/endpoints.json` | 4 条 client-observed delta 端点（settleSale/accelerateOrder 202，delivery* 200；deliveryBatchOrder 响应补 `delivered`，accelerateOrder 响应带 `result`） |
+| `contracts/type-overrides.json` | 第 7/8 条手工覆盖：`/building/deliveryOrder` ↔ `BuildingTradingDeliveryRequest`、`/building/accelerateOrder` ↔ `BuildingTradingLaborAccelRequest`（路径词序与类名不一致） |
+| `tools/type-map-gen/src/main.rs` | `parse_field` 修泛型字段解析：按最后一个空白切类型/名字，`public Dictionary<string, List<ItemBundle>> delivered;` 不再被丢字段（否则 deliveryBatchOrder 的 `delivered` layout 无法校验） |
+| `crates/dtnext-net/src/server.rs` | 4 个 Handler → 4 个 `ShardRequest`，parse 失败 400，`shard_reply(out, endpoint.status)` 保持 200/202 |
+
+### 行为验证（真实存档 + 真实内容包）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档 24h 推进（`BASE_LAST_UPDATE = 1737728926`） | 3 间房推进、生成 4 张单、队列各到上限 10、`next.speed = 1 + buff.speed` | 通过 |
+| 贵金属订单形状 | `3003×count → 4001×count×500`，`maxPoint` 按条数 8640/12600/16560 | 通过 |
+| 同秒二次推进 / 不同 uid | 幂等 / 确定性抽签逐字节一致 | 通过 |
+| `settleSale` 清空 slot_24（9 单） | `stock=[]`、金币增加、其它房不动 | 通过 |
+| `deliveryOrder` 缺省 orderId / 未知 orderId | 结算队首 / 空增量 | 通过 |
+| `deliveryBatchOrder` slot_24+slot_14 | `delivered` 两键各 9 个 bundle、两房清空 | 通过 |
+| `accelerateOrder` cost 3 / 缺省 cost | labor 225→222 并结算；缺省 = ceil(12600/180)=70 | 通过 |
+| 无人机不足 / 未知订单 | 零写入、空 delta | 通过 |
+| `/building/sync` 在冻结时钟下 | 三间 9/9/8 单 → 10/10/10，slot_24 `next.order` 28233 | 通过 |
+| WAL 崩溃重放（settleSale + deliveryBatchOrder 后直接 Drop） | 重启后 syncData 金币与订单队列逐值一致 | 通过 |
+| HTTP：4 端点 | 202/200 identity 无 ts、`delivered` 结构、`result:0`、畸形 400 BAD_REQUEST、无 secret 401 | 通过 |
+
+### 验证与成本
+
+- 手工验证（真实存档 + 真实内容包 + 真实 HTTP 服务）：时间线推进、订单形状、结算/交付/加速、WAL 崩溃重放。
+- `cargo build --workspace --all-targets` 0 warning。
+- 成本：一次 `accrue_trading` = 3 间贸易站扫描 + 至多 4 张订单生成；订单常量在分片启动时读一次内容包。
+  HTTP 端到端 settleSale 25-40ms（含进程内分片往返）；本切片不在心情热路径上，`mood_bench` 见提交前实测。

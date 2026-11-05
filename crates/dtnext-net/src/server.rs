@@ -317,6 +317,75 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::SettleSale => {
+            let Some(req) = dtnext_contract::request::BuildingSettleSaleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleSale {
+                uid: uid_for_shard,
+                now,
+                room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::DeliveryOrder => {
+            let Some(req) = dtnext_contract::request::BuildingTradingDeliveryRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeliveryOrder {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                order_id: req.order_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::DeliveryBatchOrder => {
+            let Some(req) =
+                dtnext_contract::request::BuildingDeliveryBatchOrderRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeliveryBatchOrder {
+                uid: uid_for_shard,
+                now,
+                slot_list: req.slot_list,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::AccelerateOrder => {
+            let Some(req) =
+                dtnext_contract::request::BuildingTradingLaborAccelRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AccelerateOrder {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                order_id: req.order_id,
+                cost: req.cost,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()

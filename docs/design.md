@@ -1,6 +1,9 @@
 # DoctorateNext · 从零设计的明日方舟高性能服务端
 
 > 版本：2026-11-03 第二版（替代第一版；第一版已归档到 archive/design-v1.md）。
+>
+> **测试策略（2026-11-05 起）：本项目不写自动化测试。** 用户要求移除并禁止编写任何测试；正文中历史条目提到的
+> 测试/冒烟脚本均已被移除，仅作历史记录，不代表当前仓库状态。
 > 本文是**从零开始的设计**，不是现有实现的移植方案。参考项目（DoctorateTs、OpenDoctoratePy、OpenBachelor、ArkBattle、Stronghold）与 8 份调研只作为**行为规格与证据来源**；它们的架构、模块形状、状态分区、验收方式不作为设计输入。
 
 ---
@@ -17,7 +20,7 @@
 | 以旧的 HTTP 测试套件与 bench 数字作为验收中心 | 目标被旧实现的性能画像锚定 |
 | 语言选型围绕"Go vs Rust"而不是围绕系统需求 | 技术决策来自对比表，而不是第一性原理 |
 
-第二版反过来：**先列出不可变约束，再从性能成本结构推导架构；数据、协议、状态全部重新设计来源与表示。** 旧实现只在两件事上出现：作为行为参照（差分测试的 oracle）和作为存档导入的兼容目标。
+第二版反过来：**先列出不可变约束，再从性能成本结构推导架构；数据、协议、状态全部重新设计来源与表示。** 旧实现只在两件事上出现：作为行为参照（对拍 oracle：真实存档/抓包回放 + 人工核验）和作为存档导入的兼容目标。
 
 ### 0.1 核心判断
 
@@ -907,7 +910,23 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 两种拼写都收，都缺 → 200 空 delta；槽位不存在 → 空 delta。`/building/cleanRoomSlot` 把 `charInstIds` 全置 -1 并
 > 立即重算 changeScale（参考实现不重算，本项目 changeScale 是服务端权威字段）。两条都是 200 + `{"playerDataDelta":{...}}`
 > （identity、无 ts），WAL 记 OP_SET_PRIVATE_DORM_OWNER=21 / OP_CLEAN_ROOM_SLOT=22，重放幂等。
-> 剩余 **45** 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）与事件驱动缓存失效属后续切片。
+> 第三十七切片贸易站订单链路：`/building/settleSale`（202）、`/building/deliveryOrder`（200）、
+> `/building/deliveryBatchOrder`（200）、`/building/accelerateOrder`（202）的规则层在 `crates/dtnext-rules/src/trading.rs`
+> ——时间线推进 `accrue_trading` 对每间 `state=1` 的贸易站按 `elapsed × (1 + rooms.TRADING[slot].buff.speed)` 累加
+> `next.processPoint`，越过 `next.maxPoint` 生成一张订单（`processPoint -= maxPoint`、`order += 1`）直到订单数到站级上限
+> （`building_data.tradingData.phases[].orderLimit`，官方 Lv1/2/3 = 6/8/10）或点数不足；同时写 `next.speed = 1 + buff.speed`、
+> `stockLimit = orderLimit`、`lastUpdateTime = now`。订单抽签用 `(uid, instId)` 的 splitmix64，站级条数分布
+> Lv1 `{2:100}` / Lv2 `{2:60,3:40}` / Lv3 `{2:30,3:50,4:20}` 确定性可重放：贵金属单 `delivery = 3003×count`、
+> `gain = 4001×count×goldRate`（`building_data.goldItems["3003"]` = 500）并把 `maxPoint` 改写为 8640/12600/16560 秒；
+> `O_DIAMOND` 策略生成 `3141×2 → 4003×20` 且不改 `maxPoint`。结算扣 delivery（不钳制、允许负，与参考实现一致）并发 gain
+> （`GOLD` 进 `status.gold`、`DIAMOND_SHD` 进 `status.diamondShard`，其余进 inventory）。`settleSale` 结算列表内每间房的全部订单
+> 并清空 `stock`、`lastUpdateTime = now`；`deliveryOrder` 按 `orderId`（缺省队首）结算一张并从队里移除；`deliveryBatchOrder`
+> 逐房结算全部订单并在响应补 `delivered: {slotId: [gain bundles]}`；`accelerateOrder` 的 `droneCost = cost > 0 ? cost :
+> ceil(maxPoint / tradingReduceTimeUnit)`（官方 180 秒/架），无人机不足 → 空 delta，否则扣 `labor.value` 并结算该单。
+> 四个端点都是 `{"playerDataDelta":{...}}`（identity、无 ts），WAL 记 OP_SETTLE_SALE=23 / OP_DELIVERY_ORDER=24 /
+> OP_DELIVERY_BATCH_ORDER=25 / OP_ACCELERATE_ORDER=26，重放先按记录 ts 推进时间线再调规则层（与实时路径同序）。
+> 特殊订单（`trade_ord_pepe` / `closure` / `law` / `against` / `long`）与 `deleteOrder` 本切片不做。
+> 剩余 **41** 个 building POST 端点（clue 系列、预设队列换名/锁定等）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 
@@ -964,10 +983,10 @@ building/sync 是例外：客户端为渲染房间倒计时会按 `event.buildin
 
 | 用途 | 用法 |
 | --- | --- |
-| 行为规格 | 旧实现/参考实现的响应语义、边界、错误码，作为**差分测试的 oracle**，不移植其代码与结构 |
+| 行为规格 | 旧实现/参考实现的响应语义、边界、错误码，作为**对拍 oracle**（真实存档/抓包 + 人工核验），不移植其代码与结构 |
 | 协议字典 | 抓包 + 客户端反编译 + 已有文档，用于生成契约 |
 | 数据规格 | 官方 bundle/FBO/FBS，直接使用 |
-| 验收语料 | 抓包回放、客户端真机录像、旧实现测试用例（改写为对新服务的黑盒断言） |
+| 验收语料 | 抓包回放、客户端真机录像、旧实现行为记录（人工黑盒核验） |
 
 ---
 
@@ -977,7 +996,7 @@ building/sync 是例外：客户端为渲染房间倒计时会按 `event.buildin
 | --- | --- | --- |
 | 1 | 契约生成器覆盖不了所有客户端类（泛型/多态/字段名规则） | 先覆盖抓包 top-N 端点；生成器与手写类型可混合；每个端点有"契约来源"标记 |
 | 2 | 官方 FBO 表结构/编码有例外（AES、BSON、私有容器） | data-package 工具按表类型分派；失败 fail-fast；保留原始字节兜底 |
-| 3 | 规则复杂度（24 万行遗产） | 规则按"玩家操作闭环"验收；只写与客户端行为相关的部分；差分测试驱动 |
+| 3 | 规则复杂度（24 万行遗产） | 规则按"玩家操作闭环"验收；只写与客户端行为相关的部分；真实存档/抓包对拍驱动 |
 | 4 | 分片间社交操作的延迟/一致性 | 副本索引 + 消息 + 幂等回执；v1 只实现最低限度社交 |
 | 5 | 日志量/磁盘占用 | group commit + 日志压缩 + 快照保留策略；只对变更命令写日志 |
 | 6 | 存档兼容 | 导入/导出工具单向；不承诺双向一致 |

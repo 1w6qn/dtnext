@@ -80,6 +80,18 @@ pub const OP_SET_PRIVATE_DORM_OWNER: u16 = 21;
 /// 模块 #2：/building/cleanRoomSlot（payload = {roomSlotId}，ts=请求 now）。
 pub const OP_CLEAN_ROOM_SLOT: u16 = 22;
 
+/// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
+pub const OP_SETTLE_SALE: u16 = 23;
+
+/// 模块 #2：/building/deliveryOrder（payload = {slotId,orderId?}，ts=请求 now）。
+pub const OP_DELIVERY_ORDER: u16 = 24;
+
+/// 模块 #2：/building/deliveryBatchOrder（payload = {slotList}，ts=请求 now）。
+pub const OP_DELIVERY_BATCH_ORDER: u16 = 25;
+
+/// 模块 #2：/building/accelerateOrder（payload = {slotId,orderId,cost?}，ts=请求 now）。
+pub const OP_ACCELERATE_ORDER: u16 = 26;
+
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";
 /// 冷存储文件名。
@@ -580,11 +592,6 @@ impl ColdStore {
         self.index.len()
     }
 
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
-    }
-
     pub fn uids(&self) -> impl Iterator<Item = &String> {
         self.index.keys()
     }
@@ -756,109 +763,3 @@ pub fn snapshot_uids(
     set.into_iter().collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "dtnext-persist-{}-{}-{}",
-            name,
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn frame_roundtrip_stops_at_torn_tail() {
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&encode_frame(7, 123, "alice", OP_SYNC_DATA, b""));
-        buf.extend_from_slice(&encode_frame(8, 124, "bob", OP_USE_ITEM, b"{\"count\":1}"));
-        let (records, valid) = scan_frames(&buf);
-        assert_eq!(records.len(), 2);
-        assert_eq!(valid, buf.len());
-        assert_eq!(records[1].seq, 8);
-        assert_eq!(records[1].uid, "bob");
-        buf.truncate(buf.len() - 3);
-        let (records, valid) = scan_frames(&buf);
-        assert_eq!(records.len(), 1);
-        assert!(valid < buf.len());
-    }
-
-    #[test]
-    fn snapshot_write_read_roundtrip() {
-        let dir = temp_dir("snap");
-        let mut writer = SnapshotWriter::create(&dir, 0, 42).unwrap();
-        writer.add("alice", b"{\"status\":{}}").unwrap();
-        writer.add("bob", b"{\"inventory\":{}}").unwrap();
-        let mut snapshot = writer.finish().unwrap();
-        assert_eq!(snapshot.seq, 42);
-        assert_eq!(snapshot.shard_id, 0);
-        assert_eq!(snapshot.players.len(), 2);
-        assert_eq!(snapshot.read_blob("alice").unwrap().unwrap(), b"{\"status\":{}}");
-        assert!(snapshot.read_blob("carol").unwrap().is_none());
-        let hash_before = snapshot.hash;
-        drop(snapshot);
-        let reopened = Snapshot::open(&dir.join(SNAPSHOT_FILE)).unwrap();
-        assert_eq!(reopened.hash, hash_before);
-        assert_eq!(reopened.players.len(), 2);
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn cold_store_roundtrip_and_clear() {
-        let dir = temp_dir("cold");
-        {
-            let mut cold = ColdStore::open(&dir).unwrap();
-            cold.append("alice", 5, b"one").unwrap();
-            cold.append("bob", 6, b"two").unwrap();
-            cold.append("alice", 9, b"one-updated").unwrap();
-            assert_eq!(cold.len(), 2);
-        }
-        let mut cold = ColdStore::open(&dir).unwrap();
-        assert_eq!(cold.len(), 2);
-        assert_eq!(cold.read("alice").unwrap().unwrap(), (9, b"one-updated".to_vec()));
-        assert_eq!(cold.read("bob").unwrap().unwrap(), (6, b"two".to_vec()));
-        cold.clear().unwrap();
-        assert!(cold.is_empty());
-        drop(cold);
-        let cold = ColdStore::open(&dir).unwrap();
-        assert!(cold.is_empty());
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn corrupt_snapshot_fails_closed() {
-        let dir = temp_dir("corrupt-snap");
-        fs::write(dir.join(SNAPSHOT_FILE), b"not a snapshot").unwrap();
-        let err = match recover(&dir, 0) {
-            Ok(_) => panic!("corrupt snapshot must fail closed"),
-            Err(err) => err,
-        };
-        assert!(format!("{err:#}").contains("corrupt"));
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn recover_groups_pending_records() {
-        let dir = temp_dir("recover");
-        {
-            let mut wal = WalWriter::create(&dir, 0, 0).unwrap();
-            wal.append(100, "alice", OP_SYNC_DATA, b"").unwrap();
-            wal.append(101, "bob", OP_USE_ITEM, b"{}").unwrap();
-            wal.append(102, "alice", OP_SYNC_DATA, b"").unwrap();
-            wal.close();
-        }
-        let recovery = recover(&dir, 0).unwrap();
-        assert_eq!(recovery.snapshot_seq, 0);
-        assert!(recovery.snapshot.is_none());
-        assert_eq!(recovery.pending_records, 3);
-        assert_eq!(recovery.pending["alice"].len(), 2);
-        assert_eq!(recovery.pending["bob"].len(), 1);
-        assert_eq!(recovery.next_seq, 3);
-        assert_eq!(recovery.wal.seq(), 3);
-        fs::remove_dir_all(&dir).ok();
-    }
-}

@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 179,
+    "both": 181,
     "request_only": 6,
     "response_only": 3,
-    "unmatched": 160,
+    "unmatched": 158,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 6
+    "manual_overrides": 8
   },
   "ground_truth": [
     {
@@ -227,6 +227,10 @@
           {
             "name": "ts",
             "ty": "long"
+          },
+          {
+            "name": "result",
+            "ty": "Dictionary<long, JObject>"
           }
         ]
       },
@@ -513,9 +517,42 @@
     },
     {
       "path": "/building/accelerateOrder",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingTradingLaborAccelRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "orderId",
+            "ty": "long"
+          },
+          {
+            "name": "cost",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingTradingLaborAccelResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/BuildingTradingLaborAccelRequest.cs（slotId:string / orderId:long / cost:int）与 BuildingTradingLaborAccelResponse.cs（result:int + 基类 PlayerDeltaResponse）；路径 accelerate 对类名 LaborAccel，启发式不命中。"
     },
     {
       "path": "/building/accelerateSolution",
@@ -1126,6 +1163,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "delivered",
+            "ty": "Dictionary<string, List<ItemBundle>>"
           }
         ]
       },
@@ -1133,9 +1174,34 @@
     },
     {
       "path": "/building/deliveryOrder",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingTradingDeliveryRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "string"
+          },
+          {
+            "name": "orderId",
+            "ty": "long"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingTradingDeliveryResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/BuildingTradingDeliveryRequest.cs（slotId:string / orderId:long）与 BuildingTradingDeliveryResponse.cs（基类 PlayerDeltaResponse，无自有字段）；路径是 delivery+Order，类名是 Trading+Delivery（多 Trading、少 Order），word-boundary suffix/prefix 启发式均不命中。"
     },
     {
       "path": "/building/editLockQueue",
@@ -2599,6 +2665,14 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "simpleData",
+            "ty": "Dictionary<string, CrisisV2SimpleSnapshot>"
+          },
+          {
+            "name": "detailData",
+            "ty": "Dictionary<string, CrisisV2DetailSnapshot>"
           }
         ]
       },
@@ -2649,6 +2723,10 @@
           {
             "name": "voucherBgDec",
             "ty": "string"
+          },
+          {
+            "name": "extraDataDic",
+            "ty": "Dictionary<string, OptionalVoucherExtraData>"
           },
           {
             "name": "itemList",
@@ -2954,6 +3032,10 @@
           {
             "name": "poolId",
             "ty": "string"
+          },
+          {
+            "name": "chooseChar",
+            "ty": "Dictionary<int, List<string>>"
           }
         ]
       },
@@ -5106,6 +5188,10 @@
             "ty": "List<QCObject>"
           },
           {
+            "name": "progressGoodList",
+            "ty": "Dictionary<string, List<QCProgressGoodItem>>"
+          },
+          {
             "name": "newFlag",
             "ty": "List<string>"
           }
@@ -5238,6 +5324,10 @@
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "Dictionary<string, int>"
           }
         ]
       },
@@ -5263,6 +5353,10 @@
           {
             "name": "goodList",
             "ty": "List<QCObject>"
+          },
+          {
+            "name": "progressGoodList",
+            "ty": "Dictionary<string, List<QCProgressGoodItem>>"
           },
           {
             "name": "newFlag",
@@ -5431,6 +5525,10 @@
             "ty": "List<SocialShopData>"
           },
           {
+            "name": "charPurchase",
+            "ty": "Dictionary<string, int>"
+          },
+          {
             "name": "costSocialPoint",
             "ty": "int"
           },
@@ -5573,6 +5671,10 @@
           {
             "name": "sortKeyList",
             "ty": "List<string>"
+          },
+          {
+            "name": "param",
+            "ty": "Dictionary<string, string>"
           }
         ]
       },

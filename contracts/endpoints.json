@@ -106,6 +106,185 @@
       }
     },
     {
+      "service": "building/settleSale",
+      "path": "/building/settleSale",
+      "method": "POST",
+      "request": "BuildingSettleSaleRequest",
+      "response": "BuildingSettleSaleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id_list",
+            "wire": [
+              "roomSlotIdList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "settle-sale",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/deliveryOrder",
+      "path": "/building/deliveryOrder",
+      "method": "POST",
+      "request": "BuildingTradingDeliveryRequest",
+      "response": "BuildingTradingDeliveryResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "order_id",
+            "wire": [
+              "orderId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "delivery-order",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/deliveryBatchOrder",
+      "path": "/building/deliveryBatchOrder",
+      "method": "POST",
+      "request": "BuildingDeliveryBatchOrderRequest",
+      "response": "BuildingDeliveryBatchOrderResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "slot_list",
+            "wire": [
+              "slotList"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "delivery-batch-order",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "delivered",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/accelerateOrder",
+      "path": "/building/accelerateOrder",
+      "method": "POST",
+      "request": "BuildingTradingLaborAccelRequest",
+      "response": "BuildingTradingLaborAccelResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "order_id",
+            "wire": [
+              "orderId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "cost",
+            "wire": [
+              "cost"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "accelerate-order",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "/general/v1/server_time",
       "path": "/auth/general/v1/server_time",
       "method": "GET",
