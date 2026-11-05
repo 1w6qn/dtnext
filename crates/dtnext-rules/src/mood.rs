@@ -851,7 +851,8 @@ pub fn recompute_char_scales(
             )
         })
         .collect();
-    let resource_pool = crate::resource_points::resource_pool_from_active(state, &room_slots, &active);
+    let resource_pool =
+        crate::resource_points::resource_pool_from_active(state, &room_slots, &active, Some(package));
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
@@ -1114,7 +1115,7 @@ pub fn recompute_char_scales(
     crate::room_speed::write_from_active(state, &room_slots, &active, &resource_pool, Some(package), &char_ids)?;
 
     // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
-    crate::resource_points::write_from_active(state, &room_slots, &active)?;
+    crate::resource_points::write_from_active(state, &room_slots, &active, Some(package))?;
 
     Ok(MoodOutcome { changed, considered })
 }

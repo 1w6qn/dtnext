@@ -665,6 +665,15 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
    `resource_pool_from_state` 汇总全部在岗干员产出后套 `每 N 点 X 转化为 M 点 Y` 规则（最多 4 轮至稳定），
    再丢掉 ≤0 的键。真实存档 oracle：池**恰好** `{bd_malist: 64}`（73 → 上限 64；其余 42 人无产出），
    与官方存档 `MANUFACTURE.slot_25.buff.point` 一致。
+  - **中枢派系资源点产出**（同一模块）：`control_mp_bd*[000]` 一族的「控制中枢内每有 N 名<派系>干员，
+    则 <资源> +M」按术语表（`gamedata_const.TermDescriptionDict`，名字匹配）统计**控制中枢在岗**人数，
+    产出 = M × floor(人数 / N)。派系标签取「中枢内每有」之后第一个 `<$cc.g.X>`/`<$cc.tag.X>`；
+    步长 N 既可能是富文本标签也可能是纯数字（官方中枢技能写纯数字）。名单只在控制中枢成员的技能描述
+    真的含该句式时才解析（真实存档常态不解析，热路径不付角色表读取成本）。`ResourcePointCtx` 新增
+    `control_factions: HashMap<String, i64>`（术语 → 命中人数），因此池/投影入口多一个
+    `package: Option<&Package>` 参数。真实存档：灰烬（P2，技能激活）+ 战车（P1，技能未激活但占派系人数）
+    站进 `slot_34` → `bd_ash = 2` 并投影成 `CONTROL.slot_34.buff.point`；只留战车 → 归零；
+    火龙S黑角（L1P0 即生效）→ `bd_felyne = 2`。
   - **资源点房间投影**（同一模块）：官方线格式把产出落在持有者所在房间的 `rooms.<type>.<slot>.buff.point`。
     `write_from_active` 接收 `recompute_char_scales` 已扫好的 (槽位, 房间类型, 等级, 在岗实例) 与已解析技能，
     按房间聚合产出后逐标签比对写回（同房间多人累加）。写盘口径：只处理已有 `buff` 对象的房间（不凭空创建
@@ -698,14 +707,15 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
   `get_str`/`object_keys` 路径级读取后降到 0.149 ms/次；宿舍作用域 +5%、中枢心情投影 +13%；
   生产系数投影复用已读 `charId` 建在岗分布，稳态不变（首版重复读 troop.chars 曾到 0.396 ms）；
   房间生产系数投影再 +15~25%（0.276–0.299 ms/次，首版逐间重解析时 0.445 ms）；
-  资源点生产端只在加工站概率条件里按需调用（真实存档空加工站不触发）；资源点消费端进换班热路径后再 +18%
+  资源点生产端只在加工站概率条件里按需调用（真实存档空加工站不触发），中枢派系计数只在控制中枢成员
+  带该句式技能时才解析术语名单；资源点消费端进换班热路径后再 +18%
   （0.477 ms/次，同机基线 0.405：池汇总 ~24µs + speed 写入 ~25µs）；赤金生产线族复用同一扫描，稳态 0.335–0.388 ms/op（同机噪声区间，无主测回归）；设施数量类与 sSpeed/flag 校验再 +20%
   （0.460–0.463 ms/op，含 3 个制造站各 2 次额外字段比较）。
 - **未实现**：
   合成概率的 `&ext`/`formula_frost`/`formula_rub` 条件与资源点（人间烟火）倍率、
   `dorm_hireToRecAll` 招募位计数与 `&tag`/`&bd` 条件、
-  中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_*` 资源点家族（人间烟火 `&bd` 系列）与阈值类条件
-  （若/小于/指定干员入驻）未建模。中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` **判定不做**：客户端反编译树
+  中枢 `point`/`roomCnt`/`notOwned` 子字段、`control_mp_* 资源点`的阈值类条件
+  （若/小于/指定干员入驻）与 `&tag` 逐目标阵营口径未建模（派系计数已覆盖，见上）。中枢 `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` **判定不做**：客户端反编译树
   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
 
 ### 9.3 定时器

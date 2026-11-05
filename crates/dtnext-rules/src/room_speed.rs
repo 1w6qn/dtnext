@@ -230,7 +230,7 @@ fn gold_line_base(
 }
 
 /// 官方术语（`gamedata_const.TermDescriptionDict`）名单里的干员显示名。
-fn term_member_names(package: &Package, term_id: &str) -> Vec<String> {
+pub(crate) fn term_member_names(package: &Package, term_id: &str) -> Vec<String> {
     let Some(record) = package.record("gamedata_const", "TermDescriptionDict", term_id) else {
         return Vec::new();
     };
@@ -630,6 +630,7 @@ pub fn apply_room_speed_projection(
             char_ids.insert(*inst, char_id);
         }
     }
-    let pool = crate::resource_points::resource_pool_from_active(state, &slots, &active);
+    let pool =
+        crate::resource_points::resource_pool_from_active(state, &slots, &active, Some(package));
     write_from_active(state, &slots, &active, &pool, Some(package), &char_ids)
 }

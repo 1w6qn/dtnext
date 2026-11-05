@@ -11,8 +11,8 @@
 //! = {bd_malist: 64}`）：`write_from_active` 负责把每名在岗干员的产出投影回房间，`resource_pool_from_state`
 //! 负责全局池（含转化）。
 //!
-//! 未覆盖（记录偏离）：`每有 N 名<$cc.g.X>` 派系/子职业计数、`每个招募位`、依赖子资源
-//! （小节/梦境/记忆碎片）的产出。
+//! 未覆盖（记录偏离）：`每个招募位`、`每有 N 名<$cc.g.X>` 中非控制中枢的派系口径、依赖子资源
+//! （小节/梦境/记忆碎片）的产出。控制中枢的派系计数（`central_mp_bd*`）已覆盖。
 
 use std::collections::HashMap;
 
@@ -31,6 +31,8 @@ pub struct ResourcePointCtx {
     pub dorm_level_sum: i64,
     /// 除通道/电梯外每间设施等级之和（`manu_constrLv` 工程机器人口径）。
     pub facility_level_sum: i64,
+    /// 控制中枢内每个派系术语的命中人数（`中枢内每有 N 名<派系>干员` 口径）。
+    pub control_factions: HashMap<String, i64>,
 }
 
 /// 从 (槽位, 房间类型, 等级, 在岗实例) 列表汇总产出口径三个计数。
@@ -48,13 +50,121 @@ fn ctx_from_slots(slots: &[(String, String, i64, Vec<i64>)]) -> ResourcePointCtx
     ctx
 }
 
+/// 「每有 N 名…」的步长：N 既可能是富文本标签，也可能是纯数字（官方中枢技能用纯数字）。
+fn step_after_phrase(text: &str, phrase: &str) -> Option<i64> {
+    let pos = text.find(phrase)? + phrase.len();
+    let rest = text[pos..].trim_start();
+    let rest = rest.strip_prefix('有').unwrap_or(rest).trim_start();
+    if rest.starts_with("<@cc.") {
+        return parse_tag_number_at(rest, 0).map(|number| number.value as i64);
+    }
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse::<i64>().ok()
+}
+
+/// 「控制中枢内每有 N 名<派系>干员」的派系术语（`<$cc.g.R6>` → `cc.g.R6`）。
+fn control_faction_term(description: &str) -> Option<String> {
+    let pos = description.find("中枢内每有")?;
+    let rest = &description[pos..];
+    let start = rest.find("<$cc.")? + "<$cc.".len();
+    let end = rest[start..].find('>')?;
+    let tag = &rest[start..start + end];
+    // 派系标签只有 `g.`（阵营/队伍）与 `tag.`（术语表）两种。
+    if tag.starts_with("g.") || tag.starts_with("tag.") {
+        Some(format!("cc.{tag}"))
+    } else {
+        None
+    }
+}
+
+/// 控制中枢在岗干员里，每个「中枢内每有」术语的命中人数（按术语名单的名字匹配）。
+///
+/// 官方术语表（`gamedata_const.TermDescriptionDict`）给出名单；只在控制中枢成员的技能描述
+/// 真的含该句式时才解析名单（省掉热路径上逐干员读角色表）。
+fn control_factions(
+    state: &mut PlayerState,
+    package: &Package,
+    control_members: &[i64],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    if control_members.is_empty() {
+        return out;
+    }
+    let mut terms: Vec<String> = Vec::new();
+    for inst in control_members {
+        for buff in active.get(inst).map(Vec::as_slice).unwrap_or(&[]) {
+            if !buff.description.contains("中枢内每有") {
+                continue;
+            }
+            if let Some(term) = control_faction_term(&buff.description) {
+                if !terms.contains(&term) {
+                    terms.push(term);
+                }
+            }
+        }
+    }
+    if terms.is_empty() {
+        return out;
+    }
+    let names: Vec<Option<String>> = control_members
+        .iter()
+        .map(|inst| {
+            let key = inst.to_string();
+            state
+                .get_str(&["troop", "chars", key.as_str(), "charId"])
+                .and_then(|char_id| {
+                    package
+                        .record("character_table", "Characters", &char_id)
+                        .and_then(|record| record.str("Name").map(str::to_string))
+                })
+        })
+        .collect();
+    for term in terms {
+        let members = crate::room_speed::term_member_names(package, &term);
+        if members.is_empty() {
+            continue;
+        }
+        let count = names
+            .iter()
+            .filter(|name| {
+                name.as_deref()
+                    .is_some_and(|name| members.iter().any(|member| member == name))
+            })
+            .count() as i64;
+        out.insert(term, count);
+    }
+    out
+}
+
+/// 由 (槽位, 房间类型, 等级, 在岗实例) 与已解析技能汇总产出口径（含控制中枢派系计数）。
+fn ctx_from_active(
+    state: &mut PlayerState,
+    slots: &[(String, String, i64, Vec<i64>)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    package: Option<&Package>,
+) -> ResourcePointCtx {
+    let mut ctx = ctx_from_slots(slots);
+    if let Some(package) = package {
+        let mut members: Vec<i64> = Vec::new();
+        for (_, room_type, _, list) in slots {
+            if room_type == "CONTROL" {
+                members.extend(list.iter().copied());
+            }
+        }
+        ctx.control_factions = control_factions(state, package, &members, active);
+    }
+    ctx
+}
+
 /// 热路径版本：复用已扫好的槽位与已解析激活技能，汇总全部在岗干员产出（含转化）。
 pub fn resource_pool_from_active(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
+    package: Option<&Package>,
 ) -> HashMap<String, i64> {
-    let ctx = ctx_from_slots(slots);
+    let ctx = ctx_from_active(state, slots, active, package);
     let mut pool: HashMap<String, i64> = HashMap::new();
     let mut rules: Vec<(i64, String, String)> = Vec::new();
     for (_, _, _, members) in slots {
@@ -312,6 +422,28 @@ pub fn resource_point_produce(
             if is_consumption_clause(cleaned) {
                 continue;
             }
+            // 0) 中枢派系计数：`控制中枢内每有 N 名<派系>干员 → +M`（须排在「名<$cc.」守卫之前）。
+            if cleaned.contains("中枢内每有") {
+                let Some(term) = control_faction_term(cleaned) else {
+                    continue;
+                };
+                let count = ctx.control_factions.get(&term).copied().unwrap_or(0);
+                let Some(step) = step_after_phrase(cleaned, "中枢内每有") else {
+                    continue;
+                };
+                if step <= 0 || count <= 0 {
+                    continue;
+                }
+                for tag in resource_tags(cleaned) {
+                    if let Some(value) = value_for_tag(cleaned, tag) {
+                        let gain = (value as i64) * (count / step);
+                        if gain != 0 {
+                            *out.entry(tag.to_string()).or_insert(0) += gain;
+                        }
+                    }
+                }
+                continue;
+            }
             if cleaned.contains("每个招募位") || cleaned.contains("名<$cc.") {
                 continue;
             }
@@ -492,22 +624,37 @@ pub fn resource_pool_from_state(
     state: &mut PlayerState,
     package: &Package,
 ) -> HashMap<String, i64> {
-    let (chars, ctx) = stationed_chars(state);
+    let (chars, mut ctx) = stationed_chars(state);
+    let mut by_inst: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    for ch in &chars {
+        by_inst.insert(
+            ch.inst_id,
+            active_buffs(
+                package,
+                &ch.char_id,
+                ch.level,
+                ch.evolve_phase,
+                &ch.room_type,
+                false,
+            ),
+        );
+    }
+    let control_members: Vec<i64> = chars
+        .iter()
+        .filter(|ch| ch.room_type == "CONTROL")
+        .map(|ch| ch.inst_id)
+        .collect();
+    ctx.control_factions = control_factions(state, package, &control_members, &by_inst);
     let mut pool: HashMap<String, i64> = HashMap::new();
     let mut rules: Vec<(i64, String, String)> = Vec::new();
     for ch in &chars {
-        let buffs = active_buffs(
-            package,
-            &ch.char_id,
-            ch.level,
-            ch.evolve_phase,
-            &ch.room_type,
-            false,
-        );
-        for (tag, value) in resource_point_produce(&buffs, &ctx, Some(ch.ap)) {
+        let Some(buffs) = by_inst.get(&ch.inst_id) else {
+            continue;
+        };
+        for (tag, value) in resource_point_produce(buffs, &ctx, Some(ch.ap)) {
             *pool.entry(tag).or_insert(0) += value;
         }
-        rules.extend(transformation_rules(&buffs));
+        rules.extend(transformation_rules(buffs));
     }
     apply_rules(&mut pool, &rules);
     pool.retain(|_, value| *value > 0);
@@ -531,17 +678,9 @@ pub fn write_from_active(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
+    package: Option<&Package>,
 ) -> Result<usize, RuleError> {
-    let mut ctx = ResourcePointCtx::default();
-    for (_, room_type, level, members) in slots {
-        if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
-            ctx.facility_level_sum += *level;
-        }
-        if room_type == "DORMITORY" && !members.is_empty() {
-            ctx.dorm_occupants += members.len() as i64;
-            ctx.dorm_level_sum += *level;
-        }
-    }
+    let ctx = ctx_from_active(state, slots, active, package);
     let mut produced: HashMap<(String, String), HashMap<String, i64>> = HashMap::new();
     for (slot_id, room_type, _, members) in slots {
         for inst in members {
@@ -638,5 +777,5 @@ pub fn apply_resource_point_projection(
         .map(|((slot, room, level), members)| (slot, room, level, members))
         .collect();
     slots.sort_by(|left, right| left.0.cmp(&right.0));
-    write_from_active(state, &slots, &active)
+    write_from_active(state, &slots, &active, Some(package))
 }
