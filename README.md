@@ -851,9 +851,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
      （ap 1123 / 钻石 0 / 碎片 1930 / remain 8 / 昵称 / 头像 / 改名卡计数），重放日志只报原始请求本应失败的
      4 条告警；`buyApRemainTimes=0` 种子下 buyAp 回 `result:1` 且状态不变；
    - 延迟（release、curl 40 次、冻结时钟、单分片）：8 个端点 p50 **0.56-0.77ms**、p95 17-25ms（连接噪声）。
+- 第四十八切片：building/sync 单遍装配 + 信赖查找收敛（性能；实时口径 buildingSync p50 **3.06 → 1.66ms**、p99 **22.30 → 17.49ms**）：
+  - 剖析（临时 `eprintln!` + `DTNEXT_PROF`，release、实时时钟、1Hz）：tick 0.99-1.56ms（被动 0.8-1.2：AP ~0.3-0.55 + 信赖收集 0.1-0.23 +
+    信赖循环 0.13-0.28；贸易 0.14-0.27；房间倒计时 0.02-0.05）、delta 0.63-1.18ms（forced 全量 building 197KB 的多次拷贝）、
+    body <50µs、gzip 仅在客户端要求压缩时 0.3-0.5ms；
+  - 信赖（`crates/dtnext-rules/src/accrue.rs`）不再为 `building.chars`/`troop.chars`/`troop.charGroup` 各建一个 String HashSet
+    （约 930 次分配/哈希），改为新增的 `PlayerState::contains`（`slots::Obj::contains_at` 只查键、不克隆值）逐人做存在性判断；
+  - building/sync 新增单遍装配 `PlayerWorker::building_sync_fast`：`PlayerState::append_partition_json` 把完整 building 分区 JSON
+    直接写进响应缓冲（新增 `dirty_paths`/`partition_is_whole`/`append_other_dirty_entries` 与 `DeltaNode::encode_entries` 只写条目），
+    再拼 `event.building` 与其它脏分区的小路径；其它分区整体替换（whole）或 event 有 building 之外的脏路径时退回通用 forced-delta；
+  - 效果（同一 instrumented release、实时 1Hz、14 次）：delta 0.6-1.3ms → **0.28-0.56ms**（快路径全命中），信赖部分再降 0.1-0.2ms；
+  - 等价性：`git stash` 构建基线二进制与优化版对拍（同真实存档种子 / 冻结 1700000000 / 9 步请求序列：building/sync×3、
+    changeSecretary、useItems、syncData、changeAvatar），响应 JSON 深度相等（含 1,321,300B 的 syncData），0 差异；
+  - 负载：实时 `-Mix config/bench-m2-realtime.json -RealTime -Rate 1000`（500 玩家 1Hz）buildingSync p50 3.06→**1.66ms**、
+    p99 22.30→**17.49ms**、failed 0；冻结 `-Mix config/bench-m2-mixed.json` **49,843 rps**、buildingSync p99 **2.96ms**、
+    syncData p99 **3.26ms**、failed 0。
 - 尚未做：building 的 64 个 POST、social 的 13 个服务码均已全部实现；user 域 9/23（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`。剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效；
-  第四十五切片已把每秒 tick 的固定成本压到约 1.5ms，下一步是按分区缓存编码结果）、任务系统事件
+  `scripts/contract.ps1 -Report`。剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
+  （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
+  客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务系统事件
   （StartInfoShare/VisitBuilding 这类任务推进目前不 emit）、user 域剩余端点（多为 SDK 会话类
   auth/login/register/sms/phone/idcard/agreement，另有 checkIn / receiveTeamCollectionReward /
   changePassword / changePhone / changePhoneCheck / checkIdCard / updateAgreement / v1/guestLogin）。
@@ -1472,6 +1488,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
    至纯源石、135 AP）/`exchangeDiamondShard`（180 碎片/源石，余额不足 result 1）/`useItems`（批量、整批校验）；
    规则层 `user_profile.rs` + `item.rs` 的 `check_use_item`/`grant_ap`（物品 AP 不封顶）；WAL 49-56；端点 83→91、
    服务码覆盖 82→90（user 9/23）；真实存档验证 + kill -9 后 WAL 重放 + release 端点 p50 0.56-0.77ms
+  - [x] 第四十八切片（M2 性能：building/sync 单遍装配 + 逐人查找收敛）：信赖三张 HashSet → `PlayerState::contains` 逐人查键；
+    新增 `append_partition_json`/`dirty_paths`/`partition_is_whole`/`append_other_dirty_entries` + `DeltaNode::encode_entries`，
+    building/sync 单遍拼响应（whole / 额外脏路径退回通用 forced-delta）；基线二进制对拍 0 差异；实时 500 玩家 buildingSync
+    p50 3.06→1.66ms、p99 22.30→17.49ms；冻结混合 49,843 rps
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1479,8 +1499,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
-- [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：按分区缓存编码结果 + 事件驱动缓存失效（结算/生产完成时主动失效；tick 深拷贝已消除）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务系统事件
+- [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 building/sync 成本 ≈1.2-1.6ms（tick ~0.8ms + delta ~0.35ms + body/gzip）；500 玩家 1 次/秒 buildingSync p50 1.66ms / p99 17.49ms；1000 req/s 混合 500 玩家 failed 0
+- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务系统事件
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），

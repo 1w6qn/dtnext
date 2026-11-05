@@ -369,6 +369,86 @@ impl PlayerState {
         Some(keys)
     }
 
+    /// 指定分区已标脏的叶子路径（None = 分区不存在）。
+    pub fn dirty_paths(&self, key: &str) -> Option<Vec<Vec<String>>> {
+        let idx = *self.index.get(key)?;
+        Some(self.parts[idx].paths.clone())
+    }
+
+    /// 指定分区是否被整体替换（delta 需要下发完整分区）。
+    pub fn partition_is_whole(&self, key: &str) -> bool {
+        match self.index.get(key) {
+            Some(&idx) => self.parts[idx].whole,
+            None => false,
+        }
+    }
+
+    /// 追加除 exclude 之外的脏路径（顶层条目，不含外层花括号）。
+    ///
+    /// 被排除以外的分区若被整体替换（whole）返回 None，调用方退回通用路径。
+    /// 成功时清空被写入分区的脏标记（被排除分区保持原样）。
+    pub fn append_other_dirty_entries(
+        &mut self,
+        exclude: &[&str],
+        out: &mut Vec<u8>,
+    ) -> Option<()> {
+        let mut node = DeltaNode::default();
+        let mut wrote = false;
+        for part in &mut self.parts {
+            if !part.dirty || exclude.contains(&part.key.as_str()) {
+                continue;
+            }
+            if part.whole {
+                return None;
+            }
+            let key = part.key.clone();
+            let paths = std::mem::take(&mut part.paths);
+            let tree = part.tree_mut().ok()?;
+            for segments in &paths {
+                let Some(bytes) = tree.value_bytes(segments) else {
+                    continue;
+                };
+                let mut path = Vec::with_capacity(segments.len() + 1);
+                path.push(key.clone());
+                path.extend(segments.iter().cloned());
+                node.insert(&path, bytes);
+                wrote = true;
+            }
+            part.dirty = false;
+        }
+        if wrote {
+            node.encode_entries(out);
+        }
+        Some(())
+    }
+
+    /// 把指定分区的完整 JSON 字节追加到 out（未改时直拷原始/共享字节）；
+    /// 返回分区是否存在。用于恒下发整分区的端点（building/sync），省掉中间 String。
+    pub fn append_partition_json(&mut self, key: &str, out: &mut Vec<u8>) -> bool {
+        let Some(&idx) = self.index.get(key) else {
+            return false;
+        };
+        self.parts[idx].write_into(out);
+        true
+    }
+
+    /// 路径是否存在（只查键，不克隆值；热路径的存在性判断用）。
+    pub fn contains(&mut self, path: &[&str]) -> bool {
+        let Some((head, rest)) = path.split_first() else {
+            return false;
+        };
+        let Some(&idx) = self.index.get(*head) else {
+            return false;
+        };
+        if rest.is_empty() {
+            return true;
+        }
+        let Ok(tree) = self.parts[idx].tree_mut() else {
+            return false;
+        };
+        tree.contains_at(rest)
+    }
+
     /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
     pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
         self.get(path).as_ref().and_then(|value| value.as_f64())

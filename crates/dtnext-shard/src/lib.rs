@@ -4632,6 +4632,62 @@ impl PlayerWorker {
         reply
     }
 
+    /// building/sync 的单遍装配：直接把响应字节拼进一个缓冲。
+    ///
+    /// 通用 forced-delta 要经历「分区树编码 → DeltaNode → 整段 197KB JSON String →
+    /// delta_part 再拷一次 → body 再拷一次」；这里改成 building 分区 JSON 直接写进
+    /// 响应缓冲（一次编码 + 一次拼接），其它脏分区的小路径用 DeltaNode 追加。
+    /// 其它分区整体替换（whole）、event 分区有 building 之外的脏路径时返回 None，
+    /// 退回通用路径。
+    fn building_sync_fast(&mut self, ts: i64) -> Option<Vec<u8>> {
+        let dirty = self.player.dirty_partitions();
+        let mut event_dirty = false;
+        for key in &dirty {
+            match *key {
+                "building" => {}
+                "event" => event_dirty = true,
+                _ => {
+                    if self.player.partition_is_whole(key) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if self.player.partition_is_whole("event") {
+            return None;
+        }
+        if event_dirty {
+            let paths = self.player.dirty_paths("event")?;
+            if paths
+                .iter()
+                .any(|path| path.len() != 1 || path[0] != "building")
+            {
+                return None;
+            }
+        }
+        let event_ts = self.player.get_i64(&["event", "building"])?;
+        let mut body = Vec::with_capacity(200_000);
+        body.extend_from_slice(b"{\"ts\":");
+        body.extend_from_slice(ts.to_string().as_bytes());
+        body.extend_from_slice(b",\"playerDataDelta\":{\"modified\":{\"building\":");
+        if !self.player.append_partition_json("building", &mut body) {
+            return None;
+        }
+        body.extend_from_slice(b",\"event\":{\"building\":");
+        body.extend_from_slice(event_ts.to_string().as_bytes());
+        body.push(b'}');
+        let mut tail = Vec::new();
+        self.player
+            .append_other_dirty_entries(&["building", "event"], &mut tail)?;
+        if !tail.is_empty() {
+            body.push(b',');
+            body.extend_from_slice(&tail);
+        }
+        body.extend_from_slice(b"},\"deleted\":{}}}");
+        self.player.clear_dirty();
+        Some(body)
+    }
+
     /// 模块 #2：/building/sync —— 推进时间线 + 恒下发完整 building + 独立缓存。
     ///
     /// 响应形状对齐旧实现：{ts, playerDataDelta:{modified,deleted}}，其中 modified.building
@@ -4664,14 +4720,20 @@ impl PlayerWorker {
         // 无论 tick 是否改动，modified.building（完整分区）与 modified.event.building
         // 都必须随响应下发：客户端据此渲染房间倒计时并调度下一次 sync。
         let forced: [&[&str]; 2] = [&["building"], &["event", "building"]];
-        let part = match self.player.take_delta_json_with_forced(&forced) {
-            Some(json) => delta_part(&json).unwrap_or_else(|| {
-                tracing::warn!("unexpected forced delta shape; falling back to empty delta");
-                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
-            }),
-            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
+        let fast = self.building_sync_fast(ts);
+        let identity = match fast {
+            Some(bytes) => Bytes::from(bytes),
+            None => {
+                let part = match self.player.take_delta_json_with_forced(&forced) {
+                    Some(json) => delta_part(&json).unwrap_or_else(|| {
+                        tracing::warn!("unexpected forced delta shape; falling back to empty delta");
+                        String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+                    }),
+                    None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
+                };
+                Bytes::from(response::building_sync_body(ts, part.as_bytes()))
+            }
         };
-        let identity = Bytes::from(response::building_sync_body(ts, part.as_bytes()));
         let gzip = if accept_gzip {
             gzip_compress(&identity).ok().map(Bytes::from)
         } else {

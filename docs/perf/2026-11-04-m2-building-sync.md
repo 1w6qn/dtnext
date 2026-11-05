@@ -2301,3 +2301,99 @@ p95 17-25ms 全为连接建立/客户端噪声（`curl` 一次一连接），与
   ② 头像只校验 `AvatarList` 的 id、不校验 type；③ `useRenameCard` 不校验昵称内容（参考实现亦如此）；
   ④ SDK 会话类端点（auth/login/register/sms/phone/idcard/agreement）本地私服不需要，保持未实现；
   ⑤ 重放是懒物化（非驻留账号只读走种子基线），与 42-46 切片一致。
+
+---
+
+## 第四十八切片：building/sync 单遍装配 + 信赖查找收敛
+
+动机：M2 验收的「按分区缓存编码结果 + 事件驱动缓存失效」第一项。第四十五切片已把每秒 tick 的深拷贝消除
+（tick 2.9-5.6ms → 约 1.5ms），本轮继续压实时口径的剩余固定成本（delta 装配与逐人查找）。
+
+### 1. 剖析（基线，instrumented release、实时时钟、1Hz、14 次）
+
+| 阶段 | 成本 | 备注 |
+| --- | --- | --- |
+| tick.被动 | 0.79-1.21ms | 充能 + AP（312 人，0.30-0.55ms）+ 信赖（48 人，收集 0.10-0.23ms + 循环 0.13-0.28ms）|
+| tick.贸易 | 0.14-0.27ms | 订单按时间模型逐笔生成 |
+| tick.训练 | 0.005-0.016ms | 训练室进度 |
+| tick.房间倒计时 | 0.02-0.05ms | 只遍历键 + 标量叶子 |
+| tick 合计 | 0.99-1.56ms | 稳态；含冷启动首秒 5-6ms |
+| delta 装配 | 0.63-1.18ms | forced 全量 building（197KB）经 DeltaNode → JSON String → delta_part → body 多次拷贝 |
+| body | 0.006-0.045ms | `response::building_sync_body` |
+| gzip | 0（本轮 curl 未带 Accept-Encoding）；需要压缩时 0.3-0.5ms | identity 193-198KB → gzip 约 28KB |
+
+### 2. 实现
+
+- 信赖（`crates/dtnext-rules/src/accrue.rs`）：原实现每秒为 `building.chars`（312）、`troop.chars`（约 317）、
+  `troop.charGroup`（约 300）各建一个 `HashSet<String>` 做存在性判断（约 930 次分配 + 哈希）；改为新增的
+  `PlayerState::contains`（底层 `slots::Obj::contains_at` 只沿键查找、不克隆值）逐人判断。
+- building/sync 单遍装配（`crates/dtnext-shard/src/lib.rs::building_sync_fast`）：
+  - `PlayerState::append_partition_json(key, out)` 把完整分区 JSON 直接追加进响应缓冲（未改分区直拷原始/共享字节）；
+  - 新增 `dirty_paths(key)` / `partition_is_whole(key)`（只读元数据）与
+    `append_other_dirty_entries(exclude, out)`（把除 building/event 外的脏路径经 DeltaNode 只写条目，见 `DeltaNode::encode_entries`）；
+  - 响应一次拼成：`{"ts":ts,"playerDataDelta":{"modified":{"building":<分区>,"event":{"building":<ts>}`,
+    再按需追加其它脏分区条目，最后 `},"deleted":{}}}`；
+  - 回退条件：其它脏分区被整体替换（whole）、event 分区有 `building` 之外的脏路径、或 building 分区缺失 → 退回通用
+    `take_delta_json_with_forced` 路径（行为与旧实现一致）。
+
+### 3. 效果（同一 instrumented release、实时 1Hz、14 次）
+
+| 指标 | 优化前 | 优化后 |
+| --- | --- | --- |
+| delta 装配 | 0.63-1.18ms | **0.28-0.56ms**（快路径 14/14 命中）|
+| 信赖收集 | 0.10-0.23ms | **0.011-0.075ms** |
+| 信赖循环 | 0.13-0.28ms | **0.062-0.115ms** |
+| tick 合计（暖）| 0.99-1.56ms | 0.35-0.58ms（同机噪声下 0.47-1.9ms）|
+| 每玩家每秒合计 | 约 2-2.5ms（含 gzip）| **约 1.2-1.6ms**（含 gzip）|
+
+### 4. 等价性（禁测试政策下用新旧二进制对拍）
+
+- `git stash push` 掉本轮改动 → `cargo build --release` → 复制基线二进制；`git stash pop` 后构建优化版。
+- 两个二进制各起一个服务（同真实存档种子、冻结 1700000000、snapshot_interval_ms=0），依次发 9 步相同请求：
+  `/building/sync`、`/user/changeSecretary`、`/building/sync`、`/user/useItems`、`/building/sync`、
+  `/account/syncData`、`/building/sync`、`/user/changeAvatar`、`/building/sync`。
+- 9 个响应按 JSON 深度（键序无关）比较 **全部相等**，0 差异；含 1,321,300B 的 syncData 全量响应与 192,385B 的
+  building/sync 响应。注意单遍装配的 modified 键序是 building,event 再其它脏分区，通用路径相反——语义等价，
+  因此对拍用 JSON 深度比较而不是逐字节比较。
+
+### 5. 负载
+
+- 实时口径 `scripts/bench-multi.ps1 -Mix config/bench-m2-realtime.json -RealTime -Rate 1000`（500 玩家、64 连接、4 分片）：
+
+| 指标 | 第四十五切片后 | 本轮 |
+| --- | --- | --- |
+| buildingSync p50 | 3.06ms | **1.66ms** |
+| buildingSync p99 | 22.30ms | **17.49ms** |
+| syncStatus p99 | 12.30ms | 12.90ms |
+| syncData p99 | 19.98ms | 20.05ms |
+| 总 rps | 999 | 999（failed 0）|
+
+- 冻结口径 `scripts/bench-multi.ps1 -Mix config/bench-m2-mixed.json`（500 玩家、缓存命中门禁）：
+
+| 指标 | 第四十五切片后 | 本轮 |
+| --- | --- | --- |
+| 总吞吐 | 46,573 rps | **49,843 rps** |
+| buildingSync p99 | 3.32ms | **2.96ms** |
+| syncData p99 | — | **3.26ms** |
+| 失败 | 0 | 0（门禁 20ms 通过）|
+
+### 6. 取舍与后续
+
+- 每秒 197KB 的完整 building 编码仍是固有大头（客户端需要完整分区渲染各房间倒计时，参考实现同样每秒下发）；
+  下一步：事件驱动失效（只有结算/生产完成/换班等才标脏）+ 按分区缓存编码结果。
+- 快路径与通用路径必须保持同一输出：新增脏分区（未来端点）只要遵守「whole 或路径脏」语义即可自动走对分支；
+  若某端点把 event 分区写脏了 building 之外的路径，会自然退回通用路径（正确性优先）。
+- 本轮改动不带契约变更（端点/服务码/RESPONSE_COUNT 不变），只优化响应装配与规则层读路径。
+
+### 7. 教训
+
+- 快速路径的条件必须对照真实稳态脏分区集合：首版只允许 `{building,event}` 脏，实测**每次都不命中**（`fast=false`）——
+  原因是被动结算里的信赖每秒都会写 `troop.chars`/`troop.charGroup`；最终设计把 building/event 特化、其它分区的
+  小路径用 DeltaNode 追加，才在稳态全命中。
+- `slots.rs` 里有两个 `impl` 都定义了 `pub(crate) fn encode`（`Obj` 与 `DeltaNode`），按文本锚点插入 `encode_entries`
+  时落进了 `Obj`（`entries` 是 `Entry` 结构体而非 `(String, DeltaNode)` 元组）→ 编译期 tuple destructure 报错；
+  替换锚点要带上 DeltaNode 独有的上下文。
+- Windows 上 `dtnext.exe` 正在运行会让 `cargo build --release` 报 `failed to remove file ... (os error 5)`：先
+  `tasklist`/`taskkill` 再构建；`job_kill` 后台作业后也要确认进程真的退出。
+- 仪器化用 `std::env::var_os("DTNEXT_PROF")` 门控 `eprintln!`；探针结束后必须清掉（本轮已全部移除，`cargo build --workspace --all-targets` 0 warning）。
+- `curl.exe` 默认不带 `Accept-Encoding`，测不到 gzip 路径（`gzip_len=0`）；要测压缩需显式加头。
