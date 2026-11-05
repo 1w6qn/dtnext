@@ -122,6 +122,13 @@ async fn main() -> anyhow::Result<()> {
     let social = dtnext_net::SocialStore::open(&social_path)
         .with_context(|| format!("open social state: {social_path}"))?;
     tracing::info!(path = %social_path, "social state ready");
+    let mail_path = cfg
+        .mail_path
+        .clone()
+        .unwrap_or_else(|| "data/mails.json".to_string());
+    let mail = dtnext_net::MailStore::open(&mail_path, cfg.mail_seed_file.as_deref())
+        .with_context(|| format!("open mail state: {mail_path}"))?;
+    tracing::info!(path = %mail_path, seeds = mail.seed_len(), "mail state ready");
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -129,6 +136,7 @@ async fn main() -> anyhow::Result<()> {
         auth_mode,
         router,
         social,
+        mail,
     ));
     let clock = Clock::new(frozen);
     tracing::info!("dtnext ready");

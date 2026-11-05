@@ -5356,6 +5356,265 @@
       "type_source": "internal",
       "handler": "online-loginout",
       "auth": true
+    },
+    {
+      "service": "mail/getMetaInfoList",
+      "path": "/mail/getMetaInfoList",
+      "method": "POST",
+      "request": "GetMetaInfoListRequest",
+      "response": "GetMetaInfoListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "from",
+            "wire": [
+              "from"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-meta-info-list",
+      "auth": true
+    },
+    {
+      "service": "mail/listMailBox",
+      "path": "/mail/listMailBox",
+      "method": "POST",
+      "request": "ListMailBoxRequest",
+      "response": "ListMailBoxResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mail_id_list",
+            "wire": [
+              "mailIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "sys_mail_id_list",
+            "wire": [
+              "sysMailIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "survey_mail_id_list",
+            "wire": [
+              "surveyMailIdList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "list-mail-box",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "mail_list",
+            "kind": "json",
+            "wire": "mailList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mail/receiveMail",
+      "path": "/mail/receiveMail",
+      "method": "POST",
+      "request": "ReceiveMailRequest",
+      "response": "ReceiveMailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mail_id",
+            "wire": [
+              "mailId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "mail_type",
+            "wire": [
+              "type"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "receive-mail",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mail/receiveAllMail",
+      "path": "/mail/receiveAllMail",
+      "method": "POST",
+      "request": "ReceiveAllMailRequest",
+      "response": "ReceiveAllMailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mail_id_list",
+            "wire": [
+              "mailIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "sys_mail_id_list",
+            "wire": [
+              "sysMailIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "survey_mail_id_list",
+            "wire": [
+              "surveyMailIdList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "receive-all-mail",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mail/removeAllReceivedMail",
+      "path": "/mail/removeAllReceivedMail",
+      "method": "POST",
+      "request": "RemoveAllRecievedMailRequest",
+      "response": "RemoveAllRecievedMailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mail_id_list",
+            "wire": [
+              "mailIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "sys_mail_id_list",
+            "wire": [
+              "sysMailIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "survey_mail_id_list",
+            "wire": [
+              "surveyMailIdList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "remove-all-received-mail",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

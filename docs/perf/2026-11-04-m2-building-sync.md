@@ -2785,3 +2785,60 @@ charRotation 预设的增删改走「整分区读改写」：状态层没有 rem
 - `npcAudio` 缺条目时只补 `npcShowAudioInfoFlag`，不回填旧实现的 `voiceLan`（2.7 客户端已无该字段）。
 - `updatePreset` 的 `flag` 字段只做解析、不影响语义（参考实现未使用）。
 - 预设整分区写回：若未来预设数量变多，可改为按 key 投影 delta（当前 2-4 条，体积可忽略）。
+
+## 第五十四切片：邮件 5 端点（独立邮件库 + 领取两阶段）
+
+### 1. 范围与实现
+
+| 端点 | 语义 | 说明 |
+| --- | --- | --- |
+| `/mail/getMetaInfoList` | 邮箱元信息列表 | plain envelope（客户端 `GetMetaInfoListResponse` 无 PlayerDeltaResponse 基类），响应体 net 手拼 `{"result":[...]}` |
+| `/mail/listMailBox` | 按 `mailIdList/sysMailIdList/surveyMailIdList` 取邮件 | 三列表命中任意一个即返回，字段形状对齐 `Torappu.ListMailBoxResponse.MailItem` |
+| `/mail/receiveMail` | 领取单封（`mailId` + `type`） | `type` 同时接受枚举名（FROM_SYSTEM）与序号（1） |
+| `/mail/receiveAllMail` | 一键领取 | 跳过已领取与过期邮件 |
+| `/mail/removeAllReceivedMail` | 一键删除已读 | 未领取但仍有附件的邮件保留（否则附件永久丢失） |
+
+新增 crate `crates/dtnext-mail`（`MailState{user[uid]: Vec<MailItem>}` + `MailClaim`/`revert_claim`）与 reactor 侧
+`crates/dtnext-net/src/mail.rs::MailStore`（Mutex + 原子 tmp+rename，配置 `mail_path`，缺省 `data/mails.json`）。
+配置 `mail_seed_file`：JSON `{"mails":[MailTemplate,...]}`（或裸数组），账号**首次访问**邮箱时写入种子邮件
+（`createAt=now`、`receiveAt=-1`、`expireAt` 取绝对 `expireAt` 或 `now+expireDays*86400`），已存在账号不重复发。
+
+领取两阶段：reactor 先在邮件库标记 `receiveAt/state`，再把附件打包成 `MailGrantItems` 投递到玩家所属分片；
+分片用既有 `rules::grant_rewards` 入账并通过 `take_delta_part` 拼完整响应（`receiveMail` 带 `result:0`，
+`receiveAllMail` 不带 result），WAL 记录 `OP_GRANT_MAIL_ITEMS=88`（payload `{items:[{type,id,count}]}`）保证重放确定性。
+分片返回错误或不可达时 reactor 调 `revert_claim` 复位标记，避免「标记已领、奖励未入账」。
+契约 126 → **131** 端点（`RESPONSE_COUNT` 120 → 125，服务码覆盖 125 → 130，mail 5/5）。
+
+### 2. 行为验证（真实存档 + 内容包 + 冻结 1700000000、单分片、snapshot=0）
+
+种子为 4 封模板邮件：A 带 GOLD 1000 + MATERIAL 3003×5、B 带 DIAMOND 3（未领取附件）、C 已过期（`expireAt=1699999999`，带 GOLD 50）、D 无附件。
+
+| # | 请求 | 结果 |
+| --- | --- | --- |
+| T1 | getMetaInfoList | 4 封；字段 `mailId/createTime/state/hasItem/type` 逐值；过期邮件 hasItem=1 |
+| T2 | listMailBox `sysMailIdList=[...]` | 4 封；`uid/type/receiveAt=-1/state=0/subject/items/style.route=NORMAL` 逐值 |
+| T3 | receiveMail A（type=`FROM_SYSTEM`） | `result:0`；items GOLD 1000 + MATERIAL 3003×5；delta 精确到 `status.gold` 与 `inventory["3003"]` |
+| T4 | 重复领取 A | 200 空增量、items 空 |
+| T5 | receiveMail B（type=`1` 数字） | 数字 type 可领；DIAMOND 3 入账 `status.androidDiamond` |
+| T6 | receiveAllMail `[C,D]` → 重复 | 过期邮件跳过、D 无附件；两次均空增量、items 空 |
+| T7 | removeAllReceivedMail `[A,B,C,D]` | 仅 C 保留（未领取且有附件）；getMetaInfoList 同步收缩到 1 封 |
+| T8 | /account/syncData | gold +1000、inventory 3003 +5、androidDiamond +3 |
+| T9 | 缺 mailId / 列表类型错 / from 非数字 / 无 secret | 400 / 400 / 400 / 401 |
+| T11 | 邮件库落盘 | 仅 C，`receiveAt=-1/state=0/expireAt=1699999999` |
+
+崩溃重放：kill -9 后同 WAL 重启（`pending_records=7`），`/account/syncData` 与重启前逐值一致
+（gold 5,730,506 / androidDiamond 7 / inventory 3003 = 2145），邮件库仍只剩过期邮件 C，过期邮件再次领取仍为空
+——**重放不会重复发奖**。
+
+### 3. 延迟
+
+debug 二进制 + Node fetch 20 次 p50（含客户端开销）：`getMetaInfoList` **1.33ms**、`listMailBox` **1.29ms**。
+读取路径是「Mutex 内取元信息/过滤列表 → serde_json 序列化」，无状态层参与；领取路径多一次分片往返
+（与既有写端点同量级）。
+
+### 4. 取舍与后续
+
+- 邮件库与玩家存档不同源，没有跨库事务：极端崩溃窗口（标记已落盘、发放未落盘）仍可能丢一封邮件的附件；
+  参考实现用 `recentClaims` 回滚同一窗口，本项目只覆盖「分片明确返回错误/不可达」的情况。
+- 种子邮件是运营 `sendMail` 的静态替身：不支持按条件/时间发放活动邮件（需要运营接口时再加 admin 命令）。
+- `mailCollection/getList`（收藏品归档）未实现：依赖归档配置表，留待后续。

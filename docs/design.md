@@ -1176,6 +1176,22 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > selected/secretary 等仍写标量叶子。规则层新增 `crates/dtnext-rules/src/home.rs` 与 `char_rotation.rs`；
 > WAL `OP_SET_HOME_THEME=80` … `OP_CHAR_ROTATION_UPDATE_PRESET=87`；契约 116 → **126** 端点（`RESPONSE_COUNT` 112 → 120）。
 > 已知取舍：不触发设置类任务事件；`npcAudio` 缺条目时只补 `npcShowAudioInfoFlag`（2.7 客户端已无 `voiceLan` 字段）。
+> 第五十四切片补上邮件 5 个服务码（mail **5/5**、服务码覆盖 125 → **130/348**）：
+> `/mail/getMetaInfoList`（plain envelope：客户端响应类没有 PlayerDeltaResponse 基类，响应体手拼 `{"result":[MailMetaInfo]}`）、
+> `/mail/listMailBox`、`/mail/receiveMail`、`/mail/receiveAllMail`、`/mail/removeAllReceivedMail`。
+> 邮件库是**跨账号系统数据**，不进玩家存档：新增 `crates/dtnext-mail`（`MailState{user[uid]: Vec<MailItem>}`，
+> 字段形状对齐 `Torappu.ListMailBoxResponse.MailItem`——`mailId/type/uid/items[{type,id,count}]/from/subject/content/
+> createAt/expireAt/receiveAt/state/style{route,banner}/collectionId`；元信息 `MailMetaInfo` 用 `createTime` 而非 `createAt`，
+> 两个类字段名不同所以两边都输出）与 reactor 侧 `MailStore`（整份状态 + Mutex、原子 tmp+rename 落盘，配置 `mail_path`，
+> 缺省 `data/mails.json`）。配置 `mail_seed_file` 给出种子模板（`{"mails":[...]}`，含 `expireDays` 或绝对 `expireAt`），
+> 账号**首次访问邮箱**时写入种子邮件（已存在账号不重复发）——等价于参考实现里运营侧 `sendMail` 的静态版本。
+> 领取是两阶段：reactor 先标记 `receiveAt/state`，再把附件串成 `MailGrantItems` 投递到玩家所属分片，由既有
+> `rules::grant_rewards` 入账（GOLD/DIAMOND/MATERIAL/FURN/CHAR_SKIN/consumable/AP…），WAL `OP_GRANT_MAIL_ITEMS=88`
+> 记录实际附件（`{items:[{type,id,count}]}`）以便重放；分片返回错误或不可达时用 `MailState::revert_claim` 复位标记，
+> 避免「标记已领但奖励未入账」。过期判定只对 `0 < expireAt <= now` 生效；`removeAllReceivedMail` 仅删请求命中的邮件，
+> 且**未领取但仍有附件**的邮件保留。契约 126 → **131** 端点（`RESPONSE_COUNT` 120 → 125）。
+> 已知取舍：邮件库与玩家存档不同源，极端崩溃窗口（标记已落盘、发放未落盘）仍可能丢一封邮件的附件；
+> `mailCollection/getList`（收藏品归档）未实现。
 
 ### 12.2 容量推算
 

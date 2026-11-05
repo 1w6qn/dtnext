@@ -16,5 +16,6 @@ dtnext-core = { path = "../dtnext-core" }
 dtnext-contract = { path = "../dtnext-contract" }
 dtnext-shard = { path = "../dtnext-shard" }
 dtnext-social = { path = "../dtnext-social" }
+dtnext-mail = { path = "../dtnext-mail" }
 serde = { workspace = true }
 serde_json = { workspace = true }

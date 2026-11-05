@@ -64,6 +64,7 @@ use persist::{
     OP_SET_HOME_THEME, OP_SET_BACKGROUND, OP_SET_LOW_POWER, OP_NPC_AUDIO_CHANGE_LAN,
     OP_CHAR_ROTATION_SET_CURRENT, OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET,
     OP_CHAR_ROTATION_UPDATE_PRESET,
+    OP_GRANT_MAIL_ITEMS,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -179,6 +180,14 @@ impl From<RuleError> for ShardError {
 /// anyhow 错误（玩家状态加载失败等）→ 500 响应。
 fn anyhow_to_shard(err: anyhow::Error) -> ShardError {
     ShardError::internal(err.to_string())
+}
+
+/// 邮件附件入账条目（reactor → shard；与 rules::RewardBundle 同形）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailGrantItem {
+    pub id: String,
+    pub count: i64,
+    pub item_type: String,
 }
 
 /// 分片命令（M1：账号同步类 + 模块 #1 + 关停）。
@@ -893,6 +902,15 @@ pub enum ShardRequest {
         now: i64,
         preset_id: String,
         data: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：邮件附件发放（WAL op=88）；items 为待入账的邮件附件（type/id/count）。
+    MailGrantItems {
+        uid: String,
+        now: i64,
+        items: Vec<MailGrantItem>,
+        /// true = receiveAllMail（响应无 result 字段），false = receiveMail。
+        all: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1950,6 +1968,10 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.char_rotation_update_preset(&uid, now, &preset_id, &data);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailGrantItems { uid, now, items, all, reply } => {
+                let out = worker.mail_grant_items(&uid, now, &items, all);
                 let _ = reply.send(out);
             }
             ShardRequest::LockChar {
@@ -3417,6 +3439,42 @@ impl ShardWorker {
         self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload);
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.char_rotation_update_preset_response(preset_id, data)
+    }
+
+    /// 模块 #6：邮件附件发放（先写 WAL，再按条目入账）。
+    fn mail_grant_items(
+        &mut self,
+        uid: &str,
+        now: i64,
+        items: &[MailGrantItem],
+        all: bool,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload_items: Vec<serde_json::Value> = items
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "type": item.item_type,
+                    "id": item.id,
+                    "count": item.count,
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({ "items": payload_items });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_GRANT_MAIL_ITEMS, &payload);
+        let rewards: Vec<dtnext_rules::RewardBundle> = items
+            .iter()
+            .map(|item| {
+                dtnext_rules::RewardBundle::new(
+                    item.id.clone(),
+                    item.count,
+                    item.item_type.clone(),
+                )
+            })
+            .collect();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.mail_grant_items_response(now, &rewards, all)
     }
 
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
@@ -5701,6 +5759,36 @@ fn apply_record(
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationUpdatePreset failed; skipping");
             }
         }
+        OP_GRANT_MAIL_ITEMS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(items) = payload.get("items").and_then(serde_json::Value::as_array) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay mailGrantItems has no items; skipping"
+                );
+                return;
+            };
+            let rewards: Vec<dtnext_rules::RewardBundle> = items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(serde_json::Value::as_str)?;
+                    let ty = item.get("type").and_then(serde_json::Value::as_str)?;
+                    let count = item.get("count").and_then(serde_json::Value::as_i64)?;
+                    Some(dtnext_rules::RewardBundle::new(id, count, ty))
+                })
+                .collect();
+            if let Err(err) = dtnext_rules::grant_rewards(state, record.ts, &rewards) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay mailGrantItems failed; skipping"
+                );
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -7510,6 +7598,26 @@ impl PlayerWorker {
             bytes: Bytes::from(response::char_rotation_update_preset_body(part.as_bytes())),
             gzip: false,
         })
+    }
+
+    /// 模块 #6：邮件附件发放的规则处理；按 all 拼 receiveMail/receiveAllMail 的完整响应体。
+    fn mail_grant_items_response(
+        &mut self,
+        now: i64,
+        items: &[dtnext_rules::RewardBundle],
+        all: bool,
+    ) -> ShardResult {
+        let granted =
+            dtnext_rules::grant_rewards(&mut self.player, now, items).map_err(ShardError::from)?;
+        tracing::info!(items = granted.len(), all, "mailGrantItems");
+        let items = Self::granted_items_json(&granted)?;
+        let part = self.take_delta_part();
+        let bytes = if all {
+            response::receive_all_mail_body(&items, part.as_bytes())
+        } else {
+            response::receive_mail_body(0, &items, part.as_bytes())
+        };
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
     }
 
     /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
