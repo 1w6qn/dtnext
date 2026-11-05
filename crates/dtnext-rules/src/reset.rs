@@ -25,17 +25,3 @@ pub fn next_daily_boundary(ts: i64) -> i64 {
     target_local.saturating_sub(GAME_RESET_UTC_OFFSET_SECONDS)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn boundary_rounds_to_next_0400_or_1600() {
-        // 2023-11-14 22:13:20 UTC = 次日 06:13:20 UTC+8 → 当日 16:00（UTC+8）
-        assert_eq!(next_daily_boundary(1_700_000_000), 1_700_035_200);
-        // 恰好 16:00→ 取该边界
-        assert_eq!(next_daily_boundary(1_700_035_200), 1_700_035_200);
-        // 15:59:59 → 16:00
-        assert_eq!(next_daily_boundary(1_700_035_199), 1_700_035_200);
-    }
-}

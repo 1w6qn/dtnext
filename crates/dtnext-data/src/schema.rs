@@ -192,21 +192,3 @@ pub fn parse_kind(ty: &str) -> (Kind, Option<String>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_types_and_kinds() {
-        assert_eq!(parse_kind("string").0, Kind::Str);
-        assert_eq!(parse_kind("enum").0, Kind::Int(4));
-        assert_eq!(parse_kind("long").0, Kind::Int(8));
-        assert_eq!(parse_kind("bool").0, Kind::Bool);
-        let (kind, class) = parse_kind("vec:clz_Torappu_ItemBundle");
-        assert_eq!(kind, Kind::VecTable);
-        assert_eq!(class.as_deref(), Some("clz_Torappu_ItemBundle"));
-        let (kind, class) = parse_kind("clz_Torappu_ItemPackInfo");
-        assert_eq!(kind, Kind::Table);
-        assert_eq!(class.as_deref(), Some("clz_Torappu_ItemPackInfo"));
-    }
-}

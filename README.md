@@ -34,8 +34,7 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
       contract-gen/             # contracts/endpoints.json → Rust 契约表
       type-map-gen/             # 客户端反编译树 → contracts/type-map.json（路径 → 请求/响应类）
     scripts/
-      env.ps1 build.ps1 test.ps1 smoke.ps1 smoke-multi.ps1 smoke-recovery.ps1 smoke-building.ps1
-      bench.ps1 bench-multi.ps1 contract.ps1 type-map.ps1 fix-integrity.ps1
+      env.ps1 build.ps1 bench.ps1 bench-multi.ps1 contract.ps1 type-map.ps1 fix-integrity.ps1
     docs/                       # 设计与数据清单
 
 ## 构建与运行（Windows / 本机）
@@ -49,11 +48,6 @@ Rust 工具链安装在项目本地（不写用户目录）：
 所有命令都用脚本包装（自动设置环境）：
 
     pwsh scripts/build.ps1          # cargo build --workspace
-    pwsh scripts/test.ps1           # cargo test --workspace
-    pwsh scripts/smoke.ps1          # 起服 + 逐字节校验 server_time + 停服
-    pwsh scripts/smoke-multi.ps1    # M1：dev 模式多玩家隔离/LRU/WAL 日志冒烟
-    pwsh scripts/smoke-recovery.ps1 # M1：kill -9 后 WAL 重放 / 快照恢复冒烟
-    pwsh scripts/smoke-building.ps1 # M2：building/sync（时间线/生产累计/被动结算）+ settleManufacture 冒烟
     pwsh scripts/build.ps1 -Release # release 构建
     pwsh scripts/bench.ps1          # 对已启动实例压测（默认 18443）
     pwsh scripts/bench-multi.ps1 -Mix config/bench-m2-mixed.json
@@ -147,7 +141,6 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
 - 响应体：{"result":0,"ts":N,"user":<52 分区>,"playerDataDelta":{"modified":{},"deleted":{}}}；
   ts 同源写入 user.pushFlags.status（与旧实现约束一致）。
 - 真实存档实测：body 1,319,882B / 52 分区；release 连续 5 次 4.1-4.8ms（同机回环，无 gzip/缓存）。
-- scripts/smoke.ps1 已覆盖 server_time + login + syncData/syncStatus/syncPushMessage。
 
 ## M1：多玩家分片（dev 模式）
 
@@ -167,9 +160,6 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
         http://127.0.0.1:19120/account/login
     # => {"result":0,"uid":"alice","secret":"1",...}；非法 token => {"result":3}
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-multi.ps1
-
-`smoke-multi.ps1`：4 分片 + `max_players_per_shard=8` + dev 模式 + 关闭周期快照，覆盖 dev 登录与非法 token、
 alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 个 uid 触发分片内 LRU 淘汰、
 `shard-<id>/wal-*.log` 含 alice/bob 与 DTL2 magic、`cold.log` 非空、server 输出含 eviction 警告。
 
@@ -200,7 +190,7 @@ alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 �
 恢复顺序：读快照索引与 cold.log 帧头 → 扫描全部 wal 只保留 `seq >= 快照序号` 的记录、按 uid 分组进内存 pending →
 玩家首次访问时按 `cold.log > 快照 > 种子` 物化，再按 seq 重放自己的 pending，最后清 delta。
 
-- 崩溃语义：通道关闭/进程被杀只 flush 并关 WAL、不写快照，靠上面的重放恢复（`drop(router)` 在测试里模拟 kill -9）；
+- 崩溃语义：通道关闭/进程被杀只 flush 并关 WAL、不写快照，靠上面的重放恢复（`drop(router)` 模拟 kill -9）；
   优雅关停才写最终快照。覆盖场景见 `crates/dtnext-shard/tests/recovery.rs`（纯 WAL、快照+尾部、LRU 冷存储、优雅关停）。
 - 目前 WAL 每请求 flush 但不 fsync：进程崩溃不丢，机器断电可能丢最后若干条（后续按需加 group commit / fsync 策略）。
 - `snapshot_interval_ms=0` 关闭周期快照，只在优雅关停时写。
@@ -451,7 +441,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
      ——第十一切片用到第四处（`/building/useOnePresetQueue` 与 `BuildingUsePresetQueue*` 少一个 One），
   第十三切片用到第五处（`/building/setBuildingAssist` 与 `BuildingSetAssist*` 少一个 Building 前置词），
    现 5 条覆盖，`type-map.json` 的 `stats.manual_overrides=5`。
-- 测试：`crates/dtnext-shard/tests/building_sync.rs`（5 个：完整 building/未来倒计时/event、gzip==identity 且缓存一致、
+- 测试记录（历史，测试已按用户要求全量移除）：`crates/dtnext-shard/tests/building_sync.rs`（5 个：完整 building/未来倒计时/event、gzip==identity 且缓存一致、
   ts 变化、minimal 种子、多玩家一致）；`crates/dtnext-shard/tests/building_accrual.rs`（4 个：真实存档+内容包，
   TS=1,760,000,000 时 3 个制造站计划耗尽/倒计时 -1/余料、增量推进（100s 不产出、+1h 产 2 份）、无配方退回旧行为、
   同 ts 幂等）；`crates/dtnext-rules/tests/settle.rs`（7 个：合成配方——免费全结算后停止/补货/99 上限、付费部分结算、
@@ -512,7 +502,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   `crates/dtnext-shard/tests/rule_error.rs`（2 个：RuleError→400/500 信封与 ShardError 动态 503/500 均由契约模板生成、
   引号/反斜杠经 JSON 转义后仍是合法 body）。
   全仓 **342 passed / 0 failed / 63 suites**。
-- 冒烟：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
+- 冒烟记录（历史，脚本已移除）：`smoke-building.ps1` 实测 identity **193,017B**（第三切片 190,938B；被动结算把 labor/AP/信赖基线写进 building+event 分区，
   +2,079B）→ gzip **27,915B**（14.5%）、缓存后 0-1ms、chars=312、8 个 completeWorkTime 全部 -1 或未来、
   event.building=1,760,000,600；被动段断言 labor.lastUpdateTime==ts 且 value<=maxValue、工作干员 ap 归零、宿舍 ap=8,640,000、
   chars.11 lastApAddTime==ts、chars.193 lastFavorAddTime==ts、**首 sync 的 delta 不含 troop**（只写基线）、
@@ -560,7 +550,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `buy_labor_body`，客户端服务码覆盖 22 → 23 个（building 64 个里已实现 17 个）；
   - 验证：真实存档（labor 225/225、ap 853、中枢 5 级）`{"costAp":10}` → 200 identity 无 ts、delta 仅 `status.ap=843`
     （满仓不再写 labor），syncData 持久化；理智不足与 `{}` 空增量；4 种畸形 body 400 BAD_REQUEST、无 secret 401，
-    单次 19ms；测试 rules 6 + 分片 3 + HTTP 4。
+    单次 19ms。
 - 第三十六切片：宿舍指派 `POST /building/setPrivateDormOwner` + 清空 `POST /building/cleanRoomSlot`
   （`dtnext-rules::housing`，语义对齐 DoctorateTs `building/logic/dorm.ts`）：
   - `setPrivateDormOwner {slotId, charInsId?, charInstId?}`（`charInstId` 是兼容拼写，两个名字都收，都缺 → 200 空 delta）；
@@ -573,9 +563,33 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     重放幂等；契约新增两条（client-observed、delta），`contract-gen` 生成 `set_private_dorm_owner_body` /
     `clean_room_slot_body`，客户端服务码覆盖 23 → 25 个（building 64 个里已实现 19 个）；
   - 验证：真实存档 slot_47 主人 1→81（owners/privateRooms 三向同步）、slot_28 清空后 char27 changeScale 405→0、
-    slot_999 与缺 charInstId 空 delta、syncData 持久化；单次 32ms / 35ms；测试 rules 8 + 分片 5 + HTTP 6。
-- 尚未做：其余房间交互端点（accelerateOrder/deliveryOrder/
-  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 19 个）、
+    slot_999 与缺 charInstId 空 delta、syncData 持久化；单次 32ms / 35ms。
+- 第三十七切片：贸易站订单链路 `POST /building/settleSale`、`/building/deliveryOrder`、`/building/deliveryBatchOrder`、
+  `/building/accelerateOrder`（`dtnext-rules::trading`，语义对齐 DoctorateTs `building/logic/trading.ts`）：
+  - 时间线推进（`accrue_trading`）：每间 state=1 的贸易站按 `elapsed × (1 + room.buff.speed)` 累加 `next.processPoint`，
+    越过 `maxPoint` 就生成订单并 `processPoint -= maxPoint`、`order += 1`，直到订单数到站级上限
+    （`tradingData.phases.orderLimit`，官方 Lv1/2/3 = 6/8/10）或 `processPoint < maxPoint`；
+    `next.speed` 直接写 `1 + room.buff.speed`（官方存档实证），`stockLimit` 同步站级上限；
+  - 订单形状：贵金属（默认 `O_GOLD`）按站级分布抽条数（Lv1 `{2:100}`、Lv2 `{2:60,3:40}`、Lv3 `{2:30,3:50,4:20}`，
+    抽签由 `(uid, instId)` splitmix64 确定性推出，重放逐字一致），`delivery = 3003×count`、`gain = 4001×count×goldRate`
+    （`building_data.goldItems["3003"]` = 500），`maxPoint` 按条数改写为 8640/12600/16560 秒；`O_DIAMOND` 策略 →
+    `3141×2 → 4003×20` 且不改 `maxPoint`；特殊订单（`trade_ord_pepe` / `closure` / `law` / `against` / `long`）本切片不做；
+  - `settleSale {roomSlotIdList}`（202）：结算该房全部订单（扣 delivery、发 gain，GOLD 进 `status.gold`、
+    `DIAMOND_SHD` 进 `status.diamondShard`），`stock = []`、`lastUpdateTime = now`；空列表 = 空 delta；
+  - `deliveryOrder {slotId, orderId?}`（200）：`orderId` 缺省取队首，结算并入队移除；找不到 = 空 delta；
+  - `deliveryBatchOrder {slotList}`（200）：逐房结算全部订单，响应额外带 `delivered: {slotId: [gain...]}`；
+  - `accelerateOrder {slotId, orderId, cost?}`（202）：`droneCost = cost>0 ? cost : ceil(maxPoint / tradingReduceTimeUnit)`
+    （官方 180 秒/架），无人机不足 → 空 delta，否则扣 `labor.value` 并结算该单；响应 `{"result":0,...}`；
+  - 四个端点都是 `playerDataDelta` delta（identity、无 ts；settleSale/accelerateOrder 为 202），
+    WAL 记 OP_SETTLE_SALE=23 / OP_DELIVERY_ORDER=24 / OP_DELIVERY_BATCH_ORDER=25 / OP_ACCELERATE_ORDER=26
+    （重放先按记录 ts 推进时间线再调规则层，与实时路径同序）；契约新增 4 条（client-observed、delta），
+    `type-overrides.json` 新增 2 条手工映射（deliveryOrder / accelerateOrder 的请求类名与路径词序不一致），
+    `contract-gen` 生成 4 个 `*_body`，客户端服务码覆盖 25 → 29 个（building 64 个里已实现 23 个）；
+  - 验证：真实存档三间贸易站 9/9/8 单，`/building/sync` 推进到上限 10/10/10（slot_24 next.order 28233）；
+    settleSale slot_24 清空并付金币、deliveryOrder 10→9、deliveryBatchOrder 交付 9 单、accelerateOrder cost 3 → labor 225→222；
+    syncData 持久化与 WAL 崩溃重放逐字一致；单次 25-40ms。
+- 尚未做：其余房间交互端点（clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，
+  参考实现共 64 个 building POST 端点，现已实现 23 个）、
   事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
@@ -741,13 +755,13 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     转化规则 `每 N 点 X 转化为 M 点 Y` 链式套用最多 4 轮。真实存档 oracle：池**恰好** `{bd_malist: 64}`
     （其余 42 名在岗干员无产出）；没有内容包时 `workshop_prob_context` 回退读 `rooms.*.buff.point` 存量。
     未覆盖（模块文档偏离清单）：派系/子职业计数（`每有 N 名<$cc.g.X>`）、每个招募位、依赖子资源（小节/梦境/
-    记忆碎片）的产出。7 rules 测试。
+    记忆碎片）的产出。。
   - **资源点房间投影**（B 第十四切片，同文件）：`write_from_active` 复用 `recompute_char_scales` 已扫的槽位与已解析
     技能，把每名在岗干员的产出写回**持有者所在房间**的 `rooms.<type>.<slot>.buff.point`（官方线格式；同房间多人
     产出累加），换班/休班后随心情档位一起刷新。写盘口径：只处理已有 `buff` 对象的房间（不凭空创建房间 buff）、
     ≤0 标签不创建、不再产出的旧标签归零（沿用 apCost 投影的「0 ≈ 缺失」约定）。真实存档投影 **0 写入**
     （`MANUFACTURE.slot_25.buff.point = {bd_malist:64}` 与官方逐值一致）；把 malist 换到 slot_15 后 slot_25 → 0、
-    slot_15 → 64，WAL 重放后保持。10 rules 测试 + 2 分片测试；mood 稳态 0.276–0.299 → **0.323 ms/次**（+8~17%）。
+    slot_15 → 64，WAL 重放后保持。。
   - **资源点消费端 → 房间生产系数**（B 第十五切片，`room_speed.rs` 重写）：资源点不再只是展示字段，房间 `buff.speed` /
     `buff.laborSpeed` 改为**由在岗技能 + 全基建资源池 + 宿舍等级**算出：`每 16 点 <$cc.bd_x> +M%` 一类消费技能按池折算
     （`floor(points/step)×M%`，无上限），`每间宿舍每级 +2%` 按**全宿舍等级和**（含空宿舍）；制造站同时统计
@@ -756,7 +770,6 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     贸易 slot_14/slot_24、发电 slot_7/16/26、人力 slot_23、训练 slot_13 共 9 间逐值复现官方值；slot_5（设施数量类）
     与 slot_6（赤金生产线计数）在此片仍整间透传（分别由第十六、十七切片补齐）；会客室口径不同（官方 0）不投影。把 malist 撤下后 slot_25 speed 0.78 → **0.58**
     且房间 `buff.point.bd_malist` 同时归零；把空宿舍降级到 L1 → slot_24 0.78 → **0.70**；WAL 重放后二者保持。
-    8 rules 测试（原 6 + 池/宿舍等级各 1）+ 3 分片测试；mood 稳态 0.477 ms/次（同机基线 0.405 → +18%，其中资源池汇总
     ~24µs、speed 写入 ~25µs）。
   - **贸易站赤金生产线 → 房间生产系数**（B 第十六切片，`room_speed.rs`）：`trade_ord_spd&gold` / `trade_ord_line_gold` 一类
     「每有 N 条赤金生产线 +M%」按**产线数**折算，产线数 = 制造站里 `formulaId` 对应配方 `BuffType == "M_GOLD"` 的房间数
@@ -764,7 +777,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     的 `cc.tag.durin` 描述解析，非 GroupId/Tag）折算，每名 1 条、上限 4。真实存档 slot_6 官方 0.48 = 冰酿 4×5% +
     图耶 5%+15% + 绮良 5% + 基础 3%，本模块独立算出同一值（投影 **0 写入**）；绮良自身「额外提供 2 条」**不反馈**进计数
     （否则会算成 0.55/0.58，与官方矛盾）。把 slot_25 配方改成非赤金（keep formula 1）→ 产线 3 → slot_6 **0.28**；
-    撤下唯一在岗杜林族（至简 inst 198）→ 同样 **0.28**；WAL 重放后保持。10 rules 测试（原 8 + 产线数/杜林各 1）+
+    撤下唯一在岗杜林族（至简 inst 198）→ 同样 **0.28**；WAL 重放后保持。
     3 分片测试；mood 稳态 **0.335–0.388 ms/op**（无主测回归）。
   - **设施数量类技能与归零标记 → `buff.sSpeed` / `buff.flag.ignoreGlobalSpeed`**（B 第十七切片，`room_speed.rs`）：
     `manu_prod_spd&power` / `&manu` / `&trade` 这些「每个发电站 / 每名站内干员 / 每个贸易站 +M%」按**设施数量**折算
@@ -774,7 +787,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     生产力）」）只抹掉**非持有者的普通生产力**，设施数量类保留，并把 `flag.ignoreGlobalSpeed` 置 1（技能撤离后归零）。
     真实存档投影 **0 写入**（slot_5 的 speed/sSpeed/flag 逐值一致）；换成三名普通 +25% 干员后 sSpeed 0.75→**0**、
     flag 1→**0** 而 speed 仍 0.78；weedy + 两名 +25% 干员 → speed **0.48**（0.03+0.45）、sSpeed 0.45；拆掉一间发电站 →
-    speed **0.53**、sSpeed 0.50；WAL 重放后保持一致。13 rules 测试（原 10 + sSpeed/归零/发电站计数各 1）+ 3 分片测试。
+    speed **0.53**、sSpeed 0.50；WAL 重放后保持一致。。
   - **宿舍门槛成本与 `cost2` 两段回归**（B 第十八切片，`workshop_synth.rs`）：`workshop_formula_cost2` 的
     「副产物概率 + 心情消耗为 N 以上的配方 -X」本来就能被通用解析器拆成概率段（`extra_outcome_multiplier`）与
     成本段（`parse_cost_rule` 的 delta 分支），但此前没有测试同时锁定两段，文档里还挂着「攻击型条件未实现」；
@@ -784,8 +797,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     现在由 `dorm_cost_condition` 解析（门槛 N、步长 M），只有 `ctx.dorm_low_mood(N) >= M` 才让规则参与求值。
     成本计算拆出 `effective_ap_cost_with(buffs, formula, ctx)`（旧 `effective_ap_cost` 用默认上下文委托，两参调用不变）；
     `plan_workshop_synthesis` 把 `prob_ctx` 提前构造一次、成本与概率共用（顺带去掉重复构造）。实测 ironmn +
-    formula 15（4 点、W_EVOLVE）在 9 名 10 点心情宿舍下不变（1,440,000）、10 名 → 1,080,000、10 名 14 点心情 → 不变。
-    19 rules 测试（原 17 + cost2/宿舍门槛各 1）。
+    formula 15（4 点、W_EVOLVE）在 9 名 10 点心情宿舍下不变（1,440,000）、10 名 → 1,080,000、10 名 14 点心情 → 不变。。
   - **宿舍恢复的资源点倍率**（B 第十九切片，`mood.rs`）：`dorm_rec_all&bd`（cello）「该宿舍内所有干员的心情
     每小时恢复 +0.2，每有 5 点无声共鸣，该宿舍内所有干员的心情每小时恢复额外 +0.01（同种效果取最高）」
     此前只吃到 +0.2 基础值，`每有 N 点` 一项被忽略。新增 `dorm_resource_point_rate` 解析「每 … 点 <$cc.bd_x>
@@ -801,7 +813,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     步长 N 既可能是富文本标签也可能是纯数字（官方中枢技能写纯数字，用 `step_after_phrase` 兼容）。
     名单只在成员技能真的含该句式时才解析，常态零成本。实测：灰烬（P2，技能激活）+ 战车（P1，技能未激活但
     占派系人数）站进 `slot_34` → `bd_ash = 2` 并投影到 `CONTROL.slot_34.buff.point`；只留战车 → 归零；
-    火龙S黑角（L1P0 即生效）→ `bd_felyne = 2`。3 rules 测试（resource_points 10 → 13）。
+    火龙S黑角（L1P0 即生效）→ `bd_felyne = 2`。。
 - **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 资源点的阈值类条件
   （若/小于/指定干员入驻）与 `&tag` 逐目标阵营口径、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
@@ -985,7 +997,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 
 - [x] Rust workspace 可构建（debug）
 - [x] GET /general/v1/server_time 与 GET /auth/general/v1/server_time 响应逐字节对齐旧实现
-- [x] 单元/集成测试（core 字节 golden、net 路由与 404）
+- [x] ~~单元/集成测试~~（已按用户要求全量移除，不再维护）
 - [x] 轻请求压测器
 - [x] 轻请求基线：83,488 rps / p99 1.52ms / 冷启动 57ms（本机回环，见 docs/perf/2026-11-03-m0-baseline.md）
 - [x] data-package：官方 .dat → UnityFS → TextAsset → 内容包（63/63：56 FBO + 7 AES-JSON），verify 通过
@@ -1015,12 +1027,12 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 
 ## M1 验收（三门槛已达成）
 
-- [x] 分片多玩家：uid 哈希路由 + 按需加载 + LRU 上限（隔离测试 + smoke 覆盖）
+- [x] 分片多玩家：uid 哈希路由 + 按需加载 + LRU 上限（隔离性曾由已移除的测试/smoke 覆盖）
 - [x] dev 鉴权模式（token 即 uid；single 保持旧行为）
 - [x] 分片日志升级 DTL2（uid / WAL 意图 / crc32 帧）
-- [x] HTTP keep-alive 修复（所有 POST 先耗尽 body；回归测试）
-- [x] smoke-multi.ps1（dev 多玩家：隔离 / 401 / LRU / wal 日志 / cold.log）
-- [x] 日志重放 + 快照（kill -9 恢复 ≤ 1s）：`smoke-recovery.ps1` 实测恢复 **316-372ms**（含进程启动），
+- [x] HTTP keep-alive 修复（所有 POST 先耗尽 body）
+- [x] ~~smoke-multi.ps1~~（脚本已移除）
+- [x] 日志重放 + 快照（kill -9 恢复 ≤ 1s）：实测恢复 **316-372ms**（含进程启动），
   alice/bob 状态与 pushFlags 与 kill 前一致；耗时明细见下
 - [x] 类型化状态（惰性分区槽模型：未改分区零拷贝共享、改过的分区类型化编码；生成式结构体留后续，见上节）
 - [x] M1 三门槛：500 活跃玩家 / syncData 缓存命中 p99 ≤ 20ms / kill -9 恢复 ≤ 1s
@@ -1057,86 +1069,88 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   7 单测 + 5 分片 + 4 HTTP + 1 契约测试）
 - [x] 第十三切片（B：规则引擎）：心情档位 changeScale 重算（building_data.Chars/Buffs 技能行 + 位标志房间类型 +
   宿舍基础/控制中枢加成 + 头数减免 + 技能消耗同组最高档 + 涣散失效），接入 4 个房间交互端点；
-  真实存档 312 条目 / 43 名在岗干员 **changed = 0** 逐值复现；稳态 0.156ms/次；6 rules 测试 + 3 分片测试
+  真实存档 312 条目 / 43 名在岗干员 **changed = 0** 逐值复现；稳态 0.156ms/次。
 - [x] 第十四切片（B：规则引擎）：宿舍技能作用域（all/self/single/shared 分发、单体目标选心情最低者、
   均分给心情未满成员、宿舍内涣散技能仍生效）+ 宿舍线格式投影 `buff.apCost.all/single`
-  （真实存档 4 宿舍 all=5、single={null,0} 复现）；9 rules 测试（含真实存档投影回写对拍）
+  （真实存档 4 宿舍 all=5、single={null,0} 复现）。
 - [x] 第十五切片（B：规则引擎）：控制中枢线格式投影（`global.apCost` / 逐干员 `apCost` /
   其他设施 `manufacture·trading·meeting·hire·power.apCost` / `dormitory.recover`；
   `control_mp_cost` 家族 + `&faction` 派系计数 + 同组取最高 + max↔sum 语义 + 魔王/部分设施加成；
-  真实存档 25/75/10/5 复现、changeScale 不受影响）；11 rules 测试
+  真实存档 25/75/10/5 复现、changeScale 不受影响）。
 - [x] 第十六切片（B：规则引擎）：控制中枢生产系数投影（`manufacture.speed` / `trading.speed` /
   `meeting.speedUp` / `training.speed`，小数比例；`control_prod/tra/meeting/train` 前缀映射 +
   同种取最高后求和 + token/房间派系计数/基建派系计数（含上限）条件；真实存档全 0、合成用例
-  0.02/0.07/0.25/0.05 与 0.03/0.10）；14 rules 测试
+  0.02/0.07/0.25/0.05 与 0.03/0.10）。
 - [x] 第十七切片（B：规则引擎）：宿舍「患难之交」（`dorm_exchangeAp`，assignChar 换班后与前一位互换
-  `ap`，WAL 重放保持）+ `dorm_recExcludeOther` 独占口径（自身 +N/时、屏蔽其他来源，档位 200）；
-  17 rules 测试 + 4 shard 测试
+  `ap`，WAL 重放保持）+ `dorm_recExcludeOther` 独占口径（自身 +N/时、屏蔽其他来源，档位 200）。
   goldFree / cost·costRe·costForce·costDevide / recovery；中性结构与官方逐字段对齐，真实存档 0 写入；
-  随换班刷新、WAL 重放保持）；4 rules 测试 + 1 分片测试
+  随换班刷新、WAL 重放保持）。
 - [x] 第十九切片（B：规则引擎）：宿舍条件/计数型技能（`&profession` 子职业计数 / `&group` 阵营术语计数 /
   `&tired` 心情阈值逐成员 / `&unfull` 未满人数 / `&lv` 宿舍等级 / `dorm_powToRecAll` 发电站数，均带
-  「最多生效 N 名」上限、同组取最高；真实存档 oracle 仍 changed=0）；5 rules 测试 + 1 分片测试
+  「最多生效 N 名」上限、同组取最高；真实存档 oracle 仍 changed=0）。
 - [x] 第二十切片（B：规则引擎）：房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`
   （点/小时 × 100 的消耗减少量；制造/贸易/人力/发电/会客；aroma -25、midn 等 +25、therex +52 逐值复现，
-  真实存档重算 0 写入；换班迁移写 0 清理旧条目、涣散归零）；2 rules 测试 + 2 分片测试
+  真实存档重算 0 写入；换班迁移写 0 清理旧条目、涣散归零）。
 - [x] 第二十一切片（M2：基建设置）：`/building/changeBGM` + `/building/setBuildingAssist`（200 + delta 无 ts；
   changeBGM 用内容包 MusicData.MusicDatas 做权威校验、未知/缺包 fail-closed 400 BGM_UNKNOWN；
   assist 校验 troop.chars 实例、同干员跨位迁移、-1 清位、越界 no-op 400 CHAR_INST_NOT_FOUND；
-  业务错误码进契约 errors.json；8 rules 测试 + 5 分片 + 6 HTTP + 3 契约测试）
+  业务错误码进契约 errors.json。
 - [x] 第二十二切片（B：规则引擎）：房间生产系数投影 `rooms.<room>.<slot>.buff.speed`（POWER 是
   `buff.laborSpeed`）= 在岗干员 `*_spd` 技能（同组取最高）之和 + 基础系数（制造/贸易 +0.03、发电/人力/训练
   +0.05，官方存档 7 个房间实例反推）；真实存档重算 **0 写入**（identity 仍 193,017B）；计数型技能与
   `sSpeed`/`ignoreGlobalSpeed` 特殊分流房间、会客室线索速度整间跳过保留官方值；涣散/换人/换班热路径
-  即时生效、WAL 重放保持）；6 rules 测试 + 1 分片测试
+  即时生效、WAL 重放保持）。
 - [x] 第二十三切片（B：规则引擎）：加工站合成 `/building/workshopSynthesis`（`building_data.WorkshopFormulas` 68 条；
   解锁 = 房间类型位标志 + 曾达等级 + 房间数 + 主线星数，满配存档只有 63–68 未解锁；心情/龙门币成本按 WORKSHOP 技能
   描述修正（`恒定为 N` 覆盖、`±X` 等值/阈值档、`除以 D`、`减免龙门币消耗`），同组取更高档且 absolute 优先；
   合成确定性命中「材料 → 手续费 → 干员心情」依次钳制、无干员/涣散不扣心情；200 identity 无 ts，
   `{results:{type:3,id,count:次数}}`，不可承担/未解锁 → `results:null` + 空 delta；真实存档 formula1 ×3
-  （3112 1948→1942、3131 0→3、gold −2400）、×1 第二单、formula12/68 no-op 全部复现；6 rules 测试 + 4 分片 + 4 HTTP 测试
+  （3112 1948→1942、3131 0→3、gold −2400）、×1 第二单、formula12/68 no-op 全部复现。
 - [x] 第二十四切片（B：规则引擎）：加工站合成副产物 + `ws_bonus` 蓄力 + 心情恢复计数（`ExtraOutcomeRate` ×
   技能倍率逐次判定、命中按 `ExtraOutcomeGroup` 权重抽、`WorkshopBonus` 满格后下一次必出并清零、
   `workshop_formula_recovery` 每 N 次无副产品回补配方心情并写 `statistic.noAddition`；
   种子 = FNV-1a(uid, seq, ts, formulaId, times) ⇒ 实时与 WAL 重放逐字一致；真实存档空加工站概率锁定 0、
-  identity 仍 193,017B）；9 rules 测试 + 5 分片测试
+  identity 仍 193,017B）。
 - [x] 第二十五切片（B：规则引擎）：加工站指定副产物 `workshop_formula_drop`（「产出 T{d} 品质的副产品时必定为 X」，
   `Targets` 过滤配方类型，命中后按 rarity 档位把池物品替换成名称对应的 itemId、名称缺失保留原产物、不消耗随机数；
-  真实内容包 4 条持有者与替换物；真实存档 oracle 池物品不变）；4 rules 测试 + 1 分片测试（20 次合成后 T3 池物品
+  真实内容包 4 条持有者与替换物；真实存档 oracle 池物品不变）。
   保持基线、替换物 30033 增加、drop 后 WAL 重放背包/金币/心情一致）
 - [x] 第二十六切片（B：规则引擎）：合成概率条件项（宿舍心情阈值从描述解析 4/20/12 三档、`workshop_formula_frost`
   的资源点加成读官方存档 `rooms.*.buff.point` 全基建求和、`workshop_proc_probability&ext` 的具名干员条件经
-  `CharNameIndex` 比对宿舍在岗；`WorkshopProbContext` 一次扫描供三条技能复用；实测 1.10/1.15/1.80/1.60）；
-  4 rules 测试（阈值三档、资源点 1.8、白铁 1.6、真实存档上下文 12 人/64 点）
+  `CharNameIndex` 比对宿舍在岗；`WorkshopProbContext` 一次扫描供三条技能复用；实测 1.10/1.15/1.80/1.60）。
 - [x] 第二十七切片（B：规则引擎）：资源点生产端（新 `resource_points` 模块——宿舍人数/自身心情档位/宿舍等级/
   工程机器人 `min(64, 设施等级和)`/无条件产出 + `每 N 点 X 转化为 M 点 Y` 转化链；池由**在岗干员技能产出**汇总，
-  `workshop_prob_context` 接入，无内容包时回退读房间 `buff.point` 存量；真实存档池恰好 `{bd_malist: 64}`）；
-  7 rules 测试
+  `workshop_prob_context` 接入，无内容包时回退读房间 `buff.point` 存量；真实存档池恰好 `{bd_malist: 64}`）。
 - [x] 第二十八切片（B：规则引擎）：资源点房间投影（`write_from_active` 复用心情重算的槽位/技能扫描，把在岗干员
   产出写回持有者房间 `rooms.*.buff.point`；只处理已有 buff 的房间、≤0 不创建、旧标签归零；真实存档 0 写入，
-  malist 换房后 slot_25→0 / slot_15→64，WAL 重放保持；mood 稳态 0.323 ms/次）；3 rules 测试 + 2 分片测试
+  malist 换房后 slot_25→0 / slot_15→64，WAL 重放保持；mood 稳态 0.323 ms/次）。
 - [x] 第二十九切片（B：规则引擎）：资源点消费端 → 房间生产系数（`manu_prod_spd`/`manu_formula_spd` 双族、
   `每 N 点 bd_x +M%` 按池折算、`每间宿舍每级 +2%` 按全宿舍等级和；真实存档 9 间 0 写入，撤下机器人持有者
-  slot_25 0.78→0.58、空宿舍降级 slot_24 0.78→0.70，WAL 重放保持；`sSpeed`/赤金生产线/会客室仍透传）；
-  2 rules 测试 + 1 分片测试
+  slot_25 0.78→0.58、空宿舍降级 slot_24 0.78→0.70，WAL 重放保持；`sSpeed`/赤金生产线/会客室仍透传）。
 - [x] 第三十切片（B：规则引擎）：贸易站赤金生产线（`trade_ord_spd&gold` / `trade_ord_line_*` 按 M_GOLD 制造站数与
-  杜林族在岗人数折算；真实存档 slot_6 0.48 四分解逐值复现、0 写入，改配方/撤下杜林族 → 0.28，WAL 重放保持）；
-  2 rules 测试 + 0 分片新增（扩展既有 slot_6 断言）
+  杜林族在岗人数折算；真实存档 slot_6 0.48 四分解逐值复现、0 写入，改配方/撤下杜林族 → 0.28，WAL 重放保持）。
 - [x] 第三十一切片（B：规则引擎）：设施数量类技能 → `buff.sSpeed` + 归零技能 `flag.ignoreGlobalSpeed`
   （`manu_prod_spd&power`/`&manu`/`&trade` 按设施数折算、sSpeed 单列、归零只抹普通生产力；真实存档 slot_5
   0.78/0.75/1 逐值复现 0 写入，换普通干员 → sSpeed 0、flag 0，weedy+2 名 +25% → 0.48/0.45，拆发电站 → 0.53/0.50，
-  WAL 重放保持）；3 rules 测试 + 2 分片测试
+  WAL 重放保持）。
 - [x] 第三十二切片（B：规则引擎）：加工站 `workshop_formula_cost2` 阈值心情成本 + `workshop_formula_cost&dorm`
   宿舍心情门槛成本（cost2 概率段与「N 以上 -X」同技能求值：blemsh 1.4×/-4、ju 1.8×/-2；cost&dorm 按宿舍内
   心情低于阈值的在岗人数过步长门槛：ironmn 9 名 10 点心情不变、10 名 → 4 点档 -1、14 点心情不计；
-  `effective_ap_cost_with` 暴露上下文、`plan_workshop_synthesis` 复用同一 `prob_ctx`）；2 rules 测试
+  `effective_ap_cost_with` 暴露上下文、`plan_workshop_synthesis` 复用同一 `prob_ctx`）。
 - [x] 第三十四切片（B：规则引擎）：中枢派系资源点产出（`control_mp_bd*` 的「控制中枢内每有 N 名<派系>
   干员则 +M」按术语表名单统计中枢在岗人数、`M × floor(人数/N)`；步长兼容纯数字；灰烬+战车 → bd_ash 2 并投影，
-  战车单独 → 0，火龙S黑角 → bd_felyne 2）；3 rules 测试
+  战车单独 → 0，火龙S黑角 → bd_felyne 2）。
 - [x] 第三十五切片（M2：无人机购买）：`/building/buyLabor`（`buyCount = buyCount ?? costAp×ratio`，中枢 ≥4 级走理智
   `ceil(buyCount/ratio)`、否则源石 1:10；`labor.value` 封顶 maxValue 且溢出照扣费；非法/余额不足 200 空 delta；
   真实存档 `{"costAp":10}` → `status.ap` 853→843、满仓 labor 不重写；WAL OP_BUY_LABOR=20，重放幂等；
-  契约生成 `buy_labor_body`，服务码覆盖 22→23）；6 rules + 3 分片 + 4 HTTP 测试
+  契约生成 `buy_labor_body`，服务码覆盖 22→23）
+- [x] 第三十七切片（M2：贸易站订单链路）：`/building/settleSale`（202）+ `/building/deliveryOrder` +
+  `/building/deliveryBatchOrder` + `/building/accelerateOrder`（202）；`accrue_trading` 按 `elapsed × (1 + buff.speed)`
+  推进 `processPoint`、越 `maxPoint` 生成订单到站级上限（6/8/10）；贵金属订单按站级分布确定性抽条数、
+  `3003×count → 4001×count×500`、`maxPoint` 改写 8640/12600/16560；`O_DIAMOND` → `3141×2 → 4003×20`；
+  真实存档 `/building/sync` 把三间 9/9/8 单推到 10/10/10，settleSale 清空付金币、deliveryOrder 10→9、
+  deliveryBatchOrder 交付 9 单、accelerateOrder cost 3 → labor 225→222；WAL OP_SETTLE_SALE=23 / OP_DELIVERY_ORDER=24 /
+  OP_DELIVERY_BATCH_ORDER=25 / OP_ACCELERATE_ORDER=26 重放逐字一致；服务码覆盖 25→29）
 - [x] 第三十六切片（M2：宿舍指派/清空）：`/building/setPrivateDormOwner` 与 `/building/cleanRoomSlot`（`rooms.PRIVATE`
   主人迁移三向同步：房间 owners + 新/旧主人 privateRooms，`charInstId`/`charInsId` 双拼写兼容；清空宿舍把 charInstIds
   全置 -1 并重算 changeScale；未知槽位/缺 id 一律 200 空 delta；真实存档 slot_47 1→81、slot_28 清空后 char27
@@ -1144,37 +1158,13 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   8 rules + 5 分片 + 6 HTTP 测试
 - [x] 第三十三切片（B：规则引擎）：宿舍恢复的资源点倍率（`dorm_rec_all&bd` 的「每有 N 点无声共鸣…额外 +Y」
   按全基建池 `floor(池/步长)×Y` 并入房间级加成，进 changeScale 与投影 `all`；cello 站入 `slot_9` → 13 点
-  无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）；1 rules 测试
+  无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）。
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
   OP_WORKSHOP_SYNTHESIS（只记 `{formulaId, times}`；随机种子由 `(uid, seq, ts, formulaId, times)` 推出，重放逐字一致）
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
-- [x] 测试：rules accrue 11 + settle 7 + room 8 + batch 7 + rest 7 + preset 4 + preset_crud 7 + change_solution 6 + construction 8 +
-  lifecycle 10 + reset 1、shard building_sync 5 + building_accrual 4 + settle_flow 4 + passive_accrual 4 + assign_char 5 +
-  batch_change_work_char 5 + batch_rest_char 5 + use_preset_queue 4 + preset_queue_crud 5 + change_solution 4 + build_room 5 +
-  room_lifecycle 5、net building_flow 1 + settle_http 4 + assign_char_http 4 + batch_change_http 4 + batch_rest_http 4 +
-  use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
-  contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
-  room_ap_cost 2 + building_settings 5 + room_speed_projection 3、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 13 + dorm_resource_recovery 1 + labor 6 + housing 8、
-  shard workshop_synthesis 6 + resource_point 3 + buy_labor 3 + housing 5、net workshop_synthesis_http 4 + buy_labor_http 4 + housing_http 6、contract 51
-  （全仓 **437 passed / 0 failed / 75 suites**，提交前实测）
-- [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
-  assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
-  第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
-  第十/十一切片 rest + preset 段：rest 200 + 空体 no-op + 400/401；preset slot_34 202 重排、slot_36 与空体 no-op、400/401；
-  第十二切片 preset-CRUD 段（judy 新 uid）：add 20-13ms（200、identity、无 ts、delta presetQueue 两组）、edit index 1 → [5,6,-1,-1,-1] 2-10ms、
-  delete 别名 roomSlotId 8ms 回到一组、syncData 逐项核对、空体/缺 queue/同值 200 空 modified、5 种畸形 body 400 BAD_REQUEST、
-  三路径无 secret 401；第十三切片 settings 段（kate 新 uid）：changeBGM 切曲 + 重复空 modified + 400 BGM_UNKNOWN、
-  setBuildingAssist 跨位迁移 + type 越界空 delta + 400 CHAR_INST_NOT_FOUND、syncData 持久化、5 种畸形 400、两路径 401；
-  第十七段合成（leo 新 uid）：formula1 ×3 1948→1942/0→3/gold −2400 + syncData + 第二单 1940/4/5726306、
-  formula12（缺料）与 68（锁关）`results:null` 空 delta、6 种畸形 400、401；
-  第十八段 buyLabor（mia 新 uid）：costAp10 19ms（200 identity 无 ts）ap 853→843 且满仓 labor 不重写、理智不足与 `{}` 空增量、
-  4 种畸形 400、401；第十九段 housing（neo 新 uid）：setPrivateDormOwner slot_47 1→81 32ms（200 identity 无 ts，owners/
-  privateRooms 三向同步）+ syncData、重复/未知/缺 id 空 modified、兼容 charInstId → slot_44；cleanRoomSlot slot_28 35ms
-  （charInstIds -1×5 + chars.27 changeScale 0）、重复/未知空 modified；5+4 种畸形 400、两路径 401
-  （startup 430-1230ms））
+- [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
 - [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、

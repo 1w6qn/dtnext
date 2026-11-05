@@ -15,6 +15,7 @@ pub mod resource_points;
 pub mod room;
 pub mod room_speed;
 pub mod settings;
+pub mod trading;
 pub mod workshop;
 pub mod workshop_synth;
 
@@ -65,6 +66,12 @@ pub use settings::{
     ChangeBgmOutcome, ChangeBgmReject, SetAssistOutcome,
 };
 
+pub use trading::{
+    accrue_trading, accelerate_order, delivery_batch, delivery_order, load_trading_constants,
+    settle_sale, AccelerateOutcome, Bundle, DeliveryOutcome, SettleSaleOutcome, TradingAccrual,
+    TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
+    DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT,
+};
 pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,
 };

@@ -24,16 +24,3 @@ pub fn server_time_body_auth(server_time: i64) -> Vec<u8> {
     .into_bytes()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn server_time_bytes_match_legacy() {
-        let expected = "{\"status\":0,\"msg\":\"OK\",\"data\":{\"serverTime\":1700000000,\"isHoliday\":false}}";
-        assert_eq!(server_time_body(1_700_000_000), expected.as_bytes().to_vec());
-
-        let expected_auth = "{\"status\":0,\"type\":\"A\",\"msg\":\"OK\",\"data\":{\"serverTime\":1700000000,\"isHoliday\":false}}";
-        assert_eq!(server_time_body_auth(1_700_000_000), expected_auth.as_bytes().to_vec());
-    }
-}

@@ -33,6 +33,18 @@
       "evidence": "客户端 Torappu/BuildingSetAssistRequest.cs（type:int、charInstId:int）与 Torappu/BuildingSetAssistResponse.cs（基类 PlayerDeltaResponse）；路径 3 词、类名只有 2 词（省略 Building 前置词），suffix/prefix 启发式都不命中。"
     },
     {
+      "path": "/building/deliveryOrder",
+      "request": "BuildingTradingDeliveryRequest",
+      "response": "BuildingTradingDeliveryResponse",
+      "evidence": "客户端 Torappu/BuildingTradingDeliveryRequest.cs（slotId:string / orderId:long）与 BuildingTradingDeliveryResponse.cs（基类 PlayerDeltaResponse，无自有字段）；路径是 delivery+Order，类名是 Trading+Delivery（多 Trading、少 Order），word-boundary suffix/prefix 启发式均不命中。"
+    },
+    {
+      "path": "/building/accelerateOrder",
+      "request": "BuildingTradingLaborAccelRequest",
+      "response": "BuildingTradingLaborAccelResponse",
+      "evidence": "客户端 Torappu/BuildingTradingLaborAccelRequest.cs（slotId:string / orderId:long / cost:int）与 BuildingTradingLaborAccelResponse.cs（result:int + 基类 PlayerDeltaResponse）；路径 accelerate 对类名 LaborAccel，启发式不命中。"
+    },
+    {
       "path": "/building/cleanRoomSlot",
       "request": "BuildingCleanRoomRequest",
       "response": "BuildingCleanRoomResponse",

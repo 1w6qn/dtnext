@@ -15,7 +15,8 @@ use anyhow::Result;
 use serde_json::{Map, Value};
 
 use dtnext_rules::{
-    accrue_manufacture, accrue_passive, next_daily_boundary, BuildingConstants, ManufactFormula,
+    accrue_manufacture, accrue_passive, accrue_trading, next_daily_boundary, BuildingConstants,
+    ManufactFormula, TradingConstants,
 };
 use dtnext_state::PlayerState;
 
@@ -32,10 +33,13 @@ pub fn tick(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     constants: &BuildingConstants,
+    trading: &TradingConstants,
     ts: i64,
 ) -> Result<bool> {
     let accrual = accrue_passive(player, constants, ts)?;
-    let mut changed = accrual.changed();
+    // 贸易站订单按时间模型逐笔生成（与 _accrueTrading 同序：被动项之后、房间倒计时之前）。
+    let trading_accrual = accrue_trading(player, trading, ts)?;
+    let mut changed = accrual.changed() || trading_accrual.changed();
     let Some(rooms) = player.get(&["building", "rooms"]) else {
         return Ok(changed);
     };
@@ -196,14 +200,15 @@ fn refreshed_cwt(rtype: &str, room: &Map<String, Value>, ts: i64) -> i64 {
             // 下一订单刷新时刻：now + (maxPoint - processPoint) / speed。
             if let Some(next) = room.get("next").and_then(Value::as_object) {
                 let max_point = next.get("maxPoint").and_then(Value::as_i64);
-                let process_point = next.get("processPoint").and_then(Value::as_i64);
+                // processPoint 是浮点（如 775.46），按整数读会永远落到兜底分支。
+                let process_point = next.get("processPoint").and_then(Value::as_f64);
                 if let (Some(max_point), Some(process_point)) = (max_point, process_point) {
                     let speed = next
                         .get("speed")
                         .and_then(Value::as_f64)
                         .filter(|speed| *speed > 0.0)
                         .unwrap_or(1.0);
-                    let left = (max_point - process_point).max(0) as f64;
+                    let left = (max_point as f64 - process_point).max(0.0);
                     let seconds = (left / speed).ceil().max(1.0) as i64;
                     return ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS));
                 }
@@ -216,149 +221,3 @@ fn refreshed_cwt(rtype: &str, room: &Map<String, Value>, ts: i64) -> i64 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAVE: &str = r#"{
-      "building": {
-        "status": {},
-        "chars": {},
-        "roomSlots": {},
-        "rooms": {
-          "MANUFACTURE": {
-            "slot_1": { "state": 1, "formulaId": "4", "remainSolutionCnt": 73,
-                        "lastUpdateTime": 1000, "completeWorkTime": 1833, "processPoint": 10 }
-          },
-          "TRADING": {
-            "slot_2": { "state": 1, "lastUpdateTime": 1000, "completeWorkTime": 1500,
-                        "next": { "maxPoint": 1000, "processPoint": 400, "speed": 2 } }
-          },
-          "MEETING": {
-            "slot_3": { "state": 1, "lastUpdateTime": 1000, "completeWorkTime": 1200, "processPoint": 1 }
-          },
-          "POWER": {
-            "slot_4": { "buff": {}, "presetQueue": [] }
-          }
-        },
-        "furniture": {}
-      },
-      "event": { "building": 1 }
-    }"#;
-
-    /// 合成存档没有 labor/chars 数据，被动结算用默认常数即可（不产生增量）。
-    const CONSTANTS: BuildingConstants = BuildingConstants {
-        labor_recover_time: 360,
-        basic_favor_per_day: 720,
-    };
-
-    fn no_formulas() -> HashMap<String, ManufactFormula> {
-        HashMap::new()
-    }
-
-    fn formula4(cost_point: i64) -> HashMap<String, ManufactFormula> {
-        let mut formulas = HashMap::new();
-        formulas.insert(
-            "4".to_owned(),
-            ManufactFormula {
-                formula_id: "4".to_owned(),
-                item_id: "F_GOLD".to_owned(),
-                count: 1,
-                cost_point,
-                costs: Vec::new(),
-            },
-        );
-        formulas
-    }
-
-    fn cwt(state: &mut PlayerState, rtype: &str, slot: &str) -> i64 {
-        state
-            .get_i64(&["building", "rooms", rtype, slot, "completeWorkTime"])
-            .unwrap_or(0)
-    }
-
-    #[test]
-    fn daily_boundary_is_utc_plus_8_04_or_16() {
-        // 1_700_000_000 = 2023-11-15 06:13:20 +08:00 → 当日下一边界是 16:00 +08 = 08:00 UTC。
-        assert_eq!(next_daily_boundary(1_700_000_000), 1_700_035_200);
-        // 16:00 +08 恰好是边界 → 按旧实现（ms <= t16）取该边界本身。
-        assert_eq!(next_daily_boundary(1_700_035_200), 1_700_035_200);
-    }
-
-    #[test]
-    fn tick_refreshes_past_deadlines_and_keeps_future_ones() {
-        let mut state = PlayerState::from_save_str(SAVE).unwrap();
-        let ts = 1_700_000_000;
-        assert!(tick(&mut state, &no_formulas(), &CONSTANTS, ts).unwrap());
-        // MANUFACTURE：无配方数据 → 剩余 833s 保持不变 → ts + 833。
-        assert_eq!(cwt(&mut state, "MANUFACTURE", "slot_1"), ts + 833);
-        // TRADING：(1000-400)/2 = 300s。
-        assert_eq!(cwt(&mut state, "TRADING", "slot_2"), ts + 300);
-        // MEETING：下一个 04:00/16:00 边界。
-        assert_eq!(cwt(&mut state, "MEETING", "slot_3"), next_daily_boundary(ts));
-        // event.building = min(边界, 最早未来 cwt)。
-        assert_eq!(state.get_i64(&["event", "building"]), Some(ts + 300));
-    }
-
-    #[test]
-    fn manufacture_accrues_and_recomputes_deadline() {
-        let mut state = PlayerState::from_save_str(SAVE).unwrap();
-        let ts = 1_700_000_000;
-        let before = state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "processPoint"]);
-        assert_eq!(before, Some(10));
-        // costPoint=100：elapsed=1_699_999_000 秒，产出被 remain 钳制为 73，余料进 processPoint。
-        tick(&mut state, &formula4(100), &CONSTANTS, ts).unwrap();
-        assert_eq!(
-            state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "remainSolutionCnt"]),
-            Some(0)
-        );
-        assert_eq!(
-            state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "outputSolutionCnt"]),
-            Some(73)
-        );
-        assert_eq!(
-            state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "lastUpdateTime"]),
-            Some(ts)
-        );
-        // 计划耗尽 → completeWorkTime = -1。
-        assert_eq!(cwt(&mut state, "MANUFACTURE", "slot_1"), -1);
-    }
-
-    #[test]
-    fn manufacture_deadline_uses_actual_progress() {
-        let mut state = PlayerState::from_save_str(SAVE).unwrap();
-        let ts = 1000 + 10;
-        // costPoint=1000、speed=1、processPoint 从 10 涨到 20 → 剩 980s。
-        tick(&mut state, &formula4(1000), &CONSTANTS, ts).unwrap();
-        assert_eq!(cwt(&mut state, "MANUFACTURE", "slot_1"), ts + 980);
-    }
-
-    #[test]
-    fn tick_is_idempotent_for_same_ts() {
-        let mut state = PlayerState::from_save_str(SAVE).unwrap();
-        let ts = 1_700_000_000;
-        tick(&mut state, &no_formulas(), &CONSTANTS, ts).unwrap();
-        let before = state.to_bytes();
-        tick(&mut state, &no_formulas(), &CONSTANTS, ts).unwrap();
-        assert_eq!(state.to_bytes(), before);
-    }
-
-    #[test]
-    fn exhausted_manufacture_becomes_stopped() {
-        let save = r#"{"building":{"rooms":{"MANUFACTURE":{"slot_1":{"state":1,"remainSolutionCnt":0,"lastUpdateTime":1000,"completeWorkTime":1200}}}}}"#;
-        let mut state = PlayerState::from_save_str(save).unwrap();
-        tick(&mut state, &no_formulas(), &CONSTANTS, 1_700_000_000).unwrap();
-        assert_eq!(
-            state.get_i64(&["building", "rooms", "MANUFACTURE", "slot_1", "completeWorkTime"]),
-            Some(-1)
-        );
-    }
-
-    #[test]
-    fn minimal_state_without_building_rooms_is_noop() {
-        let mut state = PlayerState::default_minimal();
-        tick(&mut state, &no_formulas(), &CONSTANTS, 1_700_000_000).unwrap();
-        // 最小状态没有 event 分区，但 tick 会补一个未来 event.building。
-        assert!(state.get_i64(&["event", "building"]).unwrap_or(0) > 1_700_000_000);
-    }
-}

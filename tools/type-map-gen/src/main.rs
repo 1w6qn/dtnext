@@ -360,13 +360,16 @@ fn parse_field(line: &str) -> Option<FieldInfo> {
     let rest = line["public ".len()..].trim_end_matches(';').trim();
     // Cpp2Il 的字段常常带初始化器（public long ts = -1L;），要先去初始化器再拆类型和名字。
     let decl = rest.split('=').next().unwrap_or(rest).trim();
-    let (ty, name) = decl.split_once(' ')?;
+    // 字段名是最后一个空白分隔的 token：泛型类型（Dictionary<string, List<ItemBundle>>）
+    // 自身可能含空格，不能按第一个空格切类型/名字。
+    let (ty, name) = decl.rsplit_once(char::is_whitespace)?;
     let ty = ty.trim();
     let name = name.trim();
     if ty.is_empty() || name.is_empty() {
         return None;
     }
-    if ty.contains(' ') || ty == "static" || ty == "const" || ty == "readonly" {
+    // 修饰符不是字段：public static int foo; 之类不能在根协议类里当数据字段。
+    if ty.split_whitespace().any(|word| matches!(word, "static" | "const" | "readonly")) {
         return None;
     }
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
