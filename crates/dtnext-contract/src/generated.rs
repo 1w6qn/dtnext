@@ -168,6 +168,28 @@ pub enum Handler {
     WorkshopDecomposition,
     /// `workshop-synthesis`
     WorkshopSynthesis,
+    /// `change-mark-star`
+    ChangeMarkStar,
+    /// `batch-set-char-voice-lan`
+    BatchSetCharVoiceLan,
+    /// `boost-potential`
+    BoostPotential,
+    /// `change-char-skin`
+    ChangeCharSkin,
+    /// `change-char-template`
+    ChangeCharTemplate,
+    /// `change-skin-sp-state`
+    ChangeSkinSpState,
+    /// `lock-char`
+    LockChar,
+    /// `sell-char`
+    SellChar,
+    /// `set-char-voice-lan`
+    SetCharVoiceLan,
+    /// `set-default-skill`
+    SetDefaultSkill,
+    /// `upgrade-skill`
+    UpgradeSkill,
     /// `server-time`
     ServerTime,
     /// `auto-confirm-missions`
@@ -250,7 +272,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 97;
+pub const ENDPOINT_COUNT: usize = 108;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -321,6 +343,17 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/visitBuilding", path: "/building/visitBuilding", method: Method::Post, request: Some("BuildingVisitBuildingRequest"), response: "BuildingVisitBuildingResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::VisitBuilding), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/workshopDecomposition", path: "/building/workshopDecomposition", method: Method::Post, request: Some("BuildingWorkshopDecompositionRequest"), response: "BuildingWorkshopDecompositionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopDecomposition), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/batchSetCharVoiceLan", path: "/charBuild/batchSetCharVoiceLan", method: Method::Post, request: Some("BatchSetCharVoiceLanRequest"), response: "BatchSetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchSetCharVoiceLan), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/boostPotential", path: "/charBuild/boostPotential", method: Method::Post, request: Some("BoostPotentialRequest"), response: "BoostPotentialResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BoostPotential), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/changeCharSkin", path: "/charBuild/changeCharSkin", method: Method::Post, request: Some("ChangeCharSkinRequest"), response: "ChangeCharSkinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeCharSkin), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/changeCharTemplate", path: "/charBuild/changeCharTemplate", method: Method::Post, request: Some("ChangeCharTemplateRequest"), response: "ChangeCharTemplateResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeCharTemplate), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/changeSkinSpState", path: "/charBuild/changeSkinSpState", method: Method::Post, request: Some("ChangeCharSkinSpStateRequest"), response: "ChangeCharSkinSpStateResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeSkinSpState), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/lockChar", path: "/charBuild/lockChar", method: Method::Post, request: Some("LockCharRequest"), response: "LockCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::LockChar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/sellChar", path: "/charBuild/sellChar", method: Method::Post, request: Some("SellCharRequest"), response: "SellCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SellChar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/setCharVoiceLan", path: "/charBuild/setCharVoiceLan", method: Method::Post, request: Some("SetCharVoiceLanRequest"), response: "SetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetCharVoiceLan), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/setDefaultSkill", path: "/charBuild/setDefaultSkill", method: Method::Post, request: Some("SetDefaultSkillRequest"), response: "SetDefaultSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetDefaultSkill), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/upgradeSkill", path: "/charBuild/upgradeSkill", method: Method::Post, request: Some("UpgradeSkillRequest"), response: "UpgradeSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSkill), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMission", path: "/mission/confirmMission", method: Method::Post, request: Some("ConfirmMissionRequest"), response: "ConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMission), auth: true, client_surface: true, client_types: true },
@@ -497,29 +530,29 @@ pub mod surface {
         ServiceCode { code: "CAMP_CONFIRM_BREAK_REWARD", path: "/campaignV2/getBreakReward", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SDK_GUEST_CAPTCHA", path: "/captcha/v1/register", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BATTLE_START_ADDON", path: "/charBuild/addonStage/battleStart", kind: MatchKind::Segment, refs: 1, implemented: false },
         ServiceCode { code: "UNLOCK_CHAR_WORD_STORY", path: "/charBuild/addonStory/unlock", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "BATCH_SET_CHAR_VOICE_LAN", path: "/charBuild/batchSetCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "BOOST_POTENTIAL", path: "/charBuild/boostPotential", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHANGE_SKIN_SELECT", path: "/charBuild/changeCharSkin", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "CHANGE_TEMPLATE_SELECT", path: "/charBuild/changeCharTemplate", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "CHANGE_SKIN_SP_STATE", path: "/charBuild/changeSkinSpState", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "BATCH_SET_CHAR_VOICE_LAN", path: "/charBuild/batchSetCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "BOOST_POTENTIAL", path: "/charBuild/boostPotential", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CHANGE_SKIN_SELECT", path: "/charBuild/changeCharSkin", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "CHANGE_TEMPLATE_SELECT", path: "/charBuild/changeCharTemplate", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "CHANGE_SKIN_SP_STATE", path: "/charBuild/changeSkinSpState", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CONFIRM_SPECIALIZATION", path: "/charBuild/completeUpgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "EVOLVE_CHAR", path: "/charBuild/evolveChar", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "EVOLVE_CHAR_USE_ITEM", path: "/charBuild/evolveCharUseItem", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "GET_SP_CHAR_MISSION_REWARD", path: "/charBuild/getSpCharMissionReward", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "LOCK_CHAR", path: "/charBuild/lockChar", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SELL_CHAR", path: "/charBuild/sellChar", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SET_CHAR_VOICE_LAN", path: "/charBuild/setCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SET_DEFAULT_SKILL", path: "/charBuild/setDefaultSkill", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "LOCK_CHAR", path: "/charBuild/lockChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SELL_CHAR", path: "/charBuild/sellChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SET_CHAR_VOICE_LAN", path: "/charBuild/setCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SET_DEFAULT_SKILL", path: "/charBuild/setDefaultSkill", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SETUNIEQUIPMENT", path: "/charBuild/setEquipment", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "UNLOCK_EQUIPMENT", path: "/charBuild/unlockEquipment", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "UPGRADE_CHAR", path: "/charBuild/upgradeChar", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "UPGRADE_CHAR_LEVEL_MAX", path: "/charBuild/upgradeCharLevelMaxUseItem", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "UPGRADE_EQUIPMENT", path: "/charBuild/upgradeEquipment", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "UPGRADE_SKILL", path: "/charBuild/upgradeSkill", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "UPGRADE_SKILL", path: "/charBuild/upgradeSkill", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_SPECIALIZATION", path: "/charBuild/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "UPGRADE_SPEC_SKILL_USING_ITEM", path: "/charBuild/upgradeSpecializedSkillUseItem", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "CHAR_ROTATION_CREATE_PRESET", path: "/charRotation/createPreset", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -2357,6 +2390,209 @@ pub mod request {
         }
     }
 
+    /// /char/changeMarkStar 的请求体（ChangeMarkStarRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeMarkStarRequest {
+        pub set: serde_json::Value,
+    }
+
+    impl ChangeMarkStarRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                set: body.json(&["set", "chrIdDict"])?,
+            })
+        }
+    }
+
+    /// /charBuild/batchSetCharVoiceLan 的请求体（BatchSetCharVoiceLanRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BatchSetCharVoiceLanRequest {
+        pub voice_lan: String,
+    }
+
+    impl BatchSetCharVoiceLanRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                voice_lan: body.required_string(&["voiceLan"])?,
+            })
+        }
+    }
+
+    /// /charBuild/boostPotential 的请求体（BoostPotentialRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BoostPotentialRequest {
+        pub char_inst_id: i64,
+        pub item_id: String,
+        pub target_rank: i64,
+    }
+
+    impl BoostPotentialRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                item_id: body.required_string(&["itemId"])?,
+                target_rank: body.required_i64(&["targetRank"])?,
+            })
+        }
+    }
+
+    /// /charBuild/changeCharSkin 的请求体（ChangeCharSkinRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeCharSkinRequest {
+        pub char_inst_id: i64,
+        pub skin_id: String,
+    }
+
+    impl ChangeCharSkinRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                skin_id: body.required_string(&["skinId"])?,
+            })
+        }
+    }
+
+    /// /charBuild/changeCharTemplate 的请求体（ChangeCharTemplateRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeCharTemplateRequest {
+        pub char_inst_id: i64,
+        pub template_id: String,
+    }
+
+    impl ChangeCharTemplateRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                template_id: body.required_string(&["templateId"])?,
+            })
+        }
+    }
+
+    /// /charBuild/changeSkinSpState 的请求体（ChangeCharSkinSpStateRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeCharSkinSpStateRequest {
+        pub skin_id: String,
+        pub is_special: bool,
+    }
+
+    impl ChangeCharSkinSpStateRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                skin_id: body.required_string(&["skinId"])?,
+                is_special: body.required_bool(&["isSpecial"])?,
+            })
+        }
+    }
+
+    /// /charBuild/lockChar 的请求体（LockCharRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct LockCharRequest {
+        pub char_inst_ids: Option<Vec<i64>>,
+    }
+
+    impl LockCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_ids: body.i64_list(&["charInstIdList"])?,
+            })
+        }
+    }
+
+    /// /charBuild/sellChar 的请求体（SellCharRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SellCharRequest {
+        pub char_inst_ids: Option<Vec<i64>>,
+    }
+
+    impl SellCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_ids: body.i64_list(&["charInstIdList"])?,
+            })
+        }
+    }
+
+    /// /charBuild/setCharVoiceLan 的请求体（SetCharVoiceLanRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetCharVoiceLanRequest {
+        pub char_list: Vec<i64>,
+        pub voice_lan: String,
+    }
+
+    impl SetCharVoiceLanRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_list: body.required_i64_list(&["charList"])?,
+                voice_lan: body.required_string(&["voiceLan"])?,
+            })
+        }
+    }
+
+    /// /charBuild/setDefaultSkill 的请求体（SetDefaultSkillRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetDefaultSkillRequest {
+        pub char_inst_id: i64,
+        pub default_skill_index: i64,
+    }
+
+    impl SetDefaultSkillRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                default_skill_index: body.required_i64(&["defaultSkillIndex"])?,
+            })
+        }
+    }
+
+    /// /charBuild/upgradeSkill 的请求体（UpgradeSkillRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UpgradeSkillRequest {
+        pub char_inst_id: i64,
+        pub target_level: i64,
+    }
+
+    impl UpgradeSkillRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                target_level: body.required_i64(&["targetLevel"])?,
+            })
+        }
+    }
+
     /// /mission/autoConfirmMissions 的请求体（AutoConfirmMissionsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoConfirmMissionsRequest {
@@ -3333,6 +3569,84 @@ pub mod response {
         ])
     }
 
+    /// /char/changeMarkStar 的响应体（成功状态 200）。
+    pub fn change_mark_star_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/batchSetCharVoiceLan 的响应体（成功状态 200）。
+    pub fn batch_set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/boostPotential 的响应体（成功状态 200）。
+    pub fn boost_potential_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/changeCharSkin 的响应体（成功状态 200）。
+    pub fn change_char_skin_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/changeCharTemplate 的响应体（成功状态 200）。
+    pub fn change_char_template_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/changeSkinSpState 的响应体（成功状态 200）。
+    pub fn change_skin_sp_state_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/lockChar 的响应体（成功状态 200）。
+    pub fn lock_char_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/sellChar 的响应体（成功状态 200）。
+    pub fn sell_char_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/setCharVoiceLan 的响应体（成功状态 200）。
+    pub fn set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/setDefaultSkill 的响应体（成功状态 200）。
+    pub fn set_default_skill_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/upgradeSkill 的响应体（成功状态 200）。
+    pub fn upgrade_skill_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /mission/autoConfirmMissions 的响应体（成功状态 200）。
     pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -3557,5 +3871,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 93;
+    pub const RESPONSE_COUNT: usize = 104;
 }
