@@ -2173,3 +2173,58 @@ getMessageBoardContent / getOthersMessageBoardContent / sendEmoji / startInfoSha
   计算，单分片线程的实时容量从约 285 玩家 @1Hz 提升到约 **400-450 玩家 @1Hz**（估算值）。
 - 仍未做：`event.building` 每秒都变导致 (ts, version) 缓存每秒失效，接下来是「按分区缓存编码结果 + 结算/生产完成时
   主动失效」，否则光靠压 tick 成本收益递减。
+
+## 第四十六切片：社交剩余 4 端点（social 13/13）
+
+本切片补齐 social 域最后 4 个 POST 服务码（`getSortListInfo` / `receiveSocialPoint` / `setAssistCharList` /
+`setCardShowMedal`），social 覆盖率 **13/13**。参考实现：DoctorateTs `app/game/modules/social/social-manager.ts`
+（:125 / :234 / :253 / :391）与 `social-actions.ts`。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/social_ops.rs` | 新增：`set_assist_char_list`（校验 troop.chars 存在后整段写 social.assistCharList）、`set_card_show_medal`（类型校验 → medal_table 模板组查找 → AdvancedMedal 展开 → medal.medals 过滤 → 写 social.medalBoard 整对象）、`receive_social_point`（canReceive=0 → 0；否则 assist+comfort 计入 status.socialPoint 并清零） |
+| `crates/dtnext-shard/src/lib.rs` | `ShardRequest::SetAssistCharList` / `SetCardShowMedal` / `ReceiveSocialPoint` + dispatch + PlayerWorker 响应（take_delta_part + 契约 body）；apply_record 重放 46/47/48；写路径先 player_mut 再 WAL |
+| `crates/dtnext-net/src/server.rs` | 4 个 Handler：getSortListInfo 按 type 0/1/2 拼 result（social_profiles + profile_pick 裁剪）并附 starFriendList；三个写端点 send_to_shard；新增 `profile_pick` 助手 |
+| `contracts/endpoints.json` | 79 → **83** 端点；服务码覆盖 78 → **82**（social 9 → **13/13**）；RESPONSE_COUNT 75 → 79 |
+
+### 踩坑
+
+- contract-gen 对 `type` 字段名生成 Rust 关键字参数，契约里一律用 `board_type` / `service_type` 并以
+  `"wire":["type"]` 映射线名，生成物才不触发 `r#type` 特判。
+- `medal_table.MedalTypeData` 是 `vec<dict__string__clz_Torappu_MedalTypeData>`：`package.record("medal_table","MedalTypeData",key)`
+  取到的是内层 value 类而不是 dict 类，模板组枚举必须走 `root_record("medal_table","clz_Torappu_MedalData")` 的
+  `list("MedalTypeData")` 逐项 `table()`；单枚勋章查 `record("medal_table","MedalList",id)` 可用。
+- 名片里的 `medalBoard` 是投影格式（`template:{groupId,medalList}`），与存档里的 `template:"<group>"` 不同，
+  验证时必须按投影形状断言。
+
+### 行为验证（真实存档 + 真实内容包 + dev 多 uid，冻结时钟 1700000000）
+
+种子 = 真实存档（只把 `social.yesterdayReward.canReceive` 改 1，assist/comfort 保持 50/200，socialPoint 58）；
+uid 1001 与 1002/1003 建好友、1004 向 1001 发申请、1001 星标 1002。
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `receiveSocialPoint` | 200、socialPoint 58→**308**、yesterdayReward 三项清零、reward `[]` | 通过 |
+| 再调 receiveSocialPoint | 200 空增量（modified 无键） | 通过 |
+| `setAssistCharList` [81,138] | 200、delta `social.assistCharList` 2 条 | 通过 |
+| 未知 charInstId 987654321 / 非数组 | 400「未知干员实例: 987654321」/ 400 | 通过 |
+| `setCardShowMedal` TEMPLATE medalGroupRogue02 | 200、medalBoard `{type:"TEMPLATE",custom:null,template:"medalGroupRogue02"}`、templateMedalList 13 枚（含 `medal_rogue_2_115`） | 通过 |
+| CUSTOM "1" / EMPTY | 200、medalBoard 逐字段（custom "1"、template ""、list []） | 通过 |
+| 未知 type BOGUS / 未知模板组 medalGroupBogus / 缺字段 | 400 文案对应 | 通过 |
+| `getSortListInfo` type1 sortKeyList ["nickName","level"] | 200、result 2 条（键集 level/nickName/uid）、starFriendList ["1002"] | 通过 |
+| type2 | 200、result 1 条 uid 1004 完整名片 | 通过 |
+| type0 param nickName 1w6qn / nickNumber 5561 | 200、result 4 条只含 uid+level | 通过 |
+| type9 | 200、result [] | 通过 |
+| 每位玩家独立 social 分区 | 1002 setAssist [81] 后自己的名片 1 条、1001 名片仍 2 条 | 通过 |
+| kill -9 后同 WAL 重启 | `/account/syncData` 复演 socialPoint 308、yesterdayReward 清零、assist [81,138,79]、medalBoard 13 枚；receiveSocialPoint 仍空增量；好友图/星标/申请跨重启保持；1002 物化后助战 1 条（懒重放） | 通过 |
+
+### 验证与成本
+
+- `cargo build --workspace --all-targets` 0 warning；`contract-gen --check` 一致（83 endpoints / 82 covered）。
+- 单次延迟（debug、冻结时钟、单分片、单连接 HttpClient、25 次）：`getSortListInfo` type1 p50 2.79ms / p95 3.61ms、
+  type0 p50 4.68ms / p95 5.17ms（4 个候选名片）；`getFriendList` p50 2.45ms；`receiveSocialPoint`（空）p50 0.52ms、
+  `setAssistCharList` p50 0.63ms、`setCardShowMedal` TEMPLATE p50 1.31ms / EMPTY p50 0.54ms。均不在秒级热路径。
+- 已知取舍：type 0 搜索候选限于已登记账号（SocialStore 里出现过的 uid），不是全服账号库；重放是懒物化——
+  非驻留账号只读名片走种子基线，目标账号被写请求物化后才体现其 WAL 写入（与 42-45 切片一致）。
