@@ -926,7 +926,22 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 四个端点都是 `{"playerDataDelta":{...}}`（identity、无 ts），WAL 记 OP_SETTLE_SALE=23 / OP_DELIVERY_ORDER=24 /
 > OP_DELIVERY_BATCH_ORDER=25 / OP_ACCELERATE_ORDER=26，重放先按记录 ts 推进时间线再调规则层（与实时路径同序）。
 > 特殊订单（`trade_ord_pepe` / `closure` / `law` / `against` / `long`）与 `deleteOrder` 本切片不做。
-> 剩余 **41** 个 building POST 端点（clue 系列、预设队列换名/锁定等）与事件驱动缓存失效属后续切片。
+> 第三十八切片会客室/线索：getClueBox（200）、getDailyClue（202）、getMeetingroomReward（200）、putClueToTheBoard（202）、
+> putClueToTheBoardAuto（202）、receiveClueToStock（202）、sendClue（202）、sendClueAuto（202）、takeClueFromBoard（200）、
+> deleteOwnClue（202）、deleteReceiveClue（202）的规则层在 `crates/dtnext-rules/src/clue.rs`——常数读 `clue_data`
+> （inventoryLimit 10 / outputBasicBonus 20 / transferBonus 20 / recycleBonus 5 / expiredDays 10 / receiveTimeBonus 15-10-5 /
+> ClueTypes 7 阵营，缺包逐项回退）；状态在 `building.rooms.MEETING` 首槽 ownStock / receiveStock / board（`{[阵营]: clueId}`）/
+> dailyReward / socialReward / clueReceiveCount / infoShare，线索 `{id, type, number, uid, name, nickNum, chars, inUse,
+> ts = now + expiredDays×86400}`，id 随机段由 `(uid, now, 库存)` splitmix64 确定性推出（重放逐字一致）；写入只对变化的
+> MEETING 字段做叶子级 `set_value`（官方槽位带 20 件 diySolution 家具，整对象会污染 delta）。getDailyClue 在 dailyReward 非空 /
+> 无进驻干员 / ownStock 满时 no-op，否则入库存 + dailyReward + socialPoint+20 + hasClues=1；sendClue 从 ownStock 移入
+> receiveStock（uid 改接收方、ts 重置、+20）；receiveClueToStock 移回 ownStock 并按当日计次发 15/10/5；上板只写
+> `board[type]=id` 与 `inUse=1`（线索仍留在 ownStock）、取回只清 board 与 inUse；删除自有线索 +5 并清 board 孤儿；
+> getClueBox 先清理过期（无 ts 补 ts、`ts ≤ now` 删除并清上板索引、再清 board 孤儿）后返回 ownStock+receiveStock；
+> getMeetingroomReward 把 socialReward.daily+search 一次性入账并清零、infoShare.reward=0，响应
+> `{rewards:[{id/type:"SOCIAL_PT", count}], playerDataDelta}`。11 个端点共用 WAL op OP_CLUE=27（payload 带 op 与参数），
+> 重放按 op 调同一规则函数。getClueFriendList / getInfoShareReward / 访客与留言板社交端点依赖好友系统，留待社交切片。
+> 剩余 **29** 个 building POST 端点（战车 diy 方案/特殊化/换策略、留言板社交与访客、预设队列换名/锁定等）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 

@@ -92,6 +92,9 @@ pub const OP_DELIVERY_BATCH_ORDER: u16 = 25;
 /// 模块 #2：/building/accelerateOrder（payload = {slotId,orderId,cost?}，ts=请求 now）。
 pub const OP_ACCELERATE_ORDER: u16 = 26;
 
+/// 模块 #2：会客室/线索（payload = {op, 参数...}，ts=请求 now；11 个端点共用）。
+pub const OP_CLUE: u16 = 27;
+
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";
 /// 冷存储文件名。

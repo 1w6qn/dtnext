@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 
 use dtnext_contract::Handler;
 use dtnext_core::{respond, Clock};
-use dtnext_shard::{ShardRequest, ShardResult};
+use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
@@ -381,6 +381,213 @@ async fn handle(
                 slot_id: req.slot_id,
                 order_id: req.order_id,
                 cost: req.cost,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetDailyClue => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingMeetingClueGetDailyClueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::Daily,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SendClue => {
+            let Some(req) =
+                dtnext_contract::request::BuildingMeetingClueAutoSendClueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let op = ClueOp::Send {
+                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+                friend_id: req.friend_id.unwrap_or_default(),
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SendClueAuto => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingMeetingClueSendClueAutoRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::SendAuto,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ReceiveClueToStock => {
+            let Some(req) = dtnext_contract::request::BuildingMeetingClueReceiveClueToStockRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 参考实现收 clues 列表；兼容单数 id 拼写的旧客户端。
+            let mut clue_ids = req.clues.unwrap_or_default();
+            if clue_ids.is_empty() {
+                if let Some(id) = req.id {
+                    clue_ids.push(id);
+                }
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::Receive { clue_ids },
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::PutClueToTheBoard => {
+            let Some(req) =
+                dtnext_contract::request::BuildingMeetingCluePutClueToTheBoardRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let op = ClueOp::PutBoard {
+                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::PutClueToTheBoardAuto => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingMeetingClueAutoEquipCluesRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::PutBoardAuto,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::TakeClueFromBoard => {
+            let Some(req) =
+                dtnext_contract::request::BuildingMeetingClueTakeClueFromBoardRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::TakeBoard { ty: req.ty },
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::DeleteOwnClue => {
+            let Some(req) =
+                dtnext_contract::request::BuildingMeetingClueDeleteOwnClueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let op = ClueOp::DeleteOwn {
+                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::DeleteReceiveClue => {
+            let Some(req) = dtnext_contract::request::BuildingMeetingClueDeleteReceiveClueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let op = ClueOp::DeleteReceive {
+                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetClueBox => {
+            let Some(_req) = dtnext_contract::request::BuildingGetClueBoxRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::Box,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetMeetingroomReward => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingGetMeetingroomRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::MeetingReward,
                 reply,
             })
             .await;

@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod clue;
 pub mod construction;
 pub mod housing;
 pub mod item;
@@ -22,6 +23,13 @@ pub mod workshop_synth;
 pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
+};
+pub use clue::{
+    delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,
+    load_clue_constants, put_clue_to_the_board, put_clue_to_the_board_auto, receive_clue_to_stock,
+    send_clue, send_clue_auto, take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants,
+    DailyClueOutcome, DeleteClueOutcome, MeetingRewardOutcome, ReceiveClueOutcome, SendClueOutcome,
+    CLUE_TABLE,
 };
 pub use construction::{
     build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level, room_phase,

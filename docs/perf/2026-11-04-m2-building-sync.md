@@ -1780,3 +1780,46 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 - `cargo build --workspace --all-targets` 0 warning。
 - 成本：一次 `accrue_trading` = 3 间贸易站扫描 + 至多 4 张订单生成；订单常量在分片启动时读一次内容包。
   HTTP 端到端 settleSale 25-40ms（含进程内分片往返）；本切片不在心情热路径上，`mood_bench` 见提交前实测。
+
+## 第三十八切片：会客室 / 线索（11 端点）
+
+会客室的线索盒子此前没有任何端点：客户端打开会客室会连续打 `getClueBox` / `getDailyClue` / `getMeetingroomReward`
+等 11 个 POST，全部落在未实现分支。参考实现 `app/game/modules/building/logic/meeting.ts`（641 行）给出权威口径
+（线索形状、上板保留库存、接收计次信用、过期清理）。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/clue.rs`（新） | `load_clue_constants`（`clue_data` 根类 `clz_Torappu_MeetingClueData`：inventoryLimit 10 / outputBasicBonus 20 / transferBonus 20 / recycleBonus 5 / expiredDays 10 / receiveBonus 15-10-5，缺包逐项回退）；`get_daily_clue` / `send_clue` / `send_clue_auto` / `receive_clue_to_stock` / `put_clue_to_the_board(_auto)` / `take_clue_from_board` / `delete_own_clue` / `delete_receive_clue` / `get_clue_box` / `get_meetingroom_reward`；`commit_room` 只写变化的 MEETING 字段（叶子级 delta）、`refresh_clue_flag` 维护 `pushFlags.hasClues`、`roll` 用 splitmix64 做确定性线索抽签 |
+| `crates/dtnext-shard/src/lib.rs` | `ShardWorker.clue: ClueConstants`；`materialize` / `apply_record` 全链路透传常量；单入口 `ShardRequest::Clue{uid,now,op,reply}`，worker 先物化 + 写 WAL 再响应；`replay_clue` 按 op 调同一规则函数 |
+| `crates/dtnext-shard/src/persist.rs` | `OP_CLUE = 27`（11 端点共用，payload 记 op 与参数，ts = 请求 now） |
+| `crates/dtnext-net/src/server.rs` | 11 个 Handler → `ShardRequest::Clue`，parse 失败 400，`shard_reply(out, endpoint.status)` 保持 200/202 |
+| `tools/contract-gen/src/main.rs` | 响应字段新增可选 `wire`：`box` 是 Rust 关键字，参数名 `clue_box`、JSON 键 `box` |
+| `contracts/endpoints.json` | 11 条 delta 端点；`getClueBox` / `getMeetingroomReward` 自定义响应布局；4 条客户端类型缺失的端点标 `type_source:"internal"`；`sendClue` 的客户端类名是 AutoSendClue 系，字段全标 `compat` |
+
+### 行为验证（真实存档 + 真实内容包 + 真实 HTTP）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `getClueBox`（own 8 / receive 23） | 200、box 31 张、缺 ts 的旧线索补 `now + 10d`，delta 是叶子级长键 | 通过 |
+| `getDailyClue` | 202、own 9、`dailyReward = 1#2738#1700000000`（PENGUIN）、socialPoint 58→78、hasClues 1 | 通过 |
+| 同日二次 `getDailyClue` | 202、空 delta（已领） | 通过 |
+| `putClueToTheBoard` | 202、`board = {BLACKSTEEL: id}`、线索仍在 ownStock 且 `inUse = 1` | 通过 |
+| `putClueToTheBoardAuto` | 202、4 个阵营一次上板 | 通过 |
+| `takeClueFromBoard` / 未知 type | 200、board 清空 / 200 空 delta | 通过 |
+| `sendClue` / `sendClueAuto` | own→receiveStock、uid 改接收方 999、ts 重置、socialPoint +20 | 通过 |
+| `receiveClueToStock` | receive→own、当日第 1 张 +15、clueReceiveCount 1 | 通过 |
+| `deleteOwnClue` / `deleteReceiveClue` | 202、+5 信用 / 只删 receiveStock | 通过 |
+| `getMeetingroomReward` | 200、`rewards[{SOCIAL_PT, count:40}]`、socialPoint 138→178、socialReward 清零；二次空 rewards | 通过 |
+| 冻结时钟推后 20 天 `getClueBox` | 23 张接收线索中 2 张过期被清、box 29、ownStock 补 ts | 通过 |
+| 畸形 body / 无 secret | 400 BAD_REQUEST / 401 | 通过 |
+| 重启 WAL 重放 | daily 线索与 send 线索逐值恢复、box 31 | 通过 |
+
+### 验证与成本
+
+- 手工验证（真实存档 + 真实内容包 + 真实 HTTP 服务）：11 端点全量语义 + 过期清理 + 崩溃重放。
+- `cargo build --workspace --all-targets` 0 warning；生成器 `42 endpoints, 348 service codes, 40 covered`。
+- 成本：单次请求 1.2-3.2ms（warm，冻结时钟，进程内分片往返；首请求 121ms 属内容包加载）。
+  规则层每次只扫描 MEETING 一个槽位并做叶子级写入，不需要重编码 190KB building。
+- 线索 id 的随机段用 `(uid, now, 库存)` 的 splitmix64 推导，重放不依赖 RNG 状态。

@@ -66,14 +66,34 @@ pub enum Handler {
     CompleteUpgradeRoom,
     /// `degrade-room`
     DegradeRoom,
+    /// `delete-own-clue`
+    DeleteOwnClue,
     /// `delete-preset-queue`
     DeletePresetQueue,
+    /// `delete-receive-clue`
+    DeleteReceiveClue,
     /// `delivery-batch-order`
     DeliveryBatchOrder,
     /// `delivery-order`
     DeliveryOrder,
     /// `edit-preset-queue`
     EditPresetQueue,
+    /// `get-clue-box`
+    GetClueBox,
+    /// `get-daily-clue`
+    GetDailyClue,
+    /// `get-meetingroom-reward`
+    GetMeetingroomReward,
+    /// `put-clue-to-the-board`
+    PutClueToTheBoard,
+    /// `put-clue-to-the-board-auto`
+    PutClueToTheBoardAuto,
+    /// `receive-clue-to-stock`
+    ReceiveClueToStock,
+    /// `send-clue`
+    SendClue,
+    /// `send-clue-auto`
+    SendClueAuto,
     /// `set-building-assist`
     SetBuildingAssist,
     /// `set-private-dorm-owner`
@@ -84,6 +104,8 @@ pub enum Handler {
     SettleSale,
     /// `building-sync`
     BuildingSync,
+    /// `take-clue-from-board`
+    TakeClueFromBoard,
     /// `upgrade-room`
     UpgradeRoom,
     /// `use-one-preset-queue`
@@ -118,7 +140,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 31;
+pub const ENDPOINT_COUNT: usize = 42;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -138,15 +160,26 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/cleanRoomSlot", path: "/building/cleanRoomSlot", method: Method::Post, request: Some("BuildingCleanRoomRequest"), response: "BuildingCleanRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CleanRoomSlot), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/completeUpgradeRoom", path: "/building/completeUpgradeRoom", method: Method::Post, request: Some("BuildingUpgradeCompleteRoomRequest"), response: "BuildingUpgradeCompleteRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeRoom), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/degradeRoom", path: "/building/degradeRoom", method: Method::Post, request: Some("BuildingDegradeRoomRequest"), response: "BuildingDegradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DegradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/deleteOwnClue", path: "/building/deleteOwnClue", method: Method::Post, request: Some("BuildingMeetingClueDeleteOwnClueRequest"), response: "BuildingMeetingClueDeleteOwnClueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::DeleteOwnClue), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/deletePresetQueue", path: "/building/deletePresetQueue", method: Method::Post, request: Some("BuildingDeletePresetQueueRequest"), response: "BuildingDeletePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeletePresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/deleteReceiveClue", path: "/building/deleteReceiveClue", method: Method::Post, request: Some("BuildingMeetingClueDeleteReceiveClueRequest"), response: "BuildingMeetingClueDeleteReceiveClueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::DeleteReceiveClue), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/deliveryBatchOrder", path: "/building/deliveryBatchOrder", method: Method::Post, request: Some("BuildingDeliveryBatchOrderRequest"), response: "BuildingDeliveryBatchOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeliveryBatchOrder), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/deliveryOrder", path: "/building/deliveryOrder", method: Method::Post, request: Some("BuildingTradingDeliveryRequest"), response: "BuildingTradingDeliveryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeliveryOrder), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/editPresetQueue", path: "/building/editPresetQueue", method: Method::Post, request: Some("BuildingEditPresetQueueRequest"), response: "BuildingEditPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::EditPresetQueue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/getClueBox", path: "/building/getClueBox", method: Method::Post, request: Some("BuildingGetClueBoxRequest"), response: "BuildingGetClueBoxResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetClueBox), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/building/getDailyClue", path: "/building/getDailyClue", method: Method::Post, request: Some("BuildingMeetingClueGetDailyClueRequest"), response: "BuildingMeetingClueGetDailyClueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::GetDailyClue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/getMeetingroomReward", path: "/building/getMeetingroomReward", method: Method::Post, request: Some("BuildingGetMeetingroomRewardRequest"), response: "BuildingGetMeetingroomRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetMeetingroomReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/building/putClueToTheBoard", path: "/building/putClueToTheBoard", method: Method::Post, request: Some("BuildingMeetingCluePutClueToTheBoardRequest"), response: "BuildingMeetingCluePutClueToTheBoardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::PutClueToTheBoard), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/putClueToTheBoardAuto", path: "/building/putClueToTheBoardAuto", method: Method::Post, request: Some("BuildingMeetingClueAutoEquipCluesRequest"), response: "BuildingMeetingClueAutoEquipCluesResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::PutClueToTheBoardAuto), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/building/receiveClueToStock", path: "/building/receiveClueToStock", method: Method::Post, request: Some("BuildingMeetingClueReceiveClueToStockRequest"), response: "BuildingMeetingClueReceiveClueToStockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveClueToStock), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/sendClue", path: "/building/sendClue", method: Method::Post, request: Some("BuildingMeetingClueAutoSendClueRequest"), response: "BuildingMeetingClueAutoSendClueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::SendClue), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/sendClueAuto", path: "/building/sendClueAuto", method: Method::Post, request: Some("BuildingMeetingClueSendClueAutoRequest"), response: "BuildingMeetingClueSendClueAutoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::SendClueAuto), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/setBuildingAssist", path: "/building/setBuildingAssist", method: Method::Post, request: Some("BuildingSetAssistRequest"), response: "BuildingSetAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBuildingAssist), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/setPrivateDormOwner", path: "/building/setPrivateDormOwner", method: Method::Post, request: Some("BuildingPayloadSetPrivateDormOwnerRequest"), response: "BuildingPayloadSetPrivateDormOwnerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetPrivateDormOwner), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/settleManufacture", path: "/building/settleManufacture", method: Method::Post, request: Some("BuildingSettleManufactRequest"), response: "BuildingSettleManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SettleManufacture), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/settleSale", path: "/building/settleSale", method: Method::Post, request: Some("BuildingSettleSaleRequest"), response: "BuildingSettleSaleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::SettleSale), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/sync", path: "/building/sync", method: Method::Post, request: Some("BuildingSyncRequest"), response: "BuildingSyncResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "traffic-top", handler: Some(Handler::BuildingSync), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/takeClueFromBoard", path: "/building/takeClueFromBoard", method: Method::Post, request: Some("BuildingMeetingClueTakeClueFromBoardRequest"), response: "BuildingMeetingClueTakeClueFromBoardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TakeClueFromBoard), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/upgradeRoom", path: "/building/upgradeRoom", method: Method::Post, request: Some("BuildingUpgradeRoomRequest"), response: "BuildingUpgradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeRoom), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/useOnePresetQueue", path: "/building/useOnePresetQueue", method: Method::Post, request: Some("BuildingUsePresetQueueRequest"), response: "BuildingUsePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::UseOnePresetQueue), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
@@ -248,9 +281,9 @@ pub mod surface {
         ServiceCode { code: "BUILDING_CONFIRM_PRIVATE_DORM_INTIMACY", path: "/building/confirmPrivateDormIntimacy", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_DEGRADE_ROOM", path: "/building/degradeRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DELETE_ORDER", path: "/building/deleteOrder", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_DELETE_OWN_CLUE", path: "/building/deleteOwnClue", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_DELETE_OWN_CLUE", path: "/building/deleteOwnClue", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DELETE_PRESET_QUEUE", path: "/building/deletePresetQueue", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "BUILDING_DELETE_RECEIVE_CLUE", path: "/building/deleteReceiveClue", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_DELETE_RECEIVE_CLUE", path: "/building/deleteReceiveClue", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BATCH_DELIVERY", path: "/building/deliveryBatchOrder", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DELIVERY_ORDER", path: "/building/deliveryOrder", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DORM_LOCK", path: "/building/editLockQueue", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -259,22 +292,22 @@ pub mod surface {
         ServiceCode { code: "CHAR_BUILD_INC_ASSIST_INTIMACY", path: "/building/gainAssistIntimacy", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CHAR_BUILD_INC_INTIMACY", path: "/building/gainIntimacy", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_GET_ASSIST_REPORT", path: "/building/getAssistReport", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_GET_CLUE_BOX", path: "/building/getClueBox", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_GET_CLUE_BOX", path: "/building/getClueBox", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_FRIEND_GET_SORT_LIST", path: "/building/getClueFriendList", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_GET_DAILY_CLUE", path: "/building/getDailyClue", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_GET_DAILY_CLUE", path: "/building/getDailyClue", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_RECEIVE_INFO_SHARE_REWARD", path: "/building/getInfoShareReward", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_GET_INFO_SHARE_VISITOR_NUM", path: "/building/getInfoShareVisitorsNum", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_GET_MEETING_ROOM_REWARD", path: "/building/getMeetingroomReward", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_GET_MEETING_ROOM_REWARD", path: "/building/getMeetingroomReward", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_GET_MESSAGE_BOARD_CONTENT", path: "/building/getMessageBoardContent", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_GET_OTHER_MESSAGE_BOARD_CONTENT", path: "/building/getOthersMessageBoardContent", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_GET_RECENT_VISITOR", path: "/building/getRecentVisitors", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_GET_DIY_PRESET_THUMBNAIL_URL", path: "/building/getThumbnailUrl", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_PUT_CLUE_TO_THE_BOARD", path: "/building/putClueToTheBoard", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_AUTO_EQUIP_CLUES", path: "/building/putClueToTheBoardAuto", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_RECEIVE_CLUE_TO_STOCK", path: "/building/receiveClueToStock", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_PUT_CLUE_TO_THE_BOARD", path: "/building/putClueToTheBoard", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "BUILDING_AUTO_EQUIP_CLUES", path: "/building/putClueToTheBoardAuto", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "BUILDING_RECEIVE_CLUE_TO_STOCK", path: "/building/receiveClueToStock", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_SAVE_DIY_PRESET_SOLUTION", path: "/building/saveDiyPresetSolution", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_SEND_CLUE", path: "/building/sendClue", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BUILDING_AUTO_SEND_CLUES", path: "/building/sendClueAuto", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_SEND_CLUE", path: "/building/sendClue", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "BUILDING_AUTO_SEND_CLUES", path: "/building/sendClueAuto", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_SEND_EMOJI", path: "/building/sendEmoji", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_SET_ASSIST", path: "/building/setBuildingAssist", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_SET_PRIVATE_DORM_OWNER", path: "/building/setPrivateDormOwner", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -282,7 +315,7 @@ pub mod surface {
         ServiceCode { code: "BUILDING_SETTLE_SALE", path: "/building/settleSale", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_START_INFO_SHARE", path: "/building/startInfoShare", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_SYNC", path: "/building/sync", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "BUILDING_TAKE_CLUE_FROM_BOARD", path: "/building/takeClueFromBoard", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_TAKE_CLUE_FROM_BOARD", path: "/building/takeClueFromBoard", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DEGRADE_DIY_ROOM", path: "/building/upgradeDiyLevel", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_UPGRADE_ROOM", path: "/building/upgradeRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_UPDATE_SKILL", path: "/building/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -1284,6 +1317,25 @@ pub mod request {
         }
     }
 
+    /// /building/deleteOwnClue 的请求体（BuildingMeetingClueDeleteOwnClueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueDeleteOwnClueRequest {
+        pub clue_id: Option<String>,
+        pub id: Option<String>,
+    }
+
+    impl BuildingMeetingClueDeleteOwnClueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                clue_id: body.string(&["clueId"])?,
+                id: body.string(&["id"])?,
+            })
+        }
+    }
+
     /// /building/deletePresetQueue 的请求体（BuildingDeletePresetQueueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDeletePresetQueueRequest {
@@ -1299,6 +1351,25 @@ pub mod request {
             Ok(Self {
                 slot_id: body.string(&["slotId", "roomSlotId"])?,
                 index: body.i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /building/deleteReceiveClue 的请求体（BuildingMeetingClueDeleteReceiveClueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueDeleteReceiveClueRequest {
+        pub clue_id: Option<String>,
+        pub id: Option<String>,
+    }
+
+    impl BuildingMeetingClueDeleteReceiveClueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                clue_id: body.string(&["clueId"])?,
+                id: body.string(&["id"])?,
             })
         }
     }
@@ -1357,6 +1428,135 @@ pub mod request {
                 index: body.i64(&["index"])?,
                 queue: body.i64_list(&["queue", "charInstIdList"])?,
             })
+        }
+    }
+
+    /// /building/getClueBox 的请求体（BuildingGetClueBoxRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingGetClueBoxRequest {
+    }
+
+    impl BuildingGetClueBoxRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /building/getDailyClue 的请求体（BuildingMeetingClueGetDailyClueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueGetDailyClueRequest {
+    }
+
+    impl BuildingMeetingClueGetDailyClueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /building/getMeetingroomReward 的请求体（BuildingGetMeetingroomRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingGetMeetingroomRewardRequest {
+    }
+
+    impl BuildingGetMeetingroomRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /building/putClueToTheBoard 的请求体（BuildingMeetingCluePutClueToTheBoardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingCluePutClueToTheBoardRequest {
+        pub clue_id: Option<String>,
+        pub id: Option<String>,
+    }
+
+    impl BuildingMeetingCluePutClueToTheBoardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                clue_id: body.string(&["clueId"])?,
+                id: body.string(&["id"])?,
+            })
+        }
+    }
+
+    /// /building/putClueToTheBoardAuto 的请求体（BuildingMeetingClueAutoEquipCluesRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueAutoEquipCluesRequest {
+    }
+
+    impl BuildingMeetingClueAutoEquipCluesRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /building/receiveClueToStock 的请求体（BuildingMeetingClueReceiveClueToStockRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueReceiveClueToStockRequest {
+        pub clues: Option<Vec<String>>,
+        pub id: Option<String>,
+    }
+
+    impl BuildingMeetingClueReceiveClueToStockRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                clues: body.string_list(&["clues"])?,
+                id: body.string(&["id"])?,
+            })
+        }
+    }
+
+    /// /building/sendClue 的请求体（BuildingMeetingClueAutoSendClueRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueAutoSendClueRequest {
+        pub friend_id: Option<String>,
+        pub clue_id: Option<String>,
+        pub id: Option<String>,
+    }
+
+    impl BuildingMeetingClueAutoSendClueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                friend_id: body.string(&["friendId"])?,
+                clue_id: body.string(&["clueId"])?,
+                id: body.string(&["id"])?,
+            })
+        }
+    }
+
+    /// /building/sendClueAuto 的请求体（BuildingMeetingClueSendClueAutoRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueSendClueAutoRequest {
+    }
+
+    impl BuildingMeetingClueSendClueAutoRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
         }
     }
 
@@ -1432,6 +1632,23 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id_list: body.string_list(&["roomSlotIdList"])?,
+            })
+        }
+    }
+
+    /// /building/takeClueFromBoard 的请求体（BuildingMeetingClueTakeClueFromBoardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingMeetingClueTakeClueFromBoardRequest {
+        pub ty: String,
+    }
+
+    impl BuildingMeetingClueTakeClueFromBoardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                ty: body.required_string(&["type"])?,
             })
         }
     }
@@ -1621,8 +1838,22 @@ pub mod response {
         ])
     }
 
+    /// /building/deleteOwnClue 的响应体（成功状态 202）。
+    pub fn delete_own_clue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /building/deletePresetQueue 的响应体（成功状态 200）。
     pub fn delete_preset_queue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/deleteReceiveClue 的响应体（成功状态 202）。
+    pub fn delete_receive_clue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -1645,6 +1876,64 @@ pub mod response {
 
     /// /building/editPresetQueue 的响应体（成功状态 200）。
     pub fn edit_preset_queue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/getClueBox 的响应体（成功状态 200）。
+    pub fn get_clue_box_body(clue_box: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("box", Part::Json(clue_box)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/getDailyClue 的响应体（成功状态 202）。
+    pub fn get_daily_clue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/getMeetingroomReward 的响应体（成功状态 200）。
+    pub fn get_meetingroom_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("rewards", Part::Json(rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/putClueToTheBoard 的响应体（成功状态 202）。
+    pub fn put_clue_to_the_board_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/putClueToTheBoardAuto 的响应体（成功状态 202）。
+    pub fn put_clue_to_the_board_auto_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/receiveClueToStock 的响应体（成功状态 202）。
+    pub fn receive_clue_to_stock_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/sendClue 的响应体（成功状态 202）。
+    pub fn send_clue_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/sendClueAuto 的响应体（成功状态 202）。
+    pub fn send_clue_auto_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -1687,6 +1976,13 @@ pub mod response {
         ])
     }
 
+    /// /building/takeClueFromBoard 的响应体（成功状态 200）。
+    pub fn take_clue_from_board_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /building/upgradeRoom 的响应体（成功状态 200）。
     pub fn upgrade_room_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -1718,5 +2014,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 27;
+    pub const RESPONSE_COUNT: usize = 38;
 }

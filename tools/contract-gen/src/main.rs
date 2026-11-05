@@ -230,8 +230,11 @@ struct ResponseDef {
 
 #[derive(Debug, Clone, Deserialize)]
 struct ResponseFieldDef {
-    /// JSON 顶层字段名（同时用于生成函数参数名，delta 字段除外）。
+    /// 生成函数参数名（snake_case，delta 字段除外）；默认同时是 JSON 顶层字段名。
     name: String,
+    /// JSON 顶层字段名；与参数名不同时用它（例如 Rust 关键字 "box"）。
+    #[serde(default)]
+    wire: Option<String>,
     /// i64 | bool | json | delta
     kind: String,
     /// client（默认，必须是客户端响应类字段）| compat（客户端类没有、为兼容保留）。
@@ -596,7 +599,10 @@ fn normalize_service(raw: &str) -> String {
 
 #[derive(Debug, Clone)]
 struct ResponseFieldRow {
+    /// 生成函数参数名（delta 字段除外）。
     name: String,
+    /// 响应 JSON 的顶层字段名。
+    wire: String,
     kind: RespKind,
     client: bool,
 }
@@ -740,6 +746,7 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                 }
                 let mut fields = Vec::with_capacity(def.fields.len());
                 let mut seen_names: BTreeSet<String> = BTreeSet::new();
+                let mut seen_wire: BTreeSet<String> = BTreeSet::new();
                 let mut deltas = 0usize;
                 for f in &def.fields {
                     if f.name.is_empty()
@@ -752,6 +759,10 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                         bail!("duplicate response field in {}: {}", e.path, f.name);
                     }
                     let kind = RespKind::parse(&f.kind)?;
+                    let wire = f.wire.clone().unwrap_or_else(|| f.name.clone());
+                    if wire.is_empty() {
+                        bail!("response field {} in {} has an empty wire name", f.name, e.path);
+                    }
                     let client = match f.source.as_deref() {
                         None | Some("client") => true,
                         Some("compat") => false,
@@ -762,6 +773,12 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                         ),
                     };
                     if kind == RespKind::Delta {
+                        if wire != "playerDataDelta" {
+                            bail!(
+                                "delta response field in {} must use wire name playerDataDelta (found {wire})",
+                                e.path
+                            );
+                        }
                         deltas += 1;
                     } else if !is_rust_ident(&f.name) {
                         bail!(
@@ -770,8 +787,12 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                             e.path
                         );
                     }
+                    if !seen_wire.insert(wire.clone()) {
+                        bail!("duplicate response wire name {wire} in {}", e.path);
+                    }
                     fields.push(ResponseFieldRow {
                         name: f.name.clone(),
+                        wire,
                         kind,
                         client,
                     });
@@ -1735,7 +1756,7 @@ fn render_responses(rows: &[Row], out: &mut String) -> Result<()> {
                 field.name.clone()
             };
             let part = format!("{}({param})", field.kind.part());
-            out.push_str(&format!("            ({:?}, {}),\n", field.name, part));
+            out.push_str(&format!("            ({:?}, {}),\n", field.wire, part));
         }
         out.push_str("        ])\n");
         out.push_str("    }\n");
