@@ -30,7 +30,8 @@ use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::{
-    BuildingConstants, ManufactFormula, RuleError, TradingConstants, WorkshopFormula,
+    BuildingConstants, ClueConstants, ManufactFormula, RuleError, TradingConstants,
+    WorkshopFormula,
 };
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
@@ -44,7 +45,9 @@ use persist::{
     OP_BUY_LABOR, OP_CLEAN_ROOM_SLOT, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA, OP_UPGRADE_ROOM,
     OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
-use persist::{OP_ACCELERATE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_SETTLE_SALE};
+use persist::{
+    OP_ACCELERATE_ORDER, OP_CLUE, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_SETTLE_SALE,
+};
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
 pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
@@ -367,8 +370,110 @@ pub enum ShardRequest {
         cost: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #2：会客室/线索（11 个端点共用；WAL op=27，payload 带 op + 参数）。
+    Clue {
+        uid: String,
+        now: i64,
+        op: ClueOp,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
+}
+
+/// 会客室/线索的单个操作（一个 WAL op 覆盖 11 个线索端点，payload 里带 op + 参数）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClueOp {
+    /// getDailyClue：领取当日线索。
+    Daily,
+    /// sendClue：把指定线索送给好友。
+    Send { clue_id: String, friend_id: String },
+    /// sendClueAuto：自动送出库存里的第一张线索。
+    SendAuto,
+    /// receiveClueToStock：把好友线索收进自有库存。
+    Receive { clue_ids: Vec<String> },
+    /// putClueToTheBoard：把线索放上留言板。
+    PutBoard { clue_id: String },
+    /// putClueToTheBoardAuto：自动上板全部可上线索。
+    PutBoardAuto,
+    /// takeClueFromBoard：按阵营从留言板取回线索。
+    TakeBoard { ty: String },
+    /// deleteOwnClue：回收自有线索。
+    DeleteOwn { clue_id: String },
+    /// deleteReceiveClue：删除接收到的线索。
+    DeleteReceive { clue_id: String },
+    /// getClueBox：查看线索盒（先清理过期线索）。
+    Box,
+    /// getMeetingroomReward：领取会客室信用点奖励。
+    MeetingReward,
+}
+
+impl ClueOp {
+    /// WAL payload（{"op":..., 参数 camelCase}），重放按同一形状反解。
+    fn to_payload(&self) -> Vec<u8> {
+        let value = match self {
+            Self::Daily => serde_json::json!({ "op": "daily" }),
+            Self::Send { clue_id, friend_id } => serde_json::json!({
+                "op": "send",
+                "clueId": clue_id,
+                "friendId": friend_id,
+            }),
+            Self::SendAuto => serde_json::json!({ "op": "sendAuto" }),
+            Self::Receive { clue_ids } => serde_json::json!({
+                "op": "receive",
+                "clueIds": clue_ids,
+            }),
+            Self::PutBoard { clue_id } => serde_json::json!({
+                "op": "putBoard",
+                "clueId": clue_id,
+            }),
+            Self::PutBoardAuto => serde_json::json!({ "op": "putBoardAuto" }),
+            Self::TakeBoard { ty } => serde_json::json!({ "op": "takeBoard", "ty": ty }),
+            Self::DeleteOwn { clue_id } => serde_json::json!({
+                "op": "deleteOwn",
+                "clueId": clue_id,
+            }),
+            Self::DeleteReceive { clue_id } => serde_json::json!({
+                "op": "deleteReceive",
+                "clueId": clue_id,
+            }),
+            Self::Box => serde_json::json!({ "op": "box" }),
+            Self::MeetingReward => serde_json::json!({ "op": "meetingReward" }),
+        };
+        serde_json::to_vec(&value).unwrap_or_default()
+    }
+
+    /// 从 WAL payload 反解（缺字段 → None，重放时跳过这条记录）。
+    fn from_payload(payload: &serde_json::Value) -> Option<Self> {
+        let text = |key: &str| payload.get(key).and_then(|v| v.as_str()).map(str::to_string);
+        match payload.get("op").and_then(|v| v.as_str())? {
+            "daily" => Some(Self::Daily),
+            "send" => Some(Self::Send {
+                clue_id: text("clueId")?,
+                friend_id: text("friendId")?,
+            }),
+            "sendAuto" => Some(Self::SendAuto),
+            "receive" => Some(Self::Receive {
+                clue_ids: payload
+                    .get("clueIds")
+                    .and_then(|v| v.as_array())
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }),
+            "putBoard" => Some(Self::PutBoard { clue_id: text("clueId")? }),
+            "putBoardAuto" => Some(Self::PutBoardAuto),
+            "takeBoard" => Some(Self::TakeBoard { ty: text("ty")? }),
+            "deleteOwn" => Some(Self::DeleteOwn { clue_id: text("clueId")? }),
+            "deleteReceive" => Some(Self::DeleteReceive { clue_id: text("clueId")? }),
+            "box" => Some(Self::Box),
+            "meetingReward" => Some(Self::MeetingReward),
+            _ => None,
+        }
+    }
 }
 
 pub struct ShardHandle {
@@ -771,6 +876,15 @@ fn run_shard(
                 let out = worker.accelerate_order(&uid, now, &slot_id, order_id, cost);
                 let _ = reply.send(out);
             }
+            ShardRequest::Clue {
+                uid,
+                now,
+                op,
+                reply,
+            } => {
+                let out = worker.clue(&uid, now, &op);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -806,6 +920,8 @@ struct ShardWorker {
     building_constants: BuildingConstants,
     /// 贸易站常数（赤金汇率、站级订单上限、加速单位）；缺包时用内置默认值。
     trading: TradingConstants,
+    /// 会客室常数（线索库上限、信用奖励、过期天数、阵营）；缺包时用内置默认值。
+    clue: ClueConstants,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -854,6 +970,10 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_trading_constants)
             .unwrap_or_default();
+        let clue = package
+            .as_deref()
+            .map(dtnext_rules::load_clue_constants)
+            .unwrap_or_default();
         let workshop_formulas = package
             .as_deref()
             .map(dtnext_rules::load_workshop_formulas)
@@ -880,6 +1000,7 @@ impl ShardWorker {
             char_names,
             building_constants,
             trading,
+            clue,
             max_players,
             players: HashMap::new(),
             access_seq: 0,
@@ -1326,6 +1447,17 @@ impl ShardWorker {
         player.accelerate_order_response(now, slot_id, order_id, cost, &trading)
     }
 
+    /// 模块 #2：会客室/线索（先写 WAL，再按 op 调规则层；getClueBox/getMeetingroomReward 为 200）。
+    fn clue(&mut self, uid: &str, now: i64, op: &ClueOp) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = op.to_payload();
+        self.log_record(now, uid, OP_CLUE, &payload);
+        let clue = self.clue.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.clue_response(now, op, &clue)
+    }
+
     fn use_item(
         &mut self,
         uid: &str,
@@ -1429,6 +1561,7 @@ impl ShardWorker {
                         &self.char_names,
                         &self.building_constants,
                         &self.trading,
+                        &self.clue,
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -1497,6 +1630,7 @@ impl ShardWorker {
             char_names,
             building_constants,
             trading,
+            clue,
             players,
             store,
             ..
@@ -1548,6 +1682,7 @@ impl ShardWorker {
                 char_names,
                 building_constants,
                 trading,
+                clue,
                 uid,
             )?;
             writer.add(uid, state.user_bytes())?;
@@ -1659,6 +1794,7 @@ impl ShardStore {
         char_names: &dtnext_rules::CharNameIndex,
         constants: &BuildingConstants,
         trading: &TradingConstants,
+        clue: &ClueConstants,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -1700,6 +1836,7 @@ impl ShardStore {
                         char_names,
                         constants,
                         trading,
+                        clue,
                         &mut state,
                         &record,
                     );
@@ -1725,6 +1862,7 @@ fn apply_record(
     char_names: &dtnext_rules::CharNameIndex,
     constants: &BuildingConstants,
     trading: &TradingConstants,
+    clue: &ClueConstants,
     state: &mut PlayerState,
     record: &Record,
 ) {
@@ -2444,6 +2582,36 @@ fn apply_record(
                     error = %err,
                     "replay accelerateOrder failed; skipping (original request did not apply)"
                 ),
+            }
+        }
+        OP_CLUE => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay clue payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let Some(op) = ClueOp::from_payload(&payload) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay clue has unknown op; skipping"
+                );
+                return;
+            };
+            if let Err(err) = replay_clue(state, clue, &op, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay clue failed; skipping (original request did not apply)"
+                );
             }
         }
         OP_EDIT_PRESET_QUEUE => {
@@ -3262,6 +3430,160 @@ impl PlayerWorker {
         })
     }
 
+    /// 模块 #2：会客室/线索 11 个端点（响应形状由契约生成；200 端点带 box/rewards 字段）。
+    fn clue_response(&mut self, now: i64, op: &ClueOp, clue: &ClueConstants) -> ShardResult {
+        match op {
+            ClueOp::Daily => {
+                let outcome = dtnext_rules::get_daily_clue(&mut self.player, clue, now)
+                    .map_err(ShardError::from)?;
+                tracing::info!(
+                    granted = outcome.granted,
+                    faction = %outcome.faction,
+                    clue = %outcome.clue_id,
+                    social_point = outcome.social_point,
+                    "getDailyClue"
+                );
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::get_daily_clue_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::Send { clue_id, friend_id } => {
+                let outcome =
+                    dtnext_rules::send_clue(&mut self.player, clue, clue_id, friend_id, now)
+                        .map_err(ShardError::from)?;
+                tracing::info!(
+                    sent = outcome.sent,
+                    clue = %outcome.clue_id,
+                    social_point = outcome.social_point,
+                    "sendClue"
+                );
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::send_clue_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::SendAuto => {
+                let outcome = dtnext_rules::send_clue_auto(&mut self.player, clue, now)
+                    .map_err(ShardError::from)?;
+                tracing::info!(sent = outcome.sent, clue = %outcome.clue_id, "sendClueAuto");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::send_clue_auto_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::Receive { clue_ids } => {
+                let outcome = dtnext_rules::receive_clue_to_stock(&mut self.player, clue, clue_ids)
+                    .map_err(ShardError::from)?;
+                tracing::info!(
+                    received = outcome.received,
+                    social_point = outcome.social_point,
+                    "receiveClueToStock"
+                );
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::receive_clue_to_stock_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::PutBoard { clue_id } => {
+                let outcome = dtnext_rules::put_clue_to_the_board(&mut self.player, clue_id)
+                    .map_err(ShardError::from)?;
+                tracing::info!(placed = outcome.count, "putClueToTheBoard");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::put_clue_to_the_board_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::PutBoardAuto => {
+                let outcome = dtnext_rules::put_clue_to_the_board_auto(&mut self.player)
+                    .map_err(ShardError::from)?;
+                tracing::info!(placed = outcome.count, "putClueToTheBoardAuto");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::put_clue_to_the_board_auto_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::TakeBoard { ty } => {
+                let outcome = dtnext_rules::take_clue_from_board(&mut self.player, ty)
+                    .map_err(ShardError::from)?;
+                tracing::info!(changed = outcome.changed, board = %ty, "takeClueFromBoard");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::take_clue_from_board_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::DeleteOwn { clue_id } => {
+                let outcome = dtnext_rules::delete_own_clue(&mut self.player, clue, clue_id)
+                    .map_err(ShardError::from)?;
+                tracing::info!(
+                    deleted = outcome.deleted,
+                    social_point = outcome.social_point,
+                    "deleteOwnClue"
+                );
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::delete_own_clue_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::DeleteReceive { clue_id } => {
+                let outcome = dtnext_rules::delete_receive_clue(&mut self.player, clue_id)
+                    .map_err(ShardError::from)?;
+                tracing::info!(deleted = outcome.deleted, "deleteReceiveClue");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::delete_receive_clue_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::Box => {
+                let outcome = dtnext_rules::get_clue_box(&mut self.player, clue, now)
+                    .map_err(ShardError::from)?;
+                let boxed = serde_json::to_vec(&outcome.boxed).unwrap_or_else(|_| b"[]".to_vec());
+                tracing::info!(
+                    clues = outcome.boxed.len(),
+                    purged = outcome.purged,
+                    "getClueBox"
+                );
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::get_clue_box_body(&boxed, part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::MeetingReward => {
+                let outcome = dtnext_rules::get_meetingroom_reward(&mut self.player)
+                    .map_err(ShardError::from)?;
+                let rewards = if outcome.granted > 0 {
+                    serde_json::to_vec(&serde_json::json!([{
+                        "id": "SOCIAL_PT",
+                        "type": "SOCIAL_PT",
+                        "count": outcome.granted,
+                    }]))
+                    .unwrap_or_else(|_| b"[]".to_vec())
+                } else {
+                    b"[]".to_vec()
+                };
+                tracing::info!(granted = outcome.granted, "getMeetingroomReward");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::get_meetingroom_reward_body(
+                        &rewards,
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            }
+        }
+    }
+
     /// 模块 #2：/building/changeManufactureSolution →
     /// 先结算当前方案已产出，再切到目标配方；响应 {"change":false,<delta inner>}（对齐参考实现 res.send({change, ...player.delta})）。
     fn change_manufacture_solution_response(
@@ -3463,6 +3785,53 @@ fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
     );
     encoder.write_all(input)?;
     Ok(encoder.finish()?)
+}
+
+/// 重放一条会客室/线索记录：与实时执行走同一套规则函数。
+///
+/// 线索 id 的随机部分由 (uid, now, 库存) 确定性推出，重放同一 now 得到同一张线索。
+fn replay_clue(
+    state: &mut PlayerState,
+    clue: &ClueConstants,
+    op: &ClueOp,
+    now: i64,
+) -> Result<(), RuleError> {
+    match op {
+        ClueOp::Daily => {
+            dtnext_rules::get_daily_clue(state, clue, now)?;
+        }
+        ClueOp::Send { clue_id, friend_id } => {
+            dtnext_rules::send_clue(state, clue, clue_id, friend_id, now)?;
+        }
+        ClueOp::SendAuto => {
+            dtnext_rules::send_clue_auto(state, clue, now)?;
+        }
+        ClueOp::Receive { clue_ids } => {
+            dtnext_rules::receive_clue_to_stock(state, clue, clue_ids)?;
+        }
+        ClueOp::PutBoard { clue_id } => {
+            dtnext_rules::put_clue_to_the_board(state, clue_id)?;
+        }
+        ClueOp::PutBoardAuto => {
+            dtnext_rules::put_clue_to_the_board_auto(state)?;
+        }
+        ClueOp::TakeBoard { ty } => {
+            dtnext_rules::take_clue_from_board(state, ty)?;
+        }
+        ClueOp::DeleteOwn { clue_id } => {
+            dtnext_rules::delete_own_clue(state, clue, clue_id)?;
+        }
+        ClueOp::DeleteReceive { clue_id } => {
+            dtnext_rules::delete_receive_clue(state, clue_id)?;
+        }
+        ClueOp::Box => {
+            dtnext_rules::get_clue_box(state, clue, now)?;
+        }
+        ClueOp::MeetingReward => {
+            dtnext_rules::get_meetingroom_reward(state)?;
+        }
+    }
+    Ok(())
 }
 
 /// 重放一次加工站合成：与实时执行走同一套 plan/apply，随机种子由 WAL 记录推出。

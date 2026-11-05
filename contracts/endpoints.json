@@ -798,14 +798,45 @@
       "body": {
         "mode": "optional-object",
         "fields": [
-          { "name": "buy_count", "wire": ["buyCount"], "ty": "i64", "required": false, "source": "compat" },
-          { "name": "cost_ap", "wire": ["costAp"], "ty": "i64", "required": false, "source": "client" },
-          { "name": "ts", "wire": ["ts"], "ty": "i64", "required": false, "source": "client" }
+          {
+            "name": "buy_count",
+            "wire": [
+              "buyCount"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "cost_ap",
+            "wire": [
+              "costAp"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "ts",
+            "wire": [
+              "ts"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
         ]
       },
       "handler": "buy-labor",
       "auth": true,
-      "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/setPrivateDormOwner",
@@ -821,14 +852,45 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "slot_id", "wire": ["slotId"], "ty": "string", "required": true, "source": "client" },
-          { "name": "char_ins_id", "wire": ["charInsId"], "ty": "i64", "required": false, "source": "client" },
-          { "name": "char_inst_id", "wire": ["charInstId"], "ty": "i64", "required": false, "source": "compat" }
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "char_ins_id",
+            "wire": [
+              "charInsId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "compat"
+          }
         ]
       },
       "handler": "set-private-dorm-owner",
       "auth": true,
-      "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/cleanRoomSlot",
@@ -844,12 +906,27 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "room_slot_id", "wire": ["roomSlotId"], "ty": "string", "required": true, "source": "client" }
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
         ]
       },
       "handler": "clean-room-slot",
       "auth": true,
-      "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "building/setBuildingAssist",
@@ -1162,6 +1239,419 @@
             "name": "items",
             "kind": "json"
           },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/getClueBox",
+      "path": "/building/getClueBox",
+      "method": "POST",
+      "request": "BuildingGetClueBoxRequest",
+      "response": "BuildingGetClueBoxResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "get-clue-box",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "clue_box",
+            "wire": "box",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/getDailyClue",
+      "path": "/building/getDailyClue",
+      "method": "POST",
+      "request": "BuildingMeetingClueGetDailyClueRequest",
+      "response": "BuildingMeetingClueGetDailyClueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "get-daily-clue",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/getMeetingroomReward",
+      "path": "/building/getMeetingroomReward",
+      "method": "POST",
+      "request": "BuildingGetMeetingroomRewardRequest",
+      "response": "BuildingGetMeetingroomRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "get-meetingroom-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/putClueToTheBoard",
+      "path": "/building/putClueToTheBoard",
+      "method": "POST",
+      "request": "BuildingMeetingCluePutClueToTheBoardRequest",
+      "response": "BuildingMeetingCluePutClueToTheBoardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "clue_id",
+            "wire": [
+              "clueId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "put-clue-to-the-board",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/putClueToTheBoardAuto",
+      "path": "/building/putClueToTheBoardAuto",
+      "method": "POST",
+      "request": "BuildingMeetingClueAutoEquipCluesRequest",
+      "response": "BuildingMeetingClueAutoEquipCluesResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "put-clue-to-the-board-auto",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/receiveClueToStock",
+      "path": "/building/receiveClueToStock",
+      "method": "POST",
+      "request": "BuildingMeetingClueReceiveClueToStockRequest",
+      "response": "BuildingMeetingClueReceiveClueToStockResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "clues",
+            "wire": [
+              "clues"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "receive-clue-to-stock",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/sendClue",
+      "path": "/building/sendClue",
+      "method": "POST",
+      "request": "BuildingMeetingClueAutoSendClueRequest",
+      "response": "BuildingMeetingClueAutoSendClueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "clue_id",
+            "wire": [
+              "clueId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "send-clue",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/sendClueAuto",
+      "path": "/building/sendClueAuto",
+      "method": "POST",
+      "request": "BuildingMeetingClueSendClueAutoRequest",
+      "response": "BuildingMeetingClueSendClueAutoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "send-clue-auto",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/takeClueFromBoard",
+      "path": "/building/takeClueFromBoard",
+      "method": "POST",
+      "request": "BuildingMeetingClueTakeClueFromBoardRequest",
+      "response": "BuildingMeetingClueTakeClueFromBoardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "ty",
+            "wire": [
+              "type"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "take-clue-from-board",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/deleteOwnClue",
+      "path": "/building/deleteOwnClue",
+      "method": "POST",
+      "request": "BuildingMeetingClueDeleteOwnClueRequest",
+      "response": "BuildingMeetingClueDeleteOwnClueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "clue_id",
+            "wire": [
+              "clueId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "delete-own-clue",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/deleteReceiveClue",
+      "path": "/building/deleteReceiveClue",
+      "method": "POST",
+      "request": "BuildingMeetingClueDeleteReceiveClueRequest",
+      "response": "BuildingMeetingClueDeleteReceiveClueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "clue_id",
+            "wire": [
+              "clueId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "delete-receive-clue",
+      "auth": true,
+      "response_layout": {
+        "fields": [
           {
             "name": "playerDataDelta",
             "kind": "delta"

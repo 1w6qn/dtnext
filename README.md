@@ -588,9 +588,43 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 验证：真实存档三间贸易站 9/9/8 单，`/building/sync` 推进到上限 10/10/10（slot_24 next.order 28233）；
     settleSale slot_24 清空并付金币、deliveryOrder 10→9、deliveryBatchOrder 交付 9 单、accelerateOrder cost 3 → labor 225→222；
     syncData 持久化与 WAL 崩溃重放逐字一致；单次 25-40ms。
-- 尚未做：其余房间交互端点（clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，
-  参考实现共 64 个 building POST 端点，现已实现 23 个）、
-  事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
+- 第三十八切片：会客室/线索 11 个端点（`dtnext-rules::clue`，语义对齐 DoctorateTs
+  `building/logic/meeting.ts`）：
+  - 常数全部来自 `clue_data`（根类 `clz_Torappu_MeetingClueData`）：InventoryLimit=10、OutputBasicBonus=20、
+    TransferBonus=20、RecycleBonus=5、ExpiredDays=10、ReceiveTimeBonus 第 1/2/3 张 15/10/5、ClueTypes 7 阵营；
+    缺包/缺字段逐项回退官方缺省值；
+  - 房间状态在 `building.rooms.MEETING` 首槽的 ownStock / receiveStock / board（`{[阵营]: clueId}`）/ dailyReward /
+    socialReward / clueReceiveCount / infoShare；线索形状 `{id, type, number, uid, name, nickNum, chars, inUse, ts}`，
+    `ts = now + expiredDays×86400`，id 的随机段由 `(uid, now, 库存)` 的 splitmix64 确定性推出（WAL 重放逐字一致）；
+  - 所有写入都走「活页 delta」：只对变化的 MEETING 字段 `set_value` 到叶子路径（官方 slot_36 带 20 件 diySolution 家具，
+    整对象下发会把几 KB 家具塞进每个响应）；
+  - `getDailyClue`（202）：dailyReward 非空 / 会客室无进驻干员 / ownStock ≥ 库存上限 → 空 delta；否则生成一条线索入
+    ownStock、写 dailyReward、`socialPoint += 20`、`pushFlags.hasClues = 1`；
+  - `sendClue`（202）：ownStock → receiveStock，uid 改成 friendId、ts 重置；`sendClueAuto` 送库存第一张；
+    `receiveClueToStock`（202）：receiveStock → ownStock，当日第 1/2/3 张发 15/10/5 信用并递增 clueReceiveCount；
+  - `putClueToTheBoard`（202）：`board[阵营] = clueId` 且线索**保留在 ownStock**、`inUse = 1`（官方模型，不是移动）；
+    `putClueToTheBoardAuto` 全部上板；`takeClueFromBoard`（200，body `{type}`）删 board 条目、`inUse = 0`；
+  - `deleteOwnClue`（202）：从 ownStock 删除并 `socialPoint += 5`、清 board 指向它的条目；`deleteReceiveClue`（202）：
+    只删 receiveStock + 清 board；
+  - `getClueBox`（200，响应 `{box:[own..., receive...], playerDataDelta}`）：先清理过期——无 ts 的历史线索补
+    `ts = now + expiry`、`ts ≤ now` 的删除（上板线索同步清 board）、最后清 board 孤儿；`getMeetingroomReward`（200，
+    响应 `{rewards:[{id/type:"SOCIAL_PT", count}], playerDataDelta}`）：`socialReward.daily + search` 一次性发放并清零、
+    `infoShare.reward = 0`，0 点回空 rewards；
+  - 契约：11 条 client-observed delta 端点（getClueBox / getMeetingroomReward / putClueToTheBoardAuto / sendClueAuto
+    的客户端类型在 type-map 里缺失，标 `type_source:"internal"`；sendClue 的请求类在客户端叫 AutoSendClue 系、字段全标
+    `compat`；takeClueFromBoard 是 strict-object + required `type`）；`contract-gen` 新增响应字段 `wire`（`box` 是
+    Rust 关键字：参数名 `clue_box`、JSON 键 `box`），生成 11 个 handler / 请求体 / `*_body`，客户端服务码覆盖
+    29 → 40 个（building 64 个里已实现 23 → 35 个），`RESPONSE_COUNT` 27 → 38；
+  - WAL：新 op `OP_CLUE=27`，11 个端点共用一个 `ShardRequest::Clue`（payload 带 op 与参数），重放按 op 调同一规则函数；
+  - 验证：真实存档（own 8 / receive 23 / board `{}` / socialReward.search 40 / socialPoint 58）——getClueBox 补 ts 后
+    31 张；getDailyClue own 9、socialPoint 78、hasClues 1；上板后 board `{BLACKSTEEL:id}` 且该线索 inUse=1；取回 board `{}`；
+    自动上板 4 个阵营；sendClue receiveStock 24 且 uid=999、+20；sendClueAuto；receiveClueToStock +15、clueReceiveCount=1；
+    deleteOwnClue +5；getMeetingroomReward 发 40 点 → socialPoint 178；未知 type 200 空 delta、二次 daily/reward 空 delta、
+    畸形 body 400 BAD_REQUEST、无 secret 401；重启后 WAL 重放恢复 daily 线索（`1#2738#1700000000`）与 send 线索；
+    `--frozen-time` 推后 20 天 → 23 张接收线索里过期 2 张（box 29）、ownStock 补 ts=1738864000；单次 1.2-3.2ms。
+- 尚未做：其余房间交互端点（战车 diy 方案/特殊化/换策略、留言板社交与访客（getClueFriendList / getInfoShareReward /
+  getRecentVisitors / sendEmoji 等）、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，
+  参考实现共 64 个 building POST 端点，现已实现 35 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1167,9 +1201,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：其余房间交互端点（accelerateOrder/deliveryOrder/settleSale/clue 系列、
-  预设队列换名/锁定 changePresetName/editLockQueue 等私服扩展）→
-  事件驱动缓存失效（线索结算未实现）
+- [ ] M2 后续：其余房间交互端点（战车 diy 方案/特殊化/换策略、社交访客与留言板、预设队列换名/锁定
+  changePresetName/editLockQueue 等私服扩展）→ 事件驱动缓存失效
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
