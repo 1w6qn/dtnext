@@ -1581,3 +1581,37 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 ### 未覆盖
 
 - 仍未实现：任务事件、资源点生产端（约 50 条技能）、`&bd` 倍率族。
+
+## B 第十九切片：宿舍恢复的资源点倍率
+
+`dorm_rec_all&bd`（cello）此前只吃到「该宿舍内所有干员的心情每小时恢复 +0.2」，
+「每有 5 点无声共鸣…额外 +0.01（同种效果取最高）」这一项没人解析。
+
+### 语义
+
+| 口径 | 规则 |
+| --- | --- |
+| 解析 | `dorm_resource_point_rate`：描述须含「额外」且不含 `%`，资源点取首个 `<$cc.bd_x>`，步长取该标签之前最近的「每」子句里的数字（开头 +0.2 是基础值，不能当步长），加成取「额外」之后第一个数值 |
+| 计算 | `floor(池/步长) × Y`；池为**全基建**资源池（本端口径），同宿舍取最高 |
+| 落点 | 并入该宿舍的房间级加成 `all_bonus` → 进 changeScale，也进投影 `buff.apCost.all`（×100） |
+
+### 行为验证
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档 baseline | 0 写入，orchid（inst 32）档位 405 | 通过 |
+| cello（inst 256）站进 `slot_9`（宿舍 12→13 人） | 13 点无声共鸣 → `floor(13/5)=2` 档 × 0.01 + 0.2 基础 = +0.22 点/时 → 405→**427** | 通过 |
+| 撤下 cello | 回到 405 | 通过 |
+
+### 测试与成本
+
+- 新增 `crates/dtnext-rules/tests/dorm_resource_recovery.rs`（1 测试，含真实存档 0 写入断言）。
+- 全仓 **402 passed / 0 failed / 71 suites**；`cargo build --workspace --all-targets` 0 warning；四冒烟全绿
+  （SMOKE OK、SMOKE-MULTI OK、SMOKE-RECOVERY OK recovered 695 ms、SMOKE-BUILDING OK startup 1760 ms / identity 193,017 B → wire 27,915 B）。
+- `mood_bench`（release、真实存档）：本切片稳态 **0.748 / 0.971 ms/op**；同机把 `mood.rs` stash 掉的基线 **1.154 ms/op**
+  （测量时整机 CPU ~91%），差异属机器负载而不是本切片——本切片只在宿舍循环里多一遍在岗技能的 `额外` 子句匹配。
+
+### 未覆盖
+
+- 资源池按房间局部口径（参考实现）与本端全局口径的差异记录在模块文档。
+- 尚未实现：`dorm_hireToRecAll` 的招募位计数、`&tag` 逐目标阵营加成、资源点（热情值）倍率与阈值类条件。

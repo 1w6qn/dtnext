@@ -759,6 +759,14 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     `plan_workshop_synthesis` 把 `prob_ctx` 提前构造一次、成本与概率共用（顺带去掉重复构造）。实测 ironmn +
     formula 15（4 点、W_EVOLVE）在 9 名 10 点心情宿舍下不变（1,440,000）、10 名 → 1,080,000、10 名 14 点心情 → 不变。
     19 rules 测试（原 17 + cost2/宿舍门槛各 1）。
+  - **宿舍恢复的资源点倍率**（B 第十九切片，`mood.rs`）：`dorm_rec_all&bd`（cello）「该宿舍内所有干员的心情
+    每小时恢复 +0.2，每有 5 点无声共鸣，该宿舍内所有干员的心情每小时恢复额外 +0.01（同种效果取最高）」
+    此前只吃到 +0.2 基础值，`每有 N 点` 一项被忽略。新增 `dorm_resource_point_rate` 解析「每 … 点 <$cc.bd_x>
+    … 额外 +Y」子句（步长取「每…」子句里的数字，避开开头 +0.2 基础值），按 `floor(池/步长) × Y` 并入该宿舍的
+    房间级加成——既进 changeScale，也进官方线格式投影 `buff.apCost.all`（同房间取最高）。资源池用本端**全基建**
+    口径（产出持有者常不在同一宿舍），参考实现用房间局部池，偏离记录在模块文档。实测：真实存档
+    `slot_9`（orchid 32 + 121）基线 405；把 cello（inst 256）站进 `slot_9` → 宿舍 13 人、13 点无声共鸣 →
+    `floor(13/5)×0.01 = 0.02` 加 +0.2 基础 = **+22**（405 → 427）；撤下 cello 回到 405；真实存档重算仍 **0 写入**。
 - **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
   （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
   与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
@@ -1087,6 +1095,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   宿舍心情门槛成本（cost2 概率段与「N 以上 -X」同技能求值：blemsh 1.4×/-4、ju 1.8×/-2；cost&dorm 按宿舍内
   心情低于阈值的在岗人数过步长门槛：ironmn 9 名 10 点心情不变、10 名 → 4 点档 -1、14 点心情不计；
   `effective_ap_cost_with` 暴露上下文、`plan_workshop_synthesis` 复用同一 `prob_ctx`）；2 rules 测试
+- [x] 第三十三切片（B：规则引擎）：宿舍恢复的资源点倍率（`dorm_rec_all&bd` 的「每有 N 点无声共鸣…额外 +Y」
+  按全基建池 `floor(池/步长)×Y` 并入房间级加成，进 changeScale 与投影 `all`；cello 站入 `slot_9` → 13 点
+  无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）；1 rules 测试
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1099,9 +1110,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 3、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 10、shard workshop_synthesis 6 + resource_point 3 +
+  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 10 + dorm_resource_recovery 1、shard workshop_synthesis 6 + resource_point 3 +
   net workshop_synthesis_http 4、contract 51
-  （全仓 **401 passed / 0 failed / 70 suites**，提交前实测）
+  （全仓 **402 passed / 0 failed / 71 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
