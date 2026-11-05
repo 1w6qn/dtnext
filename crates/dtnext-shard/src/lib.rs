@@ -47,10 +47,11 @@ use persist::{
 };
 use persist::{
     OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_PRESET_NAME,
-    OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE, OP_CONFIRM_PRIVATE_DORM_INTIMACY,
+    OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE, OP_COMPLETE_UPGRADE_SPECIALIZATION,
+    OP_CONFIRM_PRIVATE_DORM_INTIMACY,
     OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
-    OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_WORKSHOP_DECOMPOSITION,
+    OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_WORKSHOP_DECOMPOSITION,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -89,6 +90,8 @@ pub struct ShardOptions {
     pub max_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
     pub snapshot_interval_ms: u64,
+    /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）。
+    pub specialization_time_zero: bool,
 }
 
 impl Default for ShardOptions {
@@ -98,6 +101,7 @@ impl Default for ShardOptions {
             package: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
+            specialization_time_zero: false,
         }
     }
 }
@@ -500,6 +504,22 @@ pub enum ShardRequest {
         cost: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #2：/building/upgradeSpecialization（WAL op=42）。
+    UpgradeSpecialization {
+        uid: String,
+        now: i64,
+        char_inst_id: Option<i64>,
+        skill_index: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/completeUpgradeSpecialization（WAL op=43）。
+    CompleteUpgradeSpecialization {
+        uid: String,
+        now: i64,
+        char_inst_id: Option<i64>,
+        target_skill: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -634,6 +654,7 @@ impl ShardRouter {
             let package = options.package.clone();
             let max_players = options.max_players_per_shard.max(1);
             let snapshot_interval_ms = options.snapshot_interval_ms;
+            let specialization_time_zero = options.specialization_time_zero;
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
                 .spawn(move || {
@@ -645,6 +666,7 @@ impl ShardRouter {
                         package,
                         max_players,
                         snapshot_interval_ms,
+                        specialization_time_zero,
                     )
                 })
                 .with_context(|| format!("spawn shard {id}"))?;
@@ -718,6 +740,7 @@ fn run_shard(
     package: Option<Arc<Package>>,
     max_players: usize,
     snapshot_interval_ms: u64,
+    specialization_time_zero: bool,
 ) {
     let mut worker = ShardWorker::new(
         seed,
@@ -726,6 +749,7 @@ fn run_shard(
         log_dir.as_deref(),
         id,
         snapshot_interval_ms,
+        specialization_time_zero,
     );
     let mut requested_shutdown = false;
     while let Ok(req) = rx.recv() {
@@ -1156,6 +1180,26 @@ fn run_shard(
                 let out = worker.accelerate_solution(&uid, now, &slot_id, cost);
                 let _ = reply.send(out);
             }
+            ShardRequest::UpgradeSpecialization {
+                uid,
+                now,
+                char_inst_id,
+                skill_index,
+                reply,
+            } => {
+                let out = worker.upgrade_specialization(&uid, now, char_inst_id, skill_index);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CompleteUpgradeSpecialization {
+                uid,
+                now,
+                char_inst_id,
+                target_skill,
+                reply,
+            } => {
+                let out = worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -1206,6 +1250,8 @@ struct ShardWorker {
     store: Option<ShardStore>,
     /// 自动快照间隔；None = 禁用自动快照（关停时仍会写最终快照）。
     snapshot_interval: Option<Duration>,
+    /// 专精训练是否即时完成（只影响新请求；重放按 WAL payload 里的 instant 字段）。
+    specialization_time_zero: bool,
 }
 
 impl ShardWorker {
@@ -1216,6 +1262,7 @@ impl ShardWorker {
         log_dir: Option<&std::path::Path>,
         shard_id: usize,
         snapshot_interval_ms: u64,
+        specialization_time_zero: bool,
     ) -> Self {
         let mut store = None;
         if let Some(log_dir) = log_dir {
@@ -1294,6 +1341,7 @@ impl ShardWorker {
             synthesis_seq: 0,
             store,
             snapshot_interval,
+            specialization_time_zero,
         }
     }
 
@@ -1968,6 +2016,61 @@ impl ShardWorker {
         };
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.accelerate_solution_response(now, slot_id, cost, formula.as_ref())
+    }
+
+    /// 模块 #2：/building/upgradeSpecialization（开始/即时完成专精训练；WAL op=42）。
+    fn upgrade_specialization(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: Option<i64>,
+        skill_index: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let instant = self.specialization_time_zero;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "skillIndex": skill_index,
+            "instant": instant,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_SPECIALIZATION, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_specialization_response(
+            now,
+            char_inst_id,
+            skill_index,
+            instant,
+            package.as_deref(),
+        )
+    }
+
+    /// 模块 #2：/building/completeUpgradeSpecialization（领取已完成的专精；WAL op=43）。
+    fn complete_upgrade_specialization(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: Option<i64>,
+        target_skill: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "targetSkill": target_skill,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_COMPLETE_UPGRADE_SPECIALIZATION, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.complete_upgrade_specialization_response(
+            now,
+            char_inst_id,
+            target_skill,
+            package.as_deref(),
+        )
     }
 
     fn use_item(
@@ -3415,6 +3518,63 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay accelerateSolution failed; skipping"
+                );
+            }
+        }
+        OP_UPGRADE_SPECIALIZATION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let char_inst_id = payload.get("charInstId").and_then(serde_json::Value::as_i64);
+            let skill_index = payload.get("skillIndex").and_then(serde_json::Value::as_i64);
+            let instant = payload
+                .get("instant")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let request = dtnext_rules::UpgradeRequest {
+                char_inst_id,
+                skill_index,
+                target_level: None,
+            };
+            if let Err(err) = dtnext_rules::upgrade_specialization(
+                state,
+                package,
+                record.ts,
+                &request,
+                instant,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay upgradeSpecialization failed; skipping"
+                );
+            }
+        }
+        OP_COMPLETE_UPGRADE_SPECIALIZATION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload.get("charInstId").and_then(serde_json::Value::as_i64);
+            let target_skill = payload.get("targetSkill").and_then(serde_json::Value::as_i64);
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::complete_upgrade_specialization(
+                state,
+                &**package,
+                record.ts,
+                char_inst_id,
+                target_skill,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay completeUpgradeSpecialization failed; skipping"
                 );
             }
         }
@@ -4889,6 +5049,85 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::accelerate_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/upgradeSpecialization（规则拒绝时返回空 delta，状态不变）。
+    fn upgrade_specialization_response(
+        &mut self,
+        now: i64,
+        char_inst_id: Option<i64>,
+        skill_index: Option<i64>,
+        instant: bool,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = match package {
+            Some(package) => {
+                let request = dtnext_rules::UpgradeRequest {
+                    char_inst_id,
+                    skill_index,
+                    target_level: None,
+                };
+                dtnext_rules::upgrade_specialization(&mut self.player, package, now, &request, instant)
+                    .map_err(ShardError::from)?
+            }
+            None => dtnext_rules::SpecUpgradeOutcome {
+                reject: Some(dtnext_rules::SpecReject::NoCondition),
+                ..dtnext_rules::SpecUpgradeOutcome::default()
+            },
+        };
+        tracing::info!(
+            applied = outcome.applied,
+            reject = ?outcome.reject,
+            char_inst_id = outcome.char_inst_id,
+            target_skill = outcome.target_skill,
+            target_level = outcome.target_level,
+            instant = outcome.instant,
+            complete_time = outcome.complete_time,
+            "upgradeSpecialization"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_specialization_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/completeUpgradeSpecialization（规则拒绝时返回空 delta）。
+    fn complete_upgrade_specialization_response(
+        &mut self,
+        now: i64,
+        char_inst_id: Option<i64>,
+        target_skill: Option<i64>,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = match package {
+            Some(package) => dtnext_rules::complete_upgrade_specialization(
+                &mut self.player,
+                package,
+                now,
+                char_inst_id,
+                target_skill,
+            )
+            .map_err(ShardError::from)?,
+            None => dtnext_rules::SpecCompleteOutcome {
+                reject: Some(dtnext_rules::SpecReject::NoCondition),
+                ..dtnext_rules::SpecCompleteOutcome::default()
+            },
+        };
+        tracing::info!(
+            applied = outcome.applied,
+            reject = ?outcome.reject,
+            char_inst_id = outcome.char_inst_id,
+            target_skill = outcome.target_skill,
+            settled_level = outcome.settled_level,
+            wisdom_points = outcome.wisdom_points,
+            "completeUpgradeSpecialization"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::complete_upgrade_specialization_body(part.as_bytes())),
             gzip: false,
         })
     }

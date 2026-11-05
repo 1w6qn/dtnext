@@ -95,6 +95,12 @@ pub const OP_EDIT_LOCK_QUEUE: u16 = 40;
 /// 模块 #2：/building/accelerateSolution（payload = {slotId,cost?}，ts=请求 now）。
 pub const OP_ACCELERATE_SOLUTION: u16 = 41;
 
+/// 模块 #2：/building/upgradeSpecialization（payload = {charInstId,skillIndex,instant}）。
+pub const OP_UPGRADE_SPECIALIZATION: u16 = 42;
+
+/// 模块 #2：/building/completeUpgradeSpecialization（payload = {charInstId,targetSkill}）。
+pub const OP_COMPLETE_UPGRADE_SPECIALIZATION: u16 = 43;
+
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

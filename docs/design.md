@@ -978,8 +978,24 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > `completeWorkTime=now`。契约 `contract-gen` 新增字段类型 `json` / `bool`（`serde_json::Value` / `bool`，accessor
 > `json`/`required_json`/`bool`/`required_bool`，`bool` 接受 true/false 与 0/1；这两类不支持 value 校验）。5 个写端点各占
 > 一个 WAL op（OP_CHANGE_PRESET_NAME=37 … OP_ACCELERATE_SOLUTION=41）。
-> 剩余 **13** 个 building POST 服务码（干员特殊化 upgradeSpecialization / completeUpgradeSpecialization，
-> 留言板与访客社交等依赖好友系统的端点）与事件驱动缓存失效属后续切片。
+> 第四十一切片干员特殊化：`upgradeSpecialization`（202）与 `completeUpgradeSpecialization`（202）的规则层在
+> `crates/dtnext-rules/src/specialization.rs`——档位数据读 `character_table.Characters[charId].Skills[i].SpecializeLevelUpData[L-1]`
+> 的 `LvlUpTime` / `LevelUpCost`（`enum__Torappu_ItemType`，GOLD 走 `status.gold`） / `UnlockCond.Phase`。门控顺序：
+> 技能 `unlock=1` → `specializeLevel<3` → `evolvePhase>=2` → `mainSkillLvl>=7` → 档位配置存在 → `phase>=UnlockCond.Phase`
+> → 训练室定位（优先该干员已占的训练位，其次空位）→ 同室他人 `state=1` 拒绝 → 档位 ≤ 房间 `roomSlots[slot].level`
+> → 材料足额（扣费发生在起训）→ 武道判定；任一失败 202 + 空 delta（`SpecReject` 只进日志）。起训写
+> `skill.state=1/completeUpgradeTime=now+LvlUpTime`、`trainee{charInstId,state:1,targetSkill,processPoint:0,speed:1,maxPoint}`、
+> `trainer.state=1`、`lastUpdateTime`；`completeUpgradeSpecialization` 先 `accrue_training` 再要求 `trainee.state==2`
+> （否则空 delta），结算 `specializeLevel+1;state=0;completeUpgradeTime=-1` 并复位 trainee/trainer 到 WAITING(3)、
+> `targetSkill=-1`。`accrue_training` 只推进 `state==1` 的 TRAINING 槽位（`processPoint += elapsed × speed`），到顶写
+> `state=2` 并把 `processPoint` 钉在 `maxPoint`；已接入 `/building/sync` tick（与被动/贸易结算同序）。武道
+> （`train_spd_bd&reduceTime`）：教官未涣散 + `buff.reduceTimeBd.cnt>=3` + 目标职业匹配 `buff.targets[0]` + 目标 1 级
+> → 立即完成并清 `cnt=0/activated=false/reset=true`；每次完成训练按档位加点（1/2/3 → +1/+2/+3，上限 3，对齐
+> `mastery.ts::accumulateWisdom`）并写 `fulltime=true`、`activated = cnt>=3`。默认按时长训练，配置项 `specialization_time_zero` 仅供本地即时完成验证，
+> WAL payload 显式记 `instant` 使重放与配置解耦。WAL 记 OP_UPGRADE_SPECIALIZATION=42 / OP_COMPLETE_UPGRADE_SPECIALIZATION=43。
+> 已知取舍：训练加速（协助位 +5%、`train_spd_reduceTime` 满 5 小时 −50%、`train_spd&profession` 职业加速）未实现，
+> 时长按官方 `LvlUpTime` 计，客户端只读服务端下发的 `completeUpgradeTime/maxPoint`，表现一致但训练偏慢。
+> 剩余 **11** 个 building POST 服务码（留言板与访客社交等依赖好友系统的端点）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 

@@ -684,10 +684,36 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     lockQueue / diyPresetSolutions / comfort 570 / labor 208 / remain 72 / output 27 / processPoint 0；
     单次 1-3ms（冻结时钟、进程内分片往返）。
 
-- 尚未做：干员特殊化（upgradeSpecialization / completeUpgradeSpecialization）、留言板与访客社交
+- 第四十一切片：干员特殊化 2 个端点（`dtnext-rules::specialization`，语义对齐 DoctorateTs
+  `building/logic/construction.ts` 与 `building/mastery.ts`）：
+  - `upgradeSpecialization`（202，body `{charInstId,skillIndex?}` 默认 1 级）：门控顺序为技能已解锁 → `specializeLevel<3`
+    → `evolvePhase>=2` → `mainSkillLvl>=7` → 该档位存在 `SpecializeLevelUpData` → `phase>=UnlockCond.Phase`
+    → 训练室定位 → 同室他人 `state=1` 拒绝 → 档位 ≤ 房间等级 → 材料足额（按 `LevelUpCost` 扣）→ 武道判定 →
+    写 `skill.state=1/completeUpgradeTime=now+LvlUpTime` 与 `trainee{charInstId,state:1,targetSkill,processPoint:0,
+    speed:1,maxPoint}`、`trainer.state=1`、`lastUpdateTime`；任何一个门控失败都是 202 + 空 delta（`SpecReject` 只进日志）；
+  - `completeUpgradeSpecialization`（202，空 body）：先 `accrue_training` 结算到 now（等价客户端先 sync），再要求
+    `trainee.state==2`（未完成/他人训练一律空 delta），结算 `specializeLevel+1;state=0;completeUpgradeTime=-1`，
+    trainee/trainer 复位 WAITING(3)、`targetSkill=-1`；武道按本次档位加点（1/2/3 级 +1/+2/+3，上限 3）；
+  - 训练进度：`accrue_training` 只推进 TRAINING 里 `state==1` 的槽位（`processPoint += elapsed × speed`），到顶写
+    `state=2` 且把 `processPoint` **钉在 maxPoint**（避免 28801/28800 溢出值），已接入 `/building/sync` 的 tick；
+  - 武道（`train_spd_bd&reduceTime`）：教官未涣散 + 累计 `buff.reduceTimeBd.cnt` 满 3 + 目标职业匹配
+    `buff.targets[0]` + 目标 1 级 → 立即完成并清 `cnt=0/activated=false/reset=true`；默认按时长训练，
+    配置 `specialization_time_zero=true` 可即时完成（仅供本地验证；WAL payload 显式记录 `instant`，重放与配置解耦）；
+  - 契约 58 → **60** 端点：2 条 `type_source:"internal"`，生成 2 个 handler / 请求体 / `*_body`，客户端服务码覆盖
+    56 → **58** 个（building 64 个里已实现 51 → **53** 个），`RESPONSE_COUNT` 54 → 56；
+  - WAL：`OP_UPGRADE_SPECIALIZATION=42` / `OP_COMPLETE_UPGRADE_SPECIALIZATION=43`（upgrade 记
+    `{charInstId,skillIndex,instant}`，complete 记 `{charInstId,targetSkill}`）；
+  - 验证：真实存档（char 253 `char_4087_ines` 精二 7 级技能，训练室 slot_13 教官 129）——instant 路径
+    `{"charInstId":253,"skillIndex":2}` 连发三次 → 专一/二/三，`3303` 9999→9991→9979→9964、第二次 `30064` 9995，
+    第四次空 delta（MaxLevel），未知 charInstId 空 delta；按时长路径起训 → `state=1,completeUpgradeTime=1700028800`、
+    `trainee{maxPoint:28800}`，训练中 complete 空 delta，kill -9 后同一 WAL 重启（snapshot_interval_ms=0）重放 1 条记录，
+    `/building/sync`（时钟 +28801s）把 trainee 推到 `state=2` 且 `processPoint=28800`，complete → 专一、trainee/trainer
+    复位、材料只在起训时扣一次；武道用构造种子（教官 `char_4121_zuole` 精二 + 近卫 `char_010_chen` inst160）验证
+    `cnt 3→0/activated=false/reset=true` 且同请求 `instant=true`；畸形 body 400 BAD_REQUEST、无 secret 401。
+- 尚未做：留言板与访客社交
   （confirmMessageBoardReward / getMessageBoardContent / getOthersMessageBoardContent / getRecentVisitors / sendEmoji /
   startInfoShare / getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等（依赖好友系统），
-  参考实现共 64 个 building POST 服务码，现已实现 51 个（剩 13 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
+  参考实现共 64 个 building POST 服务码，现已实现 53 个（剩 11 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1268,6 +1294,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   （lockPos → 宿舍 `lockQueue`，旧形态 → `presetQueues[].locked`，均 fail-closed）、`accelerateSolution`
   （cost×180×(1+speed) 推进度，缺省立即完成 1 个方案）；WAL OP_CHANGE_PRESET_NAME=37 … OP_ACCELERATE_SOLUTION=41，
   服务码覆盖 51→56（building 46→51）；真实存档逐端点验证（comfort 5000→570、labor 225→208）+ 重启 WAL 重放一致
+- [x] 第四十一切片（M2：干员特殊化）：2 个端点 —— `upgradeSpecialization`（技能/精英/技能等级/档位/房间/材料门控 +
+  起训写 trainee.maxPoint 与 completeUpgradeTime）、`completeUpgradeSpecialization`（先 accrue 再结算，未完成空 delta）；
+  武道 `train_spd_bd&reduceTime` 满 3 点 + 近卫 + 目标 1 级 → 立即完成并清点数；WAL OP_UPGRADE_SPECIALIZATION=42 /
+  OP_COMPLETE_UPGRADE_SPECIALIZATION=43；服务码覆盖 56→58（building 51→53）；真实存档验证专一/二/三与 WAL 重放
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1276,8 +1306,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：干员特殊化（upgradeSpecialization/completeUpgradeSpecialization）与依赖好友系统的留言板/访客社交
-  → 事件驱动缓存失效
+- [ ] M2 后续：依赖好友系统的留言板/访客社交 → 事件驱动缓存失效
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），

@@ -74,6 +74,8 @@ pub enum Handler {
     CleanRoomSlot,
     /// `complete-upgrade-room`
     CompleteUpgradeRoom,
+    /// `complete-upgrade-specialization`
+    CompleteUpgradeSpecialization,
     /// `confirm-private-dorm-intimacy`
     ConfirmPrivateDormIntimacy,
     /// `degrade-room`
@@ -138,6 +140,8 @@ pub enum Handler {
     UpgradeDiyLevel,
     /// `upgrade-room`
     UpgradeRoom,
+    /// `upgrade-specialization`
+    UpgradeSpecialization,
     /// `use-one-preset-queue`
     UseOnePresetQueue,
     /// `workshop-decomposition`
@@ -172,7 +176,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 58;
+pub const ENDPOINT_COUNT: usize = 60;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -196,6 +200,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/changeStrategy", path: "/building/changeStrategy", method: Method::Post, request: Some("BuildingTradingChangeStrategyRequest"), response: "BuildingTradingChangeStrategyResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeStrategy), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/cleanRoomSlot", path: "/building/cleanRoomSlot", method: Method::Post, request: Some("BuildingCleanRoomRequest"), response: "BuildingCleanRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CleanRoomSlot), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/completeUpgradeRoom", path: "/building/completeUpgradeRoom", method: Method::Post, request: Some("BuildingUpgradeCompleteRoomRequest"), response: "BuildingUpgradeCompleteRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/completeUpgradeSpecialization", path: "/building/completeUpgradeSpecialization", method: Method::Post, request: Some("CompleteUpgradeSpecializationRequest"), response: "CompleteUpgradeSpecializationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeSpecialization), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/confirmPrivateDormIntimacy", path: "/building/confirmPrivateDormIntimacy", method: Method::Post, request: Some("BuildingPayloadConfirmPrivateDormIntimacyRequest"), response: "BuildingPayloadConfirmPrivateDormIntimacyResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmPrivateDormIntimacy), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/degradeRoom", path: "/building/degradeRoom", method: Method::Post, request: Some("BuildingDegradeRoomRequest"), response: "BuildingDegradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DegradeRoom), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/deleteOrder", path: "/building/deleteOrder", method: Method::Post, request: Some("BuildingTradingDeleteOrderRequest"), response: "BuildingTradingDeleteOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::DeleteOrder), auth: true, client_surface: true, client_types: true },
@@ -228,6 +233,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/takeClueFromBoard", path: "/building/takeClueFromBoard", method: Method::Post, request: Some("BuildingMeetingClueTakeClueFromBoardRequest"), response: "BuildingMeetingClueTakeClueFromBoardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TakeClueFromBoard), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/upgradeDiyLevel", path: "/building/upgradeDiyLevel", method: Method::Post, request: Some("BuildingUpgradeDiyLevelRequest"), response: "BuildingUpgradeDiyLevelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeDiyLevel), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/upgradeRoom", path: "/building/upgradeRoom", method: Method::Post, request: Some("BuildingUpgradeRoomRequest"), response: "BuildingUpgradeRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/upgradeSpecialization", path: "/building/upgradeSpecialization", method: Method::Post, request: Some("UpgradeSpecializationRequest"), response: "UpgradeSpecializationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSpecialization), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/useOnePresetQueue", path: "/building/useOnePresetQueue", method: Method::Post, request: Some("BuildingUsePresetQueueRequest"), response: "BuildingUsePresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::UseOnePresetQueue), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopDecomposition", path: "/building/workshopDecomposition", method: Method::Post, request: Some("BuildingWorkshopDecompositionRequest"), response: "BuildingWorkshopDecompositionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopDecomposition), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
@@ -324,7 +330,7 @@ pub mod surface {
         ServiceCode { code: "BUILDING_CHANGE_STRATEGY", path: "/building/changeStrategy", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_CLEAN_ROOM_SLOT", path: "/building/cleanRoomSlot", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_UPGRADE_COMPLETE_ROOM", path: "/building/completeUpgradeRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "BUILDING_FINISH_UPDATE_SKILL", path: "/building/completeUpgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_FINISH_UPDATE_SKILL", path: "/building/completeUpgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_CONFIRM_MESSAGE_BOARD_REWARD", path: "/building/confirmMessageBoardReward", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_CONFIRM_PRIVATE_DORM_INTIMACY", path: "/building/confirmPrivateDormIntimacy", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DEGRADE_ROOM", path: "/building/degradeRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -366,7 +372,7 @@ pub mod surface {
         ServiceCode { code: "BUILDING_TAKE_CLUE_FROM_BOARD", path: "/building/takeClueFromBoard", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_DEGRADE_DIY_ROOM", path: "/building/upgradeDiyLevel", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_UPGRADE_ROOM", path: "/building/upgradeRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "BUILDING_UPDATE_SKILL", path: "/building/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_UPDATE_SKILL", path: "/building/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_USE_PRESET_QUEUE", path: "/building/useOnePresetQueue", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_VISIT_BUILDING", path: "/building/visitBuilding", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "SOCIAL_VISIT_BUILDING", path: "/building/visitBuilding", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -1449,6 +1455,20 @@ pub mod request {
         }
     }
 
+    /// /building/completeUpgradeSpecialization 的请求体（CompleteUpgradeSpecializationRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CompleteUpgradeSpecializationRequest {
+    }
+
+    impl CompleteUpgradeSpecializationRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /building/confirmPrivateDormIntimacy 的请求体（BuildingPayloadConfirmPrivateDormIntimacyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingPayloadConfirmPrivateDormIntimacyRequest {
@@ -1992,6 +2012,27 @@ pub mod request {
         }
     }
 
+    /// /building/upgradeSpecialization 的请求体（UpgradeSpecializationRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UpgradeSpecializationRequest {
+        pub char_inst_id: Option<i64>,
+        pub skill_index: Option<i64>,
+        pub target_level: Option<i64>,
+    }
+
+    impl UpgradeSpecializationRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.i64(&["charInstId"])?,
+                skill_index: body.i64(&["skillIndex"])?,
+                target_level: body.i64(&["targetLevel"])?,
+            })
+        }
+    }
+
     /// /building/useOnePresetQueue 的请求体（BuildingUsePresetQueueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingUsePresetQueueRequest {
@@ -2200,6 +2241,13 @@ pub mod response {
 
     /// /building/completeUpgradeRoom 的响应体（成功状态 202）。
     pub fn complete_upgrade_room_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /building/completeUpgradeSpecialization 的响应体（成功状态 202）。
+    pub fn complete_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -2439,6 +2487,13 @@ pub mod response {
         ])
     }
 
+    /// /building/upgradeSpecialization 的响应体（成功状态 202）。
+    pub fn upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /building/useOnePresetQueue 的响应体（成功状态 202）。
     pub fn use_one_preset_queue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -2470,5 +2525,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 54;
+    pub const RESPONSE_COUNT: usize = 56;
 }

@@ -1917,3 +1917,58 @@ saveDiyPresetSolution）、`manufacture.ts:287`（changeDiySolution）与 `tradi
 - 成本：单次请求 1-3ms（冻结时钟、进程内分片往返）；方案/锁定/加速都只写叶子路径，不重编码 190KB building。
 - 已知取舍：`changeDiySolution` 的 comfort 只按 `FurnitureIndex` 求和（不校验家具是否拥有——参考实现同样不校验）；
   `saveDiyPresetSolution` 未知家具选择静默 no-op（不落键），而非参考实现的 400 FURNITURE_UNKNOWN——可恢复的客户端输入不当作致命错误。
+
+## 第四十一切片：干员特殊化（2 端点）
+
+补齐 building 里不依赖好友系统的最后两个服务码：`upgradeSpecialization` / `completeUpgradeSpecialization`。
+参考实现：`D:/develop/DoctorateTs/app/game/modules/building/logic/construction.ts`（起训与领取）与
+`building/mastery.ts`（`getSpecCond` / `wisdomRule` / `accumulateWisdom`）。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/specialization.rs`（新） | `spec_cond` 读 `SpecializeLevelUpData[L-1]`（LvlUpTime / LevelUpCost / UnlockCond.Phase）；`upgrade_specialization` 依次门控技能解锁→专精等级→精英化→技能等级→档位配置→phase→房间→他人训练→房间等级→材料，再走武道或写起训状态；`complete_upgrade_specialization` 先 accrue 再要求 `trainee.state==2` 结算并复位；写入只走标量叶子，技能数组整体读改写 |
+| `crates/dtnext-rules/src/accrue.rs` | 新增 `accrue_training`（只推进 `state==1` 的 TRAINING：`processPoint += elapsed×speed`，到顶 `state=2` 且把进度钉在 `maxPoint`） |
+| `crates/dtnext-rules/src/lib.rs` | 导出 `accrue_training` 与 specialization 的公开类型 |
+| `crates/dtnext-shard/src/persist.rs` | `OP_UPGRADE_SPECIALIZATION=42`、`OP_COMPLETE_UPGRADE_SPECIALIZATION=43` |
+| `crates/dtnext-shard/src/lib.rs` | 2 个 `ShardRequest` 变体与 worker（先 `player_mut` → WAL → 规则层）、重放分支；`ShardOptions.specialization_time_zero` 逐层传递 |
+| `crates/dtnext-shard/src/building.rs` | sync tick 在被动/贸易之后跑 `accrue_training` 并计入 changed |
+| `crates/dtnext-net/src/server.rs` | 2 个 Handler（parse 失败 400，规则拒绝仍 202 空 delta） |
+| `crates/dtnext-core/src/config.rs` + `crates/dtnext-bin/src/main.rs` | 配置项 `specialization_time_zero`（默认 false，仅本地即时完成验证） |
+| `contracts/endpoints.json` | 58 → **60** 端点；服务码覆盖 56 → **58**（building 51 → 53）；`RESPONSE_COUNT` 54 → 56 |
+
+### 行为验证（真实存档 + 真实内容包 + 真实 HTTP）
+
+真实存档事实：char 253 = `char_4087_ines`（精二、mainSkillLvl 7、skills[2]=`skchr_ines_3` 专 0），训练室 `slot_13`
+（Lv3，`charInstIds=[129,253]`，教官 129=`char_362_saga`）。为了让 1 级档位材料足额，种子把 inventory 全量置 9999。
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `completeUpgradeSpecialization`（无训练） | 202 空 delta，日志 `reject=Some(NoSkill)` | 通过 |
+| `upgradeSpecialization {charInstId:253,skillIndex:2}` ×3（instant=true） | 202、专 1/2/3、`state=0/cwt=-1`、`3303` 9999→9991→9979→9964、第二次 `30064` 9995 | 通过 |
+| 第四次 / 未知 charInstId / `{charInstId:"x"}` | 202 空 delta（MaxLevel）/ 202 空 delta（NoChar）/ 400 BAD_REQUEST | 通过 |
+| 按时长起训（instant=false） | `state=1,completeUpgradeTime=1700028800`、`trainee{state:1,targetSkill:2,processPoint:0,speed:1,maxPoint:28800}`、`trainer.state=1`、`3303` 9991 | 通过 |
+| 训练中调 complete | 202 空 delta（`trainee.state!=2`） | 通过 |
+| kill -9 → 同 WAL 重启（snapshot_interval_ms=0） | 重放 1 条记录（`pending_records=1`），时钟 +28801s 后 `/building/sync` → `trainee.state=2, processPoint=28800` | 通过 |
+| 随后 complete | 202、`specializeLevel=1,state=0,cwt=-1`、trainee/trainer 复位 `state=3/targetSkill=-1`、材料不二次扣 | 通过 |
+| 武道（构造种子：教官 `char_4121_zuole` 精二 + 近卫 `char_010_chen` inst160，`reduceTimeBd.cnt=3`） | 202、`instant=true`、专 1、`buff.reduceTimeBd={cnt:0,activated:false,reset:true}`；随后同一技能可继续起训专二 | 通过 |
+| 武道累计（同种子 `cnt=2`，按时长起训 → 崩溃重启 → sync → complete） | 202、专 1、`buff.reduceTimeBd={cnt:3,activated:true,fulltime:true}`（按完成档位 +1 并封顶） | 通过 |
+| 畸形 body / 无 secret | 400 BAD_REQUEST / 401 | 通过 |
+
+武道在真实存档上无法触发：全表只有 `char_4121_zuole` 持有 `train_spd_bd&reduceTime`（targets=`WARRIOR`），
+而真实存档的训练教官是 `char_362_saga`（只有 `train_spd&profession[010]/[110]`）；因此武道用「种子替换教官
++ 近卫训练对象」的方式验证。首轮构造种子漏了把教官 `evolvePhase` 置 2，buff 未解锁导致按时长起训（`instant=false`），
+修正后通过——说明门控与技能解锁条件是真实生效的。
+
+### 验证与成本
+
+- 手工验证（真实存档 + 真实内容包 + 真实 HTTP）：instant / 按时长两条路径、门控拒绝、材料扣减、训练进度到顶、
+  WAL 崩溃重放与领取、武道立即完成、畸形与鉴权。
+- `cargo build --workspace --all-targets` 0 warning；生成器 `contract-gen: up to date (60 endpoints, 348 service codes, 58 covered)`。
+- 成本：单次请求 1-3ms（冻结时钟、进程内分片往返）；只写 `troop.chars` 单角色技能数组与 TRAINING 房间的少量
+  标量叶子，不触碰 190KB building 整段重编码。
+- 已知取舍：训练时长不做任何加速（协助位 +5%、`train_spd_reduceTime` 满 5 小时 −50%、`train_spd&profession`
+  职业加成均未实现），按官方 `LvlUpTime` 计时；客户端只读服务端下发的 `maxPoint/completeUpgradeTime`，表现一致
+  但训练偏慢。武道累计按 `mastery.ts::accumulateWisdom` 的「完成档位加点」（+1/+2/+3，上限 3），
+  累计时同步 `fulltime=true`、`activated=cnt>=3`（与参考实现一致）。
