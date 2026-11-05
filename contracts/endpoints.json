@@ -629,6 +629,50 @@
       "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
     },
     {
+      "service": "building/setPrivateDormOwner",
+      "path": "/building/setPrivateDormOwner",
+      "method": "POST",
+      "request": "BuildingPayloadSetPrivateDormOwnerRequest",
+      "response": "BuildingPayloadSetPrivateDormOwnerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "slot_id", "wire": ["slotId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "char_ins_id", "wire": ["charInsId"], "ty": "i64", "required": false, "source": "client" },
+          { "name": "char_inst_id", "wire": ["charInstId"], "ty": "i64", "required": false, "source": "compat" }
+        ]
+      },
+      "handler": "set-private-dorm-owner",
+      "auth": true,
+      "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
+    },
+    {
+      "service": "building/cleanRoomSlot",
+      "path": "/building/cleanRoomSlot",
+      "method": "POST",
+      "request": "BuildingCleanRoomRequest",
+      "response": "BuildingCleanRoomResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "room_slot_id", "wire": ["roomSlotId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "clean-room-slot",
+      "auth": true,
+      "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
+    },
+    {
       "service": "building/setBuildingAssist",
       "path": "/building/setBuildingAssist",
       "method": "POST",

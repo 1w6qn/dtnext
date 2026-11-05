@@ -74,6 +74,12 @@ pub const OP_DEGRADE_ROOM: u16 = 11;
 pub const OP_WORKSHOP_SYNTHESIS: u16 = 19;
 pub const OP_BUY_LABOR: u16 = 20;
 
+/// 模块 #2：/building/setPrivateDormOwner（payload = {slotId,charInstId?}，ts=请求 now）。
+pub const OP_SET_PRIVATE_DORM_OWNER: u16 = 21;
+
+/// 模块 #2：/building/cleanRoomSlot（payload = {roomSlotId}，ts=请求 now）。
+pub const OP_CLEAN_ROOM_SLOT: u16 = 22;
+
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";
 /// 冷存储文件名。

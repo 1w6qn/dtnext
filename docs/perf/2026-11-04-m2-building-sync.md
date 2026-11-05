@@ -1695,3 +1695,41 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 - 成本：一次购买 = 一次 `roomSlots` 遍历（48 槽）+ 三个字段读写，HTTP 端到端 19ms（含进程内分片往返与 gzip 解码路径）。
   `mood_bench`（release、真实存档）0.491 / 0.495 ms/op，落在历史噪声带 `0.276–0.477` 上沿；本切片不触碰心情引擎
   热路径（新模块只在 `/building/buyLabor` 上调用），差异按整机负载解释。
+
+## 第三十六切片：宿舍指派 / 清空（`/building/setPrivateDormOwner`、`/building/cleanRoomSlot`）
+
+### 问题
+
+客户端「宿舍」页的换宿与清床分别走 `/building/setPrivateDormOwner` 与 `/building/cleanRoomSlot`；此前未实现，
+私有宿舍（`building.rooms.PRIVATE`）的主人改动无法落库。参考实现 `building/logic/dorm.ts` 是权威口径。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/housing.rs` | 新增 `set_private_dorm_owner`（房间 owners + 新/旧主人 privateRooms 三向同步）与 `clean_room_slot`（charInstIds 全置 -1 后重算 changeScale） |
+| `contracts/type-overrides.json` | 第 6 条手工覆盖：服务码路径 `cleanRoomSlot` 保留 Slot 而 CS 类名 `BuildingCleanRoomRequest/Response` 没有，word-boundary 后缀匹配不命中 |
+| `contracts/endpoints.json` | 两条 client-observed delta 端点；`charInstId` 为主拼写、`charInsId` 标 `source: client` 兼容，生成 `set_private_dorm_owner_body` / `clean_room_slot_body` 与两个 Handler |
+| `crates/dtnext-shard` | `OP_SET_PRIVATE_DORM_OWNER = 21` / `OP_CLEAN_ROOM_SLOT = 22`；WAL 先记 payload 再执行，重放幂等 |
+| `crates/dtnext-net/src/server.rs` | 两个 Handler → `ShardRequest::SetPrivateDormOwner` / `CleanRoomSlot`，两者都 200（reject 只 warn 回空 delta） |
+
+### 行为验证（真实存档 + 真实内容包）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| slot_47 主人 1 → 81 | owners=[81]、char1 privateRooms=[]、slot_41 owners=[]、char81 privateRooms=["slot_47"] | 通过 |
+| 同上重复提交 / slot_999 / 缺 charInstId | 200 空 delta、`to_bytes()` 不变 | 通过 |
+| slot_44（owners=[-1]）指派 81 | owners=[81]，不触碰无关干员 | 通过 |
+| slot_28 清空（5 人） | charInstIds 全 -1，char27 changeScale 405 → 0 | 通过 |
+| HTTP：`{"slotId":"slot_47","charInsId":81}` | 200 identity 无 ts，delta 三向同步，syncData 持久化，32ms | 通过 |
+| HTTP：compat `{"slotId":"slot_44","charInstId":81}` | slot_44 owners=[81]，35ms | 通过 |
+| HTTP：5 种 set 畸形 / 4 种 clean 畸形 / 两路径无 secret | 400 BAD_REQUEST / 401 | 通过 |
+
+### 测试与成本
+
+- `crates/dtnext-rules/tests/housing.rs`（8）、`crates/dtnext-shard/tests/housing.rs`（5，含崩溃重放）、
+  `crates/dtnext-net/tests/housing_http.rs`（6）；`smoke-building.ps1` 第十九段。
+- 全仓 **437 passed / 0 failed / 75 suites**；`cargo build --workspace --all-targets` 0 warning。
+- 成本：一次指派 = 至多 48 槽扫描 + 2 个干员对象读写；HTTP 端到端 32ms / 35ms（含进程内分片往返）。
+  `mood_bench`（release、真实存档）两次 0.524 / 0.339 ms/op——首测与阶段内其他负载重叠，复测落在历史噪声带
+  `0.276–0.477` 内；本切片不在心情热路径上。

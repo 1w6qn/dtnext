@@ -561,9 +561,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 验证：真实存档（labor 225/225、ap 853、中枢 5 级）`{"costAp":10}` → 200 identity 无 ts、delta 仅 `status.ap=843`
     （满仓不再写 labor），syncData 持久化；理智不足与 `{}` 空增量；4 种畸形 body 400 BAD_REQUEST、无 secret 401，
     单次 19ms；测试 rules 6 + 分片 3 + HTTP 4。
+- 第三十六切片：宿舍指派 `POST /building/setPrivateDormOwner` + 清空 `POST /building/cleanRoomSlot`
+  （`dtnext-rules::housing`，语义对齐 DoctorateTs `building/logic/dorm.ts`）：
+  - `setPrivateDormOwner {slotId, charInsId?, charInstId?}`（`charInstId` 是兼容拼写，两个名字都收，都缺 → 200 空 delta）；
+    私有宿舍 `rooms.PRIVATE` 必须有该 slot，否则只 warn 回空 delta；成功时 `room.owners = [charInstId]`、该干员
+    `chars[].privateRooms = [slotId]`，同时把旧主人从 privateRooms 摘掉、把新主人在**其它**私人宿舍的残留清掉
+    （参考实现是 `filter(r!==slotId)+append`，会把已清空的旧宿舍继续挂在 privateRooms 上，按「一干员一私人宿舍」改进）；
+  - `cleanRoomSlot {roomSlotId}`：`charInstIds` 全置 -1 并立即 `recompute_char_scales`（参考实现不重算，本项目
+    changeScale 是服务端权威字段），槽位不存在 → 空 delta；
+  - 响应 `{"playerDataDelta":{...}}`（identity、无 ts），WAL 记 OP_SET_PRIVATE_DORM_OWNER=21 / OP_CLEAN_ROOM_SLOT=22，
+    重放幂等；契约新增两条（client-observed、delta），`contract-gen` 生成 `set_private_dorm_owner_body` /
+    `clean_room_slot_body`，客户端服务码覆盖 23 → 25 个（building 64 个里已实现 19 个）；
+  - 验证：真实存档 slot_47 主人 1→81（owners/privateRooms 三向同步）、slot_28 清空后 char27 changeScale 405→0、
+    slot_999 与缺 charInstId 空 delta、syncData 持久化；单次 32ms / 35ms；测试 rules 8 + 分片 5 + HTTP 6。
 - 尚未做：其余房间交互端点（accelerateOrder/deliveryOrder/
-  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 17 个）、
-  宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
+  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 19 个）、
+  事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1124,6 +1137,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `ceil(buyCount/ratio)`、否则源石 1:10；`labor.value` 封顶 maxValue 且溢出照扣费；非法/余额不足 200 空 delta；
   真实存档 `{"costAp":10}` → `status.ap` 853→843、满仓 labor 不重写；WAL OP_BUY_LABOR=20，重放幂等；
   契约生成 `buy_labor_body`，服务码覆盖 22→23）；6 rules + 3 分片 + 4 HTTP 测试
+- [x] 第三十六切片（M2：宿舍指派/清空）：`/building/setPrivateDormOwner` 与 `/building/cleanRoomSlot`（`rooms.PRIVATE`
+  主人迁移三向同步：房间 owners + 新/旧主人 privateRooms，`charInstId`/`charInsId` 双拼写兼容；清空宿舍把 charInstIds
+  全置 -1 并重算 changeScale；未知槽位/缺 id 一律 200 空 delta；真实存档 slot_47 1→81、slot_28 清空后 char27
+  changeScale 405→0；WAL OP_SET_PRIVATE_DORM_OWNER=21 / OP_CLEAN_ROOM_SLOT=22 重放幂等；服务码覆盖 23→25）；
+  8 rules + 5 分片 + 6 HTTP 测试
 - [x] 第三十三切片（B：规则引擎）：宿舍恢复的资源点倍率（`dorm_rec_all&bd` 的「每有 N 点无声共鸣…额外 +Y」
   按全基建池 `floor(池/步长)×Y` 并入房间级加成，进 changeScale 与投影 `all`；cello 站入 `slot_9` → 13 点
   无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）；1 rules 测试
@@ -1139,9 +1157,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 3、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 13 + dorm_resource_recovery 1 + labor 6、
-  shard workshop_synthesis 6 + resource_point 3 + buy_labor 3、net workshop_synthesis_http 4 + buy_labor_http 4、contract 51
-  （全仓 **418 passed / 0 failed / 74 suites**，提交前实测）
+  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 13 + dorm_resource_recovery 1 + labor 6 + housing 8、
+  shard workshop_synthesis 6 + resource_point 3 + buy_labor 3 + housing 5、net workshop_synthesis_http 4 + buy_labor_http 4 + housing_http 6、contract 51
+  （全仓 **437 passed / 0 failed / 75 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -1153,7 +1171,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   第十七段合成（leo 新 uid）：formula1 ×3 1948→1942/0→3/gold −2400 + syncData + 第二单 1940/4/5726306、
   formula12（缺料）与 68（锁关）`results:null` 空 delta、6 种畸形 400、401；
   第十八段 buyLabor（mia 新 uid）：costAp10 19ms（200 identity 无 ts）ap 853→843 且满仓 labor 不重写、理智不足与 `{}` 空增量、
-  4 种畸形 400、401
+  4 种畸形 400、401；第十九段 housing（neo 新 uid）：setPrivateDormOwner slot_47 1→81 32ms（200 identity 无 ts，owners/
+  privateRooms 三向同步）+ syncData、重复/未知/缺 id 空 modified、兼容 charInstId → slot_44；cleanRoomSlot slot_28 35ms
+  （charInstIds -1×5 + chars.27 changeScale 0）、重复/未知空 modified；5+4 种畸形 400、两路径 401
   （startup 430-1230ms））
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms

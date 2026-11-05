@@ -5,6 +5,7 @@
 
 pub mod accrue;
 pub mod construction;
+pub mod housing;
 pub mod item;
 pub mod labor;
 pub mod manufacture;
@@ -26,6 +27,10 @@ pub use construction::{
     room_type_flag, upgrade_room, BuildCost, BuildCostItem, BuildReject, BuildRoomOutcome,
     CompleteOutcome, DegradeOutcome, DegradeReject, RoomPhase, UpgradeOutcome, UpgradeReject,
     ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
+};
+pub use housing::{
+    clean_room_slot, set_private_dorm_owner, CleanRoomOutcome, CleanRoomReject, DormReject,
+    SetDormOwnerOutcome,
 };
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};

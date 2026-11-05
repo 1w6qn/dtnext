@@ -180,10 +180,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(client, 23, "23 endpoints map to client service codes");
+        assert_eq!(client, 25, "25 endpoints map to client service codes");
         assert_eq!(
             surface::ALL.iter().filter(|code| code.implemented).count(),
-            23,
+            25,
             "every covered service code corresponds to an implemented endpoint"
         );
     }
@@ -211,11 +211,13 @@ mod tests {
                 "/building/buyLabor",
                 "/building/changeBGM",
                 "/building/changeManufactureSolution",
+                "/building/cleanRoomSlot",
                 "/building/completeUpgradeRoom",
                 "/building/degradeRoom",
             "/building/deletePresetQueue",
             "/building/editPresetQueue",
                 "/building/setBuildingAssist",
+                "/building/setPrivateDormOwner",
                 "/building/settleManufacture",
                 "/building/sync",
                 "/building/upgradeRoom",
@@ -1015,7 +1017,7 @@ mod tests {
     #[test]
     fn generated_response_bodies_match_the_legacy_wire_bytes() {
         use crate::encode::EMPTY_DELTA;
-        assert_eq!(response::RESPONSE_COUNT, 21);
+        assert_eq!(response::RESPONSE_COUNT, 23);
 
         let empty_delta = r#"{"playerDataDelta":{"modified":{},"deleted":{}}}"#;
         assert_eq!(response::assign_char_body(EMPTY_DELTA), empty_delta.as_bytes());
@@ -1029,6 +1031,14 @@ mod tests {
         );
         assert_eq!(
             response::buy_labor_body(EMPTY_DELTA),
+            empty_delta.as_bytes()
+        );
+        assert_eq!(
+            response::set_private_dorm_owner_body(EMPTY_DELTA),
+            empty_delta.as_bytes()
+        );
+        assert_eq!(
+            response::clean_room_slot_body(EMPTY_DELTA),
             empty_delta.as_bytes()
         );
         assert_eq!(

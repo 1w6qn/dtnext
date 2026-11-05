@@ -39,7 +39,8 @@ use persist::{
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
     OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_SET_BUILDING_ASSIST, OP_SETTLE_MANUFACTURE,
-    OP_BUY_LABOR, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
+    OP_BUY_LABOR, OP_CLEAN_ROOM_SLOT, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA, OP_UPGRADE_ROOM,
+    OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -298,6 +299,21 @@ pub enum ShardRequest {
         now: i64,
         buy_count: Option<i64>,
         cost_ap: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：设置私人宿舍归属（旧 owner 迁出、新 owner 唯一；WAL op=21）。
+    SetPrivateDormOwner {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        char_inst_id: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：清空房间槽位（charInstIds 全置 -1；WAL op=22）。
+    CleanRoomSlot {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -640,6 +656,25 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.buy_labor(&uid, now, buy_count, cost_ap);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetPrivateDormOwner {
+                uid,
+                now,
+                slot_id,
+                char_inst_id,
+                reply,
+            } => {
+                let out = worker.set_private_dorm_owner(&uid, now, &slot_id, char_inst_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CleanRoomSlot {
+                uid,
+                now,
+                room_slot_id,
+                reply,
+            } => {
+                let out = worker.clean_room_slot(&uid, now, &room_slot_id);
                 let _ = reply.send(out);
             }
             ShardRequest::UseItem {
@@ -1121,6 +1156,35 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.buy_labor_response(buy_count, cost_ap, package.as_deref())
+    }
+
+    /// 模块 #2：/building/setPrivateDormOwner（先写 WAL，再迁移私人宿舍归属）。
+    fn set_private_dorm_owner(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: &str,
+        char_inst_id: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "charInstId": char_inst_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_PRIVATE_DORM_OWNER, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_private_dorm_owner_response(slot_id, char_inst_id)
+    }
+
+    /// 模块 #2：/building/cleanRoomSlot（先写 WAL，再清空槽位并重算心情档位）。
+    fn clean_room_slot(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "roomSlotId": room_slot_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CLEAN_ROOM_SLOT, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.clean_room_slot_response(room_slot_id, package.as_deref())
     }
 
     fn use_item(
@@ -1995,6 +2059,79 @@ fn apply_record(
                 ),
             }
         }
+        OP_SET_PRIVATE_DORM_OWNER => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay setPrivateDormOwner payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64);
+            if slot_id.is_empty() {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay setPrivateDormOwner skipped: missing slotId"
+                );
+                return;
+            }
+            match dtnext_rules::set_private_dorm_owner(state, slot_id, char_inst_id) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setPrivateDormOwner failed; skipping (original request did not apply)"
+                ),
+            }
+        }
+        OP_CLEAN_ROOM_SLOT => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay cleanRoomSlot payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            if room_slot_id.is_empty() {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay cleanRoomSlot skipped: missing roomSlotId"
+                );
+                return;
+            }
+            match dtnext_rules::clean_room_slot(state, package.map(|pkg| pkg.as_ref()), room_slot_id) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay cleanRoomSlot failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_EDIT_PRESET_QUEUE => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -2655,6 +2792,49 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::buy_labor_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/setPrivateDormOwner —— 未知宿舍/缺 id 时返回空 delta（200）。
+    fn set_private_dorm_owner_response(
+        &mut self,
+        slot_id: &str,
+        char_inst_id: Option<i64>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::set_private_dorm_owner(&mut self.player, slot_id, char_inst_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            slot = slot_id,
+            char_inst_id = char_inst_id,
+            changed = outcome.changed,
+            reject = ?outcome.reject,
+            "setPrivateDormOwner"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_private_dorm_owner_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/cleanRoomSlot —— 未知槽位时返回空 delta（200）。
+    fn clean_room_slot_response(
+        &mut self,
+        room_slot_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::clean_room_slot(&mut self.player, package, room_slot_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            slot = room_slot_id,
+            changed = outcome.changed,
+            reject = ?outcome.reject,
+            "cleanRoomSlot"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::clean_room_slot_body(part.as_bytes())),
             gzip: false,
         })
     }
