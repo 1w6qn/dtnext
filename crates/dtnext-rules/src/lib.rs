@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod char_growth;
 pub mod char_ops;
 pub mod clue;
 pub mod diy;
@@ -69,6 +70,10 @@ pub use char_ops::{
     batch_set_char_voice_lan, boost_potential, change_char_skin, change_char_template,
     change_mark_star, change_skin_sp_state, set_char_voice_lan, set_default_skill,
     upgrade_skill, validate_char_instances, CharCostItem, CharOutcome,
+};
+pub use char_growth::{
+    evolve_char, evolve_char_use_item, upgrade_char, upgrade_char_level_max_use_item,
+    upgrade_specialized_skill_use_item, GrowthOutcome,
 };
 pub use clue::{
     delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,

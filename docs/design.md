@@ -1134,6 +1134,21 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 96 → **107**、charBuild 10/24、char 1/1，`RESPONSE_COUNT` 93 → 104）。已知取舍：`lockChar` 不落任何字段（客户端不读）；
 > `boostPotential` 一次可跳到 max（与参考一致）；`currentTmpl` 用 null 代替缺键；`changeCharSkin` 遇到未知皮肤/跨干员回空增量
 > （参考实现抛 400，客户端正常流程不会触发）。
+> 第五十一切片把 charBuild 的养成进阶 5 个服务码落地（charBuild **15/24**、服务码覆盖 107 → **112/348**）：
+> `upgradeChar`（经验卡按 `ExpItems[].GainExp` 折算，先校验库存与金币再一次性扣；满级也消耗经验卡并清 exp；升级用
+> `gamedata_const.CharacterExpMap[phase][level-1]` 与 `CharacterUpgradeCostMap[phase][level-1]` 推进到 `Phases[phase].MaxLevel`）
+> / `evolveChar`（dest>current、`Phases[dest]` 存在、当前阶段满级、`EvolveCost` + `EvolveGoldCost[rarity][dest-1]` 足额；成功后
+> phase=dest、level=1、exp=0、dest≥2 写 `skin=<charId>#2`）/ `evolveCharUseItem` / `upgradeCharLevelMaxUseItem`
+> / `upgradeSpecializedSkillUseItem`（券家族前缀 + 尾位稀有度匹配；专精券要求该技能 `unlock==1`，成功后
+> `specializeLevel=3`/`state=0`/`completeUpgradeTime=-1`）。升级与精英化后按 `char-skills.ts` 的
+> reconcileCharSkills/reconcileCharEquips 语义重建技能解锁与模组槽（技能按 `Skills[].phase` 校正 unlock、补齐并重排，
+> 校正 defaultSkillIndex；模组补 `{hide,locked,level}`、精二后按 `ShowEvolvePhase` 解锁并把 currentEquip 指向首个已解锁；
+> 阿米娅整条跳过模组校正）。规则层新增 `crates/dtnext-rules/src/char_growth.rs`，内容包读取新增嵌套 
+> `List<int>` 支持（`crates/dtnext-data/src/record.rs` 的 `int_lists()`：官方 FBO 把 `List<int>` 展开成只含一个
+> 向量字段的子表，内层 soffset 为负、vtable 在子表之后）。WAL `OP_UPGRADE_CHAR=72` … `OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM=76`；
+> 契约 108 → **113** 端点（`RESPONSE_COUNT` 104 → 109）。已知取舍：模组 ItemCost 是嵌套容器暂不可读，因此只做槽位
+> reconcile、不实现模组升级扣费；`getSpCharMissionReward` 的 `char_meta_table.SpCharMissions` 也是嵌套结构，暂缓；
+> 经验卡按 id 聚合、先整批校验再扣，部分失败不留半成品状态。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

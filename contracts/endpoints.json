@@ -4550,6 +4550,244 @@
           }
         ]
       }
+    },
+    {
+      "service": "charBuild/upgradeChar",
+      "path": "/charBuild/upgradeChar",
+      "method": "POST",
+      "request": "UpgradeCharRequest",
+      "response": "UpgradeCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": ["charInstId"],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "exp_mats",
+            "wire": ["expMats"],
+            "ty": "json",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "upgrade-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/evolveChar",
+      "path": "/charBuild/evolveChar",
+      "method": "POST",
+      "request": "EvolveCharRequest",
+      "response": "EvolveCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": ["charInstId"],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "dest_evolve_phase",
+            "wire": ["destEvolvePhase", "evolvePhase"],
+            "ty": "i64",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "evolve-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/evolveCharUseItem",
+      "path": "/charBuild/evolveCharUseItem",
+      "method": "POST",
+      "request": "EvolveCharUseItemRequest",
+      "response": "EvolveCharUseItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": ["charInstId"],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_id",
+            "wire": ["itemId"],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": ["instId"],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "evolve-char-use-item",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/upgradeCharLevelMaxUseItem",
+      "path": "/charBuild/upgradeCharLevelMaxUseItem",
+      "method": "POST",
+      "request": "UpgradeCharLevelMaxUseItemRequest",
+      "response": "UpgradeCharLevelMaxUseItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": ["charInstId"],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_id",
+            "wire": ["itemId"],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": ["instId"],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "upgrade-char-level-max-use-item",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/upgradeSpecializedSkillUseItem",
+      "path": "/charBuild/upgradeSpecializedSkillUseItem",
+      "method": "POST",
+      "request": "UpgradeSpecializedSkillUseItemRequest",
+      "response": "UpgradeSpecializedSkillUseItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": ["charInstId"],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_id",
+            "wire": ["itemId"],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "skill_index",
+            "wire": ["skillIndex"],
+            "ty": "i64",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "inst_id",
+            "wire": ["instId"],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "upgrade-specialized-skill-use-item",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

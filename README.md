@@ -908,8 +908,32 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     （set/chrIdDict 两种键名）、lock/sell 空操作、6 种畸形体 400、无 secret 401；kill -9 后同一 WAL 重启
     （`pending_records=27`）逐值复演，且重放后的首个空操作不带旧脏路径；
   - 延迟：纯状态写入，release 口径与第四十七切片同量级（p50 0.56-0.77ms；本切片未单独测 release）。
+- 第五十一切片：charBuild 养成进阶 5 端点（charBuild **15/24**，服务码覆盖 107 → **112/348**）：
+  - 端点：`upgradeChar`（expMats 按 `item_table.ExpItems[].GainExp` 折算经验；先校验经验卡库存与金币再一次性扣；
+    满级也消耗经验卡并清 exp；升级循环用 `gamedata_const.CharacterExpMap[phase][level-1]` 与
+    `CharacterUpgradeCostMap[phase][level-1]`，到 `Phases[phase].MaxLevel` clamp）/ `evolveChar`（dest 必须大于当前且
+    `Phases[dest]` 存在、当前阶段必须满级、`EvolveCost` + `EvolveGoldCost[rarity][dest-1]` 足额；成功后
+    phase=dest、level=1、exp=0、dest≥2 写 `skin=<charId>#2`）/ `evolveCharUseItem`（精英化直升券，要求 phase<2，
+    券家族 `VOUCHER_ELITE_II_*` + 尾位稀有度匹配）/ `upgradeCharLevelMaxUseItem`（等级直升券 → 当前阶段满级）
+    / `upgradeSpecializedSkillUseItem`（专精直升券 → `specializeLevel=3`、`state=0`、`completeUpgradeTime=-1`，
+    要求该技能 `unlock==1`）；升级/精英化后按官方表重建技能解锁状态与模组槽
+    （`char-skills.ts` 的 reconcileCharSkills/reconcileCharEquips 语义：技能按 `Skills[].phase` 校正 unlock 并重排、
+    校正 defaultSkillIndex；模组补 `{hide,locked,level}`、精二后按 `ShowEvolvePhase` 解锁并把 currentEquip 指向首个已解锁；
+    阿米娅整条跳过模组校正）；
+  - 新增 `crates/dtnext-rules/src/char_growth.rs`；内容包读取需要嵌套 `List<int>` 支持——`crates/dtnext-data/src/record.rs`
+    新增 `int_lists()`（官方 FBO 把 `List<int>` 展开成「只含一个向量字段的子表」，内层表 soffset 为负，vtable 在子表之后）；
+    WAL `OP_UPGRADE_CHAR=72` … `OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM=76`；契约 108 → **113** 端点（`RESPONSE_COUNT` 104 → 109）；
+  - 验证（真实存档种子：4★ `char_185_frncat` inst 5 与 6★ inst 13，经验卡/材料/三种直升券各 200，gold 5,000,000；
+    冻结 1700000000、单分片、snapshot=0）：inst 5 吃 100 张 2003 → level 45（扣金币 19,613、卡剩 100）、满级再喂 1 张
+    （卡剩 99、金币不变）、精英化 1（扣 3221×3 + 30052×4 + 30062×4 与金币 15,000，技能 2 解锁）、未满级精英化 2 /
+    dest 0 / dest 3 空增量、4★ 精英化券 → 精二 level 1 + `#2` 皮 + 模组槽写入、错稀有度券与已精二空增量、
+    6★ 等级直升券 → level 90、错稀有度空增量、专精直升券 skillIndex 2 → spec 3、重复/越界下标空增量、未知实例与非经验卡
+    空增量、缺 charInstId / expMats 非数组 / 专精券缺 skillIndex → 400、无 secret → 401；kill -9 后同一 WAL 重启
+    （`pending_records=26`、无 replay 告警）`/account/syncData` 与重启前逐字段一致（gold 4,965,387、inst 5 精二 level 1
+    皮肤 #2、inst 13 level 90 + 专精 3、卡 99、三张券各 199、精英化材料 197/199/199）；
+  - 延迟：纯状态写入，与第四十七/五十切片同量级（release p50 0.5-0.8ms；本切片未单独测 release）。
 - 尚未做：building 64/64、social 13/13、mission 6/6 均已全部实现；user 域 9/23（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`（**107/348**）。剩余是 charBuild 余下 14 个服务码（升级/精英化/模组/专精训练/装备/故事解锁）、
+  `scripts/contract.ps1 -Report`（**112/348**）。剩余是 charBuild 余下 9 个服务码（模组 3 个 + `setEquipment`/`unlockEquipment`/`upgradeEquipment`、故事/战斗 addon 3 个、`getSpCharMissionReward`；其中 `upgradeSpecialization`/`completeUpgradeSpecialization` 语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1542,6 +1566,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   - [x] 第五十切片（M2：charBuild 基础养成 10 端点 + char/changeMarkStar，charBuild **10/24**、char **1/1**）：默认技能/技能升级/
     换装/异格模板/皮肤特殊态/潜能/语音（单体+批量）/lockChar 与 sellChar 空操作 + changeMarkStar；规则层 `char_ops.rs`，
     WAL 63-71；契约 97→108 端点、服务码覆盖 96→107；真实存档验证 + kill -9 后 WAL 重放（`pending_records=27`）逐值复演
+  - [x] 第五十一切片（M2：charBuild 养成进阶 5 端点，charBuild **15/24**）：`upgradeChar`/`evolveChar`/`evolveCharUseItem`/
+    `upgradeCharLevelMaxUseItem`/`upgradeSpecializedSkillUseItem` + 技能/模组 reconcile；规则层 `char_growth.rs`，
+    内容包读取新增嵌套 `int_lists`；WAL 72-76；契约 108→113 端点、服务码覆盖 107→112；真实存档验证 + kill -9 后
+    WAL 重放（`pending_records=26`）逐字段一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
