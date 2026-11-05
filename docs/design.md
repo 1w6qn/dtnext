@@ -1103,6 +1103,23 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 不校验 type；改名卡不校验昵称内容（与参考一致）；SDK 会话类端点（auth/login/register/sms/phone/
 > idcard/agreement）本地私服不需要，保持未实现。
 
+> 第四十九切片（任务域 6 个端点，mission 服务码 **6/6**）：结算语义按存档而不是内存列表——
+> `mission.missions[type][missionId]` 必须存在、`progress[]` 每项 `value>=target`、`confirmed` 未置位，才写
+> `state=3`/`confirmed=1`；DAILY/WEEKLY 先把 `MissionData.PeriodicalPoint` 加到 `missionRewards.dailyPoint/weeklyPoint`，
+> 再遍历存档里该类型的 `missionRewards.rewards[type]`，只兑换「未领（=0）+ 属当前生效奖励组 + 点数够」的周期奖励
+> （`PeriodicalRewards`/`WeeklyRewards` 的 `PeriodicalPointCost`，扣点、置 1、发奖励）；其它类型直接发任务 `Rewards`。
+> 当前生效组：daily 用 `DailyMissionPeriodInfo.PeriodList[]` 按 `weekday=(now/86400+3)%7+1` 命中时间窗取 `RewardGroupId`；
+> weekly 取 `WeeklyRewards` 里 `BeginTime<=now<=EndTime` 且 GroupId 字典序最小者。任务组：`missionGroups[gid]` 已 1 → no-op；
+> 组内 mission 全部 `state>=3` 才发组奖励并置 1。兑换端点同理（已领/点数不足/未知 id → 空增量）。奖励发放新增
+> `crates/dtnext-rules/src/grant.rs`：status 货币（GOLD→`status.gold`、TKT_GACCHA→`gachaTicket` 等）、`AP_GAMEPLAY` 走
+> `grant_ap`、`FURN` 写 `building.furniture[id].count`+`solution.furnitureTs[id]`、`CHAR_SKIN` 写
+> `skin.characterSkins/skinTs`、consumable 型写 `consumable[id][""].count`、其它写 `inventory`，并按 `type|id` 合并回包
+> `items`；**CHAR 奖励需要角色域（charBuild 未实现），本切片 fail-closed 跳过并 warn**。WAL `OP_CONFIRM_MISSION=57` /
+> `OP_CONFIRM_MISSION_LIST=58` / `OP_AUTO_CONFIRM_MISSIONS=59` / `OP_CONFIRM_MISSION_GROUP=60` /
+> `OP_CONFIRM_MULTI_GROUP_MISSION_LIST=61` / `OP_EXCHANGE_MISSION_REWARDS=62`（重放用记录 ts 重算奖励组）。契约 91 → 97 端点
+> （服务码覆盖 90 → 96、mission 6/6，`RESPONSE_COUNT` 87 → 93）。已知取舍：日常/周常任务进度仍直接读存档（无事件驱动
+> 推进）；`MissionGroup.PreMissionGroup` 领取时不校验（参考实现同样只在任务面校验）；任务表外的 `OPENSERVER` 桶按未知
+> 任务 no-op。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

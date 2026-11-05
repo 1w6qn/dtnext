@@ -1799,6 +1799,109 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ConfirmMission => {
+            let Some(req) = dtnext_contract::request::ConfirmMissionRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ConfirmMission {
+                uid: uid_for_shard,
+                now,
+                mission_id: req.mission_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ConfirmMissionList => {
+            let Some(req) =
+                dtnext_contract::request::ConfirmMissionListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ConfirmMissionList {
+                uid: uid_for_shard,
+                now,
+                mission_ids: req.mission_ids.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::AutoConfirmMissions => {
+            let Some(req) =
+                dtnext_contract::request::AutoConfirmMissionsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AutoConfirmMissions {
+                uid: uid_for_shard,
+                now,
+                mission_type: req.mission_type,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ConfirmMissionGroup => {
+            let Some(req) =
+                dtnext_contract::request::ConfirmMissionGroupRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ConfirmMissionGroup {
+                uid: uid_for_shard,
+                now,
+                mission_group_id: req.mission_group_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ConfirmMultiGroupMissionList => {
+            let Some(req) =
+                dtnext_contract::request::ConfirmMultiGroupMissionListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::ConfirmMultiGroupMissionList {
+                    uid: uid_for_shard,
+                    now,
+                    mission_group_ids: req.mission_group_ids.unwrap_or_default(),
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ExchangeMissionRewards => {
+            let Some(req) =
+                dtnext_contract::request::ExchangeMissionRewardsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ExchangeMissionRewards {
+                uid: uid_for_shard,
+                now,
+                target_rewards_id: req.target_rewards_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ServerTime | Handler::ServerTimeAuth => Ok(not_found(&method, &path)),
     }
 }

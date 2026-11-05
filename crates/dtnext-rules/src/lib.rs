@@ -7,6 +7,7 @@ pub mod accrue;
 pub mod clue;
 pub mod diy;
 pub mod furniture;
+pub mod grant;
 pub mod intimacy;
 pub mod construction;
 pub mod housing;
@@ -14,6 +15,7 @@ pub mod item;
 pub mod labor;
 pub mod manufacture;
 pub mod meeting_board;
+pub mod mission;
 pub mod mood;
 pub mod preset;
 pub mod reset;
@@ -37,6 +39,13 @@ pub use accrue::{
 pub use diy::{
     change_diy_solution, save_diy_preset_solution, upgrade_diy_level, ChangeDiyOutcome, DiyLevelOutcome,
     SavePresetOutcome,
+};
+pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
+pub use mission::{
+    auto_confirm_missions, confirm_mission, confirm_mission_group, confirm_mission_list,
+    confirm_multi_group_missions, daily_reward_group, exchange_mission_rewards, load_group,
+    load_mission, load_period_reward, weekly_reward_group, GroupDef, MissionDef, MissionOutcome,
+    PeriodRewardDef,
 };
 pub use furniture::{
     decompose_furniture, load_furniture_index, DecomposeReject, DecompositionOutcome,

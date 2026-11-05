@@ -54,6 +54,8 @@ use persist::{
     OP_RECEIVE_SOCIAL_POINT, OP_SET_ASSIST_CHAR_LIST, OP_SET_CARD_SHOW_MEDAL, OP_SET_PUSH_FLAG,
     OP_BIND_NICK_NAME, OP_BUY_AP, OP_CHANGE_AVATAR, OP_CHANGE_RESUME, OP_CHANGE_SECRETARY,
     OP_EXCHANGE_DIAMOND_SHARD, OP_USE_ITEMS, OP_USE_RENAME_CARD,
+    OP_CONFIRM_MISSION, OP_CONFIRM_MISSION_LIST, OP_AUTO_CONFIRM_MISSIONS,
+    OP_CONFIRM_MISSION_GROUP, OP_CONFIRM_MULTI_GROUP_MISSION_LIST, OP_EXCHANGE_MISSION_REWARDS,
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
 };
@@ -631,6 +633,48 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         items: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #4：/mission/confirmMission（WAL op=57）。
+    ConfirmMission {
+        uid: String,
+        now: i64,
+        mission_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #4：/mission/confirmMissionList（WAL op=58）。
+    ConfirmMissionList {
+        uid: String,
+        now: i64,
+        mission_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #4：/mission/autoConfirmMissions（WAL op=59）。
+    AutoConfirmMissions {
+        uid: String,
+        now: i64,
+        mission_type: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #4：/mission/confirmMissionGroup（WAL op=60）。
+    ConfirmMissionGroup {
+        uid: String,
+        now: i64,
+        mission_group_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #4：/mission/confirmMultiGroupMissionList（WAL op=61）。
+    ConfirmMultiGroupMissionList {
+        uid: String,
+        now: i64,
+        mission_group_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #4：/mission/exchangeMissionRewards（WAL op=62）。
+    ExchangeMissionRewards {
+        uid: String,
+        now: i64,
+        target_rewards_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1421,6 +1465,30 @@ fn run_shard(
             }
             ShardRequest::UseItems { uid, now, items, reply } => {
                 let out = worker.use_items(&uid, now, &items);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ConfirmMission { uid, now, mission_id, reply } => {
+                let out = worker.confirm_mission(&uid, now, &mission_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ConfirmMissionList { uid, now, mission_ids, reply } => {
+                let out = worker.confirm_mission_list(&uid, now, &mission_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::AutoConfirmMissions { uid, now, mission_type, reply } => {
+                let out = worker.auto_confirm_missions(&uid, now, &mission_type);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ConfirmMissionGroup { uid, now, mission_group_id, reply } => {
+                let out = worker.confirm_mission_group(&uid, now, &mission_group_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ConfirmMultiGroupMissionList { uid, now, mission_group_ids, reply } => {
+                let out = worker.confirm_multi_group_mission_list(&uid, now, &mission_group_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ExchangeMissionRewards { uid, now, target_rewards_id, reply } => {
+                let out = worker.exchange_mission_rewards(&uid, now, &target_rewards_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -2384,6 +2452,77 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.visit_building_response(now, friend_id, package.as_deref())
     }
+    /// 模块 #4：/mission/confirmMission（先写 WAL，再按存档任务进度发奖）。
+    fn confirm_mission(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "missionId": mission_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CONFIRM_MISSION, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.confirm_mission_response(now, mission_id, package.as_deref())
+    }
+
+    /// 模块 #4：/mission/confirmMissionList（先写 WAL，再逐条领取）。
+    fn confirm_mission_list(&mut self, uid: &str, now: i64, mission_ids: &[String]) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "missionIds": mission_ids });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CONFIRM_MISSION_LIST, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.confirm_mission_list_response(now, mission_ids, package.as_deref())
+    }
+
+    /// 模块 #4：/mission/autoConfirmMissions（先写 WAL，再按类型批量领取）。
+    fn auto_confirm_missions(&mut self, uid: &str, now: i64, mission_type: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "type": mission_type });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_AUTO_CONFIRM_MISSIONS, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.auto_confirm_missions_response(now, mission_type, package.as_deref())
+    }
+
+    /// 模块 #4：/mission/confirmMissionGroup（先写 WAL，再领取任务组奖励）。
+    fn confirm_mission_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "missionGroupId": group_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CONFIRM_MISSION_GROUP, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.confirm_mission_group_response(now, group_id, package.as_deref())
+    }
+
+    /// 模块 #4：/mission/confirmMultiGroupMissionList（先写 WAL，再逐组领取）。
+    fn confirm_multi_group_mission_list(
+        &mut self,
+        uid: &str,
+        now: i64,
+        group_ids: &[String],
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "missionGroupIds": group_ids });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CONFIRM_MULTI_GROUP_MISSION_LIST, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.confirm_multi_group_mission_list_response(now, group_ids, package.as_deref())
+    }
+
+    /// 模块 #4：/mission/exchangeMissionRewards（先写 WAL，再兑换周期奖励）。
+    fn exchange_mission_rewards(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "targetRewardsId": reward_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EXCHANGE_MISSION_REWARDS, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.exchange_mission_rewards_response(now, reward_id, package.as_deref())
+    }
+
     /// 社交：/social/setAssistCharList（先写 WAL，再整段覆盖 social.assistCharList）。
     fn set_assist_char_list(
         &mut self,
@@ -4036,6 +4175,127 @@ fn apply_record(
                 );
             }
         }
+        OP_CONFIRM_MISSION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(mission_id) = payload.get("missionId").and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMission has no missionId; skipping");
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::confirm_mission(state, &**package, record.ts, mission_id)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMission failed; skipping");
+            }
+        }
+        OP_CONFIRM_MISSION_LIST => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(raw_ids) = payload.get("missionIds").and_then(serde_json::Value::as_array)
+            else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMissionList has no missionIds; skipping");
+                return;
+            };
+            let ids: Vec<String> = raw_ids
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect();
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::confirm_mission_list(state, &**package, record.ts, &ids)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMissionList failed; skipping");
+            }
+        }
+        OP_AUTO_CONFIRM_MISSIONS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(mission_type) = payload.get("type").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay autoConfirmMissions has no type; skipping");
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::auto_confirm_missions(state, &**package, record.ts, mission_type)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay autoConfirmMissions failed; skipping");
+            }
+        }
+        OP_CONFIRM_MISSION_GROUP => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(group_id) = payload
+                .get("missionGroupId")
+                .and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMissionGroup has no missionGroupId; skipping");
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::confirm_mission_group(state, &**package, record.ts, group_id)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMissionGroup failed; skipping");
+            }
+        }
+        OP_CONFIRM_MULTI_GROUP_MISSION_LIST => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(raw_ids) = payload
+                .get("missionGroupIds")
+                .and_then(serde_json::Value::as_array)
+            else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMultiGroupMissionList has no missionGroupIds; skipping");
+                return;
+            };
+            let ids: Vec<String> = raw_ids
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect();
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::confirm_multi_group_missions(state, &**package, record.ts, &ids)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMultiGroupMissionList failed; skipping");
+            }
+        }
+        OP_EXCHANGE_MISSION_REWARDS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(reward_id) = payload
+                .get("targetRewardsId")
+                .and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay exchangeMissionRewards has no targetRewardsId; skipping");
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::exchange_mission_rewards(state, &**package, record.ts, reward_id)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay exchangeMissionRewards failed; skipping");
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -5185,6 +5445,159 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：会客室/线索 11 个端点（响应形状由契约生成；200 端点带 box/rewards 字段）。
+    /// 模块 #4：/mission/confirmMission 响应（items 为任务奖励，delta 为状态变化）。
+    fn confirm_mission_response(
+        &mut self,
+        now: i64,
+        mission_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
+        let outcome = dtnext_rules::confirm_mission(&mut self.player, package, now, mission_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            mission = %mission_id,
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "confirmMission"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::confirm_mission_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #4：/mission/confirmMissionList 响应（批量领取，items 已按 id 合并）。
+    fn confirm_mission_list_response(
+        &mut self,
+        now: i64,
+        mission_ids: &[String],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
+        let outcome =
+            dtnext_rules::confirm_mission_list(&mut self.player, package, now, mission_ids)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            count = mission_ids.len(),
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "confirmMissionList"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::confirm_mission_list_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #4：/mission/autoConfirmMissions 响应（按类型批量领取）。
+    fn auto_confirm_missions_response(
+        &mut self,
+        now: i64,
+        mission_type: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
+        let outcome =
+            dtnext_rules::auto_confirm_missions(&mut self.player, package, now, mission_type)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            mission_type = %mission_type,
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "autoConfirmMissions"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::auto_confirm_missions_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #4：/mission/confirmMissionGroup 响应（只回增量）。
+    fn confirm_mission_group_response(
+        &mut self,
+        now: i64,
+        group_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
+        let outcome = dtnext_rules::confirm_mission_group(&mut self.player, package, now, group_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            group = %group_id,
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "confirmMissionGroup"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::confirm_mission_group_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #4：/mission/confirmMultiGroupMissionList 响应（逐组领取并合并 items）。
+    fn confirm_multi_group_mission_list_response(
+        &mut self,
+        now: i64,
+        group_ids: &[String],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
+        let outcome = dtnext_rules::confirm_multi_group_missions(
+            &mut self.player,
+            package,
+            now,
+            group_ids,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            count = group_ids.len(),
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "confirmMultiGroupMissionList"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::confirm_multi_group_mission_list_body(
+                &items,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #4：/mission/exchangeMissionRewards 响应（只回增量）。
+    fn exchange_mission_rewards_response(
+        &mut self,
+        now: i64,
+        reward_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法兑换任务奖励"))?;
+        let outcome =
+            dtnext_rules::exchange_mission_rewards(&mut self.player, package, now, reward_id)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            reward = %reward_id,
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "exchangeMissionRewards"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::exchange_mission_rewards_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #2：/building/visitBuilding 的规则处理（返回完整响应体）。
     fn visit_building_response(
         &mut self,
@@ -6248,6 +6661,12 @@ impl PlayerWorker {
             gzip: false,
         })
     }
+    /// 任务奖励列表序列化（响应里的 items 字段）。
+    fn granted_items_json(items: &[dtnext_rules::GrantedItem]) -> Result<Vec<u8>, ShardError> {
+        let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
+        serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
+    }
+
     /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
     /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
     fn take_delta_part(&mut self) -> String {
