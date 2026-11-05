@@ -6,6 +6,7 @@
 pub mod accrue;
 pub mod construction;
 pub mod item;
+pub mod labor;
 pub mod manufacture;
 pub mod mood;
 pub mod reset;
@@ -27,6 +28,7 @@ pub use construction::{
     ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
 };
 pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
+pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};
 pub use mood::{
     active_buffs, apply_dorm_mood_exchange, apply_room_ap_cost_projection, buff_group_key,
     classify_dorm_scope, headcount_relief, normalize_room_type,

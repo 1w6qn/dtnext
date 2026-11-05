@@ -1634,6 +1634,68 @@ snapshot_interval_ms = 0
     Assert-True ($synthAnon.Status -eq 401) "unauthenticated workshopSynthesis status $($synthAnon.Status) (expected 401)"
     Write-Step "workshopSynthesis ok: formula1 x3 in $synthMs ms (sync $synthSyncMs ms) 1948->1942/0->3/gold 5729506->5727106; x1 in $synth2Ms ms 1940/4/5726306; formula 12/68 no-op results null empty delta; 400 BAD_REQUEST 6/6, 401 anon"
 
+    # ---- 18) buyLabor: AP -> drones (capped), insufficient AP no-op, 400/401 ----
+    # Real save: status.ap = 853, status.androidDiamond = 4, CONTROL is level 5
+    # (>= ApToLaborUnlockLevel 4) so the AP path applies; labor is already full
+    # (225/225), so the 10-AP purchase spends AP but gains 0 drones -> the delta
+    # carries status.ap only. mia is a fresh uid (alice..leo are used above).
+    Write-Step 'buyLabor: mia baseline ap/diamond/labor from the real save'
+    $mia = Login 'mia'
+    Assert-True ($mia.result -eq 0 -and $mia.uid -eq 'mia') "mia login: $($mia | ConvertTo-Json -Compress)"
+    $buyHeaders = @{ uid = 'mia'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $buyPlain = @{ uid = 'mia'; secret = '1'; seqnum = '1' }
+
+    $syncM0 = Send-Raw '/account/syncData' '{"platform":2}' $buyPlain
+    Assert-True ($syncM0.Status -eq 200) "mia baseline syncData status $($syncM0.Status)"
+    $syncM0Body = Parse-JsonBytes $syncM0.Bytes 'mia baseline syncData'
+    Assert-Num (Get-PathChild $syncM0Body 'user.status.ap' 'mia baseline syncData') 853 'mia baseline status.ap'
+    Assert-Num (Get-PathChild $syncM0Body 'user.status.androidDiamond' 'mia baseline syncData') 4 'mia baseline status.androidDiamond'
+    Assert-Num (Get-PathChild $syncM0Body 'user.building.status.labor.value' 'mia baseline syncData') 225 'mia baseline labor.value'
+    Assert-Num (Get-PathChild $syncM0Body 'user.building.status.labor.maxValue' 'mia baseline syncData') 225 'mia baseline labor.maxValue'
+
+    Write-Step 'buyLabor: costAp 10 spends 10 AP (labor already capped at 225)'
+    $swBuy = [System.Diagnostics.Stopwatch]::StartNew()
+    $buy1 = Send-Raw '/building/buyLabor' '{"costAp":10}' $buyHeaders
+    $swBuy.Stop()
+    $buyMs = $swBuy.ElapsedMilliseconds
+    Assert-True ($buy1.Status -eq 200) "buyLabor status $($buy1.Status) (expected 200, body: $(Body-Snippet $buy1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($buy1.ContentEncoding)) "buyLabor must stay identity (Content-Encoding '$($buy1.ContentEncoding)')"
+    $buy1Body = Parse-JsonBytes $buy1.Bytes 'mia buyLabor'
+    Assert-True ($null -eq $buy1Body.PSObject.Properties['ts']) "buyLabor must not carry ts: $($buy1Body | ConvertTo-Json -Compress -Depth 8)"
+    Assert-Num (Get-PathChild $buy1Body 'playerDataDelta.modified.status.ap' 'buyLabor delta') 843 'buyLabor delta status.ap'
+    $buyMod = Get-PathChild $buy1Body 'playerDataDelta.modified' 'buyLabor delta'
+    Assert-True ($null -eq $buyMod.PSObject.Properties['building']) 'buyLabor must not rewrite a capped labor value'
+
+    $syncM1 = Send-Raw '/account/syncData' '{"platform":2}' $buyPlain
+    Assert-True ($syncM1.Status -eq 200) "mia syncData after buyLabor status $($syncM1.Status)"
+    $syncM1Body = Parse-JsonBytes $syncM1.Bytes 'mia syncData after buyLabor'
+    Assert-Num (Get-PathChild $syncM1Body 'user.status.ap' 'mia syncData after buyLabor') 843 'mia syncData status.ap'
+    Assert-Num (Get-PathChild $syncM1Body 'user.building.status.labor.value' 'mia syncData after buyLabor') 225 'mia syncData labor.value'
+
+    Write-Step 'buyLabor: insufficient AP + empty body -> 200 empty delta (no-op)'
+    foreach ($noopBuyBody in @('{"costAp":10000}', '{}')) {
+        $buyNoop = Send-Raw '/building/buyLabor' $noopBuyBody $buyHeaders
+        Assert-True ($buyNoop.Status -eq 200) "buyLabor '$noopBuyBody' status $($buyNoop.Status) (expected 200)"
+        $buyNoopBody = Parse-JsonBytes $buyNoop.Bytes ("mia buyLabor " + $noopBuyBody)
+        $buyNoopMod = Get-PathChild $buyNoopBody 'playerDataDelta.modified' ("buyLabor " + $noopBuyBody)
+        Assert-True (@($buyNoopMod.PSObject.Properties).Count -eq 0) "buyLabor '$noopBuyBody' modified must be empty, got $($buyNoopBody | ConvertTo-Json -Compress -Depth 8)"
+    }
+
+    Write-Step 'buyLabor: malformed bodies -> 400 BAD_REQUEST'
+    $badBuyCases = @('{"costAp":"x"}', '{"buyCount":1.5}', '[]', 'not json')
+    foreach ($badBuyBody in $badBuyCases) {
+        $badBuy = Send-Raw '/building/buyLabor' $badBuyBody $buyHeaders
+        Assert-True ($badBuy.Status -eq 400) "malformed buyLabor '$badBuyBody' status $($badBuy.Status) (expected 400)"
+        $badBuyJson = Parse-JsonBytes $badBuy.Bytes 'malformed buyLabor body'
+        Assert-Num (Get-JsonChild $badBuyJson 'status' 'malformed buyLabor body') 1 'malformed buyLabor status field'
+        $badBuyCode = Get-JsonChild $badBuyJson 'code' 'malformed buyLabor body'
+        Assert-True ($badBuyCode -eq 'BAD_REQUEST') "malformed buyLabor '$badBuyBody' code = '$badBuyCode' (expected BAD_REQUEST)"
+    }
+
+    $buyAnon = Send-Raw '/building/buyLabor' '{"costAp":10}' @{ uid = 'mia'; seqnum = '1' }
+    Assert-True ($buyAnon.Status -eq 401) "unauthenticated buyLabor status $($buyAnon.Status) (expected 401)"
+    Write-Step "buyLabor ok: costAp10 in $buyMs ms (200 identity no-ts) ap 853->843, labor stays 225/225; insufficient/{} empty delta; 400 BAD_REQUEST 4/4, 401 anon"
+
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
         "chars=$charCount; completeWorkTime=$cwCount; event.building=$eventBuilding; " +
@@ -1653,6 +1715,7 @@ snapshot_interval_ms = 0
         "presetCrud: add/edit/delete 2->1 groups 200 identity no-ts in $($crudAddMs)/$($crudEditMs)/$($crudDelMs) ms (sync $($crudSyncMs+$crudSync2Ms+$crudSync3Ms) ms); {} / no-queue / same-value empty delta; 400 BAD_REQUEST 5/5, 401 anon; " +
         "settings: bgm bgm_building_default->bgm_bg_default in $($bgmMs) ms (200 identity no-ts, sync $($bgmSyncMs) ms), repeat empty, unknown 400 BGM_UNKNOWN byte-exact; assist [309,302,47,294,259]->[47,302,-1,294,259] in $($assistMs) ms (200, sync $($assistSyncMs) ms), repeat/type9 empty, unknown 400 CHAR_INST_NOT_FOUND byte-exact; 400 BAD_REQUEST 5/5, 401 anon; " +
         "workshop: formula1 x3 in $($synthMs) ms (200 identity no-ts, results 3131 count 3, sync $($synthSyncMs) ms) inv3112 1948->1942 inv3131 0->3 gold 5729506->5727106; x1 in $($synth2Ms) ms -> 1940/4/5726306; formula 12/68 no-op results null empty delta; 400 BAD_REQUEST 6/6, 401 anon; " +
+        "buyLabor: costAp10 in $($buyMs) ms (200 identity no-ts) ap 853->843 labor stays 225/225; insufficient/{ } empty delta; 400 BAD_REQUEST 4/4, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {

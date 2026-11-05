@@ -893,6 +893,14 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > dtnext_contract::errors 生成、分片层 business_error() 直出。setBuildingAssist 的类名省略 Building 前置词，
 > 类型映射加第 5 条手工覆盖。剩余 48 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）
 > 与事件驱动缓存失效属后续切片；房间生产系数 `buff.speed` 已由规则引擎投影（基础系数 +0.03/+0.05 由官方存档反推；计数型技能房间 fail-safe 透传官方值）。
+> 第三十五切片无人机购买：`/building/buyLabor` 的规则层在 `crates/dtnext-rules/src/labor.rs`——
+> `buyCount = buyCount ?? costAp × ApToLaborRatio`（内容包 `building_data`，官方 ratio 2）；
+> 中枢等级（`roomSlots` 里 CONTROL 的最高 `level`）≥ `ApToLaborUnlockLevel`（官方 4）时走理智路径
+> `apCost = ceil(buyCount / ratio)`、`status.ap -= apCost`、`labor.value = min(value + buyCount, maxValue)`；
+> 未解锁走私服兼容口径 `androidDiamond -= buyCount`、`labor.value += 10 × buyCount`（同样封顶）。
+> 手数非正 / 余额不足 / 缺 labor 对象一律 **200 + 空 delta**（参考实现直接 `return`）；溢出封顶时费用照扣。
+> 响应 `{"playerDataDelta":{...}}`（identity、无 ts），WAL 记 OP_BUY_LABOR=20，重放按同一状态重算（费用不会重复扣）。
+> 剩余 **47** 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 
