@@ -65,6 +65,8 @@ use persist::{
     OP_CHAR_ROTATION_SET_CURRENT, OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET,
     OP_CHAR_ROTATION_UPDATE_PRESET,
     OP_GRANT_MAIL_ITEMS,
+    OP_SQUAD_FORMATION, OP_CHANGE_SQUAD_NAME, OP_UNLOCK_HIDE_STAGE, OP_FINISH_STORY_STAGE,
+    OP_GET_MAINLINE_CACHE, OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_RECORD_REWARDS,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -911,6 +913,61 @@ pub enum ShardRequest {
         items: Vec<MailGrantItem>,
         /// true = receiveAllMail（响应无 result 字段），false = receiveMail。
         all: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/squadFormation（WAL op=89）。
+    SquadFormation {
+        uid: String,
+        now: i64,
+        squad_id: i64,
+        slots: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/changeSquadName（WAL op=90）。
+    ChangeSquadName {
+        uid: String,
+        now: i64,
+        squad_id: i64,
+        name: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/unlockHideStage（WAL op=91）。
+    UnlockHideStage {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/finishStoryStage（WAL op=92）。
+    FinishStoryStage {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/getMainlineCache（WAL op=93）。
+    GetMainlineCache {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/getCowLevelReward（WAL op=94）。
+    GetCowLevelReward {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/getMainlineRecordRewards（WAL op=95）。
+    GetMainlineRecordRewards {
+        uid: String,
+        now: i64,
+        stage_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #8：/quest/getAssistList 的职业查询（只读；按 charId 回职业名）。
+    QuestCharProfessions {
+        char_ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1988,6 +2045,70 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.sell_char(&uid, &char_inst_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SquadFormation {
+                uid,
+                now,
+                squad_id,
+                slots,
+                reply,
+            } => {
+                let out = worker.squad_formation(&uid, now, squad_id, &slots);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeSquadName {
+                uid,
+                now,
+                squad_id,
+                name,
+                reply,
+            } => {
+                let out = worker.change_squad_name(&uid, now, squad_id, &name);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UnlockHideStage {
+                uid,
+                now,
+                stage_id,
+                reply,
+            } => {
+                let out = worker.unlock_hide_stage(&uid, now, &stage_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::FinishStoryStage {
+                uid,
+                now,
+                stage_id,
+                reply,
+            } => {
+                let out = worker.finish_story_stage(&uid, now, &stage_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GetMainlineCache { uid, now, reply } => {
+                let out = worker.get_mainline_cache(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GetCowLevelReward {
+                uid,
+                now,
+                stage_id,
+                reply,
+            } => {
+                let out = worker.get_cow_level_reward(&uid, now, &stage_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GetMainlineRecordRewards {
+                uid,
+                now,
+                stage_ids,
+                reply,
+            } => {
+                let out = worker.get_mainline_record_rewards(&uid, now, &stage_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::QuestCharProfessions { char_ids, reply } => {
+                let out = worker.quest_char_professions(&char_ids);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -3477,6 +3598,110 @@ impl ShardWorker {
         player.mail_grant_items_response(now, &rewards, all)
     }
 
+    /// 模块 #8：/quest/squadFormation（先写 WAL，再覆盖编队槽位；WAL op=89）。
+    fn squad_formation(
+        &mut self,
+        uid: &str,
+        now: i64,
+        squad_id: i64,
+        slots: &serde_json::Value,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "squadId": squad_id, "slots": slots });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SQUAD_FORMATION, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.squad_formation_response(squad_id, slots)
+    }
+
+    /// 模块 #8：/quest/changeSquadName（先写 WAL，再写编队名；WAL op=90）。
+    fn change_squad_name(
+        &mut self,
+        uid: &str,
+        now: i64,
+        squad_id: i64,
+        name: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "squadId": squad_id, "name": name });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_SQUAD_NAME, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_squad_name_response(squad_id, name)
+    }
+
+    /// 模块 #8：/quest/unlockHideStage（先写 WAL，再解锁隐藏关；WAL op=91）。
+    fn unlock_hide_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "stageId": stage_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UNLOCK_HIDE_STAGE, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.unlock_hide_stage_response(stage_id, package.as_deref())
+    }
+
+    /// 模块 #8：/quest/finishStoryStage（先写 WAL，再结算首通奖励；WAL op=92）。
+    fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "stageId": stage_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_FINISH_STORY_STAGE, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.finish_story_stage_response(now, stage_id, package.as_deref())
+    }
+
+    /// 模块 #8：/quest/getMainlineCache（先写 WAL，再清空主线奖励缓存；WAL op=93）。
+    fn get_mainline_cache(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::to_vec(&serde_json::json!({})).unwrap_or_default();
+        self.log_record(now, uid, OP_GET_MAINLINE_CACHE, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.get_mainline_cache_response(now, package.as_deref())
+    }
+
+    /// 模块 #8：/quest/getCowLevelReward（先写 WAL，再发牛关奖励；WAL op=94）。
+    fn get_cow_level_reward(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "stageId": stage_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_GET_COW_LEVEL_REWARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.get_cow_level_reward_response(now, stage_id, package.as_deref())
+    }
+
+    /// 模块 #8：/quest/getMainlineRecordRewards（先写 WAL，再发节点奖励；WAL op=95）。
+    fn get_mainline_record_rewards(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_ids: &[String],
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "stageIds": stage_ids });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_GET_MAINLINE_RECORD_REWARDS, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.get_mainline_record_rewards_response(now, stage_ids, package.as_deref())
+    }
+
+    /// 模块 #8：/quest/getAssistList 的职业查询（只读；缺内容包时逐项 null）。
+    fn quest_char_professions(&mut self, char_ids: &[String]) -> ShardResult {
+        let professions: Vec<Option<String>> = match self.package.as_deref() {
+            Some(package) => char_ids
+                .iter()
+                .map(|char_id| dtnext_rules::char_profession(package, char_id))
+                .collect(),
+            None => vec![None; char_ids.len()],
+        };
+        let bytes = serde_json::to_vec(&professions)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+    }
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5789,6 +6014,176 @@ fn apply_record(
                 );
             }
         }
+        OP_SQUAD_FORMATION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay squadFormation has no squadId; skipping"
+                );
+                return;
+            };
+            let slots = payload.get("slots").cloned().unwrap_or(serde_json::Value::Null);
+            if let Err(err) = dtnext_rules::squad_formation(state, squad_id, &slots) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay squadFormation failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CHANGE_SQUAD_NAME => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay changeSquadName has no squadId; skipping"
+                );
+                return;
+            };
+            let name = payload
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::change_squad_name(state, squad_id, name) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeSquadName failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_UNLOCK_HIDE_STAGE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay unlockHideStage has no stageId; skipping"
+                );
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::unlock_hide_stage(state, package.map(|value| &**value), stage_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay unlockHideStage failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_FINISH_STORY_STAGE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay finishStoryStage has no stageId; skipping"
+                );
+                return;
+            };
+            if let Err(err) = dtnext_rules::finish_story_stage(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                stage_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay finishStoryStage failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_GET_MAINLINE_CACHE => {
+            if let Err(err) = dtnext_rules::mainline_cache(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getMainlineCache failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_GET_COW_LEVEL_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay getCowLevelReward has no stageId; skipping"
+                );
+                return;
+            };
+            if let Err(err) = dtnext_rules::cow_level_reward(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                stage_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getCowLevelReward failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_GET_MAINLINE_RECORD_REWARDS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let stage_ids: Vec<String> = payload
+                .get("stageIds")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::mainline_record_rewards(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                &stage_ids,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getMainlineRecordRewards failed; skipping (original request did not apply)"
+                );
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -7642,6 +8037,132 @@ impl PlayerWorker {
         })
     }
 
+    /// 模块 #8：/quest/squadFormation 的规则处理（编队槽位覆盖）。
+    fn squad_formation_response(&mut self, squad_id: i64, slots: &serde_json::Value) -> ShardResult {
+        let changed = dtnext_rules::squad_formation(&mut self.player, squad_id, slots)
+            .map_err(ShardError::from)?;
+        tracing::info!(squad_id, changed, "squadFormation");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_squad_formation_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/changeSquadName 的规则处理。
+    fn change_squad_name_response(&mut self, squad_id: i64, name: &str) -> ShardResult {
+        let changed = dtnext_rules::change_squad_name(&mut self.player, squad_id, name)
+            .map_err(ShardError::from)?;
+        tracing::info!(squad_id, changed, "changeSquadName");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_change_squad_name_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/unlockHideStage 的规则处理（未知关卡 400）。
+    fn unlock_hide_stage_response(
+        &mut self,
+        stage_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let changed = dtnext_rules::unlock_hide_stage(&mut self.player, package, stage_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(stage_id, changed, "unlockHideStage");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_unlock_hide_stage_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/finishStoryStage 的规则处理（首通奖励 + result）。
+    fn finish_story_stage_response(
+        &mut self,
+        now: i64,
+        stage_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::finish_story_stage(&mut self.player, package, now, stage_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            stage_id,
+            result = outcome.result,
+            rewards = outcome.rewards.len(),
+            changed = outcome.changed,
+            "finishStoryStage"
+        );
+        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let unlock = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_finish_story_stage_body(
+                outcome.result,
+                b"[]",
+                &rewards,
+                &unlock,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/getMainlineCache 的规则处理（发缓存奖励并清空）。
+    fn get_mainline_cache_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
+        let items = dtnext_rules::mainline_cache(&mut self.player, package, now)
+            .map_err(ShardError::from)?;
+        tracing::info!(items = items.len(), "getMainlineCache");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_get_mainline_cache_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/getCowLevelReward 的规则处理（幂等：已领不再发）。
+    fn get_cow_level_reward_response(
+        &mut self,
+        now: i64,
+        stage_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let rewards = dtnext_rules::cow_level_reward(&mut self.player, package, now, stage_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(stage_id, rewards = rewards.len(), "getCowLevelReward");
+        let rewards = Self::granted_items_json(&rewards)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_get_cow_level_reward_body(
+                &rewards,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/getMainlineRecordRewards 的规则处理（按节点解锁条件发奖）。
+    fn get_mainline_record_rewards_response(
+        &mut self,
+        now: i64,
+        stage_ids: &[String],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let items =
+            dtnext_rules::mainline_record_rewards(&mut self.player, package, now, stage_ids)
+                .map_err(ShardError::from)?;
+        tracing::info!(items = items.len(), "getMainlineRecordRewards");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_get_mainline_record_rewards_body(
+                &items,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
     /// 模块 #2：/building/visitBuilding 的规则处理（返回完整响应体）。
     fn visit_building_response(
         &mut self,

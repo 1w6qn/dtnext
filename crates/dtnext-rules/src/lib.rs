@@ -23,6 +23,7 @@ pub mod meeting_board;
 pub mod mission;
 pub mod mood;
 pub mod preset;
+pub mod quest;
 pub mod reset;
 pub mod resource_points;
 pub mod room;
@@ -117,6 +118,11 @@ pub use mood::{
 };
 pub use preset::{
     change_preset_name, edit_lock_queue, LockQueueOutcome, PresetNameOutcome,
+};
+pub use quest::{
+    change_squad_name, char_profession, cow_level_reward, finish_story_stage, mainline_cache,
+    mainline_record_rewards, parse_slots, squad_formation, stage_known, unlock_hide_stage,
+    FinishStoryOutcome, SquadSlot, PROFESSION_ENUM as QUEST_PROFESSION_ENUM,
 };
 pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
 pub use resource_points::{

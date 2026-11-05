@@ -5615,6 +5615,417 @@
           }
         ]
       }
+    },
+    {
+      "service": "quest/squadFormation",
+      "path": "/quest/squadFormation",
+      "method": "POST",
+      "request": "SquadFormationRequest",
+      "response": "SquadFormationResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "squad_id",
+            "wire": [
+              "squadId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "slots",
+            "wire": [
+              "slots"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "change_skill",
+            "wire": [
+              "changeSkill"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-squad-formation",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/changeSquadName",
+      "path": "/quest/changeSquadName",
+      "method": "POST",
+      "request": "ChangeSquadNameRequest",
+      "response": "ChangeSquadNameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "squad_id",
+            "wire": [
+              "squadId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "name",
+            "wire": [
+              "name"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client",
+            "check": {
+              "non_empty": true,
+              "len_max": 32
+            }
+          }
+        ]
+      },
+      "handler": "quest-change-squad-name",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/getAssistList",
+      "path": "/quest/getAssistList",
+      "method": "POST",
+      "request": "GetAssistListRequest",
+      "response": "GetAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "profession",
+            "wire": [
+              "profession"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "ask_refresh",
+            "wire": [
+              "askRefresh"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "curr_squad_id",
+            "wire": [
+              "currSquadId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-get-assist-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "assist_list",
+            "kind": "json",
+            "wire": "assistList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/unlockStageFog",
+      "path": "/quest/unlockStageFog",
+      "method": "POST",
+      "request": "UnlockStageFogRequest",
+      "response": "UnlockStageFogResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-unlock-stage-fog",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/unlockHideStage",
+      "path": "/quest/unlockHideStage",
+      "method": "POST",
+      "request": "UnlockHideStageRequest",
+      "response": "UnlockHideStageResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-unlock-hide-stage",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/finishStoryStage",
+      "path": "/quest/finishStoryStage",
+      "method": "POST",
+      "request": "FinishStoryStageRequest",
+      "response": "FinishStoryStageResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-finish-story-stage",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "alert",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/getCowLevelReward",
+      "path": "/quest/getCowLevelReward",
+      "method": "POST",
+      "request": "GetCowLevelRewardRequest",
+      "response": "GetCowLevelRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-get-cow-level-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/getMainlineRecordRewards",
+      "path": "/quest/getMainlineRecordRewards",
+      "method": "POST",
+      "request": "GetMainlineRecordRewardsRequest",
+      "response": "GetMainlineRecordRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-get-mainline-record-rewards",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/getMainlineCache",
+      "path": "/quest/getMainlineCache",
+      "method": "POST",
+      "request": "GetMainlineCacheRequest",
+      "response": "GetMainlineCacheResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "quest-get-mainline-cache",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

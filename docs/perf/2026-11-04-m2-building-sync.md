@@ -2974,3 +2974,78 @@ bench 客户端的 mix 配置本身带 `Accept-Encoding: gzip`，因此这轮压
 - 压缩后端只影响编码字节，不改变响应语义；客户端用标准 zlib inflate 解码，无兼容风险。
 - 踩坑：Node 的 `fetch`（undici）默认发 `Accept-Encoding: gzip` **并自动解压**，同时保留 `content-encoding` 头，
   用它做「identity vs gzip」对比会误判；验证脚本必须用 `node:http` 原始响应体，并显式发 `Accept-Encoding: identity`。
+
+## 第五十七切片：任务域 9 端点（quest 9/13）
+
+### 1. 范围与选型
+
+quest 域 13 个服务码里能自洽实现的 9 个：`squadFormation`、`changeSquadName`、`getAssistList`、
+`unlockStageFog`（参考实现即 no-op）、`unlockHideStage`、`finishStoryStage`、`getCowLevelReward`、
+`getMainlineRecordRewards`、`getMainlineCache`。不做 `battleStart`/`battleFinish`（本项目无战斗内核），
+`saveBattleReplay`/`getBattleReplay` 依赖 `accountManager.getBattleInfo` 的账号侧战斗登记（没有 battleStart 时
+必然 `REPLAY_BATTLE_UNKNOWN`），同样不做。
+
+### 2. 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/quest.rs`（新） | 编队覆盖/改名、关卡存在性（`StageTable.Stages` fail-closed）、隐藏关解锁、剧情首通、牛关奖励、主线节点奖励、主线缓存 |
+| `crates/dtnext-shard/src/lib.rs` | 7 个可重放 `ShardRequest`（+ dispatch + `ShardWorker`/`PlayerWorker` 响应）+ 只读 `QuestCharProfessions` |
+| `crates/dtnext-shard/src/persist.rs` | `OP_SQUAD_FORMATION=89` … `OP_GET_MAINLINE_RECORD_REWARDS=95` |
+| `crates/dtnext-net/src/server.rs` | 9 个 handler；getAssistList 拼候选名片 + 职业过滤；unlockStageFog 直接回强制空增量 |
+| `contracts/endpoints.json` + `generated.rs` | 131 → **140** 端点、`RESPONSE_COUNT` 124 → **133**、服务码覆盖 130 → **139/348** |
+
+奖励沿用既有 `grant_rewards` 管道（DIAMOND → `status.androidDiamond`、CARD_EXP/MATERIAL → `inventory`、
+FURN/CHAR_SKIN/consumable/AP 各自分支）；响应 `items/rewards` 由 `granted_items_json` 序列化。
+
+### 3. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000 + dev 多 uid，56 项断言全绿）
+
+| 端点 | 断言要点 |
+| --- | --- |
+| `squadFormation` | 未知实例 400「未知干员实例: N」；槽位归一化 `skillIndex` 缺省 0、`currentEquip` 缺省 null；未知编队 400；`slots` 非数组 400 |
+| `changeSquadName` | 写 `troop.squads.1.name`；未知编队 400；空名 400（契约 `non_empty/len_max:32`） |
+| `getAssistList` | SUPPORT 2 条（好友 1002/1003 各取首个匹配）、CASTER 1 条、未知职业 0 条；条目含 `assistSlotIndex/powerScore=200/aliasName/isFriend/canRequestFriend` |
+| `unlockStageFog` | 200 且空增量（不写存档） |
+| `unlockHideStage` | 新条目 `{unlock:1}`；重复空增量；未知关卡 400「未知关卡: x」 |
+| `finishStoryStage` | `main_15-02` result 0 + 钻石入账 + `state=3`；重复 result 0 且 rewards 空；未知关卡 result 1 不写档 |
+| `getCowLevelReward` | `spst_16-01` rewards 非空 + `cowLevel[id].rewardTs=1700000000`；重复幂等空奖励 |
+| `getMainlineRecordRewards` | `hard_10-01` → `mainline.record.main_10_note_6=1` + items 非空；重复空奖励 |
+| `getMainlineCache` | 两条缓存（`2003` CARD_EXP×3、`30011` 无 type 走 ItemTable 回退）×2；`mainline.cache` 置 `[]`；重复空奖励 |
+| 畸形/鉴权 | 8 个端点缺必填字段全部 400；无 secret 401 |
+
+### 4. 崩溃重放
+
+kill -9 后保留同一 WAL 重启：`recovered shard state pending_records=28`，`/account/syncData`
+**1,319,308B 与重启前逐字节一致**（编队名/槽位、隐藏关、剧情关 state/stageId、牛关 rewardTs、
+`mainline.record`、cache 清空、`inventory.30011` 增量全部复演）；重放只对 5 条原始请求本应失败的记录
+（未知实例/未知编队/slots 非数组/未知关卡）打印 warn 后跳过——这是既有「先写 WAL 再校验」设计的预期行为。
+重启后重复调用 7 个写端点全部空增量。
+
+### 5. 延迟（release + Node fetch，25 次，p50/p95）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `squadFormation` | 0.94ms | 1.55ms |
+| `changeSquadName` | 0.76ms | 0.97ms |
+| `getAssistList` | 3.96ms | 4.71ms |
+| `unlockStageFog` | 0.39ms | 0.58ms |
+| `unlockHideStage` | 0.63ms | 0.92ms |
+| `finishStoryStage` | 0.63ms | 0.85ms |
+| `getCowLevelReward` | 0.64ms | 0.98ms |
+| `getMainlineRecordRewards` | 0.82ms | 1.06ms |
+| `getMainlineCache` | 0.57ms | 0.76ms |
+
+`getAssistList` 显著偏慢：每个候选账号一次名片查询（最多 20，本验证 3 个），外加一次职业查询；名片来源是
+种子基线模板（非驻留账号不物化玩家）。真实好友数多时按候选上限 20 截断。
+
+### 6. 取舍与教训
+
+- **新关卡必须逐叶子写**：`PlayerState::set_value(Value::Object)` 在状态层会落成 Raw 字节叶子（只有整数字段有
+  类型化槽），第二次首通写 `dungeon.stages[id].state` 时读路径报 `state path [...] hits a non-object`（INTERNAL_ERROR）。
+  改为先 `set_i64` 建出对象骨架、`stageId` 与各计数字段逐叶子写后修复；这也解释了为什么任务/邮件等切片一律
+  「整字段读改写」而不是先写容器再写子路径。
+- 剧情首通的解锁链 `scanUnlockChain` 未实现：`unlockStages` 恒空（客户端只用于提示动画，不影响通关状态）。
+- `getAssistList` 未复刻参考实现的洗牌与 `starFriendAssistList/allowAskTs`；职业过滤按 charId 去重、最多 6 条。
+- `unlockStageFog` 与参考实现一致保持 no-op（客户端在本地维护迷雾），不写 WAL。
+- 契约坑：`string-or-number` 字段不能标 `required`（生成器报 `required string-or-number field is not supported`），
+  改成 `required:false` + handler 手工校验缺失回 400。

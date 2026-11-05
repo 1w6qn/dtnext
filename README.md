@@ -1041,9 +1041,33 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 负载（bench 客户端本身带 `Accept-Encoding: gzip`）：实时 500 玩家 1Hz buildingSync p50 1.35→**1.217ms**、
     p99 15.02→**14.94ms**、failed 0；冻结混合 **52,765 → 56,641 rps**、buildingSync p99 **2.65ms**、
     syncData p99 **3.03ms**、failed 0。
-- 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；
+- 第五十七切片：任务域 9 个端点（quest **9/13**，服务码覆盖 130 → **139/348**）：
+  - 端点：`/quest/squadFormation`、`/quest/changeSquadName`（编队槽位归一化/改名）、`/quest/getAssistList`（好友助战干员按职业过滤）、
+    `/quest/unlockStageFog`（参考实现即 no-op，回空增量）、`/quest/unlockHideStage`（StageTable 存在性校验 + `dungeon.hideStages[id].unlock=1`）、
+    `/quest/finishStoryStage`（首通置 state=3 + `SixStarDisplayRewardList` 发奖，缺字段回退 DIAMOND 4002×1）、
+    `/quest/getCowLevelReward`（`S_extraInfo[0].Rewards`，物品类型按 ItemTable 权威、任一缺定义整批拒发）、
+    `/quest/getMainlineRecordRewards`（zone_table 节点：bind 关卡全部 state≥1 且至少一条在请求集合才发 `RecordReward` 并写 `mainline.record`）、
+    `/quest/getMainlineCache`（发 `mainline.cache` 后清空）；
+  - 规则层新增 `crates/dtnext-rules/src/quest.rs`（编队/关卡存在性/剧情首通/牛关/主线节点/缓存 6 组语义，全部读内容包表：
+    `stage_table.Stages`、`zone_table.ZoneRecordGroupedData`、`item_table.Items`、`character_table.Characters` 职业）；
+  - shard 新增只读 `ShardRequest::QuestCharProfessions`（getAssistList 按 charId 查职业）与 WAL `OP_SQUAD_FORMATION=89` …
+    `OP_GET_MAINLINE_RECORD_REWARDS=95` 七个可重放 op；reactor 侧 `getAssistList` 先好友、再其它已登记账号、最后自己，
+    候选上限 20、charId 去重、最多 6 条，条目含 `assistSlotIndex/powerScore=200/aliasName/isFriend`；
+  - 契约 131 → **140** 端点（9 条 `type_source:"internal"`），生成 9 个 handler / 请求体 / `*_body`，
+    `RESPONSE_COUNT` 124 → **133**；`contract-gen --check` 一致；
+  - 真实存档验证 56 项全绿（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000 + dev 多 uid 1/1002/1003）：
+    编队归一化与两类 400、隐藏关解锁/重复空增量/未知关卡 400、剧情首通钻石入账与幂等、牛关 rewardTs=1700000000、
+    主线节点 `main_10_note_6=1` 与幂等、缓存两条（2003 CARD_EXP×3 + 30011 类型回退）并清空、助战列表
+    SUPPORT 2 条 / CASTER 1 条 / 未知职业 0 条（含备注名与槽位）、8 个畸形体 400、无 secret 401；
+  - kill -9 后同 WAL 重启（`pending_records=28`，仅 5 条原始请求本应失败的 replay 告警）：
+    `/account/syncData` **1,319,308B 逐字节一致**，重复调用全部空增量；
+  - 端点延迟（release + Node fetch，25 次 p50/p95）：编队 0.94/1.55、改名 0.76/0.97、助战 3.96/4.71（3 张名片 + 职业查询）、
+    迷雾 0.39/0.58、隐藏关 0.63/0.92、剧情 0.63/0.85、牛关 0.64/0.98、主线节点 0.82/1.06、缓存 0.57/0.76 ms；
+  - **踩坑**：新关卡用 `set_value(Value::Object)` 写入会落成 Raw 字节叶子（状态层只对整数保留类型化槽），
+    第二次首通读取 `dungeon.stages[id].state` 报 `hits a non-object`；改为逐叶子 `set_i64` 后修复。
+- 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、quest **9/13**、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**130/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
+  `scripts/contract.ps1 -Report`（**139/348**）。剩余是 quest 的 `battleStart`/`battleFinish`（本项目无战斗内核）与 `saveBattleReplay`/`getBattleReplay`（依赖 `battleStart` 的账号侧战斗登记）+ charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1685,6 +1709,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十四切片（M2：邮件 5 端点）——独立邮件库 + 种子模板 + 领取两阶段与失败回滚，契约 126→131 端点、服务码覆盖 125→130；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=7）不重复发奖
 - [x] 第五十五切片（M2：性能，building/sync tick 常数因子）——状态层类型化浮点叶子 + AP/信赖批量遍历，AP 阶段 3.5×；旧新二进制对拍 24/24 逐字节一致；实时 buildingSync p50 1.35 / p99 15.02ms、冻结 52,765 rps
 - [x] 第五十六切片（M2：性能，gzip 后端换 zlib-rs）——压缩耗时约 −37%、字节 +5.7%；HTTP 层解压与 identity 逐字节一致；实时 buildingSync p50 1.217 / p99 14.94ms、冻结 56,641 rps
+- [x] 第五十七切片（M2：任务域 9 端点，quest 9/13）——编队/隐藏关/剧情首通/牛关/主线节点奖励/主线缓存/助战列表；契约 131→140 端点、服务码覆盖 130→139；真实存档验证 56 项 + kill -9 后 WAL 重放（pending_records=28）syncData 逐字节一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1693,7 +1718,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 building/sync 成本 ≈1.0-1.4ms（tick ~0.6ms + delta ~0.35ms + body/gzip）；500 玩家 1 次/秒 buildingSync p50 1.35ms / p99 15.02ms；1000 req/s 混合 500 玩家 failed 0
-- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务进度事件（领取端点已实现，进度推进事件尚未 emit）
+- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务进度事件（quest 领取/读取 9 个端点已实现，任务进度推进事件尚未 emit；战斗类 4 个端点依赖战斗内核）
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
