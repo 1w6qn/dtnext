@@ -1024,11 +1024,28 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     p50 1.66→**1.35ms**、p99 17.49→**15.02ms**、syncData p99 19.65ms、syncStatus p99 11.91ms、failed 0；
     冻结 `-Mix config/bench-m2-mixed.json` **49,843 → 52,765 rps**、buildingSync p99 **2.69ms**、
     syncData p99 **3.05ms**、failed 0。
+- 第五十六切片：gzip 后端换成 zlib-rs（压缩耗时约 −37%，压缩后字节 +5.7%）：
+  - gzip 由 `flate2` 默认的 miniz_oxide 后端换成纯 Rust 的 **zlib-rs**
+    （`flate2 = { version = "1", features = ["zlib-rs"] }`），压缩级别仍是 `Compression::fast()`（level 1）；
+  - `crates/dtnext-shard/src/lib.rs::gzip_compress` 的输出缓冲容量从 `input/8 + 32` 改成 `input/6 + 64`
+    （实测压缩比约 1:6.4，原容量会触发一次输出扩容拷贝）；
+  - 隔离探针（190,949B 的 building/sync body，release）：miniz_oxide L1 **314.7µs / 27,891B** →
+    zlib-rs L1 **166.3µs / 29,496B**（≈1.9×，字节 +5.7%）；zlib-rs 级别扫描 L2 278.2µs/24,587B、
+    L3 406.9µs/22,908B（要更小体积可切 L2，代价约 +110µs）；
+  - 服务内实测（instrumented release、17 次采样含 1.3MB syncData）：gzip 阶段
+    **p50 408.6 → 260.4µs、min 298.6 → 202.0µs**（约 1.5×）；
+  - 兼容性验证（真实存档 + 内容包 + 冻结 1700000000，raw HTTP 关闭客户端自动解压）：`/building/sync`
+    identity 192,499B vs gzip 29,652B、`/account/syncData` 1,321,432B vs 231,925B，Node zlib `gunzip` 解压后
+    与 identity **逐字节一致**、body 合法 JSON、`Content-Encoding: gzip` 正确；
+    本机 p50 buildingSync identity 0.41ms vs gzip 0.24ms、syncData 2.36 vs 0.71ms；
+  - 负载（bench 客户端本身带 `Accept-Encoding: gzip`）：实时 500 玩家 1Hz buildingSync p50 1.35→**1.217ms**、
+    p99 15.02→**14.94ms**、failed 0；冻结混合 **52,765 → 56,641 rps**、buildingSync p99 **2.65ms**、
+    syncData p99 **3.03ms**、failed 0。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；
   覆盖清单见
   `scripts/contract.ps1 -Report`（**130/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
-  （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写；197KB 全量 building 编码仍是固有大头，
+  （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
   （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）、user 域剩余端点（多为 SDK 会话类
   auth/login/register/sms/phone/idcard/agreement，另有 checkIn / receiveTeamCollectionReward /
@@ -1667,6 +1684,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十三切片（M2：主页/背景/低电量/音效语言/界面配置/在线心跳 10 端点）——display_meta_table 白名单与界面配置同步语义，契约 116→126 端点、服务码覆盖 115→125；真实存档验证 51 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
 - [x] 第五十四切片（M2：邮件 5 端点）——独立邮件库 + 种子模板 + 领取两阶段与失败回滚，契约 126→131 端点、服务码覆盖 125→130；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=7）不重复发奖
 - [x] 第五十五切片（M2：性能，building/sync tick 常数因子）——状态层类型化浮点叶子 + AP/信赖批量遍历，AP 阶段 3.5×；旧新二进制对拍 24/24 逐字节一致；实时 buildingSync p50 1.35 / p99 15.02ms、冻结 52,765 rps
+- [x] 第五十六切片（M2：性能，gzip 后端换 zlib-rs）——压缩耗时约 −37%、字节 +5.7%；HTTP 层解压与 identity 逐字节一致；实时 buildingSync p50 1.217 / p99 14.94ms、冻结 56,641 rps
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

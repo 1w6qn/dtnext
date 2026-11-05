@@ -8735,7 +8735,9 @@ fn delta_part(json: &str) -> Option<String> {
 
 fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
     let mut encoder = flate2::write::GzEncoder::new(
-        Vec::with_capacity(input.len() / 8 + 32),
+        // 实测压缩比约 1:6.4（building/sync 192KB→30KB、syncData 1.3MB→232KB），
+        // 一次留够，避免输出扩容时的整体拷贝。
+        Vec::with_capacity(input.len() / 6 + 64),
         flate2::Compression::fast(),
     );
     encoder.write_all(input)?;

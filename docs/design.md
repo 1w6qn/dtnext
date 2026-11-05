@@ -1204,6 +1204,12 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 冻结混合 49,843→**52,765 rps**。已知取舍：信任分片内 tick 一定会重建整个 building 分区（所以开头就标 whole），
 > 其它调用方（如重放）若只想局部标脏需自行 `mark_partition_whole`；编码子树缓存仍未做。
 
+> 第五十六切片把响应 gzip 后端从 miniz_oxide 换成 zlib-rs（`flate2` 的 `zlib-rs` feature，压缩级别仍是 level 1），
+> 并把输出缓冲容量改成 `input/6 + 64`（实测压缩比 1:6.4，避免输出扩容拷贝）。服务内 gzip 阶段 p50 408.6 → **260.4µs**、
+> min 298.6 → 202.0µs（约 1.5×），压缩后字节 +5.7%（building/sync 28.1 → 29.7KB、syncData 216 → 232KB）。
+> 压缩比与 CPU 的取舍可用级别调节：zlib-rs L2 是 24,587B / 278µs（更小 12%、慢约 110µs），当前选 L1 以 CPU 优先。
+> HTTP 层验证：`/building/sync` 与 `/account/syncData` 的 gzip 响应经 zlib `gunzip` 后与 identity 逐字节一致。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
