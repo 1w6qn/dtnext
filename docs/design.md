@@ -1084,6 +1084,24 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > （SocialStore 里出现过的 uid），不是全服账号库；重放仍是懒物化——非驻留账号的只读名片走种子基线，目标账号被
 > 写请求物化后才体现其 WAL 写入（与 42-45 切片一致）。
 
+> 第四十七切片（user 域基础端点，user 服务码 1 → **9/23**）：`changeSecretary` 从 `troop.chars[charInstId]`
+> 取 charId 写 `status.secretary`/`secretarySkinId`（实例不存在静默 no-op），`changeAvatar` 用内容包
+> `display_meta_table.PlayerAvatarData.AvatarList` 校验 AvatarId（未知 400）后整体写 `status.avatar`，
+> `changeResume` 直接写 `status.resume`；`bindNickName` 用参考实现的四段判定（0 通过 / 1 空或 >16 /
+> 2 特殊字符 / 3 敏感词 admin·ban·banned·forbidden·root），只有 0 才写；`useRenameCard` 先按
+> `check_use_item` 消耗 1 张改名卡再写昵称；`buyAp` 每日额度（`buyApRemainTimes`，缺省 10，日界按
+> `lastRefreshTs` 惰性重置）扣 `ApBuyCost` 至纯源石、发 `OneDiamondAp` AP，额度耗尽回 `result:1`；
+> `exchangeDiamondShard` 按 `DiamondToShdRate`（内容包 180）把至纯源石换成碎片，余额不足回
+> `{result:1,errMsg}` 且不改状态；`useItems` 对 `items[]` 做整批 `check_use_item` 预检再逐项 `use_item`，
+> 回礼包产物 `items`。规则层新增 `crates/dtnext-rules/src/user_profile.rs`；`item.rs` 拆分出
+> `check_use_item`/`item_meta`/`grant_ap`，其中 `grant_ap` 先按 `lastApAddTime` 做自然恢复（封顶 maxAp）
+> 再叠加物品量——**物品 AP 不再按 maxAp 封顶**（参考实现语义），修正真实存档 ap=853 > maxAp=178 时
+> AP 补给 0 发放的偏差；`/user/useItem` 同样受益。WAL `OP_CHANGE_SECRETARY=49` … `OP_USE_ITEMS=56`；
+> 契约 83 → 91 端点（服务码覆盖 82 → 90，user 1 → 9/23，RESPONSE_COUNT 79 → 87）。已知取舍：
+> 每日刷新只实现了 buyAp 额度这一项（其它 dailyRefresh 内容未做）；头像只校验 AvatarList 的 id、
+> 不校验 type；改名卡不校验昵称内容（与参考一致）；SDK 会话类端点（auth/login/register/sms/phone/
+> idcard/agreement）本地私服不需要，保持未实现。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

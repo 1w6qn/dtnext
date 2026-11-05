@@ -25,6 +25,7 @@ pub mod social_profile;
 pub mod social_ops;
 pub mod specialization;
 pub mod trading;
+pub mod user_profile;
 pub mod workshop;
 pub mod workshop_synth;
 
@@ -71,7 +72,7 @@ pub use housing::{
     clean_room_slot, set_private_dorm_owner, CleanRoomOutcome, CleanRoomReject, DormReject,
     SetDormOwnerOutcome,
 };
-pub use item::{use_item, GrantedItem, UseItemOutcome, UseItemRequest};
+pub use item::{check_use_item, grant_ap, use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};
 pub use mood::{
     active_buffs, apply_dorm_mood_exchange, apply_room_ap_cost_projection, buff_group_key,
@@ -124,6 +125,12 @@ pub use trading::{
     DeleteOrderOutcome, DeliveryOutcome, SaleSolutionOutcome, SettleSaleOutcome, StrategyOutcome,
     TradingAccrual, TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
     DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
+};
+pub use user_profile::{
+    avatar_known, bind_nick_name, buy_ap, change_avatar, change_resume, change_secretary,
+    evaluate_nick_name, exchange_diamond_shard, parse_use_item_commands, use_items,
+    use_rename_card, BuyApOutcome, DiamondShardOutcome, RenameOutcome, UseItemCommand,
+    UseItemsOutcome, DIAMOND_SHARD_INSUFFICIENT_MSG, NICKNAME_ACCEPTED,
 };
 pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,

@@ -139,18 +139,7 @@ pub fn use_item(
         return Err(RuleError::bad_request("数量必须为正整数"));
     }
 
-    let (item_type, item_name) = {
-        let rec = pkg
-            .record("item_table", "Items", &req.item_id)
-            .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{}", req.item_id)))?;
-        let ty = rec.i64("ItemType").unwrap_or(0);
-        let name = rec.str("Name").unwrap_or(&req.item_id).to_string();
-        let ty = pkg
-            .enum_name(ITEM_TYPE_ENUM, ty)
-            .unwrap_or("NONE")
-            .to_string();
-        (ty, name)
-    };
+    let (item_type, item_name) = item_meta(pkg, &req.item_id)?;
 
     // 产出先全部算出来（配置缺失在扣减之前 fail-closed，不吞物品）
     let pack = pack_content(pkg, &req.item_id);
@@ -201,8 +190,51 @@ pub fn use_item(
     Ok(out)
 }
 
-/// 扣减本体：按类型选余额来源并校验，不足直接报错（不产生负库存）。
-fn deduct(
+/// 只读校验一批使用命令是否可执行（第一次使用 useItems 时整体预检，避免部分生效）。
+///
+/// 与 [`use_item`] 的执行前校验同口径：数量为正、物品存在、AP 补给配置齐备、余额足够。
+pub fn check_use_item(pkg: &Package, state: &mut PlayerState, req: &UseItemRequest) -> Result<(), RuleError> {
+    if req.count <= 0 {
+        return Err(RuleError::bad_request("数量必须为正整数"));
+    }
+    let (item_type, item_name) = item_meta(pkg, &req.item_id)?;
+    if item_type == "AP_SUPPLY" {
+        match ap_supply_value(pkg, &req.item_id) {
+            Some(ap) if ap > 0 => {}
+            _ => {
+                return Err(RuleError::bad_request(format!(
+                    "该物品无法使用（缺少理智配置）：{}",
+                    req.item_id
+                )))
+            }
+        }
+    }
+    check_balance(
+        state,
+        &item_type,
+        &item_name,
+        &req.item_id,
+        req.inst_id.as_deref(),
+        req.count,
+    )
+}
+
+/// 物品类型名 + 显示名（item_table.Items 缺失 → 400）。
+fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String), RuleError> {
+    let rec = pkg
+        .record("item_table", "Items", item_id)
+        .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
+    let ty = rec.i64("ItemType").unwrap_or(0);
+    let name = rec.str("Name").unwrap_or(item_id).to_string();
+    let ty = pkg
+        .enum_name(ITEM_TYPE_ENUM, ty)
+        .unwrap_or("NONE")
+        .to_string();
+    Ok((ty, name))
+}
+
+/// 余额校验：按类型选余额来源，不足直接报错（只读）。
+fn check_balance(
     state: &mut PlayerState,
     item_type: &str,
     item_name: &str,
@@ -215,7 +247,6 @@ fn deduct(
         if cur < count {
             return Err(insufficient(item_name));
         }
-        state.set_i64(&["status", field], cur - count)?;
         return Ok(());
     }
     if is_consumable_type(item_type) {
@@ -225,17 +256,57 @@ fn deduct(
         if cur < count {
             return Err(insufficient(item_name));
         }
-        state.set_i64(&path, cur - count)?;
         return Ok(());
     }
-    // inventory 类型与未登记类型：都落在 inventory[itemId]
     let cur = state.inventory_count(item_id);
     if cur < count {
         return Err(insufficient(item_name));
     }
+    Ok(())
+}
+
+/// 扣减本体：先校验余额，再按同一来源扣减（不产生负库存）。
+fn deduct(
+    state: &mut PlayerState,
+    item_type: &str,
+    item_name: &str,
+    item_id: &str,
+    inst_id: Option<&str>,
+    count: i64,
+) -> Result<(), RuleError> {
+    check_balance(state, item_type, item_name, item_id, inst_id, count)?;
+    if let Some(field) = status_field(item_type) {
+        let cur = state.get_i64(&["status", field]).unwrap_or(0);
+        state.set_i64(&["status", field], cur - count)?;
+        return Ok(());
+    }
+    if is_consumable_type(item_type) {
+        let inst = inst_id.unwrap_or("");
+        let path = ["consumable", item_id, inst, "count"];
+        let cur = state.get_i64(&path).unwrap_or(0);
+        state.set_i64(&path, cur - count)?;
+        return Ok(());
+    }
+    // inventory 类型与未登记类型：都落在 inventory[itemId]
     let _ = is_inventory_type(item_type);
     state.inventory_add(item_id, -count)?;
     Ok(())
+}
+
+/// 发放理智（AP_GAMEPLAY，与参考实现同口径）：
+/// 先按 lastApAddTime 补自然恢复（上限 maxAp），再叠加数额（购买/补给可超过上限）。
+pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, RuleError> {
+    let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
+    let last = state.get_i64(&["status", "lastApAddTime"]).unwrap_or(now);
+    if max > 0 && cur < max {
+        let natural = (now - last).div_euclid(360).max(0);
+        cur = cur.saturating_add(natural).min(max);
+    }
+    let next = cur.saturating_add(qty);
+    state.set_i64(&["status", "ap"], next)?;
+    state.set_i64(&["status", "lastApAddTime"], now)?;
+    Ok(next)
 }
 
 /// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
@@ -253,11 +324,7 @@ fn grant(
     }
     match item_type {
         "AP_GAMEPLAY" => {
-            let cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
-            let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
-            let next = if max > 0 { (cur + qty).min(max.max(cur)) } else { cur + qty };
-            state.set_i64(&["status", "ap"], next)?;
-            state.set_i64(&["status", "lastApAddTime"], now)?;
+            grant_ap(state, now, qty)?;
             Ok(())
         }
         _ if is_consumable_type(item_type) => {

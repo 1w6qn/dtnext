@@ -196,8 +196,24 @@ pub enum Handler {
     SetFriendAlias,
     /// `set-star-friend-list`
     SetStarFriendList,
+    /// `bind-nick-name`
+    BindNickName,
+    /// `buy-ap`
+    BuyAp,
+    /// `change-avatar`
+    ChangeAvatar,
+    /// `change-resume`
+    ChangeResume,
+    /// `change-secretary`
+    ChangeSecretary,
+    /// `exchange-diamond-shard`
+    ExchangeDiamondShard,
     /// `use-item`
     UseItem,
+    /// `use-items`
+    UseItems,
+    /// `use-rename-card`
+    UseRenameCard,
 }
 
 #[derive(Debug)]
@@ -222,7 +238,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 83;
+pub const ENDPOINT_COUNT: usize = 91;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -307,7 +323,15 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/social/setCardShowMedal", path: "/social/setCardShowMedal", method: Method::Post, request: Some("SetCardShowMedalRequest"), response: "SetCardShowMedalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetCardShowMedal), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/setFriendAlias", path: "/social/setFriendAlias", method: Method::Post, request: Some("SetFriendAliasRequest"), response: "SetFriendAliasResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetFriendAlias), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/setStarFriendList", path: "/social/setStarFriendList", method: Method::Post, request: Some("SetStarFriendListRequest"), response: "SetStarFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetStarFriendList), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/buyAp", path: "/user/buyAp", method: Method::Post, request: Some("BuyApRequest"), response: "BuyApResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyAp), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/changeResume", path: "/user/changeResume", method: Method::Post, request: Some("ChangeResumeRequest"), response: "ChangeResumeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeResume), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/changeSecretary", path: "/user/changeSecretary", method: Method::Post, request: Some("ChangeSecretaryRequest"), response: "ChangeSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeSecretary), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/exchangeDiamondShard", path: "/user/exchangeDiamondShard", method: Method::Post, request: Some("ExchangeDiamondShardRequest"), response: "ExchangeDiamondShardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ExchangeDiamondShard), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/useItems", path: "/user/useItems", method: Method::Post, request: Some("UseItemsRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItems), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/useRenameCard", path: "/user/useRenameCard", method: Method::Post, request: Some("UseRenameCardRequest"), response: "UseRenameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseRenameCard), auth: true, client_surface: true, client_types: true },
 ];
 
 /// 全部端点。
@@ -689,17 +713,17 @@ pub mod surface {
         ServiceCode { code: "BATTLE_START_TRAINING_CAMP", path: "/trainingGround/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SDK_AUTH", path: "/user/auth", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SDK_USER_IDENTITY_AUTH", path: "/user/authenticateUserIdentity", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "BIND_NICKNAME", path: "/user/bindNickName", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "BUY_AP", path: "/user/buyAp", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHANGE_AVATAR", path: "/user/changeAvatar", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "BIND_NICKNAME", path: "/user/bindNickName", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "BUY_AP", path: "/user/buyAp", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CHANGE_AVATAR", path: "/user/changeAvatar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_CHANGE_PWD", path: "/user/changePassword", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "SDK_CHANGE_PHONE", path: "/user/changePhone", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "SDK_CHANGE_PHONE_CHECK", path: "/user/changePhoneCheck", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "CHANGE_RESUME", path: "/user/changeResume", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "CHANGE_SECRETARY", path: "/user/changeSecretary", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CHANGE_RESUME", path: "/user/changeResume", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "CHANGE_SECRETARY", path: "/user/changeSecretary", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_USER_CHECK_ID_CARD", path: "/user/checkIdCard", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "CHECKIN_HOME", path: "/user/checkIn", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "DIAMOND_EXCHANGE", path: "/user/exchangeDiamondShard", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "DIAMOND_EXCHANGE", path: "/user/exchangeDiamondShard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_LOGIN_BY_PWD", path: "/user/login", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SDK_LOGIN_BY_SMS", path: "/user/loginBySmsCode", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "RECEIVE_TEAMCOLLECTION_REWARD", path: "/user/receiveTeamCollectionReward", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -707,8 +731,8 @@ pub mod surface {
         ServiceCode { code: "SDK_SEND_SMS_CODE", path: "/user/sendSmsCode", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "SDK_UPDATE_AGREEMENT", path: "/user/updateAgreement", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "USE_ITEM", path: "/user/useItem", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "USE_ITEMS", path: "/user/useItems", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "USE_RENAME_CARD", path: "/user/useRenameCard", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "USE_ITEMS", path: "/user/useItems", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "USE_RENAME_CARD", path: "/user/useRenameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_GUEST_LOGIN", path: "/user/v1/guestLogin", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "VEC_BREAK_V2_GET_SEASON_RECORD", path: "/vecBreakV2/getSeasonRecord", kind: MatchKind::Exact, refs: 0, implemented: false },
     ];
@@ -2545,6 +2569,95 @@ pub mod request {
         }
     }
 
+    /// /user/bindNickName 的请求体（BindNickNameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BindNickNameRequest {
+        pub nick_name: String,
+    }
+
+    impl BindNickNameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                nick_name: body.required_string(&["nickName"])?,
+            })
+        }
+    }
+
+    /// /user/changeAvatar 的请求体（ChangeAvatarRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeAvatarRequest {
+        pub avatar_type: String,
+        pub avatar_id: String,
+    }
+
+    impl ChangeAvatarRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                avatar_type: body.required_string(&["type"])?,
+                avatar_id: body.required_string(&["id"])?,
+            })
+        }
+    }
+
+    /// /user/changeResume 的请求体（ChangeResumeRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeResumeRequest {
+        pub resume: String,
+    }
+
+    impl ChangeResumeRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                resume: body.required_string(&["resume"])?,
+            })
+        }
+    }
+
+    /// /user/changeSecretary 的请求体（ChangeSecretaryRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangeSecretaryRequest {
+        pub char_inst_id: i64,
+        pub skin_id: Option<String>,
+    }
+
+    impl ChangeSecretaryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                skin_id: body.string(&["skinId"])?,
+            })
+        }
+    }
+
+    /// /user/exchangeDiamondShard 的请求体（ExchangeDiamondShardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExchangeDiamondShardRequest {
+        pub count: i64,
+    }
+
+    impl ExchangeDiamondShardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                count: body.required_i64(&["count"])?,
+            })
+        }
+    }
+
     /// /user/useItem 的请求体（UseItemRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseItemRequest {
@@ -2562,6 +2675,44 @@ pub mod request {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
                 count: crate::body::require_i64_in_opt("cnt", body.i64(&["cnt", "count"])?, Some(1i64), None)?,
+            })
+        }
+    }
+
+    /// /user/useItems 的请求体（UseItemsRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseItemsRequest {
+        pub items: serde_json::Value,
+    }
+
+    impl UseItemsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                items: body.required_json(&["items"])?,
+            })
+        }
+    }
+
+    /// /user/useRenameCard 的请求体（UseRenameCardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseRenameCardRequest {
+        pub item_id: String,
+        pub inst_id: Option<i64>,
+        pub nick_name: String,
+    }
+
+    impl UseRenameCardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.i64(&["instId"])?,
+                nick_name: body.required_string(&["nickName"])?,
             })
         }
     }
@@ -3170,6 +3321,51 @@ pub mod response {
         ])
     }
 
+    /// /user/bindNickName 的响应体（成功状态 200）。
+    pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/buyAp 的响应体（成功状态 200）。
+    pub fn buy_ap_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/changeAvatar 的响应体（成功状态 200）。
+    pub fn change_avatar_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/changeResume 的响应体（成功状态 200）。
+    pub fn change_resume_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/changeSecretary 的响应体（成功状态 200）。
+    pub fn change_secretary_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/exchangeDiamondShard 的响应体（成功状态 200）。
+    pub fn exchange_diamond_shard_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/useItem 的响应体（成功状态 200）。
     pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -3178,6 +3374,22 @@ pub mod response {
         ])
     }
 
+    /// /user/useItems 的响应体（成功状态 200）。
+    pub fn use_items_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/useRenameCard 的响应体（成功状态 200）。
+    pub fn use_rename_card_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 79;
+    pub const RESPONSE_COUNT: usize = 87;
 }

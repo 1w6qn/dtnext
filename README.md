@@ -820,10 +820,43 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     medalBoard 13 枚，`receiveSocialPoint` 仍空增量，好友图与星标跨重启保持；1002 物化后助战 1 条（懒重放）；
   - 延迟（debug、冻结时钟、单分片、单连接 HttpClient，25 次）：`getSortListInfo` type1 p50 2.8ms / type0 p50 4.7ms、
     `getFriendList` p50 2.5ms、写端点 p50 0.5-1.3ms。
-- 尚未做：building 的 64 个 POST 服务码与 social 的 13 个服务码均已全部实现（覆盖清单见
-  `scripts/contract.ps1 -Report`）；剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效；
+ - 第四十七切片：user 域 8 个端点（user 服务码 1 → **9/23**；只做不依赖 SDK 会话的）：
+   - `changeSecretary`（200）：`troop.chars[charInstId]` 存在 → 写 `status.secretary=charId`、
+     `status.secretarySkinId=skinId`；不存在静默 no-op（仍 200，空增量）；
+   - `changeAvatar`（200）：`display_meta_table.PlayerAvatarData.AvatarList[].AvatarId` 不含 id →
+     400「未知头像: <id>」；通过后整体写 `status.avatar={type,id}`（type 不校验）；
+   - `changeResume`（200）：`result:0` + 写 `status.resume`；`bindNickName`（200）：`evaluateNickName`
+     0 通过 / 1 空或长度 > 16 / 2 含特殊字符 / 3 敏感词（admin、ban、banned、forbidden、root），只有 0
+     才写 `status.nickName`；
+   - `useRenameCard`（200）：先消耗 1 张改名卡（`check_use_item`，不足 → 400「物品不足：ID信息更新卡」）
+     再写昵称，`result:0`；不校验昵称内容（与参考实现一致）；
+   - `buyAp`（200）：`(buyApRemainTimes ?? 10) <= 0` → `result:1` 不改状态；否则 -1、扣 `ApBuyCost`
+     至纯源石（不足 → 400「至纯源石不足」）、发 `OneDiamondAp`（默认 135）AP；额度跨天重置只在
+     本端点按 `lastRefreshTs` 日界惰性触发（每日刷新的其它部分仍留后续）；
+   - `exchangeDiamondShard`（200）：count ≤ 0 → 400「非法参数」；`androidDiamond < count` →
+     `{result:1,errMsg:…至纯源石不足…}`（不取 delta、不改状态）；否则扣源石、
+     `diamondShard += count × DiamondToShdRate`（内容包实测 180）；
+   - `useItems`（200）：body `items:[{itemId,instId?,cnt}]`，整批 `check_use_item` 通过后逐项 `use_item`，
+     回 `{items:[…], playerDataDelta}`；非数组 / cnt 非整数 >0 → 400（reactor 与 rules 两处同口径校验）；
+   - 规则层新增 `crates/dtnext-rules/src/user_profile.rs`；`item.rs` 新增 `check_use_item` / `item_meta` /
+     `grant_ap`——物品发放 AP **不再按 maxAp 封顶**（先按 lastApAddTime 自然恢复封顶，再叠加物品量），
+     修正真实存档 ap=853 > maxAp=178 时 AP 补给 0 发放的偏差；WAL `OP_CHANGE_SECRETARY=49` …
+     `OP_USE_ITEMS=56`，重放走同一批 rules 函数；
+   - 契约 83 → **91** 端点（服务码覆盖 82 → **90**，user 1 → 9/23，`RESPONSE_COUNT` 79 → 87）；
+   - 验证：真实存档（种子只把 `status.lastRefreshTs` 改 1700000000）+ 内容包 + 单 uid、冻结时钟——
+     秘书/皮肤写入、未知 inst 静默、未知头像 400、签名回写、`admin`→3 不写 / 中文昵称→0 写入 / 17 字符→1、
+     改名卡 `renamingCard[89].count` 1→0 且二次 400、buyAp 两次 ap 853→988→**1123**（超过 maxAp）且
+     钻石 4→3→2、remain 10→9→8、换碎片 count5 余额不足 result 1 / count2 shard 1570→**1930** / count0 400、
+     useItems 3003 -2、3303 -1、空数组 200；kill -9 后同一 WAL 重启（`pending_records=31`）逐值复演
+     （ap 1123 / 钻石 0 / 碎片 1930 / remain 8 / 昵称 / 头像 / 改名卡计数），重放日志只报原始请求本应失败的
+     4 条告警；`buyApRemainTimes=0` 种子下 buyAp 回 `result:1` 且状态不变；
+   - 延迟（release、curl 40 次、冻结时钟、单分片）：8 个端点 p50 **0.56-0.77ms**、p95 17-25ms（连接噪声）。
+- 尚未做：building 的 64 个 POST、social 的 13 个服务码均已全部实现；user 域 9/23（见上）；覆盖清单见
+  `scripts/contract.ps1 -Report`。剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效；
   第四十五切片已把每秒 tick 的固定成本压到约 1.5ms，下一步是按分区缓存编码结果）、任务系统事件
-  （StartInfoShare/VisitBuilding 这类任务推进目前不 emit）。
+  （StartInfoShare/VisitBuilding 这类任务推进目前不 emit）、user 域剩余端点（多为 SDK 会话类
+  auth/login/register/sms/phone/idcard/agreement，另有 checkIn / receiveTeamCollectionReward /
+  changePassword / changePhone / changePhoneCheck / checkIdCard / updateAgreement / v1/guestLogin）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1434,6 +1467,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   内容包 medal_table 展开进阶章并过滤已拥有）；规则层 `social_ops.rs`，WAL OP_SET_ASSIST_CHAR_LIST=46 /
   OP_SET_CARD_SHOW_MEDAL=47 / OP_RECEIVE_SOCIAL_POINT=48；端点 79→83、服务码覆盖 78→82（social 13/13）；
   真实存档 + 内容包 + dev 多 uid 验证 + kill -9 后 WAL 重放（懒重放：目标账号物化后生效）
+ - [x] 第四十七切片（M2：user 域基础端点 8 个）：`changeSecretary`/`changeAvatar`（内容包头像表校验，未知 400）/
+   `changeResume`/`bindNickName`（长度/特殊字符/敏感词三段判定）/`useRenameCard`（消耗改名卡）/`buyAp`（每日额度、
+   至纯源石、135 AP）/`exchangeDiamondShard`（180 碎片/源石，余额不足 result 1）/`useItems`（批量、整批校验）；
+   规则层 `user_profile.rs` + `item.rs` 的 `check_use_item`/`grant_ap`（物品 AP 不封顶）；WAL 49-56；端点 83→91、
+   服务码覆盖 82→90（user 9/23）；真实存档验证 + kill -9 后 WAL 重放 + release 端点 p50 0.56-0.77ms
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
