@@ -2903,3 +2903,74 @@ debug 二进制 + Node fetch 20 次 p50（含客户端开销）：`getMetaInfoLi
 - 剖析时 `eprintln!` 会污染外层计时（sync tick 出现 10ms 级虚高），只看内层阶段值。
 - PowerShell `Start-Process -PassThru` 在同一脚本二次启动服务时返回 null；改用 Node `child_process.spawn` + SIGKILL
   后对拍稳定（杀进程后等 400-600ms 再起同端口）。
+
+## 第五十六切片：gzip 后端换 zlib-rs
+
+### 1. 动机
+
+第四十八/五十五切片把 tick 与 delta 装配压到约 0.6-0.9ms 后，gzip 成了客户端带 `Accept-Encoding` 时的第二大项
+（190KB body 约 300-400µs，1.3MB syncData 约 2.3ms）。`flate2` 默认后端是纯 Rust 的 miniz_oxide；
+zlib-rs 是另一个纯 Rust 后端（无 C 依赖、无需 cmake），在 level 1 上吞吐约为其两倍。
+
+### 2. 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `Cargo.toml`（workspace） | `flate2 = { version = "1", features = ["zlib-rs"] }`（`Cargo.lock` 随之更新） |
+| `crates/dtnext-shard/src/lib.rs::gzip_compress` | 输出缓冲容量 `input/8 + 32` → `input/6 + 64`（实测压缩比约 1:6.4，原容量会触发一次扩容拷贝） |
+
+压缩级别保持 `Compression::fast()`（level 1）。所有走 gzip 的响应（building/sync、syncData、以及按需压缩的写端点）
+共享该 helper，因此一处改动全链路生效；分片内的 `(ts, version)` 响应缓存同时缓存 identity 与 gzip 两份字节的行为不变。
+
+### 3. 效果
+
+隔离探针（190,949B building/sync body，release，100 次）：
+
+| 后端 / 级别 | 耗时 | 输出 |
+| --- | --- | --- |
+| miniz_oxide L1（旧） | 314.7µs | 27,891B |
+| zlib-rs L1（新） | **166.3µs** | 29,496B（+5.7%） |
+| zlib-rs L2 | 278.2µs | 24,587B |
+| zlib-rs L3 | 406.9µs | 22,908B |
+
+服务内 gzip 阶段（instrumented release、17 次采样，含一次 1.3MB syncData）：
+
+| 后端 | min | p50 |
+| --- | --- | --- |
+| miniz_oxide（旧） | 298.6µs | 408.6µs |
+| zlib-rs（新） | **202.0µs** | **260.4µs** |
+
+服务内增益小于隔离探针，因为阶段里还含 `Vec` 分配与缓存对象拷贝；即便如此仍有约 1.5×。
+
+### 4. 兼容性验证（真实存档 + 内容包 + 冻结 1700000000，raw HTTP）
+
+用 Node `http` 发请求（关闭 fetch 的自动解压），对 identity / gzip 两种请求做逐字节对比：
+
+| 端点 | identity | gzip | 解压后与 identity |
+| --- | --- | --- | --- |
+| `/building/sync` | 192,499B | 29,652B | **逐字节一致** |
+| `/account/syncData` | 1,321,432B | 231,925B | **逐字节一致** |
+
+同时校验 `Content-Encoding: gzip`（identity 请求无该头）、body 是合法 JSON；本机 p50
+buildingSync identity 0.41ms vs gzip 0.24ms、syncData 2.36ms vs 0.71ms（localhost 上 1.3MB 的传输/拷贝成本占主导）。
+
+### 5. 负载
+
+bench 客户端的 mix 配置本身带 `Accept-Encoding: gzip`，因此这轮压测直接覆盖新后端。
+
+| 场景 | 前 | 后 |
+| --- | --- | --- |
+| 实时 500 玩家 1Hz buildingSync p50 | 1.35ms | **1.217ms** |
+| 同上 p99 | 15.02ms | **14.94ms** |
+| 冻结混合（`config/bench-m2-mixed.json`） | 52,765 rps | **56,641 rps** |
+| 冻结 buildingSync p99 / syncData p99 | 2.69 / 3.05ms | **2.65 / 3.03ms** |
+
+失败均为 0，冻结门槛（p99 ≤20ms）通过。
+
+### 6. 取舍与教训
+
+- **CPU 优先**：zlib-rs L1 比 miniz_oxide L1 快近一倍但字节多 5.7%（29.7KB vs 28.1KB，1Hz 下多约 4.9KB/s）。
+  若带宽更贵可切 L2：字节 24.6KB（比旧 L1 还小 12%），耗时 278µs 仍略优于旧后端。
+- 压缩后端只影响编码字节，不改变响应语义；客户端用标准 zlib inflate 解码，无兼容风险。
+- 踩坑：Node 的 `fetch`（undici）默认发 `Accept-Encoding: gzip` **并自动解压**，同时保留 `content-encoding` 头，
+  用它做「identity vs gzip」对比会误判；验证脚本必须用 `node:http` 原始响应体，并显式发 `Accept-Encoding: identity`。
