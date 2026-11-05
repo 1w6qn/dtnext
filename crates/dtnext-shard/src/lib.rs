@@ -52,6 +52,8 @@ use persist::{
     OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
     OP_RECEIVE_SOCIAL_POINT, OP_SET_ASSIST_CHAR_LIST, OP_SET_CARD_SHOW_MEDAL, OP_SET_PUSH_FLAG,
+    OP_BIND_NICK_NAME, OP_BUY_AP, OP_CHANGE_AVATAR, OP_CHANGE_RESUME, OP_CHANGE_SECRETARY,
+    OP_EXCHANGE_DIAMOND_SHARD, OP_USE_ITEMS, OP_USE_RENAME_CARD,
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
 };
@@ -570,6 +572,65 @@ pub enum ShardRequest {
     ReceiveSocialPoint {
         uid: String,
         now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/changeSecretary（WAL op=49）。
+    ChangeSecretary {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        skin_id: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/changeAvatar（WAL op=50）。
+    ChangeAvatar {
+        uid: String,
+        now: i64,
+        avatar_type: String,
+        avatar_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/changeResume（WAL op=51）。
+    ChangeResume {
+        uid: String,
+        now: i64,
+        resume: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/bindNickName（WAL op=52）。
+    BindNickName {
+        uid: String,
+        now: i64,
+        nick_name: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/useRenameCard（WAL op=53）。
+    UseRenameCard {
+        uid: String,
+        now: i64,
+        item_id: String,
+        inst_id: Option<i64>,
+        nick_name: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/buyAp（WAL op=54）。
+    BuyAp {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/exchangeDiamondShard（WAL op=55）。
+    ExchangeDiamondShard {
+        uid: String,
+        now: i64,
+        count: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #3：/user/useItems（WAL op=56）。
+    UseItems {
+        uid: String,
+        now: i64,
+        items: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1328,6 +1389,38 @@ fn run_shard(
             }
             ShardRequest::ReceiveSocialPoint { uid, now, reply } => {
                 let out = worker.receive_social_point(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeSecretary { uid, now, char_inst_id, skin_id, reply } => {
+                let out = worker.change_secretary(&uid, now, char_inst_id, skin_id.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeAvatar { uid, now, avatar_type, avatar_id, reply } => {
+                let out = worker.change_avatar(&uid, now, &avatar_type, &avatar_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeResume { uid, now, resume, reply } => {
+                let out = worker.change_resume(&uid, now, &resume);
+                let _ = reply.send(out);
+            }
+            ShardRequest::BindNickName { uid, now, nick_name, reply } => {
+                let out = worker.bind_nick_name(&uid, now, &nick_name);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UseRenameCard { uid, now, item_id, inst_id, nick_name, reply } => {
+                let out = worker.use_rename_card(&uid, now, &item_id, inst_id, &nick_name);
+                let _ = reply.send(out);
+            }
+            ShardRequest::BuyAp { uid, now, reply } => {
+                let out = worker.buy_ap(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ExchangeDiamondShard { uid, now, count, reply } => {
+                let out = worker.exchange_diamond_shard(&uid, now, count);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UseItems { uid, now, items, reply } => {
+                let out = worker.use_items(&uid, now, &items);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -2339,6 +2432,103 @@ impl ShardWorker {
         self.log_record(now, uid, OP_RECEIVE_SOCIAL_POINT, b"");
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.receive_social_point_response()
+    }
+
+    /// 模块 #3：/user/changeSecretary（先写 WAL，再换秘书）。
+    fn change_secretary(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        skin_id: Option<&str>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "skinId": skin_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_SECRETARY, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_secretary_response(char_inst_id, skin_id)
+    }
+
+    /// 模块 #3：/user/changeAvatar（先写 WAL，再校验头像表并写 status.avatar）。
+    fn change_avatar(&mut self, uid: &str, now: i64, avatar_type: &str, avatar_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "type": avatar_type, "id": avatar_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_AVATAR, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_avatar_response(avatar_type, avatar_id, package.as_deref())
+    }
+
+    /// 模块 #3：/user/changeResume（先写 WAL，再写 status.resume）。
+    fn change_resume(&mut self, uid: &str, now: i64, resume: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "resume": resume });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_RESUME, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_resume_response(resume)
+    }
+
+    /// 模块 #3：/user/bindNickName（先写 WAL，再按 evaluateNickName 决定是否落盘）。
+    fn bind_nick_name(&mut self, uid: &str, now: i64, nick_name: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "nickName": nick_name });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_BIND_NICK_NAME, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.bind_nick_name_response(nick_name)
+    }
+
+    /// 模块 #3：/user/useRenameCard（先写 WAL，再消耗改名卡并写昵称）。
+    fn use_rename_card(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<i64>,
+        nick_name: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let inst = inst_id.map(|value| value.to_string());
+        let payload = serde_json::json!({ "itemId": item_id, "instId": inst, "nickName": nick_name });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_USE_RENAME_CARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.use_rename_card_response(now, item_id, inst.as_deref(), nick_name, package.as_deref())
+    }
+
+    /// 模块 #3：/user/buyAp（先写 WAL，再扣源石换理智）。
+    fn buy_ap(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_BUY_AP, b"");
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.buy_ap_response(now, package.as_deref())
+    }
+
+    /// 模块 #3：/user/exchangeDiamondShard（先写 WAL，再按汇率兑换碎片）。
+    fn exchange_diamond_shard(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "count": count });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EXCHANGE_DIAMOND_SHARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.exchange_diamond_shard_response(count, package.as_deref())
+    }
+
+    /// 模块 #3：/user/useItems（先写 WAL，再整体校验后逐项使用）。
+    fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "items": items });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_USE_ITEMS, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.use_items_response(items, now, package.as_deref())
     }
 
     fn use_item(
@@ -3947,6 +4137,173 @@ fn apply_record(
                     error = %err,
                     "replay receiveSocialPoint failed; skipping (original request did not apply)"
                 );
+            }
+        }
+        OP_CHANGE_SECRETARY => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let skin_id = payload
+                .get("skinId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::change_secretary(state, char_inst_id, skin_id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeSecretary failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CHANGE_AVATAR => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let avatar_type = payload
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let avatar_id = payload
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::change_avatar(
+                state,
+                package.map(|value| &**value),
+                avatar_type,
+                avatar_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeAvatar failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CHANGE_RESUME => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let resume = payload
+                .get("resume")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::change_resume(state, resume) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeResume failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_BIND_NICK_NAME => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let nick_name = payload
+                .get("nickName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::bind_nick_name(state, nick_name) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay bindNickName failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_USE_RENAME_CARD => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload
+                .get("instId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let nick_name = payload
+                .get("nickName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            match package {
+                Some(package) => {
+                    if let Err(err) = dtnext_rules::use_rename_card(
+                        package,
+                        state,
+                        record.ts,
+                        item_id,
+                        Some(inst_id),
+                        nick_name,
+                    ) {
+                        tracing::warn!(
+                            seq = record.seq,
+                            uid = %record.uid,
+                            error = %err,
+                            "replay useRenameCard failed; skipping (original request did not apply)"
+                        );
+                    }
+                }
+                None => tracing::warn!(
+                    seq = record.seq,
+                    "replay useRenameCard needs the content package; skipping"
+                ),
+            }
+        }
+        OP_BUY_AP => {
+            if let Err(err) = dtnext_rules::buy_ap(package.map(|value| &**value), state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay buyAp failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_EXCHANGE_DIAMOND_SHARD => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let count = payload
+                .get("count")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::exchange_diamond_shard(package.map(|value| &**value), state, count)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay exchangeDiamondShard failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_USE_ITEMS => {
+            let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
+                .unwrap_or(serde_json::Value::Null);
+            let items = payload.get("items").cloned().unwrap_or(serde_json::Value::Null);
+            match (dtnext_rules::parse_use_item_commands(&items), package) {
+                (Some(commands), Some(package)) => {
+                    if let Err(err) =
+                        dtnext_rules::use_items(package, state, record.ts, &commands)
+                    {
+                        tracing::warn!(
+                            seq = record.seq,
+                            uid = %record.uid,
+                            error = %err,
+                            "replay useItems failed; skipping (original request did not apply)"
+                        );
+                    }
+                }
+                _ => tracing::warn!(
+                    seq = record.seq,
+                    "replay useItems payload is unusable; skipping"
+                ),
             }
         }
         OP_EDIT_PRESET_QUEUE => {
@@ -5674,6 +6031,161 @@ impl PlayerWorker {
         })
     }
 
+    /// 模块 #3：/user/changeSecretary 响应（只回 delta）。
+    fn change_secretary_response(
+        &mut self,
+        char_inst_id: i64,
+        skin_id: Option<&str>,
+    ) -> ShardResult {
+        let applied = dtnext_rules::change_secretary(
+            &mut self.player,
+            char_inst_id,
+            skin_id.unwrap_or_default(),
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(applied = applied, char_inst_id = char_inst_id, "changeSecretary");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_secretary_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #3：/user/changeAvatar 响应（只回 delta）。
+    fn change_avatar_response(
+        &mut self,
+        avatar_type: &str,
+        avatar_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        dtnext_rules::change_avatar(&mut self.player, package, avatar_type, avatar_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(avatar_type = avatar_type, avatar_id = avatar_id, "changeAvatar");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_avatar_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #3：/user/changeResume 响应（result 恒 0 + delta）。
+    fn change_resume_response(&mut self, resume: &str) -> ShardResult {
+        dtnext_rules::change_resume(&mut self.player, resume).map_err(ShardError::from)?;
+        tracing::info!(resume = resume, "changeResume");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_resume_body(0, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #3：/user/bindNickName 响应（result = evaluateNickName，非 0 不写）。
+    fn bind_nick_name_response(&mut self, nick_name: &str) -> ShardResult {
+        let result = dtnext_rules::bind_nick_name(&mut self.player, nick_name)
+            .map_err(ShardError::from)?;
+        tracing::info!(result = result, nick_name = nick_name, "bindNickName");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::bind_nick_name_body(result, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #3：/user/useRenameCard 响应（消耗改名卡后 result 恒 0 + delta）。
+    fn use_rename_card_response(
+        &mut self,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<&str>,
+        nick_name: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用改名卡"))?;
+        let outcome = dtnext_rules::use_rename_card(
+            package,
+            &mut self.player,
+            now,
+            item_id,
+            inst_id,
+            nick_name,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(item_id = item_id, nick_name = nick_name, "useRenameCard");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::use_rename_card_body(outcome.result, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #3：/user/buyAp 响应（额度耗尽回 result:1 + 空增量）。
+    fn buy_ap_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
+        let outcome = dtnext_rules::buy_ap(package, &mut self.player, now)
+            .map_err(ShardError::from)?;
+        let result = if outcome.allowed { 0 } else { 1 };
+        tracing::info!(allowed = outcome.allowed, ap = outcome.ap, "buyAp");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::buy_ap_body(result, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #3：/user/exchangeDiamondShard 响应（余额不足回业务 result，不写增量）。
+    fn exchange_diamond_shard_response(
+        &mut self,
+        count: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::exchange_diamond_shard(package, &mut self.player, count)
+            .map_err(ShardError::from)?;
+        match outcome {
+            dtnext_rules::DiamondShardOutcome::Insufficient => {
+                tracing::info!(count = count, "exchangeDiamondShard insufficient");
+                let body = serde_json::json!({
+                    "result": 1,
+                    "errMsg": dtnext_rules::DIAMOND_SHARD_INSUFFICIENT_MSG,
+                });
+                let bytes = serde_json::to_vec(&body)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                Ok(ShardReply {
+                    bytes: Bytes::from(bytes),
+                    gzip: false,
+                })
+            }
+            dtnext_rules::DiamondShardOutcome::Ok { shard } => {
+                tracing::info!(count = count, shard = shard, "exchangeDiamondShard");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::exchange_diamond_shard_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+        }
+    }
+
+    /// 模块 #3：/user/useItems 响应（items 为礼包产出，delta 为状态变化）。
+    fn use_items_response(
+        &mut self,
+        items: &serde_json::Value,
+        now: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用物品"))?;
+        let commands = dtnext_rules::parse_use_item_commands(items)
+            .ok_or_else(|| ShardError::from(dtnext_rules::RuleError::bad_request("非法参数")))?;
+        let outcome = dtnext_rules::use_items(package, &mut self.player, now, &commands)
+            .map_err(ShardError::from)?;
+        tracing::info!(count = outcome.items.len(), "useItems");
+        let granted: Vec<serde_json::Value> = outcome.items.iter().map(|item| item.to_json()).collect();
+        let granted = serde_json::to_vec(&granted)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::use_items_body(&granted, part.as_bytes())),
+            gzip: false,
+        })
+    }
     /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
     /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
     fn take_delta_part(&mut self) -> String {

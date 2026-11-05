@@ -115,6 +115,14 @@ pub const OP_SET_CARD_SHOW_MEDAL: u16 = 47;
 
 /// 社交：/social/receiveSocialPoint（payload 空，ts=请求 now；重放=再次领取，canReceive=0 时幂等）。
 pub const OP_RECEIVE_SOCIAL_POINT: u16 = 48;
+pub const OP_CHANGE_SECRETARY: u16 = 49;
+pub const OP_CHANGE_AVATAR: u16 = 50;
+pub const OP_CHANGE_RESUME: u16 = 51;
+pub const OP_BIND_NICK_NAME: u16 = 52;
+pub const OP_USE_RENAME_CARD: u16 = 53;
+pub const OP_BUY_AP: u16 = 54;
+pub const OP_EXCHANGE_DIAMOND_SHARD: u16 = 55;
+pub const OP_USE_ITEMS: u16 = 56;
 
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;

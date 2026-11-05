@@ -1665,6 +1665,140 @@ async fn handle(
             };
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ChangeSecretary => {
+            let Some(req) = dtnext_contract::request::ChangeSecretaryRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSecretary {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                skin_id: req.skin_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeAvatar => {
+            let Some(req) = dtnext_contract::request::ChangeAvatarRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeAvatar {
+                uid: uid_for_shard,
+                now,
+                avatar_type: req.avatar_type,
+                avatar_id: req.avatar_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeResume => {
+            let Some(req) = dtnext_contract::request::ChangeResumeRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeResume {
+                uid: uid_for_shard,
+                now,
+                resume: req.resume,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BindNickName => {
+            let Some(req) = dtnext_contract::request::BindNickNameRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BindNickName {
+                uid: uid_for_shard,
+                now,
+                nick_name: req.nick_name,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UseRenameCard => {
+            let Some(req) = dtnext_contract::request::UseRenameCardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UseRenameCard {
+                uid: uid_for_shard,
+                now,
+                item_id: req.item_id,
+                inst_id: req.inst_id,
+                nick_name: req.nick_name,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BuyAp => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuyAp {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ExchangeDiamondShard => {
+            let Some(req) =
+                dtnext_contract::request::ExchangeDiamondShardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ExchangeDiamondShard {
+                uid: uid_for_shard,
+                now,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UseItems => {
+            let Some(req) = dtnext_contract::request::UseItemsRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            // 与规则层同口径的整批校验：items 必须是数组，每项 cnt 为正整数。
+            let Some(items) = req.items.as_array() else {
+                return Ok(bad_request());
+            };
+            if items.iter().any(|item| {
+                item.get("cnt")
+                    .and_then(serde_json::Value::as_i64)
+                    .map_or(true, |count| count <= 0)
+            }) {
+                return Ok(bad_request());
+            }            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UseItems {
+                uid: uid_for_shard,
+                now,
+                items: req.items,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ServerTime | Handler::ServerTimeAuth => Ok(not_found(&method, &path)),
     }
 }

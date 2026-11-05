@@ -2228,3 +2228,76 @@ uid 1001 与 1002/1003 建好友、1004 向 1001 发申请、1001 星标 1002。
   `setAssistCharList` p50 0.63ms、`setCardShowMedal` TEMPLATE p50 1.31ms / EMPTY p50 0.54ms。均不在秒级热路径。
 - 已知取舍：type 0 搜索候选限于已登记账号（SocialStore 里出现过的 uid），不是全服账号库；重放是懒物化——
   非驻留账号只读名片走种子基线，目标账号被写请求物化后才体现其 WAL 写入（与 42-45 切片一致）。
+
+## 第四十七切片：user 域基础端点（8 个）
+
+### 实现
+
+| 端点 | 规则层 | 语义要点 |
+| --- | --- | --- |
+| `changeSecretary` | `user_profile::change_secretary` | 实例不存在 → 静默 no-op；存在写 `status.secretary`/`secretarySkinId` |
+| `changeAvatar` | `user_profile::change_avatar` | 内容包 `display_meta_table.PlayerAvatarData.AvatarList` 校验 id，未知 400；整体写 `status.avatar` |
+| `changeResume` | `user_profile::change_resume` | 直接写 `status.resume`，回 `result:0` |
+| `bindNickName` | `user_profile::bind_nick_name` / `evaluate_nick_name` | 0 通过、1 空或 >16、2 特殊字符、3 敏感词；仅 0 写入 |
+| `useRenameCard` | `user_profile::use_rename_card` | 先 `check_use_item` 扣 1 张改名卡，再写昵称 |
+| `buyAp` | `user_profile::buy_ap` | 每日额度（缺省 10，日界按 `lastRefreshTs` 惰性重置）、扣至纯源石（`ApBuyCost`）、发 `OneDiamondAp` AP；额度 0 回 `result:1` |
+| `exchangeDiamondShard` | `user_profile::exchange_diamond_shard` | `count<=0` 400；余额不足回 `{result:1,errMsg}`；成功扣源石 + `count×DiamondToShdRate` 碎片 |
+| `useItems` | `user_profile::parse_use_item_commands` / `use_items` | 整批 `check_use_item` 预检后逐项 `use_item`；回礼包产物 `items` |
+
+配套改动：`crates/dtnext-rules/src/item.rs` 拆出 `check_use_item`/`item_meta`/`grant_ap`；`grant_ap` 先按
+`lastApAddTime` 做自然恢复（封顶 `maxAp`）再叠加物品量，**物品 AP 不再封顶**（参考实现语义）——真实存档
+`ap=853 > maxAp=178` 时旧逻辑 `min(cur+qty,max)` 会 0 发放，`/user/useItem` 与 `buyAp` 都走新路径。
+WAL 新增 `OP_CHANGE_SECRETARY=49` … `OP_USE_ITEMS=56`；net 侧 8 个 handler 直连分片，`useItems` 在 reactor
+侧先按同口径挡非数组/非整数 `cnt`（net 不依赖 rules）。契约 83 → **91** 端点（服务码覆盖 82 → **90**，
+user 1 → 9/23，`RESPONSE_COUNT` 79 → 87）。
+
+### 行为验证（真实存档 + 内容包 + 单 uid，冻结时钟 1700000000）
+
+种子 = 真实存档复制，只把 `status.lastRefreshTs` 改为 1700000000（保证日界确定）。
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `changeSecretary` inst 1 | 200、delta 写 `status.secretary=char_002_amiya` + `secretarySkinId=char_002_amiya#1` | 通过 |
+| `changeSecretary` inst 999999 | 200、空增量、状态不变 | 通过 |
+| `changeAvatar` id `avatar_bogus_99` | 400「未知头像: avatar_bogus_99」 | 通过 |
+| `changeAvatar` `avatar_special_35` | 200、`status.avatar={type,id}`；type 不校验（ICON2 也照写，随后还原） | 通过 |
+| `changeResume` | 200、`result:0`、delta 写 `status.resume` | 通过 |
+| `bindNickName` `admin` / 中文「slice47名字」 / 17 字符 | 200、result 3 / 0 / 1；仅 0 写入 | 通过 |
+| `useRenameCard` renamingCard inst 89 | 200、`result:0`、昵称变成请求值、`consumable.renamingCard[89].count` 1→0 | 通过 |
+| 再次 `useRenameCard` inst 89 | 400「物品不足：ID信息更新卡」 | 通过 |
+| `buyAp` ×2 | ap 853→988→**1123**（超过 maxAp 178）、androidDiamond 4→3→2、`buyApRemainTimes` 10→9→8、`lastRefreshTs=now` | 通过 |
+| 钻石 0 时 `buyAp` | 400「至纯源石不足」且 remain 不变 | 通过 |
+| `buyApRemainTimes=0` 种子 | 200 `{result:1}`，ap/钻石/remain 全不变 | 通过 |
+| `exchangeDiamondShard` count 5（钻石 2） | 200 `{result:1,errMsg}`、状态不变 | 通过 |
+| `exchangeDiamondShard` count 2 | 200、钻石 2→0、`diamondShard` 1570→**1930** | 通过 |
+| `exchangeDiamondShard` count 0 | 400「非法参数」 | 通过 |
+| `useItems` 非数组 / `cnt=0` | 400 | 通过 |
+| `useItems` `[{3003,2},{3303,1}]` | 200、`items` 存在、inventory `3003` 2140→2138、`3303` 154→153 | 通过 |
+| `useItems` `[]` | 200、`items:[]` | 通过 |
+| 缺 secret / 畸形 body | 401 / 400 | 通过 |
+| kill -9 → 同 WAL 重启（`pending_records=31`） | ap 1123、钻石 0、碎片 1930、remain 8、昵称「改名成功」、头像、改名卡计数逐值复演；重放只报原始请求本应失败的 4 条告警（未知头像/物品不足/非法参数/至纯源石不足） | 通过 |
+| 重放后实时写 | changeResume 生效、buyAp 仍 400、exchange 仍 insufficient、useItems 3003 −1 | 通过 |
+
+### 验证与成本
+
+- `cargo build --workspace --all-targets` 0 warning；`contract-gen --check` 一致（91 endpoints / 90 covered）。
+- 单次延迟（**release**、冻结时钟、单分片、单连接、`curl.exe` 40 次、perf 种子 diamond 1000 / remain 1000 / 60 张改名卡）：
+
+| 端点 | p50 |
+| --- | --- |
+| `changeSecretary`（写） | 0.61ms |
+| `changeAvatar`（写） | 0.59ms |
+| `changeResume`（写） | 0.58ms |
+| `bindNickName`（写） | 0.77ms |
+| `useRenameCard`（成功路径） | 0.56ms |
+| `buyAp`（成功路径） | 0.68ms |
+| `exchangeDiamondShard`（成功路径） | 0.61ms |
+| `useItems`（空数组） | 0.61ms |
+
+p95 17-25ms 全为连接建立/客户端噪声（`curl` 一次一连接），与既有端点同量级；用 PowerShell
+`Invoke-WebRequest` 测得 ~6.5ms 是客户端开销，不可用于服务端结论。8 个端点都是 O(1) 标量写 +
+一次 delta 编码，不在秒级热路径（building/sync）上。
+- 已知取舍：① 每日刷新只实现 buyAp 额度这一项，`dailyRefresh` 的其它内容（信用/任务等）未做；
+  ② 头像只校验 `AvatarList` 的 id、不校验 type；③ `useRenameCard` 不校验昵称内容（参考实现亦如此）；
+  ④ SDK 会话类端点（auth/login/register/sms/phone/idcard/agreement）本地私服不需要，保持未实现；
+  ⑤ 重放是懒物化（非驻留账号只读走种子基线），与 42-46 切片一致。
