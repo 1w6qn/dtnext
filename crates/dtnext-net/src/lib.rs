@@ -4,6 +4,8 @@
 //! 每请求投递到 uid 所属分片，重响应在分片线程完成。
 
 pub mod server;
+pub mod social;
 pub mod state;
 
+pub use social::SocialStore;
 pub use state::{AuthMode, ServerState};

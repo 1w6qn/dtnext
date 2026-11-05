@@ -20,6 +20,7 @@ pub mod resource_points;
 pub mod room;
 pub mod room_speed;
 pub mod settings;
+pub mod social_profile;
 pub mod specialization;
 pub mod trading;
 pub mod workshop;
@@ -101,6 +102,7 @@ pub use settings::{
     change_bgm, char_inst_exists, music_known, set_building_assist, AssistReject,
     ChangeBgmOutcome, ChangeBgmReject, SetAssistOutcome,
 };
+pub use social_profile::social_profile;
 
 pub use trading::{
     accrue_trading, accelerate_order, change_sale_solution, change_strategy, delete_order,

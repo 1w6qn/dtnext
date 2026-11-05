@@ -4,6 +4,8 @@
 
 use dtnext_shard::{ShardHandle, ShardRouter};
 
+use crate::social::SocialStore;
+
 /// 鉴权模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMode {
@@ -30,6 +32,7 @@ pub struct ServerState {
     pub major_version: String,
     auth_mode: AuthMode,
     router: ShardRouter,
+    social: SocialStore,
 }
 
 impl ServerState {
@@ -39,6 +42,7 @@ impl ServerState {
         major_version: String,
         auth_mode: AuthMode,
         router: ShardRouter,
+        social: SocialStore,
     ) -> Self {
         Self {
             uid,
@@ -46,6 +50,7 @@ impl ServerState {
             major_version,
             auth_mode,
             router,
+            social,
         }
     }
 
@@ -106,6 +111,11 @@ impl ServerState {
 
     pub fn handle_for(&self, uid: &str) -> &ShardHandle {
         self.router.handle_for(uid)
+    }
+
+    /// 社交关系存储（好友/申请/星标）。
+    pub fn social(&self) -> &SocialStore {
+        &self.social
     }
 
     pub fn shard_count(&self) -> usize {

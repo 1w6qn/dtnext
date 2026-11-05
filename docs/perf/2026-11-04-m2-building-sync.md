@@ -1972,3 +1972,59 @@ saveDiyPresetSolution）、`manufacture.ts:287`（changeDiySolution）与 `tradi
   职业加成均未实现），按官方 `LvlUpTime` 计时；客户端只读服务端下发的 `maxPoint/completeUpgradeTime`，表现一致
   但训练偏慢。武道累计按 `mastery.ts::accumulateWisdom` 的「完成档位加点」（+1/+2/+3，上限 3），
   累计时同步 `fulltime=true`、`activated=cnt>=3`（与参考实现一致）。
+
+## 第四十二切片：社交好友（9 端点）
+
+好友系统是 building 留言板/访客/线索好友等 11 个剩余服务码的前置。参考实现：DoctorateTs
+`D:/develop/DoctorateTs/app/game/modules/social/`（friend-service / friend-repo / player-data-manager）与
+客户端 `PlayerDataDelta` 红点字段 `pushFlags.hasFriendRequest`。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-social/`（新 crate） | `SocialState{players[uid]:PlayerSocial{friends, requests, request_log}}`：`send_request`（自己→已是好友→已有申请→冷却 14400s 顺序校验）、`process_request`（双向登记 + 清收件箱，返回 friendNum）、`delete_friend`（双向 + 清星标）、`set_alias`、`set_star`（仅好友/去重/上限 5）、`friend_ids`/`stars`；拒绝枚举 `SocialReject` 自带中文文案 |
+| `crates/dtnext-rules/src/social_profile.rs`（新） | `social_profile(state, uid)` 只读状态拼 FriendDataWithNameCard（nickName/nickNumber/level/avatar/assistCharList/teamV2/board/infoShare/nameCardStyle/medalBoard…），uid 用查询方指定账号覆盖，缺失字段给默认值，引用了不存在干员实例的助战槽跳过 |
+| `crates/dtnext-net/src/social.rs`（新） | `SocialStore{path, Mutex<SocialState>}`：`open`（缺文件→默认，损坏→InvalidData 拒绝启动）、`read`、`update`（先改内存再 `<path>.tmp` + rename 整体落盘） |
+| `crates/dtnext-net/src/server.rs` | 9 个 Handler + 辅助 `social_profiles`（逐 uid 发 `ShardRequest::SocialProfile`，失败 503）/`json_array`/`json_serialize`/`social_bad_request`（400 + 文案）/`social_delta_reply`；sendFriendRequest 写 store 后给目标发 `SetPushFlag{hasFriendRequest:1}`，processFriendRequest 收件箱清空时给自己发 `SetPushFlag{...,0}` |
+| `crates/dtnext-net/src/state.rs` + `crates/dtnext-bin/src/main.rs` + `crates/dtnext-core/src/config.rs` | `ServerState.social: SocialStore`；配置项 `social_path`（默认 `data/social.json`） |
+| `crates/dtnext-shard/src/persist.rs` / `lib.rs` | `OP_SET_PUSH_FLAG=44`（payload `{key,value}`）；`ShardRequest::SocialProfile`（只读）与 `SetPushFlag`（先 player_mut 再 WAL 再写）；`ShardWorker::profile_baseline` 缓存非驻留名片模板 |
+| `contracts/endpoints.json` | 60 → **69** 端点；服务码覆盖 58 → **67**；`RESPONSE_COUNT` 56 → 65 |
+
+### 行为验证（真实存档 + 真实内容包 + 真实 HTTP，4 个 uid：1001/1002/1003/1004）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `sendFriendRequest` 1001→1002 | 200、delta `pushFlags.hasFriendRequest=1`（1002 红点） | 通过 |
+| `getFriendRequestList` 1002 `{idList:[1001]}` | 200、`requestList[0].uid=1001`、nickName `1w6qn`、assistCharList 3 条、`resultIdList=[1001]` | 通过 |
+| 重复申请 1001→1002 | 400、msg「好友请求已发送，请勿重复发送」 | 通过 |
+| `processFriendRequest` 1002 接受 1001 | 200、`friendNum=1`、delta `pushFlags.hasFriendRequest=0`（红点清） | 通过 |
+| 接受后收件箱 | `social.json` 里 `1002.requests` 为空、`friends` 1 条 | 通过 |
+| `getFriendList` 1001 `{idList:[1002]}` | 200、friends[0].uid=1002、`friendAlias=[""]`、`resultIdList=[1002]` | 通过 |
+| `setFriendAlias` 1001→1002「小号」后再读 | 200；`friendAlias[0]="小号"` | 通过 |
+| `setStarFriendList` `[1002,1001,1002,nope]` | 200、`result=0`、`newIdList=["1002"]`（去重/剔除非好友/剔除自己） | 通过 |
+| `searchPlayer` `[1002,1003]` | 200（envelope plain）、`friendStatusList=[2,0]`、`resultIdList=[1002,1003]` | 通过 |
+| 1003→1001 申请后 `searchPlayer` 1001 | `friendStatusList=[1]`（已发送） | 通过 |
+| 1001→1003 申请、1003 拒绝（action=0）、1001 再申请 | 200 `friendNum=0`；再次申请 400「申请过于频繁」（14400s 冷却，requestLog 与申请行解耦） | 通过 |
+| 自己申请自己 | 400「不能向自己发送好友请求」 | 通过 |
+| `{friendId:123}` / 非 JSON | 400 BAD_REQUEST「请求体格式错误」 | 通过 |
+| 无 secret | 401 | 通过 |
+| `deleteFriend` 1001→1002 | 200；双方 `friendAlias` 清空、`searchPlayer` 状态回 0、星标一起清 | 通过 |
+| `getFriendAndRequestSendList` 1003 `{idList:[1001]}` | 200、friends[0].uid=1001、`resultIdList=[1001]`（复用好友列表形状） | 通过 |
+| `social.json` 内容 | `players[uid]{friends,requests,requestLog}` 键名与参考实现一致；`request_log` 保留被拒绝/被处理的申请（冷却基准） | 通过 |
+| 1004→1002 申请后 kill -9 → 同 WAL 重启（snapshot_interval_ms=0） | 重启后 `processFriendRequest` 1002 接受 1004：`friendNum=1` 且 delta 红点 `1→0`（WAL 重放 OP_SET_PUSH_FLAG 生效） | 通过 |
+| 好友图跨重启 | `getFriendList` 双向仍返回备注/好友行（SocialStore 独立落盘，不依赖玩家快照） | 通过 |
+
+### 验证与成本
+
+- 手工验证：18 组检查（申请/接受/拒绝/删除/备注/星标/搜索/冷却/自申请/畸形/鉴权/持久化/崩溃重放）全部通过，脚本 `tmp/slice42-verify.ps1`（临时物，已删）。
+- `cargo build --workspace --all-targets` 0 warning；生成器 `contract-gen: up to date (69 endpoints, 348 service codes, 67 covered)`。
+- 性能（release 未测，debug 实测，冻结时钟、进程内分片往返）：
+  - 首次社交请求（含一次性种子基线构建）约 89ms；之后 `getFriendList` 稳态 **p50 0.53ms / p95 0.84ms / mean 0.57ms**；
+  - 首次写入（`sendFriendRequest`，含目标玩家物化）约 36ms；已驻留玩家的 `processFriendRequest` 约 2.2ms；
+  - 优化点：初版 `social_profile` 对每个非驻留 uid 都 `PlayerSeed::load()` 重新解析 1.3MB 存档并重算名片，实测
+    **65ms/次**（好友列表 10 个陌生 id 会到 650ms）。改为按分片缓存一次模板（`ShardWorker::profile_baseline`，
+    只替换 uid 字段）后降到 0.53ms/次——名片内容本来就只来自只读种子，模板化不改变语义。
+- 已知取舍：非驻留账号名片回退种子基线（不物化陌生 uid，避免好友列表/搜索把陌生账号全部拉进分片内存）；
+  重启后尚未登录的玩家名片暂时是种子基线（不含 WAL 增量），玩家下次登录即恢复实时状态。
+  好友上限/在线状态/访客等跨分片能力需按 design §3.5 的副本索引与命令消息改造，本切片先做单进程 SocialStore。

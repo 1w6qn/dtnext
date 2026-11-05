@@ -51,7 +51,8 @@ use persist::{
     OP_CONFIRM_PRIVATE_DORM_INTIMACY,
     OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
-    OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_WORKSHOP_DECOMPOSITION,
+    OP_SET_PUSH_FLAG, OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION,
+    OP_WORKSHOP_DECOMPOSITION,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -518,6 +519,22 @@ pub enum ShardRequest {
         now: i64,
         char_inst_id: Option<i64>,
         target_skill: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 社交：读一个账号的好友名片（只读；玩家不在内存时用种子存档拼）。
+    SocialProfile {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 社交：写 pushFlags 的某个键（好友申请红点；WAL op=44）。
+    ///
+    /// 响应 bytes 是 delta 的**内层片段**（"modified":...,"deleted":...），
+    /// 供 reactor 用契约编码器重新拼社交响应。
+    SetPushFlag {
+        uid: String,
+        now: i64,
+        key: String,
+        value: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1200,6 +1217,20 @@ fn run_shard(
                 let out = worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
                 let _ = reply.send(out);
             }
+            ShardRequest::SocialProfile { uid, reply } => {
+                let out = worker.social_profile(&uid);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetPushFlag {
+                uid,
+                now,
+                key,
+                value,
+                reply,
+            } => {
+                let out = worker.set_push_flag(&uid, now, &key, value);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -1252,6 +1283,11 @@ struct ShardWorker {
     snapshot_interval: Option<Duration>,
     /// 专精训练是否即时完成（只影响新请求；重放按 WAL payload 里的 instant 字段）。
     specialization_time_zero: bool,
+    /// 非驻留玩家的好友名片模板：从种子存档构建一次，之后只替换 uid 字段。
+    ///
+    /// 种子是只读模板，所有「不在内存里的账号」名片内容（除 uid）都相同，
+    /// 因此不必每次请求都重新解析 1.3MB 存档（实测把 65ms/次降到 ~0.1ms）。
+    profile_baseline: Option<serde_json::Value>,
 }
 
 impl ShardWorker {
@@ -1342,6 +1378,7 @@ impl ShardWorker {
             store,
             snapshot_interval,
             specialization_time_zero,
+            profile_baseline: None,
         }
     }
 
@@ -2071,6 +2108,44 @@ impl ShardWorker {
             target_skill,
             package.as_deref(),
         )
+    }
+
+    /// 社交：读好友名片（只读）。
+    ///
+    /// 玩家在内存时用实时状态；不在内存时用**种子存档**即时拼一份（不物化玩家，避免
+    /// 好友列表/搜索每次请求都把陌生 uid 拉进分片内存）。已知限制：被 LRU 淘汰或重启后
+    /// 尚未重新登录的玩家，其名片回退为种子基线（不含 WAL 增量）。
+    fn social_profile(&mut self, uid: &str) -> ShardResult {
+        let mut profile = match self.players.get_mut(uid) {
+            Some(player) => dtnext_rules::social_profile(&mut player.player, uid),
+            None => {
+                // 非驻留账号统一回退到种子基线（见 profile_baseline 注释）；模板只建一次。
+                if self.profile_baseline.is_none() {
+                    let mut state = self.seed.load().map_err(anyhow_to_shard)?;
+                    self.profile_baseline = Some(dtnext_rules::social_profile(&mut state, uid));
+                }
+                self.profile_baseline.clone().unwrap_or(serde_json::Value::Null)
+            }
+        };
+        // 名片里的 uid 必须是被查询账号，而不是种子存档里的 status.uid。
+        if let Some(object) = profile.as_object_mut() {
+            object.insert("uid".to_string(), serde_json::Value::String(uid.to_string()));
+        }
+        let bytes = serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 社交：写 pushFlags[key]（好友申请红点；WAL op=44）。
+    fn set_push_flag(&mut self, uid: &str, now: i64, key: &str, value: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "key": key, "value": value });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_PUSH_FLAG, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_push_flag_response(key, value)
     }
 
     fn use_item(
@@ -3575,6 +3650,23 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay completeUpgradeSpecialization failed; skipping"
+                );
+            }
+        }
+        OP_SET_PUSH_FLAG => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(key) = payload.get("key").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let value = payload.get("value").and_then(serde_json::Value::as_i64).unwrap_or(0);
+            if let Err(err) = state.set_i64(&["pushFlags", key], value) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setPushFlag failed; skipping"
                 );
             }
         }
@@ -5128,6 +5220,18 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::complete_upgrade_specialization_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 社交：写 pushFlags[key] 并回传 delta 内层（好友申请红点）。
+    fn set_push_flag_response(&mut self, key: &str, value: i64) -> ShardResult {
+        self.player
+            .set_i64(&["pushFlags", key], value)
+            .map_err(anyhow_to_shard)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(part.into_bytes()),
             gzip: false,
         })
     }
