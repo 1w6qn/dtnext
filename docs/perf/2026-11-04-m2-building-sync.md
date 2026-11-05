@@ -2630,3 +2630,78 @@ inst 13 = 6★ `char_113_cqbw`，经验卡/材料/三种直升券各 200，gold 
 - 余下 charBuild 9 个服务码：模组 3 + 装备 `setEquipment`/`unlockEquipment`/`upgradeEquipment`、addon 3（故事/战斗）、
   `getSpCharMissionReward`，以及 charBuild 路径下的 `upgradeSpecialization`/`completeUpgradeSpecialization`（语义已由
   `/building/*` 端点实现，charBuild 路径未注册）。
+
+
+## 第五十二切片：模组槽位（setEquipment / unlockEquipment / upgradeEquipment，3 端点）
+
+### 1. 范围与契约
+
+3 个 charBuild 服务码：`/charBuild/setEquipment`、`unlockEquipment`、`upgradeEquipment`。全部 `type_source=internal`、
+200、envelope=delta、auth=true。`setEquipment` 响应只有 `playerDataDelta`，另两个带 `result`（0 成功 / 1 缺参）。
+契约 113 → **116** 端点（服务码覆盖 112 → **115/348**、charBuild **18/24**、`RESPONSE_COUNT` 109 → 112）。
+
+### 2. 实现
+
+| 层 | 改动 |
+| --- | --- |
+| 数据层 | **无需扩展 reader**：`uniequip_table.EquipDict` 的 `ItemCost`（`vec:dict__int__list_clz_Torappu_ItemBundle`）与
+| | `UnlockFavors`（`vec:dict__int__int`）被 schema 解析成 `Kind::VecTable`——外层向量元素是 class=dict 的条目子表，
+| | 字段 `Key`/`Value`；因此 `record.list("ItemCost")` 后逐条 `.i64("Key")` + `.list("Value")`，ItemBundle 再
+| | `.str("Id")/.i64("Count")/.i64("Type")` 即可。实测 EquipDict 924 条、MissionList 978 条 |
+| 规则层 | 新增 `crates/dtnext-rules/src/equip.rs`：`EquipOutcome{changed,result,char_inst_id}`、`set_equipment`、`unlock_equipment`、
+| | `upgrade_equipment`；私有 `EquipDef{char_id,unlock_phase,unlock_level,missions,favors,costs,max_level}`、`load_equip`、
+| | `owned_by`、`condition_ok`、`missions_completed`、`Target{node,template_id}`、`resolve_target`、`write_target`、
+| | `equip_entry`、`put_equip_entry`、`merge_level_costs`；复用 `char_ops` 的 `CharCostItem`/`costs_affordable`/`pay_costs` |
+| 分片层 | 3 个 `ShardRequest` + `ShardWorker` 方法（物化 → 写 WAL → 执行 → 响应）+ `PlayerWorker::*_response`；WAL
+| | `OP_SET_EQUIPMENT=77` / `OP_UNLOCK_EQUIPMENT=78` / `OP_UPGRADE_EQUIPMENT=79`（payload `{charInstId,equipId[,templateId]}`、
+| | 升级另带 `targetLevel`）；重放统一走新增模块级 `replay_equipment(record,state,package,unlock,upgrade)` |
+| 网络层 | 3 个 `Handler` 分支在 `Handler::LockChar` 前；parse 失败 → 400，全部 `send_to_shard` + `shard_reply` |
+
+- 语义（对照 `D:/develop/DoctorateTs/app/game/modules/character/char.ts:864-953` 与 `routes.ts:326/339/353`）：
+  `setEquipment` 校验 `equip.CharId` 属于该干员/模板，`templateId` 非空时按基础形态复制
+  `{skinId,defaultSkillIndex,skills,currentEquip,equip}` 建模板补丁；条目缺省 `{hide:1,locked:1,level:1}`，`locked!=0` 拒绝；
+  成功后只写 `currentEquip`。`unlockEquipment` 条件 = `unlockEvolvePhase` 阶段、`unlockLevel` 等级、`unlockFavors["1"]` 信赖，
+  `missionList` 非空时还要求 `equipment.missions[id].value>=target`（`target<=0` 视为未完成）；扣 `itemCost[1]` 后置
+  `hide=0,locked=0`。`upgradeEquipment` 要求已解锁、`targetLevel` 大于当前且 `<=maxLevel`（`itemCost` 最大键）、
+  `unlockFavors[targetLevel]` 信赖达标，材料为 `itemCost[old+1..=target]` 逐档累加，成功后写 `entry.level`。
+  规则拒绝一律 200 + 空增量（`result=0`）。
+
+### 3. 行为验证（真实存档 + 内容包 + 冻结 1700000000、单分片、snapshot=0）
+
+种子：inst 5 `char_185_frncat` 精二 level 60 信赖 5000、`equip` 001 已解锁 / 002 锁定、`currentEquip=uniequip_001_frncat`；
+inst 7 `char_190_clour` 精二 level 60 信赖 20000；inventory `mod_unlock_token=3`、`mod_update_token_1=15`、
+`mod_update_token_2=5`、`31053=4`、`30063=5`、`30073=6`；`equipment.missions` 中 frncat 两条已完成、clour 两条 `{value:0,target:3}`。
+
+| # | 请求 | 结果 |
+| --- | --- | --- |
+| T1 | setEquipment inst5 `uniequip_002_frncat`（锁定） | 空增量，`currentEquip` 不变 |
+| T2 | setEquipment inst5 `uniequip_001_frncat` → 再切成 002 | 两次都回精确 delta `troop.chars.5.currentEquip` |
+| T3 | upgradeEquipment inst5 `uniequip_002_frncat` target 2（锁定） | 空增量 |
+| T4 | unlockEquipment inst5 `uniequip_002_frncat` | `result=0`、entry `hide=0/locked=0`、token 3→2、31053 4→0、gold −20,000 |
+| T5 | 重复解锁 002 | 空增量，材料不动 |
+| T6 | upgradeEquipment 002 target 2 | `result=0`、level=2、token 2→1、mod_update_token_1 15→0、30063 5→0、gold 累计 −45,000 |
+| T7 | upgradeEquipment 002 target 3 | 空增量（信赖 5000 < `unlockFavors[3]`=10070），level 仍 2 |
+| T8 | target 1（≤当前）/ target 9（>max 3） | 空增量 |
+| T9 | setEquipment inst5 002 | `currentEquip=uniequip_002_frncat` |
+| T10 | unlockEquipment inst7 `uniequip_002_clour`（条件满足、任务未完成） | 空增量，entry 仍 locked，token 不动 |
+| T11 | unlockEquipment inst7 `uniequip_001_clour`（免费、已解锁） | 空增量 |
+| T12 | unlockEquipment inst7 `uniequip_002_frncat`（跨干员） | 空增量 |
+| T13 | setEquipment 未知 equipId | 空增量 |
+| T14 | 缺 charInstId / 缺 equipId / 缺 targetLevel / targetLevel 非数字 | 400 |
+| T15 | 无 secret | 401 |
+
+崩溃重放：kill -9 后同 WAL 重启（`pending_records=28`、stderr 空、无 replay 告警），`/account/syncData` 与重启前逐字段一致
+（gold 5,684,506、`mod_unlock_token=1`、inst5 `currentEquip=uniequip_002_frncat`、002 `{hide:0,locked:0,level:2}`、
+inst7 002 仍 `{hide:1,locked:1,level:1}`）。
+
+### 4. 延迟
+
+纯状态写入（无热路径），与第四十七/五十切片同量级，本切片未单独测 release。
+
+### 5. 取舍与后续
+
+- 模组任务模板播种（参考实现 `equipmentMission` 在任务缺失时按模板建 target）未实现：`equipment.missions` 缺失即视为未完成。
+- 模板补丁沿用第五十切片的整体读改写 tmpl 路径，切回基础形态不删键（写 null/省略由状态层决定）。
+- 余下 charBuild 6 个服务码：addon 3（`addonStory/unlock`、`addonStage/battleStart`、`addonStage/battleFinish`）、
+  `getSpCharMissionReward`，以及 charBuild 路径下的 `upgradeSpecialization`/`completeUpgradeSpecialization`（语义已由
+  `/building/*` 端点实现、charBuild 路径未注册）。

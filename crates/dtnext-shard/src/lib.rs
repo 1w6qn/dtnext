@@ -60,7 +60,8 @@ use persist::{
     OP_CHANGE_SKIN_SP_STATE, OP_BOOST_POTENTIAL, OP_SET_CHAR_VOICE_LAN,
     OP_BATCH_SET_CHAR_VOICE_LAN, OP_CHANGE_MARK_STAR,
     OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM, OP_UPGRADE_CHAR, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM,
-    OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM,
+    OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM,    OP_SET_EQUIPMENT, OP_UNLOCK_EQUIPMENT, OP_UPGRADE_EQUIPMENT,
+
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
 };
@@ -804,6 +805,34 @@ pub enum ShardRequest {
         char_inst_id: i64,
         skill_index: i64,
         item_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/setEquipment（WAL op=77）。
+    SetEquipment {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        template_id: Option<String>,
+        equip_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/unlockEquipment（WAL op=78）。
+    UnlockEquipment {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        template_id: Option<String>,
+        equip_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/upgradeEquipment（WAL op=79）。
+    UpgradeEquipment {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        template_id: Option<String>,
+        equip_id: String,
+        target_level: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1758,6 +1787,40 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.upgrade_specialized_skill_use_item(&uid, now, char_inst_id, skill_index, &item_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetEquipment {
+                uid,
+                now,
+                char_inst_id,
+                template_id,
+                equip_id,
+                reply,
+            } => {
+                let out = worker.set_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UnlockEquipment {
+                uid,
+                now,
+                char_inst_id,
+                template_id,
+                equip_id,
+                reply,
+            } => {
+                let out = worker.unlock_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeEquipment {
+                uid,
+                now,
+                char_inst_id,
+                template_id,
+                equip_id,
+                target_level,
+                reply,
+            } => {
+                let out = worker.upgrade_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id, target_level);
                 let _ = reply.send(out);
             }
             ShardRequest::LockChar {
@@ -3060,6 +3123,80 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.upgrade_specialized_skill_use_item_response(char_inst_id, skill_index, item_id, package.as_deref())
     }
+
+    /// 模块 #6：/charBuild/setEquipment（先写 WAL，再装备模组）。
+    fn set_equipment(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        template_id: Option<&str>,
+        equip_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mut payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "equipId": equip_id
+        });
+        if let Some(template) = template_id {
+            payload["templateId"] = serde_json::Value::String(template.to_string());
+        }
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_EQUIPMENT, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
+    }
+
+    /// 模块 #6：/charBuild/unlockEquipment（先写 WAL，再解锁模组）。
+    fn unlock_equipment(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        template_id: Option<&str>,
+        equip_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mut payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "equipId": equip_id
+        });
+        if let Some(template) = template_id {
+            payload["templateId"] = serde_json::Value::String(template.to_string());
+        }
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UNLOCK_EQUIPMENT, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.unlock_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
+    }
+
+    /// 模块 #6：/charBuild/upgradeEquipment（先写 WAL，再升模组等级）。
+    fn upgrade_equipment(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        template_id: Option<&str>,
+        equip_id: &str,
+        target_level: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mut payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "equipId": equip_id,
+            "targetLevel": target_level
+        });
+        if let Some(template) = template_id {
+            payload["templateId"] = serde_json::Value::String(template.to_string());
+        }
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_EQUIPMENT, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_equipment_response(char_inst_id, template_id, equip_id, target_level, package.as_deref())
+    }
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -3617,6 +3754,67 @@ impl ShardStore {
     }
 }
 
+/// 重放一条模组操作（op 77/78/79）：payload {charInstId, templateId?, equipId, targetLevel?}。
+fn replay_equipment(
+    record: &Record,
+    state: &mut PlayerState,
+    package: Option<&Arc<Package>>,
+    unlock: bool,
+    upgrade: bool,
+) {
+    let Some(payload) = record_payload(record) else {
+        return;
+    };
+    let char_inst_id = payload
+        .get("charInstId")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(-1);
+    let template_id = payload.get("templateId").and_then(serde_json::Value::as_str);
+    let Some(equip_id) = payload.get("equipId").and_then(serde_json::Value::as_str) else {
+        return;
+    };
+    let Some(package) = package else {
+        return;
+    };
+    let result = if unlock {
+        dtnext_rules::unlock_equipment(
+            state,
+            Some(&**package),
+            char_inst_id,
+            template_id,
+            equip_id,
+        )
+    } else if upgrade {
+        let target_level = payload
+            .get("targetLevel")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        dtnext_rules::upgrade_equipment(
+            state,
+            Some(&**package),
+            char_inst_id,
+            template_id,
+            equip_id,
+            target_level,
+        )
+    } else {
+        dtnext_rules::set_equipment(
+            state,
+            Some(&**package),
+            char_inst_id,
+            template_id,
+            equip_id,
+        )
+    };
+    if let Err(err) = result {
+        tracing::warn!(
+            seq = record.seq,
+            uid = %record.uid,
+            error = %err,
+            "replay equipment op failed; skipping"
+        );
+    }
+}
 /// 重放一条 WAL 记录到玩家状态。
 ///
 /// 注意：WAL 是 write-ahead（先记录后执行），极端情况下会记录一条执行失败的操作；
@@ -5165,6 +5363,15 @@ fn apply_record(
             ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeSpecializedSkillUseItem failed; skipping");
             }
+        }
+        OP_SET_EQUIPMENT => {
+            replay_equipment(record, state, package, false, false);
+        }
+        OP_UNLOCK_EQUIPMENT => {
+            replay_equipment(record, state, package, true, false);
+        }
+        OP_UPGRADE_EQUIPMENT => {
+            replay_equipment(record, state, package, false, true);
         }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
@@ -6784,6 +6991,80 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::upgrade_specialized_skill_use_item_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/setEquipment 的规则处理。
+    fn set_equipment_response(
+        &mut self,
+        char_inst_id: i64,
+        template_id: Option<&str>,
+        equip_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::set_equipment(
+            &mut self.player,
+            package,
+            char_inst_id,
+            template_id,
+            equip_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(char_inst_id, equip = %equip_id, changed = outcome.changed, "setEquipment");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_equipment_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/unlockEquipment 的规则处理。
+    fn unlock_equipment_response(
+        &mut self,
+        char_inst_id: i64,
+        template_id: Option<&str>,
+        equip_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::unlock_equipment(
+            &mut self.player,
+            package,
+            char_inst_id,
+            template_id,
+            equip_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(char_inst_id, equip = %equip_id, changed = outcome.changed, "unlockEquipment");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::unlock_equipment_body(outcome.result, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/upgradeEquipment 的规则处理。
+    fn upgrade_equipment_response(
+        &mut self,
+        char_inst_id: i64,
+        template_id: Option<&str>,
+        equip_id: &str,
+        target_level: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::upgrade_equipment(
+            &mut self.player,
+            package,
+            char_inst_id,
+            template_id,
+            equip_id,
+            target_level,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(char_inst_id, equip = %equip_id, target_level, changed = outcome.changed, "upgradeEquipment");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_equipment_body(outcome.result, part.as_bytes())),
             gzip: false,
         })
     }

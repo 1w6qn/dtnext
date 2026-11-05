@@ -2062,6 +2062,55 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::SetEquipment => {
+            let Some(req) = dtnext_contract::request::SetEquipmentRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetEquipment {
+                uid: uid_for_shard,
+                now: clock.server_time_seconds(),
+                char_inst_id: req.char_inst_id,
+                template_id: req.template_id,
+                equip_id: req.equip_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UnlockEquipment => {
+            let Some(req) = dtnext_contract::request::UnlockEquipmentRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UnlockEquipment {
+                uid: uid_for_shard,
+                now: clock.server_time_seconds(),
+                char_inst_id: req.char_inst_id,
+                template_id: req.template_id,
+                equip_id: req.equip_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UpgradeEquipment => {
+            let Some(req) = dtnext_contract::request::UpgradeEquipmentRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeEquipment {
+                uid: uid_for_shard,
+                now: clock.server_time_seconds(),
+                char_inst_id: req.char_inst_id,
+                template_id: req.template_id,
+                equip_id: req.equip_id,
+                target_level: req.target_level,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

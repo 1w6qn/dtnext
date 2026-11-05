@@ -192,10 +192,16 @@ pub enum Handler {
     SetCharVoiceLan,
     /// `set-default-skill`
     SetDefaultSkill,
+    /// `set-equipment`
+    SetEquipment,
+    /// `unlock-equipment`
+    UnlockEquipment,
     /// `upgrade-char`
     UpgradeChar,
     /// `upgrade-char-level-max-use-item`
     UpgradeCharLevelMaxUseItem,
+    /// `upgrade-equipment`
+    UpgradeEquipment,
     /// `upgrade-skill`
     UpgradeSkill,
     /// `upgrade-specialized-skill-use-item`
@@ -282,7 +288,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 113;
+pub const ENDPOINT_COUNT: usize = 116;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -365,8 +371,11 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/charBuild/sellChar", path: "/charBuild/sellChar", method: Method::Post, request: Some("SellCharRequest"), response: "SellCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SellChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/setCharVoiceLan", path: "/charBuild/setCharVoiceLan", method: Method::Post, request: Some("SetCharVoiceLanRequest"), response: "SetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetCharVoiceLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/setDefaultSkill", path: "/charBuild/setDefaultSkill", method: Method::Post, request: Some("SetDefaultSkillRequest"), response: "SetDefaultSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetDefaultSkill), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/setEquipment", path: "/charBuild/setEquipment", method: Method::Post, request: Some("SetEquipmentRequest"), response: "SetEquipmentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetEquipment), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/unlockEquipment", path: "/charBuild/unlockEquipment", method: Method::Post, request: Some("UnlockEquipmentRequest"), response: "UnlockEquipmentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UnlockEquipment), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeChar", path: "/charBuild/upgradeChar", method: Method::Post, request: Some("UpgradeCharRequest"), response: "UpgradeCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeCharLevelMaxUseItem", path: "/charBuild/upgradeCharLevelMaxUseItem", method: Method::Post, request: Some("UpgradeCharLevelMaxUseItemRequest"), response: "UpgradeCharLevelMaxUseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeCharLevelMaxUseItem), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/upgradeEquipment", path: "/charBuild/upgradeEquipment", method: Method::Post, request: Some("UpgradeEquipmentRequest"), response: "UpgradeEquipmentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeEquipment), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeSkill", path: "/charBuild/upgradeSkill", method: Method::Post, request: Some("UpgradeSkillRequest"), response: "UpgradeSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSkill), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeSpecializedSkillUseItem", path: "/charBuild/upgradeSpecializedSkillUseItem", method: Method::Post, request: Some("UpgradeSpecializedSkillUseItemRequest"), response: "UpgradeSpecializedSkillUseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSpecializedSkillUseItem), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
@@ -562,11 +571,11 @@ pub mod surface {
         ServiceCode { code: "SELL_CHAR", path: "/charBuild/sellChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SET_CHAR_VOICE_LAN", path: "/charBuild/setCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SET_DEFAULT_SKILL", path: "/charBuild/setDefaultSkill", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SETUNIEQUIPMENT", path: "/charBuild/setEquipment", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "UNLOCK_EQUIPMENT", path: "/charBuild/unlockEquipment", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SETUNIEQUIPMENT", path: "/charBuild/setEquipment", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "UNLOCK_EQUIPMENT", path: "/charBuild/unlockEquipment", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_CHAR", path: "/charBuild/upgradeChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_CHAR_LEVEL_MAX", path: "/charBuild/upgradeCharLevelMaxUseItem", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "UPGRADE_EQUIPMENT", path: "/charBuild/upgradeEquipment", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "UPGRADE_EQUIPMENT", path: "/charBuild/upgradeEquipment", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_SKILL", path: "/charBuild/upgradeSkill", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_SPECIALIZATION", path: "/charBuild/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "UPGRADE_SPEC_SKILL_USING_ITEM", path: "/charBuild/upgradeSpecializedSkillUseItem", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -2629,6 +2638,48 @@ pub mod request {
         }
     }
 
+    /// /charBuild/setEquipment 的请求体（SetEquipmentRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetEquipmentRequest {
+        pub char_inst_id: i64,
+        pub template_id: Option<String>,
+        pub equip_id: String,
+    }
+
+    impl SetEquipmentRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                template_id: body.string(&["templateId"])?,
+                equip_id: body.required_string(&["equipId"])?,
+            })
+        }
+    }
+
+    /// /charBuild/unlockEquipment 的请求体（UnlockEquipmentRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UnlockEquipmentRequest {
+        pub char_inst_id: i64,
+        pub template_id: Option<String>,
+        pub equip_id: String,
+    }
+
+    impl UnlockEquipmentRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                template_id: body.string(&["templateId"])?,
+                equip_id: body.required_string(&["equipId"])?,
+            })
+        }
+    }
+
     /// /charBuild/upgradeChar 的请求体（UpgradeCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeCharRequest {
@@ -2665,6 +2716,29 @@ pub mod request {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string(&["instId"])?,
+            })
+        }
+    }
+
+    /// /charBuild/upgradeEquipment 的请求体（UpgradeEquipmentRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UpgradeEquipmentRequest {
+        pub char_inst_id: i64,
+        pub template_id: Option<String>,
+        pub equip_id: String,
+        pub target_level: i64,
+    }
+
+    impl UpgradeEquipmentRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.required_i64(&["charInstId"])?,
+                template_id: body.string(&["templateId"])?,
+                equip_id: body.required_string(&["equipId"])?,
+                target_level: body.required_i64(&["targetLevel"])?,
             })
         }
     }
@@ -3772,6 +3846,21 @@ pub mod response {
         ])
     }
 
+    /// /charBuild/setEquipment 的响应体（成功状态 200）。
+    pub fn set_equipment_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/unlockEquipment 的响应体（成功状态 200）。
+    pub fn unlock_equipment_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /charBuild/upgradeChar 的响应体（成功状态 200）。
     pub fn upgrade_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -3782,6 +3871,14 @@ pub mod response {
     /// /charBuild/upgradeCharLevelMaxUseItem 的响应体（成功状态 200）。
     pub fn upgrade_char_level_max_use_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/upgradeEquipment 的响应体（成功状态 200）。
+    pub fn upgrade_equipment_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -4024,5 +4121,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 109;
+    pub const RESPONSE_COUNT: usize = 112;
 }
