@@ -19,6 +19,8 @@ use serde_json::Value;
 pub(crate) enum Val {
     /// 规范整数（可由 i64 无损表示且原文就是规范十进制）。
     Int(i64),
+    /// 浮点数（服务端写入的 f64；编码时按 serde_json 的 f64 格式写出）。
+    Float(f64),
     /// 其它值的原始紧凑 JSON 字节（保序、保转义、零解析）。
     Raw(Vec<u8>),
     /// 嵌套对象（继续类型化）。
@@ -224,6 +226,7 @@ impl Val {
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Val::Int(n) => write_i64(out, *n),
+            Val::Float(v) => write_f64(out, *v),
             Val::Raw(bytes) => out.extend_from_slice(bytes),
             Val::Obj(obj) => obj.encode(out),
         }
@@ -233,13 +236,30 @@ impl Val {
         match self {
             Val::Int(n) => Some(*n),
             Val::Raw(bytes) => parse_int_token(bytes),
+            Val::Float(_) | Val::Obj(_) => None,
+        }
+    }
+
+    /// 读浮点值（整型/浮点/原始字节都支持；热路径不构造 serde_json::Value）。
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        match self {
+            Val::Int(n) => Some(*n as f64),
+            Val::Float(v) => Some(*v),
+            Val::Raw(bytes) => std::str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| text.parse::<f64>().ok()),
             Val::Obj(_) => None,
         }
+    }
+
+    pub(crate) fn from_f64(value: f64) -> Val {
+        Val::Float(value)
     }
 
     pub(crate) fn to_value(&self) -> Value {
         match self {
             Val::Int(n) => Value::from(*n),
+            Val::Float(v) => Value::from(*v),
             Val::Raw(bytes) => serde_json::from_slice(bytes).unwrap_or(Value::Null),
             Val::Obj(obj) => obj.to_value(),
         }
@@ -247,21 +267,50 @@ impl Val {
 
     pub(crate) fn from_json(value: &Value) -> Val {
         match value {
-            Value::Number(number) => match number.as_i64() {
-                Some(n) if Value::from(n) == *value => Val::Int(n),
-                _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())),
-            },
+            Value::Number(number) => {
+                if let Some(n) = number.as_i64() {
+                    if Value::from(n) == *value {
+                        return Val::Int(n);
+                    }
+                }
+                if number.is_f64() {
+                    if let Some(v) = number.as_f64() {
+                        return Val::Float(v);
+                    }
+                }
+                Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()))
+            }
             _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())),
         }
     }
 
     /// 两个值编码后字节相同即视为相等（同值写入不标脏的判定）。
+    ///
+    /// 常见同型叶子走零分配快路径：类型化标量直接比数值/字节，避免为每次写入
+    /// 各编码一份字节（AP/信赖结算每 tick 数百次写入，编码两遍曾是主要开销）。
     pub(crate) fn encoded_eq(&self, other: &Val) -> bool {
-        let mut a = Vec::new();
-        let mut b = Vec::new();
-        self.encode(&mut a);
-        other.encode(&mut b);
-        a == b
+        match (self, other) {
+            (Val::Int(a), Val::Int(b)) => a == b,
+            (Val::Raw(a), Val::Raw(b)) => a == b,
+            (Val::Float(a), Val::Float(b)) => a.to_bits() == b.to_bits(),
+            (Val::Int(a), Val::Raw(b)) | (Val::Raw(b), Val::Int(a)) => {
+                let mut tmp = Vec::new();
+                write_i64(&mut tmp, *a);
+                tmp == *b
+            }
+            (Val::Float(a), Val::Raw(b)) | (Val::Raw(b), Val::Float(a)) => {
+                let mut tmp = Vec::new();
+                write_f64(&mut tmp, *a);
+                tmp == *b
+            }
+            _ => {
+                let mut a = Vec::new();
+                let mut b = Vec::new();
+                self.encode(&mut a);
+                other.encode(&mut b);
+                a == b
+            }
+        }
     }
 }
 
@@ -309,6 +358,51 @@ impl Obj {
             }
         }
         cur.as_i64()
+    }
+
+    /// 遍历直接子条目（键 + 可变值），供热路径批量读写叶子。
+    pub(crate) fn entries_mut(&mut self) -> impl Iterator<Item = (&str, &mut Val)> {
+        self.entries
+            .iter_mut()
+            .map(|entry| (entry.key.as_str(), &mut entry.val))
+    }
+
+    /// 读直接子键的字符串值（字符串叶子以原始字节保存，仅这里解析一次）。
+    pub(crate) fn leaf_str(&self, key: &str) -> Option<String> {
+        match self.get(key)? {
+            Val::Raw(bytes) => serde_json::from_slice(bytes).ok(),
+            _ => None,
+        }
+    }
+
+    /// 读直接子键的浮点值（不构造 serde_json::Value）。
+    pub(crate) fn leaf_f64(&self, key: &str) -> Option<f64> {
+        self.get(key).and_then(Val::as_f64)
+    }
+
+    /// 写直接子键的浮点值；返回是否真的变化（同值跳过，便于聚合脏标记）。
+    pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> bool {
+        let next = Val::Float(value);
+        if let Some(old) = self.get(key) {
+            if old.encoded_eq(&next) {
+                return false;
+            }
+        }
+        self.set(key, next);
+        true
+    }
+
+    /// 沿路径读浮点值（不构造 serde_json::Value）。
+    pub(crate) fn f64_at(&self, segments: &[&str]) -> Option<f64> {
+        let (head, rest) = segments.split_first()?;
+        let mut cur = self.get(head)?;
+        for seg in rest {
+            match cur {
+                Val::Obj(obj) => cur = obj.get(seg)?,
+                _ => return None,
+            }
+        }
+        cur.as_f64()
     }
 
     /// 设置嵌套路径（中间缺失的键按空对象补齐）；返回是否真的改变。
@@ -387,6 +481,13 @@ impl DeltaNode {
             }
         }
         out.push(b'}');
+    }
+}
+
+/// 写 f64（与 serde_json 的 f64 文本逐字节一致，无中间 String）。
+pub(crate) fn write_f64(out: &mut Vec<u8>, value: f64) {
+    if serde_json::to_writer(&mut *out, &value).is_err() {
+        out.extend_from_slice(b"null");
     }
 }
 

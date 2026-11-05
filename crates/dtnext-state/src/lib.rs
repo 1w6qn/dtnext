@@ -450,17 +450,197 @@ impl PlayerState {
     }
 
     /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
+    ///
+    /// 直接读槽树，不构造 serde_json::Value（AP/信赖结算每 tick 读数百次）。
     pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
-        self.get(path).as_ref().and_then(|value| value.as_f64())
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        if rest.is_empty() {
+            return None;
+        }
+        self.parts[idx].tree_mut().ok()?.f64_at(rest)
+    }
+
+    /// 基建 AP 结算快通道（语义见 dtnext_rules::accrue::accrue_char_ap）。
+    ///
+    /// 一次遍历 building.chars 的条目直接读写叶子：312 名干员 × 2 次写入若走
+    /// 路径 API（每层一次哈希 + 每写一次路径字符串分配），tick 里约 0.25-0.4 ms；
+    /// 直接遍历条目后只剩标量读写。返回 (推进了 lastApAddTime 的人数, AP 上升人数)。
+    pub fn advance_char_ap(&mut self, ts: f64, max_ap: f64) -> (usize, usize) {
+        let Some(&idx) = self.index.get("building") else {
+            return (0, 0);
+        };
+        let mut advanced = 0usize;
+        let mut recovered = 0usize;
+        let whole;
+        // 非 whole 时记录脏路径（普通端点调用也会进这里，不能丢 delta）。
+        let mut dirty: Vec<Vec<String>> = Vec::new();
+        {
+            let part = &mut self.parts[idx];
+            whole = part.whole;
+            let Ok(tree) = part.tree_mut() else {
+                return (0, 0);
+            };
+            let Some(Val::Obj(chars)) = tree.get_mut("chars") else {
+                return (0, 0);
+            };
+            for (inst, val) in chars.entries_mut() {
+                let Val::Obj(ch) = val else {
+                    continue;
+                };
+                let last = ch.leaf_f64("lastApAddTime").unwrap_or(ts);
+                let elapsed = ts - last;
+                if elapsed <= 0.0 {
+                    continue;
+                }
+                if ch.set_leaf_f64("lastApAddTime", ts) {
+                    advanced += 1;
+                    if !whole {
+                        dirty.push(vec![
+                            String::from("chars"),
+                            String::from(inst),
+                            String::from("lastApAddTime"),
+                        ]);
+                    }
+                }
+                let scale = ch.leaf_f64("changeScale").unwrap_or(0.0);
+                if scale == 0.0 {
+                    continue;
+                }
+                let before = ch.leaf_f64("ap").unwrap_or(0.0);
+                let after = (before + elapsed * scale).clamp(0.0, max_ap);
+                if after > before {
+                    recovered += 1;
+                }
+                if after != before && ch.set_leaf_f64("ap", after) && !whole {
+                    dirty.push(vec![
+                        String::from("chars"),
+                        String::from(inst),
+                        String::from("ap"),
+                    ]);
+                }
+            }
+        }
+        if advanced > 0 || recovered > 0 {
+            let part = &mut self.parts[idx];
+            part.dirty = true;
+            part.paths.append(&mut dirty);
+            self.full = None;
+            self.version += 1;
+        }
+        (advanced, recovered)
+    }
+
+    /// 基建信赖结算：读旧 lastFavorAddTime 并刷新为 ts（None = 实例不在 building.chars）。
+    ///
+    /// 返回 (旧值, 是否变化)。直接走 building.chars 条目（1 次哈希），避免 5 层路径解析。
+    pub fn favor_stamp(&mut self, inst: &str, ts: f64) -> Option<(f64, bool)> {
+        let idx = *self.index.get("building")?;
+        let whole;
+        let changed;
+        let last;
+        {
+            let part = &mut self.parts[idx];
+            whole = part.whole;
+            let tree = part.tree_mut().ok()?;
+            let Some(Val::Obj(chars)) = tree.get_mut("chars") else {
+                return None;
+            };
+            let Some(Val::Obj(ch)) = chars.get_mut(inst) else {
+                return None;
+            };
+            last = ch.leaf_f64("lastFavorAddTime").unwrap_or(ts);
+            changed = ch.set_leaf_f64("lastFavorAddTime", ts);
+        }
+        if changed {
+            let part = &mut self.parts[idx];
+            part.dirty = true;
+            if !whole {
+                part.paths.push(vec![
+                    String::from("chars"),
+                    String::from(inst),
+                    String::from("lastFavorAddTime"),
+                ]);
+            }
+            self.full = None;
+            self.version += 1;
+        }
+        Some((last, changed))
+    }
+
+    /// 基建信赖结算：给一个在岗/助战干员累加信赖（troop.chars 与 troop.charGroup 同步）。
+    ///
+    /// 返回 false 表示该实例不在 troop.chars（调用方跳过，与参考实现一致）。
+    pub fn add_favor_point(&mut self, inst: &str, gain: f64) -> bool {
+        let Some(&idx) = self.index.get("troop") else {
+            return false;
+        };
+        let whole;
+        let mut changed = false;
+        let mut group_path: Option<String> = None;
+        {
+            let part = &mut self.parts[idx];
+            whole = part.whole;
+            let Ok(tree) = part.tree_mut() else {
+                return false;
+            };
+            let Some(Val::Obj(chars)) = tree.get_mut("chars") else {
+                return false;
+            };
+            let Some(Val::Obj(ch)) = chars.get_mut(inst) else {
+                return false;
+            };
+            let favor = ch.leaf_f64("favorPoint").unwrap_or(0.0);
+            changed |= ch.set_leaf_f64("favorPoint", favor + gain);
+            let char_id = ch.leaf_str("charId").unwrap_or_default();
+            if !char_id.is_empty() {
+                if let Some(Val::Obj(groups)) = tree.get_mut("charGroup") {
+                    if let Some(Val::Obj(group)) = groups.get_mut(char_id.as_str()) {
+                        let group_favor = group.leaf_f64("favorPoint").unwrap_or(0.0);
+                        changed |= group.set_leaf_f64("favorPoint", group_favor + gain);
+                        group_path = Some(char_id);
+                    }
+                }
+            }
+        }
+        if changed {
+            let part = &mut self.parts[idx];
+            part.dirty = true;
+            if !whole {
+                part.paths.push(vec![
+                    String::from("chars"),
+                    String::from(inst),
+                    String::from("favorPoint"),
+                ]);
+                if let Some(char_id) = group_path.as_deref() {
+                    part.paths.push(vec![
+                        String::from("charGroup"),
+                        String::from(char_id),
+                        String::from("favorPoint"),
+                    ]);
+                }
+            }
+            self.full = None;
+            self.version += 1;
+        }
+        true
     }
 
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
+        self.set_leaf(path, Val::from_json(&value))
+    }
+
+    /// 写一个浮点标量（不构造 serde_json::Value；浮点以 Val::Float 存储）。
+    pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
+        self.set_leaf(path, Val::from_f64(value))
+    }
+
+    fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {
         let (head, rest) = path
             .split_first()
             .ok_or_else(|| anyhow!("empty state path"))?;
         let idx = self.ensure_partition(head)?;
-        let next = Val::from_json(&value);
         let changed = if rest.is_empty() {
             // 整个分区替换：只保留编码后的字节，标记 whole。
             let mut bytes = Vec::new();
@@ -477,8 +657,7 @@ impl PlayerState {
             self.parts[idx].tree_mut()?.set_at(rest, next)?
         };
         if changed {
-            let segments: Vec<String> = rest.iter().map(|seg| (*seg).to_string()).collect();
-            self.mark_dirty(idx, segments);
+            self.mark_dirty(idx, rest);
         }
         Ok(changed)
     }
@@ -529,13 +708,16 @@ impl PlayerState {
     }
 
     /// 标脏：segments 为空表示整个分区变了，否则记录分区内的脏路径。
-    fn mark_dirty(&mut self, idx: usize, segments: Vec<String>) {
+    ///
+    /// 整分区已被标记 whole 时不记录路径（也避免每个标量写入分配一份路径字符串）。
+    fn mark_dirty(&mut self, idx: usize, segments: &[&str]) {
         let part = &mut self.parts[idx];
         part.dirty = true;
         if segments.is_empty() {
             part.whole = true;
         } else if !part.whole {
-            part.paths.push(segments);
+            part.paths
+                .push(segments.iter().map(|seg| (*seg).to_string()).collect());
         }
         self.full = None;
         self.version += 1;
