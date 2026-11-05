@@ -1161,6 +1161,21 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 即可读取。WAL `OP_SET_EQUIPMENT=77` / `OP_UNLOCK_EQUIPMENT=78` / `OP_UPGRADE_EQUIPMENT=79`；契约 113 → **116** 端点
 > （`RESPONSE_COUNT` 109 → 112）。已知取舍：未实现模组任务模板播种（`equipment.missions` 缺失时视为未完成）；
 > 模板补丁沿用第五十切片的「整体读改写 tmpl」路径、不删键。
+> 第五十三切片补上主页/设置/界面配置/在线心跳 10 个服务码（服务码覆盖 115 → **125/348**）：
+> `/homeTheme/change` 与 `/background/setBackground` 校验 `display_meta_table.HomeBackgroundData` 的
+> `HomeBgDataList[].BgId` / `ThemeList[].Id`（未知 → 400），写 `homeTheme.selected` / `background.selected`；
+> `/setting/perf/setLowPower` 只接受 0/1（契约 `check{min,max}` 生成 400），写 `setting.perf.lowPower`；
+> `/npcAudio/changeLan` 未知干员回 200 `{result:1}` 空增量，语种必须命中客户端白名单
+> （NONE/JP/CN_MANDARIN/EN/KR/CN_TOPOLECT/LINKAGE/ITA/GER/RUS/FRE/SPA），写 `npcAudio[id].npcShowAudioInfoFlag`。
+> `/charRotation/*` 四个端点按 `char-rotation-manager.ts`：`setCurrent` 同步 current/background.selected/homeTheme.selected/
+> secretarySkinId/secretary（秘书优先 `troop.chars[profileInst].charId`，缺失按 profile 的 `#` 前缀回退）；
+> `createPreset` 取数值最大预设 id +1 写默认预设（不动 current、回 `instId`）；`deletePreset` 缺键也成功；
+> `updatePreset` 未知预设 400，data 字段逐个覆盖并同步全局选中项（兼容 `secretarySkinId`/`secretaryCharInstId`）。
+> `/online/v1/ping`、`/online/v1/loginout` 是固定 body 的 stub（plain envelope、无 delta，响应由 net 手拼）。
+> 状态层：`PlayerState` 没有 remove API 且整对象写回会把分区落成 Raw，所以预设增删改统一「整分区读 → 改 Map → 整分区写回」；
+> selected/secretary 等仍写标量叶子。规则层新增 `crates/dtnext-rules/src/home.rs` 与 `char_rotation.rs`；
+> WAL `OP_SET_HOME_THEME=80` … `OP_CHAR_ROTATION_UPDATE_PRESET=87`；契约 116 → **126** 端点（`RESPONSE_COUNT` 112 → 120）。
+> 已知取舍：不触发设置类任务事件；`npcAudio` 缺条目时只补 `npcShowAudioInfoFlag`（2.7 客户端已无 `voiceLan` 字段）。
 
 ### 12.2 容量推算
 

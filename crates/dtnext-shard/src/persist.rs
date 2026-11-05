@@ -177,6 +177,23 @@ pub const OP_SET_EQUIPMENT: u16 = 77;
 pub const OP_UNLOCK_EQUIPMENT: u16 = 78;
 /// 模块 #6：/charBuild/upgradeEquipment（payload {charInstId,templateId?,equipId,targetLevel}）。
 pub const OP_UPGRADE_EQUIPMENT: u16 = 79;
+
+/// 模块 #7：/homeTheme/change（payload {themeId}）。
+pub const OP_SET_HOME_THEME: u16 = 80;
+/// 模块 #7：/background/setBackground（payload {bgId}）。
+pub const OP_SET_BACKGROUND: u16 = 81;
+/// 模块 #7：/setting/perf/setLowPower（payload {newValue}）。
+pub const OP_SET_LOW_POWER: u16 = 82;
+/// 模块 #7：/npcAudio/changeLan（payload {charId,voiceLan}）。
+pub const OP_NPC_AUDIO_CHANGE_LAN: u16 = 83;
+/// 模块 #7：/charRotation/setCurrent（payload {instId}）。
+pub const OP_CHAR_ROTATION_SET_CURRENT: u16 = 84;
+/// 模块 #7：/charRotation/createPreset（payload {}）。
+pub const OP_CHAR_ROTATION_CREATE_PRESET: u16 = 85;
+/// 模块 #7：/charRotation/deletePreset（payload {instId}）。
+pub const OP_CHAR_ROTATION_DELETE_PRESET: u16 = 86;
+/// 模块 #7：/charRotation/updatePreset（payload {instId,data}）。
+pub const OP_CHAR_ROTATION_UPDATE_PRESET: u16 = 87;
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

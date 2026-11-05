@@ -6,6 +6,7 @@
 pub mod accrue;
 pub mod char_growth;
 pub mod char_ops;
+pub mod char_rotation;
 pub mod clue;
 pub mod diy;
 pub mod equip;
@@ -13,6 +14,7 @@ pub mod furniture;
 pub mod grant;
 pub mod intimacy;
 pub mod construction;
+pub mod home;
 pub mod housing;
 pub mod item;
 pub mod labor;
@@ -66,6 +68,14 @@ pub use meeting_board::{
     InfoShareOutcome, MeetingBoardConstants, VisitOutcome, DEFAULT_CREDIT_GUARANTEED,
     DEFAULT_CREDIT_INITIATIVE_LIMIT, DEFAULT_CREDIT_PASSIVE_LIMIT, DEFAULT_VISITOR_BONUS,
     DEFAULT_VISITOR_BONUS_LIMIT,
+};
+pub use char_rotation::{
+    create_preset, delete_preset, set_current, update_preset, DEFAULT_BACKGROUND, DEFAULT_PRESET_NAME,
+    DEFAULT_PROFILE, DEFAULT_PROFILE_INST, DEFAULT_THEME,
+};
+pub use home::{
+    background_known, char_known, npc_audio_change_lan, set_background, set_home_theme, set_low_power,
+    theme_known, NpcAudioOutcome, VOICE_LANGS,
 };
 pub use char_ops::{
     batch_set_char_voice_lan, boost_potential, change_char_skin, change_char_template,

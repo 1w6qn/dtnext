@@ -61,6 +61,9 @@ use persist::{
     OP_BATCH_SET_CHAR_VOICE_LAN, OP_CHANGE_MARK_STAR,
     OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM, OP_UPGRADE_CHAR, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM,
     OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM,    OP_SET_EQUIPMENT, OP_UNLOCK_EQUIPMENT, OP_UPGRADE_EQUIPMENT,
+    OP_SET_HOME_THEME, OP_SET_BACKGROUND, OP_SET_LOW_POWER, OP_NPC_AUDIO_CHANGE_LAN,
+    OP_CHAR_ROTATION_SET_CURRENT, OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET,
+    OP_CHAR_ROTATION_UPDATE_PRESET,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -833,6 +836,63 @@ pub enum ShardRequest {
         template_id: Option<String>,
         equip_id: String,
         target_level: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/homeTheme/change（WAL op=80）。
+    SetHomeTheme {
+        uid: String,
+        now: i64,
+        theme_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/background/setBackground（WAL op=81）。
+    SetBackground {
+        uid: String,
+        now: i64,
+        bg_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/setting/perf/setLowPower（WAL op=82）。
+    SetLowPower {
+        uid: String,
+        now: i64,
+        new_value: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/npcAudio/changeLan（WAL op=83）。
+    NpcAudioChangeLan {
+        uid: String,
+        now: i64,
+        char_id: String,
+        voice_lan: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/charRotation/setCurrent（WAL op=84）。
+    CharRotationSetCurrent {
+        uid: String,
+        now: i64,
+        preset_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/charRotation/createPreset（WAL op=85）。
+    CharRotationCreatePreset {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/charRotation/deletePreset（WAL op=86）。
+    CharRotationDeletePreset {
+        uid: String,
+        now: i64,
+        preset_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #7：/charRotation/updatePreset（WAL op=87）。
+    CharRotationUpdatePreset {
+        uid: String,
+        now: i64,
+        preset_id: String,
+        data: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1821,6 +1881,75 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.upgrade_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id, target_level);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetHomeTheme {
+                uid,
+                now,
+                theme_id,
+                reply,
+            } => {
+                let out = worker.set_home_theme(&uid, now, &theme_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetBackground {
+                uid,
+                now,
+                bg_id,
+                reply,
+            } => {
+                let out = worker.set_background(&uid, now, &bg_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetLowPower {
+                uid,
+                now,
+                new_value,
+                reply,
+            } => {
+                let out = worker.set_low_power(&uid, now, new_value);
+                let _ = reply.send(out);
+            }
+            ShardRequest::NpcAudioChangeLan {
+                uid,
+                now,
+                char_id,
+                voice_lan,
+                reply,
+            } => {
+                let out = worker.npc_audio_change_lan(&uid, now, &char_id, &voice_lan);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CharRotationSetCurrent {
+                uid,
+                now,
+                preset_id,
+                reply,
+            } => {
+                let out = worker.char_rotation_set_current(&uid, now, &preset_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CharRotationCreatePreset { uid, now, reply } => {
+                let out = worker.char_rotation_create_preset(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CharRotationDeletePreset {
+                uid,
+                now,
+                preset_id,
+                reply,
+            } => {
+                let out = worker.char_rotation_delete_preset(&uid, now, &preset_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CharRotationUpdatePreset {
+                uid,
+                now,
+                preset_id,
+                data,
+                reply,
+            } => {
+                let out = worker.char_rotation_update_preset(&uid, now, &preset_id, &data);
                 let _ = reply.send(out);
             }
             ShardRequest::LockChar {
@@ -3197,6 +3326,99 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.upgrade_equipment_response(char_inst_id, template_id, equip_id, target_level, package.as_deref())
     }
+    /// 模块 #7：/homeTheme/change（先写 WAL，再校验主题白名单）。
+    fn set_home_theme(&mut self, uid: &str, now: i64, theme_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "themeId": theme_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_HOME_THEME, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_home_theme_response(theme_id, package.as_deref())
+    }
+
+    /// 模块 #7：/background/setBackground（先写 WAL，再校验背景白名单）。
+    fn set_background(&mut self, uid: &str, now: i64, bg_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "bgId": bg_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_BACKGROUND, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_background_response(bg_id, package.as_deref())
+    }
+
+    /// 模块 #7：/setting/perf/setLowPower（先写 WAL，再写低电量开关）。
+    fn set_low_power(&mut self, uid: &str, now: i64, new_value: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "newValue": new_value });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_LOW_POWER, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_low_power_response(new_value)
+    }
+
+    /// 模块 #7：/npcAudio/changeLan（先写 WAL，再校验干员/语种后写标记）。
+    fn npc_audio_change_lan(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_id: &str,
+        voice_lan: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charId": char_id, "voiceLan": voice_lan });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_NPC_AUDIO_CHANGE_LAN, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.npc_audio_change_lan_response(char_id, voice_lan, package.as_deref())
+    }
+
+    /// 模块 #7：/charRotation/setCurrent（先写 WAL，再同步整套界面配置）。
+    fn char_rotation_set_current(&mut self, uid: &str, now: i64, preset_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "instId": preset_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHAR_ROTATION_SET_CURRENT, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.char_rotation_set_current_response(preset_id)
+    }
+
+    /// 模块 #7：/charRotation/createPreset（先写 WAL，再新建默认预设）。
+    fn char_rotation_create_preset(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_CHAR_ROTATION_CREATE_PRESET, b"{}");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.char_rotation_create_preset_response()
+    }
+
+    /// 模块 #7：/charRotation/deletePreset（先写 WAL，再删预设键）。
+    fn char_rotation_delete_preset(&mut self, uid: &str, now: i64, preset_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "instId": preset_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHAR_ROTATION_DELETE_PRESET, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.char_rotation_delete_preset_response(preset_id)
+    }
+
+    /// 模块 #7：/charRotation/updatePreset（先写 WAL，再按 data 覆盖预设）。
+    fn char_rotation_update_preset(
+        &mut self,
+        uid: &str,
+        now: i64,
+        preset_id: &str,
+        data: &serde_json::Value,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "instId": preset_id, "data": data });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.char_rotation_update_preset_response(preset_id, data)
+    }
+
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5373,6 +5595,112 @@ fn apply_record(
         OP_UPGRADE_EQUIPMENT => {
             replay_equipment(record, state, package, false, true);
         }
+        OP_SET_HOME_THEME => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(theme_id) = payload.get("themeId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay homeThemeChange has no themeId; skipping");
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::set_home_theme(state, package.map(|value| &**value), theme_id)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay homeThemeChange failed; skipping");
+            }
+        }
+        OP_SET_BACKGROUND => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(bg_id) = payload.get("bgId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay setBackground has no bgId; skipping");
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::set_background(state, package.map(|value| &**value), bg_id)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay setBackground failed; skipping");
+            }
+        }
+        OP_SET_LOW_POWER => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let new_value = payload
+                .get("newValue")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            if let Err(err) = dtnext_rules::set_low_power(state, new_value) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay setLowPower failed; skipping");
+            }
+        }
+        OP_NPC_AUDIO_CHANGE_LAN => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(char_id) = payload.get("charId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay npcAudioChangeLan has no charId; skipping");
+                return;
+            };
+            let voice_lan = payload
+                .get("voiceLan")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            if let Err(err) = dtnext_rules::npc_audio_change_lan(
+                state,
+                package.map(|value| &**value),
+                char_id,
+                voice_lan,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay npcAudioChangeLan failed; skipping");
+            }
+        }
+        OP_CHAR_ROTATION_SET_CURRENT => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(inst_id) = payload.get("instId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationSetCurrent has no instId; skipping");
+                return;
+            };
+            if let Err(err) = dtnext_rules::set_current(state, inst_id) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationSetCurrent failed; skipping");
+            }
+        }
+        OP_CHAR_ROTATION_CREATE_PRESET => {
+            if let Err(err) = dtnext_rules::create_preset(state) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationCreatePreset failed; skipping");
+            }
+        }
+        OP_CHAR_ROTATION_DELETE_PRESET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(inst_id) = payload.get("instId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationDeletePreset has no instId; skipping");
+                return;
+            };
+            if let Err(err) = dtnext_rules::delete_preset(state, inst_id) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationDeletePreset failed; skipping");
+            }
+        }
+        OP_CHAR_ROTATION_UPDATE_PRESET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(inst_id) = payload.get("instId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationUpdatePreset has no instId; skipping");
+                return;
+            };
+            let data = payload
+                .get("data")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(err) = dtnext_rules::update_preset(state, inst_id, &data) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationUpdatePreset failed; skipping");
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -7068,6 +7396,122 @@ impl PlayerWorker {
             gzip: false,
         })
     }
+    /// 模块 #7：/homeTheme/change 的规则处理。
+    fn set_home_theme_response(
+        &mut self,
+        theme_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let changed = dtnext_rules::set_home_theme(&mut self.player, package, theme_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(theme = %theme_id, changed, "homeThemeChange");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::home_theme_change_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/background/setBackground 的规则处理。
+    fn set_background_response(&mut self, bg_id: &str, package: Option<&Package>) -> ShardResult {
+        let changed = dtnext_rules::set_background(&mut self.player, package, bg_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(background = %bg_id, changed, "setBackground");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_background_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/setting/perf/setLowPower 的规则处理。
+    fn set_low_power_response(&mut self, new_value: i64) -> ShardResult {
+        let changed = dtnext_rules::set_low_power(&mut self.player, new_value)
+            .map_err(ShardError::from)?;
+        tracing::info!(new_value, changed, "setLowPower");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_low_power_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/npcAudio/changeLan 的规则处理（未知干员回 result:1）。
+    fn npc_audio_change_lan_response(
+        &mut self,
+        char_id: &str,
+        voice_lan: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::npc_audio_change_lan(&mut self.player, package, char_id, voice_lan)
+                .map_err(ShardError::from)?;
+        tracing::info!(char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::npc_audio_change_lan_body(
+                outcome.result,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/charRotation/setCurrent 的规则处理。
+    fn char_rotation_set_current_response(&mut self, preset_id: &str) -> ShardResult {
+        let changed = dtnext_rules::set_current(&mut self.player, preset_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(inst_id = %preset_id, changed, "charRotationSetCurrent");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_rotation_set_current_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/charRotation/createPreset 的规则处理（回新 instId）。
+    fn char_rotation_create_preset_response(&mut self) -> ShardResult {
+        let inst_id = dtnext_rules::create_preset(&mut self.player).map_err(ShardError::from)?;
+        tracing::info!(inst_id = %inst_id, "charRotationCreatePreset");
+        let part = self.take_delta_part();
+        let inst_bytes = serde_json::to_vec(&inst_id).unwrap_or_default();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_rotation_create_preset_body(
+                &inst_bytes,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/charRotation/deletePreset 的规则处理。
+    fn char_rotation_delete_preset_response(&mut self, preset_id: &str) -> ShardResult {
+        let changed = dtnext_rules::delete_preset(&mut self.player, preset_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(inst_id = %preset_id, changed, "charRotationDeletePreset");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_rotation_delete_preset_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #7：/charRotation/updatePreset 的规则处理。
+    fn char_rotation_update_preset_response(
+        &mut self,
+        preset_id: &str,
+        data: &serde_json::Value,
+    ) -> ShardResult {
+        let changed = dtnext_rules::update_preset(&mut self.player, preset_id, data)
+            .map_err(ShardError::from)?;
+        tracing::info!(inst_id = %preset_id, changed, "charRotationUpdatePreset");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_rotation_update_preset_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
     fn lock_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
