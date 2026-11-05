@@ -2111,6 +2111,139 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::HomeThemeChange => {
+            let Some(req) = dtnext_contract::request::HomeThemeChangeRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetHomeTheme {
+                uid: uid_for_shard,
+                now,
+                theme_id: req.theme_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetBackground => {
+            let Some(req) = dtnext_contract::request::SetBackgroundRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetBackground {
+                uid: uid_for_shard,
+                now,
+                bg_id: req.bg_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetLowPower => {
+            let Some(req) = dtnext_contract::request::SetLowPowerRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetLowPower {
+                uid: uid_for_shard,
+                now,
+                new_value: req.new_value,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::NpcAudioChangeLan => {
+            let Some(req) = dtnext_contract::request::NpcAudioChangeLanRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::NpcAudioChangeLan {
+                uid: uid_for_shard,
+                now,
+                char_id: req.id,
+                voice_lan: req.voice_lan,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharRotationSetCurrent => {
+            let Some(req) =
+                dtnext_contract::request::CharRotationSetCurrentRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationSetCurrent {
+                uid: uid_for_shard,
+                now,
+                preset_id: req.inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharRotationCreatePreset => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationCreatePreset {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharRotationDeletePreset => {
+            let Some(req) =
+                dtnext_contract::request::CharRotationDeletePresetRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationDeletePreset {
+                uid: uid_for_shard,
+                now,
+                preset_id: req.inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharRotationUpdatePreset => {
+            let Some(req) =
+                dtnext_contract::request::CharRotationUpdatePresetRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            if !req.data.is_object() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationUpdatePreset {
+                uid: uid_for_shard,
+                now,
+                preset_id: req.inst_id,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::OnlinePing => Ok(json_ok(
+            br#"{"alertTime":600,"interval":120,"message":"OK","result":0,"timeLeft":-1}"#.to_vec(),
+        )),
+        Handler::OnlineLoginout => Ok(json_ok(br#"{"result":0}"#.to_vec())),
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

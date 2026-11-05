@@ -951,8 +951,33 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     kill -9 后同一 WAL 重启（`pending_records=28`、无 replay 告警）gold 5,684,506、mod_unlock_token 1、
     level 2 模块槽与 currentEquip 逐字段一致；
   - 延迟：纯状态写入，与相邻切片同量级（本切片未单独测 release）。
-- 尚未做：building 64/64、social 13/13、mission 6/6 均已全部实现；user 域 9/23（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`（**115/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
+- 第五十三切片：主页/背景/低电量/音效语言/界面配置/在线心跳 10 端点（服务码覆盖 115 → **125/348**）：
+  - 端点：`/homeTheme/change`、`/background/setBackground`、`/setting/perf/setLowPower`、`/npcAudio/changeLan`、
+    `/charRotation/setCurrent`、`/charRotation/createPreset`、`/charRotation/deletePreset`、`/charRotation/updatePreset`、
+    `/online/v1/ping`、`/online/v1/loginout`；
+  - 语义按参考实现 `home/home-manager.ts` 与 `character/char-rotation-manager.ts`：背景/主题 id 必须在
+    `display_meta_table.homeBackgroundData.homeBgDataList[].bgId` / `themeList[].id`（未知 → 400）；低电量只收 0/1
+    （契约 `check{min,max}` 生成 400）；`npcAudio` 未知干员 → 200 `{result:1}` 空增量、语种白名单
+    （NONE/JP/CN_MANDARIN/EN/KR/CN_TOPOLECT/LINKAGE/ITA/GER/RUS/FRE/SPA）以外 → 400；`setCurrent` 同步
+    `charRotation.current` + `background.selected` + `homeTheme.selected` + `status.secretarySkinId` + `status.secretary`
+    （秘书优先 `troop.chars[profileInst].charId`，取不到按 profile 的 `#` 前缀回退）；`createPreset` 取数值最大预设 id +1、
+    写默认预设且不动 current、响应回 `instId`（JSON 字符串）；`deletePreset` 不存在也成功；`updatePreset` 未知预设 → 400，
+    data 里出现的字段逐个覆盖并同步全局选中项（兼容旧名 `secretarySkinId`/`secretaryCharInstId`）；
+    `ping`/`loginout` 是固定 body 的 stub（plain envelope，无 delta）；
+  - 状态层：charRotation 没有 remove API，且整对象写回会把分区落成 Raw，因此预设的增删改统一「整分区读 → 改 Map → 整分区写回」；
+    其余 selected/secretary 仍写标量叶子；新增规则层 `crates/dtnext-rules/src/home.rs`、`char_rotation.rs`，
+    WAL `OP_SET_HOME_THEME=80` … `OP_CHAR_ROTATION_UPDATE_PRESET=87`；契约 116 → **126** 端点（`RESPONSE_COUNT` 112 → 120，
+    plain 端点无 layout、响应由 net 手拼）；
+  - 验证（真实存档 + 内容包 + 冻结 1700000000 + 单分片 + snapshot=0，51 项断言全绿）：未知主题/背景 400、同值空增量、
+    低电量 -1/2 → 400、npcAudio 未知干员 `{result:1}` + 非法语种 400 + 成功写 flag、createPreset 依次回 `"4"`/`"5"` 且默认字段逐值、
+    `setCurrent "3"` 五个字段同步、未知预设空增量、updatePreset 未知 400 且局部字段 + background.selected 同步、
+    `profileInst:"253"` → `status.secretary=char_4087_ines`、deletePreset 删键/重复删空/删后 setCurrent 空增量、
+    ping/loginout 固定 body 逐字节、6 种畸形 400、无 secret 401；kill -9 后同一 WAL 重启
+    （`pending_records=28`、仅 4 条原始请求本应失败的 replay 告警）`/account/syncData` 与重启前逐字段一致
+    （homeTheme tm_rogue_4、background bg_rhodes_night、lowPower 0、npcFlag EN、current "3"、预设 1/3/4、秘书 char_4087_ines）；
+  - 延迟：纯状态写入（release 未单独测；debug + Node fetch p50 0.39-1.21ms，含客户端开销）。
+- 尚未做：building 64/64、social 13/13、mission 6/6、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；覆盖清单见
+  `scripts/contract.ps1 -Report`（**125/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1590,6 +1615,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     内容包读取新增嵌套 `int_lists`；WAL 72-76；契约 108→113 端点、服务码覆盖 107→112；真实存档验证 + kill -9 后
     WAL 重放（`pending_records=26`）逐字段一致
 - [x] 第五十二切片（M2：模组 setEquipment/unlockEquipment/upgradeEquipment，charBuild 18/24）——模组条件/任务/材料扣费与等级上限语义，契约 113→116 端点、服务码覆盖 112→115；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
+- [x] 第五十三切片（M2：主页/背景/低电量/音效语言/界面配置/在线心跳 10 端点）——display_meta_table 白名单与界面配置同步语义，契约 116→126 端点、服务码覆盖 115→125；真实存档验证 51 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

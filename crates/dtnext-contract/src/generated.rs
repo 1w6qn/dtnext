@@ -42,6 +42,8 @@ pub enum Handler {
     SyncStatus,
     /// `server-time-auth`
     ServerTimeAuth,
+    /// `set-background`
+    SetBackground,
     /// `accelerate-order`
     AccelerateOrder,
     /// `accelerate-solution`
@@ -206,8 +208,18 @@ pub enum Handler {
     UpgradeSkill,
     /// `upgrade-specialized-skill-use-item`
     UpgradeSpecializedSkillUseItem,
+    /// `char-rotation-create-preset`
+    CharRotationCreatePreset,
+    /// `char-rotation-delete-preset`
+    CharRotationDeletePreset,
+    /// `char-rotation-set-current`
+    CharRotationSetCurrent,
+    /// `char-rotation-update-preset`
+    CharRotationUpdatePreset,
     /// `server-time`
     ServerTime,
+    /// `home-theme-change`
+    HomeThemeChange,
     /// `auto-confirm-missions`
     AutoConfirmMissions,
     /// `confirm-mission`
@@ -220,6 +232,14 @@ pub enum Handler {
     ConfirmMultiGroupMissionList,
     /// `exchange-mission-rewards`
     ExchangeMissionRewards,
+    /// `npc-audio-change-lan`
+    NpcAudioChangeLan,
+    /// `online-loginout`
+    OnlineLoginout,
+    /// `online-ping`
+    OnlinePing,
+    /// `set-low-power`
+    SetLowPower,
     /// `delete-friend`
     DeleteFriend,
     /// `get-friend-and-request-send-list`
@@ -288,7 +308,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 116;
+pub const ENDPOINT_COUNT: usize = 126;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -296,6 +316,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/accelerateSolution", path: "/building/accelerateSolution", method: Method::Post, request: Some("BuildingManufactLaborAccelRequest"), response: "BuildingManufactLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateSolution), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/addPresetQueue", path: "/building/addPresetQueue", method: Method::Post, request: Some("BuildingAddPresetQueueRequest"), response: "BuildingAddPresetQueueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AddPresetQueue), auth: true, client_surface: true, client_types: true },
@@ -378,13 +399,22 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/charBuild/upgradeEquipment", path: "/charBuild/upgradeEquipment", method: Method::Post, request: Some("UpgradeEquipmentRequest"), response: "UpgradeEquipmentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeEquipment), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeSkill", path: "/charBuild/upgradeSkill", method: Method::Post, request: Some("UpgradeSkillRequest"), response: "UpgradeSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSkill), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeSpecializedSkillUseItem", path: "/charBuild/upgradeSpecializedSkillUseItem", method: Method::Post, request: Some("UpgradeSpecializedSkillUseItemRequest"), response: "UpgradeSpecializedSkillUseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSpecializedSkillUseItem), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charRotation/createPreset", path: "/charRotation/createPreset", method: Method::Post, request: Some("CharRotationCreatePresetRequest"), response: "CharRotationCreatePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationCreatePreset), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charRotation/deletePreset", path: "/charRotation/deletePreset", method: Method::Post, request: Some("CharRotationDeletePresetRequest"), response: "CharRotationDeletePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationDeletePreset), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charRotation/setCurrent", path: "/charRotation/setCurrent", method: Method::Post, request: Some("CharRotationSetCurrentRequest"), response: "CharRotationSetCurrentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationSetCurrent), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charRotation/updatePreset", path: "/charRotation/updatePreset", method: Method::Post, request: Some("CharRotationUpdatePresetRequest"), response: "CharRotationUpdatePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationUpdatePreset), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/homeTheme/change", path: "/homeTheme/change", method: Method::Post, request: Some("HomeThemeChangeRequest"), response: "HomeThemeChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::HomeThemeChange), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMission", path: "/mission/confirmMission", method: Method::Post, request: Some("ConfirmMissionRequest"), response: "ConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMission), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMissionGroup", path: "/mission/confirmMissionGroup", method: Method::Post, request: Some("ConfirmMissionGroupRequest"), response: "ConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMissionGroup), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMissionList", path: "/mission/confirmMissionList", method: Method::Post, request: Some("ConfirmMissionListRequest"), response: "ConfirmMissionListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMissionList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/confirmMultiGroupMissionList", path: "/mission/confirmMultiGroupMissionList", method: Method::Post, request: Some("ConfirmMultiGroupMissionListRequest"), response: "ConfirmMultiGroupMissionListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMultiGroupMissionList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/exchangeMissionRewards", path: "/mission/exchangeMissionRewards", method: Method::Post, request: Some("ExchangeMissionRewardsRequest"), response: "ExchangeMissionRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ExchangeMissionRewards), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/npcAudio/changeLan", path: "/npcAudio/changeLan", method: Method::Post, request: Some("NpcAudioChangeLanRequest"), response: "NpcAudioChangeLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::NpcAudioChangeLan), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/online/v1/loginout", path: "/online/v1/loginout", method: Method::Post, request: Some("OnlineLoginoutRequest"), response: "OnlineLoginoutResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlineLoginout), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/online/v1/ping", path: "/online/v1/ping", method: Method::Post, request: Some("OnlinePingRequest"), response: "OnlinePingResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlinePing), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/getFriendList", path: "/social/getFriendList", method: Method::Post, request: Some("GetFriendListRequest"), response: "GetFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendList), auth: true, client_surface: true, client_types: true },
@@ -481,7 +511,7 @@ pub mod surface {
         ServiceCode { code: "VEC_BREAK_V2_SET_DEFEND", path: "/activity/vecBreakV2/setDefend", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "CHEAT", path: "/admin/cheat", kind: MatchKind::Loose, refs: 0, implemented: false },
         ServiceCode { code: "VERSION", path: "/admin/getVersion", kind: MatchKind::Loose, refs: 0, implemented: false },
-        ServiceCode { code: "SET_BACK_GROUND", path: "/background/setBackground", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SET_BACK_GROUND", path: "/background/setBackground", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_ACCELERATE_ORDER", path: "/building/accelerateOrder", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_ACCELERATE_SOLUTION", path: "/building/accelerateSolution", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_ADD_PRESET_QUEUE", path: "/building/addPresetQueue", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -579,10 +609,10 @@ pub mod surface {
         ServiceCode { code: "UPGRADE_SKILL", path: "/charBuild/upgradeSkill", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_SPECIALIZATION", path: "/charBuild/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "UPGRADE_SPEC_SKILL_USING_ITEM", path: "/charBuild/upgradeSpecializedSkillUseItem", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "CHAR_ROTATION_CREATE_PRESET", path: "/charRotation/createPreset", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHAR_ROTATION_DELETE_PRESET", path: "/charRotation/deletePreset", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHAR_ROTATION_SET_CURRENT", path: "/charRotation/setCurrent", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHAR_ROTATION_UPDATE_PRESET", path: "/charRotation/updatePreset", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "CHAR_ROTATION_CREATE_PRESET", path: "/charRotation/createPreset", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CHAR_ROTATION_DELETE_PRESET", path: "/charRotation/deletePreset", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CHAR_ROTATION_SET_CURRENT", path: "/charRotation/setCurrent", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CHAR_ROTATION_UPDATE_PRESET", path: "/charRotation/updatePreset", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CRISIS_BATTLE_FINISH", path: "/crisis/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CRISIS_BATTLE_START", path: "/crisis/battleStart", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CRISIS_BUY_GOODS", path: "/crisis/buyGoods", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -621,7 +651,7 @@ pub mod surface {
         ServiceCode { code: "REFRESH_TAG_GACHA", path: "/gacha/refreshTags", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SYNC_NORMAL_GACHA", path: "/gacha/syncNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "TEN_ADVANCED_GACHA", path: "/gacha/tenAdvancedGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SET_THEME", path: "/homeTheme/change", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SET_THEME", path: "/homeTheme/change", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "INVITE_PROCESS_INVITE", path: "/invite/processInvite", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "INVITE_REFRESH_INVITE_LIST", path: "/invite/refreshInviteList", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "INVITE_SEND_INVITE", path: "/invite/sendInvite", kind: MatchKind::Exact, refs: 1, implemented: false },
@@ -640,9 +670,9 @@ pub mod surface {
         ServiceCode { code: "MISSION_CONFIRMMISSION_LIST", path: "/mission/confirmMissionList", kind: MatchKind::Missing, refs: 0, implemented: true },
         ServiceCode { code: "MISSION_CONFIRM_MULTI_GROUP_MISSION_LIST", path: "/mission/confirmMultiGroupMissionList", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "MISSION_EXCHANGEMISSIONREWARDS", path: "/mission/exchangeMissionRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "CHANGE_NPC_VOICE_LAN", path: "/npcAudio/changeLan", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SDK_LOGINOUT", path: "/online/v1/loginout", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_PING", path: "/online/v1/ping", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "CHANGE_NPC_VOICE_LAN", path: "/npcAudio/changeLan", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SDK_LOGINOUT", path: "/online/v1/loginout", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_PING", path: "/online/v1/ping", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "PAY_CONFIRM_ORDER", path: "/pay/confirmOrder", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SDK_LEGACY_PAY_CONFIRM_ORDER_APPSTORE", path: "/pay/confirmOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "SDK_PAY_CONFIRM_ORDER_APPSTORE", path: "/pay/confirmOrderAppstoreNew", kind: MatchKind::Loose, refs: 1, implemented: false },
@@ -714,7 +744,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_UPGRADE_CHAR", path: "/roguelike/upgradeChar", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "RUNE_BATTLE_FINISH", path: "/rune/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "RUNE_BATTLE_START", path: "/rune/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SET_LOW_POWER", path: "/setting/perf/setLowPower", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SET_LOW_POWER", path: "/setting/perf/setLowPower", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SHOP_BUY_CASH_GOOD", path: "/shop/buyCashGood", kind: MatchKind::Segment, refs: 1, implemented: false },
         ServiceCode { code: "SHOP_BUY_CLASSIC_GOOD", path: "/shop/buyClassicGood", kind: MatchKind::Segment, refs: 2, implemented: false },
         ServiceCode { code: "SHOP_BUY_EPGS_GOOD", path: "/shop/buyEPGSGood", kind: MatchKind::Segment, refs: 2, implemented: false },
@@ -1312,6 +1342,23 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
+            })
+        }
+    }
+
+    /// /background/setBackground 的请求体（SetBackgroundRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetBackgroundRequest {
+        pub bg_id: String,
+    }
+
+    impl SetBackgroundRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                bg_id: body.required_string(&["bgID", "bgId"])?,
             })
         }
     }
@@ -2785,6 +2832,92 @@ pub mod request {
         }
     }
 
+    /// /charRotation/createPreset 的请求体（CharRotationCreatePresetRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CharRotationCreatePresetRequest {
+    }
+
+    impl CharRotationCreatePresetRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /charRotation/deletePreset 的请求体（CharRotationDeletePresetRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CharRotationDeletePresetRequest {
+        pub inst_id: String,
+    }
+
+    impl CharRotationDeletePresetRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                inst_id: body.required_string(&["instId"])?,
+            })
+        }
+    }
+
+    /// /charRotation/setCurrent 的请求体（CharRotationSetCurrentRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CharRotationSetCurrentRequest {
+        pub inst_id: String,
+    }
+
+    impl CharRotationSetCurrentRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                inst_id: body.required_string(&["instId"])?,
+            })
+        }
+    }
+
+    /// /charRotation/updatePreset 的请求体（CharRotationUpdatePresetRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CharRotationUpdatePresetRequest {
+        pub inst_id: String,
+        pub flag: i64,
+        pub data: serde_json::Value,
+    }
+
+    impl CharRotationUpdatePresetRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                inst_id: body.required_string(&["instId"])?,
+                flag: body.required_i64(&["flag"])?,
+                data: body.required_json(&["data"])?,
+            })
+        }
+    }
+
+    /// /homeTheme/change 的请求体（HomeThemeChangeRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct HomeThemeChangeRequest {
+        pub theme_id: String,
+    }
+
+    impl HomeThemeChangeRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                theme_id: body.required_string(&["themeId"])?,
+            })
+        }
+    }
+
     /// /mission/autoConfirmMissions 的请求体（AutoConfirmMissionsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoConfirmMissionsRequest {
@@ -2883,6 +3016,42 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 target_rewards_id: body.required_string(&["targetRewardsId"])?,
+            })
+        }
+    }
+
+    /// /npcAudio/changeLan 的请求体（NpcAudioChangeLanRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct NpcAudioChangeLanRequest {
+        pub id: String,
+        pub voice_lan: String,
+    }
+
+    impl NpcAudioChangeLanRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
+                voice_lan: body.required_string(&["voiceLan"])?,
+            })
+        }
+    }
+
+    /// /setting/perf/setLowPower 的请求体（SetLowPowerRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetLowPowerRequest {
+        pub new_value: i64,
+    }
+
+    impl SetLowPowerRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                new_value: crate::body::require_i64_in("newValue", body.required_i64(&["newValue"])?, Some(0i64), Some(1i64))?,
             })
         }
     }
@@ -3284,6 +3453,13 @@ pub mod response {
         body(&[
             ("ts", Part::I64(ts)),
             ("result", Part::Json(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /background/setBackground 的响应体（成功状态 200）。
+    pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -3897,6 +4073,42 @@ pub mod response {
         ])
     }
 
+    /// /charRotation/createPreset 的响应体（成功状态 200）。
+    pub fn char_rotation_create_preset_body(inst_id: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("instId", Part::Json(inst_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charRotation/deletePreset 的响应体（成功状态 200）。
+    pub fn char_rotation_delete_preset_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charRotation/setCurrent 的响应体（成功状态 200）。
+    pub fn char_rotation_set_current_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charRotation/updatePreset 的响应体（成功状态 200）。
+    pub fn char_rotation_update_preset_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /homeTheme/change 的响应体（成功状态 200）。
+    pub fn home_theme_change_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /mission/autoConfirmMissions 的响应体（成功状态 200）。
     pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -3938,6 +4150,21 @@ pub mod response {
 
     /// /mission/exchangeMissionRewards 的响应体（成功状态 200）。
     pub fn exchange_mission_rewards_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /npcAudio/changeLan 的响应体（成功状态 200）。
+    pub fn npc_audio_change_lan_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /setting/perf/setLowPower 的响应体（成功状态 200）。
+    pub fn set_low_power_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -4121,5 +4348,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 112;
+    pub const RESPONSE_COUNT: usize = 120;
 }

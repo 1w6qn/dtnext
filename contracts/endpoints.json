@@ -4999,6 +4999,363 @@
           }
         ]
       }
+    },
+    {
+      "service": "homeTheme/change",
+      "path": "/homeTheme/change",
+      "method": "POST",
+      "request": "HomeThemeChangeRequest",
+      "response": "HomeThemeChangeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "home-theme-change",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "theme_id",
+            "wire": [
+              "themeId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "background/setBackground",
+      "path": "/background/setBackground",
+      "method": "POST",
+      "request": "SetBackgroundRequest",
+      "response": "SetBackgroundResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "set-background",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "bg_id",
+            "wire": [
+              "bgID",
+              "bgId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "setting/perf/setLowPower",
+      "path": "/setting/perf/setLowPower",
+      "method": "POST",
+      "request": "SetLowPowerRequest",
+      "response": "SetLowPowerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "set-low-power",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "new_value",
+            "wire": [
+              "newValue"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client",
+            "check": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "npcAudio/changeLan",
+      "path": "/npcAudio/changeLan",
+      "method": "POST",
+      "request": "NpcAudioChangeLanRequest",
+      "response": "NpcAudioChangeLanResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "npc-audio-change-lan",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "required": true,
+            "source": "client",
+            "wire": [
+              "id"
+            ]
+          },
+          {
+            "name": "voice_lan",
+            "wire": [
+              "voiceLan"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charRotation/setCurrent",
+      "path": "/charRotation/setCurrent",
+      "method": "POST",
+      "request": "CharRotationSetCurrentRequest",
+      "response": "CharRotationSetCurrentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "char-rotation-set-current",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charRotation/createPreset",
+      "path": "/charRotation/createPreset",
+      "method": "POST",
+      "request": "CharRotationCreatePresetRequest",
+      "response": "CharRotationCreatePresetResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "char-rotation-create-preset",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "inst_id",
+            "wire": "instId",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charRotation/deletePreset",
+      "path": "/charRotation/deletePreset",
+      "method": "POST",
+      "request": "CharRotationDeletePresetRequest",
+      "response": "CharRotationDeletePresetResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "char-rotation-delete-preset",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charRotation/updatePreset",
+      "path": "/charRotation/updatePreset",
+      "method": "POST",
+      "request": "CharRotationUpdatePresetRequest",
+      "response": "CharRotationUpdatePresetResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "char-rotation-update-preset",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "flag",
+            "ty": "i64",
+            "required": true,
+            "source": "client",
+            "wire": [
+              "flag"
+            ]
+          },
+          {
+            "name": "data",
+            "ty": "json",
+            "required": true,
+            "source": "client",
+            "wire": [
+              "data"
+            ]
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "online/v1/ping",
+      "path": "/online/v1/ping",
+      "method": "POST",
+      "request": "OnlinePingRequest",
+      "response": "OnlinePingResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "online-ping",
+      "auth": true
+    },
+    {
+      "service": "online/v1/loginout",
+      "path": "/online/v1/loginout",
+      "method": "POST",
+      "request": "OnlineLoginoutRequest",
+      "response": "OnlineLoginoutResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "online-loginout",
+      "auth": true
     }
   ]
 }

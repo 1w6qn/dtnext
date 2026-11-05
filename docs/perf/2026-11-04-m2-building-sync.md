@@ -2705,3 +2705,83 @@ inst7 002 仍 `{hide:1,locked:1,level:1}`）。
 - 余下 charBuild 6 个服务码：addon 3（`addonStory/unlock`、`addonStage/battleStart`、`addonStage/battleFinish`）、
   `getSpCharMissionReward`，以及 charBuild 路径下的 `upgradeSpecialization`/`completeUpgradeSpecialization`（语义已由
   `/building/*` 端点实现、charBuild 路径未注册）。
+
+---
+
+## 第五十三切片：主页 / 界面配置 / 在线心跳（10 端点）
+
+### 1. 范围与实现
+
+| 端点 | 语义 | 实现位置 |
+| --- | --- | --- |
+| `/homeTheme/change` | `display_meta_table.HomeBackgroundData.ThemeList[].Id` 白名单 → `homeTheme.selected` | `crates/dtnext-rules/src/home.rs` |
+| `/background/setBackground` | `HomeBgDataList[].BgId` 白名单（wire 兼容 `bgId`/`bgID`）→ `background.selected` | 同上 |
+| `/setting/perf/setLowPower` | 0/1（契约 `check{min,max}`）→ `setting.perf.lowPower` | 同上 |
+| `/npcAudio/changeLan` | 未知干员 → 200 `{result:1}`；语种白名单；写 `npcAudio[id].npcShowAudioInfoFlag` | 同上 |
+| `/charRotation/setCurrent` | 预设存在时同步 current/background/homeTheme/secretarySkinId/secretary | `crates/dtnext-rules/src/char_rotation.rs` |
+| `/charRotation/createPreset` | 最大数值 id +1，写默认预设，回 `instId`（JSON 字符串） | 同上 |
+| `/charRotation/deletePreset` | 删键（缺键不报错） | 同上 |
+| `/charRotation/updatePreset` | 未知预设 400；字段覆盖 + 全局选中项同步（兼容旧名） | 同上 |
+| `/online/v1/ping` | 固定 `{alertTime:600,interval:120,message:"OK",result:0,timeLeft:-1}` | `crates/dtnext-net/src/server.rs`（plain，无 delta） |
+| `/online/v1/loginout` | 固定 `{result:0}` | 同上 |
+
+WAL：`OP_SET_HOME_THEME=80`、`OP_SET_BACKGROUND=81`、`OP_SET_LOW_POWER=82`、`OP_NPC_AUDIO_CHANGE_LAN=83`、
+`OP_CHAR_ROTATION_SET_CURRENT=84`、`OP_CHAR_ROTATION_CREATE_PRESET=85`、`OP_CHAR_ROTATION_DELETE_PRESET=86`、
+`OP_CHAR_ROTATION_UPDATE_PRESET=87`（payload 里显式带 `data`，重放与请求逐字一致）。
+契约 116 → **126** 端点（`RESPONSE_COUNT` 112 → 120，服务码覆盖 115 → 125）。
+charRotation 预设的增删改走「整分区读改写」：状态层没有 remove API，且整对象写回会让分区落成 Raw 叶子，
+子路径写会失败；预设对象很小（真实存档 2 条），整分区 delta 可接受。
+
+### 2. 行为验证（真实存档 + 内容包 + 冻结 1700000000、单分片、snapshot=0）
+
+种子取真实存档原样（`charRotation={current:"1",preset:{"1":rogue 配置,"3":默认}}`、`homeTheme.selected=tm_rogue_4`、
+`background.selected=bg_rogue_2`、`setting.perf.lowPower=1`、`npcAudio.char_511_asnipe.npcShowAudioInfoFlag=CN_MANDARIN`）。
+
+| # | 请求 | 结果 |
+| --- | --- | --- |
+| T1 | 基线 `/account/syncData` | 上述四个字段逐值一致 |
+| T2-T3 | setHomeTheme `tm_mainline_1` → 同值重复 | 首次 delta `homeTheme.selected`，重复空增量 |
+| T4 | setHomeTheme `tm_bogus` | 400 |
+| T5 | setBackground `bg_rhodes_day`、兼容 `bgID` 别名 | 各回 `background.selected` |
+| T6 | setBackground `bg_bogus` | 400 |
+| T7-T8 | setLowPower 0 / 2 / -1 | 0 写值；2 与 -1 均 400（契约值域） |
+| T9-T11 | npcAudio `char_511_asnipe` EN / 未知干员 / 语种 XX | `result:0` + 写 flag；未知干员 `result:1` 空增量；XX 400 |
+| T12 | createPreset ×2 | 依次回 `"4"`、`"5"`，预设默认字段逐值，current 不变 |
+| T14 | setCurrent `"3"` | current=3、background.selected=bg_rhodes_day、homeTheme.selected=tm_rhodes_day、secretarySkinId=char_002_amiya#1、secretary=char_002_amiya |
+| T15 | setCurrent `"99"` | 200 空增量 |
+| T16 | updatePreset 4 `{name,background}` | 预设字段 + `background.selected` 同步 |
+| T17 | updatePreset `"99"` | 400「未知界面配置预设：99」 |
+| T18 | updatePreset 4 `{profileInst:"253"}` | 预设 `profileInst=253`（字符串被解析）、`status.secretary=char_4087_ines` |
+| T19 | updatePreset 4 `{profile,homeTheme}` | `status.secretarySkinId` 与 `homeTheme.selected` 同步 |
+| T20-T21 | deletePreset 5 / 重复删 / 删后 setCurrent | 首次删键；后两次空增量 |
+| T22-T23 | ping / loginout | body 逐字节 `{"alertTime":600,...}` / `{"result":0}` |
+| T24 | 6 种畸形 body（类型错/缺字段/缺 data） | 400 |
+| T25 | 无 secret | 401 |
+
+崩溃重放：kill -9 后同 WAL 重启（`pending_records=28`、stderr 空），`/account/syncData` 与重启前逐字段一致
+（homeTheme `tm_rogue_4`、background `bg_rhodes_night`、lowPower 0、npcFlag EN、current `"3"`、预设 1/3/4、
+秘书 `char_4087_ines`）；仅 4 条原始请求本应失败的 replay 告警（未知主题/背景/语种/预设，WAL 先于校验写入）。
+
+### 3. 延迟
+
+纯状态写入，自带路径很浅；debug 二进制 + Node fetch 15 次 p50（含客户端开销）：
+
+| 端点 | p50 |
+| --- | --- |
+| /homeTheme/change | 1.21ms |
+| /background/setBackground | 0.75ms |
+| /setting/perf/setLowPower | 0.79ms |
+| /npcAudio/changeLan | 0.70ms |
+| /charRotation/setCurrent | 0.78ms |
+| /charRotation/updatePreset | 0.75ms |
+| /charRotation/deletePreset（缺键空操作） | 0.70ms |
+| /charRotation/createPreset | 0.83ms |
+| /online/v1/ping | 0.39ms |
+| /online/v1/loginout | 0.40ms |
+
+### 4. 取舍与后续
+
+- 不触发设置类任务事件（参考实现的 setBackground 会推进任务进度；本项目暂无任务进度事件）。
+- `npcAudio` 缺条目时只补 `npcShowAudioInfoFlag`，不回填旧实现的 `voiceLan`（2.7 客户端已无该字段）。
+- `updatePreset` 的 `flag` 字段只做解析、不影响语义（参考实现未使用）。
+- 预设整分区写回：若未来预设数量变多，可改为按 key 投影 delta（当前 2-4 条，体积可忽略）。
