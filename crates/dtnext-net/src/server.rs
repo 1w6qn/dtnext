@@ -1799,6 +1799,194 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::SetDefaultSkill => {
+            let Some(req) = dtnext_contract::request::SetDefaultSkillRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::SetDefaultSkill {
+                    uid: uid_for_shard,
+                    now,
+                    char_inst_id: req.char_inst_id,
+                    default_skill_index: req.default_skill_index,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UpgradeSkill => {
+            let Some(req) = dtnext_contract::request::UpgradeSkillRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeSkill {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                target_level: req.target_level,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeCharSkin => {
+            let Some(req) = dtnext_contract::request::ChangeCharSkinRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeCharSkin {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                skin_id: req.skin_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeCharTemplate => {
+            let Some(req) =
+                dtnext_contract::request::ChangeCharTemplateRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::ChangeCharTemplate {
+                    uid: uid_for_shard,
+                    now,
+                    char_inst_id: req.char_inst_id,
+                    template_id: req.template_id,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeSkinSpState => {
+            let Some(req) =
+                dtnext_contract::request::ChangeCharSkinSpStateRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSkinSpState {
+                    uid: uid_for_shard,
+                    now,
+                    skin_id: req.skin_id,
+                    is_special: req.is_special,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BoostPotential => {
+            let Some(req) = dtnext_contract::request::BoostPotentialRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BoostPotential {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                item_id: req.item_id,
+                target_rank: req.target_rank,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetCharVoiceLan => {
+            let Some(req) = dtnext_contract::request::SetCharVoiceLanRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetCharVoiceLan {
+                uid: uid_for_shard,
+                now,
+                char_list: req.char_list,
+                voice_lan: req.voice_lan,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BatchSetCharVoiceLan => {
+            let Some(req) =
+                dtnext_contract::request::BatchSetCharVoiceLanRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::BatchSetCharVoiceLan {
+                    uid: uid_for_shard,
+                    now,
+                    voice_lan: req.voice_lan,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeMarkStar => {
+            let Some(req) = dtnext_contract::request::ChangeMarkStarRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let Some(marks) = req.set.as_object().cloned() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeMarkStar {
+                uid: uid_for_shard,
+                now,
+                marks,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::LockChar => {
+            let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::LockChar {
+                uid: uid_for_shard,
+                char_inst_ids: req.char_inst_ids.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SellChar => {
+            let Some(req) = dtnext_contract::request::SellCharRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SellChar {
+                uid: uid_for_shard,
+                char_inst_ids: req.char_inst_ids.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ConfirmMission => {
             let Some(req) = dtnext_contract::request::ConfirmMissionRequest::parse(&body).ok()
             else {

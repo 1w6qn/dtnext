@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod char_ops;
 pub mod clue;
 pub mod diy;
 pub mod furniture;
@@ -63,6 +64,11 @@ pub use meeting_board::{
     InfoShareOutcome, MeetingBoardConstants, VisitOutcome, DEFAULT_CREDIT_GUARANTEED,
     DEFAULT_CREDIT_INITIATIVE_LIMIT, DEFAULT_CREDIT_PASSIVE_LIMIT, DEFAULT_VISITOR_BONUS,
     DEFAULT_VISITOR_BONUS_LIMIT,
+};
+pub use char_ops::{
+    batch_set_char_voice_lan, boost_potential, change_char_skin, change_char_template,
+    change_mark_star, change_skin_sp_state, set_char_voice_lan, set_default_skill,
+    upgrade_skill, validate_char_instances, CharCostItem, CharOutcome,
 };
 pub use clue::{
     delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,

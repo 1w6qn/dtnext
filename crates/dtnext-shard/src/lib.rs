@@ -56,6 +56,9 @@ use persist::{
     OP_EXCHANGE_DIAMOND_SHARD, OP_USE_ITEMS, OP_USE_RENAME_CARD,
     OP_CONFIRM_MISSION, OP_CONFIRM_MISSION_LIST, OP_AUTO_CONFIRM_MISSIONS,
     OP_CONFIRM_MISSION_GROUP, OP_CONFIRM_MULTI_GROUP_MISSION_LIST, OP_EXCHANGE_MISSION_REWARDS,
+    OP_SET_DEFAULT_SKILL, OP_UPGRADE_SKILL, OP_CHANGE_CHAR_SKIN, OP_CHANGE_CHAR_TEMPLATE,
+    OP_CHANGE_SKIN_SP_STATE, OP_BOOST_POTENTIAL, OP_SET_CHAR_VOICE_LAN,
+    OP_BATCH_SET_CHAR_VOICE_LAN, OP_CHANGE_MARK_STAR,
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
 };
@@ -675,6 +678,89 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         target_rewards_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/setDefaultSkill（WAL op=63）。
+    SetDefaultSkill {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        default_skill_index: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/upgradeSkill（WAL op=64）。
+    UpgradeSkill {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        target_level: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/changeCharSkin（WAL op=65）。
+    ChangeCharSkin {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        skin_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/changeCharTemplate（WAL op=66）。
+    ChangeCharTemplate {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        template_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/changeSkinSpState（WAL op=67）。
+    ChangeSkinSpState {
+        uid: String,
+        now: i64,
+        skin_id: String,
+        is_special: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/boostPotential（WAL op=68）。
+    BoostPotential {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        item_id: String,
+        target_rank: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/setCharVoiceLan（WAL op=69）。
+    SetCharVoiceLan {
+        uid: String,
+        now: i64,
+        char_list: Vec<i64>,
+        voice_lan: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/batchSetCharVoiceLan（WAL op=70）。
+    BatchSetCharVoiceLan {
+        uid: String,
+        now: i64,
+        voice_lan: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/char/changeMarkStar（WAL op=71）。
+    ChangeMarkStar {
+        uid: String,
+        now: i64,
+        marks: serde_json::Map<String, serde_json::Value>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
+    LockChar {
+        uid: String,
+        char_inst_ids: Vec<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #5：/charBuild/sellChar（校验空操作，不写 WAL）。
+    SellChar {
+        uid: String,
+        char_inst_ids: Vec<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1489,6 +1575,111 @@ fn run_shard(
             }
             ShardRequest::ExchangeMissionRewards { uid, now, target_rewards_id, reply } => {
                 let out = worker.exchange_mission_rewards(&uid, now, &target_rewards_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetDefaultSkill {
+                uid,
+                now,
+                char_inst_id,
+                default_skill_index,
+                reply,
+            } => {
+                let out = worker.set_default_skill(&uid, now, char_inst_id, default_skill_index);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeSkill {
+                uid,
+                now,
+                char_inst_id,
+                target_level,
+                reply,
+            } => {
+                let out = worker.upgrade_skill(&uid, now, char_inst_id, target_level);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeCharSkin {
+                uid,
+                now,
+                char_inst_id,
+                skin_id,
+                reply,
+            } => {
+                let out = worker.change_char_skin(&uid, now, char_inst_id, &skin_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeCharTemplate {
+                uid,
+                now,
+                char_inst_id,
+                template_id,
+                reply,
+            } => {
+                let out = worker.change_char_template(&uid, now, char_inst_id, &template_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeSkinSpState {
+                uid,
+                now,
+                skin_id,
+                is_special,
+                reply,
+            } => {
+                let out = worker.change_skin_sp_state(&uid, now, &skin_id, is_special);
+                let _ = reply.send(out);
+            }
+            ShardRequest::BoostPotential {
+                uid,
+                now,
+                char_inst_id,
+                item_id,
+                target_rank,
+                reply,
+            } => {
+                let out = worker.boost_potential(&uid, now, char_inst_id, &item_id, target_rank);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetCharVoiceLan {
+                uid,
+                now,
+                char_list,
+                voice_lan,
+                reply,
+            } => {
+                let out = worker.set_char_voice_lan(&uid, now, &char_list, &voice_lan);
+                let _ = reply.send(out);
+            }
+            ShardRequest::BatchSetCharVoiceLan {
+                uid,
+                now,
+                voice_lan,
+                reply,
+            } => {
+                let out = worker.batch_set_char_voice_lan(&uid, now, &voice_lan);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeMarkStar {
+                uid,
+                now,
+                marks,
+                reply,
+            } => {
+                let out = worker.change_mark_star(&uid, now, &marks);
+                let _ = reply.send(out);
+            }
+            ShardRequest::LockChar {
+                uid,
+                char_inst_ids,
+                reply,
+            } => {
+                let out = worker.lock_char(&uid, &char_inst_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SellChar {
+                uid,
+                char_inst_ids,
+                reply,
+            } => {
+                let out = worker.sell_char(&uid, &char_inst_ids);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -2521,6 +2712,176 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.exchange_mission_rewards_response(now, reward_id, package.as_deref())
+    }
+
+    /// 模块 #5：/charBuild/setDefaultSkill（先写 WAL，再写默认技能索引）。
+    fn set_default_skill(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        default_skill_index: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "defaultSkillIndex": default_skill_index
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_DEFAULT_SKILL, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_default_skill_response(char_inst_id, default_skill_index)
+    }
+
+    /// 模块 #5：/charBuild/upgradeSkill（先写 WAL，再按技能表扣费升级）。
+    fn upgrade_skill(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        target_level: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "targetLevel": target_level
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_SKILL, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_skill_response(char_inst_id, target_level, package.as_deref())
+    }
+
+    /// 模块 #5：/charBuild/changeCharSkin（先写 WAL，再校验皮肤归属后换装）。
+    fn change_char_skin(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        skin_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "skinId": skin_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_CHAR_SKIN, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_char_skin_response(char_inst_id, skin_id, package.as_deref())
+    }
+
+    /// 模块 #5：/charBuild/changeCharTemplate（先写 WAL，再切异格模板）。
+    fn change_char_template(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        template_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "templateId": template_id
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_CHAR_TEMPLATE, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_char_template_response(char_inst_id, template_id, package.as_deref())
+    }
+
+    /// 模块 #5：/charBuild/changeSkinSpState（先写 WAL，再写 skin.skinSp）。
+    fn change_skin_sp_state(
+        &mut self,
+        uid: &str,
+        now: i64,
+        skin_id: &str,
+        is_special: bool,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "skinId": skin_id, "isSpecial": is_special });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_SKIN_SP_STATE, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_skin_sp_state_response(skin_id, is_special, package.as_deref())
+    }
+
+    /// 模块 #5：/charBuild/boostPotential（先写 WAL，再扣潜能道具并提升潜能）。
+    fn boost_potential(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        item_id: &str,
+        target_rank: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "itemId": item_id,
+            "targetRank": target_rank
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_BOOST_POTENTIAL, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.boost_potential_response(char_inst_id, item_id, target_rank, package.as_deref())
+    }
+
+    /// 模块 #5：/charBuild/setCharVoiceLan（先写 WAL，再逐实例写语音语言）。
+    fn set_char_voice_lan(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_list: &[i64],
+        voice_lan: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charList": char_list, "voiceLan": voice_lan });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_CHAR_VOICE_LAN, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_char_voice_lan_response(char_list, voice_lan)
+    }
+
+    /// 模块 #5：/charBuild/batchSetCharVoiceLan（先写 WAL，再写全体语音设置）。
+    fn batch_set_char_voice_lan(&mut self, uid: &str, now: i64, voice_lan: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "voiceLan": voice_lan });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_BATCH_SET_CHAR_VOICE_LAN, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.batch_set_char_voice_lan_response(voice_lan)
+    }
+
+    /// 模块 #5：/char/changeMarkStar（先写 WAL，再按 charId 写星级标记）。
+    fn change_mark_star(
+        &mut self,
+        uid: &str,
+        now: i64,
+        marks: &serde_json::Map<String, serde_json::Value>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "set": marks });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_MARK_STAR, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_mark_star_response(marks)
+    }
+
+    /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
+    fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.lock_char_response(char_inst_ids)
+    }
+
+    /// 模块 #5：/charBuild/sellChar（校验空操作，不写 WAL）。
+    fn sell_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.sell_char_response(char_inst_ids)
     }
 
     /// 社交：/social/setAssistCharList（先写 WAL，再整段覆盖 social.assistCharList）。
@@ -4296,6 +4657,193 @@ fn apply_record(
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay exchangeMissionRewards failed; skipping");
             }
         }
+        OP_SET_DEFAULT_SKILL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let index = payload
+                .get("defaultSkillIndex")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            if let Err(err) = dtnext_rules::set_default_skill(state, char_inst_id, index) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay setDefaultSkill failed; skipping");
+            }
+        }
+        OP_UPGRADE_SKILL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let target_level = payload
+                .get("targetLevel")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::upgrade_skill(state, Some(&**package), char_inst_id, target_level)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeSkill failed; skipping");
+            }
+        }
+        OP_CHANGE_CHAR_SKIN => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let Some(skin_id) = payload.get("skinId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::change_char_skin(state, Some(&**package), char_inst_id, skin_id)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeCharSkin failed; skipping");
+            }
+        }
+        OP_CHANGE_CHAR_TEMPLATE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let Some(template_id) = payload
+                .get("templateId")
+                .and_then(serde_json::Value::as_str)
+            else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::change_char_template(
+                state,
+                Some(&**package),
+                char_inst_id,
+                template_id,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeCharTemplate failed; skipping");
+            }
+        }
+        OP_CHANGE_SKIN_SP_STATE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(skin_id) = payload.get("skinId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let is_special = payload
+                .get("isSpecial")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::change_skin_sp_state(
+                state,
+                Some(&**package),
+                skin_id,
+                is_special,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeSkinSpState failed; skipping");
+            }
+        }
+        OP_BOOST_POTENTIAL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let target_rank = payload
+                .get("targetRank")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::boost_potential(
+                state,
+                Some(&**package),
+                char_inst_id,
+                item_id,
+                target_rank,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay boostPotential failed; skipping");
+            }
+        }
+        OP_SET_CHAR_VOICE_LAN => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_list: Vec<i64> = payload
+                .get("charList")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(voice_lan) = payload
+                .get("voiceLan")
+                .and_then(serde_json::Value::as_str)
+            else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::set_char_voice_lan(state, &char_list, voice_lan)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay setCharVoiceLan failed; skipping");
+            }
+        }
+        OP_BATCH_SET_CHAR_VOICE_LAN => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(voice_lan) = payload
+                .get("voiceLan")
+                .and_then(serde_json::Value::as_str)
+            else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::batch_set_char_voice_lan(state, voice_lan) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay batchSetCharVoiceLan failed; skipping");
+            }
+        }
+        OP_CHANGE_MARK_STAR => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let marks = payload
+                .get("set")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::change_mark_star(state, &marks) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeMarkStar failed; skipping");
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -5594,6 +6142,235 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::exchange_mission_rewards_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/setDefaultSkill 的规则处理（默认技能 / -1 清空）。
+    fn set_default_skill_response(
+        &mut self,
+        char_inst_id: i64,
+        default_skill_index: i64,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::set_default_skill(&mut self.player, char_inst_id, default_skill_index)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            default_skill_index,
+            changed = outcome.changed,
+            "setDefaultSkill"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_default_skill_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/upgradeSkill 的规则处理（逐档累计扣费）。
+    fn upgrade_skill_response(
+        &mut self,
+        char_inst_id: i64,
+        target_level: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::upgrade_skill(
+            &mut self.player,
+            package,
+            char_inst_id,
+            target_level,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            target_level,
+            changed = outcome.changed,
+            "upgradeSkill"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_skill_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/changeCharSkin 的规则处理。
+    fn change_char_skin_response(
+        &mut self,
+        char_inst_id: i64,
+        skin_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::change_char_skin(&mut self.player, package, char_inst_id, skin_id)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            skin = %skin_id,
+            changed = outcome.changed,
+            "changeCharSkin"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_char_skin_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/changeCharTemplate 的规则处理。
+    fn change_char_template_response(
+        &mut self,
+        char_inst_id: i64,
+        template_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::change_char_template(
+            &mut self.player,
+            package,
+            char_inst_id,
+            template_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            template = %template_id,
+            changed = outcome.changed,
+            "changeCharTemplate"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_char_template_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/changeSkinSpState 的规则处理。
+    fn change_skin_sp_state_response(
+        &mut self,
+        skin_id: &str,
+        is_special: bool,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::change_skin_sp_state(
+            &mut self.player,
+            package,
+            skin_id,
+            is_special,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            skin = %skin_id,
+            is_special,
+            changed = outcome.changed,
+            "changeSkinSpState"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_skin_sp_state_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/boostPotential 的规则处理（result 字段 + delta）。
+    fn boost_potential_response(
+        &mut self,
+        char_inst_id: i64,
+        item_id: &str,
+        target_rank: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::boost_potential(
+            &mut self.player,
+            package,
+            char_inst_id,
+            item_id,
+            target_rank,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            item = %item_id,
+            changed = outcome.changed,
+            "boostPotential"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::boost_potential_body(
+                outcome.result,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/setCharVoiceLan 的规则处理。
+    fn set_char_voice_lan_response(&mut self, char_list: &[i64], voice_lan: &str) -> ShardResult {
+        let outcome =
+            dtnext_rules::set_char_voice_lan(&mut self.player, char_list, voice_lan)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            count = char_list.len(),
+            voice_lan = %voice_lan,
+            changed = outcome.changed,
+            "setCharVoiceLan"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_char_voice_lan_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/batchSetCharVoiceLan 的规则处理。
+    fn batch_set_char_voice_lan_response(&mut self, voice_lan: &str) -> ShardResult {
+        let outcome = dtnext_rules::batch_set_char_voice_lan(&mut self.player, voice_lan)
+            .map_err(ShardError::from)?;
+        tracing::info!(voice_lan = %voice_lan, changed = outcome.changed, "batchSetCharVoiceLan");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::batch_set_char_voice_lan_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/char/changeMarkStar 的规则处理。
+    fn change_mark_star_response(
+        &mut self,
+        marks: &serde_json::Map<String, serde_json::Value>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::change_mark_star(&mut self.player, marks)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            count = marks.len(),
+            changed = outcome.changed,
+            "changeMarkStar"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_mark_star_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
+    fn lock_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
+        dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
+            .map_err(ShardError::from)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::lock_char_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #5：/charBuild/sellChar 的校验（空操作，恒空增量）。
+    fn sell_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
+        dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
+            .map_err(ShardError::from)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::sell_char_body(part.as_bytes())),
             gzip: false,
         })
     }

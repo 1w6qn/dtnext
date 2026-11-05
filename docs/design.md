@@ -1120,6 +1120,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > （服务码覆盖 90 → 96、mission 6/6，`RESPONSE_COUNT` 87 → 93）。已知取舍：日常/周常任务进度仍直接读存档（无事件驱动
 > 推进）；`MissionGroup.PreMissionGroup` 领取时不校验（参考实现同样只在任务面校验）；任务表外的 `OPENSERVER` 桶按未知
 > 任务 no-op。
+
+> 第五十切片（charBuild 基础养成 10 端点 + `/char/changeMarkStar`，charBuild **10/24**、char 1/1）：纯状态写入面——
+> `setDefaultSkill`（-1 或已解锁技能下标）/`upgradeSkill`（从当前档到目标档逐档累计 `AllSkillLvlup[].LvlUpCost`，材料不足或超
+> `skills` 上限拒绝）/`changeCharSkin`（默认皮免持有、`#2` 精英皮需 evolvePhase≥2、其余需在 `skin.characterSkins`；皮肤必须
+> 属于该干员）/`changeCharTemplate`（模板须在 `CharPatchTable.Infos[charId].TmplIds`；首次切换按基础形态复制
+> `{skinId,defaultSkillIndex,skills,currentEquip,equip}`；空串或自身 charId 切回基础形态，写 `currentTmpl=null` 代替参考实现的
+> 删键，状态层无 remove API）/`changeSkinSpState`/`boostPotential`（道具白名单 = PotentialItemId/ClassicPotentialItemId/
+> ActivityPotentialItemId + VOUCHER_FULL_POTENTIAL，`targetRank.clamp(current+1, MaxPotentialLevel)` 后扣 1 件）/
+> `setCharVoiceLan`/`batchSetCharVoiceLan`/`lockChar`/`sellChar`（2.7 客户端无 locked 字段、官方已下架出售，只校验实例存在）
+> + `changeMarkStar`（请求键 `set`，兼容 `chrIdDict`）。规则层新增 `crates/dtnext-rules/src/char_ops.rs`；WAL
+> `OP_SET_DEFAULT_SKILL=63` … `OP_CHANGE_MARK_STAR=71`（lock/sell 无写入不记 WAL）。契约 97 → **108** 端点（服务码覆盖
+> 96 → **107**、charBuild 10/24、char 1/1，`RESPONSE_COUNT` 93 → 104）。已知取舍：`lockChar` 不落任何字段（客户端不读）；
+> `boostPotential` 一次可跳到 max（与参考一致）；`currentTmpl` 用 null 代替缺键；`changeCharSkin` 遇到未知皮肤/跨干员回空增量
+> （参考实现抛 400，客户端正常流程不会触发）。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

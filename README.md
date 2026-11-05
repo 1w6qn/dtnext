@@ -889,8 +889,28 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release、curl 25 次、冻结时钟、单分片）：confirmMission 1.89ms、confirmMissionList 2.02ms、
     autoConfirmMissions 1.80ms、confirmMissionGroup 1.94ms、confirmMultiGroupMissionList 2.01ms、
     exchangeMissionRewards 1.06ms（p50，含 curl 进程开销 ~1ms；p95 15-20ms 为连接噪声）。
+- 第五十切片：charBuild 基础养成 10 端点 + char/changeMarkStar（charBuild **10/24**、char **1/1**，服务码覆盖 96 → **107/348**）：
+  - 端点：`setDefaultSkill`（-1 或已解锁技能下标）/`upgradeSkill`（按 `AllSkillLvlup` 从当前档累计材料升主技能等级）/
+    `changeCharSkin`（默认皮 `<charId>#1`、精英皮 `<charId>#2` 需 evolvePhase≥2、其余需在 `skin.characterSkins`）/
+    `changeCharTemplate`（`CharPatchTable.TmplIds` 校验；首次切模板按基础形态复制 skinId/defaultSkillIndex/skills/
+    currentEquip/equip；空串或自身 charId 切回基础形态，本实现写 `currentTmpl=null`，状态层无删键 API）/
+    `changeSkinSpState`（皮肤在表即写 `skin.skinSp[skinId]`）/`boostPotential`（潜能道具白名单 + `targetRank.clamp(current+1,
+    MaxPotentialLevel)`，扣 1 件）/`setCharVoiceLan`（跳过不存在的实例）/`batchSetCharVoiceLan`（全体 `troop.chars` +
+    `status.globalVoiceLan` + `npcAudio.*.npcShowAudioInfoFlag`）/`lockChar`/`sellChar`（2.7 客户端已无 locked 字段、官方已下架
+    出售 → 校验实例后空操作）与 `/char/changeMarkStar`（请求键 `set`，兼容别名 `chrIdDict`，按 charId 匹配实例写 starMark）；
+  - 新增 `crates/dtnext-rules/src/char_ops.rs`（内容包表读取 + 状态写入；潜能/技能费用累计、皮肤归属、模板白名单校验都在这里）；
+    WAL `OP_SET_DEFAULT_SKILL=63` … `OP_CHANGE_MARK_STAR=71`（lock/sell 无写入不记 WAL）；契约 97 → **108** 端点
+    （`RESPONSE_COUNT` 93 → 104）；
+  - 验证（真实存档种子：inventory 全改 9999 且 `p_char_113_cqbw`×3、删 `tmpl.char_1037_amiya3`；冻结 1700000000、单分片、
+    snapshot=0）：默认技能 1（越界 99／未知实例空增量）、主技能 4→5（扣 3302×3 + 30012×5；降级/超上限空增量）、换装
+    owned／未持有（`char_002_amiya@test#1`）／跨干员／精英皮 `#2`／未知皮肤、模板创建 `tmpl.char_1037_amiya3` 并切回 null、
+    skinSp true、潜能 0→1→5（道具 3→1，满潜空增量）、语音 JP→全体 EN（globalVoiceLan + 5 个 npcAudio）、starMark 3→4
+    （set/chrIdDict 两种键名）、lock/sell 空操作、6 种畸形体 400、无 secret 401；kill -9 后同一 WAL 重启
+    （`pending_records=27`）逐值复演，且重放后的首个空操作不带旧脏路径；
+  - 延迟：纯状态写入，release 口径与第四十七切片同量级（p50 0.56-0.77ms；本切片未单独测 release）。
 - 尚未做：building 64/64、social 13/13、mission 6/6 均已全部实现；user 域 9/23（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`（**96/348**）。剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
+  `scripts/contract.ps1 -Report`（**107/348**）。剩余是 charBuild 余下 14 个服务码（升级/精英化/模组/专精训练/装备/故事解锁）、
+  社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
   （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）、user 域剩余端点（多为 SDK 会话类
@@ -1519,6 +1539,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     （DAILY/WEEKLY 周期点数 + 当前奖励组自动兑换）/`confirmMissionGroup`/`confirmMultiGroupMissionList`/`exchangeMissionRewards`；
     规则层新增 `grant.rs`（奖励类型分派）+ `mission.rs`（任务表读取与结算）；WAL `OP_CONFIRM_MISSION=57` …
     `OP_EXCHANGE_MISSION_REWARDS=62`；契约 91→97 端点、服务码覆盖 90→96；真实存档验证 + kill -9 后 WAL 重放逐字节一致
+  - [x] 第五十切片（M2：charBuild 基础养成 10 端点 + char/changeMarkStar，charBuild **10/24**、char **1/1**）：默认技能/技能升级/
+    换装/异格模板/皮肤特殊态/潜能/语音（单体+批量）/lockChar 与 sellChar 空操作 + changeMarkStar；规则层 `char_ops.rs`，
+    WAL 63-71；契约 97→108 端点、服务码覆盖 96→107；真实存档验证 + kill -9 后 WAL 重放（`pending_records=27`）逐值复演
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

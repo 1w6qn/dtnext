@@ -2465,3 +2465,83 @@ p95 的 15-20ms 与此前切片一致，是 PowerShell/curl 每次新建连接�
 - 任务进度仍由存档直接读取，尚无事件驱动推进（`StartInfoShare`/`VisitBuilding` 等仍不 emit 任务事件）。
 - `MissionGroup.PreMissionGroup` 领取时不校验（与参考实现一致，仅在任务面校验）；任务表外的 `OPENSERVER` 桶 no-op。
 - 本轮不改 building/sync 热路径，实时/冻结负载门槛不受影响。
+
+## 第五十切片：charBuild 基础养成与换装/潜能（11 端点）
+
+### 1. 范围与契约
+
+charBuild 24 个服务码里先做 10 个纯状态写入端点（`setDefaultSkill`、`upgradeSkill`、`changeCharSkin`、`changeCharTemplate`、
+`changeSkinSpState`、`boostPotential`、`setCharVoiceLan`、`batchSetCharVoiceLan`、`lockChar`、`sellChar`），外加 char 域唯一端点
+`/char/changeMarkStar`；升级/精英化/模组/专精训练/装备/故事解锁（余 14 个服务码）留后续切片。契约 97 → **108** 端点，客户端
+服务码覆盖 96 → **107**（charBuild **10/24**、char **1/1**），`RESPONSE_COUNT` 93 → **104**；`contract-gen --check` 与生成物一致。
+
+### 2. 实现
+
+| 层 | 改动 |
+| --- | --- |
+| 规则层 | 新增 `crates/dtnext-rules/src/char_ops.rs`（约 18KB）：`CharOutcome{changed,result,char_inst_id}`、
+| | `CharCostItem{id,ty,count}`，内容包读取（`character_table.Characters` 的 `AllSkillLvlup`/`Skills`/`PotentialItemId`/
+| | `ClassicPotentialItemId`/`ActivityPotentialItemId`/`MaxPotentialLevel`、`skin_table.CharSkins`、`char_patch_table.Infos[].TmplIds`） |
+| | 与状态写入（`troop.chars[inst]` 标量叶子读写、`skin.characterSkins`/`skin.skinSp`/`status.globalVoiceLan`/`npcAudio`） |
+| 分片层 | 11 个 `ShardRequest` + `ShardWorker` 方法（先物化、写 WAL、再执行）+ `PlayerWorker::*_response`；WAL
+| | `OP_SET_DEFAULT_SKILL=63` / `OP_UPGRADE_SKILL=64` / `OP_CHANGE_CHAR_SKIN=65` / `OP_CHANGE_CHAR_TEMPLATE=66` /
+| | `OP_CHANGE_SKIN_SP_STATE=67` / `OP_BOOST_POTENTIAL=68` / `OP_SET_CHAR_VOICE_LAN=69` / `OP_BATCH_SET_CHAR_VOICE_LAN=70` /
+| | `OP_CHANGE_MARK_STAR=71`；`lockChar`/`sellChar` 无写入不记 WAL；重放调用同一批 rules 函数 |
+| 网络层 | 11 个 `Handler` 分支（`serde` 解析失败回 400，`changeMarkStar` 还要求 `set` 是对象），无 secret 401 |
+
+- 语义要点：`upgradeSkill` 从当前档到目标档逐档累计 `AllSkillLvlup[target-2].LvlUpCost` 并预检材料（GOLD 走 `status.gold`，
+  其余走 inventory），材料不足/超上限/降级一律空增量；`changeCharSkin` 默认皮 `<charId>#1` 免持有、精英皮 `<charId>#2` 需
+  `evolvePhase>=2`、其余必须在 `skin.characterSkins`，且皮肤 `CharId` 必须等于该干员；`changeCharTemplate` 模板须在
+  `Infos[charId].TmplIds`，首次切换按基础形态复制 `{skinId,defaultSkillIndex,skills,currentEquip,equip}` 到 `tmpl[templateId]`；
+  `boostPotential` 道具白名单 = `PotentialItemId`/`ClassicPotentialItemId`/`ActivityPotentialItemId`（非空）+
+  `VOUCHER_FULL_POTENTIAL`，目标档 `targetRank.clamp(current+1, MaxPotentialLevel)`，扣 1 件后写入；`batchSetCharVoiceLan`
+  同时写 `status.globalVoiceLan` 与全部 `npcAudio.*.npcShowAudioInfoFlag`；`changeMarkStar` 按 charId 匹配实例写 `starMark`。
+
+### 3. 行为验证（真实存档 + 内容包 + 冻结 1700000000、单分片、`snapshot_interval_ms=0`；种子把 inventory 全部改成 9999、
+新增 `p_char_113_cqbw=3`、删掉 `troop.chars[1].tmpl[char_1037_amiya3]`）
+
+| 请求 | 结果 |
+| --- | --- |
+| `setDefaultSkill`（inst 5，下标 1） | 200；`troop.chars.5.defaultSkillIndex` 0→1 |
+| 越界 99 / 未知实例 9999 | 200；空增量 |
+| `upgradeSkill`（inst 5，target 5） | 200；`mainSkillLvl` 4→5，扣 3302×3 + 30012×5 |
+| 降级 target 4 / 超上限 target 8 | 200；空增量 |
+| `changeCharSkin` owned（`char_002_amiya@epoque#4`） | 200；写 `skin`，再设 `@winter#1` 成功 |
+| 未持有（`char_002_amiya@test#1`）/ 跨干员（`char_123_fang` 皮肤）/ 未知皮肤 | 200；空增量 |
+| 精英皮 `~#2`（evolvePhase 2）/ `char_123_fang~#2`（未精二） | 前者写入，后者空增量 |
+| `changeCharTemplate`（inst 1，`char_1037_amiya3`） | 200；创建 `tmpl.char_1037_amiya3`（skinId 非空）、`currentTmpl` 写入 |
+| `changeCharTemplate` 空串（切回基础形态） | 200；`currentTmpl=null` |
+| 未知模板 `char_9999_x` | 200；空增量 |
+| `changeSkinSpState`（`@winter#1` true） | 200；`skin.skinSp["char_002_amiya@winter#1"]=true` |
+| 未知皮肤 | 200；空增量 |
+| `boostPotential`（inst 13，道具 `p_char_113_cqbw`，target 1） | 200；`potentialRank` 0→1，道具 3→2 |
+| `boostPotential` target 5（clamp 到 MaxPotentialLevel） | 200；`potentialRank` 直接到 **5**，道具 →1 |
+| 错误道具 / 满潜再 boost | 200；空增量 |
+| `setCharVoiceLan`（inst 5 → EN，含未知实例） | 200；写 `troop.chars.5.voiceLan=EN`，未知实例跳过 |
+| `batchSetCharVoiceLan`（EN） | 200；全体 `voiceLan`、`status.globalVoiceLan=EN`、5 个 `npcAudio` 标志 |
+| `changeMarkStar`（`set` / 兼容键 `chrIdDict`） | 200；inst 5 `starMark` 3→4 |
+| `lockChar` / `sellChar` | 200；空增量（客户端已无 locked 字段、官方已下架出售） |
+| 畸形体（6 种：缺字段/类型错/`{}` 等） | 400 `BAD_REQUEST` |
+| 无 secret | 401 |
+
+- 崩溃重放：34 项断言全过后 `kill -9`，同一 WAL 重启（`pending_records=27`）→ `/account/syncData` 复演 inst 5
+  `defaultSkillIndex=1`/`mainSkillLvl=5`/`voiceLan=EN`/`starMark=4`、inst 1 `skin=@epoque#4` + `currentTmpl=null` + `tmpl` 条目、
+  `skin.skinSp@{@winter#1:true}`、`status.globalVoiceLan=EN`、inst 13 `potentialRank=5` + 潜能道具 1、5 个 npcAudio 标志；
+  重放后首个 `lockChar` 返回 `{"modified":{},"deleted":{}}`（没有旧脏路径泄漏，验证 `take_delta_part` 清理时序正确）。
+
+### 4. 延迟
+
+本切片全是状态写入，不触碰 building/sync 与被动结算热路径，**未单独做 release 延迟测量**；按第四十七切片同量级的
+`/user/*` 状态写入面（release、curl 40 次、`p50 0.56-0.77ms`）估算，单次仍是 1ms 以内。debug 二进制下 34 项断言的整套
+端到端验证（含 curl 进程启动与 JSON 解析）总耗时约 20s，单个请求 20-100ms 且几乎全在 PowerShell 侧。
+
+### 5. 取舍与后续
+
+- `lockChar` 不落任何字段（2.7 客户端不读 `locked`，参考实现写入的字段已无消费方）；`sellChar` 官方已下架，只校验实例存在。
+- `boostPotential` 允许一次跳到 `MaxPotentialLevel`（与参考实现 `clamp(current+1, max)` 一致），未强制逐级。
+- 异格模板切回基础形态时写 `currentTmpl=null`：状态层没有删键 API，客户端把 null 当无模板处理（与缺键等价）。
+- `changeCharSkin` 遇未知皮肤/跨干员皮肤回空增量而非 400（参考实现抛 400，但客户端正常流程不会触发），保持 202/200 空
+  增量的服务端风格。
+- 余下 14 个 charBuild 服务码（`upgradeChar`/`evolveChar`/`upgradeEquipment`/`setEquipment`/`unlockEquipment`/
+  `addonStage/*`/`addonStory/unlock`/`getSpCharMissionReward`/`upgradeCharLevelMaxUseItem`/`upgradeSpecializedSkillUseItem`）
+  留后续；专精训练两端口径归 building 域（第四十一切片已实现）。

@@ -142,6 +142,25 @@ pub const OP_CONFIRM_MULTI_GROUP_MISSION_LIST: u16 = 61;
 /// 模块 #4：/mission/exchangeMissionRewards（payload = {targetRewardsId}，ts=请求 now）。
 pub const OP_EXCHANGE_MISSION_REWARDS: u16 = 62;
 
+/// 模块 #5：/charBuild/setDefaultSkill（payload {charInstId, defaultSkillIndex}）。
+pub const OP_SET_DEFAULT_SKILL: u16 = 63;
+/// 模块 #5：/charBuild/upgradeSkill（payload {charInstId, targetLevel}）。
+pub const OP_UPGRADE_SKILL: u16 = 64;
+/// 模块 #5：/charBuild/changeCharSkin（payload {charInstId, skinId}）。
+pub const OP_CHANGE_CHAR_SKIN: u16 = 65;
+/// 模块 #5：/charBuild/changeCharTemplate（payload {charInstId, templateId}）。
+pub const OP_CHANGE_CHAR_TEMPLATE: u16 = 66;
+/// 模块 #5：/charBuild/changeSkinSpState（payload {skinId, isSpecial}）。
+pub const OP_CHANGE_SKIN_SP_STATE: u16 = 67;
+/// 模块 #5：/charBuild/boostPotential（payload {charInstId, itemId, targetRank}）。
+pub const OP_BOOST_POTENTIAL: u16 = 68;
+/// 模块 #5：/charBuild/setCharVoiceLan（payload {charList, voiceLan}）。
+pub const OP_SET_CHAR_VOICE_LAN: u16 = 69;
+/// 模块 #5：/charBuild/batchSetCharVoiceLan（payload {voiceLan}）。
+pub const OP_BATCH_SET_CHAR_VOICE_LAN: u16 = 70;
+/// 模块 #5：/char/changeMarkStar（payload {set}）。
+pub const OP_CHANGE_MARK_STAR: u16 = 71;
+
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

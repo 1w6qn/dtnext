@@ -4066,6 +4066,490 @@
           }
         ]
       }
+    },
+    {
+      "service": "charBuild/setDefaultSkill",
+      "path": "/charBuild/setDefaultSkill",
+      "method": "POST",
+      "request": "SetDefaultSkillRequest",
+      "response": "SetDefaultSkillResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "default_skill_index",
+            "wire": [
+              "defaultSkillIndex"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-default-skill",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/upgradeSkill",
+      "path": "/charBuild/upgradeSkill",
+      "method": "POST",
+      "request": "UpgradeSkillRequest",
+      "response": "UpgradeSkillResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "target_level",
+            "wire": [
+              "targetLevel"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "upgrade-skill",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/changeCharSkin",
+      "path": "/charBuild/changeCharSkin",
+      "method": "POST",
+      "request": "ChangeCharSkinRequest",
+      "response": "ChangeCharSkinResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "skin_id",
+            "wire": [
+              "skinId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "change-char-skin",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/changeCharTemplate",
+      "path": "/charBuild/changeCharTemplate",
+      "method": "POST",
+      "request": "ChangeCharTemplateRequest",
+      "response": "ChangeCharTemplateResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "template_id",
+            "wire": [
+              "templateId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "change-char-template",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/changeSkinSpState",
+      "path": "/charBuild/changeSkinSpState",
+      "method": "POST",
+      "request": "ChangeCharSkinSpStateRequest",
+      "response": "ChangeCharSkinSpStateResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "skin_id",
+            "wire": [
+              "skinId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "is_special",
+            "wire": [
+              "isSpecial"
+            ],
+            "ty": "bool",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "change-skin-sp-state",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/boostPotential",
+      "path": "/charBuild/boostPotential",
+      "method": "POST",
+      "request": "BoostPotentialRequest",
+      "response": "BoostPotentialResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "target_rank",
+            "wire": [
+              "targetRank"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "boost-potential",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/setCharVoiceLan",
+      "path": "/charBuild/setCharVoiceLan",
+      "method": "POST",
+      "request": "SetCharVoiceLanRequest",
+      "response": "SetCharVoiceLanResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_list",
+            "wire": [
+              "charList"
+            ],
+            "ty": "i64-list",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "voice_lan",
+            "wire": [
+              "voiceLan"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-char-voice-lan",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/batchSetCharVoiceLan",
+      "path": "/charBuild/batchSetCharVoiceLan",
+      "method": "POST",
+      "request": "BatchSetCharVoiceLanRequest",
+      "response": "BatchSetCharVoiceLanResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "voice_lan",
+            "wire": [
+              "voiceLan"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "batch-set-char-voice-lan",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/lockChar",
+      "path": "/charBuild/lockChar",
+      "method": "POST",
+      "request": "LockCharRequest",
+      "response": "LockCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_ids",
+            "wire": [
+              "charInstIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "lock-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/sellChar",
+      "path": "/charBuild/sellChar",
+      "method": "POST",
+      "request": "SellCharRequest",
+      "response": "SellCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_ids",
+            "wire": [
+              "charInstIdList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "sell-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "char/changeMarkStar",
+      "path": "/char/changeMarkStar",
+      "method": "POST",
+      "request": "ChangeMarkStarRequest",
+      "response": "ChangeMarkStarResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "set",
+            "wire": [
+              "set",
+              "chrIdDict"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "change-mark-star",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }
