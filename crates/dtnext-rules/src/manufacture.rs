@@ -145,12 +145,22 @@ pub fn accrue_manufacture(
     if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(ManufactureAccrual::default());
     }
-    let Some(formula_id) = get_str(state, slot_id, "formulaId") else {
+    let Some(formula) = formula_for(state, formulas, slot_id) else {
         return Ok(ManufactureAccrual::default());
     };
-    let Some(formula) = formulas.get(&formula_id) else {
+    accrue_manufacture_with(state, &formula, slot_id, ts)
+}
+
+/// 同 accrue_manufacture，但配方已由调用方取得（避免与状态借用冲突）。
+pub fn accrue_manufacture_with(
+    state: &mut PlayerState,
+    formula: &ManufactFormula,
+    slot_id: &str,
+    ts: i64,
+) -> Result<ManufactureAccrual, RuleError> {
+    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(ManufactureAccrual::default());
-    };
+    }
     if formula.cost_point <= 0 {
         return Ok(ManufactureAccrual::default());
     }
@@ -472,5 +482,160 @@ pub fn change_manufacture_solution(
     set_field(state, room_slot_id, "outputSolutionCnt", 0)?;
     set_process_point(state, room_slot_id, 0.0)?;
     out.accepted = true;
+    Ok(out)
+}
+
+/// `/building/accelerateSolution` 的结果。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AccelerateSolutionOutcome {
+    pub applied: bool,
+    pub slot_id: String,
+    /// 实际消耗的无人机数（cost 缺省时按「立即完成 1 个方案」折算）。
+    pub drone_cost: i64,
+    /// 本次加速新产出的方案数。
+    pub produced: i64,
+    /// 加速后剩余的排产份数。
+    pub remain: i64,
+    /// 加速后的无人机余量。
+    pub labor_left: i64,
+}
+
+/// 加速制造站当前方案（CS `BuildingManufactLaborAccelRequest`）。
+///
+/// 对齐 DoctorateTs app/game/modules/building/logic/trading.ts:accelerateSolution（2026-08-25/09-09 口径）：
+/// - 房间不存在 / 未开工 / 无配方 / 配方未知 → no-op（202 + 空 delta）；
+/// - `cost > 0`：1 架无人机 = 180 秒制造时间 → 先扣无人机，再把进度推进
+///   `cost × 180 × (1 + buff.speed)`，按 costPoint 折算产出（受 remainSolutionCnt 限制）；
+/// - `cost` 缺省/非正：立即完成 1 个方案，无人机消耗
+///   `max(1, ceil(costPoint / max(1, 180 × (1 + speed))))`；
+/// - 无人机不足（`building.status.labor.value < 需要量`）→ no-op，不扣不写；
+/// - 偏离：参考实现在加速前会重算房间产能（`_roomCapacity`）；本项目 buff.speed 由 /building/sync
+///   的心情/技能投影统一维护，这里直接读已落盘值（与 accrue_manufacture 同源）。
+pub fn accelerate_solution(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    slot_id: &str,
+    cost: Option<i64>,
+    ts: i64,
+) -> Result<AccelerateSolutionOutcome, RuleError> {
+    let empty = || AccelerateSolutionOutcome {
+        slot_id: slot_id.to_string(),
+        ..AccelerateSolutionOutcome::default()
+    };
+    if state.get(&path(slot_id, "state")).is_none() {
+        return Ok(empty());
+    }
+    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
+        return Ok(empty());
+    }
+    let Some(formula) = formula_for(state, formulas, slot_id) else {
+        return Ok(empty());
+    };
+    accelerate_solution_with(state, &formula, slot_id, cost, ts)
+}
+
+/// 同 accelerate_solution，但配方由调用方给出（分片层已持有配方表副本时避免整表借用冲突）。
+pub fn accelerate_solution_with(
+    state: &mut PlayerState,
+    formula: &ManufactFormula,
+    slot_id: &str,
+    cost: Option<i64>,
+    ts: i64,
+) -> Result<AccelerateSolutionOutcome, RuleError> {
+    let mut out = AccelerateSolutionOutcome {
+        slot_id: slot_id.to_string(),
+        ..AccelerateSolutionOutcome::default()
+    };
+    if state.get(&path(slot_id, "state")).is_none() {
+        return Ok(out);
+    }
+    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
+        return Ok(out);
+    }
+    if formula.cost_point <= 0 {
+        return Ok(out);
+    }
+    let speed = 1.0
+        + state
+            .get(&path(slot_id, "buff"))
+            .and_then(|buff| buff.get("speed").and_then(|value| value.as_f64()))
+            .unwrap_or(0.0);
+    let per_drone = (180.0 * speed).max(1.0);
+    let labor_left = state
+        .get_i64(&["building", "status", "labor", "value"])
+        .unwrap_or(0);
+
+    // CS 形态：按无人机数推进等价进度。
+    if let Some(cost) = cost.filter(|value| *value > 0) {
+        if labor_left < cost {
+            return Ok(out);
+        }
+        accrue_manufacture_with(state, formula, slot_id, ts)?;
+        let remain = state
+            .get_i64(&path(slot_id, "remainSolutionCnt"))
+            .unwrap_or(0);
+        if remain <= 0 {
+            // 计划已耗尽：不扣无人机、不写状态（参考实现会先扣后判，这里按更安全的口径）。
+            return Ok(out);
+        }
+        let process_point = state
+            .get(&path(slot_id, "processPoint"))
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0)
+            + (cost as f64) * per_drone;
+        let mut produced = (process_point / formula.cost_point as f64).floor() as i64;
+        produced = produced.min(remain).max(0);
+        let process_point = if produced > 0 {
+            process_point - (produced * formula.cost_point) as f64
+        } else {
+            process_point
+        };
+        let output = state
+            .get_i64(&path(slot_id, "outputSolutionCnt"))
+            .unwrap_or(0)
+            + produced;
+        state.set_i64(&["building", "status", "labor", "value"], labor_left - cost)?;
+        set_process_point(state, slot_id, process_point)?;
+        if produced > 0 {
+            set_field(state, slot_id, "remainSolutionCnt", remain - produced)?;
+            set_field(state, slot_id, "outputSolutionCnt", output)?;
+        }
+        set_field(state, slot_id, "lastUpdateTime", ts)?;
+        out.applied = true;
+        out.drone_cost = cost;
+        out.produced = produced;
+        out.remain = remain - produced;
+        out.labor_left = labor_left - cost;
+        return Ok(out);
+    }
+
+    // 兼容旧客户端：立即完成 1 个方案。
+    let fallback_cost = ((formula.cost_point as f64) / per_drone).ceil().max(1.0) as i64;
+    if labor_left < fallback_cost {
+        return Ok(out);
+    }
+    let remain = state
+        .get_i64(&path(slot_id, "remainSolutionCnt"))
+        .unwrap_or(0);
+    if remain <= 0 {
+        return Ok(out);
+    }
+    let output = state
+        .get_i64(&path(slot_id, "outputSolutionCnt"))
+        .unwrap_or(0);
+    state.set_i64(
+        &["building", "status", "labor", "value"],
+        labor_left - fallback_cost,
+    )?;
+    set_field(state, slot_id, "remainSolutionCnt", remain - 1)?;
+    set_field(state, slot_id, "outputSolutionCnt", output + 1)?;
+    set_process_point(state, slot_id, 0.0)?;
+    set_field(state, slot_id, "lastUpdateTime", ts)?;
+    set_field(state, slot_id, "completeWorkTime", ts)?;
+    out.applied = true;
+    out.drone_cost = fallback_cost;
+    out.produced = 1;
+    out.remain = remain - 1;
+    out.labor_left = labor_left - fallback_cost;
     Ok(out)
 }
