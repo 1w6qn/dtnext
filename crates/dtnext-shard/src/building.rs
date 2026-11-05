@@ -15,8 +15,8 @@ use anyhow::Result;
 use serde_json::{Map, Value};
 
 use dtnext_rules::{
-    accrue_manufacture, accrue_passive, accrue_trading, next_daily_boundary, BuildingConstants,
-    ManufactFormula, TradingConstants,
+    accrue_manufacture, accrue_passive, accrue_training, accrue_trading, next_daily_boundary,
+    BuildingConstants, ManufactFormula, TradingConstants,
 };
 use dtnext_state::PlayerState;
 
@@ -39,7 +39,10 @@ pub fn tick(
     let accrual = accrue_passive(player, constants, ts)?;
     // 贸易站订单按时间模型逐笔生成（与 _accrueTrading 同序：被动项之后、房间倒计时之前）。
     let trading_accrual = accrue_trading(player, trading, ts)?;
-    let mut changed = accrual.changed() || trading_accrual.changed();
+    // 训练室专精进度（与领取请求前的按需结算同语义）。
+    let training_accrual = accrue_training(player, ts)?;
+    let mut changed =
+        accrual.changed() || trading_accrual.changed() || training_accrual.changed();
     let Some(rooms) = player.get(&["building", "rooms"]) else {
         return Ok(changed);
     };

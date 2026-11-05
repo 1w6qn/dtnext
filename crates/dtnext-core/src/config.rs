@@ -32,6 +32,9 @@ pub struct Config {
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照（关停时仍会写最终快照）
     #[serde(default = "default_snapshot_interval_ms")]
     pub snapshot_interval_ms: u64,
+    /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）
+    #[serde(default)]
+    pub specialization_time_zero: bool,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -64,6 +67,7 @@ impl Default for Config {
             package: None,
             max_players_per_shard: default_max_players_per_shard(),
             snapshot_interval_ms: default_snapshot_interval_ms(),
+            specialization_time_zero: false,
             log: LogConfig::default(),
         }
     }

@@ -20,12 +20,14 @@ pub mod resource_points;
 pub mod room;
 pub mod room_speed;
 pub mod settings;
+pub mod specialization;
 pub mod trading;
 pub mod workshop;
 pub mod workshop_synth;
 
 pub use accrue::{
-    accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
+    accrue_passive, accrue_training, load_building_constants, BuildingConstants, PassiveAccrual,
+    TrainingAccrual,
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
 pub use diy::{
@@ -90,6 +92,10 @@ pub use room::{
     add_preset_queue, assign_char, batch_change_work_char, batch_rest_char, delete_preset_queue,
     edit_preset_queue, room_capacity, use_one_preset_queue, AssignOutcome, AssignReject,
     BatchOutcome, PresetQueueOutcome, RestOutcome, UsePresetOutcome, FULL_AP,
+};
+pub use specialization::{
+    complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,
+    SpecCond, SpecCostItem, SpecReject, SpecUpgradeOutcome, UpgradeRequest,
 };
 pub use settings::{
     change_bgm, char_inst_exists, music_known, set_building_assist, AssistReject,

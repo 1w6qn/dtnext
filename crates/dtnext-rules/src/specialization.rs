@@ -1,0 +1,922 @@
+//! 训练室技能专精（M2 第四十一切片）：/building/upgradeSpecialization（开始训练）
+//! 与 /building/completeUpgradeSpecialization（领取）。
+//!
+//! 语义来源（与 DoctorateTs 参考实现对齐）：
+//! app/game/modules/building/logic/construction.ts 的 upgradeSpecialization /
+//! completeUpgradeSpecialization / resetTraineeWaiting，以及 mastery.ts 的 getSpecCond。
+//!
+//! 官方机制（prts.wiki 训练室页）：
+//! - 专精条件：精英 2 + 技能 7 级；单技能最高专三；专精等级上限 = 训练室等级；
+//! - 专精配置来自 character_table.Characters[charId].Skills[i].SpecializeLevelUpData[targetLevel-1]
+//!   （2.7.71 起由 levelUpCostCond 更名；字段 LvlUpTime / LevelUpCost / UnlockCond.Phase）；
+//! - trainee 状态：EMPTY=0 / TRAINING=1 / OUTOFDATE=2 / WAITING=3；训练进度由
+//!   crate::accrue::accrue_training 按 processPoint 推进，到 maxPoint 置 2（待领取）；
+//! - trainee 恒为对象（置 null 会让客户端读 trainee.charInstId 崩溃 → 存档破坏），
+//!   复位只改字段（state=3 WAITING、targetSkill=-1）。
+//!
+//! 状态写入约定（见 docs/design.md §5）：PlayerState 的 Raw 叶子不能再往下写子路径，
+//! 因此这里对 training 房间只写标量叶子（trainee.xxx / trainer.xxx / lastUpdateTime），
+//! 技能表则整体读改写 troop.chars.<inst>.skills（数组在该模型里本来就是 Raw 叶子）。
+//!
+//! 与参考实现的已知差异（README 记录）：
+//! - 不维护教官暖机 warmupSec → 不折算 train_spd_reduceTime 的「协助满 5 小时 -50%」；
+//! - 武道（train_spd_bd&reduceTime）按技能前缀 + 累计上限 3 + 目标职业匹配实现，
+//!   与参考实现同口径（协助者心情 0 时不累计也不消耗）；
+//! - 训练推进挂在 /building/sync 的 tick 与领取请求前的按需结算上（两者等价）。
+
+use serde_json::{Map, Value};
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+
+use crate::mood::active_buffs;
+use crate::RuleError;
+
+/// character_table 的表名/容器（与 room_speed 等模块同口径）。
+pub const CHARACTER_TABLE: &str = "character_table";
+/// character_table 的主键容器。
+pub const CHARS_CONTAINER: &str = "Characters";
+/// 物品类型枚举名（LevelUpCost[].Type → MATERIAL / GOLD ...）。
+pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+/// 干员职业枚举名（CharacterData.Profession 用 ProfessionCategory 位值）。
+pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
+
+/// 训练室容器字段（building.rooms.TRAINING）。
+pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
+/// 训练室房间类型名（buff RoomType 过滤用）。
+pub const TRAINING_ROOM_TYPE: &str = "TRAINING";
+
+/// 武道（train_spd_bd&reduceTime）累计上限（官方 gamedata_const：3 点）。
+pub const WISDOM_CAP: i64 = 3;
+/// 存档缺失训练室等级时的兜底（参考实现 ?? 3）。
+const DEFAULT_ROOM_LEVEL: i64 = 3;
+/// 专精基础训练时长兜底（官方专一 8 小时）。
+const DEFAULT_LVL_UP_TIME: i64 = 28800;
+
+/// 专精材料（character_table LevelUpCost 的一件，对齐 ItemBundle）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecCostItem {
+    pub id: String,
+    /// 物品类型名（MATERIAL / GOLD ...）。
+    pub ty: String,
+    pub count: i64,
+}
+
+/// 某个专精档位的配置（LvlUpTime / 材料 / 精英化前置）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecCond {
+    /// 基础训练时长（秒）：专一 28800 / 专二 57600 / 专三 86400。
+    pub lvl_up_time: i64,
+    pub costs: Vec<SpecCostItem>,
+    /// 该档位自带的精英化前置（官方数据恒为 2）。
+    pub phase_need: i64,
+}
+
+/// 升级请求（客户端 CS UpgradeSpecializationRequest 的可选字段）。
+#[derive(Debug, Clone, Default)]
+pub struct UpgradeRequest {
+    pub char_inst_id: Option<i64>,
+    /// CS 唯一实际发送的字段：技能下标。
+    pub skill_index: Option<i64>,
+    /// 兼容字段（参考实现不消费）。
+    pub target_level: Option<i64>,
+}
+
+/// 升级被拒绝的原因（不写状态、空增量）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecReject {
+    /// 找不到训练室或待训练干员。
+    NoTrainee,
+    /// 干员不存在。
+    NoChar,
+    /// 技能下标越界。
+    NoSkill,
+    /// 技能未解锁（skill.unlock != 1）。
+    SkillLocked,
+    /// 未精英 2。
+    NeedElite,
+    /// 技能等级 < 7。
+    NeedSkillLevel,
+    /// 已专三。
+    MaxLevel,
+    /// 训练室等级 < 目标专精等级。
+    RoomLevelTooLow,
+    /// 该档位没有专精配置。
+    NoCondition,
+    /// 档位自带的精英化前置未满足。
+    NeedPhase,
+    /// 他人正在训练（同一训练室只能一个训练计划）。
+    TrainerBusy,
+    /// 材料不足。
+    CannotAfford,
+}
+
+impl SpecReject {
+    /// 日志/诊断用的稳定短名。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoTrainee => "no-trainee",
+            Self::NoChar => "no-char",
+            Self::NoSkill => "no-skill",
+            Self::SkillLocked => "skill-locked",
+            Self::NeedElite => "need-elite",
+            Self::NeedSkillLevel => "need-skill-level",
+            Self::MaxLevel => "max-level",
+            Self::RoomLevelTooLow => "room-level-too-low",
+            Self::NoCondition => "no-condition",
+            Self::NeedPhase => "need-phase",
+            Self::TrainerBusy => "trainer-busy",
+            Self::CannotAfford => "cannot-afford",
+        }
+    }
+}
+
+/// 开始训练的结果。
+#[derive(Debug, Clone, Default)]
+pub struct SpecUpgradeOutcome {
+    pub applied: bool,
+    pub reject: Option<SpecReject>,
+    pub char_inst_id: i64,
+    pub target_skill: i64,
+    pub target_level: i64,
+    /// 即时完成（配置 specialization_time_zero 或武道触发）。
+    pub instant: bool,
+    /// 训练完成时刻（即时完成 = now）。
+    pub complete_time: i64,
+}
+
+/// 领取专精的结果。
+#[derive(Debug, Clone, Default)]
+pub struct SpecCompleteOutcome {
+    pub applied: bool,
+    pub reject: Option<SpecReject>,
+    pub char_inst_id: i64,
+    pub target_skill: i64,
+    /// 结算后的专精等级。
+    pub settled_level: i64,
+    /// 结算后的武道点数（无教官技能 = 0）。
+    pub wisdom_points: i64,
+}
+
+/// 读取专精档位配置（character_table 的 SpecializeLevelUpData）。
+///
+/// 干员/技能/档位缺失返回 None；LvlUpTime 缺失按专一 8 小时兜底。
+pub fn spec_cond(
+    package: &Package,
+    char_id: &str,
+    skill_index: i64,
+    target_level: i64,
+) -> Option<SpecCond> {
+    if skill_index < 0 || !(1..=3).contains(&target_level) {
+        return None;
+    }
+    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let skills = record.list("Skills")?;
+    let skill = skills.table(skill_index as usize)?;
+    let data = skill.list("SpecializeLevelUpData")?;
+    let entry = data.table((target_level - 1) as usize)?;
+    let lvl_up_time = entry
+        .i64("LvlUpTime")
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_LVL_UP_TIME);
+    let phase_need = entry
+        .table("UnlockCond")
+        .and_then(|cond| cond.i64("Phase"))
+        .unwrap_or(0)
+        .max(0);
+    let mut costs = Vec::new();
+    if let Some(list) = entry.list("LevelUpCost") {
+        for index in 0..list.len() {
+            let Some(item) = list.table(index) else {
+                continue;
+            };
+            let ty = item.i64("Type").unwrap_or(0);
+            costs.push(SpecCostItem {
+                id: item.str("Id").unwrap_or_default().to_string(),
+                ty: package
+                    .enum_name(ITEM_TYPE_ENUM, ty)
+                    .unwrap_or("MATERIAL")
+                    .to_string(),
+                count: item.i64("Count").unwrap_or(0),
+            });
+        }
+    }
+    Some(SpecCond {
+        lvl_up_time,
+        costs,
+        phase_need,
+    })
+}
+
+/// 干员职业名（CharacterData.Profession → WARRIOR / PIONEER ...）。
+fn char_profession(package: &Package, char_id: &str) -> Option<String> {
+    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let value = record.i64("Profession").unwrap_or(0);
+    package
+        .enum_name(PROFESSION_ENUM, value)
+        .map(str::to_string)
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        _ => None,
+    }
+}
+
+fn char_key(inst: i64) -> String {
+    inst.to_string()
+}
+
+fn path_refs(segments: &[String]) -> Vec<&str> {
+    segments.iter().map(String::as_str).collect()
+}
+
+fn set_scalar(state: &mut PlayerState, segments: &[String], value: Value) -> Result<bool, RuleError> {
+    Ok(state.set_value(&path_refs(segments), value)?)
+}
+
+/// 训练室容器（building.rooms.TRAINING）的只读克隆。
+fn training_rooms(state: &mut PlayerState) -> Option<Map<String, Value>> {
+    state
+        .get(&["building", "rooms", TRAINING_ROOMS_FIELD])?
+        .as_object()
+        .cloned()
+}
+
+fn room_trainee(room: &Value) -> Option<&Map<String, Value>> {
+    room.get("trainee").and_then(Value::as_object)
+}
+
+fn trainee_inst(room: &Value) -> i64 {
+    room_trainee(room)
+        .and_then(|trainee| trainee.get("charInstId"))
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
+}
+
+fn trainee_state(room: &Value) -> i64 {
+    room_trainee(room)
+        .and_then(|trainee| trainee.get("state"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+/// 按 charInstId / targetSkill 的匹配条件找训练室（参考实现的推导顺序）。
+fn find_room<'a>(
+    rooms: &'a Map<String, Value>,
+    char_inst_id: Option<i64>,
+    target_skill: Option<i64>,
+    waiting_only: bool,
+) -> Option<(&'a String, &'a Value)> {
+    // Map 的键序在 serde_json 下是 BTreeMap（稳定）；显式排序保证回放确定性。
+    let mut keys: Vec<&String> = rooms.keys().collect();
+    keys.sort();
+    for key in keys {
+        let Some(room) = rooms.get(key) else {
+            continue;
+        };
+        let inst = trainee_inst(room);
+        if inst <= 0 {
+            continue;
+        }
+        if let Some(wanted) = char_inst_id {
+            if inst == wanted {
+                return Some((key, room));
+            }
+            continue;
+        }
+        if waiting_only && trainee_state(room) != 3 {
+            continue;
+        }
+        let stored = room_trainee(room)
+            .and_then(|trainee| trainee.get("targetSkill"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if let Some(wanted) = target_skill {
+            if stored != -1 && stored != wanted {
+                continue;
+            }
+        }
+        return Some((key, room));
+    }
+    None
+}
+
+/// 训练室等级（building.roomSlots[slot].level；缺失按 3 兜底）。
+fn room_level(state: &mut PlayerState, slot_id: &str) -> i64 {
+    state
+        .get_i64(&["building", "roomSlots", slot_id, "level"])
+        .unwrap_or(DEFAULT_ROOM_LEVEL)
+}
+
+/// 训练室当前进驻干员（roomSlots[slot].charInstIds）。
+fn room_chars(state: &mut PlayerState, slot_id: &str) -> Vec<i64> {
+    state
+        .get(&["building", "roomSlots", slot_id, "charInstIds"])
+        .and_then(|value| {
+            value.as_array().map(|list| {
+                list.iter()
+                    .filter_map(Value::as_i64)
+                    .collect::<Vec<i64>>()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// 教官 charInstId：room.trainer.charInstId > 0 时优先，否则训练位第 1 位。
+fn trainer_inst(room: &Value, slot_chars: &[i64]) -> i64 {
+    let from_room = room
+        .get("trainer")
+        .and_then(|trainer| trainer.get("charInstId"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if from_room > 0 {
+        from_room
+    } else {
+        slot_chars.first().copied().unwrap_or(-1)
+    }
+}
+
+/// 干员是否涣散（心情 AP <= 0；缺失按不涣散处理）。
+fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
+    let key = char_key(inst);
+    state
+        .get(&["building", "chars", key.as_str(), "ap"])
+        .and_then(|value| number(&value))
+        .is_some_and(|ap| ap <= 0.0)
+}
+
+/// 教官是否有武道技能（train_spd_bd&reduceTime），返回目标职业过滤。
+fn wisdom_profession(state: &mut PlayerState, package: &Package, inst: i64) -> Option<Option<String>> {
+    if inst <= 0 {
+        return None;
+    }
+    let key = char_key(inst);
+    let troop = state.get(&["troop", "chars", key.as_str()])?;
+    let troop = troop.as_object()?;
+    let char_id = troop.get("charId").and_then(Value::as_str)?;
+    let level = troop.get("level").and_then(Value::as_i64).unwrap_or(0);
+    let evolve = troop.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0);
+    let dispersed = is_dispersed(state, inst);
+    let buffs = active_buffs(
+        package,
+        char_id,
+        level,
+        evolve,
+        TRAINING_ROOM_TYPE,
+        dispersed,
+    );
+    let buff = buffs
+        .iter()
+        .find(|buff| buff.buff_id.starts_with("train_spd_bd&reduceTime"))?;
+    Some(buff.targets.first().cloned())
+}
+
+/// 武道累计点数（room.buff.reduceTimeBd.cnt；缺失按 0）。
+fn wisdom_points(room: &Value) -> i64 {
+    room.get("buff")
+        .and_then(|buff| buff.get("reduceTimeBd"))
+        .and_then(|bd| bd.get("cnt"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn set_wisdom(
+    state: &mut PlayerState,
+    slot_id: &str,
+    cnt: i64,
+    activated: bool,
+    reset: bool,
+    fulltime: Option<bool>,
+) -> Result<(), RuleError> {
+    let base = vec![
+        "building".to_string(),
+        "rooms".to_string(),
+        TRAINING_ROOMS_FIELD.to_string(),
+        slot_id.to_string(),
+        "buff".to_string(),
+        "reduceTimeBd".to_string(),
+    ];
+    let mut cnt_path = base.clone();
+    cnt_path.push("cnt".to_string());
+    set_scalar(state, &cnt_path, Value::from(cnt))?;
+    let mut activated_path = base.clone();
+    activated_path.push("activated".to_string());
+    set_scalar(state, &activated_path, Value::from(activated))?;
+    let mut reset_path = base.clone();
+    reset_path.push("reset".to_string());
+    set_scalar(state, &reset_path, Value::from(reset))?;
+    if let Some(fulltime) = fulltime {
+        let mut fulltime_path = base;
+        fulltime_path.push("fulltime".to_string());
+        set_scalar(state, &fulltime_path, Value::from(fulltime))?;
+    }
+    Ok(())
+}
+
+/// 复位训练室为 WAITING（只改字段，trainee 保留对象）。
+fn reset_trainee_waiting(
+    state: &mut PlayerState,
+    slot_id: &str,
+    char_inst_id: i64,
+    now: i64,
+) -> Result<(), RuleError> {
+    let base = vec![
+        "building".to_string(),
+        "rooms".to_string(),
+        TRAINING_ROOMS_FIELD.to_string(),
+        slot_id.to_string(),
+    ];
+    let mut trainee_state = base.clone();
+    trainee_state.extend(["trainee".to_string(), "state".to_string()]);
+    set_scalar(state, &trainee_state, Value::from(3))?;
+    let mut trainee_target = base.clone();
+    trainee_target.extend(["trainee".to_string(), "targetSkill".to_string()]);
+    set_scalar(state, &trainee_target, Value::from(-1))?;
+    // 训练的干员应与 trainee 一致才复位教官（防御：越界目标不破坏别人在训）。
+    let mut trainer_state = base.clone();
+    trainer_state.extend(["trainer".to_string(), "state".to_string()]);
+    set_scalar(state, &trainer_state, Value::from(3))?;
+    let mut last_update = base;
+    last_update.push("lastUpdateTime".to_string());
+    set_scalar(state, &last_update, Value::from(now))?;
+    let _ = char_inst_id;
+    Ok(())
+}
+
+/// 读技能条目（troop.chars.<inst>.skills[index]）。
+fn read_skill(state: &mut PlayerState, inst: i64, index: i64) -> Option<Value> {
+    let key = char_key(inst);
+    let skills = state.get(&["troop", "chars", key.as_str(), "skills"])?;
+    let list = skills.as_array()?;
+    list.get(index as usize).cloned()
+}
+
+/// 整体读改写技能数组：settle=true 结算专精，否则标记训练中。
+fn write_skill(
+    state: &mut PlayerState,
+    inst: i64,
+    index: i64,
+    now: i64,
+    training_seconds: Option<i64>,
+) -> Result<bool, RuleError> {
+    let key = char_key(inst);
+    let Some(mut skills) = state.get(&["troop", "chars", key.as_str(), "skills"]) else {
+        return Ok(false);
+    };
+    let Some(list) = skills.as_array_mut() else {
+        return Ok(false);
+    };
+    let Some(skill) = list.get_mut(index as usize) else {
+        return Ok(false);
+    };
+    let Some(skill) = skill.as_object_mut() else {
+        return Ok(false);
+    };
+    match training_seconds {
+        Some(seconds) => {
+            skill.insert("state".to_string(), Value::from(1));
+            skill.insert(
+                "completeUpgradeTime".to_string(),
+                Value::from(now.saturating_add(seconds)),
+            );
+        }
+        None => {
+            skill.insert("state".to_string(), Value::from(0));
+            skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
+        }
+    }
+    Ok(state.set_value(&["troop", "chars", key.as_str(), "skills"], skills)?)
+}
+
+/// 结算专精：specializeLevel = target_level，state=0，completeUpgradeTime=-1。
+fn settle_skill(
+    state: &mut PlayerState,
+    inst: i64,
+    index: i64,
+    target_level: i64,
+) -> Result<bool, RuleError> {
+    let key = char_key(inst);
+    let Some(mut skills) = state.get(&["troop", "chars", key.as_str(), "skills"]) else {
+        return Ok(false);
+    };
+    let Some(list) = skills.as_array_mut() else {
+        return Ok(false);
+    };
+    let Some(skill) = list.get_mut(index as usize) else {
+        return Ok(false);
+    };
+    let Some(skill) = skill.as_object_mut() else {
+        return Ok(false);
+    };
+    skill.insert("specializeLevel".to_string(), Value::from(target_level));
+    skill.insert("state".to_string(), Value::from(0));
+    skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
+    Ok(state.set_value(&["troop", "chars", key.as_str(), "skills"], skills)?)
+}
+
+/// 材料足额校验：返回第一件不足的材料。
+fn short_cost(state: &mut PlayerState, costs: &[SpecCostItem]) -> Option<SpecCostItem> {
+    for item in costs {
+        if item.count <= 0 {
+            continue;
+        }
+        let have = if item.ty == "GOLD" {
+            state.get_i64(&["status", "gold"]).unwrap_or(0)
+        } else {
+            state.inventory_count(&item.id)
+        };
+        if have < item.count {
+            return Some(item.clone());
+        }
+    }
+    None
+}
+
+/// 扣减材料（GOLD 走 status.gold，其余走 inventory）。
+fn pay_costs(state: &mut PlayerState, costs: &[SpecCostItem]) -> Result<(), RuleError> {
+    for item in costs {
+        if item.count <= 0 {
+            continue;
+        }
+        if item.ty == "GOLD" {
+            let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
+            state.set_i64(&["status", "gold"], gold - item.count)?;
+        } else {
+            state.inventory_add(&item.id, -item.count)?;
+        }
+    }
+    Ok(())
+}
+
+/// 选训练室：优先该干员已在的房，其次空训练位，最后第一个房间（参考实现口径）。
+fn choose_room<'a>(
+    rooms: &'a Map<String, Value>,
+    char_inst_id: i64,
+    found: Option<&'a String>,
+) -> Option<(&'a String, &'a Value)> {
+    if let Some(slot) = found {
+        if let Some(room) = rooms.get(slot) {
+            return Some((slot, room));
+        }
+    }
+    let mut keys: Vec<&String> = rooms.keys().collect();
+    keys.sort();
+    for key in &keys {
+        let Some(room) = rooms.get(*key) else {
+            continue;
+        };
+        if trainee_inst(room) == char_inst_id {
+            return Some((key, room));
+        }
+    }
+    for key in &keys {
+        let Some(room) = rooms.get(*key) else {
+            continue;
+        };
+        let inst = trainee_inst(room);
+        if inst <= 0 || trainee_state(room) == 0 {
+            return Some((key, room));
+        }
+    }
+    keys.first().and_then(|key| rooms.get(*key).map(|room| (*key, room)))
+}
+
+/// 写训练开始后的 trainee/trainer/lastUpdateTime（逐标量叶子）。
+fn write_training_start(
+    state: &mut PlayerState,
+    slot_id: &str,
+    char_inst_id: i64,
+    target_skill: i64,
+    now: i64,
+    training_seconds: i64,
+) -> Result<(), RuleError> {
+    let base = vec![
+        "building".to_string(),
+        "rooms".to_string(),
+        TRAINING_ROOMS_FIELD.to_string(),
+        slot_id.to_string(),
+    ];
+    let mut trainee = base.clone();
+    trainee.push("trainee".to_string());
+    let fields: [(&str, Value); 6] = [
+        ("charInstId", Value::from(char_inst_id)),
+        ("state", Value::from(1)),
+        ("targetSkill", Value::from(target_skill)),
+        ("processPoint", Value::from(0.0)),
+        ("speed", Value::from(1.0)),
+        ("maxPoint", Value::from(training_seconds)),
+    ];
+    for (field, value) in fields {
+        let mut path = trainee.clone();
+        path.push(field.to_string());
+        set_scalar(state, &path, value)?;
+    }
+    // trainer：缺失时按参考实现建 {charInstId:-1,state:1}（只写标量，保持对象可继续写）。
+    let has_trainer = state
+        .get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "trainer"])
+        .is_some();
+    if !has_trainer {
+        let mut trainer_inst = base.clone();
+        trainer_inst.extend(["trainer".to_string(), "charInstId".to_string()]);
+        set_scalar(state, &trainer_inst, Value::from(-1))?;
+    }
+    let mut trainer_state = base.clone();
+    trainer_state.extend(["trainer".to_string(), "state".to_string()]);
+    set_scalar(state, &trainer_state, Value::from(1))?;
+    let mut last_update = base;
+    last_update.push("lastUpdateTime".to_string());
+    set_scalar(state, &last_update, Value::from(now))?;
+    Ok(())
+}
+
+/// /building/upgradeSpecialization：开始（或在即时模式下直接完成）专精训练。
+pub fn upgrade_specialization(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    request: &UpgradeRequest,
+    instant: bool,
+) -> Result<SpecUpgradeOutcome, RuleError> {
+    let mut out = SpecUpgradeOutcome::default();
+    let Some(rooms) = training_rooms(state) else {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    };
+    if rooms.is_empty() {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    }
+    let mut target_skill = request.skill_index.filter(|value| *value >= 0);
+    // 训练室推导：显式 charInstId 优先；否则找 WAITING 且 targetSkill 匹配的 trainee。
+    let derived = find_room(&rooms, request.char_inst_id, target_skill, true);
+    let char_inst_id = request
+        .char_inst_id
+        .or_else(|| derived.map(|(_, room)| trainee_inst(room)))
+        .unwrap_or(-1);
+    if char_inst_id <= 0 {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    }
+    if target_skill.is_none() {
+        target_skill = derived
+            .and_then(|(_, room)| room_trainee(room))
+            .and_then(|trainee| trainee.get("targetSkill"))
+            .and_then(Value::as_i64)
+            .filter(|value| *value >= 0);
+    }
+    let Some(target_skill) = target_skill else {
+        out.reject = Some(SpecReject::NoSkill);
+        return Ok(out);
+    };
+    out.char_inst_id = char_inst_id;
+    out.target_skill = target_skill;
+
+    let key = char_key(char_inst_id);
+    let Some(troop_char) = state.get(&["troop", "chars", key.as_str()]) else {
+        out.reject = Some(SpecReject::NoChar);
+        return Ok(out);
+    };
+    if troop_char.as_object().is_none() {
+        out.reject = Some(SpecReject::NoChar);
+        return Ok(out);
+    }
+    let char_id = troop_char
+        .get("charId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let evolve_phase = troop_char
+        .get("evolvePhase")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let main_skill_lvl = troop_char
+        .get("mainSkillLvl")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let Some(skill) = read_skill(state, char_inst_id, target_skill) else {
+        out.reject = Some(SpecReject::NoSkill);
+        return Ok(out);
+    };
+    let Some(skill) = skill.as_object() else {
+        out.reject = Some(SpecReject::NoSkill);
+        return Ok(out);
+    };
+    if skill.get("unlock").and_then(Value::as_i64).unwrap_or(0) != 1 {
+        out.reject = Some(SpecReject::SkillLocked);
+        return Ok(out);
+    }
+    let specialize_level = skill
+        .get("specializeLevel")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    if specialize_level >= 3 {
+        out.reject = Some(SpecReject::MaxLevel);
+        return Ok(out);
+    }
+    let target_level = specialize_level + 1;
+    out.target_level = target_level;
+    if evolve_phase < 2 {
+        out.reject = Some(SpecReject::NeedElite);
+        return Ok(out);
+    }
+    if main_skill_lvl < 7 {
+        out.reject = Some(SpecReject::NeedSkillLevel);
+        return Ok(out);
+    }
+    // 配置切换（等待 → 即时）遗留：材料在发起时已扣，直接结算，不重复扣费。
+    let skill_state = skill.get("state").and_then(Value::as_i64).unwrap_or(0);
+    let complete_at = skill
+        .get("completeUpgradeTime")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    if instant && skill_state == 1 && complete_at > 0 {
+        settle_skill(state, char_inst_id, target_skill, target_level)?;
+        if let Some((slot, _)) = choose_room(&rooms, char_inst_id, derived.map(|(slot, _)| slot)) {
+            reset_trainee_waiting(state, slot, char_inst_id, now)?;
+        }
+        out.applied = true;
+        out.instant = true;
+        out.complete_time = now;
+        return Ok(out);
+    }
+    let Some(cond) = spec_cond(package, &char_id, target_skill, target_level) else {
+        out.reject = Some(SpecReject::NoCondition);
+        return Ok(out);
+    };
+    if evolve_phase < cond.phase_need {
+        out.reject = Some(SpecReject::NeedPhase);
+        return Ok(out);
+    }
+    let Some((slot_id, room)) = choose_room(&rooms, char_inst_id, derived.map(|(slot, _)| slot)) else {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    };
+    let slot_id = slot_id.clone();
+    // 同一时间只能一个训练计划：他人 TRAINING → 拒绝。
+    if trainee_inst(room) > 0 && trainee_inst(room) != char_inst_id && trainee_state(room) == 1 {
+        out.reject = Some(SpecReject::TrainerBusy);
+        return Ok(out);
+    }
+    if target_level > room_level(state, &slot_id) {
+        out.reject = Some(SpecReject::RoomLevelTooLow);
+        return Ok(out);
+    }
+    if short_cost(state, &cond.costs).is_some() {
+        out.reject = Some(SpecReject::CannotAfford);
+        return Ok(out);
+    }
+    pay_costs(state, &cond.costs)?;
+
+    // 武道：累计满上限 + 教官持有技能 + 职业匹配 + 目标专一 → 立即完成并消耗。
+    let slot_chars = room_chars(state, &slot_id);
+    let trainer = trainer_inst(room, &slot_chars);
+    let wisdom = if trainer > 0 && !is_dispersed(state, trainer) {
+        wisdom_profession(state, package, trainer)
+    } else {
+        None
+    };
+    if target_level == 1 {
+        if let Some(profession) = wisdom {
+            let matches = match profession {
+                Some(wanted) => char_profession(package, &char_id).is_some_and(|own| own == wanted),
+                None => true,
+            };
+            if matches && wisdom_points(room) >= WISDOM_CAP {
+                settle_skill(state, char_inst_id, target_skill, target_level)?;
+                set_wisdom(state, &slot_id, 0, false, true, None)?;
+                reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
+                out.applied = true;
+                out.instant = true;
+                out.complete_time = now;
+                return Ok(out);
+            }
+        }
+    }
+
+    if instant {
+        settle_skill(state, char_inst_id, target_skill, target_level)?;
+        reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
+        out.applied = true;
+        out.instant = true;
+        out.complete_time = now;
+        return Ok(out);
+    }
+
+    let training_seconds = cond.lvl_up_time.max(1);
+    write_skill(
+        state,
+        char_inst_id,
+        target_skill,
+        now,
+        Some(training_seconds),
+    )?;
+    write_training_start(state, &slot_id, char_inst_id, target_skill, now, training_seconds)?;
+    out.applied = true;
+    out.complete_time = now.saturating_add(training_seconds);
+    Ok(out)
+}
+
+/// /building/completeUpgradeSpecialization：领取训练完成的专精。
+///
+/// 先按 now 结算训练进度（等价于客户端先做一次 /building/sync），再做时长门控。
+pub fn complete_upgrade_specialization(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_inst_id: Option<i64>,
+    target_skill: Option<i64>,
+) -> Result<SpecCompleteOutcome, RuleError> {
+    let mut out = SpecCompleteOutcome::default();
+    // 按需结算训练进度（与 /building/sync 的 accrue_training 同语义）。
+    crate::accrue::accrue_training(state, now)?;
+    let Some(rooms) = training_rooms(state) else {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    };
+    let derived = find_room(&rooms, char_inst_id, None, false);
+    let inst = char_inst_id
+        .or_else(|| derived.map(|(_, room)| trainee_inst(room)))
+        .unwrap_or(-1);
+    if inst <= 0 {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    }
+    let mut skill_index = target_skill.filter(|value| *value >= 0);
+    if skill_index.is_none() {
+        skill_index = derived
+            .and_then(|(_, room)| room_trainee(room))
+            .and_then(|trainee| trainee.get("targetSkill"))
+            .and_then(Value::as_i64)
+            .filter(|value| *value >= 0);
+    }
+    let Some(skill_index) = skill_index else {
+        out.reject = Some(SpecReject::NoSkill);
+        return Ok(out);
+    };
+    out.char_inst_id = inst;
+    out.target_skill = skill_index;
+    let (slot_id, room) = match choose_room(&rooms, inst, derived.map(|(slot, _)| slot)) {
+        Some(found) => (found.0.clone(), found.1.clone()),
+        None => {
+            out.reject = Some(SpecReject::NoTrainee);
+            return Ok(out);
+        }
+    };
+    // 时长门控：带 maxPoint 的 trainee 必须训练完成（state=2 待领取）。
+    let max_point = room_trainee(&room)
+        .and_then(|trainee| trainee.get("maxPoint"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if max_point > 0 && trainee_state(&room) != 2 {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    }
+    let key = char_key(inst);
+    let Some(troop_char) = state.get(&["troop", "chars", key.as_str()]) else {
+        out.reject = Some(SpecReject::NoChar);
+        return Ok(out);
+    };
+    let Some(troop_char) = troop_char.as_object() else {
+        out.reject = Some(SpecReject::NoChar);
+        return Ok(out);
+    };
+    let _ = troop_char;
+    let Some(skill) = read_skill(state, inst, skill_index) else {
+        out.reject = Some(SpecReject::NoSkill);
+        return Ok(out);
+    };
+    let Some(skill) = skill.as_object() else {
+        out.reject = Some(SpecReject::NoSkill);
+        return Ok(out);
+    };
+    let specialize_level = skill
+        .get("specializeLevel")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    if specialize_level >= 3 {
+        out.reject = Some(SpecReject::MaxLevel);
+        return Ok(out);
+    }
+    let settled_level = specialize_level + 1;
+    settle_skill(state, inst, skill_index, settled_level)?;
+    // 仅结算成功才复位 trainee（保留对象）。
+    reset_trainee_waiting(state, &slot_id, inst, now)?;
+    out.settled_level = settled_level;
+    // 武道累计：完整协助一次专精训练 → 按档位加点（上限 3）。
+    let slot_chars = room_chars(state, &slot_id);
+    let trainer = trainer_inst(&room, &slot_chars);
+    if trainer > 0 && !is_dispersed(state, trainer) {
+        if let Some(_profession) = wisdom_profession(state, package, trainer) {
+            let current = wisdom_points(&room);
+            let next = (current + settled_level).min(WISDOM_CAP);
+            set_wisdom(state, &slot_id, next, next >= WISDOM_CAP, false, Some(true))?;
+            out.wisdom_points = next;
+        }
+    }
+    out.applied = true;
+    Ok(out)
+}

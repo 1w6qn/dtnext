@@ -291,10 +291,95 @@ fn accrue_favor(
     Ok(updated)
 }
 
+/// 一次训练室推进的统计。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TrainingAccrual {
+    /// 推进了 lastUpdateTime 的训练室数。
+    pub rooms_advanced: usize,
+    /// 训练进度到达 maxPoint、转为待领取（state=2）的训练室数。
+    pub rooms_completed: usize,
+}
+
+impl TrainingAccrual {
+    pub fn changed(&self) -> bool {
+        self.rooms_advanced > 0 || self.rooms_completed > 0
+    }
+}
+
+/// 训练室进度结算（对齐参考实现 mastery.ts 的 _accrueTraining）。
+///
+/// processPoint += elapsed × trainee.speed；maxPoint>0 且到达上限 → trainee.state=2（待领取）。
+/// 只推进 state===1（TRAINING）的房间，并刷新房间 lastUpdateTime（写标量叶子，
+/// 不整体覆盖 trainee 对象，避免 PlayerState 的 Raw 叶子塌陷）。
+pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccrual> {
+    let mut out = TrainingAccrual::default();
+    let Some(rooms) = player
+        .get(&["building", "rooms", "TRAINING"])
+        .and_then(|value| value.as_object().cloned())
+    else {
+        return Ok(out);
+    };
+    let ts_f = ts as f64;
+    let mut keys: Vec<String> = rooms.keys().cloned().collect();
+    keys.sort();
+    for slot_id in keys {
+        let Some(room) = rooms.get(&slot_id) else {
+            continue;
+        };
+        let Some(trainee) = room.get("trainee").and_then(Value::as_object) else {
+            continue;
+        };
+        if trainee.get("state").and_then(Value::as_i64) != Some(1) {
+            continue;
+        }
+        let last = room
+            .get("lastUpdateTime")
+            .and_then(number_f64)
+            .unwrap_or(ts_f);
+        let elapsed = ts_f - last;
+        if elapsed <= 0.0 {
+            continue;
+        }
+        let speed = trainee
+            .get("speed")
+            .and_then(number_f64)
+            .unwrap_or(1.0)
+            .max(0.0);
+        let before = trainee
+            .get("processPoint")
+            .and_then(number_f64)
+            .unwrap_or(0.0);
+        let after = before + elapsed * speed;
+        let max_point = trainee
+            .get("maxPoint")
+            .and_then(number_f64)
+            .unwrap_or(0.0);
+        let completed = max_point > 0.0 && after >= max_point;
+        // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。
+        let progress = if completed { max_point } else { after };
+        player.set_value(
+            &["building", "rooms", "TRAINING", slot_id.as_str(), "trainee", "processPoint"],
+            Value::from(progress),
+        )?;
+        if completed {
+            player.set_value(
+                &["building", "rooms", "TRAINING", slot_id.as_str(), "trainee", "state"],
+                Value::from(2),
+            )?;
+            out.rooms_completed += 1;
+        }
+        player.set_value(
+            &["building", "rooms", "TRAINING", slot_id.as_str(), "lastUpdateTime"],
+            Value::from(ts),
+        )?;
+        out.rooms_advanced += 1;
+    }
+    Ok(out)
+}
+
 fn number_f64(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),
         _ => None,
     }
 }
-
