@@ -184,6 +184,44 @@ impl Body {
             None => Err(BodyError::MissingField(Self::field(aliases))),
         }
     }
+    /// 原样 JSON 字段（对象/数组/标量都接受）：缺失/null → Value::Null。
+    pub fn json(&self, aliases: &[&'static str]) -> Result<serde_json::Value, BodyError> {
+        match self.lookup(aliases) {
+            None => Ok(serde_json::Value::Null),
+            Some(value) => Ok(value.clone()),
+        }
+    }
+
+    /// 必填 JSON 字段：缺失/null → MissingField（空对象仍然合法）。
+    pub fn required_json(&self, aliases: &[&'static str]) -> Result<serde_json::Value, BodyError> {
+        match self.lookup(aliases) {
+            None => Err(BodyError::MissingField(Self::field(aliases))),
+            Some(value) => Ok(value.clone()),
+        }
+    }
+
+    /// 可选布尔字段（客户端版本差异可能发 0/1）。
+    pub fn bool(&self, aliases: &[&'static str]) -> Result<Option<bool>, BodyError> {
+        match self.lookup(aliases) {
+            None => Ok(None),
+            Some(serde_json::Value::Bool(value)) => Ok(Some(*value)),
+            Some(serde_json::Value::Number(number)) => match number.as_i64() {
+                Some(1) => Ok(Some(true)),
+                Some(0) => Ok(Some(false)),
+                _ => Err(BodyError::FieldType(Self::field(aliases))),
+            },
+            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+        }
+    }
+
+    /// 必填布尔字段。
+    pub fn required_bool(&self, aliases: &[&'static str]) -> Result<bool, BodyError> {
+        match self.bool(aliases)? {
+            Some(value) => Ok(value),
+            None => Err(BodyError::MissingField(Self::field(aliases))),
+        }
+    }
+
     /// 可选字符串数组（非字符串元素 → 类型错误）。
     pub fn string_list(&self, aliases: &[&'static str]) -> Result<Option<Vec<String>>, BodyError> {
         match self.lookup(aliases) {

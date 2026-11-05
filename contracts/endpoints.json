@@ -2086,6 +2086,292 @@
           }
         ]
       }
+    },
+    {
+      "service": "building/changePresetName",
+      "path": "/building/changePresetName",
+      "method": "POST",
+      "request": "BuildingDIYRenamePresetSolutionRequest",
+      "response": "BuildingDIYRenamePresetSolutionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "solution_id",
+            "wire": [
+              "solutionId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "name",
+            "wire": [
+              "name"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId",
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "preset_name",
+            "wire": [
+              "presetName"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "change-preset-name",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/saveDiyPresetSolution",
+      "path": "/building/saveDiyPresetSolution",
+      "method": "POST",
+      "request": "BuildingDIYSavePresetSolutionRequest",
+      "response": "BuildingDIYSavePresetSolutionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "solution_id",
+            "wire": [
+              "solutionId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "room_type",
+            "wire": [
+              "roomType"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "name",
+            "wire": [
+              "name"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "thumbnail",
+            "wire": [
+              "thumbnail"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "solution",
+            "wire": [
+              "solution"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "save-diy-preset-solution",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/changeDiySolution",
+      "path": "/building/changeDiySolution",
+      "method": "POST",
+      "request": "BuildingDIYChangeDIYSolutionRequest",
+      "response": "BuildingDIYChangeDIYSolutionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": [
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "solution",
+            "wire": [
+              "solution"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "change-diy-solution",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/editLockQueue",
+      "path": "/building/editLockQueue",
+      "method": "POST",
+      "request": "BuildingSaveDormLockRequest",
+      "response": "BuildingSaveDormLockResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "lock_pos",
+            "wire": [
+              "lockPos"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId",
+              "roomSlotId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "locked",
+            "wire": [
+              "locked"
+            ],
+            "ty": "bool",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "edit-lock-queue",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/accelerateSolution",
+      "path": "/building/accelerateSolution",
+      "method": "POST",
+      "request": "BuildingManufactLaborAccelRequest",
+      "response": "BuildingManufactLaborAccelResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "cost",
+            "wire": [
+              "cost"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "accelerate-solution",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

@@ -7,6 +7,8 @@
 use anyhow::Result;
 use dtnext_state::PlayerState;
 
+use crate::furniture::FurnitureIndex;
+
 /// `/building/upgradeDiyLevel` 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiyLevelOutcome {
@@ -24,4 +26,198 @@ pub fn upgrade_diy_level(state: &mut PlayerState, now: i64) -> Result<DiyLevelOu
         event_building: boundary,
         changed,
     })
+}
+
+/// DIY 方案写入结果（changeDiySolution）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeDiyOutcome {
+    pub applied: bool,
+    /// 房间槽位是否真实存在。
+    pub room_found: bool,
+    pub slot_id: String,
+    /// 按方案内家具 Excel 舒适度求和后的房间 comfort（会客室不写）。
+    pub comfort: i64,
+}
+
+/// 写入房间 / 会客室的 diySolution，并按家具 Excel 重算舒适度。
+///
+/// 对齐 DoctorateTs app/game/modules/building/logic/manufacture.ts:changeDiySolution：
+/// - slot_36 是会客室，直接写 rooms.MEETING.slot_36.diySolution 且不重算 comfort；
+/// - 其余槽位按 roomSlots[slotId].roomId 找房间类型，写 diySolution 与 comfort
+///   （墙纸/地板/地毯/其它家具的 comfort 求和）；
+/// - 槽位不存在 / solution 不是对象 → 200/202 + 空 delta。
+pub fn change_diy_solution(
+    state: &mut PlayerState,
+    furniture: &FurnitureIndex,
+    room_slot_id: &str,
+    solution: &serde_json::Value,
+) -> Result<ChangeDiyOutcome> {
+    let mut out = ChangeDiyOutcome {
+        applied: false,
+        room_found: false,
+        slot_id: room_slot_id.to_string(),
+        comfort: 0,
+    };
+    if !solution.is_object() || room_slot_id.is_empty() {
+        return Ok(out);
+    }
+    if room_slot_id == "slot_36" {
+        let meeting = state.get(&["building", "rooms", "MEETING", room_slot_id]);
+        if meeting.is_none() {
+            return Ok(out);
+        }
+        state.set_value(
+            &["building", "rooms", "MEETING", room_slot_id, "diySolution"],
+            solution.clone(),
+        )?;
+        out.applied = true;
+        out.room_found = true;
+        return Ok(out);
+    }
+    let Some(room_type) = state
+        .get(&["building", "roomSlots", room_slot_id, "roomId"])
+        .and_then(|value| value.as_str().map(str::to_string))
+    else {
+        return Ok(out);
+    };
+    if state
+        .get(&["building", "rooms", &room_type, room_slot_id])
+        .is_none()
+    {
+        return Ok(out);
+    }
+    let comfort = furniture.solution_comfort(solution);
+    state.set_value(
+        &[
+            "building",
+            "rooms",
+            &room_type,
+            room_slot_id,
+            "diySolution",
+        ],
+        solution.clone(),
+    )?;
+    state.set_i64(
+        &["building", "rooms", &room_type, room_slot_id, "comfort"],
+        comfort,
+    )?;
+    out.applied = true;
+    out.room_found = true;
+    out.comfort = comfort;
+    Ok(out)
+}
+
+/// DIY 预设方案保存结果（saveDiyPresetSolution）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SavePresetOutcome {
+    pub applied: bool,
+    /// 写入 building.diyPresetSolutions 的 key（CS name 优先，缺省 solutionId）。
+    pub key: String,
+    /// 方案里命中不到家具表的家具 id（fail-closed：非空时整次写入被拒）。
+    pub unknown_furniture: Vec<String>,
+    /// 方案是否格式非法（不是对象）。
+    pub invalid: bool,
+}
+
+/// 保存自定义预设方案到 building.diyPresetSolutions[key]。
+///
+/// 对齐 DoctorateTs app/game/modules/building/logic/misc.ts:saveDiyPresetSolution：
+/// - key 取 CS name，缺省回落 solutionId 的十进制字符串，二者都缺 → no-op；
+/// - fail-closed：方案内家具 id 必须命中 building_data 家具表（空串/null 表示未设置，放行）；
+/// - 只保留写入契约字段：wallPaper / floor（string|null）、carpet / other（{id, coordinate:{x,y}} 列表）。
+pub fn save_diy_preset_solution(
+    state: &mut PlayerState,
+    furniture: &FurnitureIndex,
+    name: Option<&str>,
+    solution_id: Option<i64>,
+    solution: &serde_json::Value,
+) -> Result<SavePresetOutcome> {
+    let mut out = SavePresetOutcome::default();
+    let key = match name.filter(|value| !value.is_empty()) {
+        Some(value) => value.to_string(),
+        None => match solution_id {
+            Some(value) => value.to_string(),
+            None => return Ok(out),
+        },
+    };
+    out.key = key.clone();
+    let Some(raw) = solution.as_object() else {
+        out.invalid = true;
+        return Ok(out);
+    };
+
+    let mut unknown = Vec::new();
+    let mut check_id = |value: Option<&serde_json::Value>| {
+        if let Some(id) = value.and_then(serde_json::Value::as_str) {
+            if !id.is_empty() && !furniture.is_empty() && !furniture.contains(id) {
+                unknown.push(id.to_string());
+            }
+        }
+    };
+    check_id(raw.get("wallPaper"));
+    check_id(raw.get("floor"));
+    for field in ["carpet", "other"] {
+        if let Some(list) = raw.get(field).and_then(serde_json::Value::as_array) {
+            for item in list {
+                check_id(item.get("id"));
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        out.unknown_furniture = unknown;
+        return Ok(out);
+    }
+
+    let mutate_list = |value: Option<&serde_json::Value>| -> Option<serde_json::Value> {
+        let list = value?.as_array()?;
+        let mut clean = Vec::with_capacity(list.len());
+        for item in list {
+            let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let coordinate = item
+                .get("coordinate")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let x = coordinate
+                .get("x")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            let y = coordinate
+                .get("y")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            clean.push(serde_json::json!({
+                "id": id,
+                "coordinate": { "x": x, "y": y },
+            }));
+        }
+        Some(serde_json::Value::Array(clean))
+    };
+    let wall_paper = raw
+        .get("wallPaper")
+        .and_then(serde_json::Value::as_str)
+        .map(|value| serde_json::Value::String(value.to_string()))
+        .unwrap_or(serde_json::Value::Null);
+    let floor = raw
+        .get("floor")
+        .and_then(serde_json::Value::as_str)
+        .map(|value| serde_json::Value::String(value.to_string()))
+        .unwrap_or(serde_json::Value::Null);
+    let mut clean = serde_json::Map::new();
+    clean.insert("wallPaper".to_string(), wall_paper);
+    clean.insert("floor".to_string(), floor);
+    if let Some(list) = mutate_list(raw.get("carpet")) {
+        clean.insert("carpet".to_string(), list);
+    }
+    if let Some(list) = mutate_list(raw.get("other")) {
+        clean.insert("other".to_string(), list);
+    }
+    state.set_value(
+        &["building", "diyPresetSolutions", &key],
+        serde_json::Value::Object(clean),
+    )?;
+    out.applied = true;
+    Ok(out)
 }

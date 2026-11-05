@@ -962,8 +962,24 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 的上限保护，库存上限的所有权归 changeSaleSolution。9 个写端点各占一个 WAL op（OP_GAIN_INTIMACY=28 …
 > OP_WORKSHOP_DECOMPOSITION=36），gainAllIntimacy 重放按 `BasicFavorPerDay` 重算、confirm 把 `maxFavor` 记进
 > payload（跨内容包重放一致），getAssistReport / getThumbnailUrl 只读不写 WAL。
-> 剩余 **18** 个 building POST 服务码（自定义方案读写、干员特殊化、accelerateSolution、预设队列换名/锁定、
-> 留言板与访客社交 visitBuilding 等）与事件驱动缓存失效属后续切片。
+> 第四十切片自定义方案 / 预设队列 / 家具锁定 / 无人机加速：`changeDiySolution`（**200**）按 `roomSlots[slot].roomId`
+> 找房间（slot_36 是会客室 → 只写 `rooms.MEETING[slot].diySolution`，不重算 comfort），写 `diySolution` 并用
+> `FurnitureIndex::solution_comfort`（墙纸/地板/carpet[].id/other[].id）重算 `comfort`；`saveDiyPresetSolution`（202）
+> key = `name ?? String(solutionId)`，家具 id 必须命中 `building_data.CustomData.Furnitures`（未知家具 no-op 不落键），
+> 清洗后只留 `{wallPaper,floor,carpet?,other?}` 且摆放项 `coordinate` 只保留 `{x,y}`（客户端会带 `dir`）；
+> `changePresetName`（202）写私服扩展元数据 `building.presetQueues[slotId].name`；`editLockQueue`（202）CS 形态
+> `{lockPos:{slotId:int[]}}` 写 `rooms.DORMITORY[slot].lockQueue`，旧形态 `{slotId,locked}` 写
+> `presetQueues[slot].locked`，未知槽位一律 fail-closed（空 delta）。`presetQueues` 缺失时必须**整体读改写**建表：
+> `PlayerState::set_value` 会把非整数 JSON 落成 Raw 字节叶子，先写空对象再写子路径会命中 `hits a non-object`。
+> `accelerateSolution`（202）在 `crates/dtnext-rules/src/manufacture.rs`：制造结算从 `accrue_manufacture` 拆出
+> `accrue_manufacture_with(&formula)` 供加速路径复用；`cost>0` 时 1 架无人机 = 180 秒 → 进度
+> `cost × 180 × (1 + buff.speed)`，按 `CostPoint` 折算产出并受 `remainSolutionCnt` 限制（不足则不扣不写）；
+> cost 缺省 → 立即完成 1 个方案、无人机消耗 `max(1, ceil(costPoint / max(1, 180×(1+speed))))`、写
+> `completeWorkTime=now`。契约 `contract-gen` 新增字段类型 `json` / `bool`（`serde_json::Value` / `bool`，accessor
+> `json`/`required_json`/`bool`/`required_bool`，`bool` 接受 true/false 与 0/1；这两类不支持 value 校验）。5 个写端点各占
+> 一个 WAL op（OP_CHANGE_PRESET_NAME=37 … OP_ACCELERATE_SOLUTION=41）。
+> 剩余 **13** 个 building POST 服务码（干员特殊化 upgradeSpecialization / completeUpgradeSpecialization，
+> 留言板与访客社交等依赖好友系统的端点）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 

@@ -46,9 +46,10 @@ use persist::{
     OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
 use persist::{
-    OP_ACCELERATE_ORDER, OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE,
-    OP_CONFIRM_PRIVATE_DORM_INTIMACY, OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER,
-    OP_DELIVERY_ORDER, OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY,
+    OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_PRESET_NAME,
+    OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE, OP_CONFIRM_PRIVATE_DORM_INTIMACY,
+    OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
+    OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_WORKSHOP_DECOMPOSITION,
 };
 
@@ -456,7 +457,50 @@ pub enum ShardRequest {
         furni_id: String,
         times: i64,
         reply: oneshot::Sender<ShardResult>,
-    },    /// 优雅关停：写最终快照、关闭日志后退出线程。
+    },
+    /// 模块 #2：/building/changePresetName（预设队列名称；WAL op=37）。
+    ChangePresetName {
+        uid: String,
+        now: i64,
+        slot_id: Option<String>,
+        name: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/saveDiyPresetSolution（WAL op=38）。
+    SaveDiyPresetSolution {
+        uid: String,
+        now: i64,
+        name: Option<String>,
+        solution_id: Option<i64>,
+        solution: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/changeDiySolution（WAL op=39）。
+    ChangeDiySolution {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        solution: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/editLockQueue（WAL op=40）。
+    EditLockQueue {
+        uid: String,
+        now: i64,
+        lock_pos: Option<serde_json::Value>,
+        slot_id: Option<String>,
+        locked: Option<bool>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/accelerateSolution（WAL op=41）。
+    AccelerateSolution {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        cost: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
 
@@ -1048,7 +1092,71 @@ fn run_shard(
             } => {
                 let out = worker.workshop_decomposition(&uid, now, &furni_id, times);
                 let _ = reply.send(out);
-            }            ShardRequest::Shutdown { reply } => {
+            }            ShardRequest::ChangePresetName {
+                uid,
+                now,
+                slot_id,
+                name,
+                reply,
+            } => {
+                let out = worker.change_preset_name(&uid, now, slot_id.as_deref(), name.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::SaveDiyPresetSolution {
+                uid,
+                now,
+                name,
+                solution_id,
+                solution,
+                reply,
+            } => {
+                let out = worker.save_diy_preset_solution(
+                    &uid,
+                    now,
+                    name.as_deref(),
+                    solution_id,
+                    &solution,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeDiySolution {
+                uid,
+                now,
+                room_slot_id,
+                solution,
+                reply,
+            } => {
+                let out = worker.change_diy_solution(&uid, now, &room_slot_id, &solution);
+                let _ = reply.send(out);
+            }
+            ShardRequest::EditLockQueue {
+                uid,
+                now,
+                lock_pos,
+                slot_id,
+                locked,
+                reply,
+            } => {
+                let out = worker.edit_lock_queue(
+                    &uid,
+                    now,
+                    lock_pos.as_ref(),
+                    slot_id.as_deref(),
+                    locked,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::AccelerateSolution {
+                uid,
+                now,
+                slot_id,
+                cost,
+                reply,
+            } => {
+                let out = worker.accelerate_solution(&uid, now, &slot_id, cost);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
                 requested_shutdown = true;
@@ -1762,6 +1870,106 @@ impl ShardWorker {
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.workshop_decomposition_response(furni_id, times, &furniture)
     }
+    /// 模块 #2：/building/changePresetName（预设队列名称写 building.presetQueues[slot].name）。
+    fn change_preset_name(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: Option<&str>,
+        name: Option<&str>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "name": name });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_PRESET_NAME, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_preset_name_response(slot_id, name)
+    }
+
+    /// 模块 #2：/building/saveDiyPresetSolution（写 building.diyPresetSolutions[key]）。
+    fn save_diy_preset_solution(
+        &mut self,
+        uid: &str,
+        now: i64,
+        name: Option<&str>,
+        solution_id: Option<i64>,
+        solution: &serde_json::Value,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "name": name,
+            "solutionId": solution_id,
+            "solution": solution,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &payload);
+        let furniture = self.furniture.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.save_diy_preset_solution_response(name, solution_id, solution, &furniture)
+    }
+
+    /// 模块 #2：/building/changeDiySolution（写房间 diySolution 并重算 comfort）。
+    fn change_diy_solution(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        solution: &serde_json::Value,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "roomSlotId": room_slot_id, "solution": solution });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_DIY_SOLUTION, &payload);
+        let furniture = self.furniture.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_diy_solution_response(room_slot_id, solution, &furniture)
+    }
+
+    /// 模块 #2：/building/editLockQueue（lockPos → rooms.DORMITORY[slot].lockQueue）。
+    fn edit_lock_queue(
+        &mut self,
+        uid: &str,
+        now: i64,
+        lock_pos: Option<&serde_json::Value>,
+        slot_id: Option<&str>,
+        locked: Option<bool>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "lockPos": lock_pos,
+            "slotId": slot_id,
+            "locked": locked,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EDIT_LOCK_QUEUE, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.edit_lock_queue_response(lock_pos, slot_id, locked)
+    }
+
+    /// 模块 #2：/building/accelerateSolution（无人机加速制造站方案）。
+    fn accelerate_solution(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: &str,
+        cost: Option<i64>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "cost": cost });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_ACCELERATE_SOLUTION, &payload);
+        let formula = {
+            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            player
+                .player
+                .get(&["building", "rooms", "MANUFACTURE", slot_id, "formulaId"])
+                .and_then(|value| value.as_str().map(str::to_string))
+                .and_then(|formula_id| self.manufact_formulas.get(&formula_id).cloned())
+        };
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.accelerate_solution_response(now, slot_id, cost, formula.as_ref())
+    }
+
     fn use_item(
         &mut self,
         uid: &str,
@@ -3114,7 +3322,103 @@ fn apply_record(
                     "replay workshopDecomposition failed; skipping (original request did not apply)"
                 );
             }
-        }        OP_EDIT_PRESET_QUEUE => {
+        }
+        OP_CHANGE_PRESET_NAME => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let slot_id = payload.get("slotId").and_then(serde_json::Value::as_str);
+            let name = payload.get("name").and_then(serde_json::Value::as_str);
+            if let Err(err) = dtnext_rules::change_preset_name(state, slot_id, name) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changePresetName failed; skipping"
+                );
+            }
+        }
+        OP_SAVE_DIY_PRESET_SOLUTION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let name = payload.get("name").and_then(serde_json::Value::as_str);
+            let solution_id = payload.get("solutionId").and_then(serde_json::Value::as_i64);
+            let solution = payload
+                .get("solution")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(err) =
+                dtnext_rules::save_diy_preset_solution(state, furniture, name, solution_id, &solution)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay saveDiyPresetSolution failed; skipping"
+                );
+            }
+        }
+        OP_CHANGE_DIY_SOLUTION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let room_slot_id = payload
+                .get("roomSlotId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let solution = payload
+                .get("solution")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(err) =
+                dtnext_rules::change_diy_solution(state, furniture, room_slot_id, &solution)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeDiySolution failed; skipping"
+                );
+            }
+        }
+        OP_EDIT_LOCK_QUEUE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let lock_pos = payload.get("lockPos");
+            let slot_id = payload.get("slotId").and_then(serde_json::Value::as_str);
+            let locked = payload.get("locked").and_then(serde_json::Value::as_bool);
+            if let Err(err) = dtnext_rules::edit_lock_queue(state, lock_pos, slot_id, locked) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay editLockQueue failed; skipping"
+                );
+            }
+        }
+        OP_ACCELERATE_SOLUTION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let cost = payload.get("cost").and_then(serde_json::Value::as_i64);
+            if let Err(err) =
+                dtnext_rules::accelerate_solution(state, formulas, slot_id, cost, record.ts)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay accelerateSolution failed; skipping"
+                );
+            }
+        }
+        OP_EDIT_PRESET_QUEUE => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
                 Err(err) => {
@@ -4457,6 +4761,138 @@ impl PlayerWorker {
             gzip: false,
         })
     }
+    /// 模块 #2：/building/changePresetName。
+    fn change_preset_name_response(
+        &mut self,
+        slot_id: Option<&str>,
+        name: Option<&str>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::change_preset_name(&mut self.player, slot_id, name)
+            .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            slot = outcome.slot_id,
+            name = outcome.name,
+            applied = outcome.applied,
+            "changePresetName"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_preset_name_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/saveDiyPresetSolution。
+    fn save_diy_preset_solution_response(
+        &mut self,
+        name: Option<&str>,
+        solution_id: Option<i64>,
+        solution: &serde_json::Value,
+        furniture: &FurnitureIndex,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::save_diy_preset_solution(
+            &mut self.player,
+            furniture,
+            name,
+            solution_id,
+            solution,
+        )
+        .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            key = outcome.key,
+            applied = outcome.applied,
+            unknown = outcome.unknown_furniture.len(),
+            invalid = outcome.invalid,
+            "saveDiyPresetSolution"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::save_diy_preset_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/changeDiySolution。
+    fn change_diy_solution_response(
+        &mut self,
+        room_slot_id: &str,
+        solution: &serde_json::Value,
+        furniture: &FurnitureIndex,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::change_diy_solution(&mut self.player, furniture, room_slot_id, solution)
+                .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            slot = outcome.slot_id,
+            applied = outcome.applied,
+            comfort = outcome.comfort,
+            "changeDiySolution"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_diy_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/editLockQueue。
+    fn edit_lock_queue_response(
+        &mut self,
+        lock_pos: Option<&serde_json::Value>,
+        slot_id: Option<&str>,
+        locked: Option<bool>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::edit_lock_queue(&mut self.player, lock_pos, slot_id, locked)
+            .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            applied = outcome.applied,
+            updated = outcome.updated,
+            "editLockQueue"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::edit_lock_queue_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/accelerateSolution。
+    fn accelerate_solution_response(
+        &mut self,
+        now: i64,
+        slot_id: &str,
+        cost: Option<i64>,
+        formula: Option<&ManufactFormula>,
+    ) -> ShardResult {
+        let outcome = match formula {
+            Some(formula) => dtnext_rules::accelerate_solution_with(
+                &mut self.player,
+                formula,
+                slot_id,
+                cost,
+                now,
+            ),
+            None => Ok(dtnext_rules::AccelerateSolutionOutcome {
+                slot_id: slot_id.to_string(),
+                ..dtnext_rules::AccelerateSolutionOutcome::default()
+            }),
+        }
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            slot = outcome.slot_id,
+            applied = outcome.applied,
+            drones = outcome.drone_cost,
+            produced = outcome.produced,
+            remain = outcome.remain,
+            "accelerateSolution"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::accelerate_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
     /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
     fn take_delta_part(&mut self) -> String {

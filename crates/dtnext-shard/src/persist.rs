@@ -80,6 +80,21 @@ pub const OP_SET_PRIVATE_DORM_OWNER: u16 = 21;
 /// 模块 #2：/building/cleanRoomSlot（payload = {roomSlotId}，ts=请求 now）。
 pub const OP_CLEAN_ROOM_SLOT: u16 = 22;
 
+/// 模块 #2：/building/changePresetName（payload = {slotId,name?}，ts=请求 now）。
+pub const OP_CHANGE_PRESET_NAME: u16 = 37;
+
+/// 模块 #2：/building/saveDiyPresetSolution（payload = {name?,solutionId?,solution}，ts=请求 now）。
+pub const OP_SAVE_DIY_PRESET_SOLUTION: u16 = 38;
+
+/// 模块 #2：/building/changeDiySolution（payload = {roomSlotId,solution}，ts=请求 now）。
+pub const OP_CHANGE_DIY_SOLUTION: u16 = 39;
+
+/// 模块 #2：/building/editLockQueue（payload = {lockPos?,slotId?,locked?}，ts=请求 now）。
+pub const OP_EDIT_LOCK_QUEUE: u16 = 40;
+
+/// 模块 #2：/building/accelerateSolution（payload = {slotId,cost?}，ts=请求 now）。
+pub const OP_ACCELERATE_SOLUTION: u16 = 41;
+
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

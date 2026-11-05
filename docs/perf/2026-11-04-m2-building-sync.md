@@ -1874,3 +1874,46 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
   家具分解是一次 map 查找 + 两次写入，不触碰 190KB building 的整段重编码。
 - 已知限制：真实存档三间贸易站都是 Lv3，`O_DIAMOND` 的站级门控（`< TradingStrategyUnlockLevel` 时忽略策略）
   无法在真实存档上触发，仅由规则层逻辑覆盖。
+
+## 第四十切片：自定义方案 / 预设队列 / 家具锁定 / 无人机加速（5 端点）
+
+第四十切片补齐「无需好友系统」的最后一批 building 端点：DIY 方案读写、预设队列改名/锁定、制造站无人机加速。
+参考实现集中在 `D:/develop/DoctorateTs/app/game/modules/building/logic/misc.ts`（changePresetName / editLockQueue /
+saveDiyPresetSolution）、`manufacture.ts:287`（changeDiySolution）与 `trading.ts:446`（accelerateSolution）。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/preset.rs`（新） | `change_preset_name`（写 `building.presetQueues[slot].name`）、`edit_lock_queue`（CS `lockPos` → `rooms.DORMITORY[slot].lockQueue`；旧形态 → `presetQueues[slot].locked`；未知槽位 fail-closed）；`preset_queues` / `slot_entry` 整体读改写（子路径写入会命中 Raw 非对象） |
+| `crates/dtnext-rules/src/diy.rs`（追加） | `change_diy_solution`（slot_36 → MEETING 只写方案；其余按 roomId 写 `diySolution` + `solution_comfort` 重算 `comfort`）、`save_diy_preset_solution`（key 规则、未知家具 fail-closed、坐标只留 x/y） |
+| `crates/dtnext-rules/src/manufacture.rs` | 拆出 `accrue_manufacture_with(&formula)`；新增 `accelerate_solution` / `accelerate_solution_with`：cost×180×(1+speed) 推进度、按 CostPoint 折算产出、缺省立即完成 1 个方案（无人机 `ceil(costPoint/per)`） |
+| `crates/dtnext-shard/src/lib.rs` | 5 个 `ShardRequest` 变体与 dispatch；5 个 worker 方法（先 `player_mut` 物化 → WAL → 规则层）；`apply_record` 5 个重放分支；accelerate 先取 `formulaId` 再 `manufact_formulas.get(...).cloned()` 避免整表借用冲突 |
+| `crates/dtnext-shard/src/persist.rs` | `OP_CHANGE_PRESET_NAME=37` … `OP_ACCELERATE_SOLUTION=41` |
+| `crates/dtnext-net/src/server.rs` | 5 个 Handler（EditLockQueue 把缺省 `Value::Null` 转 `Option`），parse 失败 400，`shard_reply(out, endpoint.status)` |
+| `tools/contract-gen/src/main.rs` + `crates/dtnext-contract/src/body.rs` | 新字段类型 `json` / `bool`（`serde_json::Value` / `bool`，accessor `json`/`required_json`/`bool`/`required_bool`；`bool` 接受 true/false 与 0/1，不支持 value 校验） |
+| `contracts/endpoints.json` | 53 → **58** 端点；5 条 `type_source:"internal"`；服务码覆盖 51 → **56**（building 46 → 51），`RESPONSE_COUNT` 49 → 54 |
+
+### 行为验证（真实存档 + 真实内容包 + 真实 HTTP）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `changePresetName` `{slotId:slot_25,name:测试一号}` | 202、`presetQueues.slot_25.name=测试一号` | 通过 |
+| `editLockQueue` `{lockPos:{slot_28:[0,1,3]}}` | 202、`rooms.DORMITORY.slot_28.lockQueue=[0,1,3]` | 通过 |
+| `editLockQueue` `{slotId:slot_28,locked:true}` / `{slotId:slot_99,locked:true}` | 202、`presetQueues.slot_28.locked=true` / 空 delta | 通过 |
+| `saveDiyPresetSolution` `{name:我的宿舍,solution:{wallPaper,floor,carpet[{coordinate:{x,y,dir}}]}}` | 202、`diyPresetSolutions["我的宿舍"]`（`coordinate` 只留 x/y） | 通过 |
+| `saveDiyPresetSolution` 未知家具 | 202、空 delta 且不落键 | 通过 |
+| `changeDiySolution` slot_28 / slot_36 | 200、comfort 5000→**570**（240+240+90）/ 只写 diySolution 不写 comfort | 通过 |
+| `accelerateSolution` slot_25 cost=3 | 202、labor 225→**222**、processPoint 2838.7→**3799.9** | 通过 |
+| `accelerateSolution` slot_25 无 cost | 202、14 架无人机、labor→**208**、remain 73→72、output 26→27、completeWorkTime=now | 通过 |
+| `accelerateSolution` cost=9999 / 未知房间 | 202、空 delta（不扣不写） | 通过 |
+| 5 种畸形 body / 无 secret | 400 BAD_REQUEST / 401 | 通过 |
+| kill -9 后同 WAL 重启（snapshot_interval_ms=0） | presetQueues、lockQueue、diyPresetSolutions、comfort 570、labor 208、remain 72、output 27、processPoint 0 逐值恢复 | 通过 |
+
+### 验证与成本
+
+- 手工验证（真实存档 + 真实内容包 + 真实 HTTP）：5 端点语义、comfort 与临时探针对拍、加速两条路径、恶意输入、WAL 崩溃重放。
+- `cargo build --workspace --all-targets` 0 warning；生成器 `contract-gen: up to date (58 endpoints, 348 service codes, 56 covered)`。
+- 成本：单次请求 1-3ms（冻结时钟、进程内分片往返）；方案/锁定/加速都只写叶子路径，不重编码 190KB building。
+- 已知取舍：`changeDiySolution` 的 comfort 只按 `FurnitureIndex` 求和（不校验家具是否拥有——参考实现同样不校验）；
+  `saveDiyPresetSolution` 未知家具选择静默 no-op（不落键），而非参考实现的 400 FURNITURE_UNKNOWN——可恢复的客户端输入不当作致命错误。

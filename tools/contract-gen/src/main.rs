@@ -323,6 +323,8 @@ enum FieldTy {
     I64,
     I64List,
     StringList,
+    Json,
+    Bool,
 }
 
 impl FieldTy {
@@ -333,6 +335,8 @@ impl FieldTy {
             "i64" => Ok(Self::I64),
             "i64-list" => Ok(Self::I64List),
             "string-list" => Ok(Self::StringList),
+            "json" => Ok(Self::Json),
+            "bool" => Ok(Self::Bool),
             other => bail!("unsupported body field type: {other}"),
         }
     }
@@ -342,6 +346,8 @@ impl FieldTy {
             Self::I64 => "i64",
             Self::I64List => "Vec<i64>",
             Self::StringList => "Vec<String>",
+            Self::Json => "serde_json::Value",
+            Self::Bool => "bool",
         };
         if !optional {
             return base;
@@ -351,6 +357,8 @@ impl FieldTy {
             Self::I64 => "Option<i64>",
             Self::I64List => "Option<Vec<i64>>",
             Self::StringList => "Option<Vec<String>>",
+            Self::Json => "serde_json::Value",
+            Self::Bool => "Option<bool>",
         }
     }
     fn as_str(self) -> &'static str {
@@ -360,6 +368,8 @@ impl FieldTy {
             Self::I64 => "i64",
             Self::I64List => "i64-list",
             Self::StringList => "string-list",
+            Self::Json => "json",
+            Self::Bool => "bool",
         }
     }
     fn accessor(self, required: bool) -> &'static str {
@@ -374,6 +384,10 @@ impl FieldTy {
             (Self::I64List, true) => "required_i64_list",
             (Self::StringList, false) => "string_list",
             (Self::StringList, true) => "required_string_list",
+            (Self::Json, false) => "json",
+            (Self::Json, true) => "required_json",
+            (Self::Bool, false) => "bool",
+            (Self::Bool, true) => "required_bool",
         }
     }
 }
@@ -648,6 +662,9 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
         }
         FieldTy::I64List | FieldTy::StringList => {
             bail!("body field {name} in {path} is a list; list checks are not supported yet");
+        }
+        FieldTy::Json | FieldTy::Bool => {
+            bail!("body field {name} in {path} has no supported value checks");
         }
     }
     if let (Some(min), Some(max)) = (check.min, check.max) {

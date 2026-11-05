@@ -653,13 +653,41 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     changeSaleSolution → `{strategy:"O_GOLD", stockLimit:8}`、deleteOrder 9→8 单、workshopDecomposition
     `furni_warehouse_storageshelf_01` ×2 → count 7→5、inventory.3401 26→36；重启后 WAL 重放（op 28-36）逐字恢复
     （含 stockLimit 仍为 8）；畸形 body 400 BAD_REQUEST、无 secret 401；首请求 18-39ms、稳态 2-3ms。
+- 第四十切片：自定义方案 / 预设队列 / 家具锁定 / 无人机加速 5 个端点（`dtnext-rules::diy` / `preset` / `manufacture`，
+  语义对齐 DoctorateTs `building/logic/misc.ts` / `manufacture.ts` / `trading.ts`）：
+  - `changePresetName`（202，body `{slotId,name}`）：写私服扩展元数据 `building.presetQueues[slotId].name`（slotId 缺失
+    no-op，name 缺省空串）；`editLockQueue`（202）两种形态——CS 形态 `{lockPos:{slotId:int[]}}` 写
+    `rooms.DORMITORY[slotId].lockQueue`（只对真实宿舍槽位，未知槽位跳过），旧形态 `{slotId,locked}` 写
+    `presetQueues[slotId].locked`（同样 fail-closed）；`presetQueues` 缺失时整体读改写建表——不能先建空对象再写子路径，
+    `PlayerState::set_value` 会把非整数 JSON 落成 Raw 字节叶子，子路径写入会命中 `hits a non-object`；
+  - `saveDiyPresetSolution`（202，body `{solutionId,name,thumbnail,solution}`）：key = `name ?? String(solutionId)`，
+    家具 id 必须命中 `building_data.CustomData.Furnitures`（空串/null 放行，未知家具 no-op 不落键），清洗后只保留
+    `{wallPaper,floor,carpet?,other?}` 且摆放项 `coordinate` 只留 `{x,y}`（客户端会带 `dir`）；
+  - `changeDiySolution`（**200**，body `{roomSlotId,solution}`）：slot_36 是会客室 → 只写 `rooms.MEETING[slot].diySolution`
+    不重算 comfort；其它槽位按 `roomSlots[slot].roomId` 找房间，写 `diySolution` 并按 `FurnitureIndex::solution_comfort`
+    （墙纸/地板/carpet[].id/other[].id）重算 `comfort`；同值重复空 delta；
+  - `accelerateSolution`（202，body `{slotId,cost}`）：房间不存在/未开工/无配方/配方未知/无人机不足/计划耗尽一律空 delta；
+    `cost>0` 时 1 架无人机 = 180 秒 → 进度 `cost × 180 × (1 + buff.speed)`，按 costPoint 折算产出（受 remainSolutionCnt
+    限制）；cost 缺省 → 立即完成 1 个方案、无人机消耗 `max(1, ceil(costPoint / (180×(1+speed))))` 并写
+    `completeWorkTime=now`。制造结算从 `accrue_manufacture` 拆出 `accrue_manufacture_with(&formula)`，加速路径直接复用；
+  - 契约 53 → **58** 端点：`contract-gen` 新增字段类型 `json` / `bool`（`serde_json::Value` / `bool`，accessor
+    `json`/`required_json`/`bool`/`required_bool`，其中 `bool` 接受 true/false 与 0/1），生成 5 个 handler / 请求体 /
+    `*_body`，客户端服务码覆盖 51 → **56** 个（building 64 个里已实现 46 → **51** 个），`RESPONSE_COUNT` 49 → 54；
+  - WAL：新 op `OP_CHANGE_PRESET_NAME=37` … `OP_ACCELERATE_SOLUTION=41`（5 个写端点各一 op，ts=请求 now）；
+  - 验证：真实存档（labor 225 / slot_25 制造槽 processPoint 2838.7 / slot_28 宿舍 comfort 5000）——changePresetName
+    `presetQueues.slot_25.name="测试一号"`、editLockQueue lockPos → `slot_28.lockQueue=[0,1,3]`、旧形态 `locked=true`、
+    未知槽位 202 空 delta；saveDiyPresetSolution `diyPresetSolutions["我的宿舍"]` 清洗掉坐标 `dir`、未知家具空 delta 不落键；
+    changeDiySolution slot_28 comfort 5000→**570**（临时探针对拍：壁纸 240 + 地板 240 + 地毯 90）、slot_36 只写方案无 comfort；
+    accelerateSolution cost3 → labor 225→**222**、processPoint 2838.7→**3799.9**；无 cost → 14 架无人机、labor→**208**、
+    remain 73→72、output 26→27、completeWorkTime=1700000000；cost 9999（不足）与未知房间 202 空 delta；畸形 body 400
+    BAD_REQUEST、无 secret 401；kill -9 后用同一 WAL 重启（snapshot_interval_ms=0，只有 WAL）逐值恢复 presetQueues /
+    lockQueue / diyPresetSolutions / comfort 570 / labor 208 / remain 72 / output 27 / processPoint 0；
+    单次 1-3ms（冻结时钟、进程内分片往返）。
 
-- 尚未做：其余房间交互端点——自定义方案读写（changeDiySolution / saveDiyPresetSolution）、干员特殊化
-  （upgradeSpecialization / completeUpgradeSpecialization）、加速（accelerateSolution）、预设队列换名/锁定
-  （changePresetName / editLockQueue，参考实现属私服扩展）、留言板与访客社交（confirmMessageBoardReward /
-  getMessageBoardContent / getOthersMessageBoardContent / getRecentVisitors / sendEmoji / startInfoShare /
-  getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等，参考实现共 64 个 building
-  POST 服务码，现已实现 46 个（剩 18 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
+- 尚未做：干员特殊化（upgradeSpecialization / completeUpgradeSpecialization）、留言板与访客社交
+  （confirmMessageBoardReward / getMessageBoardContent / getOthersMessageBoardContent / getRecentVisitors / sendEmoji /
+  startInfoShare / getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等（依赖好友系统），
+  参考实现共 64 个 building POST 服务码，现已实现 51 个（剩 13 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1234,6 +1262,12 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `changeSaleSolution`/`deleteOrder`（并且 `accrue_trading` 不再重写 stockLimit）、家具 `workshopDecomposition`
   （产物缺省 30012×2）；WAL OP_GAIN_INTIMACY=28 … OP_WORKSHOP_DECOMPOSITION=36，服务码覆盖 40→51
   （building 35→46）；真实存档逐端点验证 + 重启重放一致
+- [x] 第四十切片（M2：自定义方案/预设队列/家具锁定/无人机加速）：5 个端点 —— 方案读写
+  `changeDiySolution`（200，slot_36 会客室只写方案不重算 comfort，其余槽位按家具表重算 comfort）/ `saveDiyPresetSolution`
+  （key = name ?? String(solutionId)，未知家具 no-op，坐标只留 x/y）、预设队列 `changePresetName` / `editLockQueue`
+  （lockPos → 宿舍 `lockQueue`，旧形态 → `presetQueues[].locked`，均 fail-closed）、`accelerateSolution`
+  （cost×180×(1+speed) 推进度，缺省立即完成 1 个方案）；WAL OP_CHANGE_PRESET_NAME=37 … OP_ACCELERATE_SOLUTION=41，
+  服务码覆盖 51→56（building 46→51）；真实存档逐端点验证（comfort 5000→570、labor 225→208）+ 重启 WAL 重放一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1242,8 +1276,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：其余房间交互端点（战车 diy 方案/特殊化/换策略、社交访客与留言板、预设队列换名/锁定
-  changePresetName/editLockQueue 等私服扩展）→ 事件驱动缓存失效
+- [ ] M2 后续：干员特殊化（upgradeSpecialization/completeUpgradeSpecialization）与依赖好友系统的留言板/访客社交
+  → 事件驱动缓存失效
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），

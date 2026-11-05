@@ -14,6 +14,7 @@ pub mod item;
 pub mod labor;
 pub mod manufacture;
 pub mod mood;
+pub mod preset;
 pub mod reset;
 pub mod resource_points;
 pub mod room;
@@ -27,7 +28,10 @@ pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
-pub use diy::{upgrade_diy_level, DiyLevelOutcome};
+pub use diy::{
+    change_diy_solution, save_diy_preset_solution, upgrade_diy_level, ChangeDiyOutcome, DiyLevelOutcome,
+    SavePresetOutcome,
+};
 pub use furniture::{
     decompose_furniture, load_furniture_index, DecomposeReject, DecompositionOutcome,
     FurnitureIndex, FurnitureInfo,
@@ -65,6 +69,9 @@ pub use mood::{
     ControlProjection, DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
     DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
 };
+pub use preset::{
+    change_preset_name, edit_lock_queue, LockQueueOutcome, PresetNameOutcome,
+};
 pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
 pub use resource_points::{
     apply_resource_point_projection, apply_transformations, resource_point_produce,
@@ -73,7 +80,9 @@ pub use resource_points::{
 };
 pub use room_speed::apply_room_speed_projection;
 pub use manufacture::{
-    accrue_manufacture, change_manufacture_solution, load_manufact_formulas, settle_manufacture,
+    accrue_manufacture, accrue_manufacture_with, accelerate_solution, accelerate_solution_with,
+    change_manufacture_solution, load_manufact_formulas,
+    settle_manufacture, AccelerateSolutionOutcome,
     ChangeSolutionOutcome, ManufactCost, ManufactFormula, ManufactureAccrual, SettleOutcome,
     MANUFACT_INPUT_CAPACITY,
 };

@@ -778,6 +778,105 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ChangePresetName => {
+            let Some(req) =
+                dtnext_contract::request::BuildingDIYRenamePresetSolutionRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let slot_id = req.slot_id.or_else(|| req.solution_id.map(|value| value.to_string()));
+            let name = req.name.or(req.preset_name);
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangePresetName {
+                uid: uid_for_shard,
+                now,
+                slot_id,
+                name,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SaveDiyPresetSolution => {
+            let Some(req) =
+                dtnext_contract::request::BuildingDIYSavePresetSolutionRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SaveDiyPresetSolution {
+                uid: uid_for_shard,
+                now,
+                name: req.name,
+                solution_id: req.solution_id,
+                solution: req.solution,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeDiySolution => {
+            let Some(req) =
+                dtnext_contract::request::BuildingDIYChangeDIYSolutionRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeDiySolution {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                solution: req.solution,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::EditLockQueue => {
+            let Some(req) =
+                dtnext_contract::request::BuildingSaveDormLockRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let lock_pos = if req.lock_pos.is_null() {
+                None
+            } else {
+                Some(req.lock_pos)
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditLockQueue {
+                uid: uid_for_shard,
+                now,
+                lock_pos,
+                slot_id: req.slot_id,
+                locked: req.locked,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::AccelerateSolution => {
+            let Some(req) =
+                dtnext_contract::request::BuildingManufactLaborAccelRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AccelerateSolution {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                cost: req.cost,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()
