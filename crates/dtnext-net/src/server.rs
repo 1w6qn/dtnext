@@ -2395,6 +2395,267 @@ async fn handle(
                 ),
             ))
         }
+        Handler::QuestSquadFormation => {
+            let Some(req) = dtnext_contract::request::SquadFormationRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let Some(squad_id) = req
+                .squad_id
+                .as_deref()
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let slots = req.slots;
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SquadFormation {
+                uid: uid_for_shard,
+                now,
+                squad_id,
+                slots,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestChangeSquadName => {
+            let Some(req) = dtnext_contract::request::ChangeSquadNameRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let Some(squad_id) = req
+                .squad_id
+                .as_deref()
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let name = req.name;
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSquadName {
+                uid: uid_for_shard,
+                now,
+                squad_id,
+                name,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestGetAssistList => {
+            let Some(req) = dtnext_contract::request::GetAssistListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let profession = req.profession;
+            let friends = state.social().read(|social| social.friends(&uid));
+            let friend_ids: Vec<String> = friends.iter().map(|friend| friend.uid.clone()).collect();
+            // 候选账号：好友 → 其它已登记账号 → 自己；每个候选带是否好友与备注名。
+            let mut candidates: Vec<(String, bool, Option<String>)> = Vec::new();
+            for friend in &friends {
+                let alias = if friend.alias.is_empty() {
+                    None
+                } else {
+                    Some(friend.alias.clone())
+                };
+                candidates.push((friend.uid.clone(), true, alias));
+            }
+            let registered: Vec<String> =
+                state.social().read(|social| social.players.keys().cloned().collect());
+            for other in registered {
+                if other == uid || friend_ids.contains(&other) {
+                    continue;
+                }
+                candidates.push((other, false, None));
+            }
+            if !friend_ids.contains(&uid) {
+                candidates.push((uid.clone(), true, None));
+            }
+            candidates.truncate(20);
+            let uids: Vec<String> = candidates.iter().map(|(id, _, _)| id.clone()).collect();
+            let profiles = social_profiles(&state, &uids).await.unwrap_or_default();
+            let mut parsed: Vec<Option<serde_json::Value>> = Vec::with_capacity(uids.len());
+            for raw in &profiles {
+                parsed.push(serde_json::from_slice(raw).ok());
+            }
+            // 一次性查所有候选助战干员的职业（缺包时全部 null → 空列表）。
+            let mut char_ids: Vec<String> = Vec::new();
+            for profile in parsed.iter().flatten() {
+                let Some(list) = profile.get("assistCharList").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                for entry in list {
+                    let Some(char_id) = entry.get("charId").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    if !char_ids.iter().any(|known| known == char_id) {
+                        char_ids.push(char_id.to_string());
+                    }
+                }
+            }
+            let professions: Vec<Option<String>> = if char_ids.is_empty() {
+                Vec::new()
+            } else {
+                match send_to_shard(&state, &uid, |reply| ShardRequest::QuestCharProfessions {
+                    char_ids: char_ids.clone(),
+                    reply,
+                })
+                .await
+                {
+                    Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).unwrap_or_default(),
+                    _ => return Ok(service_unavailable()),
+                }
+            };
+            let mut assist_list: Vec<serde_json::Value> = Vec::new();
+            let mut used_char_ids: Vec<String> = Vec::new();
+            for (index, profile) in parsed.iter().enumerate() {
+                if assist_list.len() >= 6 {
+                    break;
+                }
+                let (candidate_uid, is_friend, alias) = &candidates[index];
+                let Some(profile) = profile else {
+                    continue;
+                };
+                let Some(list) = profile.get("assistCharList").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                for (slot, entry) in list.iter().enumerate() {
+                    let Some(char_id) = entry.get("charId").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let Some(position) = char_ids.iter().position(|known| known == char_id) else {
+                        continue;
+                    };
+                    let matches = professions
+                        .get(position)
+                        .and_then(|value| value.as_deref())
+                        .map(|value| value == profession.as_str())
+                        .unwrap_or(false);
+                    if !matches || used_char_ids.iter().any(|known| known == char_id) {
+                        continue;
+                    }
+                    used_char_ids.push(char_id.to_string());
+                    assist_list.push(serde_json::json!({
+                        "uid": candidate_uid,
+                        "nickName": profile_text(profile, "nickName"),
+                        "nickNumber": profile_text(profile, "nickNumber"),
+                        "level": profile_i64(profile, "level"),
+                        "avatar": profile.get("avatar").cloned().unwrap_or(serde_json::Value::Null),
+                        "aliasName": alias,
+                        "isFriend": is_friend,
+                        "canRequestFriend": !is_friend,
+                        "powerScore": 200,
+                        "lastOnlineTime": profile_i64(profile, "lastOnlineTime"),
+                        "assistSlotIndex": slot,
+                        "assistCharList": profile
+                            .get("assistCharList")
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!([])),
+                    }));
+                    break;
+                }
+            }
+            let list_json = serde_json::to_vec(&assist_list)
+                .unwrap_or_else(|_| b"[]".to_vec());
+            tracing::info!(entries = assist_list.len(), "getAssistList");
+            Ok(json_ok(dtnext_contract::response::quest_get_assist_list_body(
+                &list_json,
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::QuestUnlockStageFog => {
+            let Some(_req) = dtnext_contract::request::UnlockStageFogRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(dtnext_contract::response::quest_unlock_stage_fog_body(
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::QuestUnlockHideStage => {
+            let Some(req) = dtnext_contract::request::UnlockHideStageRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UnlockHideStage {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestFinishStoryStage => {
+            let Some(req) = dtnext_contract::request::FinishStoryStageRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::FinishStoryStage {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestGetCowLevelReward => {
+            let Some(req) = dtnext_contract::request::GetCowLevelRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetCowLevelReward {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestGetMainlineRecordRewards => {
+            let Some(req) =
+                dtnext_contract::request::GetMainlineRecordRewardsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let now = clock.server_time_seconds();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::GetMainlineRecordRewards {
+                    uid: uid_for_shard,
+                    now,
+                    stage_ids: req.stage_id,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestGetMainlineCache => {
+            let Some(_req) = dtnext_contract::request::GetMainlineCacheRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetMainlineCache {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

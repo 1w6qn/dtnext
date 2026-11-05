@@ -1210,6 +1210,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 压缩比与 CPU 的取舍可用级别调节：zlib-rs L2 是 24,587B / 278µs（更小 12%、慢约 110µs），当前选 L1 以 CPU 优先。
 > HTTP 层验证：`/building/sync` 与 `/account/syncData` 的 gzip 响应经 zlib `gunzip` 后与 identity 逐字节一致。
 
+> 第五十七切片补任务域（quest 9/13）。规则层新增 `quest.rs`：编队（`squadFormation`/`changeSquadName`，实例存在性校验、
+> 槽位归一化为 `{charInstId,skillIndex,currentEquip}`）、关卡存在性（`StageTable.Stages`，fail-closed）、隐藏关
+> （`dungeon.hideStages[id].unlock=1`）、剧情首通（state=3 + `SixStarDisplayRewardList`，缺字段回退 DIAMOND 4002×1，
+> 已通关幂等不发奖）、牛关（`S_extraInfo[0].Rewards`，物品类型以 ItemTable 为准，任一缺定义整批拒发且不写已领标记）、
+> 主线节点（`zone_table.ZoneRecordGroupedData`：bind 关卡全部 state≥1 且至少一条在请求集合才发 `RecordReward` 并写
+> `mainline.record[recordId]=1`）、主线缓存（发 `mainline.cache` 后置 `[]`）。参考实现里 `unlockStageFog` 是 no-op，本实现同口径。
+> getAssistList 走「好友 → 其它已登记账号 → 自己」候选队列（上限 20），按名片 `assistCharList` 取首个匹配职业的干员、
+> charId 去重、最多 6 条；职业查询是新的只读分片请求 `QuestCharProfessions`（内容包静态数据，不物化玩家）。
+> WAL 新增 7 个可重放 op（`OP_SQUAD_FORMATION=89` … `OP_GET_MAINLINE_RECORD_REWARDS=95`）；`unlockStageFog` 不写 WAL。
+> 不做 `battleStart`/`battleFinish`（无战斗内核）与 `saveBattleReplay`/`getBattleReplay`（依赖 `battleStart` 的账号侧战斗登记）。
+> 已知取舍：剧情首通的解锁链 `scanUnlockChain` 未实现（`unlockStages` 恒空）；`getAssistList` 的洗牌与
+> `starFriendAssistList/allowAskTs` 不下发；新关卡必须逐叶子写（`set_value(Value::Object)` 会落成 Raw 叶子，
+> 之后按嵌套路径读取会失败）。契约 131 → **140** 端点（`RESPONSE_COUNT` 124 → 133）。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

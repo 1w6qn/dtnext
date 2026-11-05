@@ -910,3 +910,24 @@ pub const OP_WORKSHOP_DECOMPOSITION: u16 = 36;
 
 /// 模块 #6：邮件附件发放（payload = {items:[{type,id,count}]}，ts=请求 now）。
 pub const OP_GRANT_MAIL_ITEMS: u16 = 88;
+
+/// 模块 #8：/quest/squadFormation（payload = {squadId,slots}）。
+pub const OP_SQUAD_FORMATION: u16 = 89;
+
+/// 模块 #8：/quest/changeSquadName（payload = {squadId,name}）。
+pub const OP_CHANGE_SQUAD_NAME: u16 = 90;
+
+/// 模块 #8：/quest/unlockHideStage（payload = {stageId}）。
+pub const OP_UNLOCK_HIDE_STAGE: u16 = 91;
+
+/// 模块 #8：/quest/finishStoryStage（payload = {stageId}，ts=请求 now）。
+pub const OP_FINISH_STORY_STAGE: u16 = 92;
+
+/// 模块 #8：/quest/getMainlineCache（payload 为空，ts=请求 now）。
+pub const OP_GET_MAINLINE_CACHE: u16 = 93;
+
+/// 模块 #8：/quest/getCowLevelReward（payload = {stageId}，ts=请求 now）。
+pub const OP_GET_COW_LEVEL_REWARD: u16 = 94;
+
+/// 模块 #8：/quest/getMainlineRecordRewards（payload = {stageIds:[...]}，ts=请求 now）。
+pub const OP_GET_MAINLINE_RECORD_REWARDS: u16 = 95;
