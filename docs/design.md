@@ -1193,6 +1193,17 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：邮件库与玩家存档不同源，极端崩溃窗口（标记已落盘、发放未落盘）仍可能丢一封邮件的附件；
 > `mailCollection/getList`（收藏品归档）未实现。
 
+> 第五十五切片做 building/sync tick 的常数因子优化（服务码/端点不变）。剖析（instrumented release、实时 1Hz）：tick 0.6-1.2ms
+> （AP 240-300µs、信赖收集 40µs + 循环 95µs）、building 整分区编码 218-430µs、tail 70-200µs、gzip 370-620µs。
+> 状态层新增 `Val::Float(f64)`（`from_json` 对非整数 `Number` 落 Float 而非 Raw，`write_f64` 与旧 `serde_json` 输出逐字节一致），
+> `get_f64` 直接走 `f64_at`（不再构造 `Value`），新增 `set_f64`/`Obj::{leaf_f64,set_leaf_f64,leaf_str,entries_mut}`、
+> `encoded_eq` 零分配快路径；`PlayerState::advance_char_ap`/`favor_stamp`/`add_favor_point` 把「逐人克隆对象再读改写」
+> 换成一次遍历 `entries_mut`；`building::tick` 把 `mark_partition_whole("building")` 提到函数开头，tick 内约 800 次
+> 逐标量写入不再记录脏路径。效果：AP 阶段 240-300 → **71-90µs（约 3.5×）**；与旧二进制对拍（3 个冻结时刻 × 8 个响应，
+> 含 kill -9 后 WAL 重放）**24/24 逐字节一致**；实时 buildingSync p50 1.66→**1.35ms**、p99 17.49→**15.02ms**，
+> 冻结混合 49,843→**52,765 rps**。已知取舍：信任分片内 tick 一定会重建整个 building 分区（所以开头就标 whole），
+> 其它调用方（如重放）若只想局部标脏需自行 `mark_partition_whole`；编码子树缓存仍未做。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
@@ -1206,9 +1217,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 
 building/sync 是例外：客户端为渲染房间倒计时会按 `event.building` 每秒级轮询，而每次 tick 都要跑完整被动结算
 （312 干员 AP + 48 信赖）并重新编码 190KB building。第四十五切片消除 tick 深拷贝（2.9-5.6ms → 约 1.5ms）；
-第四十八切片把信赖的三张 String HashSet 换成逐人查键、delta 改成单遍装配后，实测约 **1.2-1.6ms/玩家/秒** ⇒
-**单分片线程约 600-700 玩家 @1Hz 轮询**（4 分片 ≈ 2,400-2,800；实时 1000 req/s 混合 500 玩家实测 buildingSync
-p50 1.66ms / p99 17.49ms，失败 0）。后续：事件驱动失效 + 按分区缓存编码（每秒 197KB 全量 building 编码仍是固有大头）。
+第四十八切片把信赖的三张 String HashSet 换成逐人查键、delta 改成单遍装配后约 1.2-1.6ms；第五十五切片再把
+AP/信赖换成状态层批量遍历、浮点叶子类型化，实测约 **1.0-1.4ms/玩家/秒** ⇒
+**单分片线程约 700-800 玩家 @1Hz 轮询**（4 分片 ≈ 2,800-3,200；实时 1000 req/s 混合 500 玩家实测 buildingSync
+p50 1.35ms / p99 15.02ms，失败 0）。后续：事件驱动失效 + 按分区缓存编码（每秒 197KB 全量 building 编码仍是固有大头）。
 
 ### 12.3 基准设计
 

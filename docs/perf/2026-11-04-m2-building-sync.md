@@ -2842,3 +2842,64 @@ debug 二进制 + Node fetch 20 次 p50（含客户端开销）：`getMetaInfoLi
   参考实现用 `recentClaims` 回滚同一窗口，本项目只覆盖「分片明确返回错误/不可达」的情况。
 - 种子邮件是运营 `sendMail` 的静态替身：不支持按条件/时间发放活动邮件（需要运营接口时再加 admin 命令）。
 - `mailCollection/getList`（收藏品归档）未实现：依赖归档配置表，留待后续。
+
+## 第五十五切片：building/sync tick 常数因子（类型化浮点 + 批量遍历）
+
+### 1. 剖析（optimization 前，instrumented release、真实时钟 1Hz）
+
+| 阶段 | 耗时 | 说明 |
+| --- | --- | --- |
+| tick 合计 | 0.6-1.2ms | labor 8µs + AP 240-300µs + 信赖收集 40µs + 信赖循环 95µs + 贸易/房间倒计时/训练 |
+| building 整分区编码 | 218-430µs | `append_partition_json` 直接追加原始分区 JSON |
+| tail（其它脏分区 delta） | 70-200µs | 稳态只有 troop 小路径，约 4KB |
+| gzip | 370-620µs | 仅客户端带 `Accept-Encoding`；`Compression::fast()` 已是 level 1 |
+
+结论：tick 仍是最大项（AP+信赖约 0.35ms），编码与 gzip 其次。本轮只做低风险的常数因子（不改响应语义），
+编码子树缓存留到后续切片。
+
+### 2. 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-state/src/slots.rs` | `Val` 新增 `Float(f64)`；`from_json` 的 Number 分支「`as_i64` 且规范化 → Int，否则 `is_f64()` → Float，其余 Raw」；`write_f64` 用 `serde_json::to_writer`（与旧路径逐字节一致）；新增 `as_f64/from_f64/f64_at/leaf_f64/set_leaf_f64/leaf_str/entries_mut`；`encoded_eq` 加 Int/Int、Raw/Raw、Float/Float 零分配快路径 |
+| `crates/dtnext-state/src/lib.rs` | `get_f64` 直接 `f64_at`（不再构造 `Value` + 解析）；新增 `set_f64`、`set_leaf`（`set_value` 的实体）、`advance_char_ap(ts,max_ap)`、`favor_stamp(inst,ts)`、`add_favor_point(inst,gain)`；`mark_dirty` 收 `&[&str]`，整分区脏时零分配 |
+| `crates/dtnext-rules/src/accrue.rs` | `accrue_char_ap` 一行委托 `advance_char_ap`；`accrue_favor` 循环改用 `favor_stamp`/`add_favor_point`；f64 写入改 `set_f64` |
+| `crates/dtnext-shard/src/building.rs` | `tick` 开头 `mark_partition_whole("building")`（原在结尾），约 800 次逐标量写入不再记脏路径 |
+
+### 3. 效果（同一 instrumented release）
+
+- AP 阶段 **240-300µs → 71-90µs（约 3.5×）**（100-170µs 为噪声尖峰）；tick 里最大的一块减少约 0.17ms；
+- 信赖循环仍约 95µs（每目标约 2µs）、building 编码 218-430µs、tail 70-200µs、gzip 370-620µs 未变——下一刀应落在编码缓存。
+
+### 4. 等价性（禁测试政策下用旧/新二进制对拍）
+
+- `git stash push -- crates/dtnext-state crates/dtnext-rules crates/dtnext-shard` 构建基线 `tmp/base55.exe`，
+  `git stash pop` 后构建优化版 `tmp/new55.exe`；
+- Node 脚本（同真实存档种子、`snapshot_interval_ms=0`、各 tag 独立 log/social/mail）对 3 个冻结时刻
+  **1700000000 / 1700000007 / 1700003600** 各跑 8 个响应：building/sync ×3、account/syncData、charBuild/setDefaultSkill、
+  user/changeSecretary、kill -9 后同一 WAL 重启的 syncData 与 building/sync；
+- 结果 **24/24 逐字节一致**（building/sync 192,499B、syncData 1,321,432B、重放 1,321,413B）。
+  首轮 T0 出现差异（`event.building` 与 syncData 长度不同），根因是更早失败轮次残留的 WAL 目录被启动重放；
+  每轮先删 `<tag>-log` 与 social/mail 文件后全绿。
+
+### 5. 负载
+
+| 场景 | 前 | 后 |
+| --- | --- | --- |
+| 实时 500 玩家 1Hz（`-RealTime -Rate 1000`）buildingSync p50 | 1.66ms | **1.35ms** |
+| 同上 p99 | 17.49ms | **15.02ms** |
+| 同上 syncData p99 | 20.05ms | 19.65ms |
+| 冻结混合（`config/bench-m2-mixed.json`） | 49,843 rps | **52,765 rps** |
+| 冻结 buildingSync p99 / syncData p99 | 2.96 / 3.26ms | **2.69 / 3.05ms** |
+
+失败请求均为 0，冻结门槛（p99 ≤20ms）通过。
+
+### 6. 取舍与教训
+
+- 只优化了常数因子，响应字节与语义未变；`Val::Float` 让「整数 JSON 保持 Int、浮点保持 Float」，因此
+  `set_f64` 写 `0.0` 与旧路径写入的 `0.0` 编码一致（`encoded_eq` 的同值不写也保持一致——Float/Float 用 `to_bits` 比较）。
+- `mark_partition_whole` 提到 `tick` 开头：tick 本来就会重建整个 building 分区，提前标脏省掉约 800 次脏路径分配；
+  代价是 tick 期间任何局部写入都被整分区覆盖（对本函数语义无损）。
+- 剖析时 `eprintln!` 会污染外层计时（sync tick 出现 10ms 级虚高），只看内层阶段值。
+- PowerShell `Start-Process -PassThru` 在同一脚本二次启动服务时返回 null；改用 Node `child_process.spawn` + SIGKILL
+  后对拍稳定（杀进程后等 400-600ms 再起同端口）。

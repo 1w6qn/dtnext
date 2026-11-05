@@ -34,6 +34,9 @@ pub fn tick(
     trading: &TradingConstants,
     ts: i64,
 ) -> Result<bool> {
+    // 本端点恒下发完整 building：先标 whole，tick 内的逐标量写入就不再记录脏路径
+    // （每 tick 约 800 次写入，省掉这些路径字符串分配与哈希）。
+    player.mark_partition_whole("building");
     let accrual = accrue_passive(player, constants, ts)?;
     // 贸易站订单按时间模型逐笔生成（与 _accrueTrading 同序：被动项之后、房间倒计时之前）。
     let trading_accrual = accrue_trading(player, trading, ts)?;
@@ -110,8 +113,6 @@ pub fn tick(
         changed = true;
     }
 
-    // building/sync 的 delta 恒带完整 building（客户端渲染各房间倒计时所需）。
-    player.mark_partition_whole("building");
     Ok(changed)
 }
 

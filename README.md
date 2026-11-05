@@ -997,11 +997,38 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     syncData 状态核对、缺 mailId / 类型不符 / 无 secret → 400/401；kill -9 后同一 WAL 重启（`pending_records=7`）
     金币/物质/钻石与邮件库状态逐值不变（重放不重复发奖）；
   - 延迟：debug + Node fetch p50 `getMetaInfoList` 1.33ms、`listMailBox` 1.29ms（含客户端开销）。
+- 第五十五切片：building/sync tick 常数因子（状态层类型化浮点叶子 + AP/信赖批量遍历；实时口径 buildingSync
+  p50 **1.66 → 1.35ms**、p99 **17.49 → 15.02ms**）：
+  - 剖析（临时 `eprintln!` + `DTNEXT_PROF`，release、实时时钟、1Hz）：tick 0.6-1.2ms（AP 240-300µs、信赖收集 40µs +
+    循环 95µs、labor 8µs）、building 整分区编码 218-430µs、tail（troop 脏路径 delta 约 4KB）70-200µs、
+    gzip 370-620µs（客户端要求压缩时，`Compression::fast()` 已是 level 1）；tick 仍是最大项，先做低风险常数因子，
+    编码子树缓存留后续；
+  - 浮点类型化（`crates/dtnext-state/src/slots.rs`/`lib.rs`）：`Val` 新增 `Float(f64)` 变体——`from_json` 的 `Number`
+    分支先试 `as_i64`+规范化，否则 `is_f64()` 落 Float，其余维持 Raw 字节叶子；编码走 `write_f64`
+    （`serde_json::to_writer`，与旧 `to_vec(Value::Number)` 逐字节一致）；`get_f64` 改为 `f64_at` 直接取值
+    （不再每次构造 `Value` 再解析 JSON），新增 `set_f64`、`Obj::{f64_at,leaf_f64,set_leaf_f64,leaf_str,entries_mut}`，
+    `encoded_eq` 增加 Int/Int、Raw/Raw、Float/Float 零分配快路径（Int↔Float 才写临时缓冲）；
+  - 批量遍历（`crates/dtnext-state/src/lib.rs`）：`advance_char_ap(ts,max_ap)` 一次遍历 `building.chars` 完成 312 人
+    AP 结算（返回值与旧语义一致），`favor_stamp`/`add_favor_point` 取代「逐人克隆对象 → 读改写」；
+    `set_value` 抽出 `set_leaf(Val)`、`mark_dirty` 收 `&[&str]` 且整分区脏时零分配；
+    `crates/dtnext-shard/src/building.rs` 的 `tick` 把 `mark_partition_whole("building")` 从结尾提到开头，
+    tick 内约 800 次逐标量写入不再记录脏路径；
+  - 效果：AP 阶段 **240-300 → 71-90µs（约 3.5×）**，tick 里最大的一块削掉约 0.17ms；信赖循环（~95µs）、
+    building 编码、tail 与 gzip 未变；
+  - 等价性：`git stash` 构建基线二进制与优化版对拍（同真实存档种子 / snapshot=0 / 3 个冻结时刻
+    1700000000、1700000007、1700003600 × 8 个响应：building/sync×3、syncData、setDefaultSkill、changeSecretary、
+    kill -9 后同一 WAL 重放的 syncData + building/sync），**24/24 逐字节一致**
+    （192,499B building/sync、1,321,432B syncData、重放 1,321,413B）；首轮差异是残留 WAL 目录被启动重放污染，
+    清理 log 目录后全绿；
+  - 负载：实时 `-Mix config/bench-m2-realtime.json -RealTime -Rate 1000`（500 玩家 1Hz）buildingSync
+    p50 1.66→**1.35ms**、p99 17.49→**15.02ms**、syncData p99 19.65ms、syncStatus p99 11.91ms、failed 0；
+    冻结 `-Mix config/bench-m2-mixed.json` **49,843 → 52,765 rps**、buildingSync p99 **2.69ms**、
+    syncData p99 **3.05ms**、failed 0。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；
   覆盖清单见
   `scripts/contract.ps1 -Report`（**130/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
-  （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
+  （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
   （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）、user 域剩余端点（多为 SDK 会话类
   auth/login/register/sms/phone/idcard/agreement，另有 checkIn / receiveTeamCollectionReward /
@@ -1639,6 +1666,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十二切片（M2：模组 setEquipment/unlockEquipment/upgradeEquipment，charBuild 18/24）——模组条件/任务/材料扣费与等级上限语义，契约 113→116 端点、服务码覆盖 112→115；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
 - [x] 第五十三切片（M2：主页/背景/低电量/音效语言/界面配置/在线心跳 10 端点）——display_meta_table 白名单与界面配置同步语义，契约 116→126 端点、服务码覆盖 115→125；真实存档验证 51 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
 - [x] 第五十四切片（M2：邮件 5 端点）——独立邮件库 + 种子模板 + 领取两阶段与失败回滚，契约 126→131 端点、服务码覆盖 125→130；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=7）不重复发奖
+- [x] 第五十五切片（M2：性能，building/sync tick 常数因子）——状态层类型化浮点叶子 + AP/信赖批量遍历，AP 阶段 3.5×；旧新二进制对拍 24/24 逐字节一致；实时 buildingSync p50 1.35 / p99 15.02ms、冻结 52,765 rps
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1646,7 +1674,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   （重放幂等，被动结算随 building/sync 记录重放）+ 状态层强制 delta
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
-- [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 building/sync 成本 ≈1.2-1.6ms（tick ~0.8ms + delta ~0.35ms + body/gzip）；500 玩家 1 次/秒 buildingSync p50 1.66ms / p99 17.49ms；1000 req/s 混合 500 玩家 failed 0
+- [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 building/sync 成本 ≈1.0-1.4ms（tick ~0.6ms + delta ~0.35ms + body/gzip）；500 玩家 1 次/秒 buildingSync p50 1.35ms / p99 15.02ms；1000 req/s 混合 500 玩家 failed 0
 - [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务进度事件（领取端点已实现，进度推进事件尚未 emit）
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与

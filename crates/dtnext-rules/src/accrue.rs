@@ -144,49 +144,10 @@ fn recover_labor(
 
 /// 干员心情（AP）：ap += elapsed × changeScale，clamp 到 [0, 8640000]。
 ///
-/// 读路径全部走标量叶子（不克隆整个 building.chars：真实存档 312 人 / 76 KB，
-/// 每次 tick 克隆一次要 1.3-1.8 ms，是本阶段最大的固定成本）。
+/// 走状态层的批量快通道（一次遍历 building.chars 条目，避免逐人 5 层路径解析）。
 /// 返回 (推进了 lastApAddTime 的人数, AP 实际上升的人数)。
 pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
-    let Some(keys) = player.object_keys(&["building", "chars"]) else {
-        return Ok((0, 0));
-    };
-    let ts_f = ts as f64;
-    let mut advanced = 0usize;
-    let mut recovered = 0usize;
-    for inst_id in keys {
-        let inst = inst_id.as_str();
-        let last = player
-            .get_f64(&["building", "chars", inst, "lastApAddTime"])
-            .unwrap_or(ts_f);
-        let elapsed = ts_f - last;
-        if elapsed <= 0.0 {
-            continue;
-        }
-        if player.set_value(
-            &["building", "chars", inst, "lastApAddTime"],
-            Value::from(ts_f),
-        )? {
-            advanced += 1;
-        }
-        let scale = player
-            .get_f64(&["building", "chars", inst, "changeScale"])
-            .unwrap_or(0.0);
-        if scale == 0.0 {
-            continue;
-        }
-        let before = player
-            .get_f64(&["building", "chars", inst, "ap"])
-            .unwrap_or(0.0);
-        let after = (before + elapsed * scale).clamp(0.0, MAX_CHAR_AP);
-        if after > before {
-            recovered += 1;
-        }
-        if after != before {
-            player.set_value(&["building", "chars", inst, "ap"], Value::from(after))?;
-        }
-    }
-    Ok((advanced, recovered))
+    Ok(player.advance_char_ap(ts as f64, MAX_CHAR_AP))
 }
 
 /// 干员信赖：在岗（roomSlots）+ 助战（assist）干员按 basicFavorPerDay/24h 累积，
@@ -239,18 +200,11 @@ fn accrue_favor(
     for inst in targets {
         let inst_key = inst.to_string();
         let inst_str = inst_key.as_str();
-        if !player.contains(&["building", "chars", inst_str]) {
+        // 读旧基准并刷新 lastFavorAddTime；None = 不在 building.chars。
+        let Some((last, _)) = player.favor_stamp(inst_str, ts_f) else {
             continue;
-        }
-        let last = player
-            .get_f64(&["building", "chars", inst_str, "lastFavorAddTime"])
-            .unwrap_or(ts_f);
+        };
         let elapsed = ts_f - last;
-        // 无论是否有增量都推进基准（参考实现同样处理）。
-        player.set_value(
-            &["building", "chars", inst_str, "lastFavorAddTime"],
-            Value::from(ts_f),
-        )?;
         if elapsed <= 0.0 {
             continue;
         }
@@ -258,31 +212,9 @@ fn accrue_favor(
         if gain <= 0.0 {
             continue;
         }
-        if !player.contains(&["troop", "chars", inst_str]) {
+        // 累加 troop.chars / troop.charGroup 的 favorPoint；不在 troop.chars 则跳过。
+        if !player.add_favor_point(inst_str, gain) {
             continue;
-        }
-        let char_id = player
-            .get_str(&["troop", "chars", inst_str, "charId"])
-            .unwrap_or_default();
-        let favor = player
-            .get_f64(&["troop", "chars", inst_str, "favorPoint"])
-            .unwrap_or(0.0);
-        player.set_value(
-            &["troop", "chars", inst_str, "favorPoint"],
-            Value::from(favor + gain),
-        )?;
-        if char_id.is_empty() {
-            updated += 1;
-            continue;
-        }
-        if player.contains(&["troop", "charGroup", char_id.as_str()]) {
-            let group_favor = player
-                .get_f64(&["troop", "charGroup", char_id.as_str(), "favorPoint"])
-                .unwrap_or(0.0);
-            player.set_value(
-                &["troop", "charGroup", char_id.as_str(), "favorPoint"],
-                Value::from(group_favor + gain),
-            )?;
         }
         updated += 1;
     }
@@ -355,20 +287,20 @@ pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccr
         let completed = max_point > 0.0 && after >= max_point;
         // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。
         let progress = if completed { max_point } else { after };
-        player.set_value(
+        player.set_f64(
             &["building", "rooms", "TRAINING", slot_id.as_str(), "trainee", "processPoint"],
-            Value::from(progress),
+            progress,
         )?;
         if completed {
-            player.set_value(
+            player.set_i64(
                 &["building", "rooms", "TRAINING", slot_id.as_str(), "trainee", "state"],
-                Value::from(2),
+                2,
             )?;
             out.rooms_completed += 1;
         }
-        player.set_value(
+        player.set_i64(
             &["building", "rooms", "TRAINING", slot_id.as_str(), "lastUpdateTime"],
-            Value::from(ts),
+            ts,
         )?;
         out.rooms_advanced += 1;
     }
