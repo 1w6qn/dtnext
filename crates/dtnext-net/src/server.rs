@@ -1961,6 +1961,107 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::UpgradeChar => {
+            let Some(req) = dtnext_contract::request::UpgradeCharRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let exp_mats = match parse_exp_mats(&req.exp_mats) {
+                Some(mats) => mats,
+                None => return Ok(bad_request()),
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeChar {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                exp_mats,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::EvolveChar => {
+            let Some(req) = dtnext_contract::request::EvolveCharRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EvolveChar {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                dest_evolve_phase: req.dest_evolve_phase,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::EvolveCharUseItem => {
+            let Some(req) =
+                dtnext_contract::request::EvolveCharUseItemRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EvolveCharUseItem {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                item_id: req.item_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UpgradeCharLevelMaxUseItem => {
+            let Some(req) =
+                dtnext_contract::request::UpgradeCharLevelMaxUseItemRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeCharLevelMaxUseItem {
+                    uid: uid_for_shard,
+                    now,
+                    char_inst_id: req.char_inst_id,
+                    item_id: req.item_id,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UpgradeSpecializedSkillUseItem => {
+            let Some(req) = dtnext_contract::request::UpgradeSpecializedSkillUseItemRequest::parse(
+                &body,
+            )
+            .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let Some(skill_index) = req.skill_index else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(
+                &state,
+                &uid,
+                |reply| ShardRequest::UpgradeSpecializedSkillUseItem {
+                    uid: uid_for_shard,
+                    now,
+                    char_inst_id: req.char_inst_id,
+                    skill_index,
+                    item_id: req.item_id,
+                    reply,
+                },
+            )
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());
@@ -2309,6 +2410,29 @@ fn unauthorized() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::MISSING_SECRET)
 }
 
+/// 解析 upgradeChar 的 expMats（`[{id,count}]`；非数组视为畸形，返回 None）。
+fn parse_exp_mats(value: &serde_json::Value) -> Option<Vec<(String, i64)>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    let items = value.as_array()?;
+    let mut out: Vec<(String, i64)> = Vec::new();
+    for item in items {
+        let id = item.get("id").and_then(serde_json::Value::as_str)?;
+        let count = item
+            .get("count")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        if count <= 0 {
+            continue;
+        }
+        match out.iter_mut().find(|(existing, _)| existing == id) {
+            Some((_, total)) => *total += count,
+            None => out.push((id.to_string(), count)),
+        }
+    }
+    Some(out)
+}
 /// 把分片结果写成 HTTP 响应（成功状态码取自契约表：200 普通 / 202 building 批量端点）。
 fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
     let success = if status == 202 {

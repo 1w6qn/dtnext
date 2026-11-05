@@ -161,6 +161,16 @@ pub const OP_BATCH_SET_CHAR_VOICE_LAN: u16 = 70;
 /// 模块 #5：/char/changeMarkStar（payload {set}）。
 pub const OP_CHANGE_MARK_STAR: u16 = 71;
 
+/// 模块 #6：/charBuild/upgradeChar（payload {charInstId,expMats}）。
+pub const OP_UPGRADE_CHAR: u16 = 72;
+/// 模块 #6：/charBuild/evolveChar（payload {charInstId,destEvolvePhase}）。
+pub const OP_EVOLVE_CHAR: u16 = 73;
+/// 模块 #6：/charBuild/evolveCharUseItem（payload {charInstId,itemId}）。
+pub const OP_EVOLVE_CHAR_USE_ITEM: u16 = 74;
+/// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（payload {charInstId,itemId}）。
+pub const OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM: u16 = 75;
+/// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（payload {charInstId,skillIndex,itemId}）。
+pub const OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM: u16 = 76;
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

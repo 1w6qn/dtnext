@@ -1,0 +1,684 @@
+//! charBuild 养成进阶端点（切片 51）：等级提升 / 精英化 / 三种直升券。
+//!
+//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts：
+//! - upgradeChar：经验卡按 item_table.ExpItems 的 GainExp 折算经验；升级阈值与金币来自
+//!   gamedata_const 的 CharacterExpMap / CharacterUpgradeCostMap（按精英阶段取行），阶段等级上限
+//!   取 character_table.Phases[phase].MaxLevel；经验卡即使已满级也会被消耗（溢出经验清零）；
+//! - evolveChar：目标阶段必须高于当前、当前阶段满级、EvolveCost 材料与 EvolveGoldCost[星级][目标-1]
+//!   金币足额；成功后写 evolvePhase / level=1 / exp=0，精二换默认皮 #2，并校正技能解锁与模组占位；
+//! - evolveCharUseItem：VOUCHER_ELITE_II_* 直升券（尾号 - 1 必须等于干员星级索引）直接精二；
+//! - upgradeCharLevelMaxUseItem：VOUCHER_LEVELMAX_* 升到当前阶段等级上限并清空经验；
+//! - upgradeSpecializedSkillUseItem：VOUCHER_SKILL_SPECIALLEVELMAX_* 把已解锁技能专精直接置 3。
+//!
+//! 规则拒绝（实例缺失/未满级/材料或金币不足/道具家族或稀有度不匹配/技能未解锁）一律空增量，
+//! 保持服务端 2xx + 空 delta 的口径；只读内容包表、写 troop.chars 与 status.gold。
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Map, Value};
+
+use crate::char_ops::{
+    char_id_of, char_i64, char_object, costs_affordable, pay_costs, set_char_value, CharCostItem,
+    CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
+};
+use crate::RuleError;
+
+/// gamedata_const 的表名与根类名（升级曲线 / 精英化金币）。
+pub const GAME_DATA_TABLE: &str = "gamedata_const";
+pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
+/// item_table 的表名与容器（经验卡 gainExp / 物品类型）。
+pub const ITEM_TABLE: &str = "item_table";
+pub const ITEMS_CONTAINER: &str = "Items";
+pub const EXP_ITEMS_CONTAINER: &str = "ExpItems";
+/// uniequip_table 的表名与模组容器（精英化后校正模组占位）。
+pub const UNIEQUIP_TABLE: &str = "uniequip_table";
+pub const EQUIP_DICT_CONTAINER: &str = "EquipDict";
+/// 龙门币物品 id 与类型名。
+pub const GOLD_ITEM: &str = "4001";
+pub const GOLD_TYPE: &str = "GOLD";
+/// 三种直升券的 ItemType 前缀。
+pub const VOUCHER_ELITE_II: &str = "VOUCHER_ELITE_II_";
+pub const VOUCHER_LEVELMAX: &str = "VOUCHER_LEVELMAX_";
+pub const VOUCHER_SPECIALLEVELMAX: &str = "VOUCHER_SKILL_SPECIALLEVELMAX_";
+
+/// 养成进阶操作的统一结果（响应只有 delta，changed 用于空增量判定与日志）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GrowthOutcome {
+    /// 是否真的写了状态（false = 空增量）。
+    pub changed: bool,
+    /// 参与的干员实例（日志用，-1 = 无法定位）。
+    pub char_inst_id: i64,
+}
+
+impl GrowthOutcome {
+    fn empty(char_inst_id: i64) -> Self {
+        Self {
+            changed: false,
+            char_inst_id,
+        }
+    }
+
+    fn done(char_inst_id: i64) -> Self {
+        Self {
+            changed: true,
+            char_inst_id,
+        }
+    }
+}
+
+/// 升级曲线（按精英阶段分行）与精英化金币表。
+struct ConstMaps {
+    exp: Vec<Vec<i64>>,
+    gold: Vec<Vec<i64>>,
+    evolve_gold: Vec<Vec<i64>>,
+}
+
+fn const_maps(package: &Package) -> Option<ConstMaps> {
+    let root = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?;
+    Some(ConstMaps {
+        exp: root.int_lists("CharacterExpMap")?,
+        gold: root.int_lists("CharacterUpgradeCostMap")?,
+        evolve_gold: root.int_lists("EvolveGoldCost")?,
+    })
+}
+
+fn row_value(rows: &[Vec<i64>], phase: i64, index: i64) -> Option<i64> {
+    if phase < 0 || index < 0 {
+        return None;
+    }
+    rows.get(phase as usize)?.get(index as usize).copied()
+}
+
+/// 星级索引（Rarity 枚举值，TIER_1 = 0 … TIER_6 = 5）。
+fn rarity_index(package: &Package, char_id: &str) -> Option<i64> {
+    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    record.i64("Rarity").filter(|value| *value >= 0)
+}
+
+/// 某精英阶段的等级上限（character_table.Phases[phase].MaxLevel）。
+fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> {
+    if phase < 0 {
+        return None;
+    }
+    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let phases = record.list("Phases")?;
+    phases.table(phase as usize)?.i64("MaxLevel").filter(|value| *value > 0)
+}
+
+/// 某阶段精英化所需金币（EvolveGoldCost[星级][目标阶段 - 1]；-1 表示该星级无此阶段）。
+fn evolve_gold(package: &Package, char_id: &str, dest_phase: i64) -> Option<i64> {
+    if dest_phase < 1 {
+        return None;
+    }
+    let rarity = rarity_index(package, char_id)?;
+    let maps = const_maps(package)?;
+    row_value(&maps.evolve_gold, rarity, dest_phase - 1).filter(|value| *value >= 0)
+}
+
+/// 某阶段升到下一级所需经验（CharacterExpMap[phase][level - 1]；-1 表示不存在）。
+fn level_exp(maps: &ConstMaps, phase: i64, level: i64) -> Option<i64> {
+    row_value(&maps.exp, phase, level - 1).filter(|value| *value >= 0)
+}
+
+/// 某阶段从 level 升到 level+1 的金币（CharacterUpgradeCostMap[phase][level - 1]）。
+fn level_gold(maps: &ConstMaps, phase: i64, level: i64) -> Option<i64> {
+    row_value(&maps.gold, phase, level - 1).filter(|value| *value >= 0)
+}
+
+/// 经验卡的经验值（item_table.ExpItems[id].GainExp；缺失/非法 → None）。
+fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
+    package
+        .record(ITEM_TABLE, EXP_ITEMS_CONTAINER, item_id)?
+        .i64("GainExp")
+        .filter(|value| *value > 0)
+}
+
+/// 物品类型名（item_table.Items[id].ItemType 枚举名）。
+fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
+    let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
+    let value = record.i64("ItemType").unwrap_or(0);
+    package
+        .enum_name(ITEM_TYPE_ENUM, value)
+        .map(str::to_string)
+}
+
+/// 直升券校验：ItemType 必须是 family 前缀，且尾号 - 1 等于干员星级索引。
+fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) -> bool {
+    let Some(ty) = item_type_name(package, item_id) else {
+        return false;
+    };
+    let Some(rest) = ty.strip_prefix(family) else {
+        return false;
+    };
+    // 尾号是单个十进制数字（1-5 对应 TIER_1..TIER_5），取家族前缀后的最后一个字符。
+    rest.chars()
+        .last()
+        .and_then(|ch| ch.to_digit(10))
+        .map(|digit| digit as i64 - 1 == rarity)
+        .unwrap_or(false)
+}
+
+/// 技能官方解锁表（skillId + 解锁所需精英阶段）。
+fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
+    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
+        return Vec::new();
+    };
+    let Some(skills) = record.list("Skills") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for index in 0..skills.len() {
+        let Some(skill) = skills.table(index) else {
+            continue;
+        };
+        let Some(skill_id) = skill.str("SkillId") else {
+            continue;
+        };
+        let phase = skill
+            .table("InitialUnlockCond")
+            .or_else(|| skill.table("UnlockCond"))
+            .and_then(|cond| cond.i64("Phase"))
+            .unwrap_or(0)
+            .max(0);
+        out.push((skill_id.to_string(), phase));
+    }
+    out
+}
+
+/// 按官服线校正干员技能：保留已有 state/specializeLevel/completeUpgradeTime，按阶段校正 unlock，
+/// 补齐缺失技能并按官方顺序重排，最后校正 defaultSkillIndex（有技能时指向已解锁技能）。
+fn reconcile_skills(
+    state: &mut PlayerState,
+    package: &Package,
+    char_inst_id: i64,
+    char_id: &str,
+) -> Result<bool, RuleError> {
+    let Some(char) = char_object(state, char_inst_id) else {
+        return Ok(false);
+    };
+    let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
+    let official = official_skills(package, char_id);
+    let existing: Vec<Map<String, Value>> = char
+        .get("skills")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|entry| entry.as_object().cloned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let official_ids: Vec<&str> = official.iter().map(|(id, _)| id.as_str()).collect();
+    let mut kept: Vec<Map<String, Value>> = existing
+        .iter()
+        .filter(|entry| {
+            let id = entry.get("skillId").and_then(Value::as_str).unwrap_or("");
+            let specialized = entry
+                .get("specializeLevel")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let training = entry.get("state").and_then(Value::as_i64).unwrap_or(0);
+            official_ids.contains(&id) || specialized > 0 || training == 1
+        })
+        .cloned()
+        .collect();
+    let mut ordered: Vec<Map<String, Value>> = Vec::with_capacity(official.len());
+    for (skill_id, phase) in &official {
+        let mut entry = kept
+            .iter()
+            .position(|item| item.get("skillId").and_then(Value::as_str) == Some(skill_id))
+            .map(|index| kept.remove(index))
+            .unwrap_or_else(|| {
+                json!({
+                    "skillId": skill_id,
+                    "unlock": 0,
+                    "state": 0,
+                    "specializeLevel": 0,
+                    "completeUpgradeTime": -1
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+            });
+        let expected = if *phase <= evolve { 1 } else { 0 };
+        if entry.get("unlock").and_then(Value::as_i64) != Some(expected) {
+            entry.insert("unlock".to_string(), json!(expected));
+        }
+        ordered.push(entry);
+    }
+    ordered.extend(kept);
+    let new_skills = Value::Array(ordered.iter().map(|item| Value::Object(item.clone())).collect());
+    let old_skills = char.get("skills").cloned().unwrap_or(Value::Null);
+    let mut changed = false;
+    if new_skills != old_skills {
+        changed |= set_char_value(state, char_inst_id, "skills", new_skills)?;
+    }
+    let current_default = char_i64(&char, "defaultSkillIndex");
+    if ordered.is_empty() {
+        if current_default.is_some_and(|value| value != -1) {
+            changed |= set_char_value(state, char_inst_id, "defaultSkillIndex", json!(-1))?;
+        }
+        return Ok(changed);
+    }
+    let first_unlocked = ordered
+        .iter()
+        .position(|item| item.get("unlock").and_then(Value::as_i64) == Some(1))
+        .unwrap_or(0) as i64;
+    let valid_default = current_default.is_some_and(|value| {
+        value >= 0
+            && (value as usize) < ordered.len()
+            && ordered[value as usize]
+                .get("unlock")
+                .and_then(Value::as_i64)
+                == Some(1)
+    });
+    if !valid_default {
+        changed |= set_char_value(state, char_inst_id, "defaultSkillIndex", json!(first_unlocked))?;
+    }
+    Ok(changed)
+}
+
+/// 单个模组的占位校正信息。
+struct EquipInfo {
+    uid: String,
+    show_phase: i64,
+    free_unlock: bool,
+}
+
+/// 干员模组列表（扫描 uniequip_table.EquipDict 按 CharId 归属；顺序按索引键序，确定性）。
+fn char_equips(package: &Package, char_id: &str) -> Vec<EquipInfo> {
+    let Some(keys) = package.keys(UNIEQUIP_TABLE, EQUIP_DICT_CONTAINER) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for uid in keys {
+        let Some(record) = package.record(UNIEQUIP_TABLE, EQUIP_DICT_CONTAINER, &uid) else {
+            continue;
+        };
+        if record.str("CharId") != Some(char_id) {
+            continue;
+        }
+        let show_phase = record
+            .i64("ShowEvolvePhase")
+            .map(|value| value.max(0))
+            .unwrap_or(2);
+        let free_unlock = record.i64("UnlockEvolvePhase").unwrap_or(0) <= 0
+            && record.i64("UnlockLevel").unwrap_or(0) <= 0;
+        out.push(EquipInfo {
+            uid,
+            show_phase,
+            free_unlock,
+        });
+    }
+    out
+}
+
+/// 按官服线校正模组占位：补齐缺失条目、按 ShowEvolvePhase 校正 hide、精二且无条件解锁的置
+/// locked=0，并在精二后把 currentEquip 指向首个已解锁模组。阿米娅整条跳过（模组挂在异格模板下）。
+fn reconcile_equips(
+    state: &mut PlayerState,
+    package: &Package,
+    char_inst_id: i64,
+    char_id: &str,
+) -> Result<bool, RuleError> {
+    if char_id == "char_002_amiya" {
+        return Ok(false);
+    }
+    let Some(char) = char_object(state, char_inst_id) else {
+        return Ok(false);
+    };
+    let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
+    let infos = char_equips(package, char_id);
+    if infos.is_empty() {
+        return Ok(false);
+    }
+    let mut equip: Map<String, Value> = char
+        .get("equip")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut changed = false;
+    for info in &infos {
+        let entry = equip
+            .entry(info.uid.clone())
+            .or_insert_with(|| json!({ "hide": 1, "locked": 1, "level": 1 }));
+        if !entry.is_object() {
+            *entry = json!({ "hide": 1, "locked": 1, "level": 1 });
+        }
+        let target_hide = if evolve >= info.show_phase { 0 } else { 1 };
+        if entry.get("hide").and_then(Value::as_i64) != Some(target_hide) {
+            entry["hide"] = json!(target_hide);
+            changed = true;
+        }
+        let locked = entry.get("locked").and_then(Value::as_i64).unwrap_or(1);
+        if locked != 0 && evolve >= info.show_phase && info.free_unlock {
+            entry["locked"] = json!(0);
+            changed = true;
+        }
+    }
+    if changed {
+        changed |= set_char_value(state, char_inst_id, "equip", Value::Object(equip.clone()))?;
+    }
+    if evolve >= 2 {
+        let unlocked = equip
+            .iter()
+            .find(|(_, value)| value.get("locked").and_then(Value::as_i64) == Some(0))
+            .map(|(uid, _)| uid.clone());
+        if let Some(uid) = unlocked {
+            let current = char.get("currentEquip").and_then(Value::as_str).map(str::to_string);
+            let current_ok = current.as_deref().is_some_and(|value| {
+                equip
+                    .get(value)
+                    .and_then(|entry| entry.get("locked"))
+                    .and_then(Value::as_i64)
+                    == Some(0)
+            });
+            if !current_ok {
+                changed |= set_char_value(state, char_inst_id, "currentEquip", json!(uid))?;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// /charBuild/upgradeChar：喂经验卡升级（经验/金币按阶段曲线结算）。
+pub fn upgrade_char(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    exp_mats: &[(String, i64)],
+) -> Result<GrowthOutcome, RuleError> {
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包缺失，无法读取升级曲线"));
+    };
+    let Some(char) = char_object(state, char_inst_id) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let Some(char_id) = char_id_of(&char) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
+    let Some(max_level) = phase_max_level(package, &char_id, phase) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let Some(maps) = const_maps(package) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    // 经验卡聚合（同一 id 多次出现合并），并折算总经验。
+    let mut cards: Vec<(String, i64)> = Vec::new();
+    let mut exp_total = 0i64;
+    for (item_id, count) in exp_mats {
+        if *count <= 0 {
+            continue;
+        }
+        if let Some(gain) = exp_item_gain(package, item_id) {
+            exp_total += gain * count;
+        }
+        match cards.iter_mut().find(|(id, _)| id == item_id) {
+            Some((_, total)) => *total += count,
+            None => cards.push((item_id.clone(), *count)),
+        }
+    }
+    let mut level = char_i64(&char, "level").unwrap_or(1).max(1);
+    if level > max_level {
+        level = max_level;
+    }
+    let mut exp = char_i64(&char, "exp").unwrap_or(0).max(0) + exp_total;
+    let mut gold = 0i64;
+    if level >= max_level {
+        // 已满级：经验卡照常消耗，溢出经验清零，不产生金币。
+        exp = 0;
+    } else {
+        while level < max_level {
+            let Some(need) = level_exp(&maps, phase, level) else {
+                break;
+            };
+            if exp < need {
+                break;
+            }
+            let Some(cost) = level_gold(&maps, phase, level) else {
+                break;
+            };
+            exp -= need;
+            gold += cost;
+            level += 1;
+        }
+        if level >= max_level {
+            level = max_level;
+            exp = 0;
+        }
+    }
+    // 先校验经验卡与金币足额，再一次性扣费，避免半途失败。
+    for (item_id, count) in &cards {
+        if state.inventory_count(item_id) < *count {
+            return Ok(GrowthOutcome::empty(char_inst_id));
+        }
+    }
+    let have_gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
+    if gold > 0 && have_gold < gold {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    for (item_id, count) in &cards {
+        state.inventory_add(item_id, -count)?;
+    }
+    if gold > 0 {
+        state.set_i64(&["status", "gold"], have_gold - gold)?;
+    }
+    let level_changed = level != char_i64(&char, "level").unwrap_or(0);
+    let exp_changed = exp != char_i64(&char, "exp").unwrap_or(0);
+    if level_changed {
+        set_char_value(state, char_inst_id, "level", json!(level))?;
+    }
+    if exp_changed || level_changed {
+        set_char_value(state, char_inst_id, "exp", json!(exp))?;
+    }
+    reconcile_skills(state, package, char_inst_id, &char_id)?;
+    Ok(GrowthOutcome::done(char_inst_id))
+}
+
+/// /charBuild/evolveChar：精英化（满级 + 材料/金币校验后升阶）。
+pub fn evolve_char(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    dest_evolve_phase: i64,
+) -> Result<GrowthOutcome, RuleError> {
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包缺失，无法读取精英化配置"));
+    };
+    let Some(char) = char_object(state, char_inst_id) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let Some(char_id) = char_id_of(&char) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let current_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
+    if dest_evolve_phase <= current_phase || dest_evolve_phase < 1 {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let Some(phases) = record.list("Phases") else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    if dest_evolve_phase as usize >= phases.len() {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    let Some(phase_cap) = phases
+        .table(current_phase as usize)
+        .and_then(|phase| phase.i64("MaxLevel"))
+        .filter(|value| *value > 0)
+    else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let level = char_i64(&char, "level").unwrap_or(1);
+    if level < phase_cap {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    let mut costs: Vec<CharCostItem> = Vec::new();
+    if let Some(list) = phases
+        .table(dest_evolve_phase as usize)
+        .and_then(|phase| phase.list("EvolveCost"))
+    {
+        for index in 0..list.len() {
+            let Some(item) = list.table(index) else {
+                continue;
+            };
+            let id = item.str("Id").unwrap_or_default().to_string();
+            let ty = package
+                .enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0))
+                .unwrap_or("MATERIAL")
+                .to_string();
+            let count = item.i64("Count").unwrap_or(0);
+            if count <= 0 || id.is_empty() {
+                continue;
+            }
+            match costs.iter_mut().find(|cost| cost.id == id && cost.ty == ty) {
+                Some(cost) => cost.count += count,
+                None => costs.push(CharCostItem { id, ty, count }),
+            }
+        }
+    }
+    let Some(gold) = evolve_gold(package, &char_id, dest_evolve_phase) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    if gold > 0 {
+        costs.push(CharCostItem {
+            id: GOLD_ITEM.to_string(),
+            ty: GOLD_TYPE.to_string(),
+            count: gold,
+        });
+    }
+    if !costs_affordable(state, &costs) {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    pay_costs(state, &costs)?;
+    set_char_value(state, char_inst_id, "evolvePhase", json!(dest_evolve_phase))?;
+    set_char_value(state, char_inst_id, "level", json!(1))?;
+    set_char_value(state, char_inst_id, "exp", json!(0))?;
+    if dest_evolve_phase >= 2 {
+        set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
+    }
+    reconcile_skills(state, package, char_inst_id, &char_id)?;
+    reconcile_equips(state, package, char_inst_id, &char_id)?;
+    Ok(GrowthOutcome::done(char_inst_id))
+}
+
+/// 直升券的公共准备：实例、星级、道具家族与稀有度匹配、库存至少 1 件。
+fn prepare_voucher(
+    state: &mut PlayerState,
+    package: &Package,
+    char_inst_id: i64,
+    item_id: &str,
+    family: &str,
+) -> Option<(Map<String, Value>, String)> {
+    let char = char_object(state, char_inst_id)?;
+    let char_id = char_id_of(&char)?;
+    let rarity = rarity_index(package, &char_id)?;
+    if !voucher_matches(package, item_id, family, rarity) {
+        return None;
+    }
+    if state.inventory_count(item_id) < 1 {
+        return None;
+    }
+    Some((char, char_id))
+}
+
+/// /charBuild/evolveCharUseItem：精二直升券（VOUCHER_ELITE_II_*）。
+pub fn evolve_char_use_item(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    item_id: &str,
+) -> Result<GrowthOutcome, RuleError> {
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包缺失，无法校验证书"));
+    };
+    let Some((char, char_id)) =
+        prepare_voucher(state, package, char_inst_id, item_id, VOUCHER_ELITE_II)
+    else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let phase = char_i64(&char, "evolvePhase").unwrap_or(0);
+    if phase >= 2 {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    state.inventory_add(item_id, -1)?;
+    set_char_value(state, char_inst_id, "evolvePhase", json!(2))?;
+    set_char_value(state, char_inst_id, "level", json!(1))?;
+    set_char_value(state, char_inst_id, "exp", json!(0))?;
+    set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
+    reconcile_skills(state, package, char_inst_id, &char_id)?;
+    reconcile_equips(state, package, char_inst_id, &char_id)?;
+    Ok(GrowthOutcome::done(char_inst_id))
+}
+
+/// /charBuild/upgradeCharLevelMaxUseItem：满级直升券（VOUCHER_LEVELMAX_*）。
+pub fn upgrade_char_level_max_use_item(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    item_id: &str,
+) -> Result<GrowthOutcome, RuleError> {
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包缺失，无法校验证书"));
+    };
+    let Some((char, char_id)) =
+        prepare_voucher(state, package, char_inst_id, item_id, VOUCHER_LEVELMAX)
+    else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
+    let Some(max_level) = phase_max_level(package, &char_id, phase) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    state.inventory_add(item_id, -1)?;
+    set_char_value(state, char_inst_id, "level", json!(max_level))?;
+    set_char_value(state, char_inst_id, "exp", json!(0))?;
+    Ok(GrowthOutcome::done(char_inst_id))
+}
+
+/// /charBuild/upgradeSpecializedSkillUseItem：专精直升券（VOUCHER_SKILL_SPECIALLEVELMAX_*）。
+pub fn upgrade_specialized_skill_use_item(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    skill_index: i64,
+    item_id: &str,
+) -> Result<GrowthOutcome, RuleError> {
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包缺失，无法校验证书"));
+    };
+    let Some((char, _char_id)) =
+        prepare_voucher(state, package, char_inst_id, item_id, VOUCHER_SPECIALLEVELMAX)
+    else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let mut skills = char
+        .get("skills")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if skill_index < 0 || skill_index as usize >= skills.len() {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    let Some(skill) = skills[skill_index as usize].as_object_mut() else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    if skill.get("unlock").and_then(Value::as_i64).unwrap_or(0) != 1 {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    if skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0) >= 3 {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    skill.insert("specializeLevel".to_string(), json!(3));
+    skill.insert("state".to_string(), json!(0));
+    skill.insert("completeUpgradeTime".to_string(), json!(-1));
+    state.inventory_add(item_id, -1)?;
+    set_char_value(
+        state,
+        char_inst_id,
+        "skills",
+        Value::Array(skills.into_iter().collect()),
+    )?;
+    Ok(GrowthOutcome::done(char_inst_id))
+}

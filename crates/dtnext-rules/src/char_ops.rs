@@ -75,11 +75,11 @@ pub struct CharCostItem {
     pub count: i64,
 }
 
-fn char_key(inst: i64) -> String {
+pub(crate) fn char_key(inst: i64) -> String {
     inst.to_string()
 }
 
-fn char_object(state: &mut PlayerState, char_inst_id: i64) -> Option<Map<String, Value>> {
+pub(crate) fn char_object(state: &mut PlayerState, char_inst_id: i64) -> Option<Map<String, Value>> {
     let key = char_key(char_inst_id);
     state
         .get(&["troop", "chars", key.as_str()])?
@@ -87,13 +87,13 @@ fn char_object(state: &mut PlayerState, char_inst_id: i64) -> Option<Map<String,
         .cloned()
 }
 
-fn char_id_of(char: &Map<String, Value>) -> Option<String> {
+pub(crate) fn char_id_of(char: &Map<String, Value>) -> Option<String> {
     char.get("charId")
         .and_then(Value::as_str)
         .map(str::to_string)
 }
 
-fn char_i64(char: &Map<String, Value>, name: &str) -> Option<i64> {
+pub(crate) fn char_i64(char: &Map<String, Value>, name: &str) -> Option<i64> {
     char.get(name).and_then(Value::as_i64)
 }
 
@@ -101,7 +101,7 @@ fn string_value(text: &str) -> Value {
     Value::String(text.to_string())
 }
 
-fn set_char_value(
+pub(crate) fn set_char_value(
     state: &mut PlayerState,
     char_inst_id: i64,
     name: &str,
@@ -160,7 +160,7 @@ fn skill_costs(
 }
 
 /// 材料是否足额（GOLD 走 status.gold，其余走 inventory）。
-fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
+pub(crate) fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
     for cost in costs {
         let have = if cost.ty == "GOLD" {
             state.get_i64(&["status", "gold"]).unwrap_or(0)
@@ -175,7 +175,7 @@ fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
 }
 
 /// 扣减材料（先校验后扣，避免半途失败）。
-fn pay_costs(state: &mut PlayerState, costs: &[CharCostItem]) -> Result<(), RuleError> {
+pub(crate) fn pay_costs(state: &mut PlayerState, costs: &[CharCostItem]) -> Result<(), RuleError> {
     for cost in costs {
         if cost.ty == "GOLD" {
             let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);

@@ -108,6 +108,50 @@ impl<'a> Record<'a> {
         Record::new(self.buf, child, class, self.schema)
     }
 
+    /// 嵌套整数向量（schema 类型 `vec:list_int` / `vec:list_uint` / `vec:list_long` 等），
+    /// 读成按行的 `Vec<Vec<i64>>`（如 gamedata_const 的 `MaxLevel` / `CharacterExpMap` /
+    /// `EvolveGoldCost`：外层是稀有度或阶段，内层是逐级数值）。
+    ///
+    /// 官方数据把内层 `List<int>` 展开成「只有一个向量字段的子表」：外层向量元素是
+    /// uoffset 指向该子表，子表首个 i32 是 soffset（vtable 可能在子表之后，故 soffset
+    /// 允许为负），vtable 的 slot 4 给出「向量字段」的相对偏移，再按标准 uoffset 读向量。
+    pub fn int_lists(&self, name: &str) -> Option<Vec<Vec<i64>>> {
+        let (pos, field) = self.field_pos(name)?;
+        let inner = field.ty.strip_prefix("vec:list_")?;
+        let width: u8 = match inner {
+            "byte" | "ubyte" | "int8" | "uint8" => 1,
+            "short" | "ushort" | "int16" | "uint16" => 2,
+            "int" | "uint" | "int32" | "uint32" | "enum" => 4,
+            "long" | "ulong" | "int64" | "uint64" => 8,
+            _ => return None,
+        };
+        let (len, start) = read_vec(self.buf, pos)?;
+        let mut rows: Vec<Vec<i64>> = Vec::with_capacity(len);
+        for row in 0..len {
+            let elem = start.checked_add(row.checked_mul(4)?)?;
+            let table = elem.checked_add(u32le(self.buf, elem)? as usize)?;
+            let soff = u32le(self.buf, table)? as i32;
+            let vtable = (table as i64 - soff as i64) as usize;
+            let vtable_size = u16le(self.buf, vtable)? as usize;
+            if vtable_size < 6 {
+                return None;
+            }
+            let entry = u16le(self.buf, vtable.checked_add(4)?)? as usize;
+            if entry == 0 {
+                rows.push(Vec::new());
+                continue;
+            }
+            let field_pos = table.checked_add(entry)?;
+            let (inner_len, inner_start) = read_vec(self.buf, field_pos)?;
+            let mut values: Vec<i64> = Vec::with_capacity(inner_len);
+            for index in 0..inner_len {
+                let off = inner_start.checked_add(index.checked_mul(width as usize)?)?;
+                values.push(read_int(self.buf, off, width)?);
+            }
+            rows.push(values);
+        }
+        Some(rows)
+    }
     pub fn list(&self, name: &str) -> Option<List<'a>> {
         let (pos, field) = self.field_pos(name)?;
         let class = match field.kind {

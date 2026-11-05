@@ -2545,3 +2545,88 @@ charBuild 24 个服务码里先做 10 个纯状态写入端点（`setDefaultSkil
 - 余下 14 个 charBuild 服务码（`upgradeChar`/`evolveChar`/`upgradeEquipment`/`setEquipment`/`unlockEquipment`/
   `addonStage/*`/`addonStory/unlock`/`getSpCharMissionReward`/`upgradeCharLevelMaxUseItem`/`upgradeSpecializedSkillUseItem`）
   留后续；专精训练两端口径归 building 域（第四十一切片已实现）。
+
+## 第五十一切片：charBuild 养成进阶（升级 / 精英化 / 直升券，5 端点）
+
+### 1. 范围与契约
+
+5 个 charBuild 服务码：`/charBuild/upgradeChar`、`evolveChar`、`evolveCharUseItem`、
+`upgradeCharLevelMaxUseItem`、`upgradeSpecializedSkillUseItem`。全部 `type_source=internal`、200、envelope=delta、
+auth=true；响应只有 `playerDataDelta`。契约 108 → **113** 端点（服务码覆盖 107 → **112/348**、charBuild **15/24**、
+`RESPONSE_COUNT` 104 → 109）。
+
+### 2. 实现
+
+| 层 | 改动 |
+| --- | --- |
+| 数据层 | `crates/dtnext-data/src/record.rs` 新增 `int_lists(name)`（schema `vec:list_int`）：官方 FBO 把内层 `List<int>`
+| | 展开成「只含一个向量字段的子表」，外层向量元素 uoffset → 子表，子表首个 i32 是 soffset（vtable 在子表之后故为负），
+| | `vtable = table - soffset`，slot 4 给出向量字段相对偏移；实测 `MaxLevel` 6 行、`CharacterExpMap` 3×90、
+| | `CharacterUpgradeCostMap` 3×89、`EvolveGoldCost` 6×2。首版按标准嵌套向量读导致内存分配爆掉（0xC0000409），以此修法解决 |
+| 规则层 | 新增 `crates/dtnext-rules/src/char_growth.rs`：`GrowthOutcome{changed,char_inst_id}`、`upgrade_char`、`evolve_char`、
+| | `evolve_char_use_item`、`upgrade_char_level_max_use_item`、`upgrade_specialized_skill_use_item`；私有 `const_maps`/
+| | `phase_max_level`/`rarity_index`/`evolve_gold`/`exp_item_gain`/`item_type_name`/`voucher_matches`/`official_skills`/
+| | `reconcile_skills`/`char_equips`/`reconcile_equips`/`prepare_voucher`；`crates/dtnext-rules/src/char_ops.rs` 的
+| | `char_key`/`char_object`/`char_id_of`/`char_i64`/`set_char_value`/`costs_affordable`/`pay_costs` 提升为 `pub(crate)` 复用 |
+| 分片层 | 5 个 `ShardRequest` + `ShardWorker` 方法（物化 → 写 WAL → 执行 → 响应）+ `PlayerWorker::*_response`；WAL
+| | `OP_UPGRADE_CHAR=72` / `OP_EVOLVE_CHAR=73` / `OP_EVOLVE_CHAR_USE_ITEM=74` / `OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM=75` /
+| | `OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM=76`（payload `{charInstId,expMats}` / `{charInstId,destEvolvePhase}` / `{charInstId,itemId}` /
+| | `{charInstId,itemId}` / `{charInstId,skillIndex,itemId}`）；重放调用同一批 rules 函数，拒绝一律空增量 |
+| 网络层 | 5 个 `Handler` 分支在 `Handler::LockChar` 前；模块级 `parse_exp_mats` 把 json 解析成 `Vec<(String,i64)>`（非数组 → 400、
+| | 过滤 count≤0、按 id 聚合）；专精券缺 `skillIndex` → 400 |
+
+- 语义（对照 `D:/develop/DoctorateTs/app/game/modules/character/char.ts`）：`upgradeChar` 先按 `ExpItems[].GainExp` 折算总经验并预检
+  经验卡库存与金币，再一次性扣；满级也消耗经验卡并清 exp；升级循环 `while exp >= CharacterExpMap[phase][level-1]`，扣
+  `CharacterUpgradeCostMap[phase][level-1]` 金币，到 `Phases[phase].MaxLevel` clamp。`evolveChar` 要求 dest>current 且 
+  `Phases[dest]` 存在、当前阶段满级、`EvolveCost` + `EvolveGoldCost[rarity][dest-1]` 足额；成功后 phase=dest、level=1、
+  exp=0，dest≥2 写 `skin=<charId>#2`。三种券统一 `prepare_voucher`：实例存在、券 `ItemType` 家族前缀匹配、尾位数字-1
+  等于 `Rarity` 枚举值、库存≥1；`evolveCharUseItem` 另要求 phase<2，`upgradeSpecializedSkillUseItem` 要求技能 `unlock==1` 且 spec<3。
+  升级/精英化后执行 reconcile：技能按 `Skills[].phase` 校正 unlock、补齐缺失、按官方顺序重排并校正 `defaultSkillIndex`；
+  模组补 `{hide,locked,level}`（hide 按 `ShowEvolvePhase`）、精二且无条件解锁 → `locked=0`、currentEquip 指向首个已解锁；
+  阿米娅整条跳过模组校正。
+
+### 3. 行为验证（真实存档 + 内容包 + 冻结 1700000000、单分片、`snapshot_interval_ms=0`；种子：inst 5 = 4★ `char_185_frncat`，
+inst 13 = 6★ `char_113_cqbw`，经验卡/材料/三种直升券各 200，gold 5,000,000）
+
+| 请求 | 结果 |
+| --- | --- |
+| `upgradeChar` inst 5 × 100 张 2003 | 200；level 1→**45**（满级），exp=0，卡 200→100，gold 5,000,000→**4,980,387**（−19,613） |
+| 满级再喂 1 张 | 200；level 45、exp 0，卡 →99，gold 不变（满级也消耗卡） |
+| `evolveChar` inst 5 dest 1 | 200；phase 0→1、level/exp 重置 1/0、技能 2 解锁、材料 3221 197 / 30052 199 / 30062 199、gold −**15,000** |
+| 未满级 dest 2 / dest 0 / dest 3 | 200；空增量 |
+| `evolveCharUseItem` 4★ 券 | 200；phase → **2**、level 1、skin `char_185_frncat#2`、券 199、`equip` 两个模组槽写入 |
+| 错稀有度券（5★/6★）/ 已精二 | 200；空增量 |
+| `upgradeCharLevelMaxUseItem` inst 13 6★ 券 | 200；level → **90**、exp 0、券 199 |
+| 错稀有度（4★ 券） | 200；空增量 |
+| `upgradeSpecializedSkillUseItem` inst 13 skillIndex 2 | 200；`specializeLevel=3`、`state=0`、`completeUpgradeTime=-1`、券 199 |
+| 重复专精券 / 越界下标 9 | 200；空增量 |
+| 未知实例 9999 / 非经验卡 9999×5 | 200；空增量 |
+| 缺 `charInstId` / `expMats` 为字符串 / 专精券缺 `skillIndex` | 400 `BAD_REQUEST` |
+| 无 secret | 401 |
+
+- 崩溃重放：kill -9 后同一 WAL 重启（`pending_records=26`、无 `replay ... failed` 告警）→ `/account/syncData` 与重启前
+  逐字段一致：gold **4,965,387**、inst 5 精二 level 1 + `char_185_frncat#2` 皮 + 技能 spec [0,0]、inst 13 level 90 +
+  skillIndex 2 `specializeLevel=3`、卡 99、三张券各 199、精英化材料 197/199/199。
+- 验证方法说明：本轮改用 Node（`run_code` + `fetch`）做断言，因为 PowerShell 5.1 的 `ConvertFrom-Json` 解析 1.3MB
+  `/account/syncData` 会抛 `System.ArgumentException`；完整状态在响应 `json.user` 而非 `playerDataDelta.modified`（后者恒空）。
+- 环境坑（已排除）：曾出现「重放后状态不一致」，根因是验证期间同时存在两个 dtnext 实例（同一配置、同一 WAL 目录），
+  第二个实例把同一批请求又写了一遍 WAL；清理成单实例后重跑，重放逐字段一致。这也说明 WAL 里 seq 连续但请求重复时，
+  重放会忠实重放重复请求（幂等性由各规则函数自身的校验保证：卡不足/T1 被拒、满级再喂只扣卡）。
+
+### 4. 延迟
+
+纯状态写入，不触碰 building/sync 与被动结算热路径，**未单独做 release 延迟测量**；按第四十七/五十切片同量级的状态写入面
+（release、curl 40 次、p50 0.56-0.77ms）估算单次仍在 1ms 以内。debug 二进制 + Node 断言（39 项、含 26 次 HTTP 与 8 次
+全量 syncData）总耗时约 15s，其中全量 syncData（1.3MB）占大头。
+
+### 5. 取舍与后续
+
+- 模组 ItemCost 是 `vec:dict__int__list_clz_Torappu_ItemBundle` 嵌套容器，当前 reader 读不了 → 只做槽位 reconcile，模组 3 端点
+  （`setEquipment`/`unlockEquipment`/`upgradeEquipment`）留后续；`getSpCharMissionReward` 的 `char_meta_table.SpCharMissions` 同为
+  嵌套 list<dict>，也留后续。
+- 经验卡按 id 聚合、先整批校验再扣，部分失败不会留下半成品状态（与参考实现逐项 `_useItems` 略有差异，但对外可观测结果一致）。
+- `upgradeChar` 满级也消耗经验卡（与参考实现一致），不做「满级拒收」的额外保护。
+- 精英化/直升券后的皮肤固定写 `<charId>#2`（参考实现同）；未实现 `replay of dynIllust` 等展示层字段。
+- 余下 charBuild 9 个服务码：模组 3 + 装备 `setEquipment`/`unlockEquipment`/`upgradeEquipment`、addon 3（故事/战斗）、
+  `getSpCharMissionReward`，以及 charBuild 路径下的 `upgradeSpecialization`/`completeUpgradeSpecialization`（语义已由
+  `/building/*` 端点实现，charBuild 路径未注册）。

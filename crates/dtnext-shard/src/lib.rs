@@ -59,6 +59,8 @@ use persist::{
     OP_SET_DEFAULT_SKILL, OP_UPGRADE_SKILL, OP_CHANGE_CHAR_SKIN, OP_CHANGE_CHAR_TEMPLATE,
     OP_CHANGE_SKIN_SP_STATE, OP_BOOST_POTENTIAL, OP_SET_CHAR_VOICE_LAN,
     OP_BATCH_SET_CHAR_VOICE_LAN, OP_CHANGE_MARK_STAR,
+    OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM, OP_UPGRADE_CHAR, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM,
+    OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM,
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
 };
@@ -761,6 +763,47 @@ pub enum ShardRequest {
     SellChar {
         uid: String,
         char_inst_ids: Vec<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/upgradeChar（WAL op=72）。
+    UpgradeChar {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        exp_mats: Vec<(String, i64)>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/evolveChar（WAL op=73）。
+    EvolveChar {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        dest_evolve_phase: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/evolveCharUseItem（WAL op=74）。
+    EvolveCharUseItem {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        item_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（WAL op=75）。
+    UpgradeCharLevelMaxUseItem {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        item_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（WAL op=76）。
+    UpgradeSpecializedSkillUseItem {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        skill_index: i64,
+        item_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1664,6 +1707,57 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.change_mark_star(&uid, now, &marks);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeChar {
+                uid,
+                now,
+                char_inst_id,
+                exp_mats,
+                reply,
+            } => {
+                let out = worker.upgrade_char(&uid, now, char_inst_id, &exp_mats);
+                let _ = reply.send(out);
+            }
+            ShardRequest::EvolveChar {
+                uid,
+                now,
+                char_inst_id,
+                dest_evolve_phase,
+                reply,
+            } => {
+                let out = worker.evolve_char(&uid, now, char_inst_id, dest_evolve_phase);
+                let _ = reply.send(out);
+            }
+            ShardRequest::EvolveCharUseItem {
+                uid,
+                now,
+                char_inst_id,
+                item_id,
+                reply,
+            } => {
+                let out = worker.evolve_char_use_item(&uid, now, char_inst_id, &item_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeCharLevelMaxUseItem {
+                uid,
+                now,
+                char_inst_id,
+                item_id,
+                reply,
+            } => {
+                let out = worker.upgrade_char_level_max_use_item(&uid, now, char_inst_id, &item_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeSpecializedSkillUseItem {
+                uid,
+                now,
+                char_inst_id,
+                skill_index,
+                item_id,
+                reply,
+            } => {
+                let out = worker.upgrade_specialized_skill_use_item(&uid, now, char_inst_id, skill_index, &item_id);
                 let _ = reply.send(out);
             }
             ShardRequest::LockChar {
@@ -2870,6 +2964,102 @@ impl ShardWorker {
         player.change_mark_star_response(marks)
     }
 
+    /// 模块 #6：/charBuild/upgradeChar（先写 WAL，再喂经验卡升级）。
+    fn upgrade_char(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        exp_mats: &[(String, i64)],
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mats: Vec<serde_json::Value> = exp_mats
+            .iter()
+            .map(|(id, count)| serde_json::json!({ "id": id, "count": count }))
+            .collect();
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "expMats": mats });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_CHAR, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_char_response(char_inst_id, exp_mats, package.as_deref())
+    }
+
+    /// 模块 #6：/charBuild/evolveChar（先写 WAL，再精英化）。
+    fn evolve_char(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        dest_evolve_phase: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "destEvolvePhase": dest_evolve_phase
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EVOLVE_CHAR, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.evolve_char_response(char_inst_id, dest_evolve_phase, package.as_deref())
+    }
+
+    /// 模块 #6：/charBuild/evolveCharUseItem（先写 WAL，再用精二直升券）。
+    fn evolve_char_use_item(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        item_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EVOLVE_CHAR_USE_ITEM, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.evolve_char_use_item_response(char_inst_id, item_id, package.as_deref())
+    }
+
+    /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（先写 WAL，再用满级券）。
+    fn upgrade_char_level_max_use_item(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        item_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_char_level_max_use_item_response(char_inst_id, item_id, package.as_deref())
+    }
+
+    /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（先写 WAL，再用专精券）。
+    fn upgrade_specialized_skill_use_item(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+        skill_index: i64,
+        item_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "charInstId": char_inst_id,
+            "skillIndex": skill_index,
+            "itemId": item_id
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_specialized_skill_use_item_response(char_inst_id, skill_index, item_id, package.as_deref())
+    }
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4844,6 +5034,138 @@ fn apply_record(
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeMarkStar failed; skipping");
             }
         }
+        OP_UPGRADE_CHAR => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let exp_mats: Vec<(String, i64)> = payload
+                .get("expMats")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let id = item.get("id").and_then(serde_json::Value::as_str)?;
+                            let count = item
+                                .get("count")
+                                .and_then(serde_json::Value::as_i64)
+                                .unwrap_or(0);
+                            if count <= 0 {
+                                return None;
+                            }
+                            Some((id.to_string(), count))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::upgrade_char(state, Some(&**package), char_inst_id, &exp_mats)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeChar failed; skipping");
+            }
+        }
+        OP_EVOLVE_CHAR => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let dest_evolve_phase = payload
+                .get("destEvolvePhase")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::evolve_char(state, Some(&**package), char_inst_id, dest_evolve_phase)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay evolveChar failed; skipping");
+            }
+        }
+        OP_EVOLVE_CHAR_USE_ITEM => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::evolve_char_use_item(
+                state,
+                Some(&**package),
+                char_inst_id,
+                item_id,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay evolveCharUseItem failed; skipping");
+            }
+        }
+        OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::upgrade_char_level_max_use_item(
+                state,
+                Some(&**package),
+                char_inst_id,
+                item_id,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeCharLevelMaxUseItem failed; skipping");
+            }
+        }
+        OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let skill_index = payload
+                .get("skillIndex")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::upgrade_specialized_skill_use_item(
+                state,
+                Some(&**package),
+                char_inst_id,
+                skill_index,
+                item_id,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeSpecializedSkillUseItem failed; skipping");
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -6353,6 +6675,118 @@ impl PlayerWorker {
         })
     }
 
+    /// 模块 #6：/charBuild/upgradeChar 的规则处理。
+    fn upgrade_char_response(
+        &mut self,
+        char_inst_id: i64,
+        exp_mats: &[(String, i64)],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::upgrade_char(&mut self.player, package, char_inst_id, exp_mats)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            mats = exp_mats.len(),
+            changed = outcome.changed,
+            "upgradeChar"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_char_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/evolveChar 的规则处理。
+    fn evolve_char_response(
+        &mut self,
+        char_inst_id: i64,
+        dest_evolve_phase: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::evolve_char(&mut self.player, package, char_inst_id, dest_evolve_phase)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            dest_evolve_phase,
+            changed = outcome.changed,
+            "evolveChar"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::evolve_char_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/evolveCharUseItem 的规则处理。
+    fn evolve_char_use_item_response(
+        &mut self,
+        char_inst_id: i64,
+        item_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::evolve_char_use_item(&mut self.player, package, char_inst_id, item_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "evolveCharUseItem");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::evolve_char_use_item_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem 的规则处理。
+    fn upgrade_char_level_max_use_item_response(
+        &mut self,
+        char_inst_id: i64,
+        item_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::upgrade_char_level_max_use_item(
+            &mut self.player,
+            package,
+            char_inst_id,
+            item_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "upgradeCharLevelMaxUseItem");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_char_level_max_use_item_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem 的规则处理。
+    fn upgrade_specialized_skill_use_item_response(
+        &mut self,
+        char_inst_id: i64,
+        skill_index: i64,
+        item_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::upgrade_specialized_skill_use_item(
+            &mut self.player,
+            package,
+            char_inst_id,
+            skill_index,
+            item_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            char_inst_id,
+            skill_index,
+            item = %item_id,
+            changed = outcome.changed,
+            "upgradeSpecializedSkillUseItem"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_specialized_skill_use_item_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
     /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
     fn lock_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
