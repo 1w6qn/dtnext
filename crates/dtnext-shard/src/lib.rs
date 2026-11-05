@@ -537,6 +537,11 @@ pub enum ShardRequest {
         value: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 会客室：读一个账号的留言板内容（只读；玩家不在内存时用种子存档拼）。
+    MessageBoardSnapshot {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -566,6 +571,12 @@ pub enum ClueOp {
     Box,
     /// getMeetingroomReward：领取会客室信用点奖励。
     MeetingReward,
+    /// getMessageBoardContent：读取留言板内容并推进 lastShowTs。
+    BoardContent,
+    /// confirmMessageBoardReward：领取上周留言板社交点。
+    ConfirmBoardReward,
+    /// startInfoShare：推进情报分享会话 + 会客室干员 AP 累积。
+    StartInfoShare,
 }
 
 impl ClueOp {
@@ -599,6 +610,9 @@ impl ClueOp {
             }),
             Self::Box => serde_json::json!({ "op": "box" }),
             Self::MeetingReward => serde_json::json!({ "op": "meetingReward" }),
+            Self::BoardContent => serde_json::json!({ "op": "messageBoardContent" }),
+            Self::ConfirmBoardReward => serde_json::json!({ "op": "confirmBoardReward" }),
+            Self::StartInfoShare => serde_json::json!({ "op": "startInfoShare" }),
         };
         serde_json::to_vec(&value).unwrap_or_default()
     }
@@ -631,6 +645,9 @@ impl ClueOp {
             "deleteReceive" => Some(Self::DeleteReceive { clue_id: text("clueId")? }),
             "box" => Some(Self::Box),
             "meetingReward" => Some(Self::MeetingReward),
+            "messageBoardContent" => Some(Self::BoardContent),
+            "confirmBoardReward" => Some(Self::ConfirmBoardReward),
+            "startInfoShare" => Some(Self::StartInfoShare),
             _ => None,
         }
     }
@@ -1231,6 +1248,10 @@ fn run_shard(
                 let out = worker.set_push_flag(&uid, now, &key, value);
                 let _ = reply.send(out);
             }
+            ShardRequest::MessageBoardSnapshot { uid, reply } => {
+                let out = worker.message_board_snapshot(&uid);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -1288,6 +1309,8 @@ struct ShardWorker {
     /// 种子是只读模板，所有「不在内存里的账号」名片内容（除 uid）都相同，
     /// 因此不必每次请求都重新解析 1.3MB 存档（实测把 65ms/次降到 ~0.1ms）。
     profile_baseline: Option<serde_json::Value>,
+    /// 非驻留玩家的留言板模板（种子存档的 messageLeave 数值字段；构建一次）。
+    board_baseline: Option<dtnext_rules::BoardContent>,
 }
 
 impl ShardWorker {
@@ -1379,6 +1402,7 @@ impl ShardWorker {
             snapshot_interval,
             specialization_time_zero,
             profile_baseline: None,
+            board_baseline: None,
         }
     }
 
@@ -2146,6 +2170,35 @@ impl ShardWorker {
         self.log_record(now, uid, OP_SET_PUSH_FLAG, &payload);
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.set_push_flag_response(key, value)
+    }
+
+    /// 会客室：读一个账号的留言板内容（只读；玩家不在内存时用种子存档拼）。
+    ///
+    /// 返回 JSON：weeklyVisit / lastWeekVisit / lastWeekSpReward / lastShowTs，
+    /// 由 reactor 拼进 getOthersMessageBoardContent 响应体（不修改对方状态）。
+    fn message_board_snapshot(&mut self, uid: &str) -> ShardResult {
+        let board = match self.players.get_mut(uid) {
+            Some(player) => dtnext_rules::others_message_board_content(&mut player.player, 0),
+            None => {
+                if self.board_baseline.is_none() {
+                    let mut state = self.seed.load().map_err(anyhow_to_shard)?;
+                    self.board_baseline =
+                        Some(dtnext_rules::others_message_board_content(&mut state, 0));
+                }
+                self.board_baseline.unwrap_or_default()
+            }
+        };
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "weeklyVisit": board.weekly_visit,
+            "lastWeekVisit": board.last_week_visit,
+            "lastWeekSpReward": board.last_week_sp_reward,
+            "lastShowTs": board.last_show_ts,
+        }))
+        .map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
     }
 
     fn use_item(
@@ -4637,6 +4690,63 @@ impl PlayerWorker {
                     gzip: false,
                 })
             }
+            ClueOp::BoardContent => {
+                let board = dtnext_rules::get_message_board_content(&mut self.player, now)
+                    .map_err(ShardError::from)?;
+                tracing::info!(
+                    weekly_visit = board.weekly_visit,
+                    last_week_visit = board.last_week_visit,
+                    last_week_sp_reward = board.last_week_sp_reward,
+                    "getMessageBoardContent"
+                );
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::get_message_board_content_body(
+                        b"[]",
+                        b"[]",
+                        0,
+                        board.weekly_visit,
+                        board.last_week_visit,
+                        board.last_week_sp_reward,
+                        board.last_show_ts,
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            }
+            ClueOp::ConfirmBoardReward => {
+                let outcome = dtnext_rules::confirm_message_board_reward(&mut self.player, now)
+                    .map_err(ShardError::from)?;
+                let reward = if outcome.reward > 0 {
+                    serde_json::to_vec(&serde_json::json!([{
+                        "id": "SOCIAL_PT",
+                        "type": "SOCIAL_PT",
+                        "count": outcome.reward,
+                    }]))
+                    .unwrap_or_else(|_| b"[]".to_vec())
+                } else {
+                    b"[]".to_vec()
+                };
+                tracing::info!(reward = outcome.reward, "confirmMessageBoardReward");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::confirm_message_board_reward_body(
+                        &reward,
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            }
+            ClueOp::StartInfoShare => {
+                dtnext_rules::start_info_share(&mut self.player, now)
+                    .map_err(ShardError::from)?;
+                tracing::info!("startInfoShare");
+                let part = self.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::start_info_share_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
         }
     }
 
@@ -5324,6 +5434,15 @@ fn replay_clue(
         }
         ClueOp::MeetingReward => {
             dtnext_rules::get_meetingroom_reward(state)?;
+        }
+        ClueOp::BoardContent => {
+            dtnext_rules::get_message_board_content(state, now)?;
+        }
+        ClueOp::ConfirmBoardReward => {
+            dtnext_rules::confirm_message_board_reward(state, now)?;
+        }
+        ClueOp::StartInfoShare => {
+            dtnext_rules::start_info_share(state, now)?;
         }
     }
     Ok(())

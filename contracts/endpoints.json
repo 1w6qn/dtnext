@@ -2880,6 +2880,272 @@
           }
         ]
       }
+    },
+    {
+      "service": "building/confirmMessageBoardReward",
+      "path": "/building/confirmMessageBoardReward",
+      "method": "POST",
+      "request": "BuildingPayloadConfirmMessageBoardRewardRequest",
+      "response": "BuildingPayloadConfirmMessageBoardRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "confirm-message-board-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "reward",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/getMessageBoardContent",
+      "path": "/building/getMessageBoardContent",
+      "method": "POST",
+      "request": "BuildingPayloadGetMessageBoardContentRequest",
+      "response": "BuildingPayloadGetMessageBoardContentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-message-board-content",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "this_week_visitors",
+            "wire": "thisWeekVisitors",
+            "kind": "json"
+          },
+          {
+            "name": "last_week_visitors",
+            "wire": "lastWeekVisitors",
+            "kind": "json"
+          },
+          {
+            "name": "today_visit",
+            "wire": "todayVisit",
+            "kind": "i64"
+          },
+          {
+            "name": "weekly_visit",
+            "wire": "weeklyVisit",
+            "kind": "i64"
+          },
+          {
+            "name": "last_week_visit",
+            "wire": "lastWeekVisit",
+            "kind": "i64"
+          },
+          {
+            "name": "last_week_sp_reward",
+            "wire": "lastWeekSpReward",
+            "kind": "i64"
+          },
+          {
+            "name": "last_show_ts",
+            "wire": "lastShowTs",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/getOthersMessageBoardContent",
+      "path": "/building/getOthersMessageBoardContent",
+      "method": "POST",
+      "request": "BuildingPayloadGetOthersMessageBoardContentRequest",
+      "response": "BuildingPayloadGetOthersMessageBoardContentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-others-message-board-content",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "this_week_visitors",
+            "wire": "thisWeekVisitors",
+            "kind": "json"
+          },
+          {
+            "name": "last_week_visitors",
+            "wire": "lastWeekVisitors",
+            "kind": "json"
+          },
+          {
+            "name": "today_visit",
+            "wire": "todayVisit",
+            "kind": "i64"
+          },
+          {
+            "name": "weekly_visit",
+            "wire": "weeklyVisit",
+            "kind": "i64"
+          },
+          {
+            "name": "last_week_visit",
+            "wire": "lastWeekVisit",
+            "kind": "i64"
+          },
+          {
+            "name": "last_week_sp_reward",
+            "wire": "lastWeekSpReward",
+            "kind": "i64"
+          },
+          {
+            "name": "last_show_ts",
+            "wire": "lastShowTs",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/sendEmoji",
+      "path": "/building/sendEmoji",
+      "method": "POST",
+      "request": "BuildingSendEmojiRequest",
+      "response": "BuildingSendEmojiResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "friend_id",
+            "wire": [
+              "friendId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "emoji",
+            "wire": [
+              "emoji"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "send-emoji",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/startInfoShare",
+      "path": "/building/startInfoShare",
+      "method": "POST",
+      "request": "BuildingMeetingClueStartInfoShareRequest",
+      "response": "BuildingMeetingClueStartInfoShareResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 202,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "start-info-share",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

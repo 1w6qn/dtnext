@@ -143,7 +143,7 @@ fn recover_labor(
 }
 
 /// 干员心情（AP）：ap += elapsed × changeScale，clamp 到 [0, 8640000]。
-fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
+pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
     let Some(chars) = player.get(&["building", "chars"]) else {
         return Ok((0, 0));
     };

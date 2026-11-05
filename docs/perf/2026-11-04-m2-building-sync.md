@@ -2028,3 +2028,50 @@ saveDiyPresetSolution）、`manufacture.ts:287`（changeDiySolution）与 `tradi
 - 已知取舍：非驻留账号名片回退种子基线（不物化陌生 uid，避免好友列表/搜索把陌生账号全部拉进分片内存）；
   重启后尚未登录的玩家名片暂时是种子基线（不含 WAL 增量），玩家下次登录即恢复实时状态。
   好友上限/在线状态/访客等跨分片能力需按 design §3.5 的副本索引与命令消息改造，本切片先做单进程 SocialStore。
+
+## 第四十三切片：留言板（5 端点）
+
+会客室（MEETING）首槽的留言板/情报分享。参考实现：DoctorateTs `app/game/modules/building/routes.ts`（confirmMessageBoardReward /
+getMessageBoardContent / getOthersMessageBoardContent / sendEmoji / startInfoShare）与 `logic/misc.ts` 同名函数、`logic/meeting.ts`
+的 `_accrueCharAp` / `_infoShareReward`；常数来自内容包 `clue_data.MessageLeaveBoardConstData` 与 `building_data.Credit*`。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/meeting_board.rs`（新） | `MeetingBoardConstants`（visitor_bonus=30 / visitor_bonus_limit=300 / credit_*，来自内容包，缺省夹在常量里）、`BoardContent`、`empty_board`、`default_message_leave`、`get_message_board_content`（懒初始化 + lastShowTs 推进，整字段读改写）、`others_message_board_content`（只读）、`confirm_message_board_reward`、`start_info_share`（accrue_char_ap + infoShare 读改写） |
+| `crates/dtnext-rules/src/accrue.rs` | `accrue_char_ap` 改 `pub`（startInfoShare 复用；lastApAddTime 必推进） |
+| `crates/dtnext-shard/src/lib.rs` | 复用 `OP_CLUE=27`：`ClueOp` 加 `BoardContent`/`ConfirmBoardReward`/`StartInfoShare`（op 名 messageBoardContent/confirmBoardReward/startInfoShare），`clue_response` 三臂 + `replay_clue` 三臂；新增只读 `ShardRequest::MessageBoardSnapshot{uid,reply}` 与 `ShardWorker::board_baseline`（非驻留玩家回退种子模板，按分片缓存） |
+| `crates/dtnext-net/src/server.rs` | 5 个 Handler：3 个转发 `ClueOp`；getOthers 走目标分片快照拼四字段（delta 恒空）；sendEmoji 本地 202 纯透传 |
+| `contracts/endpoints.json` | 69 → **74** 端点；服务码覆盖 67 → **72**（building 53 → 58）；`RESPONSE_COUNT` 65 → 70 |
+
+### 行为验证（构造种子 + 真实内容包 + 真实 HTTP，冻结时钟 1700000000）
+
+种子来自真实存档 `D:/develop/DoctorateTs/data/user/databases/1.json`，只改 MEETING.slot_36：
+`messageLeave={inUse:true,lastVisitTs:1700000000,lastShowTs:0,lastUpdateSpTs:1700000000,sp:{lastWeek:120,lastWeekSum:0,thisWeek:150,thisWeekSum:60}}`、
+`infoShare={ts:0,reward:1}`、`socialReward={daily:0,search:40}`、`status.socialPoint=58`。
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `getMessageBoardContent` `{}` | 200、`weeklyVisit=150/lastWeekVisit=0/lastWeekSpReward=120`、`lastShowTs=1700000000`、delta 写 `messageLeave.lastShowTs` | 通过 |
+| 重复调用（冻结时钟） | 200 同值、`playerDataDelta.modified={}`（无二次写入） | 通过 |
+| `confirmMessageBoardReward` `{}` | 200、`reward=[{SOCIAL_PT,count:120}]`、`status.socialPoint 58→178`、`sp.lastWeek=0/lastWeekSum=120` | 通过 |
+| 再 confirm | 200、`reward=[]`、空 delta | 通过 |
+| `startInfoShare` `{}` | 202、delta 写 `infoShare{ts:1700000000,reward:1}`（socialReward.search=40>0） | 通过 |
+| `getOthersMessageBoardContent` `{uid:"1002"}` | 200、`weeklyVisit=150`、`lastShowTs=0`（非驻留走种子基线）、delta 空 | 通过 |
+| `getOthersMessageBoardContent` `{}` / `{friendId:"1"}` | 200 空板、`lastShowTs=1700000000` | 通过 |
+| `sendEmoji` `{friendId:"1002",emoji:"1"}` | 202、空 delta | 通过 |
+| `sendEmoji` `{}` / `{friendId:1,emoji:2}` | 400 BAD_REQUEST「请求体格式错误」 | 通过 |
+| 非 JSON body（board/getOthers） | 400 BAD_REQUEST | 通过 |
+| 无 secret | 401 | 通过 |
+| kill -9 后同 WAL 重启（snapshot_interval_ms=0，6 条记录） | `lastWeekVisit=120/lastWeekSpReward=0`、`lastShowTs` 已推进、重复调用空 delta、confirm `[]`、start 空 delta | 通过 |
+
+### 验证与成本
+
+- 手工验证：上表 12 组（含双端点畸形/鉴权与崩溃重放），脚本为临时物（`tmp/slice43-*`，已删）。
+- `cargo build --workspace --all-targets` 0 warning；生成器 `contract-gen: up to date (74 endpoints, 348 service codes, 72 covered)`。
+- 性能（debug、冻结时钟、进程内分片）：首次 board 调用约 12ms（含玩家物化 + 内容包常数加载），之后 2-4ms；
+  getOthers 非驻留首次含模板基线构建（与好友名片同一次缓存），之后单次 <1ms；本切片不在秒级热路径上。
+- 已知取舍：访客明细（`thisWeekVisitors/lastWeekVisitors/todayVisit`）恒空/0——参考实现维护好友访客时间线，
+  本项目尚未记录访问事件，等 43b 的 `visitBuilding` 落地后再补；任务事件（`StartInfoShare`）不 emit（无任务系统）；
+  `sendEmoji` 不落任何表情记录（参考实现亦不落，纯透传）。

@@ -735,11 +735,34 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     （`newIdList` 只 `["1002"]`）、searchPlayer 状态 0/1/2、冷却 400「申请过于频繁」、自己申请 400「不能向自己」、
     畸形 body 400 BAD_REQUEST、无 secret 401、双向删好友；kill -9 后同一 WAL 重启（snapshot_interval_ms=0）→
     accept 1004 时红点 1→0（WAL 重放）+ 好友图跨重启保持；getFriendList 稳态 p50 0.53ms / p95 0.84ms。
-- 尚未做：留言板与访客社交（依赖好友系统；好友系统已在第四十二切片落地，可直接在其上实现）
-  （confirmMessageBoardReward / getMessageBoardContent / getOthersMessageBoardContent / getRecentVisitors / sendEmoji /
-  startInfoShare / getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等，
-  参考实现共 64 个 building POST 服务码，现已实现 53 个（剩 11 个）、社交扩展（好友上限/助战名片缓存/红点推送面）、
-  事件驱动缓存失效（结算/生产完成时主动失效）。
+- 第四十三切片：留言板 5 个端点（`crates/dtnext-rules/src/meeting_board.rs` + 复用 shard `OP_CLUE=27`）：
+  - `getMessageBoardContent`（200，body `{uid?,friendId?}` 但只读自身）：会客室首槽（`MeetingSlotId`=slot_36）
+    `messageLeave` 懒初始化为 `{inUse:false,lastVisitTs:0,lastShowTs:0,lastUpdateSpTs:0,sp:{lastWeek,lastWeekSum,thisWeek,thisWeekSum}}`，
+    每次读把 `lastShowTs` 推进到 now（整字段读改写，避免 Raw 叶子）；返回 `weeklyVisit=sp.thisWeek`、
+    `lastWeekVisit=sp.lastWeekSum`、`lastWeekSpReward=sp.lastWeek`；访客明细（`thisWeekVisitors`/`lastWeekVisitors`/`todayVisit`）
+    按 v1 取空值与 0（参考实现存在好友访客渲染，本项目尚未记录访客时间线，已在模块头注释记录差异）；
+  - `getOthersMessageBoardContent`（200）：`uid = body.uid ?? body.friendId ?? ""`，空或等于自己 → 空板（`lastShowTs=now`）；
+    否则向目标账号分片发 `MessageBoardSnapshot`（驻留玩家直接读其状态，非驻留回退种子模板基线并缓存一次），只读对方
+    `messageLeave` 拼同样形状、`lastShowTs` 取对方值，delta 恒空（不写对方状态）；
+  - `confirmMessageBoardReward`（200，body 空）：`sp.lastWeek>0` → `status.socialPoint += lastWeek`、`sp.lastWeekSum += lastWeek`、
+    `sp.lastWeek=0`、`lastUpdateSpTs=now`，返回 `[{id:"SOCIAL_PT",type:"SOCIAL_PT",count:N}]`；否则返回 `[]` + 空 delta；
+  - `startInfoShare`（202，body 空）：`accrue_char_ap` 先结算会客室在岗干员 AP（`lastApAddTime` 必推进），再写首槽
+    `infoShare{ts:now, reward:(socialReward.daily+socialReward.search>0 ? 1 : 0)}`；`sendEmoji`（202，body `{friendId,emoji}` 必填）
+    纯透传不落状态（空 delta）；
+  - 内容包常数：`clue_data.MessageLeaveBoardConstData.VisitorBonus`=30 / `VisitorBonusLimit`=300（本切片只读不改，留给访客累计），
+    `building_data.CreditInitiativeLimit`=100 / `CreditGuaranteed`=10 已载入 `MeetingBoardConstants` 供 43b 使用；
+  - 契约 69 → **74** 端点：5 条生成 5 个 handler / 请求体 / `*_body`，客户端服务码覆盖 67 → **72** 个（building 53 → 58），
+    `RESPONSE_COUNT` 65 → 70；WAL 复用 `OP_CLUE=27`（payload 加 `messageBoardContent` / `confirmBoardReward` / `startInfoShare` 三个 op 名）；
+  - 验证：构造种子（真实存档改 `messageLeave.sp={lastWeek:120,lastWeekSum:0,thisWeek:150,thisWeekSum:60}`、`lastShowTs=0`、
+    `status.socialPoint=58`）——board 首次 `weeklyVisit=150/lastWeekSpReward=120/lastShowTs=1700000000` 且 delta 写 lastShowTs、
+    重复调用空 delta；confirm → reward `count:120`、socialPoint 58→178、`lastWeek→0/lastWeekSum→120`，再 confirm → `[]` 空 delta；
+    startInfoShare → 202 写 `infoShare{ts,reward:1}`；others 查 uid 1002 → `weeklyVisit=150/lastShowTs=0`（种子基线）、查空/自己 → 空板；
+    sendEmoji → 202 空 delta；畸形 body 400 BAD_REQUEST、无 secret 401；kill -9 后同一 WAL 重启（snapshot_interval_ms=0，6 条记录）→
+    `lastWeekVisit=120/lastWeekSpReward=0`、confirm 返回 `[]`、start 空 delta（无二次写入）。
+- 尚未做：会客室社交读取/访客 5 个端点（`getClueFriendList` / `getInfoShareReward` / `getInfoShareVisitorsNum` /
+  `getRecentVisitors` / `visitBuilding`），参考实现共 64 个 building POST 服务码，现已实现 58 个（剩 6 个，
+  `visitBuilding` 占 `BUILDING_VISIT_BUILDING` + `SOCIAL_VISIT_BUILDING` 两个别名码）、社交扩展（好友上限/
+  助战名片缓存/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1329,6 +1352,11 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   `getFriendAndRequestSendList` / `getFriendRequestList` / `searchPlayer`（friendStatusList 0/1/2）；跨玩家关系落
   `data/social.json`（SocialStore 内存 + tmp+rename 整体落盘），WAL 只记 OP_SET_PUSH_FLAG=44；端点 60→69、服务码覆盖
   58→67；真实存档 4 个 uid 全链路验证 + kill -9 后 WAL 重放红点 1→0 + 好友图跨重启保持；非驻留名片模板缓存 65ms/次 → 0.53ms/次
+- [x] 第四十三切片（M2：留言板）：5 个端点 —— `getMessageBoardContent`（messageLeave 懒初始化 + lastShowTs 推进，
+  `weeklyVisit/lastWeekVisit/lastWeekSpReward` 投影，访客明细 v1 取空）、`getOthersMessageBoardContent`（空/自己 → 空板，
+  否则只读目标 `MessageBoardSnapshot`，非驻留走种子基线缓存）、`confirmMessageBoardReward`（`sp.lastWeek → socialPoint`，
+  回 `SOCIAL_PT` 道具，无则 `[]`）、`startInfoShare`（accrue AP + `infoShare{ts,reward}`）、`sendEmoji`（202 纯透传）；
+  契约 69→74、服务码覆盖 67→72（building 53→58）；WAL 复用 OP_CLUE=27；真实存档构造种子验证 + kill -9 后 WAL 重放
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1337,7 +1365,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
-- [ ] M2 后续：留言板/访客社交（好友系统已就绪）→ 事件驱动缓存失效
+- [ ] M2 后续：会客室社交读取/访客 5 端点 → 事件驱动缓存失效
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
