@@ -976,8 +976,30 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     （`pending_records=28`、仅 4 条原始请求本应失败的 replay 告警）`/account/syncData` 与重启前逐字段一致
     （homeTheme tm_rogue_4、background bg_rhodes_night、lowPower 0、npcFlag EN、current "3"、预设 1/3/4、秘书 char_4087_ines）；
   - 延迟：纯状态写入（release 未单独测；debug + Node fetch p50 0.39-1.21ms，含客户端开销）。
-- 尚未做：building 64/64、social 13/13、mission 6/6、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`（**125/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
+- 第五十四切片：邮件 5 端点（服务码覆盖 125 → **130/348**，mail **5/5**）：
+  - 端点：`/mail/getMetaInfoList`、`/mail/listMailBox`、`/mail/receiveMail`、`/mail/receiveAllMail`、
+    `/mail/removeAllReceivedMail`；
+  - 语义：邮件不走玩家存档，新增独立 crate `crates/dtnext-mail`（`MailState{user[uid]:Vec<MailItem>}`，字段形状对齐
+    客户端 `ListMailBoxResponse.MailItem` / `MailMetaInfo`——元信息用 `createTime`、邮件本体用 `createAt`，两边都输出）
+    与 reactor 侧 `crates/dtnext-net/src/mail.rs::MailStore`（整份状态 + Mutex，原子 tmp+rename 落盘，路径配置
+    `mail_path`，缺省 `data/mails.json`）；配置 `mail_seed_file` 指向种子模板（`{"mails":[...]}`），某账号**首次访问**时
+    按模板发种子邮件（createAt=now、receiveAt=-1、expireAt 由 `expireDays` 或绝对 `expireAt` 决定），已存在账号不重复发；
+    领取是两阶段：reactor 先标记 receiveAt/state，再向分片发 `MailGrantItems`（新 WAL `OP_GRANT_MAIL_ITEMS=88`，
+    payload `{items:[{type,id,count}]}`），由既有 `rules::grant_rewards` 入账（GOLD/DIAMOND/MATERIAL/FURN/CHAR_SKIN/AP 等），
+    分片失败或不可达时用 `revert_claim` 把标记复位；过期邮件（`0 < expireAt <= now`）不发放；
+    `removeAllReceivedMail` 只删命中邮件且**未领取但仍有附件**的保留；`receiveMail` 的 `type` 同时接受枚举名与序号；
+  - 契约 126 → **131** 端点（`RESPONSE_COUNT` 120 → **125**）：`getMetaInfoList` 是 plain 端点（客户端响应类没有
+    PlayerDeltaResponse 基类，响应手拼 `{"result":[...]}`），其余 4 个 delta 端点带 `mailList`/`items` JSON 部件；
+  - 验证（真实存档 + 内容包 + 冻结 1700000000 + 单分片 + snapshot=0，4 封种子邮件：带附件欢迎信、未领取附件信、
+    已过期信、无附件公告，31 项断言全绿）：元信息/邮件列表字段逐值（含 hasItem/state/receiveAt/style）、字符串 type
+    领取发 GOLD 1000 + MATERIAL 3003×5 且 delta 精确到 `status.gold`/`inventory["3003"]`、重复领取空增量、数字 type(1)
+    领取发 DIAMOND 3、一键领取跳过过期邮件、无附件邮件空增量、一键删除后仅保留「未领取且有附件」的过期邮件、
+    syncData 状态核对、缺 mailId / 类型不符 / 无 secret → 400/401；kill -9 后同一 WAL 重启（`pending_records=7`）
+    金币/物质/钻石与邮件库状态逐值不变（重放不重复发奖）；
+  - 延迟：debug + Node fetch p50 `getMetaInfoList` 1.33ms、`listMailBox` 1.29ms（含客户端开销）。
+- 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；
+  覆盖清单见
+  `scripts/contract.ps1 -Report`（**130/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1616,6 +1638,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     WAL 重放（`pending_records=26`）逐字段一致
 - [x] 第五十二切片（M2：模组 setEquipment/unlockEquipment/upgradeEquipment，charBuild 18/24）——模组条件/任务/材料扣费与等级上限语义，契约 113→116 端点、服务码覆盖 112→115；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
 - [x] 第五十三切片（M2：主页/背景/低电量/音效语言/界面配置/在线心跳 10 端点）——display_meta_table 白名单与界面配置同步语义，契约 116→126 端点、服务码覆盖 115→125；真实存档验证 51 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
+- [x] 第五十四切片（M2：邮件 5 端点）——独立邮件库 + 种子模板 + 领取两阶段与失败回滚，契约 126→131 端点、服务码覆盖 125→130；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=7）不重复发奖
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

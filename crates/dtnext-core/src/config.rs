@@ -38,6 +38,12 @@ pub struct Config {
     /// 社交关系（好友/申请/星标）持久化文件路径；缺省 `data/social.json`
     #[serde(default)]
     pub social_path: Option<String>,
+    /// 邮件库持久化文件路径；缺省 `data/mails.json`
+    #[serde(default)]
+    pub mail_path: Option<String>,
+    /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
+    #[serde(default)]
+    pub mail_seed_file: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -72,6 +78,8 @@ impl Default for Config {
             snapshot_interval_ms: default_snapshot_interval_ms(),
             specialization_time_zero: false,
             social_path: None,
+            mail_path: None,
+            mail_seed_file: None,
             log: LogConfig::default(),
         }
     }

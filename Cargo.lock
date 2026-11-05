@@ -367,12 +367,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-mail"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dtnext-net"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "dtnext-contract",
  "dtnext-core",
+ "dtnext-mail",
  "dtnext-shard",
  "dtnext-social",
  "http",

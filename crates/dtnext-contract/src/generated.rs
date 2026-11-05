@@ -220,6 +220,16 @@ pub enum Handler {
     ServerTime,
     /// `home-theme-change`
     HomeThemeChange,
+    /// `get-meta-info-list`
+    GetMetaInfoList,
+    /// `list-mail-box`
+    ListMailBox,
+    /// `receive-all-mail`
+    ReceiveAllMail,
+    /// `receive-mail`
+    ReceiveMail,
+    /// `remove-all-received-mail`
+    RemoveAllReceivedMail,
     /// `auto-confirm-missions`
     AutoConfirmMissions,
     /// `confirm-mission`
@@ -308,7 +318,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 126;
+pub const ENDPOINT_COUNT: usize = 131;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -405,6 +415,11 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/charRotation/updatePreset", path: "/charRotation/updatePreset", method: Method::Post, request: Some("CharRotationUpdatePresetRequest"), response: "CharRotationUpdatePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationUpdatePreset), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/homeTheme/change", path: "/homeTheme/change", method: Method::Post, request: Some("HomeThemeChangeRequest"), response: "HomeThemeChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::HomeThemeChange), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mail/getMetaInfoList", path: "/mail/getMetaInfoList", method: Method::Post, request: Some("GetMetaInfoListRequest"), response: "GetMetaInfoListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetMetaInfoList), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/mail/listMailBox", path: "/mail/listMailBox", method: Method::Post, request: Some("ListMailBoxRequest"), response: "ListMailBoxResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ListMailBox), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mail/receiveAllMail", path: "/mail/receiveAllMail", method: Method::Post, request: Some("ReceiveAllMailRequest"), response: "ReceiveAllMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveAllMail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mail/receiveMail", path: "/mail/receiveMail", method: Method::Post, request: Some("ReceiveMailRequest"), response: "ReceiveMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveMail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mail/removeAllReceivedMail", path: "/mail/removeAllReceivedMail", method: Method::Post, request: Some("RemoveAllRecievedMailRequest"), response: "RemoveAllRecievedMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RemoveAllReceivedMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMission", path: "/mission/confirmMission", method: Method::Post, request: Some("ConfirmMissionRequest"), response: "ConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMission), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMissionGroup", path: "/mission/confirmMissionGroup", method: Method::Post, request: Some("ConfirmMissionGroupRequest"), response: "ConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMissionGroup), auth: true, client_surface: true, client_types: true },
@@ -656,11 +671,11 @@ pub mod surface {
         ServiceCode { code: "INVITE_REFRESH_INVITE_LIST", path: "/invite/refreshInviteList", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "INVITE_SEND_INVITE", path: "/invite/sendInvite", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "INVITE_SWITCH_INVITE_INVITE", path: "/invite/switchInviteAccept", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "MAIL_GET_METAINFO_LIST", path: "/mail/getMetaInfoList", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "LIST_MAIL_BOX", path: "/mail/listMailBox", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "RECEIVE_ALL_MAIL", path: "/mail/receiveAllMail", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "RECEIVE_MAIL", path: "/mail/receiveMail", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "REMOVE_ALL_RECEIVED_MAIL", path: "/mail/removeAllReceivedMail", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "MAIL_GET_METAINFO_LIST", path: "/mail/getMetaInfoList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "LIST_MAIL_BOX", path: "/mail/listMailBox", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "RECEIVE_ALL_MAIL", path: "/mail/receiveAllMail", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "RECEIVE_MAIL", path: "/mail/receiveMail", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "REMOVE_ALL_RECEIVED_MAIL", path: "/mail/removeAllReceivedMail", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "MAIL_ARCHIVE_GET_LIST", path: "/mailCollection/getList", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "MEDAL_REWARD_REQUEST", path: "/medal/rewardMedal", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "MEDAL_SET_CUSTOM_DATA", path: "/medal/setCustomData", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -2918,6 +2933,105 @@ pub mod request {
         }
     }
 
+    /// /mail/getMetaInfoList 的请求体（GetMetaInfoListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetMetaInfoListRequest {
+        pub from: Option<i64>,
+    }
+
+    impl GetMetaInfoListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                from: body.i64(&["from"])?,
+            })
+        }
+    }
+
+    /// /mail/listMailBox 的请求体（ListMailBoxRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ListMailBoxRequest {
+        pub mail_id_list: Option<Vec<i64>>,
+        pub sys_mail_id_list: Option<Vec<i64>>,
+        pub survey_mail_id_list: Option<Vec<String>>,
+    }
+
+    impl ListMailBoxRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mail_id_list: body.i64_list(&["mailIdList"])?,
+                sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
+                survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
+            })
+        }
+    }
+
+    /// /mail/receiveAllMail 的请求体（ReceiveAllMailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReceiveAllMailRequest {
+        pub mail_id_list: Option<Vec<i64>>,
+        pub sys_mail_id_list: Option<Vec<i64>>,
+        pub survey_mail_id_list: Option<Vec<String>>,
+    }
+
+    impl ReceiveAllMailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mail_id_list: body.i64_list(&["mailIdList"])?,
+                sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
+                survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
+            })
+        }
+    }
+
+    /// /mail/receiveMail 的请求体（ReceiveMailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReceiveMailRequest {
+        pub mail_id: i64,
+        pub mail_type: serde_json::Value,
+    }
+
+    impl ReceiveMailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mail_id: body.required_i64(&["mailId"])?,
+                mail_type: body.json(&["type"])?,
+            })
+        }
+    }
+
+    /// /mail/removeAllReceivedMail 的请求体（RemoveAllRecievedMailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RemoveAllRecievedMailRequest {
+        pub mail_id_list: Option<Vec<i64>>,
+        pub sys_mail_id_list: Option<Vec<i64>>,
+        pub survey_mail_id_list: Option<Vec<String>>,
+    }
+
+    impl RemoveAllRecievedMailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mail_id_list: body.i64_list(&["mailIdList"])?,
+                sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
+                survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
+            })
+        }
+    }
+
     /// /mission/autoConfirmMissions 的请求体（AutoConfirmMissionsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoConfirmMissionsRequest {
@@ -4109,6 +4223,38 @@ pub mod response {
         ])
     }
 
+    /// /mail/listMailBox 的响应体（成功状态 200）。
+    pub fn list_mail_box_body(mail_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("mailList", Part::Json(mail_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mail/receiveAllMail 的响应体（成功状态 200）。
+    pub fn receive_all_mail_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mail/receiveMail 的响应体（成功状态 200）。
+    pub fn receive_mail_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mail/removeAllReceivedMail 的响应体（成功状态 200）。
+    pub fn remove_all_received_mail_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /mission/autoConfirmMissions 的响应体（成功状态 200）。
     pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -4348,5 +4494,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 120;
+    pub const RESPONSE_COUNT: usize = 124;
 }

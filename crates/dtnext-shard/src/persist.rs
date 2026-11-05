@@ -907,3 +907,6 @@ pub const OP_DELETE_ORDER: u16 = 35;
 
 /// 模块 #2：/building/workshopDecomposition（payload = {furniId,times}）。
 pub const OP_WORKSHOP_DECOMPOSITION: u16 = 36;
+
+/// 模块 #6：邮件附件发放（payload = {items:[{type,id,count}]}，ts=请求 now）。
+pub const OP_GRANT_MAIL_ITEMS: u16 = 88;

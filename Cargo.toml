@@ -11,6 +11,7 @@ members = [
     "crates/dtnext-shard",
     "crates/dtnext-rules",
     "crates/dtnext-social",
+    "crates/dtnext-mail",
     "tools/contract-gen",
     "tools/data-package",
     "tools/type-map-gen",
