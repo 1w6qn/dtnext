@@ -1823,3 +1823,54 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 - 成本：单次请求 1.2-3.2ms（warm，冻结时钟，进程内分片往返；首请求 121ms 属内容包加载）。
   规则层每次只扫描 MEETING 一个槽位并做叶子级写入，不需要重编码 190KB building。
 - 线索 id 的随机段用 `(uid, now, 库存)` 的 splitmix64 推导，重放不依赖 RNG 状态。
+
+## 第三十九切片：基建编辑与干员互动（11 端点）
+
+基建的「编辑面」此前几乎全空：信赖点击（gainIntimacy/gainAllIntimacy）、专人宿舍（confirmPrivateDormIntimacy）、
+助战报告、缩略图、自定义方案等级、贸易站换策略/换方案/删订单、家具分解共 11 个 POST 都属于未实现分支。
+参考实现集中在 `app/game/modules/building/logic/*.ts`（intimacy / diy / trading / furniture）。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/intimacy.rs`（新） | `intimacy_gain`（`max(round(BasicFavorPerDay/60),1)`，官方 12）、`add_favor`（chars 与 charGroup 同步写、不封顶）、`gain_intimacy` / `gain_all_intimacy`（在岗槽位 + `building.assist` 去重）/ `gain_assist_intimacy` / `confirm_private_dorm_intimacy`（抬到 `favor_table.MaxFavor`）；`load_max_favor` 缺包回退 25570 |
+| `crates/dtnext-rules/src/furniture.rs`（新） | `load_furniture_index`：遍历 `building_data.CustomData.Furnitures` 的 Key/Value 建 `FurnitureIndex`（2918 条）；`decompose_furniture` 先校验后扣（count -= times）再 `inventory_add`（`ProcessedProductId ?? "30012"` × `ProcessedProductCount ?? 2` × times） |
+| `crates/dtnext-rules/src/diy.rs`（新） | `upgrade_diy_level`：只把 `event.building` 写到 `next_daily_boundary(now)`（下个 04:00/16:00），无扣费 |
+| `crates/dtnext-rules/src/trading.rs`（追加） | `change_strategy` / `change_sale_solution`（`O_DIAMOND` 需站级 ≥ `TradingStrategyUnlockLevel`=3，不足时忽略策略仍写 `stockLimit`）/ `delete_order`；`TradingConstants` 增 `strategy_unlock_level` |
+| `crates/dtnext-shard/src/lib.rs` | `ShardWorker.furniture: Arc<FurnitureIndex>` 与 `max_favor: i64`；11 个 `ShardRequest` 变体；`materialize` / `apply_record` 透传 `FurnitureIndex`；9 个写端点各自 WAL 重放分支（confirm 的 `maxFavor` 记进 payload；gainAllIntimacy 按 `BasicFavorPerDay` 重算） |
+| `crates/dtnext-shard/src/persist.rs` | `OP_GAIN_INTIMACY=28` … `OP_WORKSHOP_DECOMPOSITION=36`（getAssistReport / getThumbnailUrl 只读不写 WAL） |
+| `crates/dtnext-net/src/server.rs` | 11 个 Handler，parse 失败 400，`shard_reply(out, endpoint.status)` 保持 200/202 |
+| `contracts/endpoints.json` | 42 → 53 端点；`changeSaleSolution` 用客户端 `BuildingChangeShopRequest` 并做字段改名（`roomSlotId→slot_id`、`targetFormulaId→strategy`、`solutionCount→stock_limit`）；6 条缺类型的端点标 `type_source:"internal"` |
+
+### 行为验证（真实存档 + 真实内容包 + 真实 HTTP）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `getThumbnailUrl` / `getAssistReport` | 200 `{url:[]}` / 200 四条报告（ts 向前 0/-1/-2/-4 天） | 通过 |
+| `gainIntimacy` `{charInstId:4}` | 202、`troop.chars.4.favorPoint` 13778→13790、`charGroup.char_503_rang` 同步 | 通过 |
+| `gainAllIntimacy` | 202、`{normal:43, assist:5, privateRelated:0}`（可越过 MaxFavor，与参考实现一致） | 通过 |
+| `gainAssistIntimacy` | 202、5 名助战各 +12 | 通过 |
+| `confirmPrivateDormIntimacy` `{charInstId:16}` | 200、favor 6457→25570 | 通过 |
+| `upgradeDiyLevel` | 202、`event.building=1700035200`（下个 04:00 边界） | 通过 |
+| `changeStrategy` / `changeSaleSolution` | 200 / 202、delta `strategy`、`stockLimit=8` | 通过 |
+| `deleteOrder` `{orderId:28207}` | 202、stock 9→8，该 instId 消失 | 通过 |
+| `workshopDecomposition` `{furniId:furni_warehouse_storageshelf_01, times:2}` | 202、家具 7→5、inventory.3401 26→36 | 通过 |
+| 4 种畸形 body / 3 端点无 secret | 400 BAD_REQUEST / 401 | 通过 |
+| 重启 WAL 重放（op 28-36） | favor4 13790、favor16 25570、slot_24 `{strategy:O_GOLD, stockLimit:8, stock 8 单}`、家具 5、3401=36 逐字恢复 | 通过 |
+
+### 语义变更：贸易站 `stockLimit` 的所有权
+
+首轮重放验证时 `stockLimit` 保持不住（重启后回到 10、策略看似丢失）：根因是 `accrue_trading` 每个 tick 用站级
+`order_limit(level)` 重写 `stockLimit`。改为 `stored_limit.min(order_limit(level)).max(1)` 后删除该写入块——
+库存上限由 `changeSaleSolution` 的 `solutionCount` 决定，站级配置只做上限保护；改后 `/building/sync` 与重启重放
+都保持 8。
+
+### 验证与成本
+
+- 手工验证（真实存档 + 真实内容包 + 真实 HTTP）：11 端点语义、畸形/鉴权、WAL 崩溃重放（含上述修复）。
+- `cargo build --workspace --all-targets` 0 warning；生成器 `53 endpoints, 348 service codes, 51 covered`。
+- 成本：首请求（新 uid 物化 + 重放）18-39ms，稳态 2-3ms。`FurnitureIndex` 只在分片启动时构建一次（2918 条），
+  家具分解是一次 map 查找 + 两次写入，不触碰 190KB building 的整段重编码。
+- 已知限制：真实存档三间贸易站都是 Lv3，`O_DIAMOND` 的站级门控（`< TradingStrategyUnlockLevel` 时忽略策略）
+  无法在真实存档上触发，仅由规则层逻辑覆盖。
