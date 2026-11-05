@@ -22,6 +22,7 @@ pub mod room;
 pub mod room_speed;
 pub mod settings;
 pub mod social_profile;
+pub mod social_ops;
 pub mod specialization;
 pub mod trading;
 pub mod workshop;
@@ -112,6 +113,10 @@ pub use settings::{
     ChangeBgmOutcome, ChangeBgmReject, SetAssistOutcome,
 };
 pub use social_profile::social_profile;
+pub use social_ops::{
+    receive_social_point, set_assist_char_list, set_card_show_medal, AssistOutcome, MedalOutcome,
+    SocialPointOutcome,
+};
 
 pub use trading::{
     accrue_trading, accelerate_order, change_sale_solution, change_strategy, delete_order,

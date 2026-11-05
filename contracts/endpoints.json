@@ -3311,6 +3311,190 @@
           }
         ]
       }
+    },
+    {
+      "service": "social/getSortListInfo",
+      "path": "/social/getSortListInfo",
+      "method": "POST",
+      "request": "GetSortListInfoRequest",
+      "response": "GetSortListInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "service_type",
+            "wire": [
+              "type"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "sort_key_list",
+            "wire": [
+              "sortKeyList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "param",
+            "wire": [
+              "param"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-sort-list-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "json"
+          },
+          {
+            "name": "star_friend_list",
+            "kind": "json",
+            "wire": "starFriendList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/receiveSocialPoint",
+      "path": "/social/receiveSocialPoint",
+      "method": "POST",
+      "request": "ReceiveSocialPointRequest",
+      "response": "ReceiveSocialPointResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "receive-social-point",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "reward",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/setAssistCharList",
+      "path": "/social/setAssistCharList",
+      "method": "POST",
+      "request": "SetAssistCharListRequest",
+      "response": "SetAssistCharListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "assist_char_list",
+            "wire": [
+              "assistCharList"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-assist-char-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/setCardShowMedal",
+      "path": "/social/setCardShowMedal",
+      "method": "POST",
+      "request": "SetCardShowMedalRequest",
+      "response": "SetCardShowMedalResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "board_type",
+            "wire": [
+              "type"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "custom_index",
+            "wire": [
+              "customIndex"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "template_group",
+            "wire": [
+              "templateGroup"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-card-show-medal",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

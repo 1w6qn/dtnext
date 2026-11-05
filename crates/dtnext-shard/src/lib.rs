@@ -51,8 +51,9 @@ use persist::{
     OP_CONFIRM_PRIVATE_DORM_INTIMACY,
     OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
-    OP_SET_PUSH_FLAG, OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION,
-    OP_VISIT_BUILDING, OP_WORKSHOP_DECOMPOSITION,
+    OP_RECEIVE_SOCIAL_POINT, OP_SET_ASSIST_CHAR_LIST, OP_SET_CARD_SHOW_MEDAL, OP_SET_PUSH_FLAG,
+    OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
+    OP_WORKSHOP_DECOMPOSITION,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -547,6 +548,28 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         friend_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 社交：设置助战干员列表（WAL op=46）。
+    SetAssistCharList {
+        uid: String,
+        now: i64,
+        assist_char_list: Vec<serde_json::Value>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 社交：设置名片展示勋章板（WAL op=47）。
+    SetCardShowMedal {
+        uid: String,
+        now: i64,
+        board_type: String,
+        custom_index: String,
+        template_group: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 社交：领取昨日社交信用（WAL op=48）。
+    ReceiveSocialPoint {
+        uid: String,
+        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -1275,6 +1298,36 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.visit_building(&uid, now, &friend_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetAssistCharList {
+                uid,
+                now,
+                assist_char_list,
+                reply,
+            } => {
+                let out = worker.set_assist_char_list(&uid, now, &assist_char_list);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SetCardShowMedal {
+                uid,
+                now,
+                board_type,
+                custom_index,
+                template_group,
+                reply,
+            } => {
+                let out = worker.set_card_show_medal(
+                    &uid,
+                    now,
+                    &board_type,
+                    &custom_index,
+                    &template_group,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::ReceiveSocialPoint { uid, now, reply } => {
+                let out = worker.receive_social_point(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -2237,6 +2290,55 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.visit_building_response(now, friend_id, package.as_deref())
+    }
+    /// 社交：/social/setAssistCharList（先写 WAL，再整段覆盖 social.assistCharList）。
+    fn set_assist_char_list(
+        &mut self,
+        uid: &str,
+        now: i64,
+        assist_char_list: &[serde_json::Value],
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "assistCharList": assist_char_list });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_ASSIST_CHAR_LIST, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_assist_char_list_response(assist_char_list)
+    }
+
+    /// 社交：/social/setCardShowMedal（先写 WAL，再按内容包模板表展开并写 medalBoard）。
+    fn set_card_show_medal(
+        &mut self,
+        uid: &str,
+        now: i64,
+        board_type: &str,
+        custom_index: &str,
+        template_group: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "type": board_type,
+            "customIndex": custom_index,
+            "templateGroup": template_group,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SET_CARD_SHOW_MEDAL, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.set_card_show_medal_response(
+            board_type,
+            custom_index,
+            template_group,
+            package.as_deref(),
+        )
+    }
+
+    /// 社交：/social/receiveSocialPoint（先写 WAL，再领取昨日信用）。
+    fn receive_social_point(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_RECEIVE_SOCIAL_POINT, b"");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.receive_social_point_response()
     }
 
     fn use_item(
@@ -3785,6 +3887,65 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay visitBuilding failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_SET_ASSIST_CHAR_LIST => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let entries: Vec<serde_json::Value> = payload
+                .get("assistCharList")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::set_assist_char_list(state, &entries) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setAssistCharList failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_SET_CARD_SHOW_MEDAL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let board_type = payload
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let custom_index = payload
+                .get("customIndex")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let template_group = payload
+                .get("templateGroup")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::set_card_show_medal(
+                state,
+                package.map(|value| &**value),
+                board_type,
+                custom_index,
+                template_group,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setCardShowMedal failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_RECEIVE_SOCIAL_POINT => {
+            if let Err(err) = dtnext_rules::receive_social_point(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay receiveSocialPoint failed; skipping (original request did not apply)"
                 );
             }
         }
@@ -5454,6 +5615,61 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(part.into_bytes()),
+            gzip: false,
+        })
+    }
+
+    /// 社交：写 social.assistCharList 并回传 delta 信封（setAssistCharList）。
+    fn set_assist_char_list_response(
+        &mut self,
+        assist_char_list: &[serde_json::Value],
+    ) -> ShardResult {
+        let outcome = dtnext_rules::set_assist_char_list(&mut self.player, assist_char_list)
+            .map_err(ShardError::from)?;
+        tracing::info!(count = outcome.count, "setAssistCharList");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_assist_char_list_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 社交：写 social.medalBoard 并回传 delta 信封（setCardShowMedal）。
+    fn set_card_show_medal_response(
+        &mut self,
+        board_type: &str,
+        custom_index: &str,
+        template_group: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::set_card_show_medal(
+            &mut self.player,
+            package,
+            board_type,
+            custom_index,
+            template_group,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            board_type = board_type,
+            medals = outcome.medal_ids.len(),
+            "setCardShowMedal"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::set_card_show_medal_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 社交：领取昨日信用并回传 delta 信封（receiveSocialPoint；reward 与参考实现一致留空数组）。
+    fn receive_social_point_response(&mut self) -> ShardResult {
+        let outcome = dtnext_rules::receive_social_point(&mut self.player)
+            .map_err(ShardError::from)?;
+        tracing::info!(point = outcome.point, "receiveSocialPoint");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::receive_social_point_body(b"[]", part.as_bytes())),
             gzip: false,
         })
     }

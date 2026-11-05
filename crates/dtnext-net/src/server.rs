@@ -1346,6 +1346,135 @@ async fn handle(
                 dtnext_contract::encode::EMPTY_DELTA,
             )))
         }
+        Handler::GetSortListInfo => {
+            let Some(req) = dtnext_contract::request::GetSortListInfoRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let sort_keys = req.sort_key_list.unwrap_or_default();
+            let param = req.param;
+            let result: Vec<serde_json::Value> = match req.service_type {
+                0 => {
+                    // SEARCH_FRIEND：按完整昵称（nickName#nickNumber）在已登记账号里精确匹配。
+                    let nick_name = param
+                        .get("nickName")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let nick_number = param
+                        .get("nickNumber")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    if nick_name.is_empty() && nick_number.is_empty() {
+                        Vec::new()
+                    } else {
+                        let candidates = state.social().read(|social| {
+                            social.players.keys().cloned().collect::<Vec<_>>()
+                        });
+                        let Some(profiles) = social_profiles(&state, &candidates).await else {
+                            return Ok(service_unavailable());
+                        };
+                        profiles
+                            .iter()
+                            .filter_map(|bytes| {
+                                serde_json::from_slice::<serde_json::Value>(bytes).ok()
+                            })
+                            .filter(|profile| {
+                                profile_text(profile, "nickName") == nick_name
+                                    && profile_text(profile, "nickNumber") == nick_number
+                            })
+                            .map(|profile| profile_pick(&profile, &["level".to_string()]))
+                            .collect()
+                    }
+                }
+                1 => {
+                    // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
+                    let ids = social_friend_ids(&state, &uid);
+                    let Some(profiles) = social_profiles(&state, &ids).await else {
+                        return Ok(service_unavailable());
+                    };
+                    profiles
+                        .iter()
+                        .filter_map(|bytes| {
+                            serde_json::from_slice::<serde_json::Value>(bytes).ok()
+                        })
+                        .map(|profile| profile_pick(&profile, &sort_keys))
+                        .collect()
+                }
+                2 => {
+                    // GET_FRIEND_REQUEST：收件箱申请者的完整名片。
+                    let ids = state.social().read(|social| social.requests(&uid));
+                    let Some(profiles) = social_profiles(&state, &ids).await else {
+                        return Ok(service_unavailable());
+                    };
+                    profiles
+                        .iter()
+                        .filter_map(|bytes| {
+                            serde_json::from_slice::<serde_json::Value>(bytes).ok()
+                        })
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            let stars = state.social().read(|social| social.stars(&uid));
+            Ok(json_ok(dtnext_contract::response::get_sort_list_info_body(
+                &json_serialize(&result),
+                &json_serialize(&stars),
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::ReceiveSocialPoint => {
+            let Some(_req) =
+                dtnext_contract::request::ReceiveSocialPointRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ReceiveSocialPoint {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetAssistCharList => {
+            let Some(req) = dtnext_contract::request::SetAssistCharListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let Some(entries) = req.assist_char_list.as_array().cloned() else {
+                return Ok(social_bad_request("assistCharList 必须是数组"));
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetAssistCharList {
+                uid: uid_for_shard,
+                now,
+                assist_char_list: entries,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetCardShowMedal => {
+            let Some(req) = dtnext_contract::request::SetCardShowMedalRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetCardShowMedal {
+                uid: uid_for_shard,
+                now,
+                board_type: req.board_type,
+                custom_index: req.custom_index,
+                template_group: req.template_group,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()
@@ -1684,6 +1813,20 @@ fn profile_text(profile: &serde_json::Value, key: &str) -> String {
 
 fn profile_i64(profile: &serde_json::Value, key: &str) -> i64 {
     profile.get(key).and_then(|value| value.as_i64()).unwrap_or(0)
+}
+/// 从名片里按客户端排序键裁剪字段（uid 必带；不存在的键静默跳过，与参考实现 pickLoose 一致）。
+fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    out.insert(
+        "uid".to_string(),
+        profile.get("uid").cloned().unwrap_or(serde_json::Value::Null),
+    );
+    for key in keys {
+        if let Some(value) = profile.get(key) {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    serde_json::Value::Object(out)
 }
 
 /// getClueFriendList 的线索好友条目。

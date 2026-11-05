@@ -1058,8 +1058,8 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > getInfoShareReward 复用 `OP_CLUE=27` 的新 op `infoShareReward{friendCount}`。已知取舍：任务事件（VisitBuilding /
 > StartInfoShare）仍不 emit（无任务系统）；访客仍是「好友列表」而非真实访问记录，`thisWeekVisitors/lastWeekVisitors/todayVisit`
 > 维持空/0。契约 74 → 79 端点（服务码覆盖 72 → 78，building 64/64，RESPONSE_COUNT 70 → 75）。
-> building 的 64 个 POST 服务码已全部实现；后续是社交扩展（好友上限/名片缓存/红点推送面）、事件驱动缓存失效、
-> 任务系统事件。
+> building 的 64 个 POST 服务码与 social 的 13 个服务码均已全部实现；后续是社交扩展（好友上限/红点推送面）、
+> 事件驱动缓存失效、任务系统事件。
 
 > 第四十五切片（性能，building/sync 每 tick 深拷贝消除）：实时口径下 tick 的最大固定成本原是对大分区的整对象深拷贝——
 > `accrue_char_ap` 克隆 `building.chars`（真实存档 312 人 / 76,769B，1.2-1.8ms）、`accrue_favor` 逐人克隆
@@ -1070,6 +1070,19 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 两次 tick 的 WAL 重放，响应逐字段一致）。注意 `accrue_trading` 把 `next` 整体写回会塌成 `Val::Raw` 字节叶子，
 > tick 内必须整体克隆这个小对象再读 `maxPoint/processPoint/speed`。
 > 剩余优化：按分区缓存编码结果 + 事件驱动失效（`event.building` 每秒变化导致 (ts, version) 缓存每秒失效）。
+> 第四十六切片社交剩余 4 端点（social 服务码至此 **13/13** 全覆盖）：`getSortListInfo` 的拼装在 reactor 侧完成——
+> type 0 以 `SocialStore.players` 的键集合作候选，`social_profiles` 批量取名片后按 `nickName`+`nickNumber` 精确匹配，
+> 每项只回 `uid`+`level`；type 1 按请求 `sortKeyList` 裁剪好友名片（uid 必带，缺键静默跳过）；type 2 回待处理申请者
+> 完整名片；响应末附调用方 `starFriendList`。三个写端点走分片 rules：`setAssistCharList` 校验
+> `troop.chars` 存在（未知 400）后整段写 `social.assistCharList`；`setCardShowMedal` 校验
+> EMPTY/CUSTOM/TEMPLATE，TEMPLATE 从内容包 `medal_table.MedalTypeData[activityMedal|rogueMedal|""]` 的
+> `GroupData[templateGroup].MedalId` 取模板勋章、按 `MedalList[].AdvancedMedal` 展开进阶章、再用玩家
+> `medal.medals` 过滤，整对象写 `social.medalBoard`；`receiveSocialPoint` 在 `yesterdayReward.canReceive=1` 时把
+> `assistAmount+comfortAmount` 计入 `status.socialPoint` 并清零三项（否则空增量）。WAL
+> `OP_SET_ASSIST_CHAR_LIST=46` / `OP_SET_CARD_SHOW_MEDAL=47` / `OP_RECEIVE_SOCIAL_POINT=48`；契约 79 → 83 端点
+> （服务码覆盖 78 → 82，social 13/13，RESPONSE_COUNT 75 → 79）。已知取舍：type 0 的搜索候选限于已登记账号
+> （SocialStore 里出现过的 uid），不是全服账号库；重放仍是懒物化——非驻留账号的只读名片走种子基线，目标账号被
+> 写请求物化后才体现其 WAL 写入（与 42-45 切片一致）。
 
 ### 12.2 容量推算
 

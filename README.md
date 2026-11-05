@@ -794,9 +794,35 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   p50 4.59→**3.06ms**、p99 33.44→**22.30ms**（−33%）。
   **踩坑提醒**：`accrue_trading` 把 `next` 整体写回会塌成原始字节叶子，tick 里必须整体克隆这个小对象再读
   `maxPoint/processPoint/speed`，否则落 600s 兜底。
-- 尚未做：building 的 64 个 POST 服务码已全部实现（覆盖清单见 `scripts/contract.ps1 -Report`）；剩余是
-  社交扩展（好友上限/助战名片缓存/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效；本切片已把每秒
-  tick 的固定成本压到约 1.5ms，下一步是按分区缓存编码结果）、任务系统事件
+- 第四十六切片：社交剩余 4 个端点（social 服务码 **13/13 全部实现**）：
+  - `getSortListInfo`（200）：`type=0` 搜索好友——在已登记账号里按 `nickName`+`nickNumber` 精确匹配，
+    每项只回 `uid`+`level`；`type=1` 好友列表——按请求 `sortKeyList` 裁剪名片（`uid` 必带，缺键静默跳过）；
+    `type=2` 收件箱待处理申请者的完整名片；空/未知 type → `result:[]`；同时返回调用方 `starFriendList`；
+  - `receiveSocialPoint`（200，body 空）：`social.yesterdayReward.canReceive=0` → 空增量；否则
+    `point=assistAmount+comfortAmount` 计入 `status.socialPoint` 并清零三项（`reward` 与参考实现一致回 `[]`）；
+  - `setAssistCharList`（200）：逐个校验 `assistCharList[].charInstId` 在 `troop.chars` 中存在，否则
+    400「未知干员实例: N」（非数组 400）；通过后整体写 `social.assistCharList`；
+  - `setCardShowMedal`（200）：`type` 必须 `EMPTY`/`CUSTOM`/`TEMPLATE`（否则 400「未知名片勋章板类型: T」）；
+    `TEMPLATE` 按 `templateGroup` 含 `Activity`/`Rogue` 选内容包 `medal_table.MedalTypeData` 的
+    `activityMedal`/`rogueMedal`（否则空组），组内找不到 → 400「未知名片勋章模板组: G」；勋章列表取组内
+    `MedalId` 并展开 `MedalList[].AdvancedMedal` 进阶章，只保留玩家 `medal.medals` 已拥有的，写
+    `social.medalBoard` 整对象；`CUSTOM` 写 `custom` 清模板，`EMPTY` 全清；
+  - 规则层新增 `crates/dtnext-rules/src/social_ops.rs`（`set_assist_char_list` / `set_card_show_medal` /
+    `receive_social_point`）；WAL 新增 `OP_SET_ASSIST_CHAR_LIST=46` / `OP_SET_CARD_SHOW_MEDAL=47` /
+    `OP_RECEIVE_SOCIAL_POINT=48`，重放走同一批 rules 函数；
+  - 契约 79 → **83** 端点：4 条生成 4 个 handler / 请求体 / `*_body`，客户端服务码覆盖 78 → **82** 个
+    （social 9 → **13/13**），`RESPONSE_COUNT` 75 → 79；
+  - 验证：真实存档（种子 `yesterdayReward.canReceive=1`）+ 内容包 + dev 多 uid 1001/1002/1003/1004 ——
+    领取 58 → **308** 且二次空增量、助战 2 条与未知干员 400、`TEMPLATE medalGroupRogue02` 13 枚（含进阶
+    `medal_rogue_2_115`）逐字段、`CUSTOM`/`EMPTY` 逐字段、未知类型/未知模板组/缺字段 400、好友列表 2 条按
+    `["nickName","level"]` 裁剪、待处理申请 1 条、搜索 4 条只回 `uid`+`level`、星标 `["1002"]`；kill -9 后同一
+    WAL 重启：`/account/syncData` 复演 socialPoint 308 / yesterdayReward 清零 / assist `[81,138,79]` /
+    medalBoard 13 枚，`receiveSocialPoint` 仍空增量，好友图与星标跨重启保持；1002 物化后助战 1 条（懒重放）；
+  - 延迟（debug、冻结时钟、单分片、单连接 HttpClient，25 次）：`getSortListInfo` type1 p50 2.8ms / type0 p50 4.7ms、
+    `getFriendList` p50 2.5ms、写端点 p50 0.5-1.3ms。
+- 尚未做：building 的 64 个 POST 服务码与 social 的 13 个服务码均已全部实现（覆盖清单见
+  `scripts/contract.ps1 -Report`）；剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效（结算/生产完成时主动失效；
+  第四十五切片已把每秒 tick 的固定成本压到约 1.5ms，下一步是按分区缓存编码结果）、任务系统事件
   （StartInfoShare/VisitBuilding 这类任务推进目前不 emit）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
@@ -1402,6 +1428,12 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   剖面 tick 2.9-5.6ms → 约 1.5ms；旧/新二进制对拍（3 冻结时刻 × 2 次调用 + 两次 tick 的 WAL 重放）响应逐字段一致；
   冻结门槛 46,573 rps / buildingSync p99 3.32ms，实时 1000 req/s 混合 buildingSync p50 4.59→3.06ms、p99 33.44→22.30ms
   （TRADING 的 `next` 是原始字节叶子，必须整体克隆再读）
+- [x] 第四十六切片（M2：社交剩余 4 端点，social 13/13）：`getSortListInfo`（type 0 搜索 / 1 好友按 sortKeyList
+  裁剪 / 2 待处理申请，附 starFriendList）、`receiveSocialPoint`（yesterdayReward 计入 socialPoint 后清零）、
+  `setAssistCharList`（校验 charInstId 存在，未知 400）、`setCardShowMedal`（EMPTY/CUSTOM/TEMPLATE，模板勋章按
+  内容包 medal_table 展开进阶章并过滤已拥有）；规则层 `social_ops.rs`，WAL OP_SET_ASSIST_CHAR_LIST=46 /
+  OP_SET_CARD_SHOW_MEDAL=47 / OP_RECEIVE_SOCIAL_POINT=48；端点 79→83、服务码覆盖 78→82（social 13/13）；
+  真实存档 + 内容包 + dev 多 uid 验证 + kill -9 后 WAL 重放（懒重放：目标账号物化后生效）
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

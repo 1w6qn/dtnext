@@ -107,6 +107,15 @@ pub const OP_SET_PUSH_FLAG: u16 = 44;
 /// 模块 #2：/building/visitBuilding（payload = {friendId}，ts=请求 now；访客信用每日计次）。
 pub const OP_VISIT_BUILDING: u16 = 45;
 
+/// 社交：/social/setAssistCharList（payload = {assistCharList}；重放=同一套干员存在性校验后整段覆盖）。
+pub const OP_SET_ASSIST_CHAR_LIST: u16 = 46;
+
+/// 社交：/social/setCardShowMedal（payload = {type,customIndex,templateGroup}；重放=按内容包重新展开模板组）。
+pub const OP_SET_CARD_SHOW_MEDAL: u16 = 47;
+
+/// 社交：/social/receiveSocialPoint（payload 空，ts=请求 now；重放=再次领取，canReceive=0 时幂等）。
+pub const OP_RECEIVE_SOCIAL_POINT: u16 = 48;
+
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 
