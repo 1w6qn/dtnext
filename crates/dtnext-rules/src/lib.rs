@@ -8,6 +8,7 @@ pub mod char_growth;
 pub mod char_ops;
 pub mod clue;
 pub mod diy;
+pub mod equip;
 pub mod furniture;
 pub mod grant;
 pub mod intimacy;
@@ -75,6 +76,7 @@ pub use char_growth::{
     evolve_char, evolve_char_use_item, upgrade_char, upgrade_char_level_max_use_item,
     upgrade_specialized_skill_use_item, GrowthOutcome,
 };
+pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
 pub use clue::{
     delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,
     load_clue_constants, put_clue_to_the_board, put_clue_to_the_board_auto, receive_clue_to_stock,

@@ -171,6 +171,12 @@ pub const OP_EVOLVE_CHAR_USE_ITEM: u16 = 74;
 pub const OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM: u16 = 75;
 /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（payload {charInstId,skillIndex,itemId}）。
 pub const OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM: u16 = 76;
+/// 模块 #6：/charBuild/setEquipment（payload {charInstId,templateId?,equipId}）。
+pub const OP_SET_EQUIPMENT: u16 = 77;
+/// 模块 #6：/charBuild/unlockEquipment（payload {charInstId,templateId?,equipId}）。
+pub const OP_UNLOCK_EQUIPMENT: u16 = 78;
+/// 模块 #6：/charBuild/upgradeEquipment（payload {charInstId,templateId?,equipId,targetLevel}）。
+pub const OP_UPGRADE_EQUIPMENT: u16 = 79;
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

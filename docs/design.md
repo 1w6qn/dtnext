@@ -1149,6 +1149,19 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 契约 108 → **113** 端点（`RESPONSE_COUNT` 104 → 109）。已知取舍：模组 ItemCost 是嵌套容器暂不可读，因此只做槽位
 > reconcile、不实现模组升级扣费；`getSpCharMissionReward` 的 `char_meta_table.SpCharMissions` 也是嵌套结构，暂缓；
 > 经验卡按 id 聚合、先整批校验再扣，部分失败不留半成品状态。
+> 第五十二切片补上 charBuild 的模组 3 个服务码（charBuild **18/24**、服务码覆盖 112 → **115/348**）：
+> `setEquipment`（模块 `CharId` 必须属于该干员或模板；`templateId` 非空时复制基础形态 `{skinId,defaultSkillIndex,skills,currentEquip,equip}`
+> 到模板补丁；条目缺省 `{hide:1,locked:1,level:1}`，`locked!=0` 拒绝；成功后只写 `currentEquip`）/
+> `unlockEquipment`（条件 = `unlockEvolvePhase` 阶段、`unlockLevel` 等级、`unlockFavors["1"]` 信赖（缺省不要求），
+> `missionList` 非空时还要求 `equipment.missions[id].value>=target`（`target<=0` 视为未完成）；扣 `itemCost[1]` 后
+> `hide=0,locked=0`，响应带 `result`（0 成功、1 缺参））/ `upgradeEquipment`（未解锁拒绝；`targetLevel` 必须大于当前且
+> `<=maxLevel`（`itemCost` 最大键），按 `unlockFavors[targetLevel]` 校验信赖，材料为 `itemCost[old+1..=target]` 逐档累加）。
+> 规则层新增 `crates/dtnext-rules/src/equip.rs`；模组数据未扩展 reader：`ItemCost`（`vec:dict__int__list_clz_Torappu_ItemBundle`）
+> 与 `UnlockFavors` 被 schema 解析成 `Kind::VecTable`（Key/Value 子表），`record.list()` + `.i64("Key")`/`.list("Value")`
+> 即可读取。WAL `OP_SET_EQUIPMENT=77` / `OP_UNLOCK_EQUIPMENT=78` / `OP_UPGRADE_EQUIPMENT=79`；契约 113 → **116** 端点
+> （`RESPONSE_COUNT` 109 → 112）。已知取舍：未实现模组任务模板播种（`equipment.missions` 缺失时视为未完成）；
+> 模板补丁沿用第五十切片的「整体读改写 tmpl」路径、不删键。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

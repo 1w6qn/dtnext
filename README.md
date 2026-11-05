@@ -932,8 +932,27 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     （`pending_records=26`、无 replay 告警）`/account/syncData` 与重启前逐字段一致（gold 4,965,387、inst 5 精二 level 1
     皮肤 #2、inst 13 level 90 + 专精 3、卡 99、三张券各 199、精英化材料 197/199/199）；
   - 延迟：纯状态写入，与第四十七/五十切片同量级（release p50 0.5-0.8ms；本切片未单独测 release）。
+- 第五十二切片：模组 3 端点（charBuild **18/24**，服务码覆盖 112 → **115/348**）：
+  - 端点：`setEquipment`（校验模块 `CharId` 属于该干员/该模板；`templateId` 非空时按基础形态创建模板补丁，
+    条目默认 `{hide:1,locked:1,level:1}`，未解锁拒绝；只写 `currentEquip`）/ `unlockEquipment`（条件 =
+    `unlockEvolvePhase`/`unlockLevel`/`unlockFavors["1"]` 信赖，`missionList` 非空时要求 `equipment.missions`
+    中各任务 `value>=target`；扣 `itemCost[1]` 后 `hide=0,locked=0`，响应带 `result`）/ `upgradeEquipment`（已解锁、
+    `targetLevel>当前` 且 `<=maxLevel`、按等级校验 `unlockFavors[targetLevel]`，材料为 `itemCost[old+1..=target]` 逐档累加）；
+  - 新增 `crates/dtnext-rules/src/equip.rs`；**模组数据无需扩展 reader**：`ItemCost`（`vec:dict__int__list_clz_Torappu_ItemBundle`）
+    与 `UnlockFavors` 被 schema 解析为 `Kind::VecTable`（Key/Value 子表），用 `record.list()` + `.i64("Key")`/`.list("Value")` 即可；
+    WAL `OP_SET_EQUIPMENT=77` / `OP_UNLOCK_EQUIPMENT=78` / `OP_UPGRADE_EQUIPMENT=79`；契约 113 → **116** 端点（`RESPONSE_COUNT` 109 → 112）；
+  - 验证（真实存档种子：inst 5 `char_185_frncat` 精二 level 60 信赖 5000、inst 7 `char_190_clour` 精二 level 60 信赖 20000；
+    模组材料 mod_unlock_token 3 / mod_update_token_1 15 / 31053 4 / 30063 5；frncat 两条模组任务已完成、clour 两条未完成；
+    冻结 1700000000、单分片、snapshot=0）：未解锁模块 set/upgrade 空增量、`currentEquip` 001 ⇄ 002 切换各回精确 delta、
+    解锁 002（扣 mod_unlock_token 1 + 31053×4 + gold 20,000，`hide=0,locked=0`）、重复解锁空增量、升到 level 2
+    （扣 mod_update_token_1 15 + 30063×5 + gold 25,000）、level 3 因信赖 5000 < 10070 空增量、target≤当前 / >max 空增量、
+    任务未完成的 clour 模块解锁空增量且材料不动、已解锁免费模块重复解锁空增量、跨干员与未知 equipId 空增量、
+    缺 charInstId / 缺 equipId / 缺 targetLevel / targetLevel 非数字 → 400、无 secret → 401；
+    kill -9 后同一 WAL 重启（`pending_records=28`、无 replay 告警）gold 5,684,506、mod_unlock_token 1、
+    level 2 模块槽与 currentEquip 逐字段一致；
+  - 延迟：纯状态写入，与相邻切片同量级（本切片未单独测 release）。
 - 尚未做：building 64/64、social 13/13、mission 6/6 均已全部实现；user 域 9/23（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`（**112/348**）。剩余是 charBuild 余下 9 个服务码（模组 3 个 + `setEquipment`/`unlockEquipment`/`upgradeEquipment`、故事/战斗 addon 3 个、`getSpCharMissionReward`；其中 `upgradeSpecialization`/`completeUpgradeSpecialization` 语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
+  `scripts/contract.ps1 -Report`（**115/348**）。剩余是 charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1570,6 +1589,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     `upgradeCharLevelMaxUseItem`/`upgradeSpecializedSkillUseItem` + 技能/模组 reconcile；规则层 `char_growth.rs`，
     内容包读取新增嵌套 `int_lists`；WAL 72-76；契约 108→113 端点、服务码覆盖 107→112；真实存档验证 + kill -9 后
     WAL 重放（`pending_records=26`）逐字段一致
+- [x] 第五十二切片（M2：模组 setEquipment/unlockEquipment/upgradeEquipment，charBuild 18/24）——模组条件/任务/材料扣费与等级上限语义，契约 113→116 端点、服务码覆盖 112→115；真实存档验证 31 项 + kill -9 后 WAL 重放（pending_records=28）逐字段一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

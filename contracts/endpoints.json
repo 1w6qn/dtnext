@@ -4568,14 +4568,18 @@
         "fields": [
           {
             "name": "char_inst_id",
-            "wire": ["charInstId"],
+            "wire": [
+              "charInstId"
+            ],
             "ty": "i64",
             "required": true,
             "source": "client"
           },
           {
             "name": "exp_mats",
-            "wire": ["expMats"],
+            "wire": [
+              "expMats"
+            ],
             "ty": "json",
             "required": false,
             "source": "compat"
@@ -4610,14 +4614,19 @@
         "fields": [
           {
             "name": "char_inst_id",
-            "wire": ["charInstId"],
+            "wire": [
+              "charInstId"
+            ],
             "ty": "i64",
             "required": true,
             "source": "client"
           },
           {
             "name": "dest_evolve_phase",
-            "wire": ["destEvolvePhase", "evolvePhase"],
+            "wire": [
+              "destEvolvePhase",
+              "evolvePhase"
+            ],
             "ty": "i64",
             "required": true,
             "source": "compat"
@@ -4652,21 +4661,27 @@
         "fields": [
           {
             "name": "char_inst_id",
-            "wire": ["charInstId"],
+            "wire": [
+              "charInstId"
+            ],
             "ty": "i64",
             "required": true,
             "source": "client"
           },
           {
             "name": "item_id",
-            "wire": ["itemId"],
+            "wire": [
+              "itemId"
+            ],
             "ty": "string",
             "required": true,
             "source": "client"
           },
           {
             "name": "inst_id",
-            "wire": ["instId"],
+            "wire": [
+              "instId"
+            ],
             "ty": "string",
             "required": false,
             "source": "compat"
@@ -4701,21 +4716,27 @@
         "fields": [
           {
             "name": "char_inst_id",
-            "wire": ["charInstId"],
+            "wire": [
+              "charInstId"
+            ],
             "ty": "i64",
             "required": true,
             "source": "client"
           },
           {
             "name": "item_id",
-            "wire": ["itemId"],
+            "wire": [
+              "itemId"
+            ],
             "ty": "string",
             "required": true,
             "source": "client"
           },
           {
             "name": "inst_id",
-            "wire": ["instId"],
+            "wire": [
+              "instId"
+            ],
             "ty": "string",
             "required": false,
             "source": "compat"
@@ -4750,28 +4771,36 @@
         "fields": [
           {
             "name": "char_inst_id",
-            "wire": ["charInstId"],
+            "wire": [
+              "charInstId"
+            ],
             "ty": "i64",
             "required": true,
             "source": "client"
           },
           {
             "name": "item_id",
-            "wire": ["itemId"],
+            "wire": [
+              "itemId"
+            ],
             "ty": "string",
             "required": true,
             "source": "client"
           },
           {
             "name": "skill_index",
-            "wire": ["skillIndex"],
+            "wire": [
+              "skillIndex"
+            ],
             "ty": "i64",
             "required": false,
             "source": "compat"
           },
           {
             "name": "inst_id",
-            "wire": ["instId"],
+            "wire": [
+              "instId"
+            ],
             "ty": "string",
             "required": false,
             "source": "compat"
@@ -4782,6 +4811,188 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/setEquipment",
+      "path": "/charBuild/setEquipment",
+      "method": "POST",
+      "request": "SetEquipmentRequest",
+      "response": "SetEquipmentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "template_id",
+            "wire": [
+              "templateId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "equip_id",
+            "wire": [
+              "equipId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "set-equipment",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/unlockEquipment",
+      "path": "/charBuild/unlockEquipment",
+      "method": "POST",
+      "request": "UnlockEquipmentRequest",
+      "response": "UnlockEquipmentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "template_id",
+            "wire": [
+              "templateId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "equip_id",
+            "wire": [
+              "equipId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "unlock-equipment",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/upgradeEquipment",
+      "path": "/charBuild/upgradeEquipment",
+      "method": "POST",
+      "request": "UpgradeEquipmentRequest",
+      "response": "UpgradeEquipmentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "template_id",
+            "wire": [
+              "templateId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "equip_id",
+            "wire": [
+              "equipId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "target_level",
+            "wire": [
+              "targetLevel"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "upgrade-equipment",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
