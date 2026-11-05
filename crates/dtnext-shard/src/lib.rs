@@ -30,8 +30,8 @@ use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::{
-    BuildingConstants, ClueConstants, ManufactFormula, RuleError, TradingConstants,
-    WorkshopFormula,
+    BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
+    TradingConstants, WorkshopFormula,
 };
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
@@ -46,7 +46,10 @@ use persist::{
     OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
 use persist::{
-    OP_ACCELERATE_ORDER, OP_CLUE, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_SETTLE_SALE,
+    OP_ACCELERATE_ORDER, OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE,
+    OP_CONFIRM_PRIVATE_DORM_INTIMACY, OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER,
+    OP_DELIVERY_ORDER, OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY,
+    OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_WORKSHOP_DECOMPOSITION,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -377,7 +380,83 @@ pub enum ShardRequest {
         op: ClueOp,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 优雅关停：写最终快照、关闭日志后退出线程。
+
+    /// 模块 #2：/building/gainIntimacy（单名干员加信赖；WAL op=28）。
+    GainIntimacy {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战；WAL op=29）。
+    GainAllIntimacy {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/gainAssistIntimacy（只处理助战；WAL op=30）。
+    GainAssistIntimacy {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/confirmPrivateDormIntimacy（抬到上限；WAL op=31）。
+    ConfirmPrivateDormIntimacy {
+        uid: String,
+        now: i64,
+        char_inst_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/getAssistReport（只读，200，不写 WAL）。
+    GetAssistReport {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/getThumbnailUrl（只读，200，不写 WAL）。
+    GetThumbnailUrl {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/upgradeDiyLevel（刷 event.building；WAL op=32）。
+    UpgradeDiyLevel {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/changeStrategy（WAL op=33）。
+    ChangeStrategy {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        strategy: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/changeSaleSolution（WAL op=34）。
+    ChangeSaleSolution {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        strategy: Option<String>,
+        stock_limit: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/deleteOrder（WAL op=35）。
+    DeleteOrder {
+        uid: String,
+        now: i64,
+        slot_id: String,
+        order_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：/building/workshopDecomposition（家具分解；WAL op=36）。
+    WorkshopDecomposition {
+        uid: String,
+        now: i64,
+        furni_id: String,
+        times: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },    /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
 
@@ -885,7 +964,91 @@ fn run_shard(
                 let out = worker.clue(&uid, now, &op);
                 let _ = reply.send(out);
             }
-            ShardRequest::Shutdown { reply } => {
+            ShardRequest::GainIntimacy {
+                uid,
+                now,
+                char_inst_id,
+                reply,
+            } => {
+                let out = worker.gain_intimacy(&uid, now, char_inst_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GainAllIntimacy { uid, now, reply } => {
+                let out = worker.gain_all_intimacy(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GainAssistIntimacy { uid, now, reply } => {
+                let out = worker.gain_assist_intimacy(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ConfirmPrivateDormIntimacy {
+                uid,
+                now,
+                char_inst_id,
+                reply,
+            } => {
+                let out = worker.confirm_private_dorm_intimacy(&uid, now, char_inst_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GetAssistReport { uid, now, reply } => {
+                let out = worker.get_assist_report(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GetThumbnailUrl { uid, reply } => {
+                let out = worker.get_thumbnail_url(&uid);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UpgradeDiyLevel { uid, now, reply } => {
+                let out = worker.upgrade_diy_level(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeStrategy {
+                uid,
+                now,
+                slot_id,
+                strategy,
+                reply,
+            } => {
+                let out = worker.change_strategy(&uid, now, &slot_id, &strategy);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ChangeSaleSolution {
+                uid,
+                now,
+                slot_id,
+                strategy,
+                stock_limit,
+                reply,
+            } => {
+                let out = worker.change_sale_solution(
+                    &uid,
+                    now,
+                    &slot_id,
+                    strategy.as_deref(),
+                    stock_limit,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::DeleteOrder {
+                uid,
+                now,
+                slot_id,
+                order_id,
+                reply,
+            } => {
+                let out = worker.delete_order(&uid, now, &slot_id, order_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::WorkshopDecomposition {
+                uid,
+                now,
+                furni_id,
+                times,
+                reply,
+            } => {
+                let out = worker.workshop_decomposition(&uid, now, &furni_id, times);
+                let _ = reply.send(out);
+            }            ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
                 requested_shutdown = true;
@@ -922,6 +1085,10 @@ struct ShardWorker {
     trading: TradingConstants,
     /// 会客室常数（线索库上限、信用奖励、过期天数、阵营）；缺包时用内置默认值。
     clue: ClueConstants,
+    /// 家具目录（分解产物 id/数量、舒适度）；缺包时为空表，分解只做扣减。
+    furniture: Arc<FurnitureIndex>,
+    /// 信赖上限（favor_table.MaxFavor）；缺包时用官方默认 25570。
+    max_favor: i64,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -974,6 +1141,16 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_clue_constants)
             .unwrap_or_default();
+        let furniture = Arc::new(
+            package
+                .as_deref()
+                .map(dtnext_rules::load_furniture_index)
+                .unwrap_or_default(),
+        );
+        let max_favor = package
+            .as_deref()
+            .map(dtnext_rules::load_max_favor)
+            .unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
         let workshop_formulas = package
             .as_deref()
             .map(dtnext_rules::load_workshop_formulas)
@@ -1001,6 +1178,8 @@ impl ShardWorker {
             building_constants,
             trading,
             clue,
+            furniture,
+            max_favor,
             max_players,
             players: HashMap::new(),
             access_seq: 0,
@@ -1458,6 +1637,131 @@ impl ShardWorker {
         player.clue_response(now, op, &clue)
     }
 
+    /// 模块 #2：/building/gainIntimacy（先写 WAL，再给单名干员加信赖）。
+    fn gain_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charInstId": char_inst_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_GAIN_INTIMACY, &payload);
+        let basic = self.building_constants.basic_favor_per_day;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.gain_intimacy_response(basic, char_inst_id)
+    }
+
+    /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
+    fn gain_all_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_GAIN_ALL_INTIMACY, &[]);
+        let basic = self.building_constants.basic_favor_per_day;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.gain_all_intimacy_response(basic)
+    }
+
+    /// 模块 #2：/building/gainAssistIntimacy（只处理助战干员）。
+    fn gain_assist_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_GAIN_ASSIST_INTIMACY, &[]);
+        let basic = self.building_constants.basic_favor_per_day;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.gain_assist_intimacy_response(basic)
+    }
+
+    /// 模块 #2：/building/confirmPrivateDormIntimacy（直接抬到信赖上限）。
+    fn confirm_private_dorm_intimacy(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_inst_id: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let max_favor = self.max_favor;
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "maxFavor": max_favor });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CONFIRM_PRIVATE_DORM_INTIMACY, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.confirm_private_dorm_intimacy_response(char_inst_id, max_favor)
+    }
+
+    /// 模块 #2：/building/getAssistReport（只读，不写 WAL）。
+    fn get_assist_report(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.get_assist_report_response(now)
+    }
+
+    /// 模块 #2：/building/getThumbnailUrl（只读，不写 WAL）。
+    fn get_thumbnail_url(&mut self, uid: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.get_thumbnail_url_response()
+    }
+
+    /// 模块 #2：/building/upgradeDiyLevel（刷装修事件时间，不扣费）。
+    fn upgrade_diy_level(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.log_record(now, uid, OP_UPGRADE_DIY_LEVEL, &[]);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.upgrade_diy_level_response(now)
+    }
+
+    /// 模块 #2：/building/changeStrategy（直接写贸易站订单类型）。
+    fn change_strategy(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: &str,
+        strategy: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "strategy": strategy });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_STRATEGY, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_strategy_response(slot_id, strategy)
+    }
+
+    /// 模块 #2：/building/changeSaleSolution（订单类型 + 库存上限，O_DIAMOND 有站级门控）。
+    fn change_sale_solution(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: &str,
+        strategy: Option<&str>,
+        stock_limit: Option<i64>,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "slotId": slot_id,
+            "targetFormulaId": strategy,
+            "solutionCount": stock_limit,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_CHANGE_SALE_SOLUTION, &payload);
+        let trading = self.trading;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.change_sale_solution_response(slot_id, strategy, stock_limit, &trading)
+    }
+
+    /// 模块 #2：/building/deleteOrder（按 instId 从订单队列删除）。
+    fn delete_order(&mut self, uid: &str, now: i64, slot_id: &str, order_id: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_DELETE_ORDER, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.delete_order_response(slot_id, order_id)
+    }
+
+    /// 模块 #2：/building/workshopDecomposition（家具分解 → 产物入库存）。
+    fn workshop_decomposition(&mut self, uid: &str, now: i64, furni_id: &str, times: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "furniId": furni_id, "times": times });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_WORKSHOP_DECOMPOSITION, &payload);
+        let furniture = self.furniture.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.workshop_decomposition_response(furni_id, times, &furniture)
+    }
     fn use_item(
         &mut self,
         uid: &str,
@@ -1562,6 +1866,7 @@ impl ShardWorker {
                         &self.building_constants,
                         &self.trading,
                         &self.clue,
+                        self.furniture.as_ref(),
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -1631,6 +1936,7 @@ impl ShardWorker {
             building_constants,
             trading,
             clue,
+            furniture,
             players,
             store,
             ..
@@ -1683,6 +1989,7 @@ impl ShardWorker {
                 building_constants,
                 trading,
                 clue,
+                furniture.as_ref(),
                 uid,
             )?;
             writer.add(uid, state.user_bytes())?;
@@ -1795,6 +2102,7 @@ impl ShardStore {
         constants: &BuildingConstants,
         trading: &TradingConstants,
         clue: &ClueConstants,
+        furniture: &FurnitureIndex,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -1837,6 +2145,7 @@ impl ShardStore {
                         constants,
                         trading,
                         clue,
+                        furniture,
                         &mut state,
                         &record,
                     );
@@ -1863,6 +2172,7 @@ fn apply_record(
     constants: &BuildingConstants,
     trading: &TradingConstants,
     clue: &ClueConstants,
+    furniture: &FurnitureIndex,
     state: &mut PlayerState,
     record: &Record,
 ) {
@@ -2614,7 +2924,197 @@ fn apply_record(
                 );
             }
         }
-        OP_EDIT_PRESET_QUEUE => {
+        OP_GAIN_INTIMACY => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(char_inst_id) = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay gainIntimacy has no charInstId; skipping"
+                );
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::gain_intimacy(state, constants.basic_favor_per_day, char_inst_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay gainIntimacy failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_GAIN_ALL_INTIMACY => {
+            if let Err(err) =
+                dtnext_rules::gain_all_intimacy(state, constants.basic_favor_per_day)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay gainAllIntimacy failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_GAIN_ASSIST_INTIMACY => {
+            if let Err(err) =
+                dtnext_rules::gain_assist_intimacy(state, constants.basic_favor_per_day)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay gainAssistIntimacy failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CONFIRM_PRIVATE_DORM_INTIMACY => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64);
+            let max_favor = payload
+                .get("maxFavor")
+                .and_then(serde_json::Value::as_i64);
+            let (Some(char_inst_id), Some(max_favor)) = (char_inst_id, max_favor) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay confirmPrivateDormIntimacy payload incomplete; skipping"
+                );
+                return;
+            };
+            if let Err(err) = dtnext_rules::confirm_private_dorm_intimacy(
+                state,
+                char_inst_id,
+                max_favor,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay confirmPrivateDormIntimacy failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_UPGRADE_DIY_LEVEL => {
+            if let Err(err) = dtnext_rules::upgrade_diy_level(state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay upgradeDiyLevel failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CHANGE_STRATEGY => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let slot_id = payload.get("slotId").and_then(serde_json::Value::as_str);
+            let strategy = payload.get("strategy").and_then(serde_json::Value::as_str);
+            let (Some(slot_id), Some(strategy)) = (slot_id, strategy) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay changeStrategy payload incomplete; skipping"
+                );
+                return;
+            };
+            if let Err(err) = dtnext_rules::change_strategy(state, slot_id, strategy) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeStrategy failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CHANGE_SALE_SOLUTION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(slot_id) = payload.get("slotId").and_then(serde_json::Value::as_str) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay changeSaleSolution has no slotId; skipping"
+                );
+                return;
+            };
+            let strategy = payload
+                .get("targetFormulaId")
+                .and_then(serde_json::Value::as_str);
+            let stock_limit = payload
+                .get("solutionCount")
+                .and_then(serde_json::Value::as_i64);
+            if let Err(err) =
+                dtnext_rules::change_sale_solution(state, trading, slot_id, strategy, stock_limit)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay changeSaleSolution failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_DELETE_ORDER => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let slot_id = payload.get("slotId").and_then(serde_json::Value::as_str);
+            let order_id = payload.get("orderId").and_then(serde_json::Value::as_i64);
+            let (Some(slot_id), Some(order_id)) = (slot_id, order_id) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay deleteOrder payload incomplete; skipping"
+                );
+                return;
+            };
+            if let Err(err) = dtnext_rules::delete_order(state, slot_id, order_id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay deleteOrder failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_WORKSHOP_DECOMPOSITION => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let furni_id = payload.get("furniId").and_then(serde_json::Value::as_str);
+            let times = payload.get("times").and_then(serde_json::Value::as_i64);
+            let (Some(furni_id), Some(times)) = (furni_id, times) else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay workshopDecomposition payload incomplete; skipping"
+                );
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::decompose_furniture(state, furniture, furni_id, times)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay workshopDecomposition failed; skipping (original request did not apply)"
+                );
+            }
+        }        OP_EDIT_PRESET_QUEUE => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
                 Err(err) => {
@@ -3756,6 +4256,207 @@ impl PlayerWorker {
         })
     }
 
+    /// 模块 #2：/building/gainIntimacy。
+    fn gain_intimacy_response(&mut self, basic_favor_per_day: i64, char_inst_id: i64) -> ShardResult {
+        let outcome = dtnext_rules::gain_intimacy(&mut self.player, basic_favor_per_day, char_inst_id)
+            .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            applied = outcome.applied,
+            char = char_inst_id,
+            favor = outcome.favor,
+            gain = outcome.gain,
+            "gainIntimacy"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::gain_intimacy_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/gainAllIntimacy。
+    fn gain_all_intimacy_response(&mut self, basic_favor_per_day: i64) -> ShardResult {
+        let outcome = dtnext_rules::gain_all_intimacy(&mut self.player, basic_favor_per_day)
+            .map_err(anyhow_to_shard)?;
+        tracing::info!(normal = outcome.normal, assist = outcome.assist, "gainAllIntimacy");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::gain_all_intimacy_body(
+                outcome.normal,
+                outcome.assist,
+                0,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/gainAssistIntimacy。
+    fn gain_assist_intimacy_response(&mut self, basic_favor_per_day: i64) -> ShardResult {
+        let outcome = dtnext_rules::gain_assist_intimacy(&mut self.player, basic_favor_per_day)
+            .map_err(anyhow_to_shard)?;
+        tracing::info!(assist = outcome.assist, "gainAssistIntimacy");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::gain_assist_intimacy_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/confirmPrivateDormIntimacy（抬到上限）。
+    fn confirm_private_dorm_intimacy_response(
+        &mut self,
+        char_inst_id: i64,
+        max_favor: i64,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::confirm_private_dorm_intimacy(&mut self.player, char_inst_id, max_favor)
+                .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            applied = outcome.applied,
+            char = char_inst_id,
+            favor = outcome.favor,
+            "confirmPrivateDormIntimacy"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::confirm_private_dorm_intimacy_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/getAssistReport（最近 4 天的空报告）。
+    fn get_assist_report_response(&mut self, now: i64) -> ShardResult {
+        let mut reports = Vec::with_capacity(4);
+        for offset in [0i64, -86_400, -172_800, -345_600] {
+            reports.push(serde_json::json!({
+                "ts": now + offset,
+                "manufacture": {},
+                "trading": {},
+                "favor": [],
+            }));
+        }
+        let reports = serde_json::to_vec(&reports).unwrap_or_else(|_| b"[]".to_vec());
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::get_assist_report_body(&reports, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/getThumbnailUrl（无缩略图 → 空数组）。
+    fn get_thumbnail_url_response(&mut self) -> ShardResult {
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::get_thumbnail_url_body(b"[]", part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/upgradeDiyLevel（刷 event.building，不扣费）。
+    fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
+        let outcome = dtnext_rules::upgrade_diy_level(&mut self.player, now)
+            .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            changed = outcome.changed,
+            event_building = outcome.event_building,
+            "upgradeDiyLevel"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_diy_level_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/changeStrategy。
+    fn change_strategy_response(&mut self, slot_id: &str, strategy: &str) -> ShardResult {
+        let outcome = dtnext_rules::change_strategy(&mut self.player, slot_id, strategy)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            slot = slot_id,
+            found = outcome.room_found,
+            changed = outcome.changed,
+            "changeStrategy"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_strategy_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/changeSaleSolution（O_DIAMOND 站级门控）。
+    fn change_sale_solution_response(
+        &mut self,
+        slot_id: &str,
+        strategy: Option<&str>,
+        stock_limit: Option<i64>,
+        trading: &TradingConstants,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::change_sale_solution(
+            &mut self.player,
+            trading,
+            slot_id,
+            strategy,
+            stock_limit,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            slot = slot_id,
+            locked = outcome.strategy_locked,
+            changed = outcome.changed,
+            "changeSaleSolution"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_sale_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/deleteOrder。
+    fn delete_order_response(&mut self, slot_id: &str, order_id: i64) -> ShardResult {
+        let outcome = dtnext_rules::delete_order(&mut self.player, slot_id, order_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            slot = slot_id,
+            order = order_id,
+            removed = outcome.removed,
+            remaining = outcome.remaining,
+            "deleteOrder"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::delete_order_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/workshopDecomposition。
+    fn workshop_decomposition_response(
+        &mut self,
+        furni_id: &str,
+        times: i64,
+        furniture: &FurnitureIndex,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::decompose_furniture(&mut self.player, furniture, furni_id, times)
+                .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            furni = furni_id,
+            times,
+            applied = outcome.applied,
+            product = %outcome.product_id,
+            count = outcome.product_count,
+            "workshopDecomposition"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::workshop_decomposition_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
     /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
     /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
     fn take_delta_part(&mut self) -> String {
@@ -3787,6 +4488,21 @@ fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
     Ok(encoder.finish()?)
 }
 
+/// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。
+fn record_payload(record: &Record) -> Option<serde_json::Value> {
+    match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+        Ok(payload) => Some(payload),
+        Err(err) => {
+            tracing::warn!(
+                seq = record.seq,
+                uid = %record.uid,
+                error = %err,
+                "replay payload is not json; skipping"
+            );
+            None
+        }
+    }
+}
 /// 重放一条会客室/线索记录：与实时执行走同一套规则函数。
 ///
 /// 线索 id 的随机部分由 (uid, now, 库存) 确定性推出，重放同一 now 得到同一张线索。

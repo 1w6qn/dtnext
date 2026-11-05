@@ -593,6 +593,191 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::GainIntimacy => {
+            let Some(req) = dtnext_contract::request::BuildingGainIntimacyRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GainIntimacy {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GainAllIntimacy => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingGainAllIntimacyRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GainAllIntimacy {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GainAssistIntimacy => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingGainAssistIntimacyRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GainAssistIntimacy {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ConfirmPrivateDormIntimacy => {
+            let Some(req) =
+                dtnext_contract::request::BuildingPayloadConfirmPrivateDormIntimacyRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::ConfirmPrivateDormIntimacy {
+                    uid: uid_for_shard,
+                    now,
+                    char_inst_id: req.char_inst_id,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetAssistReport => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingGetAssistReportRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetAssistReport {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetThumbnailUrl => {
+            let Some(_req) = dtnext_contract::request::BuildingGetThumbnailUrlRequest::parse(&body)
+                .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetThumbnailUrl {
+                uid: uid_for_shard,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UpgradeDiyLevel => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingUpgradeDiyLevelRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeDiyLevel {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeStrategy => {
+            let Some(req) =
+                dtnext_contract::request::BuildingTradingChangeStrategyRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeStrategy {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                strategy: req.strategy,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChangeSaleSolution => {
+            let Some(req) = dtnext_contract::request::BuildingChangeShopRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSaleSolution {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.room_slot_id,
+                strategy: req.target_formula_id,
+                stock_limit: req.solution_count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::DeleteOrder => {
+            let Some(req) =
+                dtnext_contract::request::BuildingTradingDeleteOrderRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeleteOrder {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                order_id: req.order_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::WorkshopDecomposition => {
+            let Some(req) =
+                dtnext_contract::request::BuildingWorkshopDecompositionRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::WorkshopDecomposition {
+                uid: uid_for_shard,
+                now,
+                furni_id: req.furni_id,
+                times: req.times,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()

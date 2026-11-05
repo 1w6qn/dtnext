@@ -941,7 +941,29 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > getMeetingroomReward 把 socialReward.daily+search 一次性入账并清零、infoShare.reward=0，响应
 > `{rewards:[{id/type:"SOCIAL_PT", count}], playerDataDelta}`。11 个端点共用 WAL op OP_CLUE=27（payload 带 op 与参数），
 > 重放按 op 调同一规则函数。getClueFriendList / getInfoShareReward / 访客与留言板社交端点依赖好友系统，留待社交切片。
-> 剩余 **29** 个 building POST 端点（战车 diy 方案/特殊化/换策略、留言板社交与访客、预设队列换名/锁定等）与事件驱动缓存失效属后续切片。
+> 第三十九切片基建编辑与干员互动：gainIntimacy（202）、gainAllIntimacy（202）、gainAssistIntimacy（202）、
+> confirmPrivateDormIntimacy（200）、getAssistReport（200）、getThumbnailUrl（200）、upgradeDiyLevel（202）、
+> changeStrategy（200）、changeSaleSolution（202）、deleteOrder（202）、workshopDecomposition（202）分别在
+> `crates/dtnext-rules/src/intimacy.rs` / `furniture.rs` / `diy.rs` 与 `trading.rs` 的追加段：
+> 信赖增量 `max(round(BasicFavorPerDay / 60), 1)`（内容包 `building_data`，官方 720 → 12）同时写
+> `troop.chars[inst].favorPoint` 与 `troop.charGroup[charId].favorPoint`、不封顶（与参考实现一致，可以超过
+> `favor_table.MaxFavor`）；gainAllIntimacy 扫在岗槽位与 `building.assist` 去重，响应 `{normal, assist,
+> privateRelated:0}`（privateRelated 的宿舍互动由客户端驱动，服务端恒 0）；confirmPrivateDormIntimacy 直接抬到
+> `favor_table.MaxFavor`（官方 25570）；getAssistReport 返回 4 条空报告（ts 向前 0/-1/-2/-4 天）、getThumbnailUrl
+> 返回空 url 列表（缩略图生成属客户端本地能力）。upgradeDiyLevel 只把 `event.building` 刷到下一个 04:00/16:00
+> 边界（参考实现不扣费；随后的 building/sync tick 会按「最近完成时刻」重算该字段，因此刷新后可能立刻被收敛，
+> 属既有 tick 语义而非回退）。changeStrategy 直写 `rooms.TRADING[slot].strategy`、changeSaleSolution 写
+> `strategy` 与 `stockLimit`（`O_DIAMOND` 需站级 ≥ `TradingStrategyUnlockLevel`=3，不足时忽略策略但仍写库存上限）、
+> deleteOrder 按 `instId` 从 `stock` 过滤。家具分解读 `building_data.CustomData.Furnitures`（2918 条：Comfort /
+> ProcessedProductId / ProcessedProductCount）一次性建成 `FurnitureIndex`，扣除 `count -= times`（不足或缺失 no-op）
+> 后按 `ProcessedProductId ?? "30012"` × `ProcessedProductCount ?? 2` × times 入 inventory。
+> **语义变更**：`accrue_trading` 不再每个 tick 用站级 `order_limit(level)` 重写 `stockLimit`（否则
+> changeSaleSolution 写入的 solutionCount 会被下一次 sync 抹掉），改为 `stored_limit.min(order_limit(level)).max(1)`
+> 的上限保护，库存上限的所有权归 changeSaleSolution。9 个写端点各占一个 WAL op（OP_GAIN_INTIMACY=28 …
+> OP_WORKSHOP_DECOMPOSITION=36），gainAllIntimacy 重放按 `BasicFavorPerDay` 重算、confirm 把 `maxFavor` 记进
+> payload（跨内容包重放一致），getAssistReport / getThumbnailUrl 只读不写 WAL。
+> 剩余 **18** 个 building POST 服务码（自定义方案读写、干员特殊化、accelerateSolution、预设队列换名/锁定、
+> 留言板与访客社交 visitBuilding 等）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 

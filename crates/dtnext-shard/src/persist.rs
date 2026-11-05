@@ -766,3 +766,30 @@ pub fn snapshot_uids(
     set.into_iter().collect()
 }
 
+
+/// 模块 #2：/building/gainIntimacy（payload = {charInstId}，ts=请求 now）。
+pub const OP_GAIN_INTIMACY: u16 = 28;
+
+/// 模块 #2：/building/gainAllIntimacy（payload 为空，ts=请求 now）。
+pub const OP_GAIN_ALL_INTIMACY: u16 = 29;
+
+/// 模块 #2：/building/gainAssistIntimacy（payload 为空，ts=请求 now）。
+pub const OP_GAIN_ASSIST_INTIMACY: u16 = 30;
+
+/// 模块 #2：/building/confirmPrivateDormIntimacy（payload = {charInstId,maxFavor}）。
+pub const OP_CONFIRM_PRIVATE_DORM_INTIMACY: u16 = 31;
+
+/// 模块 #2：/building/upgradeDiyLevel（payload 为空，ts=请求 now）。
+pub const OP_UPGRADE_DIY_LEVEL: u16 = 32;
+
+/// 模块 #2：/building/changeStrategy（payload = {slotId,strategy}）。
+pub const OP_CHANGE_STRATEGY: u16 = 33;
+
+/// 模块 #2：/building/changeSaleSolution（payload = {slotId,targetFormulaId,solutionCount}）。
+pub const OP_CHANGE_SALE_SOLUTION: u16 = 34;
+
+/// 模块 #2：/building/deleteOrder（payload = {slotId,orderId}）。
+pub const OP_DELETE_ORDER: u16 = 35;
+
+/// 模块 #2：/building/workshopDecomposition（payload = {furniId,times}）。
+pub const OP_WORKSHOP_DECOMPOSITION: u16 = 36;

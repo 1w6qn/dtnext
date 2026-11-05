@@ -5,6 +5,9 @@
 
 pub mod accrue;
 pub mod clue;
+pub mod diy;
+pub mod furniture;
+pub mod intimacy;
 pub mod construction;
 pub mod housing;
 pub mod item;
@@ -23,6 +26,16 @@ pub mod workshop_synth;
 pub use accrue::{
     accrue_passive, load_building_constants, BuildingConstants, PassiveAccrual,
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
+};
+pub use diy::{upgrade_diy_level, DiyLevelOutcome};
+pub use furniture::{
+    decompose_furniture, load_furniture_index, DecomposeReject, DecompositionOutcome,
+    FurnitureIndex, FurnitureInfo,
+};
+pub use intimacy::{
+    add_favor, confirm_private_dorm_intimacy, gain_all_intimacy, gain_assist_intimacy,
+    gain_intimacy, intimacy_gain, load_max_favor, AllIntimacyOutcome, AssistIntimacyOutcome,
+    IntimacyOutcome, PrivateDormIntimacyOutcome, DEFAULT_MAX_FAVOR,
 };
 pub use clue::{
     delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,
@@ -75,10 +88,11 @@ pub use settings::{
 };
 
 pub use trading::{
-    accrue_trading, accelerate_order, delivery_batch, delivery_order, load_trading_constants,
-    settle_sale, AccelerateOutcome, Bundle, DeliveryOutcome, SettleSaleOutcome, TradingAccrual,
-    TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
-    DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT,
+    accrue_trading, accelerate_order, change_sale_solution, change_strategy, delete_order,
+    delivery_batch, delivery_order, load_trading_constants, settle_sale, AccelerateOutcome, Bundle,
+    DeleteOrderOutcome, DeliveryOutcome, SaleSolutionOutcome, SettleSaleOutcome, StrategyOutcome,
+    TradingAccrual, TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
+    DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
 };
 pub use workshop::{
     apply_workshop_projection, neutral_workshop_buff, workshop_buff_for,

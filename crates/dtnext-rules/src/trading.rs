@@ -37,6 +37,8 @@ pub const DEFAULT_GOLD_RATE: i64 = 500;
 pub const DEFAULT_REDUCE_TIME_UNIT: i64 = 180;
 /// 站级订单上限缺省值（官方 tradingData.phases orderLimit = 6/8/10）。
 pub const DEFAULT_ORDER_LIMITS: [i64; 3] = [6, 8, 10];
+/// 开采协力策略解锁等级缺省值（官方 building_data.tradingStrategyUnlockLevel = 3）。
+pub const DEFAULT_STRATEGY_UNLOCK_LEVEL: i64 = 3;
 
 /// 站级订单交付数概率分布（权重之和 100）。
 const DISTRIBUTION: [&[(i64, i64)]; 3] = [
@@ -55,6 +57,8 @@ pub struct TradingConstants {
     pub gold_rate: i64,
     pub reduce_time_unit: i64,
     pub order_limits: [i64; 3],
+    /// 「开采协力」（O_DIAMOND）策略解锁需要的贸易站等级（官方 3）。
+    pub strategy_unlock_level: i64,
 }
 
 impl Default for TradingConstants {
@@ -63,6 +67,7 @@ impl Default for TradingConstants {
             gold_rate: DEFAULT_GOLD_RATE,
             reduce_time_unit: DEFAULT_REDUCE_TIME_UNIT,
             order_limits: DEFAULT_ORDER_LIMITS,
+            strategy_unlock_level: DEFAULT_STRATEGY_UNLOCK_LEVEL,
         }
     }
 }
@@ -88,6 +93,12 @@ pub fn load_trading_constants(package: &Package) -> TradingConstants {
     };
     if let Some(unit) = root.i64("TradingReduceTimeUnit").filter(|value| *value > 0) {
         out.reduce_time_unit = unit;
+    }
+    if let Some(level) = root
+        .i64("TradingStrategyUnlockLevel")
+        .filter(|value| *value > 0)
+    {
+        out.strategy_unlock_level = level;
     }
     if let Some(table) = root.table("TradingData") {
         if let Some(phases) = table.list("Phases") {
@@ -213,7 +224,7 @@ fn settle_one(state: &mut PlayerState, order: &Value) -> Result<Vec<Bundle>, Rul
         }
     }
     if let Some(gain) = order.get("gain").filter(|value| value.is_object()) {
-        let id = gain.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = gain.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
         let ty = gain
             .get("type")
             .and_then(Value::as_str)
@@ -327,7 +338,9 @@ pub fn accrue_trading(
             .and_then(Value::as_i64)
             .unwrap_or(2)
             .max(1);
-        let limit = constants.order_limit(level);
+        // 库存上限归 changeSaleSolution（solutionCount）所有：站级只做上限保护。
+        // 逐 tick 重写成 order_limit(level) 会把玩家刚设置的方案数冲掉。
+        let limit = stored_limit.min(constants.order_limit(level)).max(1);
         // 订单队列是时间模型的必要组成：缺 stock（旧存档/半成品）时不补单，保持原样。
         let Some(stock_value) = obj.get("stock").and_then(Value::as_array) else {
             continue;
@@ -358,10 +371,6 @@ pub fn accrue_trading(
         let mut changed = false;
         if next.get("speed").and_then(Value::as_f64) != Some(eff_speed) {
             next.insert("speed".to_string(), json!(eff_speed));
-            changed = true;
-        }
-        if stored_limit != limit {
-            state.set_i64(&tr_path(&slot_id, "stockLimit"), limit)?;
             changed = true;
         }
         let elapsed = now.saturating_sub(last_update);
@@ -543,4 +552,170 @@ pub fn accelerate_order(
         drone_cost,
         gains,
     })
+}
+
+/// `/building/changeStrategy` 的结果。
+#[derive(Debug, Clone, PartialEq)]
+pub struct StrategyOutcome {
+    pub room_found: bool,
+    pub changed: bool,
+    /// 写入后的订单类型（房间不存在时原样返回请求值）。
+    pub strategy: String,
+}
+
+/// `/building/changeStrategy`：直接写 `rooms.TRADING[slotId].strategy`。
+///
+/// 参考实现 changeStrategy 不做任何门控（连 `O_DIAMOND` 的等级校验都只在
+/// changeSaleSolution 里）；这里保持一致，只保证房间存在。
+pub fn change_strategy(
+    state: &mut PlayerState,
+    slot_id: &str,
+    strategy: &str,
+) -> Result<StrategyOutcome, RuleError> {
+    let mut out = StrategyOutcome {
+        room_found: false,
+        changed: false,
+        strategy: strategy.to_string(),
+    };
+    if slot_id.is_empty() {
+        return Ok(out);
+    }
+    if state
+        .get(&["building", "rooms", "TRADING", slot_id])
+        .is_none()
+    {
+        return Ok(out);
+    }
+    out.room_found = true;
+    let current = state
+        .get_str(&tr_path(slot_id, "strategy"))
+        .unwrap_or_default()
+        .to_string();
+    if current != strategy {
+        state.set_value(
+            &tr_path(slot_id, "strategy"),
+            Value::from(strategy.to_string()),
+        )?;
+        out.changed = true;
+    }
+    Ok(out)
+}
+
+/// `/building/changeSaleSolution` 的结果。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaleSolutionOutcome {
+    pub room_found: bool,
+    pub changed: bool,
+    /// 策略是否因为站级不足 `tradingStrategyUnlockLevel` 被忽略（O_DIAMOND）。
+    pub strategy_locked: bool,
+    pub strategy: String,
+    pub stock_limit: Option<i64>,
+}
+
+/// `/building/changeSaleSolution`：写订单类型 `strategy` 与库存上限 `stockLimit`。
+///
+/// 客户端字段是 `BuildingChangeShopRequest{roomSlotId, stockIndex, targetFormulaId, solutionCount}`：
+/// `targetFormulaId` → strategy、`solutionCount` → stockLimit（参考实现口径）。
+/// 官方门控：`O_DIAMOND`（开采协力）需贸易站等级 ≥ `tradingStrategyUnlockLevel`（官方 3），
+/// 未达标时忽略策略变更、库存上限照常生效。
+pub fn change_sale_solution(
+    state: &mut PlayerState,
+    constants: &TradingConstants,
+    slot_id: &str,
+    strategy: Option<&str>,
+    stock_limit: Option<i64>,
+) -> Result<SaleSolutionOutcome, RuleError> {
+    let mut out = SaleSolutionOutcome {
+        room_found: false,
+        changed: false,
+        strategy_locked: false,
+        strategy: strategy.unwrap_or_default().to_string(),
+        stock_limit,
+    };
+    if slot_id.is_empty() {
+        return Ok(out);
+    }
+    if state
+        .get(&["building", "rooms", "TRADING", slot_id])
+        .is_none()
+    {
+        return Ok(out);
+    }
+    out.room_found = true;
+    if let Some(strategy) = strategy.filter(|value| !value.is_empty()) {
+        let level = state
+            .get_i64(&["building", "roomSlots", slot_id, "level"])
+            .unwrap_or(0);
+        let locked =
+            strategy == "O_DIAMOND" && level < constants.strategy_unlock_level.max(1);
+        if locked {
+            out.strategy_locked = true;
+        } else {
+            let current = state
+                .get_str(&tr_path(slot_id, "strategy"))
+                .unwrap_or_default()
+                .to_string();
+            if current != strategy {
+                state.set_value(
+                    &tr_path(slot_id, "strategy"),
+                    Value::from(strategy.to_string()),
+                )?;
+                out.changed = true;
+            }
+        }
+    }
+    if let Some(limit) = stock_limit.filter(|value| *value >= 0) {
+        let current = state.get_i64(&tr_path(slot_id, "stockLimit")).unwrap_or(-1);
+        if current != limit {
+            state.set_i64(&tr_path(slot_id, "stockLimit"), limit)?;
+            out.changed = true;
+        }
+    }
+    Ok(out)
+}
+
+/// `/building/deleteOrder` 的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteOrderOutcome {
+    pub room_found: bool,
+    pub removed: bool,
+    /// 删除后队列里剩余的订单数。
+    pub remaining: usize,
+}
+
+/// `/building/deleteOrder`：按 `instId` 从 `stock` 移除一张订单（不结算、不返还）。
+pub fn delete_order(
+    state: &mut PlayerState,
+    slot_id: &str,
+    order_id: i64,
+) -> Result<DeleteOrderOutcome, RuleError> {
+    let mut out = DeleteOrderOutcome {
+        room_found: false,
+        removed: false,
+        remaining: 0,
+    };
+    if slot_id.is_empty() {
+        return Ok(out);
+    }
+    let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
+        return Ok(out);
+    };
+    let Some(stock) = room.get("stock").and_then(Value::as_array) else {
+        out.room_found = true;
+        return Ok(out);
+    };
+    out.room_found = true;
+    out.remaining = stock.len();
+    let Some(index) = stock
+        .iter()
+        .position(|order| order.get("instId").and_then(Value::as_i64) == Some(order_id))
+    else {
+        return Ok(out);
+    };
+    let mut rest = stock.clone();
+    rest.remove(index);
+    state.set_value(&tr_path(slot_id, "stock"), Value::Array(rest.clone()))?;
+    out.removed = true;
+    out.remaining = rest.len();
+    Ok(out)
 }

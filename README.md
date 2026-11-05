@@ -622,9 +622,44 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     deleteOwnClue +5；getMeetingroomReward 发 40 点 → socialPoint 178；未知 type 200 空 delta、二次 daily/reward 空 delta、
     畸形 body 400 BAD_REQUEST、无 secret 401；重启后 WAL 重放恢复 daily 线索（`1#2738#1700000000`）与 send 线索；
     `--frozen-time` 推后 20 天 → 23 张接收线索里过期 2 张（box 29）、ownStock 补 ts=1738864000；单次 1.2-3.2ms。
-- 尚未做：其余房间交互端点（战车 diy 方案/特殊化/换策略、留言板社交与访客（getClueFriendList / getInfoShareReward /
-  getRecentVisitors / sendEmoji 等）、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，
-  参考实现共 64 个 building POST 端点，现已实现 35 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
+- 第三十九切片：基建编辑与干员互动 11 个端点（`dtnext-rules::intimacy` / `furniture` / `diy`，
+  语义对齐 DoctorateTs `building/logic/*.ts`）：
+  - 干员信赖：`gainIntimacy`（202，body `{charInstId}`）、`gainAllIntimacy`（202，遍历在岗 `roomSlots[].charInstIds`
+    去重 + `building.assist`，响应 `{normal, assist, privateRelated}`）、`gainAssistIntimacy`（202，只处理助战）、
+    `confirmPrivateDormIntimacy`（200，专人宿舍信赖直接抬到 `favor_table.MaxFavor` = 25570）；单次增量
+    `max(round(BasicFavorPerDay / 60), 1)`（官方 720 → 12），同时写 `troop.chars[inst].favorPoint` 与
+    `troop.charGroup[charId].favorPoint`，不封顶；
+  - 助战报告 / 缩略图：`getAssistReport`（200，4 条 `{ts, manufacture:{}, trading:{}, favor:[]}`，ts 偏移
+    0/-86400/-172800/-345600）、`getThumbnailUrl`（200，`{url:[]}`）；
+  - 自定义方案等级：`upgradeDiyLevel`（202，只把 `event.building` 刷到下一个 04:00/16:00 边界；参考实现无扣费，
+    随后的 `/building/sync` tick 会按「最近完成时刻」再收敛，属正常行为）；
+  - 贸易站编辑：`changeStrategy`（200，直写 `rooms.TRADING[slot].strategy`）、`changeSaleSolution`（202，客户端类
+    `BuildingChangeShopRequest{roomSlotId,stockIndex,targetFormulaId,solutionCount}` → `strategy = targetFormulaId`、
+    `stockLimit = solutionCount`，`O_DIAMOND` 需站级 ≥ `TradingStrategyUnlockLevel`(3)）、`deleteOrder`（202，按
+    `instId` 从 `stock` 过滤）；**语义变更**：`accrue_trading` 不再每 tick 用站级上限重写 `stockLimit`，改为
+    `stored_limit.min(order_limit(level)).max(1)` 的上限保护——库存上限归 `changeSaleSolution` 所有；
+  - 家具分解：`workshopDecomposition`（202，body `{furniId,times}`）——家具 `count -= times`（不足/缺失 no-op），
+    产物按 `building_data.CustomData.Furnitures` 的 `ProcessedProductId ?? "30012"` × `ProcessedProductCount ?? 2`
+    × times 入 `inventory`（索引一次性构建为 `FurnitureIndex`）；
+  - 契约 42 → 53 端点：6 条 `type_source:"internal"`（gainIntimacy / gainAssistIntimacy / getAssistReport /
+    getThumbnailUrl / upgradeDiyLevel、gainAllIntimacy 的 privateRelated 走 compat；changeSaleSolution 用客户端类名），
+    生成 11 个 handler / 请求体 / `*_body`，客户端服务码覆盖 40 → **51** 个（building 64 个里已实现 35 → **46** 个），
+    `RESPONSE_COUNT` 38 → 49；
+  - WAL：新 op `OP_GAIN_INTIMACY=28` … `OP_WORKSHOP_DECOMPOSITION=36`（9 个写端点各一 op；gainAllIntimacy 重放时
+    按 `basicFavorPerDay` 重算、confirm 的 `maxFavor` 记进 payload，保证跨包一致）；
+  - 验证：真实存档（chars 317 / assist `[309,302,47,294,259]` / 三间贸易站 Lv3 / 家具 1424 条）——gainIntimacy
+    charInstId 4 → 13778→**13790**（charGroup 同步）、gainAllIntimacy `{normal:43, assist:5}`、
+    confirmPrivateDormIntimacy 6457→**25570**、upgradeDiyLevel `event.building=1700035200`、changeStrategy /
+    changeSaleSolution → `{strategy:"O_GOLD", stockLimit:8}`、deleteOrder 9→8 单、workshopDecomposition
+    `furni_warehouse_storageshelf_01` ×2 → count 7→5、inventory.3401 26→36；重启后 WAL 重放（op 28-36）逐字恢复
+    （含 stockLimit 仍为 8）；畸形 body 400 BAD_REQUEST、无 secret 401；首请求 18-39ms、稳态 2-3ms。
+
+- 尚未做：其余房间交互端点——自定义方案读写（changeDiySolution / saveDiyPresetSolution）、干员特殊化
+  （upgradeSpecialization / completeUpgradeSpecialization）、加速（accelerateSolution）、预设队列换名/锁定
+  （changePresetName / editLockQueue，参考实现属私服扩展）、留言板与访客社交（confirmMessageBoardReward /
+  getMessageBoardContent / getOthersMessageBoardContent / getRecentVisitors / sendEmoji / startInfoShare /
+  getInfoShareReward / getInfoShareVisitorsNum / getClueFriendList / visitBuilding）等，参考实现共 64 个 building
+  POST 服务码，现已实现 46 个（剩 18 个）、事件驱动缓存失效（结算/生产完成时主动失效）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -1193,6 +1228,12 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第三十三切片（B：规则引擎）：宿舍恢复的资源点倍率（`dorm_rec_all&bd` 的「每有 N 点无声共鸣…额外 +Y」
   按全基建池 `floor(池/步长)×Y` 并入房间级加成，进 changeScale 与投影 `all`；cello 站入 `slot_9` → 13 点
   无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）。
+- [x] 第三十九切片（M2：基建编辑/干员互动）：11 个端点 —— 信赖 `gainIntimacy`/`gainAllIntimacy`/`gainAssistIntimacy`/
+  `confirmPrivateDormIntimacy`（+12 每日，chars 与 charGroup 同步，confirm 抬到 MaxFavor 25570）、助战
+  `getAssistReport`/`getThumbnailUrl`、`upgradeDiyLevel`（只刷 event.building）、贸易站 `changeStrategy`/
+  `changeSaleSolution`/`deleteOrder`（并且 `accrue_trading` 不再重写 stockLimit）、家具 `workshopDecomposition`
+  （产物缺省 30012×2）；WAL OP_GAIN_INTIMACY=28 … OP_WORKSHOP_DECOMPOSITION=36，服务码覆盖 40→51
+  （building 35→46）；真实存档逐端点验证 + 重启重放一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
