@@ -1615,3 +1615,44 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 
 - 资源池按房间局部口径（参考实现）与本端全局口径的差异记录在模块文档。
 - 尚未实现：`dorm_hireToRecAll` 的招募位计数、`&tag` 逐目标阵营加成、资源点（热情值）倍率与阈值类条件。
+## B 第二十切片：中枢派系资源点产出（`control_mp_bd*`）
+
+### 问题
+
+`control_mp_bd[000]`（灰烬，彩虹小队）、`[010]`（战车，乌萨斯学生自治团）、`control_mp_bd2[000]`
+（火龙S黑角，怪物猎人小队）的产出句是「控制中枢内每有 N 名<派系>干员，则 <资源> +M」，其中
+「N 名<$cc.」会命中 `resource_point_produce` 里那条给未实现派系计数兜底的 `continue` 守卫，
+整条被跳过——中枢再怎么配也产不出情报储备/乌萨斯特饮/木天蓼。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `ResourcePointCtx` | 新增 `control_factions: HashMap<String, i64>`（术语 → 控制中枢内命中人数） |
+| `control_faction_term` | 取「中枢内每有」之后第一个 `<$cc.g.X>`/`<$cc.tag.X>` → `cc.g.X`/`cc.tag.X` |
+| `control_factions` | 只对**控制中枢在岗**成员解析：先看技能描述是否含该句式（无则直接空，真实存档常态不解析），再按 `TermDescriptionDict` 名单做名字匹配计数 |
+| `step_after_phrase` | 「每有 N 名」的步长兼容纯数字（官方中枢技能写 `每有1名`，不带 vup 标签） |
+| `resource_point_produce` | 在 `名<$cc.` 守卫之前加分支：`gain = M × floor(人数 / N)` |
+| 入口 | `resource_pool_from_active` / `write_from_active` 增加 `package: Option<&Package>`（需要的正是术语表与角色名） |
+
+### 行为验证（真实存档 + 真实内容包）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| 真实存档 baseline | 池恰好 `{bd_malist: 64}`，无 `bd_ash` | 通过 |
+| 灰烬（inst 134，P2）+ 战车（inst 132，P1）进 `slot_34` | 两名彩虹小队 → `bd_ash = 2`，投影 `CONTROL.slot_34.buff.point.bd_ash = 2`（changed 1） | 通过 |
+| 只留战车 | 战车 P1 的 `control_mp_bd[010]` 未激活 → `bd_ash` 缺失 | 通过 |
+| 火龙S黑角（inst 225，L1P0 即生效）进 `slot_34` | 1 名怪物猎人小队 × 2 → `bd_felyne = 2` | 通过 |
+| 步长用例：3 名、每有 2 名、+2 | `floor(3/2) × 2 = 2` | 通过 |
+
+### 测试与成本
+
+- `crates/dtnext-rules/tests/resource_points.rs` 10 → **13**（新增步长/派系计数单测、彩虹小队与怪物猎人两条真实存档用例）。
+- 全仓 **405 passed / 0 failed / 71 suites**；`cargo build --workspace --all-targets` 0 warning。
+- 成本：术语名单只在控制中枢成员的技能描述真的含「中枢内每有」时才解析，真实存档（中枢 5 人、无该句式）零额外读取；
+  有该句式时多一次 5 人的角色名读取 + 每术语一次名单比对。`mood_bench`（release、真实存档）本切片稳态
+  **0.372 ms/op**（首测 7.205 ms 为分区物化），落在历史噪声带 0.276–0.477 内。
+
+### 未覆盖
+
+- 中枢派系技能里的阈值类条件（若/小于/指定干员入驻）与 `&tag` 逐目标阵营口径仍未建模。

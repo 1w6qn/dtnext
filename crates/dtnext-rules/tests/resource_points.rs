@@ -62,6 +62,7 @@ fn dorm_occupancy_multiplies_the_tag_value() {
         dorm_occupants: 12,
         dorm_level_sum: 15,
         facility_level_sum: 73,
+        ..Default::default()
     };
     let out = resource_point_produce(
         &[buff(
@@ -138,7 +139,7 @@ fn robot_cap_dorm_level_and_plain_tag_outputs() {
 
 /// 消费子句（每 N 点 X +Y%）与派系计数不产出。
 #[test]
-fn consumption_and_faction_counting_clauses_produce_nothing() {
+fn consumption_and_uncounted_faction_clauses_produce_nothing() {
     let ctx = ResourcePointCtx { dorm_occupants: 12, ..Default::default() };
     let consume = buff(
         "manu_prod_spd_bd[000]",
@@ -265,4 +266,99 @@ fn room_projection_without_package_or_buff_writes_nothing() {
     assert!(state
         .object_keys(&["building", "rooms", "TRAINING", "slot_13", "buff", "point"])
         .map_or(true, |keys| keys.is_empty()));
+}
+
+/// 中枢派系计数：人数 × 每名数值 / 步长，且没有派系命中时不产出。
+#[test]
+fn central_hall_faction_count_multiplies_the_tag_value() {
+    let mh = "进驻控制中枢时，控制中枢内每有1名<$cc.tag.mh><@cc.kw>怪物猎人小队</></>干员，则<$cc.bd_felyne><@cc.rem>木天蓼</></><@cc.vup>+2</>";
+    let mh_buff = buff("control_mp_bd2[000]", mh);
+    let mut ctx = ResourcePointCtx::default();
+    assert!(
+        resource_point_produce(std::slice::from_ref(&mh_buff), &ctx, None).is_empty(),
+        "没有派系命中时不产出"
+    );
+    ctx.control_factions.insert("cc.tag.mh".to_string(), 3);
+    let out = resource_point_produce(std::slice::from_ref(&mh_buff), &ctx, None);
+    assert_eq!(out.get("bd_felyne").copied(), Some(6), "3 名 × 2");
+
+    // 步长「每有 N 名」：3 名 / 2 = 1 组，按 1 组 × 2 点产出。
+    let stepped = buff(
+        "control_mp_bd2_step",
+        "控制中枢内每有2名<$cc.tag.mh>怪物猎人小队</>干员，则<$cc.bd_felyne><@cc.vup>+2</>",
+    );
+    let out = resource_point_produce(&[stepped], &ctx, None);
+    assert_eq!(out.get("bd_felyne").copied(), Some(2), "floor(3/2) 组 × 2");
+}
+
+/// 真实存档：灰烬（P2，技能激活）+ 战车（P1，技能未激活但占派系人数）→ 情报储备 2 点，
+/// 并投影到控制中枢房间的 buff.point；撤下灰烬后归零。
+#[test]
+fn real_save_central_hall_counts_r6_members() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let baseline = resource_pool_from_state(&mut state, &package);
+    assert_eq!(baseline.get("bd_ash").copied(), None, "真实存档中枢无 R6 干员");
+
+    state
+        .set_value(
+            &["building", "roomSlots", "slot_34", "charInstIds"],
+            serde_json::json!([134, 132, 170, 307, 190]),
+        )
+        .expect("station ash and tachak");
+    let pool = resource_pool_from_state(&mut state, &package);
+    assert_eq!(
+        pool.get("bd_ash").copied(),
+        Some(2),
+        "灰烬+战车两名彩虹小队 → 情报储备 2"
+    );
+    let changed = apply_resource_point_projection(&mut state, Some(&package)).expect("project");
+    assert_eq!(changed, 1, "中枢房间的 point 新增一条");
+    assert_eq!(
+        state.get_i64(&["building", "rooms", "CONTROL", "slot_34", "buff", "point", "bd_ash"]),
+        Some(2)
+    );
+
+    // 只留战车：技能未激活（P1），没有产出。
+    state
+        .set_value(
+            &["building", "roomSlots", "slot_34", "charInstIds"],
+            serde_json::json!([132, 170, 307, 190, 128]),
+        )
+        .expect("remove ash");
+    let pool = resource_pool_from_state(&mut state, &package);
+    assert_eq!(pool.get("bd_ash").copied(), None, "战车 P1 的技能不激活");
+}
+
+/// 真实存档：火龙S黑角（L1P0 即生效）进驻中枢 → 怪物猎人小队 1 名 → 木天蓼 2 点。
+#[test]
+fn real_save_central_hall_counts_monster_hunter_members() {
+    let Some(package) = open_pkg() else {
+        eprintln!("skip: content package not built");
+        return;
+    };
+    let Some(mut state) = real_state() else {
+        eprintln!("skip: real save not found");
+        return;
+    };
+    let baseline = resource_pool_from_state(&mut state, &package);
+    assert_eq!(baseline.get("bd_felyne").copied(), None);
+    state
+        .set_value(
+            &["building", "roomSlots", "slot_34", "charInstIds"],
+            serde_json::json!([225, 170, 307, 190, 128]),
+        )
+        .expect("station noirc2");
+    let pool = resource_pool_from_state(&mut state, &package);
+    assert_eq!(
+        pool.get("bd_felyne").copied(),
+        Some(2),
+        "1 名怪物猎人小队 × 2 点"
+    );
 }

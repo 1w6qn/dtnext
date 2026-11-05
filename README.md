@@ -767,9 +767,17 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     口径（产出持有者常不在同一宿舍），参考实现用房间局部池，偏离记录在模块文档。实测：真实存档
     `slot_9`（orchid 32 + 121）基线 405；把 cello（inst 256）站进 `slot_9` → 宿舍 13 人、13 点无声共鸣 →
     `floor(13/5)×0.01 = 0.02` 加 +0.2 基础 = **+22**（405 → 427）；撤下 cello 回到 405；真实存档重算仍 **0 写入**。
+  - **中枢派系资源点产出**（B 第二十切片，`resource_points.rs`）：`control_mp_bd*` 一族
+    「控制中枢内每有 N 名<派系>干员，则 <资源> +M」此前被「名<$cc.」守卫整条跳过。新增
+    `control_factions`（术语 → 中枢内命中人数，按 `gamedata_const.TermDescriptionDict` 名单名字匹配，
+    `ResourcePointCtx` 加字段、池/投影入口多一个 `package` 参数）与产出分支 `M × floor(人数/N)`；
+    步长 N 既可能是富文本标签也可能是纯数字（官方中枢技能写纯数字，用 `step_after_phrase` 兼容）。
+    名单只在成员技能真的含该句式时才解析，常态零成本。实测：灰烬（P2，技能激活）+ 战车（P1，技能未激活但
+    占派系人数）站进 `slot_34` → `bd_ash = 2` 并投影到 `CONTROL.slot_34.buff.point`；只留战车 → 归零；
+    火龙S黑角（L1P0 即生效）→ `bd_felyne = 2`。3 rules 测试（resource_points 10 → 13）。
 - **尚未实现**（记录在模块文档偏离清单）：资源点（人间烟火）概率倍率、宿舍计数型技能
-  （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 的资源点家族（人间烟火 `&bd` 系列）
-  与阈值类条件（若/小于/指定干员入驻）、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
+  （`dorm_rec_all&profession`/&tired 的额外档位）、`control_mp_*` 资源点的阈值类条件
+  （若/小于/指定干员入驻）与 `&tag` 逐目标阵营口径、中枢 `point`/`roomCnt`/`notOwned` 子字段。中枢
   `hire.spUp{base,up}`/`sSpeed`/`roomSpeed` 判定不做：客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中。
 
 ## 模块 #1：/user/useItem（M0）
@@ -1095,6 +1103,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   宿舍心情门槛成本（cost2 概率段与「N 以上 -X」同技能求值：blemsh 1.4×/-4、ju 1.8×/-2；cost&dorm 按宿舍内
   心情低于阈值的在岗人数过步长门槛：ironmn 9 名 10 点心情不变、10 名 → 4 点档 -1、14 点心情不计；
   `effective_ap_cost_with` 暴露上下文、`plan_workshop_synthesis` 复用同一 `prob_ctx`）；2 rules 测试
+- [x] 第三十四切片（B：规则引擎）：中枢派系资源点产出（`control_mp_bd*` 的「控制中枢内每有 N 名<派系>
+  干员则 +M」按术语表名单统计中枢在岗人数、`M × floor(人数/N)`；步长兼容纯数字；灰烬+战车 → bd_ash 2 并投影，
+  战车单独 → 0，火龙S黑角 → bd_felyne 2）；3 rules 测试
 - [x] 第三十三切片（B：规则引擎）：宿舍恢复的资源点倍率（`dorm_rec_all&bd` 的「每有 N 点无声共鸣…额外 +Y」
   按全基建池 `floor(池/步长)×Y` 并入房间级加成，进 changeScale 与投影 `all`；cello 站入 `slot_9` → 13 点
   无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）；1 rules 测试
@@ -1110,9 +1121,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 3、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 10 + dorm_resource_recovery 1、shard workshop_synthesis 6 + resource_point 3 +
+  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 13 + dorm_resource_recovery 1、shard workshop_synthesis 6 + resource_point 3 +
   net workshop_synthesis_http 4、contract 51
-  （全仓 **402 passed / 0 failed / 71 suites**，提交前实测）
+  （全仓 **405 passed / 0 failed / 71 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
