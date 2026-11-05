@@ -850,9 +850,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > clamp 8,640,000、基线无条件推进）、48 人信赖（写 troop.chars/charGroup，不封顶）；常数取 `building_data` 根记录。
 > 500 玩家混合负载（冻结时钟缓存命中口径）实测 buildingSync 17,867 rps / p99 2.51ms、syncData 29,782 rps / p99 2.88ms、
 > 总 59,558 rps（见 docs/perf/2026-11-04-m2-building-sync.md）。
-> 实时时钟口径（每秒被动结算 + 缓存每秒失效）下，单玩家每秒 building/sync 的 CPU 成本约 3.5ms
-> （被动结算 1.5-2ms、房间 0.3ms、delta 编码 0.8-1.4ms、gzip 0.3-0.5ms），即单分片线程约 285 玩家 @1Hz；
-> 500 玩家 1Hz 轮询实测 p99 7.4ms（单请求延迟），需要更多分片数扛更高并发。
+> 实时时钟口径（每秒被动结算 + 缓存每秒失效）下，单玩家每秒 building/sync 的 CPU 成本：第四十五切片消除 tick 深拷贝后
+> tick 约 1.5ms；第四十八切片把信赖（约 930 次 String 分配/哈希）改成 `PlayerState::contains` 逐人查键、并把 delta 从
+> 「分区编码 → DeltaNode → 整段 JSON String → delta_part 再拷 → body 再拷」改成单遍装配（delta 0.6-1.3ms → 0.3-0.6ms），
+> 实测 tick 约 0.8ms + delta 约 0.35ms + body/gzip ≈ **1.2-1.6ms/玩家/秒**；500 玩家 1Hz 轮询实测 buildingSync p50 1.66ms / p99 17.49ms。
 > 第五切片 /building/assignChar 是第一个房间交互端点：容量取 building_data.Rooms[roomId].Phases[level-1].MaxStationedNum，
 > 超编/未知槽/训练锁返回 200 + 空 delta（不写状态），TRAINING 同步 trainer/trainee 的 state/targetSkill/speed，
 > 响应只带变化路径（identity、无 ts），WAL 先写 OP_ASSIGN_CHAR 再改状态。这类端点不进入吞吐门槛口径：
@@ -1114,10 +1115,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 按 1 req/s/玩家、平均 CPU 50µs：单分片 CPU 维度可到 2 万玩家；实际由内存（1GB/600KB ≈ 1,700）与重请求突发决定，取 500-1,000 保守值。
 
 building/sync 是例外：客户端为渲染房间倒计时会按 `event.building` 每秒级轮询，而每次 tick 都要跑完整被动结算
-（312 干员 AP + 48 信赖）并重新编码 190KB building。第四十五切片消除 tick 深拷贝后，tick 约 1.5ms/玩家/秒
-（原 2.9-5.6ms），加上 delta 编码 0.8-1.4ms 与 gzip 0.3-0.5ms，实测约 2-2.5ms/玩家/秒 ⇒ **单分片线程约
-400-450 玩家 @1Hz 轮询**（4 分片 ≈ 1,600-1,800；实时 1000 req/s 混合 4 分片实测 buildingSync p99 22.3ms）。
-后续优化方向：跳过无变化 baseline 的写入、按分区缓存编码结果、事件驱动失效替代每秒全量重编码。
+（312 干员 AP + 48 信赖）并重新编码 190KB building。第四十五切片消除 tick 深拷贝（2.9-5.6ms → 约 1.5ms）；
+第四十八切片把信赖的三张 String HashSet 换成逐人查键、delta 改成单遍装配后，实测约 **1.2-1.6ms/玩家/秒** ⇒
+**单分片线程约 600-700 玩家 @1Hz 轮询**（4 分片 ≈ 2,400-2,800；实时 1000 req/s 混合 500 玩家实测 buildingSync
+p50 1.66ms / p99 17.49ms，失败 0）。后续：事件驱动失效 + 按分区缓存编码（每秒 197KB 全量 building 编码仍是固有大头）。
 
 ### 12.3 基准设计
 

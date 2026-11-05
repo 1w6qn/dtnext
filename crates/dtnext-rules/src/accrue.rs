@@ -234,27 +234,12 @@ fn accrue_favor(
     if targets.is_empty() {
         return Ok(0);
     }
-    let building_chars: HashSet<String> = player
-        .object_keys(&["building", "chars"])
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    let troop_chars: HashSet<String> = player
-        .object_keys(&["troop", "chars"])
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    let char_groups: HashSet<String> = player
-        .object_keys(&["troop", "charGroup"])
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
     let ts_f = ts as f64;
     let mut updated = 0usize;
     for inst in targets {
         let inst_key = inst.to_string();
         let inst_str = inst_key.as_str();
-        if !building_chars.contains(&inst_key) {
+        if !player.contains(&["building", "chars", inst_str]) {
             continue;
         }
         let last = player
@@ -273,7 +258,7 @@ fn accrue_favor(
         if gain <= 0.0 {
             continue;
         }
-        if !troop_chars.contains(&inst_key) {
+        if !player.contains(&["troop", "chars", inst_str]) {
             continue;
         }
         let char_id = player
@@ -290,7 +275,7 @@ fn accrue_favor(
             updated += 1;
             continue;
         }
-        if char_groups.contains(&char_id) {
+        if player.contains(&["troop", "charGroup", char_id.as_str()]) {
             let group_favor = player
                 .get_f64(&["troop", "charGroup", char_id.as_str(), "favorPoint"])
                 .unwrap_or(0.0);

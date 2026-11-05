@@ -279,6 +279,26 @@ impl Obj {
         Some(cur.to_value())
     }
 
+    /// 路径是否存在（只查键，不克隆值）。
+    pub(crate) fn contains_at(&self, segments: &[&str]) -> bool {
+        let Some((head, rest)) = segments.split_first() else {
+            return true;
+        };
+        let Some(mut cur) = self.get(head) else {
+            return false;
+        };
+        for seg in rest {
+            match cur {
+                Val::Obj(obj) => match obj.get(seg) {
+                    Some(next) => cur = next,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        true
+    }
+
     pub(crate) fn i64_at(&self, segments: &[&str]) -> Option<i64> {
         let (head, rest) = segments.split_first()?;
         let mut cur = self.get(head)?;
@@ -336,6 +356,21 @@ impl DeltaNode {
             }
         };
         self.entries[idx].1.insert(rest, value);
+    }
+
+    /// 只写条目（不带外层花括号与前导逗号），供手工续写已开头的 modified 对象。
+    pub(crate) fn encode_entries(&self, out: &mut Vec<u8>) {
+        for (n, (key, node)) in self.entries.iter().enumerate() {
+            if n > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(&encode_key_json(key));
+            out.push(b':');
+            match &node.leaf {
+                Some(bytes) => out.extend_from_slice(bytes),
+                None => node.encode(out),
+            }
+        }
     }
 
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
