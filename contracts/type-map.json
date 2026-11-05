@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 178,
+    "both": 179,
     "request_only": 6,
     "response_only": 3,
-    "unmatched": 161,
+    "unmatched": 160,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 5
+    "manual_overrides": 6
   },
   "ground_truth": [
     {
@@ -819,9 +819,34 @@
     },
     {
       "path": "/building/cleanRoomSlot",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuildingCleanRoomRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingCleanRoomResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/BuildingCleanRoomRequest.cs（roomSlotId:string）与 Torappu/BuildingCleanRoomResponse.cs（result:int，基类 PlayerDeltaResponse）；路径含 Slot 后缀而 CS 类名没有（服务码 BUILDING_CLEAN_ROOM_SLOT 的路径同样保留 Slot），word-boundary suffix 不命中。"
     },
     {
       "path": "/building/completeUpgradeRoom",

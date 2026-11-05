@@ -900,7 +900,14 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 > 未解锁走私服兼容口径 `androidDiamond -= buyCount`、`labor.value += 10 × buyCount`（同样封顶）。
 > 手数非正 / 余额不足 / 缺 labor 对象一律 **200 + 空 delta**（参考实现直接 `return`）；溢出封顶时费用照扣。
 > 响应 `{"playerDataDelta":{...}}`（identity、无 ts），WAL 记 OP_BUY_LABOR=20，重放按同一状态重算（费用不会重复扣）。
-> 剩余 **47** 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）与事件驱动缓存失效属后续切片。
+> 第三十六切片宿舍指派/清空：`/building/setPrivateDormOwner` 与 `/building/cleanRoomSlot` 的规则层在
+> `crates/dtnext-rules/src/housing.rs`——私有宿舍在 `building.rooms.PRIVATE[slotId]`，成功时写 `owners=[charInstId]` 与
+> 该干员 `chars[].privateRooms=[slotId]`，并把旧主人从 privateRooms 摘掉、把新主人在**其它**私人宿舍 owners 里的残留清掉
+> （参考实现用 `filter(r!==slotId)+append` 会留下已清空槽位，按「一干员一私人宿舍」改进）；`charInstId` 与 `charInsId`
+> 两种拼写都收，都缺 → 200 空 delta；槽位不存在 → 空 delta。`/building/cleanRoomSlot` 把 `charInstIds` 全置 -1 并
+> 立即重算 changeScale（参考实现不重算，本项目 changeScale 是服务端权威字段）。两条都是 200 + `{"playerDataDelta":{...}}`
+> （identity、无 ts），WAL 记 OP_SET_PRIVATE_DORM_OWNER=21 / OP_CLEAN_ROOM_SLOT=22，重放幂等。
+> 剩余 **45** 个 building POST 端点（accelerateOrder/deliveryOrder/settleSale/clue 系列等）与事件驱动缓存失效属后续切片。
 
 ### 12.2 容量推算
 

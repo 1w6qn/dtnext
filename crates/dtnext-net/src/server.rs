@@ -281,6 +281,42 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::SetPrivateDormOwner => {
+            let Some(req) =
+                dtnext_contract::request::BuildingPayloadSetPrivateDormOwnerRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 参考实现 charInstId ?? charInsId（兼容两种拼写），两者都缺时规则层拒绝 → 200 空 delta。
+            let char_inst_id = req.char_inst_id.or(req.char_ins_id);
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetPrivateDormOwner {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                char_inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CleanRoomSlot => {
+            let Some(req) = dtnext_contract::request::BuildingCleanRoomRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CleanRoomSlot {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()

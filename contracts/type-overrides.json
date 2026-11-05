@@ -31,6 +31,12 @@
       "request": "BuildingSetAssistRequest",
       "response": "BuildingSetAssistResponse",
       "evidence": "客户端 Torappu/BuildingSetAssistRequest.cs（type:int、charInstId:int）与 Torappu/BuildingSetAssistResponse.cs（基类 PlayerDeltaResponse）；路径 3 词、类名只有 2 词（省略 Building 前置词），suffix/prefix 启发式都不命中。"
+    },
+    {
+      "path": "/building/cleanRoomSlot",
+      "request": "BuildingCleanRoomRequest",
+      "response": "BuildingCleanRoomResponse",
+      "evidence": "客户端 Torappu/BuildingCleanRoomRequest.cs（roomSlotId:string）与 Torappu/BuildingCleanRoomResponse.cs（result:int，基类 PlayerDeltaResponse）；路径含 Slot 后缀而 CS 类名没有（服务码 BUILDING_CLEAN_ROOM_SLOT 的路径同样保留 Slot），word-boundary suffix 不命中。"
     }
   ]
 }

@@ -1695,6 +1695,117 @@ snapshot_interval_ms = 0
     $buyAnon = Send-Raw '/building/buyLabor' '{"costAp":10}' @{ uid = 'mia'; seqnum = '1' }
     Assert-True ($buyAnon.Status -eq 401) "unauthenticated buyLabor status $($buyAnon.Status) (expected 401)"
     Write-Step "buyLabor ok: costAp10 in $buyMs ms (200 identity no-ts) ap 853->843, labor stays 225/225; insufficient/{} empty delta; 400 BAD_REQUEST 4/4, 401 anon"
+    # ---- 19) housing: setPrivateDormOwner + cleanRoomSlot ----
+    # Real save: PRIVATE slot_47 owners [1] (amiya) and slot_41 owners [81] (folivo);
+    # slot_28 is a level-5 dorm with [27,79,263,46,53] resting (changeScale 405 each).
+    # neo is a fresh uid (alice..mia are used above).
+    Write-Step 'housing: neo baseline private dorm / dorm slot from the real save'
+    $neo = Login 'neo'
+    Assert-True ($neo.result -eq 0 -and $neo.uid -eq 'neo') "neo login: $($neo | ConvertTo-Json -Compress)"
+    $houseHeaders = @{ uid = 'neo'; secret = '1'; seqnum = '1'; 'Accept-Encoding' = 'gzip' }
+    $housePlain = @{ uid = 'neo'; secret = '1'; seqnum = '1' }
+
+    $syncN0 = Send-Raw '/account/syncData' '{"platform":2}' $housePlain
+    Assert-True ($syncN0.Status -eq 200) "neo baseline syncData status $($syncN0.Status)"
+    $syncN0Body = Parse-JsonBytes $syncN0.Bytes 'neo baseline syncData'
+    Assert-True (((@(Get-PathChild $syncN0Body 'user.building.rooms.PRIVATE.slot_47.owners' 'neo baseline') -join ',') -eq '1')) 'neo baseline slot_47 owners'
+    Assert-True (((@(Get-PathChild $syncN0Body 'user.building.rooms.PRIVATE.slot_41.owners' 'neo baseline') -join ',') -eq '81')) 'neo baseline slot_41 owners'
+    Assert-True (((@(Get-PathChild $syncN0Body 'user.building.chars.1.privateRooms' 'neo baseline') -join ',') -eq 'slot_47')) 'neo baseline char 1 privateRooms'
+    Assert-True (((@(Get-PathChild $syncN0Body 'user.building.roomSlots.slot_28.charInstIds' 'neo baseline') -join ',') -eq '27,79,263,46,53')) 'neo baseline slot_28 charInstIds'
+
+    Write-Step 'setPrivateDormOwner: slot_47 owner 1 -> 81 (three-way sync)'
+    $swDorm = [System.Diagnostics.Stopwatch]::StartNew()
+    $dorm1 = Send-Raw '/building/setPrivateDormOwner' '{"slotId":"slot_47","charInsId":81}' $houseHeaders
+    $swDorm.Stop()
+    $dormMs = $swDorm.ElapsedMilliseconds
+    Assert-True ($dorm1.Status -eq 200) "setPrivateDormOwner status $($dorm1.Status) (expected 200, body: $(Body-Snippet $dorm1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($dorm1.ContentEncoding)) "setPrivateDormOwner must stay identity (Content-Encoding '$($dorm1.ContentEncoding)')"
+    $dorm1Body = Parse-JsonBytes $dorm1.Bytes 'neo setPrivateDormOwner'
+    Assert-True ($null -eq $dorm1Body.PSObject.Properties['ts']) "setPrivateDormOwner must not carry ts: $($dorm1Body | ConvertTo-Json -Compress -Depth 8)"
+    Assert-True (((@(Get-PathChild $dorm1Body 'playerDataDelta.modified.building.rooms.PRIVATE.slot_47.owners' 'dorm delta') -join ',') -eq '81')) 'dorm delta slot_47 owners'
+    Assert-True ((@(Get-PathChild $dorm1Body 'playerDataDelta.modified.building.rooms.PRIVATE.slot_41.owners' 'dorm delta')).Count -eq 0) 'dorm delta slot_41 owners emptied'
+    Assert-True ((@(Get-PathChild $dorm1Body 'playerDataDelta.modified.building.chars.1.privateRooms' 'dorm delta')).Count -eq 0) 'dorm delta old owner privateRooms emptied'
+    Assert-True (((@(Get-PathChild $dorm1Body 'playerDataDelta.modified.building.chars.81.privateRooms' 'dorm delta') -join ',') -eq 'slot_47')) 'dorm delta new owner privateRooms'
+
+    $syncN1 = Send-Raw '/account/syncData' '{"platform":2}' $housePlain
+    Assert-True ($syncN1.Status -eq 200) "neo syncData after setPrivateDormOwner status $($syncN1.Status)"
+    $syncN1Body = Parse-JsonBytes $syncN1.Bytes 'neo syncData after setPrivateDormOwner'
+    Assert-True (((@(Get-PathChild $syncN1Body 'user.building.rooms.PRIVATE.slot_47.owners' 'neo syncData') -join ',') -eq '81')) 'persisted slot_47 owners'
+    Assert-True (((@(Get-PathChild $syncN1Body 'user.building.chars.81.privateRooms' 'neo syncData') -join ',') -eq 'slot_47')) 'persisted char 81 privateRooms'
+
+    Write-Step 'setPrivateDormOwner: same owner twice + unknown room + missing id -> empty delta'
+    $dormRepeat = Send-Raw '/building/setPrivateDormOwner' '{"slotId":"slot_47","charInsId":81}' $houseHeaders
+    Assert-True ($dormRepeat.Status -eq 200) "repeat setPrivateDormOwner status $($dormRepeat.Status) (expected 200)"
+    $dormRepeatBody = Parse-JsonBytes $dormRepeat.Bytes 'repeat setPrivateDormOwner'
+    $dormRepeatMod = Get-PathChild $dormRepeatBody 'playerDataDelta.modified' 'repeat setPrivateDormOwner'
+    Assert-True (@($dormRepeatMod.PSObject.Properties).Count -eq 0) "repeat setPrivateDormOwner modified must be empty, got $($dormRepeatBody | ConvertTo-Json -Compress -Depth 8)"
+    foreach ($dormNoopBody in @('{"slotId":"slot_999","charInsId":81}', '{"slotId":"slot_47"}')) {
+        $dormNoop = Send-Raw '/building/setPrivateDormOwner' $dormNoopBody $houseHeaders
+        Assert-True ($dormNoop.Status -eq 200) "setPrivateDormOwner '$dormNoopBody' status $($dormNoop.Status) (expected 200)"
+        Assert-True ([string]::IsNullOrEmpty($dormNoop.ContentEncoding)) "setPrivateDormOwner '$dormNoopBody' must stay identity"
+        $dormNoopBodyJson = Parse-JsonBytes $dormNoop.Bytes ("setPrivateDormOwner " + $dormNoopBody)
+        $dormNoopMod = Get-PathChild $dormNoopBodyJson 'playerDataDelta.modified' ("setPrivateDormOwner " + $dormNoopBody)
+        Assert-True (@($dormNoopMod.PSObject.Properties).Count -eq 0) "setPrivateDormOwner '$dormNoopBody' modified must be empty, got $($dormNoopBodyJson | ConvertTo-Json -Compress -Depth 8)"
+    }
+
+    Write-Step 'setPrivateDormOwner: compat charInstId spelling moves 81 from slot_47 to slot_44'
+    $dormCompat = Send-Raw '/building/setPrivateDormOwner' '{"slotId":"slot_44","charInstId":81}' $houseHeaders
+    Assert-True ($dormCompat.Status -eq 200) "compat setPrivateDormOwner status $($dormCompat.Status) (expected 200)"
+    $dormCompatBody = Parse-JsonBytes $dormCompat.Bytes 'compat setPrivateDormOwner'
+    Assert-True (((@(Get-PathChild $dormCompatBody 'playerDataDelta.modified.building.rooms.PRIVATE.slot_44.owners' 'compat dorm delta') -join ',') -eq '81')) 'compat dorm delta slot_44 owners'
+    Assert-True ((@(Get-PathChild $dormCompatBody 'playerDataDelta.modified.building.rooms.PRIVATE.slot_47.owners' 'compat dorm delta')).Count -eq 0) 'compat dorm delta slot_47 owners emptied'
+    Assert-True (((@(Get-PathChild $dormCompatBody 'playerDataDelta.modified.building.chars.81.privateRooms' 'compat dorm delta') -join ',') -eq 'slot_44')) 'compat dorm delta char 81 privateRooms'
+
+    Write-Step 'cleanRoomSlot: slot_28 5 occupants -> all -1 (changeScale recomputed)'
+    $swClean = [System.Diagnostics.Stopwatch]::StartNew()
+    $clean1 = Send-Raw '/building/cleanRoomSlot' '{"roomSlotId":"slot_28"}' $houseHeaders
+    $swClean.Stop()
+    $cleanMs = $swClean.ElapsedMilliseconds
+    Assert-True ($clean1.Status -eq 200) "cleanRoomSlot status $($clean1.Status) (expected 200, body: $(Body-Snippet $clean1.Bytes))"
+    Assert-True ([string]::IsNullOrEmpty($clean1.ContentEncoding)) "cleanRoomSlot must stay identity (Content-Encoding '$($clean1.ContentEncoding)')"
+    $clean1Body = Parse-JsonBytes $clean1.Bytes 'neo cleanRoomSlot'
+    Assert-True ($null -eq $clean1Body.PSObject.Properties['ts']) "cleanRoomSlot must not carry ts: $($clean1Body | ConvertTo-Json -Compress -Depth 8)"
+    Assert-True (((@(Get-PathChild $clean1Body 'playerDataDelta.modified.building.roomSlots.slot_28.charInstIds' 'clean delta') -join ',') -eq '-1,-1,-1,-1,-1')) 'clean delta slot_28 charInstIds'
+    Assert-Num (Get-PathChild $clean1Body 'playerDataDelta.modified.building.chars.27.changeScale' 'clean delta') 0 'clean delta char 27 changeScale'
+    $syncN2 = Send-Raw '/account/syncData' '{"platform":2}' $housePlain
+    Assert-True ($syncN2.Status -eq 200) "neo syncData after cleanRoomSlot status $($syncN2.Status)"
+    $syncN2Body = Parse-JsonBytes $syncN2.Bytes 'neo syncData after cleanRoomSlot'
+    Assert-True (((@(Get-PathChild $syncN2Body 'user.building.roomSlots.slot_28.charInstIds' 'neo syncData after clean') -join ',') -eq '-1,-1,-1,-1,-1')) 'persisted slot_28 charInstIds'
+
+    Write-Step 'cleanRoomSlot: repeat + unknown slot -> empty delta'
+    foreach ($cleanNoopBody in @('{"roomSlotId":"slot_28"}', '{"roomSlotId":"slot_999"}')) {
+        $cleanNoop = Send-Raw '/building/cleanRoomSlot' $cleanNoopBody $houseHeaders
+        Assert-True ($cleanNoop.Status -eq 200) "cleanRoomSlot '$cleanNoopBody' status $($cleanNoop.Status) (expected 200)"
+        $cleanNoopJson = Parse-JsonBytes $cleanNoop.Bytes ("cleanRoomSlot " + $cleanNoopBody)
+        $cleanNoopMod = Get-PathChild $cleanNoopJson 'playerDataDelta.modified' ("cleanRoomSlot " + $cleanNoopBody)
+        Assert-True (@($cleanNoopMod.PSObject.Properties).Count -eq 0) "cleanRoomSlot '$cleanNoopBody' modified must be empty, got $($cleanNoopJson | ConvertTo-Json -Compress -Depth 8)"
+    }
+
+    Write-Step 'housing: malformed bodies -> 400 BAD_REQUEST'
+    $badDormCases = @('{}', '{"slotId":1}', '{"slotId":"slot_47","charInsId":1.5}', '[]', 'not json')
+    foreach ($badDormBody in $badDormCases) {
+        $badDorm = Send-Raw '/building/setPrivateDormOwner' $badDormBody $houseHeaders
+        Assert-True ($badDorm.Status -eq 400) "malformed setPrivateDormOwner '$badDormBody' status $($badDorm.Status) (expected 400)"
+        $badDormJson = Parse-JsonBytes $badDorm.Bytes 'malformed setPrivateDormOwner body'
+        Assert-Num (Get-JsonChild $badDormJson 'status' 'malformed setPrivateDormOwner body') 1 'malformed setPrivateDormOwner status field'
+        $badDormCode = Get-JsonChild $badDormJson 'code' 'malformed setPrivateDormOwner body'
+        Assert-True ($badDormCode -eq 'BAD_REQUEST') "malformed setPrivateDormOwner '$badDormBody' code = '$badDormCode' (expected BAD_REQUEST)"
+    }
+    $badCleanCases = @('{}', '{"roomSlotId":123}', '[]', 'not json')
+    foreach ($badCleanBody in $badCleanCases) {
+        $badClean = Send-Raw '/building/cleanRoomSlot' $badCleanBody $houseHeaders
+        Assert-True ($badClean.Status -eq 400) "malformed cleanRoomSlot '$badCleanBody' status $($badClean.Status) (expected 400)"
+        $badCleanJson = Parse-JsonBytes $badClean.Bytes 'malformed cleanRoomSlot body'
+        Assert-Num (Get-JsonChild $badCleanJson 'status' 'malformed cleanRoomSlot body') 1 'malformed cleanRoomSlot status field'
+        $badCleanCode = Get-JsonChild $badCleanJson 'code' 'malformed cleanRoomSlot body'
+        Assert-True ($badCleanCode -eq 'BAD_REQUEST') "malformed cleanRoomSlot '$badCleanBody' code = '$badCleanCode' (expected BAD_REQUEST)"
+    }
+
+    $dormAnon = Send-Raw '/building/setPrivateDormOwner' '{"slotId":"slot_47","charInsId":81}' @{ uid = 'neo'; seqnum = '1' }
+    Assert-True ($dormAnon.Status -eq 401) "unauthenticated setPrivateDormOwner status $($dormAnon.Status) (expected 401)"
+    $cleanAnon = Send-Raw '/building/cleanRoomSlot' '{"roomSlotId":"slot_28"}' @{ uid = 'neo'; seqnum = '1' }
+    Assert-True ($cleanAnon.Status -eq 401) "unauthenticated cleanRoomSlot status $($cleanAnon.Status) (expected 401)"
+    Write-Step "housing ok: setPrivateDormOwner slot_47 1->81 in $dormMs ms (200 identity no-ts) owner/privateRooms synced; repeat/unknown/missing empty delta; compat charInstId -> slot_44; cleanRoomSlot slot_28 -> [-1 x5] in $cleanMs ms (chars.27 changeScale 0); 400 BAD_REQUEST 5/5+4/4, 401 anon"
 
     $summary = "gzip identity $identityLen B -> wire $($gz1.Bytes.Length) B in $($gzipMs) ms; " +
         "identity response $identityLen2 B in $($identityMs) ms; cache byte-identical; " +
@@ -1716,6 +1827,7 @@ snapshot_interval_ms = 0
         "settings: bgm bgm_building_default->bgm_bg_default in $($bgmMs) ms (200 identity no-ts, sync $($bgmSyncMs) ms), repeat empty, unknown 400 BGM_UNKNOWN byte-exact; assist [309,302,47,294,259]->[47,302,-1,294,259] in $($assistMs) ms (200, sync $($assistSyncMs) ms), repeat/type9 empty, unknown 400 CHAR_INST_NOT_FOUND byte-exact; 400 BAD_REQUEST 5/5, 401 anon; " +
         "workshop: formula1 x3 in $($synthMs) ms (200 identity no-ts, results 3131 count 3, sync $($synthSyncMs) ms) inv3112 1948->1942 inv3131 0->3 gold 5729506->5727106; x1 in $($synth2Ms) ms -> 1940/4/5726306; formula 12/68 no-op results null empty delta; 400 BAD_REQUEST 6/6, 401 anon; " +
         "buyLabor: costAp10 in $($buyMs) ms (200 identity no-ts) ap 853->843 labor stays 225/225; insufficient/{ } empty delta; 400 BAD_REQUEST 4/4, 401 anon; " +
+        "housing: setPrivateDormOwner slot_47 1->81 in $($dormMs) ms (200 identity no-ts) owner/privateRooms 3-way sync, repeat/unknown/missing empty delta, compat charInstId -> slot_44; cleanRoomSlot slot_28 [-1 x5] in $($cleanMs) ms (chars.27 changeScale 0); 400 BAD_REQUEST 5/5+4/4, 401 anon; " +
         "startup=$($startupMs) ms"
 }
 catch {
