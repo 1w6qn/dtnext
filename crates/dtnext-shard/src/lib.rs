@@ -52,7 +52,7 @@ use persist::{
     OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
     OP_SET_PUSH_FLAG, OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION,
-    OP_WORKSHOP_DECOMPOSITION,
+    OP_VISIT_BUILDING, OP_WORKSHOP_DECOMPOSITION,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -542,6 +542,13 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 会客室：访问好友基建（访客信用每日计次；WAL op=45）。
+    VisitBuilding {
+        uid: String,
+        now: i64,
+        friend_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -577,6 +584,8 @@ pub enum ClueOp {
     ConfirmBoardReward,
     /// startInfoShare：推进情报分享会话 + 会客室干员 AP 累积。
     StartInfoShare,
+    /// getInfoShareReward：推进会话 + 按好友访客数累积主动信用（socialReward.search）。
+    InfoShareReward { friend_count: i64 },
 }
 
 impl ClueOp {
@@ -613,6 +622,10 @@ impl ClueOp {
             Self::BoardContent => serde_json::json!({ "op": "messageBoardContent" }),
             Self::ConfirmBoardReward => serde_json::json!({ "op": "confirmBoardReward" }),
             Self::StartInfoShare => serde_json::json!({ "op": "startInfoShare" }),
+            Self::InfoShareReward { friend_count } => serde_json::json!({
+                "op": "infoShareReward",
+                "friendCount": friend_count,
+            }),
         };
         serde_json::to_vec(&value).unwrap_or_default()
     }
@@ -648,6 +661,9 @@ impl ClueOp {
             "messageBoardContent" => Some(Self::BoardContent),
             "confirmBoardReward" => Some(Self::ConfirmBoardReward),
             "startInfoShare" => Some(Self::StartInfoShare),
+            "infoShareReward" => Some(Self::InfoShareReward {
+                friend_count: payload.get("friendCount").and_then(|v| v.as_i64())?,
+            }),
             _ => None,
         }
     }
@@ -1252,6 +1268,15 @@ fn run_shard(
                 let out = worker.message_board_snapshot(&uid);
                 let _ = reply.send(out);
             }
+            ShardRequest::VisitBuilding {
+                uid,
+                now,
+                friend_id,
+                reply,
+            } => {
+                let out = worker.visit_building(&uid, now, &friend_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -1850,8 +1875,9 @@ impl ShardWorker {
         let payload = op.to_payload();
         self.log_record(now, uid, OP_CLUE, &payload);
         let clue = self.clue.clone();
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.clue_response(now, op, &clue)
+        player.clue_response(now, op, &clue, package.as_deref())
     }
 
     /// 模块 #2：/building/gainIntimacy（先写 WAL，再给单名干员加信赖）。
@@ -2199,6 +2225,18 @@ impl ShardWorker {
             bytes: Bytes::from(bytes),
             gzip: false,
         })
+    }
+
+    /// 模块 #2：/building/visitBuilding（先写 WAL，再给访问方计访客信用）。
+    fn visit_building(&mut self, uid: &str, now: i64, friend_id: &str) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "friendId": friend_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_VISIT_BUILDING, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.visit_building_response(now, friend_id, package.as_deref())
     }
 
     fn use_item(
@@ -3354,7 +3392,7 @@ fn apply_record(
                 );
                 return;
             };
-            if let Err(err) = replay_clue(state, clue, &op, record.ts) {
+            if let Err(err) = replay_clue(state, clue, &op, record.ts, package.map(|value| &**value)) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -3720,6 +3758,33 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay setPushFlag failed; skipping"
+                );
+            }
+        }
+        OP_VISIT_BUILDING => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(friend_id) = payload.get("friendId").and_then(serde_json::Value::as_str)
+            else {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    "replay visitBuilding has no friendId; skipping"
+                );
+                return;
+            };
+            if let Err(err) = dtnext_rules::visit_building(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                friend_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay visitBuilding failed; skipping (original request did not apply)"
                 );
             }
         }
@@ -4540,7 +4605,34 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：会客室/线索 11 个端点（响应形状由契约生成；200 端点带 box/rewards 字段）。
-    fn clue_response(&mut self, now: i64, op: &ClueOp, clue: &ClueConstants) -> ShardResult {
+    /// 模块 #2：/building/visitBuilding 的规则处理（返回完整响应体）。
+    fn visit_building_response(
+        &mut self,
+        now: i64,
+        friend_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::visit_building(&mut self.player, package, now, friend_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            credited = outcome.credited,
+            social_point = outcome.social_point,
+            "visitBuilding"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::visit_building_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    fn clue_response(
+        &mut self,
+        now: i64,
+        op: &ClueOp,
+        clue: &ClueConstants,
+        package: Option<&Package>,
+    ) -> ShardResult {
         match op {
             ClueOp::Daily => {
                 let outcome = dtnext_rules::get_daily_clue(&mut self.player, clue, now)
@@ -4744,6 +4836,26 @@ impl PlayerWorker {
                 let part = self.take_delta_part();
                 Ok(ShardReply {
                     bytes: Bytes::from(response::start_info_share_body(part.as_bytes())),
+                    gzip: false,
+                })
+            }
+            ClueOp::InfoShareReward { friend_count } => {
+                // 访客列表由 reactor 侧（好友图）拼；这里只回 delta 内层片段。
+                let outcome = dtnext_rules::get_info_share_reward(
+                    &mut self.player,
+                    package,
+                    now,
+                    *friend_count,
+                )
+                .map_err(ShardError::from)?;
+                tracing::info!(
+                    friend_count = outcome.friend_count,
+                    credit_per_visit = outcome.credit_per_visit,
+                    search_credit = outcome.search_credit,
+                    "getInfoShareReward"
+                );
+                Ok(ShardReply {
+                    bytes: Bytes::from(self.take_delta_part()),
                     gzip: false,
                 })
             }
@@ -5400,6 +5512,7 @@ fn replay_clue(
     clue: &ClueConstants,
     op: &ClueOp,
     now: i64,
+    package: Option<&Package>,
 ) -> Result<(), RuleError> {
     match op {
         ClueOp::Daily => {
@@ -5443,6 +5556,9 @@ fn replay_clue(
         }
         ClueOp::StartInfoShare => {
             dtnext_rules::start_info_share(state, now)?;
+        }
+        ClueOp::InfoShareReward { friend_count } => {
+            dtnext_rules::get_info_share_reward(state, package, now, *friend_count)?;
         }
     }
     Ok(())

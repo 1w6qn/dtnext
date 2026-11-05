@@ -2075,3 +2075,49 @@ getMessageBoardContent / getOthersMessageBoardContent / sendEmoji / startInfoSha
 - 已知取舍：访客明细（`thisWeekVisitors/lastWeekVisitors/todayVisit`）恒空/0——参考实现维护好友访客时间线，
   本项目尚未记录访问事件，等 43b 的 `visitBuilding` 落地后再补；任务事件（`StartInfoShare`）不 emit（无任务系统）；
   `sendEmoji` 不落任何表情记录（参考实现亦不落，纯透传）。
+
+## 第四十四切片：会客室社交读取 / 访客（5 端点，building 64/64）
+
+本切片补齐 building 域最后 5 个 POST 服务码（含 visitBuilding 的 2 个别名码），building 域覆盖率达到 **64/64**。
+参考实现：DoctorateTs `app/game/modules/building/logic/meeting.ts`（getClueFriendList / getInfoShareReward）、
+`logic/misc.ts`（getInfoShareVisitorsNum / getRecentVisitors / visitBuilding）、`logic/accrue.ts`
+（_accumulateSearchCredit / _meetingCreditPerVisit / _infoShareReward）；访客口径统一为「好友列表」。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/meeting_board.rs` | 新增 `meeting_credit_per_visit`（building_data.MeetingData.Phases[level-1].FriendSlotInc，缺省 CreditGuaranteed）、`get_info_share_reward`（accrue_char_ap + infoShare{ts,reward} + socialReward.search 按访客数累积封顶 creditInitiativeLimit）、`visit_building`（+visitorBonus、visitCreditDay/Count/Ids 每日 10 次与同好友 1 次限次）；三者的 package 参数都是 `Option<&Package>`（无内容包回退官方缺省，重放安全） |
+| `crates/dtnext-shard/src/lib.rs` | `ClueOp::InfoShareReward{friend_count}`（payload `{"op":"infoShareReward","friendCount":N}`，复用 OP_CLUE=27；响应只回 delta 内层片段）；新增 `ShardRequest::VisitBuilding` + `OP_VISIT_BUILDING=45`（payload `{friendId}`，先 player_mut 再 WAL 再执行）；`clue_response` 增加 package 参数；`replay_clue` 与 OP_VISIT_BUILDING 重放走同一 rules 函数（now=记录 ts） |
+| `crates/dtnext-net/src/server.rs` | 5 个 Handler + 好友名片助手（`social_friend_ids`/`social_friend_profiles`/三个条目构造函数）：4 个读端点用 `social_profiles` 拼 uid/nickName/nickNumber/level/secretary/secretarySkinId/registerTs，getInfoShareReward 先算 list 再发 Clue op 并用 `social_delta_reply` 拼 list+delta；visitBuilding 先做「真实好友」fail-closed 校验（自访/陌生 uid/空 → 202 空 delta） |
+| `contracts/endpoints.json` | 74 → **79** 端点；服务码覆盖 72 → **78**（building 58 → **64**，100%）；`RESPONSE_COUNT` 70 → 75 |
+
+### 行为验证（真实存档 + 真实内容包 + dev 多 uid，冻结时钟 1700000000）
+
+种子 = 真实存档（只把 MEETING.slot_36.infoShare.ts 归 0）；uid 1001 通过 `sendFriendRequest`/`processFriendRequest` 与
+1002/1003/1004 建好友。
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| `getInfoShareVisitorsNum` | 200、`num=2` | 通过 |
+| `getClueFriendList` | 200、`result[0/1]={uid:1002/1003, nickName:"1w6qn", nickNumber:"5561", level:112}` | 通过 |
+| `getRecentVisitors` | 200、visitors 2 条，含 secretary `char_1012_skadi2`、secretarySkinId `char_1012_skadi2#2`、ts=1588414598 | 通过 |
+| `getInfoShareReward`（2 好友） | 200、list 2 条（alias null、avatar `{type:"ASSISTANT",id:"char_1012_skadi2#1"}`）、delta `socialReward.search 40→100`（40+2×35 封顶）、`infoShare{ts:1700000000,reward:1}` | 通过 |
+| 再调 getInfoShareReward | 200 同 list、空 delta（search 已封顶、infoShare 未变） | 通过 |
+| `visitBuilding` 1002 → 1003 | 202、socialPoint 58→88→118、visitCreditDay=19675、count 1→2、ids 累积 | 通过 |
+| 同日重复访问 1002 / 陌生 9999 / 自访 1001 | 202 空 delta（不写状态） | 通过 |
+| `visitBuilding` `{}` | 400 BAD_REQUEST | 通过 |
+| 4 个读端点畸形 body | 400 BAD_REQUEST | 通过 |
+| 无 secret | 401 | 通过 |
+| kill -9 后同 WAL 重启（9 条记录、无重放告警） | 重复访问 1002/1003 仍空 delta（count/ids 已重放）；再访问新好友 1004 → socialPoint **148**、count 3、ids 3 条（证明重放起点正确） | 通过 |
+| frozen_time +86400 再重启 | visitCreditDay 19676、count 重置 1、访问 1002 → socialPoint 178；同日再访空 delta | 通过 |
+
+### 验证与成本
+
+- `cargo build --workspace --all-targets` 0 warning；`cargo run -q -p contract-gen -- --report`：
+  `covered service codes: 78 / 348`，`building 64 64 100%`。
+- 性能（debug、冻结时钟、单分片）：`getInfoShareVisitorsNum` <1ms；`getClueFriendList`/`getRecentVisitors` 首访约
+  3-5ms（含非驻留好友名片模板一次性构建，之后 p50 <1ms）；`getInfoShareReward` 约 2-4ms（含玩家物化与 AP 结算）；
+  `visitBuilding` 稳态 <1ms。均不在秒级热路径。
+- 已知取舍：任务事件（VisitBuilding/StartInfoShare）不 emit（无任务系统）；访客 = 好友列表，无真实访问时间线，
+  留言板访客明细（thisWeekVisitors/lastWeekVisitors/todayVisit）维持空/0；跨日判定用 WAL 记录 ts，重放与实时一致。
