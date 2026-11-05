@@ -170,6 +170,18 @@ pub enum Handler {
     WorkshopSynthesis,
     /// `server-time`
     ServerTime,
+    /// `auto-confirm-missions`
+    AutoConfirmMissions,
+    /// `confirm-mission`
+    ConfirmMission,
+    /// `confirm-mission-group`
+    ConfirmMissionGroup,
+    /// `confirm-mission-list`
+    ConfirmMissionList,
+    /// `confirm-multi-group-mission-list`
+    ConfirmMultiGroupMissionList,
+    /// `exchange-mission-rewards`
+    ExchangeMissionRewards,
     /// `delete-friend`
     DeleteFriend,
     /// `get-friend-and-request-send-list`
@@ -238,7 +250,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 91;
+pub const ENDPOINT_COUNT: usize = 97;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -310,6 +322,12 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/workshopDecomposition", path: "/building/workshopDecomposition", method: Method::Post, request: Some("BuildingWorkshopDecompositionRequest"), response: "BuildingWorkshopDecompositionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopDecomposition), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/mission/confirmMission", path: "/mission/confirmMission", method: Method::Post, request: Some("ConfirmMissionRequest"), response: "ConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMission), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/mission/confirmMissionGroup", path: "/mission/confirmMissionGroup", method: Method::Post, request: Some("ConfirmMissionGroupRequest"), response: "ConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMissionGroup), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/mission/confirmMissionList", path: "/mission/confirmMissionList", method: Method::Post, request: Some("ConfirmMissionListRequest"), response: "ConfirmMissionListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMissionList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mission/confirmMultiGroupMissionList", path: "/mission/confirmMultiGroupMissionList", method: Method::Post, request: Some("ConfirmMultiGroupMissionListRequest"), response: "ConfirmMultiGroupMissionListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMultiGroupMissionList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mission/exchangeMissionRewards", path: "/mission/exchangeMissionRewards", method: Method::Post, request: Some("ExchangeMissionRewardsRequest"), response: "ExchangeMissionRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ExchangeMissionRewards), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/getFriendList", path: "/social/getFriendList", method: Method::Post, request: Some("GetFriendListRequest"), response: "GetFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendList), auth: true, client_surface: true, client_types: true },
@@ -559,12 +577,12 @@ pub mod surface {
         ServiceCode { code: "MAIL_ARCHIVE_GET_LIST", path: "/mailCollection/getList", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "MEDAL_REWARD_REQUEST", path: "/medal/rewardMedal", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "MEDAL_SET_CUSTOM_DATA", path: "/medal/setCustomData", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "MISSION_AUTOCONFIRMMISSIONS", path: "/mission/autoConfirmMissions", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "MISSION_CONFIRMMISSION", path: "/mission/confirmMission", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "MISSION_CONFIRMMISSIONGROUP", path: "/mission/confirmMissionGroup", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "MISSION_CONFIRMMISSION_LIST", path: "/mission/confirmMissionList", kind: MatchKind::Missing, refs: 0, implemented: false },
-        ServiceCode { code: "MISSION_CONFIRM_MULTI_GROUP_MISSION_LIST", path: "/mission/confirmMultiGroupMissionList", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "MISSION_EXCHANGEMISSIONREWARDS", path: "/mission/exchangeMissionRewards", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "MISSION_AUTOCONFIRMMISSIONS", path: "/mission/autoConfirmMissions", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "MISSION_CONFIRMMISSION", path: "/mission/confirmMission", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "MISSION_CONFIRMMISSIONGROUP", path: "/mission/confirmMissionGroup", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "MISSION_CONFIRMMISSION_LIST", path: "/mission/confirmMissionList", kind: MatchKind::Missing, refs: 0, implemented: true },
+        ServiceCode { code: "MISSION_CONFIRM_MULTI_GROUP_MISSION_LIST", path: "/mission/confirmMultiGroupMissionList", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "MISSION_EXCHANGEMISSIONREWARDS", path: "/mission/exchangeMissionRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_NPC_VOICE_LAN", path: "/npcAudio/changeLan", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SDK_LOGINOUT", path: "/online/v1/loginout", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SDK_PING", path: "/online/v1/ping", kind: MatchKind::Exact, refs: 1, implemented: false },
@@ -2339,6 +2357,108 @@ pub mod request {
         }
     }
 
+    /// /mission/autoConfirmMissions 的请求体（AutoConfirmMissionsRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoConfirmMissionsRequest {
+        pub mission_type: String,
+    }
+
+    impl AutoConfirmMissionsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mission_type: body.required_string(&["type"])?,
+            })
+        }
+    }
+
+    /// /mission/confirmMission 的请求体（ConfirmMissionRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ConfirmMissionRequest {
+        pub mission_id: String,
+    }
+
+    impl ConfirmMissionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mission_id: body.required_string(&["missionId"])?,
+            })
+        }
+    }
+
+    /// /mission/confirmMissionGroup 的请求体（ConfirmMissionGroupRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ConfirmMissionGroupRequest {
+        pub mission_group_id: String,
+    }
+
+    impl ConfirmMissionGroupRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mission_group_id: body.required_string(&["missionGroupId"])?,
+            })
+        }
+    }
+
+    /// /mission/confirmMissionList 的请求体（ConfirmMissionListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ConfirmMissionListRequest {
+        pub mission_ids: Option<Vec<String>>,
+    }
+
+    impl ConfirmMissionListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mission_ids: body.string_list(&["missionIds"])?,
+            })
+        }
+    }
+
+    /// /mission/confirmMultiGroupMissionList 的请求体（ConfirmMultiGroupMissionListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ConfirmMultiGroupMissionListRequest {
+        pub mission_group_ids: Option<Vec<String>>,
+    }
+
+    impl ConfirmMultiGroupMissionListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mission_group_ids: body.string_list(&["missionIds", "missionGroupIds"])?,
+            })
+        }
+    }
+
+    /// /mission/exchangeMissionRewards 的请求体（ExchangeMissionRewardsRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExchangeMissionRewardsRequest {
+        pub target_rewards_id: String,
+    }
+
+    impl ExchangeMissionRewardsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                target_rewards_id: body.required_string(&["targetRewardsId"])?,
+            })
+        }
+    }
+
     /// /social/deleteFriend 的请求体（DeleteFriendRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeleteFriendRequest {
@@ -3213,6 +3333,52 @@ pub mod response {
         ])
     }
 
+    /// /mission/autoConfirmMissions 的响应体（成功状态 200）。
+    pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mission/confirmMission 的响应体（成功状态 200）。
+    pub fn confirm_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mission/confirmMissionGroup 的响应体（成功状态 200）。
+    pub fn confirm_mission_group_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mission/confirmMissionList 的响应体（成功状态 200）。
+    pub fn confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mission/confirmMultiGroupMissionList 的响应体（成功状态 200）。
+    pub fn confirm_multi_group_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mission/exchangeMissionRewards 的响应体（成功状态 200）。
+    pub fn exchange_mission_rewards_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /social/deleteFriend 的响应体（成功状态 200）。
     pub fn delete_friend_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -3391,5 +3557,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 87;
+    pub const RESPONSE_COUNT: usize = 93;
 }

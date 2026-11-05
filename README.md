@@ -866,11 +866,34 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 负载：实时 `-Mix config/bench-m2-realtime.json -RealTime -Rate 1000`（500 玩家 1Hz）buildingSync p50 3.06→**1.66ms**、
     p99 22.30→**17.49ms**、failed 0；冻结 `-Mix config/bench-m2-mixed.json` **49,843 rps**、buildingSync p99 **2.96ms**、
     syncData p99 **3.26ms**、failed 0。
-- 尚未做：building 的 64 个 POST、social 的 13 个服务码均已全部实现；user 域 9/23（见上）；覆盖清单见
-  `scripts/contract.ps1 -Report`。剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
+- 第四十九切片：任务域 6 个端点（mission **6/6**，服务码覆盖 90 → **96/348**）：
+  - `confirmMission`/`confirmMissionList`/`autoConfirmMissions`/`confirmMissionGroup`/`confirmMultiGroupMissionList`/
+    `exchangeMissionRewards`（契约 91 → **97** 端点，`RESPONSE_COUNT` 87 → 93）；
+  - 参考实现 `app/game/modules/mission/logic.ts` 的语义按存档重写：只有「存档里有该 mission + `progress[]` 全部
+    `value>=target` + `confirmed` 未置位」才结算（写 `state=3`/`confirmed=1`）；DAILY/WEEKLY 先加 `periodicalPoint`，
+    再遍历存档里该类型的周期奖励，只兑换「未领 + 属当前生效奖励组 + 点数够」的项；其它类型直接发任务 `Rewards`；
+    任务组要求组内 mission 全部 `state>=3` 才发组奖励并置 `missionGroups[gid]=1`；兑换同理（已领/点数不足/未知 id 空增量）；
+  - 新增 `crates/dtnext-rules/src/grant.rs`（奖励发放分派：status 货币、AP_GAMEPLAY 走 `grant_ap`、FURN 写
+    `building.furniture[].count`+`solution.furnitureTs`、CHAR_SKIN 写 `skin`、consumable 写 `consumable[id][""].count`、
+    其它写 `inventory`；CHAR 需要角色域，本切片 fail-closed 跳过并 warn）与 `crates/dtnext-rules/src/mission.rs`
+    （任务表读取 + 结算）；WAL `OP_CONFIRM_MISSION=57` … `OP_EXCHANGE_MISSION_REWARDS=62`（重放用记录 ts 重算奖励组）；
+  - 验证（真实存档 + 内容包 + 冻结 1799971200 即 `reward_daily_g_70` 周期内工作日，种子把 `dailyPoint` 置 3、
+    `guide_g_1`/`guide_g_3` 置未领）：兑换 `reward_daily_682`（cost 1）→ gold +500、档位 2 / 682=1；重复/未知 id 空增量；
+    `daily_5801` 领取 CARD_EXP 2001×3、自动兑换 683（cost 2）→ 档位 1 / 683=1；重复空增量；`confirmMissionList`
+    [guide_1,guide_2] → 2001×10 合并、两条 `confirmed=1`；`autoConfirmMissions GUIDE` → 39 类奖励（CARD_EXP ×39、
+    GOLD 76000、MATERIAL…），再调空增量；`WEEKLY` → weeklyPoint 19 → **64**（28 条 weekly 任务；401-413 已全领故无发放）；
+    `confirmMissionGroup guide_g_1` → `status.gachaTicket` 0→1 + `missionGroups=1`，已领组空增量；
+    `confirmMultiGroupMissionList [guide_g_1,guide_g_3]` → 只发 g_3（g_1 已领）gachaTicket 1→2；畸形体 5 种 400、
+    无 secret 401；kill -9 后同一 WAL 重启，`/account/syncData` 与重启前**逐字节一致**（gold 5,806,006 / dailyPoint 1 /
+    weeklyPoint 64 / confirmed GUIDE 70 + WEEKLY 28 / inventory 2001 2075），重启后重复领取仍空增量；
+  - 延迟（release、curl 25 次、冻结时钟、单分片）：confirmMission 1.89ms、confirmMissionList 2.02ms、
+    autoConfirmMissions 1.80ms、confirmMissionGroup 1.94ms、confirmMultiGroupMissionList 2.01ms、
+    exchangeMissionRewards 1.06ms（p50，含 curl 进程开销 ~1ms；p95 15-20ms 为连接噪声）。
+- 尚未做：building 64/64、social 13/13、mission 6/6 均已全部实现；user 域 9/23（见上）；覆盖清单见
+  `scripts/contract.ps1 -Report`（**96/348**）。剩余是社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍；197KB 全量 building 编码仍是固有大头，
-  客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务系统事件
-  （StartInfoShare/VisitBuilding 这类任务推进目前不 emit）、user 域剩余端点（多为 SDK 会话类
+  客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
+  （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）、user 域剩余端点（多为 SDK 会话类
   auth/login/register/sms/phone/idcard/agreement，另有 checkIn / receiveTeamCollectionReward /
   changePassword / changePhone / changePhoneCheck / checkIdCard / updateAgreement / v1/guestLogin）。
 
@@ -1492,6 +1515,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
     新增 `append_partition_json`/`dirty_paths`/`partition_is_whole`/`append_other_dirty_entries` + `DeltaNode::encode_entries`，
     building/sync 单遍拼响应（whole / 额外脏路径退回通用 forced-delta）；基线二进制对拍 0 差异；实时 500 玩家 buildingSync
     p50 3.06→1.66ms、p99 22.30→17.49ms；冻结混合 49,843 rps
+  - [x] 第四十九切片（M2：任务域 6 个端点，mission **6/6**）：`confirmMission`/`confirmMissionList`/`autoConfirmMissions`
+    （DAILY/WEEKLY 周期点数 + 当前奖励组自动兑换）/`confirmMissionGroup`/`confirmMultiGroupMissionList`/`exchangeMissionRewards`；
+    规则层新增 `grant.rs`（奖励类型分派）+ `mission.rs`（任务表读取与结算）；WAL `OP_CONFIRM_MISSION=57` …
+    `OP_EXCHANGE_MISSION_REWARDS=62`；契约 91→97 端点、服务码覆盖 90→96；真实存档验证 + kill -9 后 WAL 重放逐字节一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
@@ -1500,7 +1527,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 building/sync 成本 ≈1.2-1.6ms（tick ~0.8ms + delta ~0.35ms + body/gzip）；500 玩家 1 次/秒 buildingSync p50 1.66ms / p99 17.49ms；1000 req/s 混合 500 玩家 failed 0
-- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务系统事件
+- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务进度事件（领取端点已实现，进度推进事件尚未 emit）
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），

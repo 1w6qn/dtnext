@@ -54,7 +54,7 @@ pub struct UseItemOutcome {
 }
 
 /// status 分区的余额字段（与旧实现 STATUS_TYPES 逐条对齐）。
-fn status_field(item_type: &str) -> Option<&'static str> {
+pub(crate) fn status_field(item_type: &str) -> Option<&'static str> {
     Some(match item_type {
         "GOLD" => "gold",
         "DIAMOND" => "androidDiamond",
@@ -92,7 +92,7 @@ fn is_inventory_type(item_type: &str) -> bool {
 }
 
 /// 余额在 consumable[itemId][instId].count 的类型（旧实现 CONSUMABLE_TYPES）。
-fn is_consumable_type(item_type: &str) -> bool {
+pub(crate) fn is_consumable_type(item_type: &str) -> bool {
     matches!(
         item_type,
         "AP_SUPPLY"

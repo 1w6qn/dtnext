@@ -124,6 +124,24 @@ pub const OP_BUY_AP: u16 = 54;
 pub const OP_EXCHANGE_DIAMOND_SHARD: u16 = 55;
 pub const OP_USE_ITEMS: u16 = 56;
 
+/// 模块 #4：/mission/confirmMission（payload = {missionId}，ts=请求 now）。
+pub const OP_CONFIRM_MISSION: u16 = 57;
+
+/// 模块 #4：/mission/confirmMissionList（payload = {missionIds}，ts=请求 now）。
+pub const OP_CONFIRM_MISSION_LIST: u16 = 58;
+
+/// 模块 #4：/mission/autoConfirmMissions（payload = {type}，ts=请求 now）。
+pub const OP_AUTO_CONFIRM_MISSIONS: u16 = 59;
+
+/// 模块 #4：/mission/confirmMissionGroup（payload = {missionGroupId}，ts=请求 now）。
+pub const OP_CONFIRM_MISSION_GROUP: u16 = 60;
+
+/// 模块 #4：/mission/confirmMultiGroupMissionList（payload = {missionGroupIds}，ts=请求 now）。
+pub const OP_CONFIRM_MULTI_GROUP_MISSION_LIST: u16 = 61;
+
+/// 模块 #4：/mission/exchangeMissionRewards（payload = {targetRewardsId}，ts=请求 now）。
+pub const OP_EXCHANGE_MISSION_REWARDS: u16 = 62;
+
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

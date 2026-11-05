@@ -3828,6 +3828,244 @@
           }
         ]
       }
+    },
+    {
+      "service": "mission/confirmMission",
+      "path": "/mission/confirmMission",
+      "method": "POST",
+      "request": "ConfirmMissionRequest",
+      "response": "ConfirmMissionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mission_id",
+            "wire": [
+              "missionId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "confirm-mission",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mission/autoConfirmMissions",
+      "path": "/mission/autoConfirmMissions",
+      "method": "POST",
+      "request": "AutoConfirmMissionsRequest",
+      "response": "AutoConfirmMissionsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mission_type",
+            "wire": [
+              "type"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "auto-confirm-missions",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mission/confirmMissionGroup",
+      "path": "/mission/confirmMissionGroup",
+      "method": "POST",
+      "request": "ConfirmMissionGroupRequest",
+      "response": "ConfirmMissionGroupResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mission_group_id",
+            "wire": [
+              "missionGroupId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "confirm-mission-group",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mission/exchangeMissionRewards",
+      "path": "/mission/exchangeMissionRewards",
+      "method": "POST",
+      "request": "ExchangeMissionRewardsRequest",
+      "response": "ExchangeMissionRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "target_rewards_id",
+            "wire": [
+              "targetRewardsId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "exchange-mission-rewards",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mission/confirmMissionList",
+      "path": "/mission/confirmMissionList",
+      "method": "POST",
+      "request": "ConfirmMissionListRequest",
+      "response": "ConfirmMissionListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mission_ids",
+            "wire": [
+              "missionIds"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "confirm-mission-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mission/confirmMultiGroupMissionList",
+      "path": "/mission/confirmMultiGroupMissionList",
+      "method": "POST",
+      "request": "ConfirmMultiGroupMissionListRequest",
+      "response": "ConfirmMultiGroupMissionListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "mission_group_ids",
+            "wire": [
+              "missionIds",
+              "missionGroupIds"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "confirm-multi-group-mission-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

@@ -2397,3 +2397,71 @@ p95 17-25ms 全为连接建立/客户端噪声（`curl` 一次一连接），与
   `tasklist`/`taskkill` 再构建；`job_kill` 后台作业后也要确认进程真的退出。
 - 仪器化用 `std::env::var_os("DTNEXT_PROF")` 门控 `eprintln!`；探针结束后必须清掉（本轮已全部移除，`cargo build --workspace --all-targets` 0 warning）。
 - `curl.exe` 默认不带 `Accept-Encoding`，测不到 gzip 路径（`gzip_len=0`）；要测压缩需显式加头。
+
+## 第四十九切片：任务域 6 个端点（mission 6/6）
+
+### 1. 范围与契约
+
+6 个 `POST /mission/*` 全部按客户端抓包语义实现：`confirmMission`、`confirmMissionList`、`autoConfirmMissions`、
+`confirmMissionGroup`、`confirmMultiGroupMissionList`（响应 `{items, playerDataDelta}`）与 `exchangeMissionRewards`
+（响应只有 `playerDataDelta`）。契约 91 → **97** 端点，客户端服务码覆盖 90 → **96**（mission 6/6），
+`RESPONSE_COUNT` 87 → **93**；`contract-gen --check` 与生成物一致。
+
+### 2. 实现
+
+- 规则层新增 `crates/dtnext-rules/src/grant.rs`：`RewardBundle` + `grant_rewards`，按 `ItemType` 分派到 status 货币字段、
+  `grant_ap`（AP 不封顶语义）、`building.furniture[].count`/`solution.furnitureTs`、`skin.characterSkins/skinTs`、
+  `consumable[id][""].count` 与 `inventory`，结果按 `type|id` 合并成响应 `items`；CHAR 需角色域，fail-closed 跳过并 warn。
+- 规则层新增 `crates/dtnext-rules/src/mission.rs`：从内容包 `mission_table` 读 `Missions`/`MissionGroups`/
+  `PeriodicalRewards`/`WeeklyRewards`/`DailyMissionPeriodInfo`（`DailyMissionPeriodInfo` 的索引键损坏，走 root record 的
+  vector），结算顺序 = 存档存在性 → `progress` 全满 → `confirmed` 未置位 → 写 `state=3`/`confirmed=1` → 发奖/周期兑换。
+- 分片：6 个 `ShardRequest` + `ShardWorker` 方法（先物化、写 WAL、再执行）+ `PlayerWorker::*_response`；
+  WAL `OP_CONFIRM_MISSION=57` / `OP_CONFIRM_MISSION_LIST=58` / `OP_AUTO_CONFIRM_MISSIONS=59` /
+  `OP_CONFIRM_MISSION_GROUP=60` / `OP_CONFIRM_MULTI_GROUP_MISSION_LIST=61` / `OP_EXCHANGE_MISSION_REWARDS=62`，
+  重放走同一批 rules 函数并用记录 `ts` 重算「当前奖励组」（日界/周界确定性）。
+- 网络层：6 个 `Handler` 分支；`confirmMissionList`/`confirmMultiGroupMissionList` 的数组字段可选，`objective parse`
+  失败回 400（含 `{}` 缺必填字段、字段类型错误），无 secret 401。
+
+### 3. 行为验证（真实存档 + 内容包 + 冻结 1799971200，`reward_daily_g_70` 周期内工作日；种子 `dailyPoint=3`、
+`guide_g_1`/`guide_g_3` 未领）
+
+| 请求 | 结果 |
+| --- | --- |
+| `exchangeMissionRewards {reward_daily_682}` | 200；gold 5,729,506→5,730,006（+500）、dailyPoint 3→2、682=1 |
+| 重复 / `{nope}` | 200；空增量 `{"modified":{},"deleted":{}}` |
+| `confirmMission {daily_5801}` | 200；items CARD_EXP 2001×3；自动兑换 683（cost 2）→ dailyPoint 1、683=1 |
+| 重复 / `{unknown_x}` | 200；items `[]`、空增量 |
+| `confirmMissionList {guide_1,guide_2}` | 200；items CARD_EXP 2001×10（合并）、两条 `confirmed=1` |
+| `autoConfirmMissions {GUIDE}` | 200；39 类奖励（CARD_EXP 39、GOLD 76,000、MATERIAL…）；再调空增量 |
+| `autoConfirmMissions {WEEKLY}` | 200；28 条 weekly `confirmed=1`、weeklyPoint 19→**64**、无 `items`（401-413 已全领） |
+| `confirmMissionGroup {guide_g_1}` | 200；`status.gachaTicket` 0→1、`missionGroups.guide_g_1`=1 |
+| `confirmMissionGroup {guide_g_2}`（已领） | 200；空增量 |
+| `confirmMultiGroupMissionList {guide_g_1,guide_g_3}` | 200；只发 g_3 → gachaTicket 1→2 |
+| 畸形体（`{}`、`{"missionId":123}`、`{"missionIds":"x"}` 等 5 种） | 400 `BAD_REQUEST` |
+| 无 secret | 401 |
+
+- 崩溃重放：22 次写请求后 `kill -9`，同一 WAL（`snapshot_interval_ms=0`，仅 WAL）重启，`/account/syncData` 与重启前
+  **逐字节一致**（1,321,053B）：gold 5,806,006、dailyPoint 1、weeklyPoint 64、confirmed GUIDE 70 / WEEKLY 28、
+  inventory 2001 2075；重启后重复 `confirmMission`/`confirmMissionGroup` 仍空增量（`confirmed` 幂等）。
+
+### 4. 延迟（release、curl 25 次、冻结时钟、单分片、含 curl 进程开销 ~1ms）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `confirmMission`（重复 = 空增量） | 1.89ms | 17.16ms |
+| `confirmMissionList` | 2.02ms | 16.25ms |
+| `autoConfirmMissions`（遍历 72 条 GUIDE） | 1.80ms | 20.05ms |
+| `confirmMissionGroup` | 1.94ms | 18.62ms |
+| `confirmMultiGroupMissionList` | 2.01ms | 15.96ms |
+| `exchangeMissionRewards`（未领判定 fast path） | 1.06ms | 1.35ms |
+
+p95 的 15-20ms 与此前切片一致，是 PowerShell/curl 每次新建连接与进程的噪声，不是服务端耗时；`exchangeMissionRewards`
+不遍历存档键集，接近基线，可作对照。
+
+### 5. 取舍与后续
+
+- CHAR 类型奖励（真实存档里有 3 个任务/1 个任务组）需要角色域（charBuild 未实现），当前 fail-closed 跳过并 warn；
+  待角色域切片后接回。
+- 任务进度仍由存档直接读取，尚无事件驱动推进（`StartInfoShare`/`VisitBuilding` 等仍不 emit 任务事件）。
+- `MissionGroup.PreMissionGroup` 领取时不校验（与参考实现一致，仅在任务面校验）；任务表外的 `OPENSERVER` 桶 no-op。
+- 本轮不改 building/sync 热路径，实时/冻结负载门槛不受影响。
