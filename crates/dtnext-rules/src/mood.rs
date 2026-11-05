@@ -47,9 +47,12 @@
 //!   `&lv`（当前宿舍每级加成）、`dorm_powToRecAll`（每间发电站加成）；均带「最多生效 N 名」上限，
 //!   同组（去 `[xxx]` 后缀）按折算后的总值取最高。计数范围是「基建内全部在岗干员」（不含副手/活动室
 //!   使用者的差异未建模）。
+//! - 资源点消费型恢复（`dorm_rec_all&bd`）：「每有 5 点无声共鸣…额外 +0.01」，按**全基建**资源池
+//!   `floor(池/步长) × Y` 并入该宿舍的房间级加成（同房间取最高），同时进 changeScale 与投影 `all`；
+//!   参考实现用房间局部池，本端按全局池实现并记录偏离。
 //! - 尚未实现：`dorm_hireToRecAll` 的「每个招募位（不含初始招募位）」计数、`&tag` 的逐目标阵营加成、
-//!   `&bd` 的无声共鸣资源点倍率、资源点（热情值）倍率与阈值类条件技能（若/小于/指定干员入驻）
-//!   尚未实现。中枢 `hire.spUp{base,up}` 与 `sSpeed`/`roomSpeed` 子字段**不做**：客户端反编译树
+//!   资源点（热情值）倍率与阈值类条件技能（若/小于/指定干员入驻）。中枢 `hire.spUp{base,up}` 与
+//!   `sSpeed`/`roomSpeed` 子字段**不做**：客户端反编译树
 //!   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
 use std::collections::{HashMap, HashSet};
 
@@ -230,6 +233,34 @@ fn entity_cap(description: &str) -> Option<i64> {
     tail[..end].trim().parse::<i64>().ok()
 }
 
+/// 宿舍「资源点消费型恢复」：`每有 N 点 <$cc.bd_x> …（额外）+Y`（点/小时，不带 `%`）。
+///
+/// 例：`dorm_rec_all&bd`「该宿舍内所有干员的心情每小时恢复 +0.2，每有 5 点无声共鸣，
+/// 该宿舍内所有干员的心情每小时恢复额外 +0.01（同种效果取最高）」→ `floor(池/5) × 0.01`。
+/// 本端资源池是**全基建**口径（产出的持有者常不在同一宿舍），参考实现用房间局部池，
+/// 这里按全局池计算并记录偏离。
+fn dorm_resource_point_rate(
+    description: &str,
+    pool: &std::collections::HashMap<String, i64>,
+) -> Option<f64> {
+    if !description.contains("额外") || description.contains('%') {
+        return None;
+    }
+    let tag_start = description.find("<$cc.bd_")?;
+    let tag_rest = &description[tag_start + "<$cc.".len()..];
+    let tag_end = tag_rest.find('>')?;
+    let tag = &tag_rest[..tag_end];
+    let points = pool.get(tag).copied().unwrap_or(0);
+    if points <= 0 {
+        return Some(0.0);
+    }
+    // 步长取「每…点 <$cc.bd_x>」子句里的数字（描述开头通常还有 +0.2 基础值，不能直接用首个 vup）。
+    let per_at = description[..tag_start].rfind('每')?;
+    let step = parse_vup_values(&description[per_at..]).into_iter().next()?.max(1.0);
+    let extra_at = description.find("额外")?;
+    let extra = parse_vup_values(&description[extra_at..]).into_iter().next()?;
+    Some((points as f64 / step).floor() * extra)
+}
 /// 官方描述里的职业关键词 → 子职业 id（数据里只出现中文职业名，映射集中在处）。
 pub fn sub_profession_keyword(keyword: &str) -> Option<&'static str> {
     match keyword {
@@ -808,6 +839,20 @@ pub fn recompute_char_scales(
     let mut entity_counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
     let mut meta_cache: std::collections::HashMap<String, (String, Option<String>)> =
         std::collections::HashMap::new();
+    // 全基建资源池：宿舍「资源点消费型恢复」与后面的房间生产系数/房间投影共用一次汇总。
+    let room_slots: Vec<(String, String, i64, Vec<i64>)> = slots
+        .iter()
+        .map(|(slot_id, info)| {
+            (
+                slot_id.clone(),
+                info.room_type.clone(),
+                info.level,
+                info.members.clone(),
+            )
+        })
+        .collect();
+    let resource_pool = crate::resource_points::resource_pool_from_active(state, &room_slots, &active);
+
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
         if info.room_type != "DORMITORY" {
@@ -877,6 +922,17 @@ pub fn recompute_char_scales(
             .copied()
             .filter(|value| *value > f64::MIN)
             .sum();
+        // 资源点消费型恢复：同房间取最高后并入房间级加成（进 changeScale，也进投影 all）。
+        let mut point_extra = 0.0_f64;
+        for inst in info.members.iter().copied() {
+            let Some(buffs) = active.get(&inst) else { continue };
+            for buff in buffs {
+                if let Some(rate) = dorm_resource_point_rate(&buff.description, &resource_pool) {
+                    point_extra = point_extra.max(rate);
+                }
+            }
+        }
+        let all_bonus = all_bonus + point_extra;
         let single_bonus = sum_by_group_max(&single_entries);
         let shared_total = sum_by_group_max(&shared_entries);
         let mut single_target = None;
@@ -1053,19 +1109,6 @@ pub fn recompute_char_scales(
         .collect();
     write_room_ap_cost(state, &cost_slots, &active)?;
 
-    // 在岗分布 + 全基建资源池：资源点消费端（房间生产系数的「每 N 点 bd_x +M%」）与房间投影共用一次汇总。
-    let room_slots: Vec<(String, String, i64, Vec<i64>)> = slots
-        .iter()
-        .map(|(slot_id, info)| {
-            (
-                slot_id.clone(),
-                info.room_type.clone(),
-                info.level,
-                info.members.clone(),
-            )
-        })
-        .collect();
-    let resource_pool = crate::resource_points::resource_pool_from_active(state, &room_slots, &active);
 
     // 房间生产系数投影（speed / laborSpeed）：官方下发的值会随换班变化，喂给客户端显示。
     crate::room_speed::write_from_active(state, &room_slots, &active, &resource_pool, Some(package), &char_ids)?;
