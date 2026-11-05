@@ -104,6 +104,9 @@ pub const OP_COMPLETE_UPGRADE_SPECIALIZATION: u16 = 43;
 /// 社交：好友申请红点（payload = {key,value}，重放=写 pushFlags[key]）。
 pub const OP_SET_PUSH_FLAG: u16 = 44;
 
+/// 模块 #2：/building/visitBuilding（payload = {friendId}，ts=请求 now；访客信用每日计次）。
+pub const OP_VISIT_BUILDING: u16 = 45;
+
 /// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 

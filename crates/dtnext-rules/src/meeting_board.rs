@@ -283,3 +283,208 @@ pub fn start_info_share(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
     )?;
     Ok(())
 }
+
+/// 会客室槽位等级（building.roomSlots 里 roomId == MEETING 的第一个槽位，缺省 1）。
+fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
+    let slots = state.get(&["building", "roomSlots"])?;
+    for (_, slot) in slots.as_object()? {
+        if slot.get("roomId").and_then(Value::as_str) == Some("MEETING") {
+            return Some(slot.get("level").and_then(Value::as_i64).unwrap_or(1));
+        }
+    }
+    None
+}
+
+/// 单次情报分享/访问的信用量：building_data.MeetingData.Phases[level-1].FriendSlotInc，
+/// 缺相位/值 <=0 时回退 creditGuaranteed（参考实现 _meetingCreditPerVisit）。
+pub fn meeting_credit_per_visit(package: Option<&Package>, state: &mut PlayerState) -> i64 {
+    let constants = match package {
+        Some(package) => load_meeting_board_constants(package),
+        None => MeetingBoardConstants::default(),
+    };
+    let level = meeting_slot_level(state).unwrap_or(1).max(1);
+    if let Some(root) = package.and_then(|package| package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)) {
+        if let Some(phases) = root.table("MeetingData").and_then(|data| data.list("Phases")) {
+            if let Some(phase) = phases.table((level - 1) as usize) {
+                if let Some(value) = phase.i64("FriendSlotInc").filter(|value| *value > 0) {
+                    return value;
+                }
+            }
+        }
+    }
+    constants.credit_guaranteed.max(1)
+}
+
+/// 情报分享结果（getInfoShareReward）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InfoShareOutcome {
+    /// 本次有效访客数（好友列表长度，net 侧统计）。
+    pub friend_count: i64,
+    /// 每位访客入账的主动信用（friendSlotInc，缺省 creditGuaranteed）。
+    pub credit_per_visit: i64,
+    /// 入账后的 socialReward.search。
+    pub search_credit: i64,
+}
+
+/// 读取会客室 socialReward（缺字段 → {daily:0,search:0}）。
+fn social_reward_of(room: &Value) -> Value {
+    match room.get("socialReward").filter(|value| value.is_object()) {
+        Some(value) => value.clone(),
+        None => json!({ "daily": 0, "search": 0 }),
+    }
+}
+
+/// 情报分享：结算会客室干员 AP、推进 infoShare 会话、按访客数累积主动信用。
+///
+/// 对齐参考实现 getInfoShareReward（logic/meeting.ts:566）：validList 为好友名片列表，
+/// 信用累积 = socialReward.search + friendCount × friendSlotInc，封顶 creditInitiativeLimit；
+/// infoShare.reward = (daily + search > 0 ? 1 : 0)。
+pub fn get_info_share_reward(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    friend_count: i64,
+) -> Result<InfoShareOutcome, RuleError> {
+    crate::accrue::accrue_char_ap(state, now)?;
+    let constants = match package {
+        Some(package) => load_meeting_board_constants(package),
+        None => MeetingBoardConstants::default(),
+    };
+    let per_visit = meeting_credit_per_visit(package, state);
+    let Some(slot_id) = meeting_slot(state) else {
+        return Ok(InfoShareOutcome {
+            friend_count,
+            credit_per_visit: per_visit,
+            search_credit: 0,
+        });
+    };
+    let Some(room) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
+        return Ok(InfoShareOutcome {
+            friend_count,
+            credit_per_visit: per_visit,
+            search_credit: 0,
+        });
+    };
+    let mut social_reward = social_reward_of(&room);
+    let current_search = social_reward
+        .get("search")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let search_credit = if friend_count > 0 {
+        current_search
+            .saturating_add(friend_count.saturating_mul(per_visit))
+            .min(constants.credit_initiative_limit.max(1))
+    } else {
+        current_search
+    };
+    if search_credit != current_search {
+        if let Some(object) = social_reward.as_object_mut() {
+            object.insert("search".to_string(), json!(search_credit));
+        }
+        state.set_value(
+            &["building", "rooms", "MEETING", slot_id.as_str(), "socialReward"],
+            social_reward.clone(),
+        )?;
+    }
+    let daily = social_reward
+        .get("daily")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let reward = i64::from(daily.saturating_add(search_credit) > 0);
+    let mut info_share = match room.get("infoShare").filter(|value| value.is_object()) {
+        Some(value) => value.clone(),
+        None => json!({ "ts": 0, "reward": 0 }),
+    };
+    if let Some(object) = info_share.as_object_mut() {
+        object.insert("ts".to_string(), json!(now));
+        object.insert("reward".to_string(), json!(reward));
+    }
+    state.set_value(
+        &["building", "rooms", "MEETING", slot_id.as_str(), "infoShare"],
+        info_share,
+    )?;
+    Ok(InfoShareOutcome {
+        friend_count,
+        credit_per_visit: per_visit,
+        search_credit,
+    })
+}
+
+/// 访问好友基建结果。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VisitOutcome {
+    /// 本次是否计入访客信用（非好友/超限/重复访问 → false，不写状态）。
+    pub credited: bool,
+    /// 入账后的 status.socialPoint。
+    pub social_point: i64,
+}
+
+/// 访问好友基建：访问方获得 visitorBonus 信用，每日上限 10 次、同一好友每日只计 1 次。
+///
+/// 对齐参考实现 visitBuilding（logic/misc.ts:631）：dayKey = floor(now/86400)，计数与
+/// 已计次好友列表按自然日重置；status.visitCreditDay/visitCreditCount/visitCreditIds
+/// 为服务端扩展字段（客户端忽略）。好友关系由调用方（net）校验，规则层只做限次判定。
+pub fn visit_building(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    friend_id: &str,
+) -> Result<VisitOutcome, RuleError> {
+    let constants = match package {
+        Some(package) => load_meeting_board_constants(package),
+        None => MeetingBoardConstants::default(),
+    };
+    let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
+    if friend_id.is_empty() {
+        return Ok(VisitOutcome {
+            credited: false,
+            social_point,
+        });
+    }
+    let day_key = now.div_euclid(86_400);
+    let same_day = state.get_i64(&["status", "visitCreditDay"]) == Some(day_key);
+    let used = if same_day {
+        state
+            .get_i64(&["status", "visitCreditCount"])
+            .unwrap_or(0)
+            .max(0)
+    } else {
+        0
+    };
+    let credited: Vec<String> = if same_day {
+        match state.get(&["status", "visitCreditIds"]) {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    if used >= 10 || credited.iter().any(|id| id == friend_id) {
+        return Ok(VisitOutcome {
+            credited: false,
+            social_point,
+        });
+    }
+    let bonus = constants.visitor_bonus.max(0);
+    let next_point = social_point.saturating_add(bonus);
+    state.set_i64(&["status", "socialPoint"], next_point)?;
+    state.set_i64(&["status", "visitCreditDay"], day_key)?;
+    state.set_i64(&["status", "visitCreditCount"], used.saturating_add(1))?;
+    let mut ids = credited;
+    ids.push(friend_id.to_string());
+    state.set_value(
+        &["status", "visitCreditIds"],
+        Value::Array(ids.into_iter().map(Value::String).collect()),
+    )?;
+    Ok(VisitOutcome {
+        credited: true,
+        social_point: next_point,
+    })
+}

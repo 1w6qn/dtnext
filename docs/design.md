@@ -1043,8 +1043,23 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `lastWeekVisitors`/`todayVisit` 恒为空/0（参考实现有好友访客时间线，本项目尚未记录），任务事件（`StartInfoShare`）不 emit
 > （本仓库无任务系统），`sendEmoji` 不落任何表情记录（参考实现亦不落）。契约 69 → 74 端点（服务码覆盖 67 → 72，building 53 → 58，
 > RESPONSE_COUNT 65 → 70）。
-> 剩余 **6** 个 building POST 服务码（5 个端点：`getClueFriendList` / `getInfoShareReward` / `getInfoShareVisitorsNum` /
-> `getRecentVisitors` / `visitBuilding`，最后者占 2 个别名码）；事件驱动缓存失效仍属后续。
+> 第四十四切片会客室社交读取/访客（5 端点，building 服务码至此 64/64 全覆盖）：读端点全在 reactor 侧用好友图 +
+> 分片名片拼装——`getInfoShareVisitorsNum` 直接返回好友数；`getClueFriendList` 取 `{uid,nickName,nickNumber,level}`；
+> `getRecentVisitors` 取 `{uid,nickName,nickNumber,secretary,secretarySkinId,level,ts}`（ts=status.registerTs，
+> 私服无真实访问时间线，对齐参考实现「访客=好友列表」的口径）；`getInfoShareReward` 在返回
+> `{list: VisitorInfo[]}`（alias 恒 null、avatar=ASSISTANT 形态 `id:"<secretary>#1"`）之外推进状态：
+> `accrue_char_ap` → `infoShare{ts:now, reward:(daily+search>0?1:0)}` → 主动信用
+> `socialReward.search = min(search + 好友数 × friendSlotInc, creditInitiativeLimit)`，`friendSlotInc` 读
+> `building_data.MeetingData.Phases[roomSlot.level-1]`（缺省 CreditGuaranteed）；该端点只回 delta 内层片段，由
+> reactor 拼 list + delta 成完整响应。`visitBuilding`（202）只对真实好友计次（自访/陌生 uid/空直接空 delta），
+> 访问方 `status.socialPoint += visitorBonus`（内容包 30），并用服务端扩展字段
+> `visitCreditDay/visitCreditCount/visitCreditIds` 做「每日 10 次 + 同一好友每日 1 次」限次（dayKey=floor(now/86400)，
+> 跨日重置）；WAL `OP_VISIT_BUILDING=45`（payload `{friendId}`，重放用记录 ts 保证跨日确定性），
+> getInfoShareReward 复用 `OP_CLUE=27` 的新 op `infoShareReward{friendCount}`。已知取舍：任务事件（VisitBuilding /
+> StartInfoShare）仍不 emit（无任务系统）；访客仍是「好友列表」而非真实访问记录，`thisWeekVisitors/lastWeekVisitors/todayVisit`
+> 维持空/0。契约 74 → 79 端点（服务码覆盖 72 → 78，building 64/64，RESPONSE_COUNT 70 → 75）。
+> building 的 64 个 POST 服务码已全部实现；后续是社交扩展（好友上限/名片缓存/红点推送面）、事件驱动缓存失效、
+> 任务系统事件。
 
 ### 12.2 容量推算
 

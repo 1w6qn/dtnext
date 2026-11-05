@@ -46,9 +46,10 @@ pub use intimacy::{
     IntimacyOutcome, PrivateDormIntimacyOutcome, DEFAULT_MAX_FAVOR,
 };
 pub use meeting_board::{
-    confirm_message_board_reward, default_message_leave, empty_board, get_message_board_content,
-    load_meeting_board_constants, others_message_board_content, start_info_share, BoardContent,
-    BoardRewardOutcome, MeetingBoardConstants, DEFAULT_CREDIT_GUARANTEED,
+    confirm_message_board_reward, default_message_leave, empty_board, get_info_share_reward,
+    get_message_board_content, load_meeting_board_constants, meeting_credit_per_visit,
+    others_message_board_content, start_info_share, visit_building, BoardContent, BoardRewardOutcome,
+    InfoShareOutcome, MeetingBoardConstants, VisitOutcome, DEFAULT_CREDIT_GUARANTEED,
     DEFAULT_CREDIT_INITIATIVE_LIMIT, DEFAULT_CREDIT_PASSIVE_LIMIT, DEFAULT_VISITOR_BONUS,
     DEFAULT_VISITOR_BONUS_LIMIT,
 };

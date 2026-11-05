@@ -1036,6 +1036,108 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::GetClueFriendList => {
+            let Some(_req) = dtnext_contract::request::BuildingGetClueFriendListRequest::parse(&body)
+                .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let profiles = social_friend_profiles(&state, &uid).await;
+            let result: Vec<serde_json::Value> =
+                profiles.iter().map(clue_friend_entry).collect();
+            Ok(json_ok(dtnext_contract::response::get_clue_friend_list_body(
+                &json_serialize(&result),
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::GetInfoShareReward => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingMeetingClueGetInfoShareRewardRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let profiles = social_friend_profiles(&state, &uid).await;
+            let list: Vec<serde_json::Value> =
+                profiles.iter().map(info_share_visitor_entry).collect();
+            let friend_count = list.len() as i64;
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::InfoShareReward { friend_count },
+                reply,
+            })
+            .await;
+            Ok(social_delta_reply(out, |part| {
+                dtnext_contract::response::get_info_share_reward_body(
+                    &json_serialize(&list),
+                    part,
+                )
+            }))
+        }
+        Handler::GetInfoShareVisitorsNum => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingGetInfoShareVisitorsNumRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let num = social_friend_ids(&state, &uid).len() as i64;
+            Ok(json_ok(
+                dtnext_contract::response::get_info_share_visitors_num_body(
+                    num,
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
+        }
+        Handler::GetRecentVisitors => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingGetRecentVisitorsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let profiles = social_friend_profiles(&state, &uid).await;
+            let visitors: Vec<serde_json::Value> =
+                profiles.iter().map(recent_visitor_entry).collect();
+            Ok(json_ok(
+                dtnext_contract::response::get_recent_visitors_body(
+                    &json_serialize(&visitors),
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
+        }
+        Handler::VisitBuilding => {
+            let Some(req) = dtnext_contract::request::BuildingVisitBuildingRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 只对真实好友计次（参考实现 fail-closed：任意字符串不算访问）；自己/空 → 空 delta。
+            let credited_friend = !req.friend_id.is_empty()
+                && req.friend_id != uid
+                && state
+                    .social()
+                    .read(|social| social.has_friend(&uid, &req.friend_id));
+            if !credited_friend {
+                return Ok(json_status(
+                    StatusCode::ACCEPTED,
+                    dtnext_contract::response::visit_building_body(
+                        dtnext_contract::encode::EMPTY_DELTA,
+                    ),
+                ));
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let friend_id = req.friend_id.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VisitBuilding {
+                uid: uid_for_shard,
+                now,
+                friend_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::GetFriendList => {
             let Some(req) =
                 dtnext_contract::request::GetFriendListRequest::parse(&body).ok()
@@ -1551,6 +1653,76 @@ fn social_delta_reply(
         ),
         None => service_unavailable(),
     }
+}
+
+/// 好友 uid 列表（社交关系存储，调用方不在好友图里 → 空）。
+fn social_friend_ids(state: &ServerState, uid: &str) -> Vec<String> {
+    state.social().read(|social| social.friend_ids(uid))
+}
+
+/// 好友名片 JSON 列表（按好友图顺序；解析失败的条目跳过）。
+async fn social_friend_profiles(
+    state: &ServerState,
+    uid: &str,
+) -> Vec<serde_json::Value> {
+    let ids = social_friend_ids(state, uid);
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let Some(raw) = social_profiles(state, &ids).await else {
+        return Vec::new();
+    };
+    raw.into_iter()
+        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .collect()
+}
+
+/// 名片字段（缺字段 → 协议默认值）。
+fn profile_text(profile: &serde_json::Value, key: &str) -> String {
+    profile.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string()
+}
+
+fn profile_i64(profile: &serde_json::Value, key: &str) -> i64 {
+    profile.get(key).and_then(|value| value.as_i64()).unwrap_or(0)
+}
+
+/// getClueFriendList 的线索好友条目。
+fn clue_friend_entry(profile: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "uid": profile_text(profile, "uid"),
+        "nickName": profile_text(profile, "nickName"),
+        "nickNumber": profile_text(profile, "nickNumber"),
+        "level": profile_i64(profile, "level"),
+    })
+}
+
+/// getRecentVisitors 的访客条目。
+fn recent_visitor_entry(profile: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "uid": profile_text(profile, "uid"),
+        "nickName": profile_text(profile, "nickName"),
+        "nickNumber": profile_text(profile, "nickNumber"),
+        "secretary": profile_text(profile, "secretary"),
+        "secretarySkinId": profile_text(profile, "secretarySkinId"),
+        "level": profile_i64(profile, "level"),
+        "ts": profile_i64(profile, "registerTs"),
+    })
+}
+
+/// getInfoShareReward 的 VisitorInfo 条目（avatar 用助战干员形态，alias 恒 null）。
+fn info_share_visitor_entry(profile: &serde_json::Value) -> serde_json::Value {
+    let secretary = profile_text(profile, "secretary");
+    serde_json::json!({
+        "uid": profile_text(profile, "uid"),
+        "nickName": profile_text(profile, "nickName"),
+        "nickNumber": profile_text(profile, "nickNumber"),
+        "level": profile_i64(profile, "level"),
+        "alias": serde_json::Value::Null,
+        "ts": profile_i64(profile, "registerTs"),
+        "avatar": { "type": "ASSISTANT", "id": format!("{secretary}#1") },
+        "secretary": secretary,
+        "secretarySkinId": profile_text(profile, "secretarySkinId"),
+    })
 }
 
 /// 统一错误响应：状态码与 body 都来自契约表（contracts/errors.json）。
