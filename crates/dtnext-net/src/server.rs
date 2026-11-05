@@ -264,6 +264,23 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::BuyLabor => {
+            let Some(req) = dtnext_contract::request::BuildingBuyLaborRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuyLabor {
+                uid: uid_for_shard,
+                now,
+                buy_count: req.buy_count,
+                cost_ap: req.cost_ap,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::WorkshopSynthesis => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopSynthesisRequest::parse(&body).ok()

@@ -606,6 +606,29 @@
       }
     },
     {
+      "service": "building/buyLabor",
+      "path": "/building/buyLabor",
+      "method": "POST",
+      "request": "BuildingBuyLaborRequest",
+      "response": "BuildingBuyLaborResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          { "name": "buy_count", "wire": ["buyCount"], "ty": "i64", "required": false, "source": "compat" },
+          { "name": "cost_ap", "wire": ["costAp"], "ty": "i64", "required": false, "source": "client" },
+          { "name": "ts", "wire": ["ts"], "ty": "i64", "required": false, "source": "client" }
+        ]
+      },
+      "handler": "buy-labor",
+      "auth": true,
+      "response_layout": { "fields": [ { "name": "playerDataDelta", "kind": "delta" } ] }
+    },
+    {
       "service": "building/setBuildingAssist",
       "path": "/building/setBuildingAssist",
       "method": "POST",

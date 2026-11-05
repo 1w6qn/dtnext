@@ -52,6 +52,8 @@ pub enum Handler {
     BatchRestChar,
     /// `build-room`
     BuildRoom,
+    /// `buy-labor`
+    BuyLabor,
     /// `change-bgm`
     ChangeBgm,
     /// `change-manufacture-solution`
@@ -104,7 +106,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 24;
+pub const ENDPOINT_COUNT: usize = 25;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -117,6 +119,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/batchChangeWorkChar", path: "/building/batchChangeWorkChar", method: Method::Post, request: Some("BuildingBatchChangeWorkCharRequest"), response: "BuildingBatchChangeWorkCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::BatchChangeWorkChar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/batchRestChar", path: "/building/batchRestChar", method: Method::Post, request: Some("BuildingBatchChangeRestCharRequest"), response: "BuildingBatchChangeRestCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchRestChar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/buildRoom", path: "/building/buildRoom", method: Method::Post, request: Some("BuildingBuildRoomRequest"), response: "BuildingBuildRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuildRoom), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/building/buyLabor", path: "/building/buyLabor", method: Method::Post, request: Some("BuildingBuyLaborRequest"), response: "BuildingBuyLaborResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyLabor), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/changeBGM", path: "/building/changeBGM", method: Method::Post, request: Some("BuildingChangeBGMRequest"), response: "BuildingChangeBGMResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeBgm), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/changeManufactureSolution", path: "/building/changeManufactureSolution", method: Method::Post, request: Some("BuildingChangeManufactRequest"), response: "BuildingChangeManufactResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeManufactureSolution), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/completeUpgradeRoom", path: "/building/completeUpgradeRoom", method: Method::Post, request: Some("BuildingUpgradeCompleteRoomRequest"), response: "BuildingUpgradeCompleteRoomResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::CompleteUpgradeRoom), auth: true, client_surface: true, client_types: true },
@@ -213,7 +216,7 @@ pub mod surface {
         ServiceCode { code: "BUILDING_BATCH_WORK", path: "/building/batchChangeWorkChar", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BATCH_REST", path: "/building/batchRestChar", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_BUILD_ROOM", path: "/building/buildRoom", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "BUILDING_BUY_LABOR", path: "/building/buyLabor", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "BUILDING_BUY_LABOR", path: "/building/buyLabor", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_SET_BGM", path: "/building/changeBGM", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_CHANGE_DIY_SOLUTION", path: "/building/changeDiySolution", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BUILDING_CHANGE_MANUF_FORMULA", path: "/building/changeManufactureSolution", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -1133,6 +1136,27 @@ pub mod request {
         }
     }
 
+    /// /building/buyLabor 的请求体（BuildingBuyLaborRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BuildingBuyLaborRequest {
+        pub buy_count: Option<i64>,
+        pub cost_ap: Option<i64>,
+        pub ts: Option<i64>,
+    }
+
+    impl BuildingBuyLaborRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                buy_count: body.i64(&["buyCount"])?,
+                cost_ap: body.i64(&["costAp"])?,
+                ts: body.i64(&["ts"])?,
+            })
+        }
+    }
+
     /// /building/changeBGM 的请求体（BuildingChangeBGMRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingChangeBGMRequest {
@@ -1416,6 +1440,13 @@ pub mod response {
         ])
     }
 
+    /// /building/buyLabor 的响应体（成功状态 200）。
+    pub fn buy_labor_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /building/changeBGM 的响应体（成功状态 200）。
     pub fn change_bgm_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -1513,5 +1544,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 20;
+    pub const RESPONSE_COUNT: usize = 21;
 }

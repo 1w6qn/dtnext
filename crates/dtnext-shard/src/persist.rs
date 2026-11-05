@@ -72,6 +72,7 @@ pub const OP_COMPLETE_UPGRADE_ROOM: u16 = 10;
 pub const OP_DEGRADE_ROOM: u16 = 11;
 /// 加工站合成（payload {formulaId, times}；合成是确定性的，重放逐字重算）。
 pub const OP_WORKSHOP_SYNTHESIS: u16 = 19;
+pub const OP_BUY_LABOR: u16 = 20;
 
 /// 快照文件名。
 pub const SNAPSHOT_FILE: &str = "snapshot.bin";

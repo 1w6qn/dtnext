@@ -39,7 +39,7 @@ use persist::{
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
     OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_SET_BUILDING_ASSIST, OP_SETTLE_MANUFACTURE,
-    OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
+    OP_BUY_LABOR, OP_SYNC_DATA, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -290,6 +290,14 @@ pub enum ShardRequest {
         now: i64,
         slot_type: i64,
         char_inst_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #2：购买基建无人机（理智/源石兑换，封顶 maxValue；WAL op=20）。
+    BuyLabor {
+        uid: String,
+        now: i64,
+        buy_count: Option<i64>,
+        cost_ap: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #1：使用物品（真实变更 → delta → 缓存失效全链路）。
@@ -622,6 +630,16 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.set_building_assist(&uid, now, slot_type, char_inst_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::BuyLabor {
+                uid,
+                now,
+                buy_count,
+                cost_ap,
+                reply,
+            } => {
+                let out = worker.buy_labor(&uid, now, buy_count, cost_ap);
                 let _ = reply.send(out);
             }
             ShardRequest::UseItem {
@@ -1085,6 +1103,24 @@ impl ShardWorker {
         self.log_record(now, uid, OP_SET_BUILDING_ASSIST, &payload);
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.set_building_assist_response(slot_type, char_inst_id)
+    }
+
+    /// 模块 #2：/building/buyLabor（先写 WAL，再按中枢等级/常数兑换无人机）。
+    fn buy_labor(
+        &mut self,
+        uid: &str,
+        now: i64,
+        buy_count: Option<i64>,
+        cost_ap: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "buyCount": buy_count, "costAp": cost_ap });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_BUY_LABOR, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.buy_labor_response(buy_count, cost_ap, package.as_deref())
     }
 
     fn use_item(
@@ -1934,6 +1970,31 @@ fn apply_record(
                 ),
             }
         }
+        OP_BUY_LABOR => {
+            let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay buyLabor payload is not json; skipping"
+                    );
+                    return;
+                }
+            };
+            let buy_count = payload.get("buyCount").and_then(serde_json::Value::as_i64);
+            let cost_ap = payload.get("costAp").and_then(serde_json::Value::as_i64);
+            match dtnext_rules::buy_labor(state, package.map(|value| &**value), buy_count, cost_ap) {
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay buyLabor failed; skipping (original request did not apply)"
+                ),
+            }
+        }
         OP_EDIT_PRESET_QUEUE => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,
@@ -2573,6 +2634,31 @@ impl PlayerWorker {
 
     
     
+    /// 模块 #2：/building/buyLabor —— 费用不足/手数非法时按参考实现返回空 delta（200）。
+    fn buy_labor_response(
+        &mut self,
+        buy_count: Option<i64>,
+        cost_ap: Option<i64>,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::buy_labor(&mut self.player, package, buy_count, cost_ap)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            applied = outcome.applied,
+            reject = ?outcome.reject,
+            ap_spent = outcome.ap_spent,
+            diamond_spent = outcome.diamond_spent,
+            labor_gained = outcome.labor_gained,
+            labor_value = outcome.labor_value,
+            "buyLabor"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::buy_labor_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #2：/building/changeManufactureSolution →
     /// 先结算当前方案已产出，再切到目标配方；响应 {"change":false,<delta inner>}（对齐参考实现 res.send({change, ...player.delta})）。
     fn change_manufacture_solution_response(

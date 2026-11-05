@@ -1656,3 +1656,42 @@ TRADING 的 `buff.speed` 也从技能算出（真实存档 slot_6 官方 0.48）
 ### 未覆盖
 
 - 中枢派系技能里的阈值类条件（若/小于/指定干员入驻）与 `&tag` 逐目标阵营口径仍未建模。
+
+## 第三十五切片：无人机购买（`/building/buyLabor`）
+
+### 问题
+
+理智/源石兑换无人机（`building.status.labor`）此前只有被动恢复，没有购买端点；客户端「无人机补充」走
+`/building/buyLabor`，未实现时补货按钮无效。参考实现 `building/logic/trading.ts#buyLabor` 是唯一权威口径。
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/labor.rs` | 新增 `buy_labor`：`buyCount = buyCount ?? costAp × ratio`；中枢 ≥ 解锁等级走理智、否则源石 1 石 = 10 架；封顶 maxValue |
+| `load_constants` | 读 `building_data` 根记录 `clz_Torappu_BuildingData` 的 `ApToLaborRatio`/`ApToLaborUnlockLevel`（缺省 2/4，缺内容包用缺省） |
+| `control_level` | 遍历 `building.roomSlots` 取 CONTROL 的最高 level |
+| `contracts/endpoints.json` | 新增 client-observed delta 端点（`buyCount` 标 `source: compat`），生成 `buy_labor_body` 与 `Handler::BuyLabor` |
+| `crates/dtnext-shard` | `OP_BUY_LABOR = 20`；WAL 先记 `{buyCount, costAp}` 再执行，重放按同一状态重算 |
+| `crates/dtnext-net/src/server.rs` | `Handler::BuyLabor` → `ShardRequest::BuyLabor` |
+
+### 行为验证（真实存档 + 真实内容包）
+
+| 用例 | 期望 | 结果 |
+| --- | --- | --- |
+| labor 100/225、ap 853、中枢 5 级，`{"costAp":10}` | 扣 10 理智、+20 架 → 843 / 120 | 通过 |
+| labor 220/225，`buyCount = 20` | 只到账 5 架（封顶 225），仍扣 10 理智 | 通过 |
+| ap 5、`buyCount = 20` | `applied=false`（NotEnoughResource）、零写入 | 通过 |
+| `buyCount = 0` | 拒绝（InvalidCount），防负数绕过余额守卫 | 通过 |
+| 中枢降到 3 级、`buyCount = 2` | `androidDiamond` 4→2、劳动值 +20 | 通过 |
+| 删除 `building.status.labor` | 拒绝（NoLabor），零写入 | 通过 |
+| HTTP：`{"costAp":10}`（真实存档满仓） | 200 identity 无 ts，delta 仅 `status.ap=843`，19ms | 通过 |
+
+### 测试与成本
+
+- `crates/dtnext-rules/tests/labor.rs`（6）、`crates/dtnext-shard/tests/buy_labor.rs`（3，含崩溃重放）、
+  `crates/dtnext-net/tests/buy_labor_http.rs`（4）；`smoke-building.ps1` 第十八段。
+- 全仓 **418 passed / 0 failed / 74 suites**；`cargo build --workspace --all-targets` 0 warning。
+- 成本：一次购买 = 一次 `roomSlots` 遍历（48 槽）+ 三个字段读写，HTTP 端到端 19ms（含进程内分片往返与 gzip 解码路径）。
+  `mood_bench`（release、真实存档）0.491 / 0.495 ms/op，落在历史噪声带 `0.276–0.477` 上沿；本切片不触碰心情引擎
+  热路径（新模块只在 `/building/buyLabor` 上调用），差异按整机负载解释。

@@ -547,8 +547,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   实测：500 玩家每秒各 1 次 building/sync（500 req/s）→ p50 3.28ms / p99 7.40ms；500 玩家每秒各 1 次 building/sync +
   1 次 syncStatus（1000 req/s，config/bench-m2-realtime.json + `-Rate 1000`）→ 4 分片 p99 38ms、8 分片 p99 21.5ms
   （分片数线性扩展）；该口径只作 INFO，不套缓存命中门槛。
+- 第三十五切片：无人机购买 `POST /building/buyLabor`（`dtnext-rules::labor`，语义对齐 DoctorateTs
+  `building/logic/trading.ts#buyLabor`）：
+  - 请求 `{costAp?, buyCount?, ts?}`（客户端只发 costAp；buyCount 是私服旧调用兼容字段，contracts 里标 `source: compat`）；
+    `buyCount = buyCount ?? costAp × ApToLaborRatio`（内容包 `building_data.ApToLaborRatio`，官方 2）；
+  - 控制中枢等级 ≥ `ApToLaborUnlockLevel`（官方 4）→ 理智路径：`apCost = ceil(buyCount / ratio)`、
+    `status.ap -= apCost`；未解锁 → 源石路径：`androidDiamond -= buyCount`、劳动力 +10×buyCount（参考实现的私服兼容口径）；
+  - `building.status.labor.value` 封顶 `maxValue`（溢出丢弃、费用照扣）；手数非正 / 余额不足 / 缺 labor 对象一律
+    **200 + 空 delta**（参考实现直接 `return`，不报业务错误码）；
+  - 响应 `{"playerDataDelta":{...}}`（identity、无 ts），WAL 记 OP_BUY_LABOR=20；契约 `contracts/endpoints.json`
+    新增条目（client-observed、delta、handler `buy-labor`），`contract-gen` 生成 `BuildingBuyLaborRequest/Response` 与
+    `buy_labor_body`，客户端服务码覆盖 22 → 23 个（building 64 个里已实现 17 个）；
+  - 验证：真实存档（labor 225/225、ap 853、中枢 5 级）`{"costAp":10}` → 200 identity 无 ts、delta 仅 `status.ap=843`
+    （满仓不再写 labor），syncData 持久化；理智不足与 `{}` 空增量；4 种畸形 body 400 BAD_REQUEST、无 secret 401，
+    单次 19ms；测试 rules 6 + 分片 3 + HTTP 4。
 - 尚未做：其余房间交互端点（accelerateOrder/deliveryOrder/
-  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 16 个）、
+  settleSale/clue 系列、预设队列换名/锁定（changePresetName/editLockQueue，参考实现属私服扩展）等，参考实现共 64 个 building POST 端点，现已实现 17 个）、
   宿舍心情互换与换班后 changeScale 重算（依赖 buff 系统）、事件驱动缓存失效（结算/生产完成时主动失效）；线索结算未实现。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
@@ -1106,6 +1120,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第三十四切片（B：规则引擎）：中枢派系资源点产出（`control_mp_bd*` 的「控制中枢内每有 N 名<派系>
   干员则 +M」按术语表名单统计中枢在岗人数、`M × floor(人数/N)`；步长兼容纯数字；灰烬+战车 → bd_ash 2 并投影，
   战车单独 → 0，火龙S黑角 → bd_felyne 2）；3 rules 测试
+- [x] 第三十五切片（M2：无人机购买）：`/building/buyLabor`（`buyCount = buyCount ?? costAp×ratio`，中枢 ≥4 级走理智
+  `ceil(buyCount/ratio)`、否则源石 1:10；`labor.value` 封顶 maxValue 且溢出照扣费；非法/余额不足 200 空 delta；
+  真实存档 `{"costAp":10}` → `status.ap` 853→843、满仓 labor 不重写；WAL OP_BUY_LABOR=20，重放幂等；
+  契约生成 `buy_labor_body`，服务码覆盖 22→23）；6 rules + 3 分片 + 4 HTTP 测试
 - [x] 第三十三切片（B：规则引擎）：宿舍恢复的资源点倍率（`dorm_rec_all&bd` 的「每有 N 点无声共鸣…额外 +Y」
   按全基建池 `floor(池/步长)×Y` 并入房间级加成，进 changeScale 与投影 `all`；cello 站入 `slot_9` → 13 点
   无声共鸣 → 405→427、撤下回 405，真实存档 0 写入）；1 rules 测试
@@ -1121,9 +1139,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   use_preset_queue_http 4 + preset_queue_crud_http 4 + change_solution_http 4 + build_room_http 4 + room_lifecycle_http 5、
   contract 40、rules mood 24 + workshop 4 + settings 8 + shard mood_scale 4 + workshop_buff 1 + dorm_conditional 1 +
   room_ap_cost 2 + building_settings 5 + room_speed_projection 3、net response_shape 2 + building_settings_http 6 +
-  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 13 + dorm_resource_recovery 1、shard workshop_synthesis 6 + resource_point 3 +
-  net workshop_synthesis_http 4、contract 51
-  （全仓 **405 passed / 0 failed / 71 suites**，提交前实测）
+  body_checks_http 3、rules room_speed 13 + workshop_synth 19 + resource_points 13 + dorm_resource_recovery 1 + labor 6、
+  shard workshop_synthesis 6 + resource_point 3 + buy_labor 3、net workshop_synthesis_http 4 + buy_labor_http 4、contract 51
+  （全仓 **418 passed / 0 failed / 74 suites**，提交前实测）
 - [x] smoke-building.ps1（193,017B identity → 27,915B gzip；被动段 labor/AP/信赖基线与无 troop delta；settle stop/refill/契约/401；
   assign/batch 段；第七切片 change 段：200 + change:false + 99 份结算 + no-op/400/401；第八切片 buildRoom 成本拒绝段；
   第九切片 lifecycle 段：upgrade no-op、complete 202 + event、CONTROL/DORMITORY/POWER 降级组合、400/401；
@@ -1133,7 +1151,9 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   三路径无 secret 401；第十三切片 settings 段（kate 新 uid）：changeBGM 切曲 + 重复空 modified + 400 BGM_UNKNOWN、
   setBuildingAssist 跨位迁移 + type 越界空 delta + 400 CHAR_INST_NOT_FOUND、syncData 持久化、5 种畸形 400、两路径 401；
   第十七段合成（leo 新 uid）：formula1 ×3 1948→1942/0→3/gold −2400 + syncData + 第二单 1940/4/5726306、
-  formula12（缺料）与 68（锁关）`results:null` 空 delta、6 种畸形 400、401
+  formula12（缺料）与 68（锁关）`results:null` 空 delta、6 种畸形 400、401；
+  第十八段 buyLabor（mia 新 uid）：costAp10 19ms（200 identity 无 ts）ap 853→843 且满仓 labor 不重写、理智不足与 `{}` 空增量、
+  4 种畸形 400、401
   （startup 430-1230ms））
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 tick ≈3.5ms；500 玩家 1 次/秒 buildingSync p99 7.40ms；1000 req/s 混合 8 分片 p99 21.5ms
