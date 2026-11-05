@@ -143,51 +143,47 @@ fn recover_labor(
 }
 
 /// 干员心情（AP）：ap += elapsed × changeScale，clamp 到 [0, 8640000]。
+///
+/// 读路径全部走标量叶子（不克隆整个 building.chars：真实存档 312 人 / 76 KB，
+/// 每次 tick 克隆一次要 1.3-1.8 ms，是本阶段最大的固定成本）。
+/// 返回 (推进了 lastApAddTime 的人数, AP 实际上升的人数)。
 pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
-    let Some(chars) = player.get(&["building", "chars"]) else {
-        return Ok((0, 0));
-    };
-    let Some(chars) = chars.as_object() else {
+    let Some(keys) = player.object_keys(&["building", "chars"]) else {
         return Ok((0, 0));
     };
     let ts_f = ts as f64;
     let mut advanced = 0usize;
     let mut recovered = 0usize;
-    for (inst_id, entry) in chars {
-        let Some(entry) = entry.as_object() else {
-            continue;
-        };
-        let last = entry
-            .get("lastApAddTime")
-            .and_then(number_f64)
+    for inst_id in keys {
+        let inst = inst_id.as_str();
+        let last = player
+            .get_f64(&["building", "chars", inst, "lastApAddTime"])
             .unwrap_or(ts_f);
         let elapsed = ts_f - last;
         if elapsed <= 0.0 {
             continue;
         }
         if player.set_value(
-            &["building", "chars", inst_id.as_str(), "lastApAddTime"],
+            &["building", "chars", inst, "lastApAddTime"],
             Value::from(ts_f),
         )? {
             advanced += 1;
         }
-        let scale = entry
-            .get("changeScale")
-            .and_then(number_f64)
+        let scale = player
+            .get_f64(&["building", "chars", inst, "changeScale"])
             .unwrap_or(0.0);
         if scale == 0.0 {
             continue;
         }
-        let before = entry.get("ap").and_then(number_f64).unwrap_or(0.0);
+        let before = player
+            .get_f64(&["building", "chars", inst, "ap"])
+            .unwrap_or(0.0);
         let after = (before + elapsed * scale).clamp(0.0, MAX_CHAR_AP);
         if after > before {
             recovered += 1;
         }
         if after != before {
-            player.set_value(
-                &["building", "chars", inst_id.as_str(), "ap"],
-                Value::from(after),
-            )?;
+            player.set_value(&["building", "chars", inst, "ap"], Value::from(after))?;
         }
     }
     Ok((advanced, recovered))
@@ -195,6 +191,9 @@ pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize
 
 /// 干员信赖：在岗（roomSlots）+ 助战（assist）干员按 basicFavorPerDay/24h 累积，
 /// 写入 troop.chars[instId].favorPoint 与 troop.charGroup[charId].favorPoint（不封顶）。
+///
+/// 与 AP 一样只走标量叶子：不再逐人克隆 building.chars / troop.chars 对象
+/// （真实存档 48 个在岗目标，每人 2-3 次对象克隆在 tick 里累计约 0.5-1.5 ms）。
 fn accrue_favor(
     player: &mut PlayerState,
     constants: &BuildingConstants,
@@ -207,24 +206,13 @@ fn accrue_favor(
     }
     let mut targets: Vec<i64> = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
-    if let Some(slots) = player.get(&["building", "roomSlots"]) {
-        if let Some(slots) = slots.as_object() {
-            for slot in slots.values() {
-                let Some(ids) = slot.get("charInstIds").and_then(Value::as_array) else {
-                    continue;
-                };
-                for id in ids {
-                    let Some(id) = id.as_i64() else { continue };
-                    if id > 0 && seen.insert(id) {
-                        targets.push(id);
-                    }
-                }
-            }
-        }
-    }
-    if let Some(assist) = player.get(&["building", "assist"]) {
-        if let Some(assist) = assist.as_array() {
-            for id in assist {
+    if let Some(slot_keys) = player.object_keys(&["building", "roomSlots"]) {
+        for slot_id in slot_keys {
+            let ids = player
+                .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
+                .and_then(|value| value.as_array().cloned());
+            let Some(ids) = ids else { continue };
+            for id in ids {
                 let Some(id) = id.as_i64() else { continue };
                 if id > 0 && seen.insert(id) {
                     targets.push(id);
@@ -232,21 +220,50 @@ fn accrue_favor(
             }
         }
     }
+    if let Some(assist) = player
+        .get(&["building", "assist"])
+        .and_then(|value| value.as_array().cloned())
+    {
+        for id in assist {
+            let Some(id) = id.as_i64() else { continue };
+            if id > 0 && seen.insert(id) {
+                targets.push(id);
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Ok(0);
+    }
+    let building_chars: HashSet<String> = player
+        .object_keys(&["building", "chars"])
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let troop_chars: HashSet<String> = player
+        .object_keys(&["troop", "chars"])
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let char_groups: HashSet<String> = player
+        .object_keys(&["troop", "charGroup"])
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let ts_f = ts as f64;
     let mut updated = 0usize;
     for inst in targets {
         let inst_key = inst.to_string();
-        let Some(entry) = player.get(&["building", "chars", inst_key.as_str()]) else {
+        let inst_str = inst_key.as_str();
+        if !building_chars.contains(&inst_key) {
             continue;
-        };
-        let last = entry
-            .get("lastFavorAddTime")
-            .and_then(number_f64)
+        }
+        let last = player
+            .get_f64(&["building", "chars", inst_str, "lastFavorAddTime"])
             .unwrap_or(ts_f);
         let elapsed = ts_f - last;
         // 无论是否有增量都推进基准（参考实现同样处理）。
         player.set_value(
-            &["building", "chars", inst_key.as_str(), "lastFavorAddTime"],
+            &["building", "chars", inst_str, "lastFavorAddTime"],
             Value::from(ts_f),
         )?;
         if elapsed <= 0.0 {
@@ -256,31 +273,27 @@ fn accrue_favor(
         if gain <= 0.0 {
             continue;
         }
-        let Some(troop_char) = player.get(&["troop", "chars", inst_key.as_str()]) else {
+        if !troop_chars.contains(&inst_key) {
             continue;
-        };
-        let Some(troop_char) = troop_char.as_object() else {
-            continue;
-        };
-        let char_id = troop_char
-            .get("charId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let favor = troop_char
-            .get("favorPoint")
-            .and_then(number_f64)
+        }
+        let char_id = player
+            .get_str(&["troop", "chars", inst_str, "charId"])
+            .unwrap_or_default();
+        let favor = player
+            .get_f64(&["troop", "chars", inst_str, "favorPoint"])
             .unwrap_or(0.0);
         player.set_value(
-            &["troop", "chars", inst_key.as_str(), "favorPoint"],
+            &["troop", "chars", inst_str, "favorPoint"],
             Value::from(favor + gain),
         )?;
         if char_id.is_empty() {
             updated += 1;
             continue;
         }
-        if let Some(group) = player.get(&["troop", "charGroup", char_id.as_str()]) {
-            let group_favor = group.get("favorPoint").and_then(number_f64).unwrap_or(0.0);
+        if char_groups.contains(&char_id) {
+            let group_favor = player
+                .get_f64(&["troop", "charGroup", char_id.as_str(), "favorPoint"])
+                .unwrap_or(0.0);
             player.set_value(
                 &["troop", "charGroup", char_id.as_str(), "favorPoint"],
                 Value::from(group_favor + gain),

@@ -12,8 +12,6 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use serde_json::{Map, Value};
-
 use dtnext_rules::{
     accrue_manufacture, accrue_passive, accrue_training, accrue_trading, next_daily_boundary,
     BuildingConstants, ManufactFormula, TradingConstants,
@@ -43,30 +41,25 @@ pub fn tick(
     let training_accrual = accrue_training(player, ts)?;
     let mut changed =
         accrual.changed() || trading_accrual.changed() || training_accrual.changed();
-    let Some(rooms) = player.get(&["building", "rooms"]) else {
+    // 只遍历键，再按标量叶子逐个读房间字段：不克隆 building.rooms（真实存档 32 KB，
+    // 每次 tick 克隆一次约占 0.3-0.5 ms）。
+    let Some(room_types) = player.object_keys(&["building", "rooms"]) else {
         return Ok(changed);
     };
-    let Some(rooms_obj) = rooms.as_object() else {
-        return Ok(false);
-    };
-    // 先只读遍历房间对象，写操作在循环内通过 player 进行（rooms 是独立克隆）。
     let mut updates: Vec<(Vec<String>, i64)> = Vec::new();
     let mut future_cwts: Vec<i64> = Vec::new();
-    for (rtype, rooms_by_type) in rooms_obj {
-        let Some(type_obj) = rooms_by_type.as_object() else {
+    for rtype in room_types {
+        let Some(slot_keys) = player.object_keys(&["building", "rooms", rtype.as_str()]) else {
             continue;
         };
-        for (slot_id, room) in type_obj {
-            let Some(room_obj) = room.as_object() else {
-                continue;
-            };
+        for slot_id in slot_keys {
             if rtype == "MANUFACTURE" {
                 if let Some((next, did_change)) =
-                    tick_manufacture(player, formulas, slot_id, room_obj, ts)?
+                    tick_manufacture(player, formulas, &slot_id, ts)?
                 {
                     changed |= did_change;
                     if let Some(next) = next {
-                        updates.push((cwt_path(rtype, slot_id), next));
+                        updates.push((cwt_path(&rtype, &slot_id), next));
                         if next > ts {
                             future_cwts.push(next);
                         }
@@ -74,7 +67,14 @@ pub fn tick(
                     continue;
                 }
             }
-            let Some(cwt) = room_obj.get("completeWorkTime").and_then(Value::as_i64) else {
+            let cwt = player.get_i64(&[
+                "building",
+                "rooms",
+                rtype.as_str(),
+                slot_id.as_str(),
+                "completeWorkTime",
+            ]);
+            let Some(cwt) = cwt else {
                 continue;
             };
             if cwt == -1 {
@@ -85,8 +85,8 @@ pub fn tick(
                 future_cwts.push(cwt);
                 continue;
             }
-            let next = refreshed_cwt(rtype, room_obj, ts);
-            updates.push((cwt_path(rtype, slot_id), next));
+            let next = refreshed_cwt(player, &rtype, &slot_id, ts);
+            updates.push((cwt_path(&rtype, &slot_id), next));
             if next > ts {
                 future_cwts.push(next);
             }
@@ -123,20 +123,18 @@ fn tick_manufacture(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
-    room: &Map<String, Value>,
     ts: i64,
 ) -> Result<Option<(Option<i64>, bool)>> {
-    if room.get("state").and_then(Value::as_i64) != Some(1) {
+    if player.get_i64(&slot_field(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(None);
     }
-    let Some(formula) = room
-        .get("formulaId")
-        .and_then(Value::as_str)
-        .and_then(|id| formulas.get(id))
-    else {
+    let Some(formula_id) = player.get_str(&slot_field(slot_id, "formulaId")) else {
         return Ok(None);
     };
-    let last_update = room.get("lastUpdateTime").and_then(Value::as_i64);
+    let Some(formula) = formulas.get(&formula_id) else {
+        return Ok(None);
+    };
+    let last_update = player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
     let accrual = accrue_manufacture(player, formulas, slot_id, ts)?;
     // accrue_manufacture 在做了推进时一定会刷新 lastUpdateTime。
     let changed = last_update != player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
@@ -147,9 +145,10 @@ fn tick_manufacture(
         let process_point = player
             .get_f64(&slot_field(slot_id, "processPoint"))
             .unwrap_or(accrual.process_point);
+        // buff 由技能投影按标量写回，但存档初始可能是嵌套对象：整体读小子对象更稳。
         let speed_bonus = player
-            .get(&slot_field(slot_id, "buff"))
-            .and_then(|buff| buff.get("speed").and_then(Value::as_f64))
+            .get(&["building", "rooms", "MANUFACTURE", slot_id, "buff"])
+            .and_then(|buff| buff.get("speed").and_then(serde_json::Value::as_f64))
             .unwrap_or(0.0);
         let speed = (1.0 + speed_bonus).max(f64::EPSILON);
         let left = (formula.cost_point as f64 - process_point).max(0.0);
@@ -159,7 +158,7 @@ fn tick_manufacture(
         // 计划耗尽：-1 = 待收取，客户端不会因过期事件无限 sync。
         -1
     };
-    let current = room.get("completeWorkTime").and_then(Value::as_i64);
+    let current = player.get_i64(&slot_field(slot_id, "completeWorkTime"));
     let next = if current == Some(next) { None } else { Some(next) };
     Ok(Some((next, changed)))
 }
@@ -179,21 +178,37 @@ fn cwt_path(rtype: &str, slot_id: &str) -> Vec<String> {
 }
 
 /// 计算一个过去/缺失的 completeWorkTime 应前移到哪个未来时刻（配方缺失时的旧行为）。
-fn refreshed_cwt(rtype: &str, room: &Map<String, Value>, ts: i64) -> i64 {
+fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) -> i64 {
     match rtype {
         "MANUFACTURE" => {
-            let remain = room
-                .get("remainSolutionCnt")
-                .and_then(Value::as_i64)
+            let remain = player
+                .get_i64(&[
+                    "building",
+                    "rooms",
+                    rtype,
+                    slot_id,
+                    "remainSolutionCnt",
+                ])
                 .unwrap_or(0);
             if remain <= 0 {
                 return -1;
             }
             // 无配方数据 → 不结算生产，让剩余时间保持不变。
-            let remaining = room
-                .get("completeWorkTime")
-                .and_then(Value::as_i64)
-                .zip(room.get("lastUpdateTime").and_then(Value::as_i64))
+            let remaining = player
+                .get_i64(&[
+                    "building",
+                    "rooms",
+                    rtype,
+                    slot_id,
+                    "completeWorkTime",
+                ])
+                .zip(player.get_i64(&[
+                    "building",
+                    "rooms",
+                    rtype,
+                    slot_id,
+                    "lastUpdateTime",
+                ]))
                 .map(|(cwt, last)| cwt - last)
                 .filter(|remaining| *remaining > 0)
                 .unwrap_or(FALLBACK_REFRESH_SECONDS);
@@ -201,14 +216,19 @@ fn refreshed_cwt(rtype: &str, room: &Map<String, Value>, ts: i64) -> i64 {
         }
         "TRADING" => {
             // 下一订单刷新时刻：now + (maxPoint - processPoint) / speed。
-            if let Some(next) = room.get("next").and_then(Value::as_object) {
-                let max_point = next.get("maxPoint").and_then(Value::as_i64);
+            // next 由 accrue_trading 整体写回（Value::Object → 原始字节叶子，其下的
+            // maxPoint/processPoint 不能再按路径读），所以这里克隆这个小对象。
+            let next = player
+                .get(&["building", "rooms", rtype, slot_id, "next"])
+                .and_then(|value| value.as_object().cloned());
+            if let Some(next) = next {
+                let max_point = next.get("maxPoint").and_then(serde_json::Value::as_i64);
                 // processPoint 是浮点（如 775.46），按整数读会永远落到兜底分支。
-                let process_point = next.get("processPoint").and_then(Value::as_f64);
+                let process_point = next.get("processPoint").and_then(serde_json::Value::as_f64);
                 if let (Some(max_point), Some(process_point)) = (max_point, process_point) {
                     let speed = next
                         .get("speed")
-                        .and_then(Value::as_f64)
+                        .and_then(serde_json::Value::as_f64)
                         .filter(|speed| *speed > 0.0)
                         .unwrap_or(1.0);
                     let left = (max_point as f64 - process_point).max(0.0);
@@ -223,4 +243,3 @@ fn refreshed_cwt(rtype: &str, room: &Map<String, Value>, ts: i64) -> i64 {
         _ => ts.saturating_add(FALLBACK_REFRESH_SECONDS),
     }
 }
-

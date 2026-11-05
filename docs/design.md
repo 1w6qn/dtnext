@@ -1061,6 +1061,16 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > building 的 64 个 POST 服务码已全部实现；后续是社交扩展（好友上限/名片缓存/红点推送面）、事件驱动缓存失效、
 > 任务系统事件。
 
+> 第四十五切片（性能，building/sync 每 tick 深拷贝消除）：实时口径下 tick 的最大固定成本原是对大分区的整对象深拷贝——
+> `accrue_char_ap` 克隆 `building.chars`（真实存档 312 人 / 76,769B，1.2-1.8ms）、`accrue_favor` 逐人克隆
+> `building.chars`/`troop.chars`/`charGroup`（0.5-1.5ms）、`building::tick` 克隆 `building.rooms`（32,412B，0.3-0.5ms）。
+> 改为 `PlayerState::object_keys` 取键 + 标量叶子读写后，剖面 tick 2.9-5.6ms → **约 1.5ms**（被动结算 0.5-1.6ms、
+> 房间倒计时 0.02-0.115ms）；冻结门槛不变（46,573 rps、buildingSync p99 3.32ms），实时 1000 req/s 混合负载
+> buildingSync p50 4.59→3.06ms、p99 33.44→22.30ms（−33%）。等价性用旧/新二进制对拍（3 个冻结时刻 × 2 次调用 +
+> 两次 tick 的 WAL 重放，响应逐字段一致）。注意 `accrue_trading` 把 `next` 整体写回会塌成 `Val::Raw` 字节叶子，
+> tick 内必须整体克隆这个小对象再读 `maxPoint/processPoint/speed`。
+> 剩余优化：按分区缓存编码结果 + 事件驱动失效（`event.building` 每秒变化导致 (ts, version) 缓存每秒失效）。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
@@ -1073,8 +1083,9 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 按 1 req/s/玩家、平均 CPU 50µs：单分片 CPU 维度可到 2 万玩家；实际由内存（1GB/600KB ≈ 1,700）与重请求突发决定，取 500-1,000 保守值。
 
 building/sync 是例外：客户端为渲染房间倒计时会按 `event.building` 每秒级轮询，而每次 tick 都要跑完整被动结算
-（312 干员 AP + 48 信赖）并重新编码 190KB building，实测约 3.5ms/玩家/秒 ⇒ **单分片线程约 285 玩家 @1Hz 轮询**
-（4 分片 ≈ 1,100；要撑 500 玩家 1Hz 只需约 2 个分片线程，8 分片实测 p99 21.5ms 的 1000 req/s 混合负载）。
+（312 干员 AP + 48 信赖）并重新编码 190KB building。第四十五切片消除 tick 深拷贝后，tick 约 1.5ms/玩家/秒
+（原 2.9-5.6ms），加上 delta 编码 0.8-1.4ms 与 gzip 0.3-0.5ms，实测约 2-2.5ms/玩家/秒 ⇒ **单分片线程约
+400-450 玩家 @1Hz 轮询**（4 分片 ≈ 1,600-1,800；实时 1000 req/s 混合 4 分片实测 buildingSync p99 22.3ms）。
 后续优化方向：跳过无变化 baseline 的写入、按分区缓存编码结果、事件驱动失效替代每秒全量重编码。
 
 ### 12.3 基准设计
