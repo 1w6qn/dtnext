@@ -915,6 +915,127 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ConfirmMessageBoardReward => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingPayloadConfirmMessageBoardRewardRequest::parse(
+                    &body,
+                )
+                .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::ConfirmBoardReward,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetMessageBoardContent => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingPayloadGetMessageBoardContentRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::BoardContent,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetOthersMessageBoardContent => {
+            let Some(req) =
+                dtnext_contract::request::BuildingPayloadGetOthersMessageBoardContentRequest::parse(
+                    &body,
+                )
+                .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let target = req.uid.or(req.friend_id).unwrap_or_default();
+            // 空 uid / 自己 → 空板（lastShowTs = now，参考实现同语义）。
+            let empty = |now: i64| {
+                json_ok(dtnext_contract::response::get_others_message_board_content_body(
+                    b"[]",
+                    b"[]",
+                    0,
+                    0,
+                    0,
+                    0,
+                    now,
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ))
+            };
+            if target.is_empty() || target == uid {
+                return Ok(empty(now));
+            }
+            let target_for_shard = target.clone();
+            let out = send_to_shard(&state, &target, |reply| {
+                ShardRequest::MessageBoardSnapshot {
+                    uid: target_for_shard,
+                    reply,
+                }
+            })
+            .await;
+            let Some(Ok(reply)) = out else {
+                return Ok(service_unavailable());
+            };
+            let Ok(board) = serde_json::from_slice::<serde_json::Value>(&reply.bytes) else {
+                return Ok(service_unavailable());
+            };
+            let field = |name: &str| board.get(name).and_then(serde_json::Value::as_i64).unwrap_or(0);
+            Ok(json_ok(
+                dtnext_contract::response::get_others_message_board_content_body(
+                    b"[]",
+                    b"[]",
+                    0,
+                    field("weeklyVisit"),
+                    field("lastWeekVisit"),
+                    field("lastWeekSpReward"),
+                    field("lastShowTs"),
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
+        }
+        Handler::SendEmoji => {
+            let Some(_req) = dtnext_contract::request::BuildingSendEmojiRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 纯透传（参考实现 sendEmoji 不落任何状态 → 空 delta）。
+            Ok(json_status(
+                StatusCode::ACCEPTED,
+                dtnext_contract::response::send_emoji_body(dtnext_contract::encode::EMPTY_DELTA),
+            ))
+        }
+        Handler::StartInfoShare => {
+            let Some(_req) =
+                dtnext_contract::request::BuildingMeetingClueStartInfoShareRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
+                uid: uid_for_shard,
+                now,
+                op: ClueOp::StartInfoShare,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::GetFriendList => {
             let Some(req) =
                 dtnext_contract::request::GetFriendListRequest::parse(&body).ok()

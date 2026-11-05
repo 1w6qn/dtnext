@@ -1028,7 +1028,23 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 避免好友列表/搜索把陌生账号全部拉进分片内存；已知限制：重启后尚未登录的玩家名片是种子基线，不含 WAL 增量），
 > 模板按分片缓存一次（`ShardWorker::profile_baseline`，实测 65ms/次 → p50 0.53ms/次）。契约 60 → 69 端点
 > （服务码覆盖 58 → 67，RESPONSE_COUNT 56 → 65）。
-> 剩余 **11** 个 building POST 服务码（留言板与访客社交等依赖好友系统的端点）；留言板/访客端点现在可以直接建在好友系统之上。事件驱动缓存失效仍属后续。
+> 第四十三切片留言板（5 端点）：规则层在 `crates/dtnext-rules/src/meeting_board.rs`，全部落在会客室首槽
+> （`building_data.MeetingSlotId`，真实存档 slot_36）的 `messageLeave` / `infoShare`。`getMessageBoardContent` 懒初始化
+> `messageLeave{inUse:false,lastVisitTs:0,lastShowTs:0,lastUpdateSpTs:0,sp:{lastWeek,lastWeekSum,thisWeek,thisWeekSum}}` 并把
+> `lastShowTs` 推进到 now，返回 `weeklyVisit=sp.thisWeek / lastWeekVisit=sp.lastWeekSum / lastWeekSpReward=sp.lastWeek`；
+> `messageLeave` 必须整字段读改写（`PlayerState::set_value` 会把非整数 JSON 落成 Raw 叶子，子路径写会命中 hits a non-object）。
+> `getOthersMessageBoardContent` 取 `body.uid ?? body.friendId`，空或等于自己返回空板（`lastShowTs=now`），否则向目标分片发
+> `ShardRequest::MessageBoardSnapshot` 只读对方 `messageLeave`（驻留玩家读状态；非驻留回退种子模板基线，模板按分片缓存），
+> delta 恒空。`confirmMessageBoardReward` 在 `sp.lastWeek>0` 时 `status.socialPoint += lastWeek`、`sp.lastWeekSum += lastWeek`、
+> `sp.lastWeek=0`、`lastUpdateSpTs=now`，返回 `[{id:"SOCIAL_PT",type:"SOCIAL_PT",count:N}]`（否则 `[]`）。`startInfoShare` 先
+> `accrue_char_ap`（`lastApAddTime` 必推进）再写 `infoShare{ts:now,reward:(socialReward.daily+socialReward.search>0?1:0)}`；
+> `sendEmoji` 是 202 纯透传。WAL 复用 `OP_CLUE=27` 的三个 op 名（`messageBoardContent`/`confirmBoardReward`/`startInfoShare`），
+> 重放走同一批 rules 函数（now=记录 ts），实测 kill -9 后逐值复原。已知差异（模块头注释记录）：`thisWeekVisitors`/
+> `lastWeekVisitors`/`todayVisit` 恒为空/0（参考实现有好友访客时间线，本项目尚未记录），任务事件（`StartInfoShare`）不 emit
+> （本仓库无任务系统），`sendEmoji` 不落任何表情记录（参考实现亦不落）。契约 69 → 74 端点（服务码覆盖 67 → 72，building 53 → 58，
+> RESPONSE_COUNT 65 → 70）。
+> 剩余 **6** 个 building POST 服务码（5 个端点：`getClueFriendList` / `getInfoShareReward` / `getInfoShareVisitorsNum` /
+> `getRecentVisitors` / `visitBuilding`，最后者占 2 个别名码）；事件驱动缓存失效仍属后续。
 
 ### 12.2 容量推算
 

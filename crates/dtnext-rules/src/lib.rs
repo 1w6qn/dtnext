@@ -13,6 +13,7 @@ pub mod housing;
 pub mod item;
 pub mod labor;
 pub mod manufacture;
+pub mod meeting_board;
 pub mod mood;
 pub mod preset;
 pub mod reset;
@@ -27,7 +28,7 @@ pub mod workshop;
 pub mod workshop_synth;
 
 pub use accrue::{
-    accrue_passive, accrue_training, load_building_constants, BuildingConstants, PassiveAccrual,
+    accrue_char_ap, accrue_passive, accrue_training, load_building_constants, BuildingConstants, PassiveAccrual,
     TrainingAccrual,
     DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
@@ -43,6 +44,13 @@ pub use intimacy::{
     add_favor, confirm_private_dorm_intimacy, gain_all_intimacy, gain_assist_intimacy,
     gain_intimacy, intimacy_gain, load_max_favor, AllIntimacyOutcome, AssistIntimacyOutcome,
     IntimacyOutcome, PrivateDormIntimacyOutcome, DEFAULT_MAX_FAVOR,
+};
+pub use meeting_board::{
+    confirm_message_board_reward, default_message_leave, empty_board, get_message_board_content,
+    load_meeting_board_constants, others_message_board_content, start_info_share, BoardContent,
+    BoardRewardOutcome, MeetingBoardConstants, DEFAULT_CREDIT_GUARANTEED,
+    DEFAULT_CREDIT_INITIATIVE_LIMIT, DEFAULT_CREDIT_PASSIVE_LIMIT, DEFAULT_VISITOR_BONUS,
+    DEFAULT_VISITOR_BONUS_LIMIT,
 };
 pub use clue::{
     delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,
