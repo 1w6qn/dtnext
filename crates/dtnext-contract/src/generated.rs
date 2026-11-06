@@ -398,6 +398,30 @@ pub enum Handler {
     SurveyStartSurvey,
     /// `template-trap-set-trap-squad`
     TemplateTrapSetTrapSquad,
+    /// `tower-battle-finish`
+    TowerBattleFinish,
+    /// `tower-battle-start`
+    TowerBattleStart,
+    /// `tower-recrute-sub-god-card`
+    TowerRecruteSubGodCard,
+    /// `tower-create-game`
+    TowerCreateGame,
+    /// `tower-init-card`
+    TowerInitCard,
+    /// `tower-init-game`
+    TowerInitGame,
+    /// `tower-init-god-card`
+    TowerInitGodCard,
+    /// `tower-layer-reward`
+    TowerLayerReward,
+    /// `tower-halftime-recruit`
+    TowerHalftimeRecruit,
+    /// `tower-season-missons-award`
+    TowerSeasonMissonsAward,
+    /// `tower-settle-game`
+    TowerSettleGame,
+    /// `tower-sweep-game`
+    TowerSweepGame,
     /// `bind-nick-name`
     BindNickName,
     /// `buy-ap`
@@ -446,7 +470,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 195;
+pub const ENDPOINT_COUNT: usize = 207;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -632,6 +656,18 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/storyreview/unlockStoryByCoin", path: "/storyreview/unlockStoryByCoin", method: Method::Post, request: Some("UnlockStoryByCoinRequest"), response: "UnlockStoryByCoinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewUnlockStoryByCoin), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/survey/startSurvey", path: "/survey/startSurvey", method: Method::Post, request: Some("StartSurveyRequest"), response: "StartSurveyResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SurveyStartSurvey), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/templateTrap/setTrapSquad", path: "/templateTrap/setTrapSquad", method: Method::Post, request: Some("SetTemplateTrapRequest"), response: "SetTemplateTrapResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TemplateTrapSetTrapSquad), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/battleFinish", path: "/tower/battleFinish", method: Method::Post, request: Some("ClimbTowerBattleFinishRequest"), response: "ClimbTowerBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/battleStart", path: "/tower/battleStart", method: Method::Post, request: Some("ClimbTowerBattleStartRequest"), response: "ClimbTowerBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/chooseSubGodCard", path: "/tower/chooseSubGodCard", method: Method::Post, request: Some("ClimbTowerRecruitSubGodCardRequest"), response: "ClimbTowerRecruitSubGodCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerRecruteSubGodCard), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/createGame", path: "/tower/createGame", method: Method::Post, request: Some("ClimbTowerCreateGameRequest"), response: "ClimbTowerCreateGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerCreateGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/initCard", path: "/tower/initCard", method: Method::Post, request: Some("ClimbTowerInitSquadRequest"), response: "ClimbTowerInitSquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerInitCard), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/initGame", path: "/tower/initGame", method: Method::Post, request: Some("ClimbTowerInitGameRequest"), response: "ClimbTowerInitGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerInitGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/initGodCard", path: "/tower/initGodCard", method: Method::Post, request: Some("ClimbTowerInitGodCardRequest"), response: "ClimbTowerInitGodCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerInitGodCard), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/layerReward", path: "/tower/layerReward", method: Method::Post, request: Some("ClimbTowerLayerFirstPassRewardRequest"), response: "ClimbTowerLayerFirstPassRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerLayerReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/recruit", path: "/tower/recruit", method: Method::Post, request: Some("ClimbTowerHalftimeRecruitRequest"), response: "ClimbTowerHalftimeRecruitResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerHalftimeRecruit), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/seasonMissonsAward", path: "/tower/seasonMissonsAward", method: Method::Post, request: Some("ClimbTowerSeasonMissionAwardRequest"), response: "ClimbTowerSeasonMissionAwardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSeasonMissonsAward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/settleGame", path: "/tower/settleGame", method: Method::Post, request: Some("ClimbTowerSettleGameRequest"), response: "ClimbTowerSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSettleGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/tower/sweepGame", path: "/tower/sweepGame", method: Method::Post, request: Some("ClimbTowerSweepRequest"), response: "ClimbTowerSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSweepGame), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/buyAp", path: "/user/buyAp", method: Method::Post, request: Some("BuyApRequest"), response: "BuyApResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyAp), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
@@ -1009,18 +1045,18 @@ pub mod surface {
         ServiceCode { code: "TEMPLATE_SHOP_BUY_GOOD", path: "/templateShop/buyGood", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "TEMPLATE_SHOP_GET_GOOD_LIST", path: "/templateShop/getGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "TEMPLATE_TRAP_SET_SQUAD_LIST", path: "/templateTrap/setTrapSquad", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "CLIMB_TOWER_BATTLE_FINISH", path: "/tower/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_BATTLE_START", path: "/tower/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_RECRUIT_SUB_GOD_CARD", path: "/tower/chooseSubGodCard", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_CREATE_GAME", path: "/tower/createGame", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_INIT_SQUAD", path: "/tower/initCard", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_INIT_GAME", path: "/tower/initGame", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_INIT_GOD_CARD", path: "/tower/initGodCard", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_LAYER_FIRST_PASS_REWARD", path: "/tower/layerReward", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_HALF_TIME_RECRUIT", path: "/tower/recruit", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_SEASON_MISSION_AWARD", path: "/tower/seasonMissonsAward", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_SETTLE_GAME", path: "/tower/settleGame", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CLIMB_TOWER_SWEEP", path: "/tower/sweepGame", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CLIMB_TOWER_BATTLE_FINISH", path: "/tower/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_BATTLE_START", path: "/tower/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_RECRUIT_SUB_GOD_CARD", path: "/tower/chooseSubGodCard", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_CREATE_GAME", path: "/tower/createGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_INIT_SQUAD", path: "/tower/initCard", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_INIT_GAME", path: "/tower/initGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_INIT_GOD_CARD", path: "/tower/initGodCard", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_LAYER_FIRST_PASS_REWARD", path: "/tower/layerReward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_HALF_TIME_RECRUIT", path: "/tower/recruit", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_SEASON_MISSION_AWARD", path: "/tower/seasonMissonsAward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_SETTLE_GAME", path: "/tower/settleGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CLIMB_TOWER_SWEEP", path: "/tower/sweepGame", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_TRAINING_CAMP", path: "/trainingGround/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "BATTLE_START_TRAINING_CAMP", path: "/trainingGround/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SDK_AUTH", path: "/user/auth", kind: MatchKind::Exact, refs: 1, implemented: false },
@@ -4678,6 +4714,223 @@ pub mod request {
         }
     }
 
+    /// /tower/battleFinish 的请求体（ClimbTowerBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerBattleFinishRequest {
+        pub data: String,
+    }
+
+    impl ClimbTowerBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+            })
+        }
+    }
+
+    /// /tower/battleStart 的请求体（ClimbTowerBattleStartRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerBattleStartRequest {
+        pub stage_id: String,
+    }
+
+    impl ClimbTowerBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /tower/chooseSubGodCard 的请求体（ClimbTowerRecruitSubGodCardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerRecruitSubGodCardRequest {
+        pub sub_god_card_id: String,
+    }
+
+    impl ClimbTowerRecruitSubGodCardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                sub_god_card_id: body.required_string(&["subGodCardId"])?,
+            })
+        }
+    }
+
+    /// /tower/createGame 的请求体（ClimbTowerCreateGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerCreateGameRequest {
+        pub tower: String,
+        pub is_hard: Option<bool>,
+    }
+
+    impl ClimbTowerCreateGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                tower: body.required_string(&["tower"])?,
+                is_hard: body.bool(&["isHard"])?,
+            })
+        }
+    }
+
+    /// /tower/initCard 的请求体（ClimbTowerInitSquadRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerInitSquadRequest {
+        pub slots: serde_json::Value,
+    }
+
+    impl ClimbTowerInitSquadRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                slots: body.required_json(&["slots"])?,
+            })
+        }
+    }
+
+    /// /tower/initGame 的请求体（ClimbTowerInitGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerInitGameRequest {
+        pub strategy: String,
+        pub tactical: serde_json::Value,
+    }
+
+    impl ClimbTowerInitGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                strategy: body.required_string(&["strategy"])?,
+                tactical: body.required_json(&["tactical"])?,
+            })
+        }
+    }
+
+    /// /tower/initGodCard 的请求体（ClimbTowerInitGodCardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerInitGodCardRequest {
+        pub god_card_id: String,
+    }
+
+    impl ClimbTowerInitGodCardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                god_card_id: body.required_string(&["godCardId"])?,
+            })
+        }
+    }
+
+    /// /tower/layerReward 的请求体（ClimbTowerLayerFirstPassRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerLayerFirstPassRewardRequest {
+        pub tower: Option<String>,
+        pub layers: serde_json::Value,
+    }
+
+    impl ClimbTowerLayerFirstPassRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                tower: body.string(&["tower"])?,
+                layers: body.json(&["layers"])?,
+            })
+        }
+    }
+
+    /// /tower/recruit 的请求体（ClimbTowerHalftimeRecruitRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerHalftimeRecruitRequest {
+        pub group_id: Option<String>,
+        pub char_id: String,
+        pub give_up: Option<bool>,
+    }
+
+    impl ClimbTowerHalftimeRecruitRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                group_id: body.string(&["groupId"])?,
+                char_id: body.required_string(&["charId"])?,
+                give_up: body.bool(&["giveUp"])?,
+            })
+        }
+    }
+
+    /// /tower/seasonMissonsAward 的请求体（ClimbTowerSeasonMissionAwardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerSeasonMissionAwardRequest {
+        pub mission_ids: serde_json::Value,
+    }
+
+    impl ClimbTowerSeasonMissionAwardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                mission_ids: body.json(&["missionIds"])?,
+            })
+        }
+    }
+
+    /// /tower/settleGame 的请求体（ClimbTowerSettleGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerSettleGameRequest {
+    }
+
+    impl ClimbTowerSettleGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /tower/sweepGame 的请求体（ClimbTowerSweepRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ClimbTowerSweepRequest {
+        pub tower: Option<String>,
+        pub is_hard: Option<bool>,
+        pub item_id: Option<String>,
+        pub inst_ids: serde_json::Value,
+    }
+
+    impl ClimbTowerSweepRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                tower: body.string(&["tower"])?,
+                is_hard: body.bool(&["isHard"])?,
+                item_id: body.string(&["itemId"])?,
+                inst_ids: body.json(&["instIds"])?,
+            })
+        }
+    }
+
     /// /user/bindNickName 的请求体（BindNickNameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BindNickNameRequest {
@@ -6164,6 +6417,52 @@ pub mod response {
         ])
     }
 
+    /// /tower/battleFinish 的响应体（成功状态 200）。
+    pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("drop", Part::Json(drop)),
+            ("isNewRecord", Part::Bool(is_new_record)),
+            ("trap", Part::Json(trap)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /tower/layerReward 的响应体（成功状态 200）。
+    pub fn tower_layer_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /tower/seasonMissonsAward 的响应体（成功状态 200）。
+    pub fn tower_season_missons_award_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /tower/settleGame 的响应体（成功状态 200）。
+    pub fn tower_settle_game_body(ts: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("ts", Part::I64(ts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /tower/sweepGame 的响应体（成功状态 200）。
+    pub fn tower_sweep_game_body(reward: &[u8], ts: i64, tower: &[u8], is_hard: bool, best: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("ts", Part::I64(ts)),
+            ("tower", Part::Json(tower)),
+            ("isHard", Part::Bool(is_hard)),
+            ("best", Part::I64(best)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/bindNickName 的响应体（成功状态 200）。
     pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -6259,5 +6558,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 180;
+    pub const RESPONSE_COUNT: usize = 185;
 }

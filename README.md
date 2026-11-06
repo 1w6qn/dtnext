@@ -1346,13 +1346,45 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   契约 187→**195** 端点、服务码覆盖 186→**194/348**（`RESPONSE_COUNT` 175→**183**）。
   已知取舍：`useOptionVoucher` 拒绝路径仍会先写一条 WAL 记录（重放为无副作用的 no-op，因为规则层校验不通过就不改状态）；
   材料凭证池按物品 `SortId` 升序、干员池按 voucher.json 原顺序；`voucherBgDec`/validTimeInfo 原样透传（-1 表示无期限）。
+- 第六十八切片（M2：保全派驻 / 爬塔 12 端点，tower **12/12**）：
+  `/tower/createGame`（按 `climb_tower_table.Towers[tower].Levels|HardLevels` 建 6 层 layer，整替 `current` 为 INIT_GOD_CARD；
+  已有进行中的对局回 400、未知塔 200 `{result:1}`）、`/tower/initGodCard`（校验 MainCards、写 godCard.id 与 INIT_BUFF）、
+  `/tower/initGame`（八职业 tacticalBuffs 校验，整替 current.status.tactical 与 outer.tactical/strategy）、
+  `/tower/initCard`（校验 troop.chars 的 instId 与 EquipDict，写 outer.squad 与 cards[1..N]；空 slots 回 `{result:1}`）、
+  `/tower/battleStart`（stageId 必须在 layer 内，写 coord、layer[coord].try+1 与 current.pendingBattle 凭证）、
+  `/tower/battleFinish`（hex → 末 16B IV + AES-128-CBC/PKCS7 解密，key = md5("pM6Umv*^hVQuB6t&"+loginTime)、
+  loginTime 取存档 `pushFlags.status`；只有 completeState 2/3 算通关，失败/坏包 200 空增量但消费 pendingBattle；
+  通关后 layer.pass=1、coord+1、halftime.count=charRecruitTimes、刷新候选，状态按 coord==2&&layerCount>=3 → SUB_GOD_CARD_RECRUIT、
+  最后一层 → END、否则 RECRUIT；trap 从 `battleData.stats.extraBattleInfo` 的 `DETAILED,<id>,<alias>,legion_gain_reward_trap` 解析）、
+  `/tower/recruit`（count>1 递减保持 RECRUIT、否则清零 STANDBY；!giveUp 把该 charId 的首个实例塞进 cards[len+2] 并推进 TowerRecruit 任务）、
+  `/tower/chooseSubGodCard`（校验 SubCards，写 subGodCardId、STANDBY、outer.pickedGodCard 去重追加）、
+  `/tower/settleGame`（按已 pass 层领取 8 档首通奖、best/hardBest、全通 → unlockHard、训练塔 → outer.training、
+  当期赛季塔全通 → canSweep/canSweepHard、全通 → hasTowerPass 与 season.passWithGodCard、now>=SquadMemStartTime 时写 season.slots，
+  推进 7 种赛季任务模板，最后清空 current；无状态守卫以便客户端放弃局也能结算）、
+  `/tower/layerReward`（layers 缺省 = 本局已 pass 层；只允许 ≤ best 或本局已 pass 层，幂等写 outer.towers[tower].reward，
+  持有上限 60/24 封顶）、`/tower/seasonMissonsAward`（客户端拼写；missionIds 缺省 = 当期全部任务，
+  value≥target 且 !hasRecv 才发 missionData.rewards）、`/tower/sweepGame`（需 canSweep/canSweepHard；itemId 存在才扣 sweepCostCount=2，
+  一次性领 1..towerLevels 全层奖，返回 reward 的持有数区间 from/to、ts、tower、isHard、best）。
+  规则层新建 `crates/dtnext-rules/src/tower.rs`（约 1800 行，含自带 RFC1321 MD5 + AES/CBC 解密、splitmix64 候选/种子）；
+  WAL 新增 `OP_TOWER_CREATE_GAME=134` … `OP_TOWER_SWEEP_GAME=145`（battleFinish 只记 completeState/trap/seed，重放不再解密）。
+  真实存档验证 **85 项断言全绿**（主流程 58 项：6 层通关状态机 + 招募/副神卡 + 结算级联 + 层奖 + 赛季任务 + 扫荡 + 失败路径；
+  边界 27 项：completeState=1 不推进、无 pendingBattle 400、completeState=2 通关、!giveUp 入卡、错状态 400、部分结算、
+  困难模式 `_ex` 层与无 canSweepHard 拒绝、0 层结算清空）；验证中发现并修复「settle/layerReward/sweep 只返回 GrantedItem 而未入账」，
+  现三者统一走 `item::grant` 并出现在增量里。kill -9 后同一 WAL 重启 `pending_records=51`、stderr 空，
+  tower/season/inventory/pushFlags 与重启前逐字段一致；release 延迟 p50/p95：createGame 0.86/2.65ms、initGodCard 0.65/1.59、
+  initGame 0.73/1.16、initCard 3.43/7.17、battleStart 1.80/2.58、battleFinish 3.93/5.26、recruit 4.99/5.85、
+  chooseSubGodCard 1.85/2.14、settleGame 3.97/4.40、layerReward 0.76/0.79、seasonMissonsAward 0.65/1.10、sweepGame 0.64/0.76。
+  契约 195→**207** 端点、服务码覆盖 194→**206/348**（`RESPONSE_COUNT` 183→**185**）。
+  已知取舍：结算不做状态守卫、battleFinish 的 completeState 完全信任客户端加密载荷（与参考实现同口径，无战斗凭证/去重）；
+  layerReward 比参考实现严（拒绝白领未通关层）；当存档 `tower.season.id` 与当期赛季不一致时不换代、也不写 passWithGodCard/slots（R9，与参考实现一致）；
+  候选随机与 sweep 奖励顺序由显式种子/层号决定，重放不重抽。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、
+   storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成；
    campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football 等战斗类）、
    quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**194/348**）。
+  `scripts/contract.ps1 -Report`（**206/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -2004,6 +2036,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十五切片（M2：开服签到 3 端点 + 邀请 4 端点 + 邮件收藏列表，activity 3/13、invite 4/4、mailCollection 1/1）——连签/累计签到的 history 推进与惰性日刷新（新增 openServerRefreshDay）、单条 vs 数组奖励形状按客户端、邀请 closeAccept/收件箱删条、邮件收藏 id 列表；WAL 122-126 可重放；契约 173→181 端点、服务码覆盖 172→180；真实存档 57 项 + kill -9 重放 6 项全绿
 - [x] 第六十六切片（M2：陷阱队 / 演出剧情 / survey+admin stub / 矢量突破赛季记录，6 端点；templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1）——陷阱队缺参/未知领域回 result:1 不写档、演出剧情按 storyVariantData 变体键+StoryId fail-closed、遥测/管理 stub 恒回固定体、赛季记录只读投影 act3break 的 32 关状态与最佳层；真实存档 32 项断言 + kill -9 重放（pending_records=4）全绿，契约 187 端点 / 186 covered
 - [x] 第六十七切片（M2：仓库/凭证 8 端点，depot 8/8）——voucher.json 可选数据文件（28 条干员凭证池）+ 内容包材料池/满潜反查、四重校验的自选凭证、随机抽中结果写 WAL 不重抽；真实存档 55 项断言 + kill -9 重放（pending_records=25）逐字段一致，契约 195 端点 / 194 covered
+- [x] 第六十八切片（M2：保全派驻 / 爬塔 12 端点，tower 12/12）——8 状态严格守卫（非法顺序 400）、战斗 AES 解密与 pendingBattle 凭证、completeState 2/3 才算通关、招募轮次按 charRecruitTimes、结算级联（best/hardBest/unlockHard/training/canSweep/hasTowerPass/passWithGodCard/season slots/7 种赛季任务）、层奖与扫荡的持有上限 60/24 与扣费；WAL 134-145 可重放（battleFinish 记 completeState/trap/seed 不再解密）；真实存档 85 项断言（含 completeState=1 不推进、困难 _ex 层、部分结算）+ kill -9 重放（pending_records=51）逐字段一致；修复三处奖励未入账；契约 207 端点 / 206 covered
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

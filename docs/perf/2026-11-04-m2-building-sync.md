@@ -3638,3 +3638,67 @@ kill -9 后同 WAL 重启：`pending_records=25`、stderr 空；`/account/syncDa
 - **拒绝路径的 WAL 记录**：useOptionVoucher 在规则校验前就 `log_record`，拒绝时留下无副作用记录（重放为 no-op）。
   优先保证「先记账后改状态」的崩溃安全，代价是 rejection 也占一条 seq；后续若在意可在预判通过后再记账。
 
+
+## 第六十八切片：保全派驻 / 爬塔 12 端点（tower 12/12）
+
+### 1. 实现面
+
+| 层 | 内容 |
+| --- | --- |
+| rules | 新建 `tower.rs`（约 1800 行）：TOWER_TABLE 12 个容器访问（Towers/Levels/MainCards/SubCards/TacticalBuffs/SeasonInfos/MissionData/MissionGroup/DetailConst/RewardInfoList*）、8 状态守卫、create/initGodCard/initGame/initCard/battleStart/battleFinish(+replay)/recruit/chooseSubGodCard/settle/layerReward/seasonMissionAward/sweep、7 种赛季任务模板推进、RFC1321 MD5 + AES-128-CBC 解密、splitmix64 Rng + FNV-1a tower_seed；奖励统一 `item::grant`、扣费 `item::deduct` |
+| contract | 12 条（全部 implemented，source client-observed、type_source internal）；`RESPONSE_COUNT` 183 → **185**；`contract-gen` = 207 endpoints / 206 covered / 348 service codes；手工按 ClimbTower* 映射（生成器对 /tower/* 的 TypeMapping 会撞名 HandBookAddon/Act12D6/None） |
+| shard | WAL `OP_TOWER_CREATE_GAME=134` … `OP_TOWER_SWEEP_GAME=145`（battleFinish 只记 {completeState,trap,seed}，重放走 `battle_finish_replay` 不再解密；recruit 记 seed，重放同候选）；`current.pendingBattle` 作为战斗凭证不落 WAL（由 battleStart 重建） |
+| net | 12 个 handler 插在 BattleSweep 前；initCard 的 slots 以 serde_json::Value 过 shard 边界（net 不依赖 dtnext-rules） |
+
+### 2. 行为验证（真实存档 + 内容包 7b477ef3… + 冻结 1740000000 = 当期 tower_season_7，85 项全绿）
+
+| 场景 | 结果 |
+| --- | --- |
+| createGame | tower_n_05 建 6 层（lt_05_01..06）、state=INIT_GOD_CARD、start=now；局中重复回 400；未知塔 200 `{result:1}` |
+| initGodCard / initGame / initCard | 未知神卡/未知战术/未知 instId 均 400；正常写 godCard.id、current+outer 的 tactical/strategy、outer.squad 20 人 + cards 1..20 |
+| battleStart | stageId 不在 layer → 400；正常写 coord、layer[0].try=1、pendingBattle |
+| battleFinish | 自造 AES 载荷（md5 前缀 + loginTime）解密；completeState 3/2 通关、1 失败（不推进但消费 pending，再次 finish 无 start → 400）；坏 hex 200 空增量；trap 解析出 `{id:trap_test,alias:trap_alias}` |
+| 6 层状态机 | 1→RECRUIT（2 轮招募）、2→SUB_GOD_CARD_RECRUIT（选副神卡）、3-5→RECRUIT、6→END；recruit !giveUp 把 char_002_amiya 卡塞进 cards（20→21） |
+| settleGame | best=6、reward[1..6]、canSweep（当期赛季塔）、hasTowerPass=1、passWithGodCard.card_01 追加 tower_n_05、season.slots.tower_n_05 追加 {godCardId:card_01,squad:20}、current 清空；库存 +20/+10 |
+| layerReward | tower_n_06 layers[1,2] → reward [1,2]、items 2 项、库存 +5/+1；重复空 items；layers[3,4] 超过 best → 空 items |
+| seasonMissonsAward | tower_season7_5 达标 → items + hasRecv=true；重复空；未知任务空 |
+| sweepGame | tower_n_17 → reward[1..6]、best=6、reward.low {from:33,to:53}、high {from:16,to:24}（扣 2 件 mod_update_token_1 并封顶 60/24）；未知塔 `{result:1}`；困难模式无 canSweepHard → `{result:1}` |
+| 边界 | 部分结算（1 层）best 保持 2、reward[1]；0 层结算清空 current；layerReward 无 tower 空 items；畸形 400 / 401 |
+
+### 3. 崩溃重放
+
+kill -9 后同 WAL 重启：`pending_records=51`、stderr 空；`tower` / `tower.season` / `inventory` / `pushFlags`
+与重启前逐字段一致（库存 53/24、season.slots.tower_n_05 两条、current 已清空）——结算/层奖/扫荡的发放在重放时重演同一组 grant。
+
+### 4. 延迟（release，3 轮完整对局采样）
+
+| 端点 | n | p50 | p95 |
+| --- | --- | --- | --- |
+| `/tower/createGame` | 3 | 0.86ms | 2.65ms |
+| `/tower/initGodCard` | 3 | 0.65ms | 1.59ms |
+| `/tower/initGame` | 3 | 0.73ms | 1.16ms |
+| `/tower/initCard`（20 人） | 3 | 3.43ms | 7.17ms |
+| `/tower/battleStart` | 18 | 1.80ms | 2.58ms |
+| `/tower/battleFinish` | 18 | 3.93ms | 5.26ms |
+| `/tower/recruit` | 24 | 4.99ms | 5.85ms |
+| `/tower/chooseSubGodCard` | 3 | 1.85ms | 2.14ms |
+| `/tower/settleGame` | 3 | 3.97ms | 4.40ms |
+| `/tower/layerReward` | 3 | 0.76ms | 0.79ms |
+| `/tower/seasonMissonsAward` | 3 | 0.65ms | 1.10ms |
+| `/tower/sweepGame` | 3 | 0.64ms | 0.76ms |
+
+### 5. 取舍与教训
+
+- **奖励只算不发是静默 bug**：settle/layerReward/sweep 最初只返回 `Vec<GrantedItem>`，shard 只把它编码进响应，
+  库存永远不变——延迟到运行时对比 syncData 才发现（层奖标记已写、inventory 不动）。改为三者都在规则层 `item::grant` 入账后，
+  增量里才会出现 inventory。验收必须同时断言「响应 items」与「syncData 库存」。
+- **无状态机校验的参考实现不能照抄**：本实现给 8 个状态加严格守卫（非法顺序 400），但 settleGame 故意不设守卫——
+  客户端放弃/异常退出后需要能结算清空，否则整局死锁在存档里（参考实现语义）。
+- **战斗结论只能信任客户端**：completeState 来自客户端 AES 载荷，key 由存档 pushFlags.status 推导，服务端没有战斗凭证；
+  已有 pendingBattle 消费 + 同层 stageId 匹配，但没有 battleId 去重（重复提交会把下一层 pass=1 的风险在参考实现里存在；
+  本实现多一道「pendingBattle 必须等于当前层」的守卫，仍不防重放旧载荷）。后续若接战斗内核再补凭证。
+- **赛季不换代（R9）**：season.id 只在为空时按当期设置，之后即使跨赛季也不换；当期赛季与存档 season.id 不一致时
+  passWithGodCard/slots/canSweep 都不写（与参考实现一致）。真机跨赛季需要主动迁移策略，暂记为已知缺口。
+- **内容包 TypeMapping 全错**：/tower/* 的生成映射撞名（HandBookAddon/Act12D6/None），契约必须手写 ClimbTower* 请求/响应类；
+  否则 handler 根本进不到 rules 层。
+- **CRLF + cmd 重定向**：Rust 源是 CRLF；PowerShell 直管道会丢 cargo 输出，构建脚本统一 `cmd /c "cargo … > tmp\x.txt 2>&1"`。
