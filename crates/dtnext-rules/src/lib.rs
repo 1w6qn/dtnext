@@ -20,6 +20,7 @@ pub mod intimacy;
 pub mod construction;
 pub mod home;
 pub mod housing;
+pub mod invite;
 pub mod item;
 pub mod labor;
 pub mod manufacture;
@@ -27,6 +28,7 @@ pub mod medal;
 pub mod meeting_board;
 pub mod mission;
 pub mod mood;
+pub mod open_server;
 pub mod preset;
 pub mod quest;
 pub mod recruit;
@@ -59,6 +61,12 @@ pub use diy::{
 pub use business_card::{edit_name_card, NameCardKind};
 pub use campaign::{battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome};
 pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
+pub use invite::{process_invite, switch_invite_accept};
+pub use open_server::{
+    chain_login_final_rewards, chain_login_reward, open_server_checkin_reward, CHAIN_FINAL_INDEX,
+    CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD, OPEN_SERVER_ROOT_CLASS,
+    OPEN_SERVER_TABLE, SCHEDULE_FIELD,
+};
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data};
 pub use reslock::{

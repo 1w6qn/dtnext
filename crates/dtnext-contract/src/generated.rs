@@ -40,6 +40,12 @@ pub enum Handler {
     SyncPushMessage,
     /// `sync-status`
     SyncStatus,
+    /// `activity-get-chain-log-in-final-rewards`
+    ActivityGetChainLogInFinalRewards,
+    /// `activity-get-chain-log-in-reward`
+    ActivityGetChainLogInReward,
+    /// `activity-get-open-server-check-in-reward`
+    ActivityGetOpenServerCheckInReward,
     /// `server-time-auth`
     ServerTimeAuth,
     /// `set-background`
@@ -252,6 +258,14 @@ pub enum Handler {
     ServerTime,
     /// `home-theme-change`
     HomeThemeChange,
+    /// `invite-process`
+    InviteProcess,
+    /// `invite-refresh-list`
+    InviteRefreshList,
+    /// `invite-send`
+    InviteSend,
+    /// `invite-switch-accept`
+    InviteSwitchAccept,
     /// `get-meta-info-list`
     GetMetaInfoList,
     /// `list-mail-box`
@@ -262,6 +276,8 @@ pub enum Handler {
     ReceiveMail,
     /// `remove-all-received-mail`
     RemoveAllReceivedMail,
+    /// `mail-collection-get-list`
+    MailCollectionGetList,
     /// `medal-reward-medal`
     MedalRewardMedal,
     /// `medal-set-custom-data`
@@ -402,13 +418,16 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 173;
+pub const ENDPOINT_COUNT: usize = 181;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
     Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "SyncDataResponse", envelope: EnvelopeKind::Init, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncData), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/getChainLogInFinalRewards", path: "/activity/getChainLogInFinalRewards", method: Method::Post, request: Some("GetChainLogInFinalRewardsRequest"), response: "GetChainLogInFinalRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInFinalRewards), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/getChainLogInReward", path: "/activity/getChainLogInReward", method: Method::Post, request: Some("GetChainLogInRewardRequest"), response: "GetChainLogInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetOpenServerCheckInReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
@@ -515,11 +534,16 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/gacha/syncNormalGacha", path: "/gacha/syncNormalGacha", method: Method::Post, request: Some("SyncNormalGachaRequest"), response: "SyncNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncNormalGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/homeTheme/change", path: "/homeTheme/change", method: Method::Post, request: Some("HomeThemeChangeRequest"), response: "HomeThemeChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::HomeThemeChange), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/invite/processInvite", path: "/invite/processInvite", method: Method::Post, request: Some("ProcessInviteRequest"), response: "ProcessInviteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::InviteProcess), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/invite/refreshInviteList", path: "/invite/refreshInviteList", method: Method::Post, request: Some("InvitedRefreshRequest"), response: "InvitedRefreshResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::InviteRefreshList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/invite/sendInvite", path: "/invite/sendInvite", method: Method::Post, request: Some("InviteRequest"), response: "InviteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::InviteSend), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/invite/switchInviteAccept", path: "/invite/switchInviteAccept", method: Method::Post, request: Some("InvitedSettingRequest"), response: "InvitedSettingResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::InviteSwitchAccept), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/getMetaInfoList", path: "/mail/getMetaInfoList", method: Method::Post, request: Some("GetMetaInfoListRequest"), response: "GetMetaInfoListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetMetaInfoList), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mail/listMailBox", path: "/mail/listMailBox", method: Method::Post, request: Some("ListMailBoxRequest"), response: "ListMailBoxResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ListMailBox), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/receiveAllMail", path: "/mail/receiveAllMail", method: Method::Post, request: Some("ReceiveAllMailRequest"), response: "ReceiveAllMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveAllMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/receiveMail", path: "/mail/receiveMail", method: Method::Post, request: Some("ReceiveMailRequest"), response: "ReceiveMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/removeAllReceivedMail", path: "/mail/removeAllReceivedMail", method: Method::Post, request: Some("RemoveAllRecievedMailRequest"), response: "RemoveAllRecievedMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RemoveAllReceivedMail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mailCollection/getList", path: "/mailCollection/getList", method: Method::Post, request: Some("MailCollectionGetListRequest"), response: "MailCollectionGetListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MailCollectionGetList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/medal/rewardMedal", path: "/medal/rewardMedal", method: Method::Post, request: Some("RewardMedalRequest"), response: "RewardMedalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MedalRewardMedal), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/medal/setCustomData", path: "/medal/setCustomData", method: Method::Post, request: Some("MedalSetCustomDataRequest"), response: "MedalSetCustomDataResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MedalSetCustomData), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
@@ -641,9 +665,9 @@ pub mod surface {
         ServiceCode { code: "ARCADE_BATTLE_START", path: "/activity/arcade/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "ACT_FOOTBALL_BATTLE_FINISH", path: "/activity/football/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ACT_FOOTBALL_BATTLE_START", path: "/activity/football/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "ACTIVITY_CHAINFINAL", path: "/activity/getChainLogInFinalRewards", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ACTIVITY_CHAIN", path: "/activity/getChainLogInReward", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ACTIVITY_CHECKIN", path: "/activity/getOpenServerCheckInReward", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ACTIVITY_CHAINFINAL", path: "/activity/getChainLogInFinalRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACTIVITY_CHAIN", path: "/activity/getChainLogInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACTIVITY_CHECKIN", path: "/activity/getOpenServerCheckInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "VEC_BREAK_V2_OFFENSE_BATTLE_FINISH", path: "/activity/vecBreakV2/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "VEC_BREAK_V2_OFFENSE_BATTLE_START", path: "/activity/vecBreakV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "VEC_BREAK_V2_CHANGE_BUFF_LIST", path: "/activity/vecBreakV2/changeBuffList", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -793,16 +817,16 @@ pub mod surface {
         ServiceCode { code: "SYNC_NORMAL_GACHA", path: "/gacha/syncNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "TEN_ADVANCED_GACHA", path: "/gacha/tenAdvancedGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SET_THEME", path: "/homeTheme/change", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "INVITE_PROCESS_INVITE", path: "/invite/processInvite", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "INVITE_REFRESH_INVITE_LIST", path: "/invite/refreshInviteList", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "INVITE_SEND_INVITE", path: "/invite/sendInvite", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "INVITE_SWITCH_INVITE_INVITE", path: "/invite/switchInviteAccept", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "INVITE_PROCESS_INVITE", path: "/invite/processInvite", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "INVITE_REFRESH_INVITE_LIST", path: "/invite/refreshInviteList", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "INVITE_SEND_INVITE", path: "/invite/sendInvite", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "INVITE_SWITCH_INVITE_INVITE", path: "/invite/switchInviteAccept", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "MAIL_GET_METAINFO_LIST", path: "/mail/getMetaInfoList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "LIST_MAIL_BOX", path: "/mail/listMailBox", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "RECEIVE_ALL_MAIL", path: "/mail/receiveAllMail", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "RECEIVE_MAIL", path: "/mail/receiveMail", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REMOVE_ALL_RECEIVED_MAIL", path: "/mail/removeAllReceivedMail", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "MAIL_ARCHIVE_GET_LIST", path: "/mailCollection/getList", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "MAIL_ARCHIVE_GET_LIST", path: "/mailCollection/getList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MEDAL_REWARD_REQUEST", path: "/medal/rewardMedal", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MEDAL_SET_CUSTOM_DATA", path: "/medal/setCustomData", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MISSION_AUTOCONFIRMMISSIONS", path: "/mission/autoConfirmMissions", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -1483,6 +1507,54 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
+            })
+        }
+    }
+
+    /// /activity/getChainLogInFinalRewards 的请求体（GetChainLogInFinalRewardsRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetChainLogInFinalRewardsRequest {
+    }
+
+    impl GetChainLogInFinalRewardsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /activity/getChainLogInReward 的请求体（GetChainLogInRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetChainLogInRewardRequest {
+        pub index: i64,
+    }
+
+    impl GetChainLogInRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: body.required_i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /activity/getOpenServerCheckInReward 的请求体（GetOpenServerCheckInRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetOpenServerCheckInRewardRequest {
+        pub index: i64,
+    }
+
+    impl GetOpenServerCheckInRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: body.required_i64(&["index"])?,
             })
         }
     }
@@ -3335,6 +3407,92 @@ pub mod request {
         }
     }
 
+    /// /invite/processInvite 的请求体（ProcessInviteRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ProcessInviteRequest {
+        pub invite_id: Option<String>,
+        pub invite_type: Option<String>,
+        pub from_uid: Option<String>,
+        pub from_idx: Option<i64>,
+        pub operate: Option<i64>,
+    }
+
+    impl ProcessInviteRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                invite_id: body.string(&["inviteId"])?,
+                invite_type: body.string(&["inviteType"])?,
+                from_uid: body.string(&["fromUid"])?,
+                from_idx: body.i64(&["fromIdx"])?,
+                operate: body.i64(&["operate"])?,
+            })
+        }
+    }
+
+    /// /invite/refreshInviteList 的请求体（InvitedRefreshRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct InvitedRefreshRequest {
+        pub invite_id: Option<String>,
+        pub invite_type: Option<String>,
+    }
+
+    impl InvitedRefreshRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                invite_id: body.string(&["inviteId"])?,
+                invite_type: body.string(&["inviteType"])?,
+            })
+        }
+    }
+
+    /// /invite/sendInvite 的请求体（InviteRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct InviteRequest {
+        pub invite_id: Option<String>,
+        pub invite_type: Option<String>,
+        pub to_uid: Option<String>,
+    }
+
+    impl InviteRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                invite_id: body.string(&["inviteId"])?,
+                invite_type: body.string(&["inviteType"])?,
+                to_uid: body.string(&["toUid"])?,
+            })
+        }
+    }
+
+    /// /invite/switchInviteAccept 的请求体（InvitedSettingRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct InvitedSettingRequest {
+        pub invite_id: Option<String>,
+        pub invite_type: Option<String>,
+        pub operate: Option<i64>,
+    }
+
+    impl InvitedSettingRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                invite_id: body.string(&["inviteId"])?,
+                invite_type: body.string(&["inviteType"])?,
+                operate: body.i64(&["operate"])?,
+            })
+        }
+    }
+
     /// /mail/getMetaInfoList 的请求体（GetMetaInfoListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetMetaInfoListRequest {
@@ -3431,6 +3589,20 @@ pub mod request {
                 sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
                 survey_mail_id_list: body.string_list(&["surveyMailIdList"])?,
             })
+        }
+    }
+
+    /// /mailCollection/getList 的请求体（MailCollectionGetListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MailCollectionGetListRequest {
+    }
+
+    impl MailCollectionGetListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
         }
     }
 
@@ -4438,6 +4610,30 @@ pub mod response {
         ])
     }
 
+    /// /activity/getChainLogInFinalRewards 的响应体（成功状态 200）。
+    pub fn activity_get_chain_log_in_final_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("rewards", Part::Json(rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/getChainLogInReward 的响应体（成功状态 200）。
+    pub fn activity_get_chain_log_in_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/getOpenServerCheckInReward 的响应体（成功状态 200）。
+    pub fn activity_get_open_server_check_in_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /background/setBackground 的响应体（成功状态 200）。
     pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -5223,6 +5419,36 @@ pub mod response {
         ])
     }
 
+    /// /invite/processInvite 的响应体（成功状态 200）。
+    pub fn invite_process_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /invite/refreshInviteList 的响应体（成功状态 200）。
+    pub fn invite_refresh_list_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /invite/sendInvite 的响应体（成功状态 200）。
+    pub fn invite_send_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /invite/switchInviteAccept 的响应体（成功状态 200）。
+    pub fn invite_switch_accept_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /mail/listMailBox 的响应体（成功状态 200）。
     pub fn list_mail_box_body(mail_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -5696,5 +5922,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 166;
+    pub const RESPONSE_COUNT: usize = 173;
 }

@@ -79,6 +79,8 @@ use persist::{
     OP_RECRUIT_BOOST, OP_RECRUIT_FINISH, OP_RECRUIT_REFRESH_TAGS,
     OP_RETRO_UNLOCK_BLOCK, OP_RETRO_TRAIL_REWARD,
     OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD, OP_CAMPAIGN_BATTLE_SWEEP,
+    OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
+    OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1175,6 +1177,47 @@ pub enum ShardRequest {
         inst_id: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #15：/activity/getChainLogInReward（WAL op=122）。
+    ActivityChainLogInReward {
+        uid: String,
+        now: i64,
+        index: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #15：/activity/getChainLogInFinalRewards（WAL op=123）。
+    ActivityChainLogInFinalRewards {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #15：/activity/getOpenServerCheckInReward（WAL op=124）。
+    ActivityOpenServerCheckInReward {
+        uid: String,
+        now: i64,
+        index: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #15：/invite/switchInviteAccept（WAL op=125）。
+    InviteSwitchAccept {
+        uid: String,
+        now: i64,
+        invite_type: String,
+        invite_id: String,
+        operate: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #15：/invite/processInvite（WAL op=126）。
+    InviteProcess {
+        uid: String,
+        now: i64,
+        invite_type: String,
+        invite_id: String,
+        from_uid: String,
+        from_idx: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #15：/mailCollection/getList（只读，取内容包邮件收藏 id 列表）。
+    MailCollectionSnapshot { reply: oneshot::Sender<ShardResult> },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -2547,6 +2590,56 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.campaign_battle_sweep(&uid, now, &stage_id, &item_id, inst_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ActivityChainLogInReward {
+                uid,
+                now,
+                index,
+                reply,
+            } => {
+                let out = worker.chain_login_reward(&uid, now, index);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ActivityChainLogInFinalRewards { uid, now, reply } => {
+                let out = worker.chain_login_final_rewards(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ActivityOpenServerCheckInReward {
+                uid,
+                now,
+                index,
+                reply,
+            } => {
+                let out = worker.open_server_checkin_reward(&uid, now, index);
+                let _ = reply.send(out);
+            }
+            ShardRequest::InviteSwitchAccept {
+                uid,
+                now,
+                invite_type,
+                invite_id,
+                operate,
+                reply,
+            } => {
+                let out = worker.invite_switch_accept(&uid, now, &invite_type, &invite_id, operate);
+                let _ = reply.send(out);
+            }
+            ShardRequest::InviteProcess {
+                uid,
+                now,
+                invite_type,
+                invite_id,
+                from_uid,
+                from_idx,
+                reply,
+            } => {
+                let out =
+                    worker.invite_process(&uid, now, &invite_type, &invite_id, &from_uid, from_idx);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailCollectionSnapshot { reply } => {
+                let out = worker.mail_collection_snapshot();
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -4459,6 +4552,205 @@ impl ShardWorker {
     }
 
     /// 模块 #13：/retro/unlockRetroBlock（WAL op=117）。
+    /// 模块 #15：/activity/getChainLogInReward（先写 WAL，再领连签当日奖励；WAL op=122）。
+    fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
+        let reward = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::chain_login_reward(&mut player.player, &package, now, index)
+                .map_err(ShardError::from)?
+        };
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "index": index })).unwrap_or_default();
+        self.log_record(now, uid, OP_CHAIN_LOGIN_REWARD, &payload);
+        tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
+        let reward_json = Self::single_item_json(reward.as_ref())?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::activity_get_chain_log_in_reward_body(
+                &reward_json,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #15：/activity/getChainLogInFinalRewards（先写 WAL，再领连签终奖；WAL op=123）。
+    fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
+        let rewards = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::chain_login_final_rewards(&mut player.player, &package, now)
+                .map_err(ShardError::from)?
+        };
+        self.log_record(now, uid, OP_CHAIN_LOGIN_FINAL_REWARDS, b"{}");
+        tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
+        let rewards_json = Self::granted_items_json(&rewards)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::activity_get_chain_log_in_final_rewards_body(
+                &rewards_json,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #15：/activity/getOpenServerCheckInReward（先写 WAL，再领累计签到；WAL op=124）。
+    fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
+        let reward = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::open_server_checkin_reward(&mut player.player, &package, now, index)
+                .map_err(ShardError::from)?
+        };
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "index": index })).unwrap_or_default();
+        self.log_record(now, uid, OP_OPEN_SERVER_CHECKIN_REWARD, &payload);
+        tracing::info!(index, claimed = reward.is_some(), "getOpenServerCheckInReward");
+        let reward_json = Self::single_item_json(reward.as_ref())?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::activity_get_open_server_check_in_reward_body(
+                &reward_json,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 单个奖励序列化（None → JSON null）。
+    fn single_item_json(item: Option<&dtnext_rules::GrantedItem>) -> Result<Vec<u8>, ShardError> {
+        match item {
+            Some(item) => serde_json::to_vec(&item.to_json())
+                .map_err(|err| ShardError::internal(err.to_string())),
+            None => Ok(b"null".to_vec()),
+        }
+    }
+
+    /// 模块 #15：/invite/switchInviteAccept（WAL op=125）。
+    fn invite_switch_accept(
+        &mut self,
+        uid: &str,
+        now: i64,
+        invite_type: &str,
+        invite_id: &str,
+        operate: i64,
+    ) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::switch_invite_accept(
+                &mut player.player,
+                invite_type,
+                invite_id,
+                operate,
+            )
+            .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "inviteType": invite_type,
+            "inviteId": invite_id,
+            "operate": operate,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_INVITE_SWITCH_ACCEPT, &payload);
+        tracing::info!(invite_type, invite_id, operate, changed, "switchInviteAccept");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::invite_switch_accept_body(0, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #15：/invite/processInvite（WAL op=126）。
+    fn invite_process(
+        &mut self,
+        uid: &str,
+        now: i64,
+        invite_type: &str,
+        invite_id: &str,
+        from_uid: &str,
+        from_idx: i64,
+    ) -> ShardResult {
+        let removed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::process_invite(
+                &mut player.player,
+                invite_type,
+                invite_id,
+                from_uid,
+                from_idx,
+            )
+            .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "inviteType": invite_type,
+            "inviteId": invite_id,
+            "fromUid": from_uid,
+            "fromIdx": from_idx,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_INVITE_PROCESS, &payload);
+        tracing::info!(invite_type, invite_id, from_uid, from_idx, removed, "processInvite");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::invite_process_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #15：/mailCollection/getList（只读；返回内容包里的邮件收藏 id 列表）。
+    fn mail_collection_snapshot(&self) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法读取邮件收藏"))?;
+        let mut collections: Vec<serde_json::Value> = Vec::new();
+        if let Some(root) =
+            package.root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+        {
+            if let Some(archive) = root.table("MailArchiveData") {
+                if let Some(list) = archive.list("MailArchiveInfoDict") {
+                    for index in 0..list.len() {
+                        let Some(entry) = list.table(index) else {
+                            continue;
+                        };
+                        let Some(key) = entry.str("Key") else {
+                            continue;
+                        };
+                        if !key.is_empty() {
+                            collections.push(serde_json::Value::String(key.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        tracing::info!(count = collections.len(), "getMailCollectionList");
+        let body = serde_json::to_vec(&serde_json::json!({
+            "collections": collections,
+            "extra": Vec::<serde_json::Value>::new(),
+        }))
+        .map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(body),
+            gzip: false,
+        })
+    }
+
     /// 奖励列表序列化（响应里的 items 字段）。
     fn granted_items_json(items: &[dtnext_rules::GrantedItem]) -> Result<Vec<u8>, ShardError> {
         let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
@@ -7831,6 +8123,123 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay battleSweep failed; skipping"
+                );
+            }
+        }
+        OP_CHAIN_LOGIN_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let index = payload
+                .get("index")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            if let Err(err) =
+                dtnext_rules::chain_login_reward(state, &**package, record.ts, index)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getChainLogInReward failed; skipping"
+                );
+            }
+        }
+        OP_CHAIN_LOGIN_FINAL_REWARDS => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::chain_login_final_rewards(state, &**package, record.ts)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getChainLogInFinalRewards failed; skipping"
+                );
+            }
+        }
+        OP_OPEN_SERVER_CHECKIN_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let index = payload
+                .get("index")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            if let Err(err) =
+                dtnext_rules::open_server_checkin_reward(state, &**package, record.ts, index)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getOpenServerCheckInReward failed; skipping"
+                );
+            }
+        }
+        OP_INVITE_SWITCH_ACCEPT => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let invite_type = payload
+                .get("inviteType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let invite_id = payload
+                .get("inviteId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let operate = payload
+                .get("operate")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            if let Err(err) =
+                dtnext_rules::switch_invite_accept(state, invite_type, invite_id, operate)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay switchInviteAccept failed; skipping"
+                );
+            }
+        }
+        OP_INVITE_PROCESS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let invite_type = payload
+                .get("inviteType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let invite_id = payload
+                .get("inviteId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let from_uid = payload
+                .get("fromUid")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let from_idx = payload
+                .get("fromIdx")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1);
+            if let Err(err) = dtnext_rules::process_invite(
+                state, invite_type, invite_id, from_uid, from_idx,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay processInvite failed; skipping"
                 );
             }
         }

@@ -2931,6 +2931,132 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::MailCollectionGetList => {
+            let Some(_req) =
+                dtnext_contract::request::MailCollectionGetListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailCollectionSnapshot {
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityGetChainLogInReward => {
+            let Some(req) =
+                dtnext_contract::request::GetChainLogInRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::ActivityChainLogInReward {
+                    uid: uid_for_shard,
+                    now,
+                    index: req.index,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityGetChainLogInFinalRewards => {
+            let Some(_req) =
+                dtnext_contract::request::GetChainLogInFinalRewardsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::ActivityChainLogInFinalRewards {
+                    uid: uid_for_shard,
+                    now,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityGetOpenServerCheckInReward => {
+            let Some(req) =
+                dtnext_contract::request::GetOpenServerCheckInRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::ActivityOpenServerCheckInReward {
+                    uid: uid_for_shard,
+                    now,
+                    index: req.index,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::InviteRefreshList => {
+            let Some(_req) =
+                dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 客户端 refresh 的响应类型只带增量，不回邀请列表。
+            Ok(json_ok(dtnext_contract::response::invite_refresh_list_body(
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::InviteSend => {
+            let Some(_req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(dtnext_contract::response::invite_send_body(
+                0,
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
+        }
+        Handler::InviteProcess => {
+            let Some(req) = dtnext_contract::request::ProcessInviteRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteProcess {
+                uid: uid_for_shard,
+                now,
+                invite_type: req.invite_type.unwrap_or_default(),
+                invite_id: req.invite_id.unwrap_or_default(),
+                from_uid: req.from_uid.unwrap_or_default(),
+                from_idx: req.from_idx.unwrap_or(-1),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::InviteSwitchAccept => {
+            let Some(req) =
+                dtnext_contract::request::InvitedSettingRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteSwitchAccept {
+                uid: uid_for_shard,
+                now,
+                invite_type: req.invite_type.unwrap_or_default(),
+                invite_id: req.invite_id.unwrap_or_default(),
+                operate: req.operate.unwrap_or(0),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::BattleSweep => {
             let Some(req) = dtnext_contract::request::CampaignSweepRequest::parse(&body).ok()
             else {
