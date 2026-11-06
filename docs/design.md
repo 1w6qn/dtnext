@@ -1352,6 +1352,16 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `OP_INVITE_SWITCH_ACCEPT=125`、`OP_INVITE_PROCESS=126`。
 > 已知取舍：开服签到 V3（长签/里程碑/礼包）不属于这 3 个端点；`fullOpen` 只做结构占位；连签与累计签到共用一个日键，
 > 跨多日登录只补一天（与参考实现一致）。
+> **第六十六切片（陷阱队 / 演出剧情 / 遥测与管理 stub / 矢量突破赛季记录，6 端点）**：`/templateTrap/setTrapSquad` 写
+> `templateTrap.domains[id].squad`，缺参或存档已建模 `domains` 但缺该领域时回 `{result:1, ...player.delta}`（不建脏键）；
+> `/performanceStory/startStory` 的合法 id = `display_meta_table.StoryVariantData` 中 `Template` 以 `PerformanceStory`
+> 开头的变体键与 `StoryId`（未登记 400），写 `performanceStory.unlock[id]=1`；`/survey/startSurvey`、`/admin/cheat`、
+> `/admin/getVersion` 为遥测/管理目录的 stub（plain，恒 `{}` / `{status:0,result:0}`）；`/vecBreakV2/getSeasonRecord` 只读投影
+> 当前赛季（`TypeActVecBreakV2Data` 中 `BasicInfo.StartTime` 最大者，实测 act3break）的 32 关状态（核心突破 12 + 全力以赴 4
+> + 特别战线 16）、已通关的最高核心突破层与 `activity.VEC_BREAK_V2` 的 `activatedBuff/bestShowTs/squads`。陷阱队与演出剧情
+> 都整分区读改写（嵌套对象在状态层是 Raw 叶子），同值写入不产生 delta 也不写 WAL；新增 WAL `OP_TEMPLATE_TRAP_SET_SQUAD=127`、
+> `OP_PERFORMANCE_STORY_START=128`。取舍：admin/cheat 只保证路径可达、不执行作弊；赛季记录每次请求遍历内容包嵌套 dict（未缓存），
+> release p50 1.80ms。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

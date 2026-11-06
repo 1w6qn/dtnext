@@ -1018,3 +1018,7 @@ pub const OP_OPEN_SERVER_CHECKIN_REWARD: u16 = 124;
 pub const OP_INVITE_SWITCH_ACCEPT: u16 = 125;
 /// 邀请：处理（删除）一条邀请（payload {inviteType, inviteId, fromUid, fromIdx}）。
 pub const OP_INVITE_PROCESS: u16 = 126;
+/// 陷阱队：设置领域队伍（payload {trapDomainId, trapSquad}）。
+pub const OP_TEMPLATE_TRAP_SET_SQUAD: u16 = 127;
+/// 演出剧情：开始（解锁；payload {storyId}）。
+pub const OP_PERFORMANCE_STORY_START: u16 = 128;

@@ -3057,6 +3057,70 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::TemplateTrapSetTrapSquad => {
+            let Some(req) =
+                dtnext_contract::request::SetTemplateTrapRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TemplateTrapSetSquad {
+                uid: uid_for_shard,
+                now,
+                trap_domain_id: req.trap_domain_id,
+                trap_squad: req.trap_squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::PerformanceStoryStartStory => {
+            let Some(req) = dtnext_contract::request::PerformanceStoryRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PerformanceStoryStart {
+                uid: uid_for_shard,
+                now,
+                story_id: req.story_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SurveyStartSurvey => {
+            let Some(_req) = dtnext_contract::request::StartSurveyRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(b"{}".to_vec()))
+        }
+        Handler::AdminCheat => {
+            let Some(_req) = dtnext_contract::request::CheatRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(br#"{"status":0,"result":0}"#.to_vec()))
+        }
+        Handler::AdminGetVersion => Ok(json_ok(br#"{"status":0,"result":0}"#.to_vec())),
+        Handler::VecBreakV2GetSeasonRecord => {
+            let Some(_req) =
+                dtnext_contract::request::VecBreakV2SeasonRecordRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakSeasonRecord {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::BattleSweep => {
             let Some(req) = dtnext_contract::request::CampaignSweepRequest::parse(&body).ok()
             else {
