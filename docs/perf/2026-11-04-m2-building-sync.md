@@ -3174,3 +3174,58 @@ act16mini trailRewards、flags=1、gold +5000 / CARD_EXP +5 / MATERIAL +2、家�
   不是裸 `read_story_body`（含 quest 的 `quest_*` 同理），按函数短名直写会 E0425。
 - **奖励类型缺口**：`grant_rewards` 对 `CHAR` 仍 warn 跳过、`PLAYER_AVATAR` 落 inventory，试玩奖励里混有这两类时
   响应 items 会少一项 / avatar 进度写进 inventory（与本项目其它发奖路径一致，等 charBuild 与 avatar 域接上再统一）。
+
+## 第六十切片：charBuild 收尾 4 端点（异格任务 / 密录 / 专精别名）
+
+范围：`/charBuild/getSpCharMissionReward`、`/charBuild/addonStory/unlock`、`/charBuild/upgradeSpecialization`、
+`/charBuild/completeUpgradeSpecialization`。后两个与 `/building/*` 同语义，只是服务码不同，net 直接复用既有
+`ShardRequest::UpgradeSpecialization` / `CompleteUpgradeSpecialization`，没有新增 WAL。
+
+### 1. 实现
+
+| 层 | 改动 |
+| --- | --- |
+| 规则层 | 新文件 `crates/dtnext-rules/src/sp_char.rs`：`get_sp_char_mission_reward`（任务定位 / 已领 / `EVOLVE_PHASE` 条件 / 写 `troop.charMission` / 发奖）、`addon_story_unlock`（密录归属 + 持有 + `AWAKE` + `FAVOR` → 写 `troop.addon` 与 `medal.medals`，回勋章 id） |
+| 内容包读取 | `char_meta_table` 根类 `clz_Torappu_CharMetaTable` 的 `SpCharMissions`（两层 `vec<{Key,Value}>`）、`handbook_info_table.HandbookDict` → `HandbookAvgList` → `UnlockParam`（`clz_Torappu_HandbookUnlockParam`，字符串字段）、`favor_table.FavorFrames`（201 帧）、`medal_table.MedalList` |
+| shard | `OP_SP_CHAR_MISSION_REWARD=108`、`OP_ADDON_STORY_UNLOCK=109`；各 1 个 `ShardRequest` 变体 + `ShardWorker` 方法（先写 WAL 再结算）+ `PlayerWorker` 响应 + `apply_record` 重放分支 |
+| net | 4 个 handler；异格任务 / 密录各直连微服务，专精别名复用既有请求 |
+
+### 2. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，37 项全绿）
+
+种子：真实存档副本，仅把 `char_1011_lava2` 的 `evolvePhase` 置 2、`char_211_adnach` 的 `favorPoint` 置 0
+（覆盖 `EVOLVE_PHASE` 通过 / `FAVOR` 失败两侧边界）。
+
+| 场景 | 结果 |
+| --- | --- |
+| `char_121_lava/mission_1` | items CARD_EXP×60 + GOLD×25000，gold 5,729,506 → 5,754,506、inventory 2002 2096，`troop.charMission` 写 2 |
+| `char_1011_lava2/mission_1`（精英化条件） | items MATERIAL×4 + CARD_EXP×80 + GOLD×80000，gold → 5,834,506、2003 → 192、30093 → 30 |
+| `char_1027_greyy2/mission_0` | `EVOLVE_PHASE`（精2 Lv1）通过，标记写 2、gold → 5,864,506 |
+| 重复 / 已领 / 未知任务 / 精英化不足 | 400（`任务奖励已领取` / `异格干员任务不存在` / `未满足异格干员任务条件`） |
+| `char_122_beagle/story_beagle_set_1` | `rewards:null`、`pushMessage:[{path:"medalFinish",payload:{idList:["medal_story_beagle_1"]}}]`、addon story `{fts,rts}=1700000000`、勋章 `rts=-1` |
+| 重复解锁 | 200、delta 为空（写全同值）、仍回同一勋章（与参考实现一致） |
+| 未知密录 / 未持有干员 / 精英化不足 / 信赖不足 | 400（四种文案） |
+| charBuild 专精别名 | 即时专一（`skills[2].specializeLevel=1`、`state=0`）、无训练时完成 200 空增量、已满级空增量 |
+| 畸形体 / 无 secret | 400 / 401 |
+
+崩溃重放：kill -9 后同 WAL 重启（`pending_records=17`），18 项重放断言全绿——三处 `troop.charMission` 标记、
+`troop.addon.char_122_beagle.story`、`medal.medals.medal_story_beagle_1`、`troop.chars.253.skills[2].specializeLevel=1`、
+gold 5,864,506、inventory `2002/2003/30093`；重复调用仍空增量。7 条 replay 告警全部是原始请求本应失败的记录
+（重复领 / 未知任务 / 条件不足 / 未知密录 / 未持有 / 信赖不足 / 精英化不足）——WAL 先于规则校验写入属既有设计。
+
+### 3. 端点延迟（release + Node fetch，40 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/charBuild/getSpCharMissionReward` | 0.64ms | 1.33ms |
+| `/charBuild/addonStory/unlock` | 0.97ms | 1.47ms |
+| `/charBuild/upgradeSpecialization` | 0.69ms | 0.94ms |
+| `/charBuild/completeUpgradeSpecialization` | 0.62ms | 0.86ms |
+
+### 4. 取舍与教训
+
+- **全局 map 的键**：`troop.charMission` 与 `troop.addon` 都是 troop 下的全局对象、按 charId 键，不是干员实例里的字段；
+  重放断言按 `troop.chars[instId].charMission` 读会全空（本次验证踩过一次，脚本改正后 18/18）。
+- **`Param` 是字符串数组**：`clz_Torappu_SpCharMissionData.Param` 为 `vec<string>`，要按 `List::str(i)` 逐项解析；
+  `HandbookUnlockParam` 的 `UnlockParam1/2/3` 同样是字符串。
+- **密录勋章可能不存在**：`medal_table` 里部分密录没有对应 `CharStoryUnlock` 勋章，此时只写 addon、响应 `pushMessage` 为空数组。
+- **`CHAR` 奖励缺口**：异格任务奖励里若有 `CHAR` 类型仍按既有策略跳过（未实现干员入队），与本项目其它发奖路径一致。
