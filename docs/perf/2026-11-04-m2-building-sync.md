@@ -3049,3 +3049,72 @@ kill -9 后保留同一 WAL 重启：`recovered shard state pending_records=28`�
 - `unlockStageFog` 与参考实现一致保持 no-op（客户端在本地维护迷雾），不写 WAL。
 - 契约坑：`string-or-number` 字段不能标 `required`（生成器报 `required string-or-number field is not supported`），
   改成 `required:false` + handler 手工校验缺失回 400。
+
+## 第五十八切片：保险库 / 勋章 / 名片 / 签到 / 团队收集（10 端点）
+
+范围：`/reslock/{lockInventory,unlockInventory,lockConsumable,unlockConsumable}`、`/medal/{rewardMedal,setCustomData}`、
+`/businessCard/{editNameCard,getOtherPlayerNameCard}`、`/user/{checkIn,receiveTeamCollectionReward}`；契约 140 → 150 端点，
+服务码覆盖 139 → 149（reslock 4/4、medal 2/2、businessCard 2/2、user 11/23）。
+
+### 1. 实现要点
+
+| 端点 | 规则层 | 许可/校验 | 写入 |
+| --- | --- | --- | --- |
+| lockInventory / unlockInventory | `reslock.rs` | `CanReslock` 仅锁入时校验 | `inventory` ↔ `reslock.inventory` |
+| lockConsumable / unlockConsumable | `reslock.rs` | 同上 + 实例存在 | `consumable[item][inst].count` ↔ `reslock.consumable` |
+| rewardMedal | `medal.rs` | 拥有/未领/完成/奖励组 | `medal.medals[id].rts=now` + 发奖 |
+| setCustomData | `medal.rs` | index 1..999、布局归一化 | `medal.custom.{currentIndex,customs[index]}` |
+| editNameCard | `business_card.rs` | 皮肤/组件白名单 | `nameCardStyle.{componentOrder,skin.selected,misc}` |
+| getOtherPlayerNameCard | 社交名片缓存 | uid 非空 | 无 |
+| checkIn | `checkin.rs` | 签到组窗口 + 惰性日/月刷新 | `status.gold` 等 + `checkIn.*` |
+| receiveTeamCollectionReward | `checkin.rs` | 势力信赖合计 ≥ 门槛 | `collectionReward.team[id]=1` + 发奖 |
+
+WAL：`OP_RESLOCK=96`（payload `{op,itemId,instId?,count}`）、`OP_MEDAL_REWARD=97`、`OP_MEDAL_SET_CUSTOM=98`、
+`OP_EDIT_NAME_CARD=99`、`OP_CHECK_IN=100`、`OP_TEAM_COLLECTION_REWARD=101`；`net` 层不依赖 `dtnext-rules`，
+`ReslockKind` 由 `dtnext-shard` re-export。
+
+### 2. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，57 项全绿）
+
+| 场景 | 结果 |
+| --- | --- |
+| lock/unlock inventory（`p_char_1014_nearl2`） | `inventory` 1 ↔ 0、`reslock.inventory` 0 ↔ 1；余额不足 400「物品不足」 |
+| 锁入不可存物品 / 未知物品 | 400「该物品不可存入保险库」「物品不存在」 |
+| lock/unlock consumable（`randomMaterial_1#14`） | count 5 ↔ 3、`reslock.consumable` 0 ↔ 2；超量 400、未知实例 400 |
+| rewardMedal（`medal_player_recruitcount_03`） | 发 `voucher_recruitR5_pick2`（type 28 → `consumable[""].count`）、`rts=1700000000`；重复/未完成/未知勋章/未知组空增量 |
+| setCustomData | 缺省 index 1 写入、字符串布局解析、index 3 归一化、`index 0` 400 |
+| editNameCard | 皮肤 `nc_sandbox_1 → nc_rhodes_default`、组件 `["module_sign"]`、misc 写入；未知皮肤/组件 400；flag 0 与 null 形状空增量 |
+| getOtherPlayerNameCard（uid 1002） | 返回 `uid=1002` 与完整 `nameCardStyle`；空 uid 400 |
+| checkIn | 首档 `4001`（GOLD）×2000、`canCheckIn 0`、历史 1、`checkInRefreshDay=19676`；重复空增量 |
+| receiveTeamCollectionReward | 发 `furni_team001_odaA4_boardGameTable_01` + 标记；重复/未知空增量 |
+| 畸形体 / 无 secret | 400 / 401 |
+
+崩溃重放：kill -9 后同 WAL 重启 `pending_records=47`，14 项重放断言全绿（重复调用仍空增量）；仅 4 条原始请求
+本应失败的 replay 告警。次日惰性重置：把 `frozen_time` 推到 1700086400 复用同一 WAL 重启，首次请求领第 2 档
+（`2001` CARD_EXP ×10、index 1、历史 2、`checkInRefreshDay` 19676 → 19677）10 项全绿。
+
+团队收集门槛边界用临时规则层探针：单一 action4 干员（`char_502_nblade`）信赖 399 → 空增量且不落标记；400 → 发家具并标记。
+
+### 3. 端点延迟（release + Node fetch，30 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/reslock/lockInventory`（与 unlock 交替） | 0.72ms | 1.25ms |
+| `/reslock/lockConsumable`（与 unlock 交替） | 0.60ms | 0.77ms |
+| `/medal/rewardMedal` | 0.50ms | 0.86ms |
+| `/medal/setCustomData` | 0.54ms | 1.04ms |
+| `/businessCard/editNameCard` | 0.46ms | 0.70ms |
+| `/businessCard/getOtherPlayerNameCard` | 0.37ms | 0.52ms |
+| `/user/checkIn` | 0.53ms | 1.15ms |
+| `/user/receiveTeamCollectionReward` | 0.47ms | 0.75ms |
+
+### 4. 取舍与教训
+
+- **无事件总线 → 惰性刷新**：签到日/月重置改为请求时按 `checkInRefreshDay` 触发（官方日界 UTC+8 04:00），
+  存档多一个客户端会忽略的字段；代价是玩家不登录时不提前翻页，下次登录首个请求补齐。
+- **consumable 计数必须写标量叶子**：`reslock.consumable` 用整分区读改写，但 consumable 本体只改
+  `consumable[item][inst].count`，避免整桶 `Value::Object` 落成 Raw 叶子导致后续按实例路径读取失败。
+- **勋章奖励类型 28（VOUCHER_PICK）落 consumable 而非 inventory**：验证时先按 inventory 断言失败，
+  实际入账在 `consumable[id][""].count`；这类「类型决定落桶」的断言要先查 `item_type` 映射。
+- **editNameCard 的 content 形状**：客户端传 `{skinId|component|misc}` 三选一（非对应模式给 null），
+  规则层形状不符返回「不写」而不是 4xx；只有未知 id 才 400。
+- 契约坑沿用：`net` crate 不依赖 `dtnext-rules`，新增枚举要由 `dtnext-shard` re-export。

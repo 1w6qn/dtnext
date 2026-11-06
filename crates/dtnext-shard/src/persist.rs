@@ -931,3 +931,22 @@ pub const OP_GET_COW_LEVEL_REWARD: u16 = 94;
 
 /// 模块 #8：/quest/getMainlineRecordRewards（payload = {stageIds:[...]}，ts=请求 now）。
 pub const OP_GET_MAINLINE_RECORD_REWARDS: u16 = 95;
+
+/// 模块 #9：保险库存取（payload = {op,itemId,instId?,count}；op 取 lockInventory /
+/// unlockInventory / lockConsumable / unlockConsumable 四值）。
+pub const OP_RESLOCK: u16 = 96;
+
+/// 模块 #9：/medal/rewardMedal（payload = {medalId,group}，ts=请求 now）。
+pub const OP_MEDAL_REWARD: u16 = 97;
+
+/// 模块 #9：/medal/setCustomData（payload = {index,data}）。
+pub const OP_MEDAL_SET_CUSTOM: u16 = 98;
+
+/// 模块 #9：/businessCard/editNameCard（payload = {flag,content}）。
+pub const OP_EDIT_NAME_CARD: u16 = 99;
+
+/// 模块 #9：/user/checkIn（payload 为空，ts=请求 now）。
+pub const OP_CHECK_IN: u16 = 100;
+
+/// 模块 #9：/user/receiveTeamCollectionReward（payload = {rewardId}，ts=请求 now）。
+pub const OP_TEAM_COLLECTION_REWARD: u16 = 101;

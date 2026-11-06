@@ -5,7 +5,9 @@
 
 pub mod accrue;
 pub mod char_growth;
+pub mod business_card;
 pub mod char_ops;
+pub mod checkin;
 pub mod char_rotation;
 pub mod clue;
 pub mod diy;
@@ -19,11 +21,13 @@ pub mod housing;
 pub mod item;
 pub mod labor;
 pub mod manufacture;
+pub mod medal;
 pub mod meeting_board;
 pub mod mission;
 pub mod mood;
 pub mod preset;
 pub mod quest;
+pub mod reslock;
 pub mod reset;
 pub mod resource_points;
 pub mod room;
@@ -46,7 +50,14 @@ pub use diy::{
     change_diy_solution, save_diy_preset_solution, upgrade_diy_level, ChangeDiyOutcome, DiyLevelOutcome,
     SavePresetOutcome,
 };
+pub use business_card::{edit_name_card, NameCardKind};
+pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
+pub use medal::{normalize_custom_layout, reward_medal, set_custom_data};
+pub use reslock::{
+    apply_reslock, assert_reslockable, lock_consumable, lock_inventory, unlock_consumable,
+    unlock_inventory, ReslockKind,
+};
 pub use mission::{
     auto_confirm_missions, confirm_mission, confirm_mission_group, confirm_mission_list,
     confirm_multi_group_missions, daily_reward_group, exchange_mission_rewards, load_group,

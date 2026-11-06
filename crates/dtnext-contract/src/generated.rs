@@ -170,6 +170,10 @@ pub enum Handler {
     WorkshopDecomposition,
     /// `workshop-synthesis`
     WorkshopSynthesis,
+    /// `business-card-edit-name-card`
+    BusinessCardEditNameCard,
+    /// `business-card-get-other-player-name-card`
+    BusinessCardGetOtherPlayerNameCard,
     /// `change-mark-star`
     ChangeMarkStar,
     /// `batch-set-char-voice-lan`
@@ -230,6 +234,10 @@ pub enum Handler {
     ReceiveMail,
     /// `remove-all-received-mail`
     RemoveAllReceivedMail,
+    /// `medal-reward-medal`
+    MedalRewardMedal,
+    /// `medal-set-custom-data`
+    MedalSetCustomData,
     /// `auto-confirm-missions`
     AutoConfirmMissions,
     /// `confirm-mission`
@@ -266,6 +274,14 @@ pub enum Handler {
     QuestUnlockHideStage,
     /// `quest-unlock-stage-fog`
     QuestUnlockStageFog,
+    /// `reslock-lock-consumable`
+    ReslockLockConsumable,
+    /// `reslock-lock-inventory`
+    ReslockLockInventory,
+    /// `reslock-unlock-consumable`
+    ReslockUnlockConsumable,
+    /// `reslock-unlock-inventory`
+    ReslockUnlockInventory,
     /// `set-low-power`
     SetLowPower,
     /// `delete-friend`
@@ -304,8 +320,12 @@ pub enum Handler {
     ChangeResume,
     /// `change-secretary`
     ChangeSecretary,
+    /// `user-check-in`
+    UserCheckIn,
     /// `exchange-diamond-shard`
     ExchangeDiamondShard,
+    /// `user-receive-team-collection-reward`
+    UserReceiveTeamCollectionReward,
     /// `use-item`
     UseItem,
     /// `use-items`
@@ -336,7 +356,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 140;
+pub const ENDPOINT_COUNT: usize = 150;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -408,6 +428,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/visitBuilding", path: "/building/visitBuilding", method: Method::Post, request: Some("BuildingVisitBuildingRequest"), response: "BuildingVisitBuildingResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::VisitBuilding), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/workshopDecomposition", path: "/building/workshopDecomposition", method: Method::Post, request: Some("BuildingWorkshopDecompositionRequest"), response: "BuildingWorkshopDecompositionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopDecomposition), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/businessCard/editNameCard", path: "/businessCard/editNameCard", method: Method::Post, request: Some("EditNameCardRequest"), response: "EditNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardEditNameCard), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/businessCard/getOtherPlayerNameCard", path: "/businessCard/getOtherPlayerNameCard", method: Method::Post, request: Some("GetOtherPlayerNameCardRequest"), response: "GetOtherPlayerNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardGetOtherPlayerNameCard), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/batchSetCharVoiceLan", path: "/charBuild/batchSetCharVoiceLan", method: Method::Post, request: Some("BatchSetCharVoiceLanRequest"), response: "BatchSetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchSetCharVoiceLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/boostPotential", path: "/charBuild/boostPotential", method: Method::Post, request: Some("BoostPotentialRequest"), response: "BoostPotentialResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BoostPotential), auth: true, client_surface: true, client_types: false },
@@ -438,6 +460,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/mail/receiveAllMail", path: "/mail/receiveAllMail", method: Method::Post, request: Some("ReceiveAllMailRequest"), response: "ReceiveAllMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveAllMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/receiveMail", path: "/mail/receiveMail", method: Method::Post, request: Some("ReceiveMailRequest"), response: "ReceiveMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/removeAllReceivedMail", path: "/mail/removeAllReceivedMail", method: Method::Post, request: Some("RemoveAllRecievedMailRequest"), response: "RemoveAllRecievedMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RemoveAllReceivedMail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/medal/rewardMedal", path: "/medal/rewardMedal", method: Method::Post, request: Some("RewardMedalRequest"), response: "RewardMedalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MedalRewardMedal), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/medal/setCustomData", path: "/medal/setCustomData", method: Method::Post, request: Some("MedalSetCustomDataRequest"), response: "MedalSetCustomDataResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MedalSetCustomData), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMission", path: "/mission/confirmMission", method: Method::Post, request: Some("ConfirmMissionRequest"), response: "ConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMission), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/mission/confirmMissionGroup", path: "/mission/confirmMissionGroup", method: Method::Post, request: Some("ConfirmMissionGroupRequest"), response: "ConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmMissionGroup), auth: true, client_surface: true, client_types: true },
@@ -456,6 +480,10 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/quest/squadFormation", path: "/quest/squadFormation", method: Method::Post, request: Some("SquadFormationRequest"), response: "SquadFormationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestSquadFormation), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/unlockHideStage", path: "/quest/unlockHideStage", method: Method::Post, request: Some("UnlockHideStageRequest"), response: "UnlockHideStageResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestUnlockHideStage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/unlockStageFog", path: "/quest/unlockStageFog", method: Method::Post, request: Some("UnlockStageFogRequest"), response: "UnlockStageFogResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestUnlockStageFog), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/reslock/lockConsumable", path: "/reslock/lockConsumable", method: Method::Post, request: Some("ReslockLockConsumableRequest"), response: "ReslockLockConsumableResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockLockConsumable), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/reslock/lockInventory", path: "/reslock/lockInventory", method: Method::Post, request: Some("ReslockLockInventoryRequest"), response: "ReslockLockInventoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockLockInventory), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/reslock/unlockConsumable", path: "/reslock/unlockConsumable", method: Method::Post, request: Some("ReslockUnlockConsumableRequest"), response: "ReslockUnlockConsumableResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockUnlockConsumable), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/reslock/unlockInventory", path: "/reslock/unlockInventory", method: Method::Post, request: Some("ReslockUnlockInventoryRequest"), response: "ReslockUnlockInventoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockUnlockInventory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
@@ -475,7 +503,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeResume", path: "/user/changeResume", method: Method::Post, request: Some("ChangeResumeRequest"), response: "ChangeResumeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeResume), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeSecretary", path: "/user/changeSecretary", method: Method::Post, request: Some("ChangeSecretaryRequest"), response: "ChangeSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeSecretary), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/checkIn", path: "/user/checkIn", method: Method::Post, request: Some("CheckInRequest"), response: "CheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserCheckIn), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/exchangeDiamondShard", path: "/user/exchangeDiamondShard", method: Method::Post, request: Some("ExchangeDiamondShardRequest"), response: "ExchangeDiamondShardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ExchangeDiamondShard), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/receiveTeamCollectionReward", path: "/user/receiveTeamCollectionReward", method: Method::Post, request: Some("ReceiveTeamCollectionRewardRequest"), response: "ReceiveTeamCollectionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserReceiveTeamCollectionReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useItems", path: "/user/useItems", method: Method::Post, request: Some("UseItemsRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItems), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useRenameCard", path: "/user/useRenameCard", method: Method::Post, request: Some("UseRenameCardRequest"), response: "UseRenameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseRenameCard), auth: true, client_surface: true, client_types: true },
@@ -618,8 +648,8 @@ pub mod surface {
         ServiceCode { code: "SOCIAL_VISIT_BUILDING", path: "/building/visitBuilding", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_WORKSHOP_FURN_DECOMPOSITE", path: "/building/workshopDecomposition", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_WORKSHOP_SYNTHESIS", path: "/building/workshopSynthesis", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "EDIT_NAME_CARD", path: "/businessCard/editNameCard", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "GET_OTHER_PLAYER_NAME_CARD", path: "/businessCard/getOtherPlayerNameCard", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "EDIT_NAME_CARD", path: "/businessCard/editNameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "GET_OTHER_PLAYER_NAME_CARD", path: "/businessCard/getOtherPlayerNameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_BATTLE_FINISH", path: "/campaignV2/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "CAMP_BATTLE_START", path: "/campaignV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "CAMP_BATTLE_SWEEP", path: "/campaignV2/battleSweep", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -704,8 +734,8 @@ pub mod surface {
         ServiceCode { code: "RECEIVE_MAIL", path: "/mail/receiveMail", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REMOVE_ALL_RECEIVED_MAIL", path: "/mail/removeAllReceivedMail", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "MAIL_ARCHIVE_GET_LIST", path: "/mailCollection/getList", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "MEDAL_REWARD_REQUEST", path: "/medal/rewardMedal", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "MEDAL_SET_CUSTOM_DATA", path: "/medal/setCustomData", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "MEDAL_REWARD_REQUEST", path: "/medal/rewardMedal", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "MEDAL_SET_CUSTOM_DATA", path: "/medal/setCustomData", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MISSION_AUTOCONFIRMMISSIONS", path: "/mission/autoConfirmMissions", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "MISSION_CONFIRMMISSION", path: "/mission/confirmMission", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "MISSION_CONFIRMMISSIONGROUP", path: "/mission/confirmMissionGroup", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -738,10 +768,10 @@ pub mod surface {
         ServiceCode { code: "RECAL_RUNE_BATTLE_FINISH", path: "/recalRune/battleFinish", kind: MatchKind::Segment, refs: 1, implemented: false },
         ServiceCode { code: "RECAL_RUNE_BATTLE_START", path: "/recalRune/battleStart", kind: MatchKind::Segment, refs: 1, implemented: false },
         ServiceCode { code: "RECAL_RUNE_SEASON_REWARD", path: "/recalRune/gainSeasonReward", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "ITEM_REPO_LOCK_CONSUMABLE", path: "/reslock/lockConsumable", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ITEM_REPO_LOCK_INVENTORY", path: "/reslock/lockInventory", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ITEM_REPO_UNLOCK_CONSUMABLE", path: "/reslock/unlockConsumable", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ITEM_REPO_UNLOCK_INVENTORY", path: "/reslock/unlockInventory", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ITEM_REPO_LOCK_CONSUMABLE", path: "/reslock/lockConsumable", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ITEM_REPO_LOCK_INVENTORY", path: "/reslock/lockInventory", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ITEM_REPO_UNLOCK_CONSUMABLE", path: "/reslock/unlockConsumable", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ITEM_REPO_UNLOCK_INVENTORY", path: "/reslock/unlockInventory", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "RETRO_PASS_REWARD", path: "/retro/getRetroPassReward", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "RETRO_TRAIL_REWARDGET", path: "/retro/getRetroTrailReward", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "RETRO_UNLOCK", path: "/retro/unlockRetroBlock", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -869,11 +899,11 @@ pub mod surface {
         ServiceCode { code: "CHANGE_RESUME", path: "/user/changeResume", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_SECRETARY", path: "/user/changeSecretary", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_USER_CHECK_ID_CARD", path: "/user/checkIdCard", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "CHECKIN_HOME", path: "/user/checkIn", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CHECKIN_HOME", path: "/user/checkIn", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "DIAMOND_EXCHANGE", path: "/user/exchangeDiamondShard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_LOGIN_BY_PWD", path: "/user/login", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SDK_LOGIN_BY_SMS", path: "/user/loginBySmsCode", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "RECEIVE_TEAMCOLLECTION_REWARD", path: "/user/receiveTeamCollectionReward", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "RECEIVE_TEAMCOLLECTION_REWARD", path: "/user/receiveTeamCollectionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_USER_REGISTER", path: "/user/register", kind: MatchKind::Segment, refs: 1, implemented: false },
         ServiceCode { code: "SDK_SEND_SMS_CODE", path: "/user/sendSmsCode", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "SDK_UPDATE_AGREEMENT", path: "/user/updateAgreement", kind: MatchKind::Loose, refs: 1, implemented: false },
@@ -2503,6 +2533,42 @@ pub mod request {
         }
     }
 
+    /// /businessCard/editNameCard 的请求体（EditNameCardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EditNameCardRequest {
+        pub flag: Option<i64>,
+        pub content: serde_json::Value,
+    }
+
+    impl EditNameCardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                flag: body.i64(&["flag"])?,
+                content: body.json(&["content"])?,
+            })
+        }
+    }
+
+    /// /businessCard/getOtherPlayerNameCard 的请求体（GetOtherPlayerNameCardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetOtherPlayerNameCardRequest {
+        pub uid: String,
+    }
+
+    impl GetOtherPlayerNameCardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                uid: body.required_string(&["uid", "id"])?,
+            })
+        }
+    }
+
     /// /char/changeMarkStar 的请求体（ChangeMarkStarRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeMarkStarRequest {
@@ -3059,6 +3125,44 @@ pub mod request {
         }
     }
 
+    /// /medal/rewardMedal 的请求体（RewardMedalRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RewardMedalRequest {
+        pub medal_id: String,
+        pub group: String,
+    }
+
+    impl RewardMedalRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                medal_id: body.required_string(&["medalId"])?,
+                group: body.required_string(&["group"])?,
+            })
+        }
+    }
+
+    /// /medal/setCustomData 的请求体（MedalSetCustomDataRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MedalSetCustomDataRequest {
+        pub index: Option<String>,
+        pub data: serde_json::Value,
+    }
+
+    impl MedalSetCustomDataRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: body.string(&["index"])?,
+                data: body.json(&["data"])?,
+            })
+        }
+    }
+
     /// /mission/autoConfirmMissions 的请求体（AutoConfirmMissionsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoConfirmMissionsRequest {
@@ -3336,6 +3440,86 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /reslock/lockConsumable 的请求体（ReslockLockConsumableRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReslockLockConsumableRequest {
+        pub item_id: String,
+        pub inst_id: String,
+        pub count: i64,
+    }
+
+    impl ReslockLockConsumableRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.required_string(&["instId"])?,
+                count: body.required_i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /reslock/lockInventory 的请求体（ReslockLockInventoryRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReslockLockInventoryRequest {
+        pub item_id: String,
+        pub count: i64,
+    }
+
+    impl ReslockLockInventoryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                count: body.required_i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /reslock/unlockConsumable 的请求体（ReslockUnlockConsumableRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReslockUnlockConsumableRequest {
+        pub item_id: String,
+        pub inst_id: String,
+        pub count: i64,
+    }
+
+    impl ReslockUnlockConsumableRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.required_string(&["instId"])?,
+                count: body.required_i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /reslock/unlockInventory 的请求体（ReslockUnlockInventoryRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReslockUnlockInventoryRequest {
+        pub item_id: String,
+        pub count: i64,
+    }
+
+    impl ReslockUnlockInventoryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -3659,6 +3843,20 @@ pub mod request {
         }
     }
 
+    /// /user/checkIn 的请求体（CheckInRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CheckInRequest {
+    }
+
+    impl CheckInRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /user/exchangeDiamondShard 的请求体（ExchangeDiamondShardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExchangeDiamondShardRequest {
@@ -3672,6 +3870,23 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 count: body.required_i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /user/receiveTeamCollectionReward 的请求体（ReceiveTeamCollectionRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReceiveTeamCollectionRewardRequest {
+        pub reward_id: String,
+    }
+
+    impl ReceiveTeamCollectionRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                reward_id: body.required_string(&["rewardId"])?,
             })
         }
     }
@@ -4238,6 +4453,21 @@ pub mod response {
         ])
     }
 
+    /// /businessCard/editNameCard 的响应体（成功状态 200）。
+    pub fn business_card_edit_name_card_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /businessCard/getOtherPlayerNameCard 的响应体（成功状态 200）。
+    pub fn business_card_get_other_player_name_card_body(name_card: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("nameCard", Part::Json(name_card)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /char/changeMarkStar 的响应体（成功状态 200）。
     pub fn change_mark_star_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -4442,6 +4672,21 @@ pub mod response {
         ])
     }
 
+    /// /medal/rewardMedal 的响应体（成功状态 200）。
+    pub fn medal_reward_medal_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /medal/setCustomData 的响应体（成功状态 200）。
+    pub fn medal_set_custom_data_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /mission/autoConfirmMissions 的响应体（成功状态 200）。
     pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -4562,6 +4807,34 @@ pub mod response {
 
     /// /quest/unlockStageFog 的响应体（成功状态 200）。
     pub fn quest_unlock_stage_fog_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /reslock/lockConsumable 的响应体（成功状态 200）。
+    pub fn reslock_lock_consumable_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /reslock/lockInventory 的响应体（成功状态 200）。
+    pub fn reslock_lock_inventory_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /reslock/unlockConsumable 的响应体（成功状态 200）。
+    pub fn reslock_unlock_consumable_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /reslock/unlockInventory 的响应体（成功状态 200）。
+    pub fn reslock_unlock_inventory_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -4720,9 +4993,26 @@ pub mod response {
         ])
     }
 
+    /// /user/checkIn 的响应体（成功状态 200）。
+    pub fn user_check_in_body(sign_in_rewards: &[u8], subscription_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("signInRewards", Part::Json(sign_in_rewards)),
+            ("subscriptionRewards", Part::Json(subscription_rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/exchangeDiamondShard 的响应体（成功状态 200）。
     pub fn exchange_diamond_shard_body(delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /user/receiveTeamCollectionReward 的响应体（成功状态 200）。
+    pub fn user_receive_team_collection_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -4752,5 +5042,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 133;
+    pub const RESPONSE_COUNT: usize = 143;
 }

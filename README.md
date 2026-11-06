@@ -1065,9 +1065,41 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     迷雾 0.39/0.58、隐藏关 0.63/0.92、剧情 0.63/0.85、牛关 0.64/0.98、主线节点 0.82/1.06、缓存 0.57/0.76 ms；
   - **踩坑**：新关卡用 `set_value(Value::Object)` 写入会落成 Raw 字节叶子（状态层只对整数保留类型化槽），
     第二次首通读取 `dungeon.stages[id].state` 报 `hits a non-object`；改为逐叶子 `set_i64` 后修复。
-- 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、quest **9/13**、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；user 域 9/23、charBuild 18/24（见上）；
+- 第五十八切片：保险库 / 勋章 / 名片 / 签到 / 团队收集 10 个端点（reslock **4/4**、medal **2/2**、businessCard **2/2**、user **11/23**，服务码覆盖 139 → **149/348**）：
+  - 端点：`/reslock/lockInventory`、`/reslock/unlockInventory`、`/reslock/lockConsumable`、`/reslock/unlockConsumable`；
+    `/medal/rewardMedal`、`/medal/setCustomData`；`/businessCard/editNameCard`、`/businessCard/getOtherPlayerNameCard`；
+    `/user/checkIn`、`/user/receiveTeamCollectionReward`；
+  - 规则层新增 4 个模块：`crates/dtnext-rules/src/reslock.rs`（`item_table.Items.CanReslock` 资格校验、inventory 与
+    `consumable[item][inst].count` 双侧移入/移出，计数归零保留条目）、`medal.rs`（获得/已领/完成（`fts>0` 或
+    `val[0][0]>=val[0][1]`）/奖励组四重判定，领取写 `rts=now`；自定义布局归一化为 `{layout:[{id,pos:[number...]}]}`，
+    index 1..999）、`business_card.rs`（`display_meta_table.NameCardV2Data` 的 SkinData / RemovableModuleData ∪
+    FixedModuleData 白名单，flag 1/2/4 分别写 componentOrder / skin.selected / misc，非对应模式显式 null 不写）、
+    `checkin.rs`（签到组按 `SignStartTime/SignEndTime` 命中、惰性日/月重置 + 月卡窗口追发；团队收集按
+    `handbook_info_table.TeamMissionList` 的势力与门槛检查 `troop.chars` 按 charId 去重的最大信赖合计）；
+  - **惰性刷新设计**：参考实现靠 `refresh:daily` 事件总线重置签到，本项目无事件系统，改为请求时按
+    `checkInRefreshDay`（day key = `(now+4*3600)/86400`，即官方 UTC+8 04:00 日界）触发：首次只记日期，
+    换日且 `canCheckIn != 1` 时置 1 且 `checkInRewardIndex += 1`（客户端对多出的字段忽略）；
+  - shard 新增 WAL `OP_RESLOCK=96`、`OP_MEDAL_REWARD=97`、`OP_MEDAL_SET_CUSTOM=98`、`OP_EDIT_NAME_CARD=99`、
+    `OP_CHECK_IN=100`、`OP_TEAM_COLLECTION_REWARD=101`；`net` 层不依赖 `dtnext-rules`，`ReslockKind` 由
+    `dtnext-shard` re-export；`getOtherPlayerNameCard` 复用社交名片缓存（uid 1002 走分片模板）；
+  - 契约 140 → **150** 端点（10 条 `type_source:"internal"`），生成 10 个 handler / 请求体 / `*_body`，
+    `RESPONSE_COUNT` 133 → **143**；`contract-gen --check` 一致；
+  - 真实存档验证 57 项全绿（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000）：保险库两侧移入/移出、余额不足与
+    不可存入/未知物品 400；勋章可领发 `voucher_recruitR5_pick2`（type 28 = VOUCHER_PICK 落 `consumable`）并写
+    `rts=1700000000`、重复/未完成/未知勋章/未知组空增量；`setCustomData` 缺省 index=1、字符串布局解析、`index 0` 400；
+    名片皮肤/组件/杂项写入与未知 id 400、flag 0 与非对应模式空增量；签到首档 `4001`（GOLD）×2000 入账、
+    `canCheckIn 0`、历史长度 1、重复空增量；团队收集发 `furni_team001_odaA4_boardGameTable_01` 并标记、重复/未知空增量；
+    畸形体 400、无 secret 401；
+  - kill -9 后同 WAL 重启（`pending_records=47`，仅 4 条原始请求本应失败的 replay 告警）：14 项重放断言全绿，
+    重复调用仍空增量；再把 `frozen_time` 推到次日重启（复用同一 WAL），惰性日重置让签到可领第 2 档
+    （`2001` CARD_EXP ×10、index 1、历史 2、`checkInRefreshDay` 19676 → 19677）10 项全绿；
+  - 团队收集「信赖不足」边界用临时规则层探针验证：单一 action4 干员信赖 399 → 空增量且不落标记，400 → 发家具并标记；
+  - 端点延迟（release + Node fetch，30 次 p50/p95）：保险库 0.72/1.25 与 0.60/0.77、勋章领取 0.50/0.86、
+    自定义布局 0.54/1.04、名片编辑 0.46/0.70、看他人名片 0.37/0.52、签到 0.53/1.15、团队收集 0.47/0.75 ms。
+- 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
+   homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、user 域 11/23、charBuild 18/24（见上）；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**139/348**）。剩余是 quest 的 `battleStart`/`battleFinish`（本项目无战斗内核）与 `saveBattleReplay`/`getBattleReplay`（依赖 `battleStart` 的账号侧战斗登记）+ charBuild 余下 6 个服务码（故事/战斗 addon 3 个、`getSpCharMissionReward`，以及 `upgradeSpecialization`/`completeUpgradeSpecialization`——语义已由 `/building/*` 端点实现、charBuild 路径未注册）、
+  `scripts/contract.ps1 -Report`（**149/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1710,6 +1742,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十五切片（M2：性能，building/sync tick 常数因子）——状态层类型化浮点叶子 + AP/信赖批量遍历，AP 阶段 3.5×；旧新二进制对拍 24/24 逐字节一致；实时 buildingSync p50 1.35 / p99 15.02ms、冻结 52,765 rps
 - [x] 第五十六切片（M2：性能，gzip 后端换 zlib-rs）——压缩耗时约 −37%、字节 +5.7%；HTTP 层解压与 identity 逐字节一致；实时 buildingSync p50 1.217 / p99 14.94ms、冻结 56,641 rps
 - [x] 第五十七切片（M2：任务域 9 端点，quest 9/13）——编队/隐藏关/剧情首通/牛关/主线节点奖励/主线缓存/助战列表；契约 131→140 端点、服务码覆盖 130→139；真实存档验证 56 项 + kill -9 后 WAL 重放（pending_records=28）syncData 逐字节一致
+- [x] 第五十八切片（M2：保险库 / 勋章 / 名片 / 签到 / 团队收集 10 端点，reslock 4/4、medal 2/2、businessCard 2/2、user 11/23）——CanReslock 双侧移入移出、勋章四重判定与自定义布局、名片 id 白名单、签到惰性日/月重置、团队收集势力信赖门槛；契约 140→150 端点、服务码覆盖 139→149；真实存档验证 57 项 + kill -9 后 WAL 重放（pending_records=47）与次日惰性重置 10 项
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +
