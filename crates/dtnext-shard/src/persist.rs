@@ -950,3 +950,21 @@ pub const OP_CHECK_IN: u16 = 100;
 
 /// 模块 #9：/user/receiveTeamCollectionReward（payload = {rewardId}，ts=请求 now）。
 pub const OP_TEAM_COLLECTION_REWARD: u16 = 101;
+
+/// 模块 #10：/storyreview/markStoryAcceKnown（payload 为空，ts=请求 now）。
+pub const OP_STORY_REVIEW_MARK_ACCE_KNOWN: u16 = 102;
+
+/// 模块 #10：/storyreview/readStory（payload = {storyId}，ts=请求 now）。
+pub const OP_STORY_REVIEW_READ: u16 = 103;
+
+/// 模块 #10：/storyreview/unlockStoryByCoin（payload = {storyId}，ts=请求 now）。
+pub const OP_STORY_REVIEW_UNLOCK_BY_COIN: u16 = 104;
+
+/// 模块 #10：/storyreview/rewardGroup（payload = {groupId}，ts=请求 now）。
+pub const OP_STORY_REVIEW_REWARD_GROUP: u16 = 105;
+
+/// 模块 #10：/storyreview/trailReward（payload = {groupId,rewardIdList}，ts=请求 now）。
+pub const OP_STORY_REVIEW_TRAIL_REWARD: u16 = 106;
+
+/// 模块 #10：/story/finishStory（payload = {storyId}，ts=请求 now）。
+pub const OP_FINISH_STORY: u16 = 107;

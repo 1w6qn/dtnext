@@ -6496,6 +6496,252 @@
           }
         ]
       }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "storyreview/markStoryAcceKnown",
+      "path": "/storyreview/markStoryAcceKnown",
+      "request": "MarkStoryAcceKnownRequest",
+      "response": "MarkStoryAcceKnownResponce",
+      "handler": "storyreview-mark-acce-known",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "storyreview/readStory",
+      "path": "/storyreview/readStory",
+      "request": "ReadStoryRequest",
+      "response": "ReadStoryResponse",
+      "handler": "storyreview-read-story",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "story_id",
+            "wire": [
+              "storyId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "read_count",
+            "kind": "i64",
+            "wire": "readCount"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "storyreview/unlockStoryByCoin",
+      "path": "/storyreview/unlockStoryByCoin",
+      "request": "UnlockStoryByCoinRequest",
+      "response": "UnlockStoryByCoinResponse",
+      "handler": "storyreview-unlock-story-by-coin",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "story_id",
+            "wire": [
+              "storyId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "unlock_ts",
+            "kind": "i64",
+            "wire": "unlockTs"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "storyreview/rewardGroup",
+      "path": "/storyreview/rewardGroup",
+      "request": "StoryReviewRewardRequest",
+      "response": "StoryReviewRewardResponse",
+      "handler": "storyreview-reward-group",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "group_id",
+            "wire": [
+              "groupId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "storyreview/trailReward",
+      "path": "/storyreview/trailReward",
+      "request": "StoryReviewGetTrialRewardRequest",
+      "response": "StoryReviewGetTrialRewardResponse",
+      "handler": "storyreview-trail-reward",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "group_id",
+            "wire": [
+              "groupId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "reward_id_list",
+            "wire": [
+              "rewardIdList"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "story/finishStory",
+      "path": "/story/finishStory",
+      "request": "FinishStoryRequest",
+      "response": "FinishStoryResponse",
+      "handler": "story-finish-story",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "story_id",
+            "wire": [
+              "storyId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

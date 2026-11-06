@@ -310,6 +310,18 @@ pub enum Handler {
     SetFriendAlias,
     /// `set-star-friend-list`
     SetStarFriendList,
+    /// `story-finish-story`
+    StoryFinishStory,
+    /// `storyreview-mark-acce-known`
+    StoryreviewMarkAcceKnown,
+    /// `storyreview-read-story`
+    StoryreviewReadStory,
+    /// `storyreview-reward-group`
+    StoryreviewRewardGroup,
+    /// `storyreview-trail-reward`
+    StoryreviewTrailReward,
+    /// `storyreview-unlock-story-by-coin`
+    StoryreviewUnlockStoryByCoin,
     /// `bind-nick-name`
     BindNickName,
     /// `buy-ap`
@@ -356,7 +368,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 150;
+pub const ENDPOINT_COUNT: usize = 156;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -498,6 +510,12 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/social/setCardShowMedal", path: "/social/setCardShowMedal", method: Method::Post, request: Some("SetCardShowMedalRequest"), response: "SetCardShowMedalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetCardShowMedal), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/setFriendAlias", path: "/social/setFriendAlias", method: Method::Post, request: Some("SetFriendAliasRequest"), response: "SetFriendAliasResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetFriendAlias), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/setStarFriendList", path: "/social/setStarFriendList", method: Method::Post, request: Some("SetStarFriendListRequest"), response: "SetStarFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetStarFriendList), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/story/finishStory", path: "/story/finishStory", method: Method::Post, request: Some("FinishStoryRequest"), response: "FinishStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryFinishStory), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/storyreview/markStoryAcceKnown", path: "/storyreview/markStoryAcceKnown", method: Method::Post, request: Some("MarkStoryAcceKnownRequest"), response: "MarkStoryAcceKnownResponce", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewMarkAcceKnown), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/storyreview/readStory", path: "/storyreview/readStory", method: Method::Post, request: Some("ReadStoryRequest"), response: "ReadStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewReadStory), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/storyreview/rewardGroup", path: "/storyreview/rewardGroup", method: Method::Post, request: Some("StoryReviewRewardRequest"), response: "StoryReviewRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewRewardGroup), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/storyreview/trailReward", path: "/storyreview/trailReward", method: Method::Post, request: Some("StoryReviewGetTrialRewardRequest"), response: "StoryReviewGetTrialRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewTrailReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/storyreview/unlockStoryByCoin", path: "/storyreview/unlockStoryByCoin", method: Method::Post, request: Some("UnlockStoryByCoinRequest"), response: "UnlockStoryByCoinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewUnlockStoryByCoin), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/buyAp", path: "/user/buyAp", method: Method::Post, request: Some("BuyApRequest"), response: "BuyApResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyAp), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
@@ -864,12 +882,12 @@ pub mod surface {
         ServiceCode { code: "SET_CARD_SHOW_MEDAL_REQUEST", path: "/social/setCardShowMedal", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SOCIAL_FRIEND_SET_FRIEND_ALIAS", path: "/social/setFriendAlias", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SOCIAL_SET_STAR_FRIEND_LIST", path: "/social/setStarFriendList", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "FINISH_STORY", path: "/story/finishStory", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "MARK_STORY_ACCE_KNOWN", path: "/storyreview/markStoryAcceKnown", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "STORY_REVIEW_READ", path: "/storyreview/readStory", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "STORY_REVIEW_GET_REWARDS", path: "/storyreview/rewardGroup", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "STORY_REVIEW_GET_TRIAL_REWARD", path: "/storyreview/trailReward", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "STORY_REVIEW_UNLOCK", path: "/storyreview/unlockStoryByCoin", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "FINISH_STORY", path: "/story/finishStory", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "MARK_STORY_ACCE_KNOWN", path: "/storyreview/markStoryAcceKnown", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "STORY_REVIEW_READ", path: "/storyreview/readStory", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "STORY_REVIEW_GET_REWARDS", path: "/storyreview/rewardGroup", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "STORY_REVIEW_GET_TRIAL_REWARD", path: "/storyreview/trailReward", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "STORY_REVIEW_UNLOCK", path: "/storyreview/unlockStoryByCoin", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "SURVEY_START", path: "/survey/startSurvey", kind: MatchKind::Loose, refs: 0, implemented: false },
         ServiceCode { code: "TEMPLATE_SHOP_BUY_GOOD", path: "/templateShop/buyGood", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "TEMPLATE_SHOP_GET_GOOD_LIST", path: "/templateShop/getGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -3771,6 +3789,107 @@ pub mod request {
         }
     }
 
+    /// /story/finishStory 的请求体（FinishStoryRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct FinishStoryRequest {
+        pub story_id: String,
+    }
+
+    impl FinishStoryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                story_id: body.required_string(&["storyId"])?,
+            })
+        }
+    }
+
+    /// /storyreview/markStoryAcceKnown 的请求体（MarkStoryAcceKnownRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MarkStoryAcceKnownRequest {
+    }
+
+    impl MarkStoryAcceKnownRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /storyreview/readStory 的请求体（ReadStoryRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReadStoryRequest {
+        pub story_id: String,
+    }
+
+    impl ReadStoryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                story_id: body.required_string(&["storyId"])?,
+            })
+        }
+    }
+
+    /// /storyreview/rewardGroup 的请求体（StoryReviewRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct StoryReviewRewardRequest {
+        pub group_id: String,
+    }
+
+    impl StoryReviewRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                group_id: body.required_string(&["groupId"])?,
+            })
+        }
+    }
+
+    /// /storyreview/trailReward 的请求体（StoryReviewGetTrialRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct StoryReviewGetTrialRewardRequest {
+        pub group_id: String,
+        pub reward_id_list: Vec<String>,
+    }
+
+    impl StoryReviewGetTrialRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                group_id: body.required_string(&["groupId"])?,
+                reward_id_list: body.required_string_list(&["rewardIdList"])?,
+            })
+        }
+    }
+
+    /// /storyreview/unlockStoryByCoin 的请求体（UnlockStoryByCoinRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UnlockStoryByCoinRequest {
+        pub story_id: String,
+    }
+
+    impl UnlockStoryByCoinRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                story_id: body.required_string(&["storyId"])?,
+            })
+        }
+    }
+
     /// /user/bindNickName 的请求体（BindNickNameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BindNickNameRequest {
@@ -4955,6 +5074,53 @@ pub mod response {
         ])
     }
 
+    /// /story/finishStory 的响应体（成功状态 200）。
+    pub fn story_finish_story_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /storyreview/markStoryAcceKnown 的响应体（成功状态 200）。
+    pub fn storyreview_mark_acce_known_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /storyreview/readStory 的响应体（成功状态 200）。
+    pub fn storyreview_read_story_body(read_count: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("readCount", Part::I64(read_count)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /storyreview/rewardGroup 的响应体（成功状态 200）。
+    pub fn storyreview_reward_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /storyreview/trailReward 的响应体（成功状态 200）。
+    pub fn storyreview_trail_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /storyreview/unlockStoryByCoin 的响应体（成功状态 200）。
+    pub fn storyreview_unlock_story_by_coin_body(unlock_ts: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("unlockTs", Part::I64(unlock_ts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/bindNickName 的响应体（成功状态 200）。
     pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -5042,5 +5208,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 143;
+    pub const RESPONSE_COUNT: usize = 149;
 }

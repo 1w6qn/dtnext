@@ -3118,3 +3118,59 @@ WAL：`OP_RESLOCK=96`（payload `{op,itemId,instId?,count}`）、`OP_MEDAL_REWAR
 - **editNameCard 的 content 形状**：客户端传 `{skinId|component|misc}` 三选一（非对应模式给 null），
   规则层形状不符返回「不写」而不是 4xx；只有未知 id 才 400。
 - 契约坑沿用：`net` crate 不依赖 `dtnext-rules`，新增枚举要由 `dtnext-shard` re-export。
+
+## 第五十九切片：剧情回顾 + 剧情推进（6 端点）
+
+范围：`/storyreview/markStoryAcceKnown`、`readStory`、`unlockStoryByCoin`、`rewardGroup`、`trailReward` 与
+`/story/finishStory`（storyreview 5/5、story 1/1，服务码覆盖 149 → 155/348）。新增规则模块
+`crates/dtnext-rules/src/story_review.rs`、WAL `OP_STORY_REVIEW_MARK_ACCE_KNOWN=102` … `OP_FINISH_STORY=107`。
+
+### 1. 实现
+
+| 层 | 内容 |
+| --- | --- |
+| 规则层 | `group_key_of` / `read_story` / `unlock_story_by_coin` / `reward_group` / `trail_reward` / `mark_story_acce_known` / `finish_story` |
+| 内容包读取 | `story_review_table.StoryReviews[groupId].Rewards`、`story_table.Stories[storyId]`、`story_review_meta_table` 根类 `clz_Torappu_StoryReviewMetaTable` 的 `MiniActTrialData.MiniActTrialDataMap`（17 个单条目 dict，遍历 `Key/Value` 再读 `RewardList`） |
+| shard | 6 个 `ShardRequest` 变体 + `ShardWorker` 方法（先写 WAL 再结算）+ `PlayerWorker` 响应 + 6 个 `apply_record` 重放分支 |
+| net | 6 个 handler；`readStory` 回 `readCount`、`unlockStoryByCoin` 回 `unlockTs`、`rewardGroup/trailReward/finishStory` 回 `items` |
+
+### 2. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，59 项全绿）
+
+种子：真实存档副本，`inventory.STORY_REVIEW_COIN=3`、`storyreview.tags.knownStoryAcceleration=0`；
+`act13mini.rts=-1` + 6 条 `InfoUnlockDatas` 均未解锁；`act16mini.trailRewards` 缺失（未领）。
+
+| 场景 | 结果 |
+| --- | --- |
+| markStoryAcceKnown | `tags.knownStoryAcceleration 0 → 1`，重复空增量 |
+| readStory（`1stact_level_a001_01_beg`） | readCount 1 → 2、组内 `rc` 同步；未知 story 回 readCount 0 + 空增量 |
+| unlockStoryByCoin（`act13mini_level_act13mini_st01`） | `unlockTs=1700000000`、碎片 3 → 2、组内推入 `{uts,rc:0}`；重复不扣费、未知组空增量 |
+| rewardGroup（`act13mini`，rts=-1） | 发 GOLD×5000 + CARD_EXP×5 + MATERIAL×2、`rts=1700000000`；重复空增量、未知组空 |
+| trailReward（`act16mini`，2 个 id） | 发 CHAR_SKIN×1 + FURN×1、登记 `trailReward_act16mini_1/2`；重复空增量、未知组空 |
+| finishStory（未读剧情） | `status.flags[storyId]=1`、items 空；重复空增量；未知剧情 400 |
+| 畸形体 / 无 secret | 10 种 400 / 401 |
+
+崩溃重放：kill -9 后同 WAL 重启 `pending_records=22`，17 项重放断言全绿（碎片 2、rc 2、act13mini rts+story、
+act16mini trailRewards、flags=1、gold +5000 / CARD_EXP +5 / MATERIAL +2、家具 count 1），重复调用仍空增量；
+仅 1 条原始请求本应失败（未知剧情）的 replay 告警。
+
+### 3. 端点延迟（release + Node fetch，40 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/storyreview/markStoryAcceKnown` | 1.15ms | 2.79ms |
+| `/storyreview/readStory` | 1.41ms | 1.78ms |
+| `/storyreview/unlockStoryByCoin` | 1.00ms | 1.35ms |
+| `/storyreview/rewardGroup` | 0.95ms | 1.18ms |
+| `/storyreview/trailReward` | 0.95ms | 1.31ms |
+| `/story/finishStory` | 0.63ms | 0.93ms |
+
+### 4. 取舍与教训
+
+- **`rts` 真值判断 bug**：参考实现用 `if (group.rts)` 判已领，JS 里 `-1` 是真值，会让默认 `rts=-1` 的组永远领不到；
+  本实现按「正数时间戳 = 已领取」实现，官方存档里已领组恰好都是正数，语义自洽。
+- **Raw 叶子**：`storyreview` 分区与 `status.flags` 都是对象，状态层会把 `Value::Object` 落成 Raw 叶子，因此必须
+  「整对象读 → 改 Map → 整路径写回」；按子路径 `set_i64(["status","flags",id])` 会报 `hits a non-object`。
+- **生成物函数名带端点前缀**：本切片的响应体函数是 `storyreview_read_story_body` / `story_finish_story_body` 等，
+  不是裸 `read_story_body`（含 quest 的 `quest_*` 同理），按函数短名直写会 E0425。
+- **奖励类型缺口**：`grant_rewards` 对 `CHAR` 仍 warn 跳过、`PLAYER_AVATAR` 落 inventory，试玩奖励里混有这两类时
+  响应 items 会少一项 / avatar 进度写进 inventory（与本项目其它发奖路径一致，等 charBuild 与 avatar 域接上再统一）。
