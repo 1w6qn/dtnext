@@ -3449,3 +3449,77 @@ StageIndexInZoneMap 23 / CampaignRotateStageOpenTimes 34），参考实现 `app/
   避免「失败但已扣资源」需要补偿的语义。
 - **额度封顶拆两处**：`getBreakReward` 的 `feeAdd` 与 `battleSweep` 的合成玉数都按 `min(收益, 本周剩余额度)` 计，
   但档位/委托的领取标记仍照常写，避免额度满时把奖励卡成「永远领不了」。
+
+## 第六十五切片：开服签到 3 端点 + 邀请 4 端点 + 邮件收藏列表
+
+### 1. 范围
+
+| 端点 | 来源 | 语义 |
+| --- | --- | --- |
+| `/activity/getChainLogInReward` | `open_server_table` + 存档 `openServer.chainLogin` | 连签第 N 天奖励（`history[N]==1` 才可领，领后置 0），回单条 `ActivityItemModel` |
+| `/activity/getChainLogInFinalRewards` | 同上（第 7 档） | 连签终奖，回数组；要求 `history[6]==1`（客户端下标 6） |
+| `/activity/getOpenServerCheckInReward` | `open_server_table` + 存档 `openServer.checkIn` | 累计签到第 N 档，回单条对象；14 档全领完把 `isAvailable` 置 false |
+| `/invite/switchInviteAccept` | 存档 `invite[type][id]` | 写 `closeAccept = (operate==0)`，回 `result:0` |
+| `/invite/processInvite` | 同上 | 按 `(fromUid,fromIdx)` 从 `inviteList` 删条，幂等 |
+| `/invite/refreshInviteList` | 无状态 | 客户端响应类型只有增量 → 空增量 |
+| `/invite/sendInvite` | 无状态 | `result:0` + 空增量 |
+| `/mailCollection/getList` | `display_meta_table.MailArchiveData` | `{collections:[92 个收藏 id],extra:[]}`，plain envelope |
+
+### 2. 实现
+
+- 规则层新增 `crates/dtnext-rules/src/open_server.rs`：`active_schedule_id` 按 `StartTs<=now<=EndTs` 选时段，
+  `package.record(OPEN_SERVER_TABLE, "DataMap", id)` 取该时段数据，`list(container).table(i).table("Item")`
+  读 `ItemId/Count/ItemType`；`ensure_daily` 负责结构兜底 + 惰性日推进（`openServerRefreshDay` 日键，`(now+14400)/86400`）；
+  领取顺序为「清 history 槽 → `grant_rewards` → 整体写回 `openServer`」，不可领取路径也写回（保存推进结果）。
+- 规则层新增 `crates/dtnext-rules/src/invite.rs`：`invite` 分区整体读改写（含数组，状态层会落 Raw 叶子）。
+- shard：新增 `ShardRequest::{ActivityChainLogInReward, ActivityChainLogInFinalRewards, ActivityOpenServerCheckInReward,
+  InviteSwitchAccept, InviteProcess, MailCollectionSnapshot}`，前 5 个写 WAL 后取 `take_delta_part` 拼信封，
+  `MailCollectionSnapshot` 只读内容包（嵌套 `MailArchiveData.MailArchiveInfoDict[].Key`）并直接回
+  `{"collections":[...],"extra":[]}`；net 端 3 个邀请只读端点直接 `json_ok`。
+- WAL：`OP_CHAIN_LOGIN_REWARD=122`、`OP_CHAIN_LOGIN_FINAL_REWARDS=123`、`OP_OPEN_SERVER_CHECKIN_REWARD=124`、
+  `OP_INVITE_SWITCH_ACCEPT=125`、`OP_INVITE_PROCESS=126`，重放走同一套规则函数（`openServer` 惰性推进依赖
+  `record.ts` 与存档里的日键，重放不会重复推进——日键已在首次执行的 WAL 记录里落盘）。
+
+### 3. 行为验证（真实存档 + 官方内容包 `7b477ef3…` + 冻结 1700000000）
+
+| 场景 | 结果 |
+| --- | --- |
+| 首访（history 为空） | `openServer.chainLogin.history=[1]`、`checkIn.history=[1]`、`openServerRefreshDay=19676`、`isAvailable=true` |
+| `getChainLogInReward{index:0}` | `reward={id:"4003",count:600,type:"DIAMOND_SHD"}`、`diamondShard` 1,570→2,170、`history[0]=0` |
+| 重复领取 / 越界 index=99 | `reward:null`、空增量 |
+| `getOpenServerCheckInReward{index:0}` | `reward={id:"4001",count:5000,type:"GOLD"}`、gold 5,729,506→5,734,506 |
+| `getChainLogInFinalRewards`（无第 7 档） | `rewards:[]` 空增量 |
+| B 轮（`history=[1×7]`） | 终奖 `rewards=[{id:"char_173_slchan",count:1,type:"CHAR"}]`、`history[6]=0`；累计签到第 2 档 `2002`×15（inventory 2036→2051） |
+| C 轮（`frozen_time=1800000000` 在活动窗口外） | 两个领取端点均 `reward:null`，history 保持空、无 `openServerRefreshDay`（不推进） |
+| 邀请 | `switchInviteAccept operate:1/0` 写 `closeAccept` false/true；`processInvite` 删 `(1002,0)` 后列表剩 1 条，重复调用空增量；`refreshInviteList`/`sendInvite` 空增量 / `result:0` |
+| 邮件收藏 | `collections` 92 条（`mail_ap_2019_*`/`mail_500w_*` 等）、`extra:[]`、无 `playerDataDelta` |
+| 负例 | 畸形 index/body 4 种 → 400；无 secret → 401 |
+
+### 4. 崩溃重放
+
+kill -9 后同 WAL 重启：`pending_records=12`、stderr 空；`/account/syncData` 的 `openServer`/`invite`/gold/diamondShard
+与崩溃前逐字段一致，重复领取/重复 `processInvite` 仍空增量。
+
+### 5. 延迟（release，node fetch 40 次，含客户端开销）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/mailCollection/getList` | 0.71ms | 1.24ms |
+| `/activity/getChainLogInReward` | 0.59ms | 0.86ms |
+| `/activity/getChainLogInFinalRewards` | 0.56ms | 0.81ms |
+| `/activity/getOpenServerCheckInReward` | 0.52ms | 0.86ms |
+| `/invite/switchInviteAccept` | 0.51ms | 0.75ms |
+| `/invite/processInvite` | 0.49ms | 0.72ms |
+| `/invite/refreshInviteList` | 0.31ms | 0.83ms |
+| `/invite/sendInvite` | 0.23ms | 0.38ms |
+
+### 6. 取舍与教训
+
+- **惰性刷新代替事件总线**：参考实现靠 `refresh:daily`，本项目没有全局事件；用存档里的日键 + 请求时推进，
+  重启后自洽（WAL 重放也不会二次推进，因为推进结果已随首次记录落盘）。
+- **响应形状以客户端为准**：`GetChainLogInRewardResponse.reward` 是单条 `ActivityItemModel`，参考实现回数组属自身偏差；
+  本实现按客户端契约回单条对象/数组（终奖），避免客户端反序列化失败。
+- **history 槽位为对象内字段**：`history_slot`/`clear_history_slot` 必须先取 `chainLogin`/`checkIn` 对象再取
+  `history` 数组——早期按「key 直接是数组」写会在测试里静默返回 `null`（连签永远领不到），由首轮验证暴露。
+- **嵌套 dict 不能用 `package.keys`**：`display_meta_table` 的 `MailArchiveInfoDict` 未登记为顶层容器，
+  必须走 `root_record → table("MailArchiveData") → list("MailArchiveInfoDict")` 逐条读 `Key`。

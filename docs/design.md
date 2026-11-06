@@ -1334,6 +1334,24 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `campaignsV2` 必须整对象读改写（`rewardStatus` 是数组，状态层会落成 Raw 叶子，子路径写会报 non-object）。契约 170 → **173** 端点、
 > 服务码 172/348，WAL 新增 `OP_CAMPAIGN_BREAK_REWARD=119`、`OP_CAMPAIGN_EX_MISSION_REWARD=120`、`OP_CAMPAIGN_BATTLE_SWEEP=121`。
 > 已知缺口：battleStart/battleFinish 未实现（依赖战斗内核），`maxKills` 只能由存档/运营给出，委托任务靠领取时惰性刷新推进。
+> **第六十五切片（开服签到 3 端点 + 邀请 4 端点 + 邮件收藏列表）**：这三个小域都只依赖官方内容包与存档，
+> 无参考仓库手工数据依赖。开服签到读 `open_server_table`（根类 `clz_Torappu_OpenServerSchedule` 的 `Schedule`
+> 两段窗口、`DataMap[id].ChainLoginData`/ `CheckInData` 的 `Item{ItemId,ItemType,Count}`），存档
+> `openServer.{chainLogin,checkIn}.history[i]==1` 表示该档已达成未领取；参考实现依赖 `refresh:daily` 事件推进，
+> 本实现改为请求时惰性刷新（`openServer.openServerRefreshDay` 日键：首访推进一天、跨天推进一天且连签间隔 >1 天重置，
+> 活动窗口外用 `isAvailable=false` 冻结进度），这样无需全局事件总线也能在重启后自洽。
+> `getChainLogInReward`/`getOpenServerCheckInReward` 按客户端 `ActivityItemModel` 回单条对象（不可领取 `null`），
+> `getChainLogInFinalRewards` 回数组并要求第 7 档 `history[6]==1`；奖励统一走 `grant_rewards`（含第六十三切片的 CHAR 管道）。
+> 邀请写存档 `invite[inviteType][inviteId]`：`switchInviteAccept` 写 `closeAccept=(operate==0)`，
+> `processInvite` 按 `(fromUid,fromIdx)` 从 `inviteList` 删条；`refreshInviteList` 的客户端响应类型是
+> `PlayerEmptyDeltaResponse`（只回增量）、`sendInvite` 恒 `result:0`，两者没有可写状态，不做无依据的字段发明。
+> 邮件收藏把嵌套的 `display_meta_table.MailArchiveData.MailArchiveInfoDict`（manifest 未登记为顶层容器，
+> 只能 `root_record(...).table("MailArchiveData").list("MailArchiveInfoDict")` 逐条取 `Key`）投影成
+> `{collections:[...],extra:[]}`。契约 173 → **181** 端点、服务码 180/348，
+> WAL 新增 `OP_CHAIN_LOGIN_REWARD=122`、`OP_CHAIN_LOGIN_FINAL_REWARDS=123`、`OP_OPEN_SERVER_CHECKIN_REWARD=124`、
+> `OP_INVITE_SWITCH_ACCEPT=125`、`OP_INVITE_PROCESS=126`。
+> 已知取舍：开服签到 V3（长签/里程碑/礼包）不属于这 3 个端点；`fullOpen` 只做结构占位；连签与累计签到共用一个日键，
+> 跨多日登录只补一天（与参考实现一致）。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

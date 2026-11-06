@@ -7575,6 +7575,380 @@
         ]
       },
       "type_source": "internal"
+    },
+    {
+      "service": "mailCollection/getList",
+      "path": "/mailCollection/getList",
+      "method": "POST",
+      "request": "MailCollectionGetListRequest",
+      "response": "MailCollectionGetListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "mail-collection-get-list",
+      "auth": true
+    },
+    {
+      "service": "activity/getChainLogInReward",
+      "path": "/activity/getChainLogInReward",
+      "method": "POST",
+      "request": "GetChainLogInRewardRequest",
+      "response": "GetChainLogInRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "activity-get-chain-log-in-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "reward",
+            "kind": "json",
+            "wire": "reward"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/getChainLogInFinalRewards",
+      "path": "/activity/getChainLogInFinalRewards",
+      "method": "POST",
+      "request": "GetChainLogInFinalRewardsRequest",
+      "response": "GetChainLogInFinalRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "activity-get-chain-log-in-final-rewards",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json",
+            "wire": "rewards"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/getOpenServerCheckInReward",
+      "path": "/activity/getOpenServerCheckInReward",
+      "method": "POST",
+      "request": "GetOpenServerCheckInRewardRequest",
+      "response": "GetOpenServerCheckInRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "activity-get-open-server-check-in-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "reward",
+            "kind": "json",
+            "wire": "reward"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "invite/refreshInviteList",
+      "path": "/invite/refreshInviteList",
+      "method": "POST",
+      "request": "InvitedRefreshRequest",
+      "response": "InvitedRefreshResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "invite_id",
+            "wire": [
+              "inviteId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "invite_type",
+            "wire": [
+              "inviteType"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "invite-refresh-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "invite/processInvite",
+      "path": "/invite/processInvite",
+      "method": "POST",
+      "request": "ProcessInviteRequest",
+      "response": "ProcessInviteResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "invite_id",
+            "wire": [
+              "inviteId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "invite_type",
+            "wire": [
+              "inviteType"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "from_uid",
+            "wire": [
+              "fromUid"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "from_idx",
+            "wire": [
+              "fromIdx"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "operate",
+            "wire": [
+              "operate"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "invite-process",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "invite/sendInvite",
+      "path": "/invite/sendInvite",
+      "method": "POST",
+      "request": "InviteRequest",
+      "response": "InviteResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "invite_id",
+            "wire": [
+              "inviteId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "invite_type",
+            "wire": [
+              "inviteType"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "to_uid",
+            "wire": [
+              "toUid"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "invite-send",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "wire": "result"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "invite/switchInviteAccept",
+      "path": "/invite/switchInviteAccept",
+      "method": "POST",
+      "request": "InvitedSettingRequest",
+      "response": "InvitedSettingResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "invite_id",
+            "wire": [
+              "inviteId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "invite_type",
+            "wire": [
+              "inviteType"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "operate",
+            "wire": [
+              "operate"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "invite-switch-accept",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "wire": "result"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

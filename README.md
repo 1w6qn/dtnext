@@ -1243,11 +1243,32 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `lastRefreshTs` 刷新，`missions` 不重置；
   - release 延迟 p50/p95（40 次）：getBreakReward 0.85/1.45ms、getExMissionReward 0.72/1.06ms、battleSweep 成功路径 0.91/1.61ms
     （首个成功请求 28ms 含玩家物化）。
+- 第六十五切片（M2：开服签到 3 端点 + 邀请 4 端点 + 邮件收藏列表，activity 3/13、invite 4/4、mailCollection 1/1）：
+  开服签到数据来自官方 `open_server_table`（`Schedule` 两段：`openseverTaskGroup1` 1533844800-1722484799、
+  `openseverTaskGroup2` 1722484800-1793487599；`DataMap[id].ChainLoginData` 7 档、`CheckInData` 14 档），
+  连签/累计签到按「history[i]==1 表示已达成未领取」推进：参考实现靠 `refresh:daily` 事件，本实现改成**请求时惰性刷新**
+  （在 `openServer` 分区里新增 `openServerRefreshDay` 日键；首次访问推进一天、跨天推进一天且连签断签（gap>1）重置）；
+  `getChainLogInReward`/`getOpenServerCheckInReward` 回单条 `ActivityItemModel`（不可领取回 null，对齐客户端契约，
+  参考实现回数组属其自身偏差）、`getChainLogInFinalRewards` 回数组且需第 7 档 `history[6]==1`。
+  邀请 4 端点写存档 `invite[type][id]`（`switchInviteAccept` 写 `closeAccept = (operate==0)`、`processInvite` 按 `(fromUid,fromIdx)` 删收件箱条目；
+  `refreshInviteList` 客户端响应类型只有增量、`sendInvite` 恒 `result:0`，两者不臆造存档字段）；`mailCollection/getList`
+  从 `display_meta_table.MailArchiveData.MailArchiveInfoDict[].Key` 取 92 个收藏 id，`extra` 恒空（plain envelope）。
+  真实存档验证 **57 项断言全绿**：A 轮 34 项（首访推进 + 连签 4003×600 / `diamondShard` 1,570→2,170 + 累计签到 4001×5,000 /
+  gold 5,729,506→5,734,506 + 重复领取 null + 越界 null + 终奖空 + 邀请开关/删条 + 4 种畸形 400 + 无 secret 401）、
+  B 轮 11 项（第 7 档领 `char_173_slchan`、累计签到第 2 档 2002×15、邀请 act_2 开关）、
+  C 轮 6 项（`frozen_time=1800000000` 在活动窗口外 → 不推进、history 保持空、无刷新日键）；
+  kill -9 后同 WAL 重启（`pending_records=12`、stderr 空）重放 6 项全绿（openServer/邀请分区/货币逐字段一致、重复领取仍空增量）。
+  release 延迟 p50/p95（40 次）：mailCollection 0.71/1.24ms、连签 0.59/0.86、终奖 0.56/0.81、累计签到 0.52/0.86、
+  refreshInviteList 0.31/0.83、sendInvite 0.23/0.38、switchInviteAccept 0.51/0.75、processInvite 0.49/0.72；
+  WAL 新增 `OP_CHAIN_LOGIN_REWARD=122` … `OP_INVITE_PROCESS=126`；契约 173→**181** 端点、服务码覆盖 172→**180/348**。
+  已知取舍：开服签到 V3（长签/里程碑/礼包）不属于这 3 个端点未实现；`fullOpen` 只做结构占位；
+  连签终奖与累计签到共用同一 day 键，跨多日登录只补一天（与参考实现「每个登录日一次刷新」一致）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online/retro 各自整域完成；campaignV2 **3/5**
-   （剩 battleStart/battleFinish 依赖战斗内核）、quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
+   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成；
+   campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football/vecBreakV2 等战斗类）、
+   quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**172/348**）。
+  `scripts/contract.ps1 -Report`（**180/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1896,6 +1917,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十一切片（M2：公开招募 7 端点 + 干员获取核心，gacha 7/12）
 - [x] 第六十二切片（M2：回溯域 3 端点，retro 3/3）——事相结晶解锁插曲（成本/已解锁/余额三重校验）、轨迹奖励星级门槛与幂等、通行证奖励占位；WAL 117-118 可重放；契约 167→170 端点、服务码覆盖 166→169；真实存档验证 24 项 + kill -9 重放 11 项全绿——招募槽位状态机 / 标签随机刷新 / 稀有度保底与资深词条 / 出干员入队与重复干员潜能信物 / 人脉次数扣减；随机结果写 WAL 保证重放不重抽；契约 160→167 端点、服务码覆盖 159→166；真实存档验证 44 项 + 新干员路径 12 项 + kill -9 重放 11 项/5 项全绿——任务条件校验与奖励、密录归属与 AWAKE/FAVOR 门槛、CharStoryUnlock 勋章、专精别名复用既有 WAL；契约 156→160 端点、服务码覆盖 155→159；真实存档验证 37 项 + kill -9 后 WAL 重放（pending_records=17）18 项断言全绿
 - [x] 第六十三切片（M2：CHAR 奖励接入发放管道）——`grant_reward`/`grant_rewards` 增加内容包参数并接 `char_grant::grant_char`，任务 / 邮件 / 回溯轨迹的干员奖励可入队（新干员建档 + 凭证、重复干员潜能道具与计数）；真实存档 4 场景 35 项 + kill -9 重放（pending_records=5/4）全绿；契约保持 170 端点 / 169 covered
+- [x] 第六十五切片（M2：开服签到 3 端点 + 邀请 4 端点 + 邮件收藏列表，activity 3/13、invite 4/4、mailCollection 1/1）——连签/累计签到的 history 推进与惰性日刷新（新增 openServerRefreshDay）、单条 vs 数组奖励形状按客户端、邀请 closeAccept/收件箱删条、邮件收藏 id 列表；WAL 122-126 可重放；契约 173→181 端点、服务码覆盖 172→180；真实存档 57 项 + kill -9 重放 6 项全绿
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
