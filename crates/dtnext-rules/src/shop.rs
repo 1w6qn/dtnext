@@ -1,0 +1,530 @@
+//! /shop/* —— 商店列表与购买状态投影（切片 69）。
+//!
+//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/shop/ 与客户端 2.7.71 CS 契约：
+//! - 商品静态售卖表在内容包外置文件 `data/shop/*.json`（LowGoodList/HighGoodList/ClassicGoodList/
+//!   ExtraGoodList/LMTGSGoodList/EPGSGoodList/RepGoodList/SkinGoodList/CashGoodList/GPGoodList/
+//!   FurniGoodList/SocialGoodList），内容包 `shop_client_table` 只有展示/解锁/礼包元数据；
+//! - 列表响应 = 静态表 + 存档已购（REP availCount 抬升、Social charPurchase/costSocialPoint 合并、
+//!   Extra lastClick 回填）+ 统一补齐 CS 响应类字段（避免客户端 null 解引用）；
+//! - 读端点不写存档（参考实现跨日/跨月刷新会写档，本层不做，刷新留给写端点/后台任务）；
+//! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
+//! - `checkForbidden` 按 CS `PlayerCheckForbiddenResult` 回 `{gacha:[],shop:[]}`（参考实现字段名错误，不采用）。
+
+use std::path::Path;
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Map, Value};
+
+use crate::RuleError;
+
+/// 默认静态售卖表目录（内容包外置数据）。
+pub const SHOP_DIR: &str = "data/shop";
+/// 皮肤表/容器（过滤 SkinGoodList 中不存在的 skinId）。
+pub const SKIN_TABLE: &str = "skin_table";
+pub const SKIN_CONTAINER: &str = "CharSkins";
+
+const FILE_LOW: &str = "LowGoodList.json";
+const FILE_HIGH: &str = "HighGoodList.json";
+const FILE_CLASSIC: &str = "ClassicGoodList.json";
+const FILE_EXTRA: &str = "ExtraGoodList.json";
+const FILE_LMTGS: &str = "LMTGSGoodList.json";
+const FILE_EPGS: &str = "EPGSGoodList.json";
+const FILE_REP: &str = "RepGoodList.json";
+const FILE_SKIN: &str = "SkinGoodList.json";
+const FILE_CASH: &str = "CashGoodList.json";
+const FILE_GP: &str = "GPGoodList.json";
+const FILE_FURNI: &str = "FurniGoodList.json";
+const FILE_SOCIAL: &str = "SocialGoodList.json";
+
+/// 商店列表种类（与契约 handler 一一对应）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShopListKind {
+    Low,
+    High,
+    Classic,
+    Extra,
+    Lmtgs,
+    Epgs,
+    Rep,
+    Skin,
+    Cash,
+    Gp,
+    Furni,
+    Social,
+    VoucherSkin,
+}
+
+impl ShopListKind {
+    /// wire 名（小写，不带 get/GoodList）→ 种类。
+    pub fn from_wire(name: &str) -> Option<Self> {
+        Some(match name {
+            "low" => Self::Low,
+            "high" => Self::High,
+            "classic" => Self::Classic,
+            "extra" => Self::Extra,
+            "lmtgs" => Self::Lmtgs,
+            "epgs" => Self::Epgs,
+            "rep" => Self::Rep,
+            "skin" => Self::Skin,
+            "cash" => Self::Cash,
+            "gp" => Self::Gp,
+            "furni" => Self::Furni,
+            "social" => Self::Social,
+            "voucher-skin" => Self::VoucherSkin,
+            _ => return None,
+        })
+    }
+
+    /// 商店存档键（GP 特殊：嵌套分档，读取在下方处理）。
+    fn store_key(self) -> &'static str {
+        match self {
+            Self::Low => "LS",
+            Self::High => "HS",
+            Self::Classic => "CLASSIC",
+            Self::Extra => "ES",
+            Self::Lmtgs => "LMTGS",
+            Self::Epgs => "EPGS",
+            Self::Rep => "REP",
+            Self::Skin => "SKIN",
+            Self::Cash => "CASH",
+            Self::Gp => "GP",
+            Self::Furni => "FURNI",
+            Self::Social => "SOCIAL",
+            Self::VoucherSkin => "SKIN",
+        }
+    }
+}
+
+/// 只读静态售卖表（data/shop/*.json，启动期一次性加载，各分片共享）。
+#[derive(Debug, Clone, Default)]
+pub struct ShopTables {
+    low: Value,
+    high: Value,
+    classic: Value,
+    extra: Value,
+    lmtgs: Value,
+    epgs: Value,
+    rep: Value,
+    skin: Value,
+    cash: Value,
+    gp: Value,
+    furni: Value,
+    social: Value,
+}
+
+impl ShopTables {
+    /// 从目录加载 12 份静态售卖表；文件缺失按空对象处理（列表退化为空），整文件非法才报错。
+    pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
+        Ok(Self {
+            low: load_file(dir, FILE_LOW)?,
+            high: load_file(dir, FILE_HIGH)?,
+            classic: load_file(dir, FILE_CLASSIC)?,
+            extra: load_file(dir, FILE_EXTRA)?,
+            lmtgs: load_file(dir, FILE_LMTGS)?,
+            epgs: load_file(dir, FILE_EPGS)?,
+            rep: load_file(dir, FILE_REP)?,
+            skin: load_file(dir, FILE_SKIN)?,
+            cash: load_file(dir, FILE_CASH)?,
+            gp: load_file(dir, FILE_GP)?,
+            furni: load_file(dir, FILE_FURNI)?,
+            social: load_file(dir, FILE_SOCIAL)?,
+        })
+    }
+
+    /// 已加载的售卖表份数（诊断用）。
+    pub fn loaded_lists(&self) -> usize {
+        [
+            &self.low,
+            &self.high,
+            &self.classic,
+            &self.extra,
+            &self.lmtgs,
+            &self.epgs,
+            &self.rep,
+            &self.skin,
+            &self.cash,
+            &self.gp,
+            &self.furni,
+            &self.social,
+        ]
+        .iter()
+        .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
+        .count()
+    }
+
+    /// 列表响应体（不含 playerDataDelta，由调用方合并）。
+    pub fn list_body(
+        &self,
+        kind: ShopListKind,
+        package: Option<&Package>,
+        state: &mut PlayerState,
+        now: i64,
+    ) -> Value {
+        match kind {
+            ShopListKind::Low => {
+                let mut out = self.low.clone();
+                ensure_array(&mut out, "groups");
+                ensure_array(&mut out, "goodList");
+                set_field(&mut out, "groupsInfo", json!([]));
+                set_field(&mut out, "shopEndTime", json!(0));
+                set_field(&mut out, "newFlag", json!([]));
+                set_field(&mut out, "type", json!(0));
+                out
+            }
+            ShopListKind::High | ShopListKind::Classic => {
+                let mut out = if kind == ShopListKind::High {
+                    self.high.clone()
+                } else {
+                    self.classic.clone()
+                };
+                ensure_array(&mut out, "goodList");
+                // 参考实现 buildHighGoodList/buildClassicGoodList 对静态条目同样做窗口顺移：
+                // 静态 goodEndTime 停留在数据版本当时（实测 19/19、3/3 已过期），
+                // 客户端会按 start+14 天算剩余，过期即禁买。
+                shift_expired_windows(&mut out, now);
+                if !out
+                    .as_object()
+                    .is_some_and(|map| map.get("progressGoodList").is_some_and(Value::is_object))
+                {
+                    set_field(&mut out, "progressGoodList", json!({}));
+                }
+                set_field(&mut out, "newFlag", json!([]));
+                out
+            }
+            ShopListKind::Extra => {
+                let mut out = self.extra.clone();
+                ensure_array(&mut out, "goodList");
+                shift_expired_windows(&mut out, now);
+                let last_click = state.get_i64(&["shop", "ES", "lastClick"]).unwrap_or(0);
+                set_field(&mut out, "lastClick", json!(last_click));
+                set_field(&mut out, "newFlag", json!([]));
+                out
+            }
+            ShopListKind::Lmtgs => {
+                let mut out = self.lmtgs.clone();
+                ensure_array(&mut out, "goodList");
+                set_field(&mut out, "newFlag", json!([]));
+                out
+            }
+            ShopListKind::Epgs => {
+                let mut out = self.epgs.clone();
+                ensure_array(&mut out, "goodList");
+                set_field(&mut out, "newFlag", json!([]));
+                out
+            }
+            ShopListKind::Rep => {
+                let mut out = self.rep.clone();
+                ensure_array(&mut out, "goodList");
+                raise_avail_to_bought(&mut out, state, "REP");
+                set_field(&mut out, "newFlag", json!([]));
+                out
+            }
+            ShopListKind::Skin => {
+                let mut out = self.skin.clone();
+                filter_skin_goods(&mut out, package);
+                set_field(&mut out, "gachaGoodList", json!([]));
+                out
+            }
+            ShopListKind::Cash => {
+                let mut out = self.cash.clone();
+                ensure_array(&mut out, "goodList");
+                out
+            }
+            ShopListKind::Gp => {
+                let mut out = self.gp.clone();
+                set_field(&mut out, "condtionTriggerGroup", json!([]));
+                set_field(&mut out, "conditionChooseGroup", json!([]));
+                out
+            }
+            ShopListKind::Furni => {
+                let mut out = self.furni.clone();
+                ensure_array(&mut out, "goods");
+                ensure_array(&mut out, "groups");
+                add_furni_image_lists(&mut out);
+                out
+            }
+            ShopListKind::Social => {
+                let mut out = self.social.clone();
+                ensure_array(&mut out, "goodList");
+                merge_social_state(&mut out, state);
+                out
+            }
+            ShopListKind::VoucherSkin => {
+                let mut out = self.skin.clone();
+                filter_voucher_skin_goods(&mut out, package);
+                json!({ "goodList": out.get("goodList").cloned().unwrap_or_else(|| json!([])) })
+            }
+        }
+    }
+
+    /// `getGoodPurchaseState`：按请求 goodIdMap 的 7 个桶逐 goodId 判 1（可买）/-1（已购/限购）。
+    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>) -> Value {
+        let mut result = Map::new();
+        if let Some(map) = good_id_map.and_then(Value::as_object) {
+            for (store, ids) in map {
+                let Some(ids) = ids.as_array() else { continue };
+                let purchased = purchased_ids(state, store);
+                for id in ids {
+                    let Some(id) = id.as_str() else { continue };
+                    let state_code = if purchased.iter().any(|known| known == id) {
+                        -1
+                    } else {
+                        1
+                    };
+                    result.insert(id.to_string(), json!(state_code));
+                }
+            }
+        }
+        json!({ "result": Value::Object(result) })
+    }
+
+    /// `getCashGoodPurchaseResult`：回填 CASH 购买记录（参考实现占位语义）。
+    pub fn cash_purchase_result(&self, state: &mut PlayerState) -> Value {
+        let info = state
+            .get(&["shop", "CASH", "info"])
+            .filter(Value::is_array)
+            .unwrap_or_else(|| json!([]));
+        json!({ "result": { "info": info } })
+    }
+
+    /// `checkForbidden`：正常账号两个空数组（CS `PlayerCheckForbiddenResult`）。
+    pub fn check_forbidden(&self) -> Value {
+        json!({ "gacha": [], "shop": [] })
+    }
+}
+
+fn load_file(dir: &Path, name: &str) -> Result<Value, RuleError> {
+    let path = dir.join(name);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(err) => {
+            return Err(RuleError::internal(format!(
+                "商店静态表读取失败 {}：{err}",
+                path.display()
+            )))
+        }
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value @ Value::Object(_)) => Ok(value),
+        Ok(_) => Err(RuleError::internal(format!(
+            "商店静态表不是 JSON 对象：{}",
+            path.display()
+        ))),
+        Err(err) => Err(RuleError::internal(format!(
+            "商店静态表解析失败 {}：{err}",
+            path.display()
+        ))),
+    }
+}
+
+fn ensure_array(value: &mut Value, key: &str) {
+    if !value
+        .as_object()
+        .is_some_and(|map| map.get(key).is_some_and(Value::is_array))
+    {
+        set_field(value, key, json!([]));
+    }
+}
+
+fn set_field(value: &mut Value, key: &str, field: Value) {
+    if let Some(map) = value.as_object_mut() {
+        map.insert(key.to_string(), field);
+    }
+}
+
+/// 过期静态窗口整体顺移（参考实现 `_keepStaticGoodsOpen`：客户端按 start+14 天算剩余）。
+fn shift_expired_windows(value: &mut Value, now: i64) {
+    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for good in goods {
+        let Some(map) = good.as_object_mut() else { continue };
+        let Some(end) = map.get("goodEndTime").and_then(Value::as_i64) else {
+            continue;
+        };
+        if end < now {
+            map.insert("goodStartTime".to_string(), json!(now - 60));
+            map.insert(
+                "goodEndTime".to_string(),
+                json!(now + 90 * 86_400),
+            );
+        }
+    }
+}
+
+/// REP：`availCount` 抬到已购数量，避免客户端 `RemainCount = availCount - 已购` 为负。
+fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str) {
+    let bought = purchased_ids(state, store);
+    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for good in goods {
+        let Some(map) = good.as_object_mut() else { continue };
+        let Some(id) = map.get("goodId").and_then(Value::as_str) else {
+            continue;
+        };
+        if !bought.iter().any(|known| known == id) {
+            continue;
+        }
+        let count = bought_count(state, store, id);
+        let static_avail = map.get("availCount").and_then(Value::as_i64).unwrap_or(0);
+        if static_avail > 0 && count > static_avail {
+            map.insert("availCount".to_string(), json!(count));
+        }
+    }
+}
+
+/// 皮肤商店：过滤皮肤表不存在的 skinId，并按过滤后顺序重排唯一 slotId。
+fn filter_skin_goods(value: &mut Value, package: Option<&Package>) {
+    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let wanted: Vec<Value> = goods
+        .iter()
+        .filter(|good| {
+            let Some(skin_id) = good.get("skinId").and_then(Value::as_str) else {
+                return false;
+            };
+            skin_exists(package, skin_id)
+        })
+        .cloned()
+        .collect();
+    *goods = wanted
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut good)| {
+            if let Some(map) = good.as_object_mut() {
+                map.insert("slotId".to_string(), json!(index + 1));
+            }
+            good
+        })
+        .collect();
+}
+
+/// 凭证皮肤：静态表标 `isRedeem` 且皮肤存在的条目（当前数据无此类商品 → 空列表）。
+fn filter_voucher_skin_goods(value: &mut Value, package: Option<&Package>) {
+    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
+        return;
+    };
+    goods.retain(|good| {
+        let redeem = good
+            .get("isRedeem")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let Some(skin_id) = good.get("skinId").and_then(Value::as_str) else {
+            return false;
+        };
+        redeem && skin_exists(package, skin_id)
+    });
+}
+
+fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {
+    match package {
+        Some(package) => package
+            .record(SKIN_TABLE, SKIN_CONTAINER, skin_id)
+            .is_some(),
+        None => true,
+    }
+}
+
+/// 家具商店：`Group.imageList` 补空数组（CS 类有该字段，静态数据无）。
+fn add_furni_image_lists(value: &mut Value) {
+    let Some(groups) = value.get_mut("groups").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for group in groups {
+        if let Some(map) = group.as_object_mut() {
+            map.entry("imageList".to_string())
+                .or_insert_with(|| json!([]));
+        }
+    }
+}
+
+/// 社交商店：静态基座 + 存档 `charPurchase` / `costSocialPoint` 合并（玩家优先）。
+fn merge_social_state(value: &mut Value, state: &mut PlayerState) {
+    let Some(map) = value.as_object_mut() else { return };
+    if !map.get("charPurchase").is_some_and(Value::is_object) {
+        map.insert("charPurchase".to_string(), json!({}));
+    }
+    if let Some(Value::Object(saved)) = state.get(&["shop", "SOCIAL", "charPurchase"]) {
+        if let Some(Value::Object(base)) = map.get_mut("charPurchase") {
+            for (char_id, count) in saved {
+                base.insert(char_id, count);
+            }
+        }
+    }
+    if let Some(cost) = state.get_i64(&["shop", "SOCIAL", "costSocialPoint"]) {
+        map.insert("costSocialPoint".to_string(), json!(cost));
+    } else if !map.get("costSocialPoint").is_some_and(Value::is_i64) {
+        map.insert("costSocialPoint".to_string(), json!(0));
+    }
+    if !map.get("creditGroup").is_some_and(Value::is_string) {
+        map.insert("creditGroup".to_string(), json!("creditGroup1"));
+    }
+}
+
+/// 存档某商店已购 goodId 列表（兼容 `{info:[{id,count}]}` 与 GP 嵌套 `{sub:{info:[...]}}`）。
+fn purchased_ids(state: &mut PlayerState, store: &str) -> Vec<String> {
+    let Some(node) = state.get(&["shop", store]) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let Some(map) = node.as_object() else { return out };
+    if let Some(info) = map.get("info").and_then(Value::as_array) {
+        for item in info {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                out.push(id.to_string());
+            }
+        }
+        return out;
+    }
+    for sub in map.values() {
+        let Some(info) = sub.get("info").and_then(Value::as_array) else {
+            continue;
+        };
+        for item in info {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// 存档某商店某 goodId 的已购次数（GP 嵌套分档时取各档最大值）。
+fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) -> i64 {
+    let Some(node) = state.get(&["shop", store]) else {
+        return 0;
+    };
+    let Some(map) = node.as_object() else { return 0 };
+    let mut best = 0;
+    let mut entries: Vec<&Value> = Vec::new();
+    if let Some(info) = map.get("info").and_then(Value::as_array) {
+        for item in info {
+            entries.push(item);
+        }
+    } else {
+        for sub in map.values() {
+            if let Some(info) = sub.get("info").and_then(Value::as_array) {
+                for item in info {
+                    entries.push(item);
+                }
+            }
+        }
+    }
+    for item in entries {
+        if item.get("id").and_then(Value::as_str) == Some(good_id) {
+            let count = item.get("count").and_then(Value::as_i64).unwrap_or(0);
+            best = best.max(count);
+        }
+    }
+    best
+}
+
+// 合同：store_key 仅用于诊断/未来购买层，先保留占位避免 dead_code 噪音。
+#[allow(dead_code)]
+fn store_key_of(kind: ShopListKind) -> &'static str {
+    kind.store_key()
+}

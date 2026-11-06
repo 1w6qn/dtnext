@@ -47,6 +47,9 @@ pub struct Config {
     /// 仓库凭证表（干员兑换券池）；缺省 `data/depot/voucher.json`，文件缺失时干员凭证不可用
     #[serde(default)]
     pub voucher_path: Option<String>,
+    /// 商店静态售卖表目录（`data/shop/*.json`）；缺省 `data/shop`，目录缺失时列表退化空
+    #[serde(default)]
+    pub shop_path: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -84,6 +87,7 @@ impl Default for Config {
             mail_path: None,
             mail_seed_file: None,
             voucher_path: None,
+            shop_path: None,
             log: LogConfig::default(),
         }
     }

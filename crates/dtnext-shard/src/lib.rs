@@ -127,6 +127,8 @@ pub struct ShardOptions {
     pub package: Option<Arc<Package>>,
     /// 仓库凭证表文件（data/depot/voucher.json）；None/缺失时干员凭证池为空。
     pub voucher_path: Option<PathBuf>,
+    /// 商店静态售卖表目录（data/shop/*.json）；None/缺失时列表退化空。
+    pub shop_dir: Option<PathBuf>,
     /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
@@ -141,6 +143,7 @@ impl Default for ShardOptions {
             log_dir: None,
             package: None,
             voucher_path: None,
+            shop_dir: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
             specialization_time_zero: false,
@@ -1400,6 +1403,30 @@ pub enum ShardRequest {
         item_id: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #19：/shop/* 列表投影（只读；kind 选商店）。
+    ShopList {
+        uid: String,
+        now: i64,
+        kind: String,
+        char_id_list: Option<Vec<String>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #19：/shop/getGoodPurchaseState（只读；请求 goodIdMap 原样下传）。
+    ShopPurchaseState {
+        uid: String,
+        good_id_map: Option<serde_json::Value>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #19：/shop/getCashGoodPurchaseResult（只读）。
+    ShopCashPurchaseResult {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #19：/shop/checkForbidden（只读；CS PlayerCheckForbiddenResult）。
+    ShopCheckForbidden {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -1578,6 +1605,27 @@ impl ShardRouter {
             },
             None => None,
         };
+        let shop = match options.shop_dir.as_deref() {
+            Some(dir) => match dtnext_rules::ShopTables::from_dir(dir) {
+                Ok(tables) => {
+                    tracing::info!(
+                        path = %dir.display(),
+                        loaded = tables.loaded_lists(),
+                        "shop static tables loaded"
+                    );
+                    Some(Arc::new(tables))
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        path = %dir.display(),
+                        error = %err,
+                        "shop static tables invalid; shop lists disabled"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
         let mut handles = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
@@ -1586,6 +1634,7 @@ impl ShardRouter {
             let log_dir = options.log_dir.clone();
             let package = options.package.clone();
             let voucher = voucher.clone();
+            let shop = shop.clone();
             let max_players = options.max_players_per_shard.max(1);
             let snapshot_interval_ms = options.snapshot_interval_ms;
             let specialization_time_zero = options.specialization_time_zero;
@@ -1599,6 +1648,7 @@ impl ShardRouter {
                         log_dir,
                         package,
                         voucher,
+                        shop,
                         max_players,
                         snapshot_interval_ms,
                         specialization_time_zero,
@@ -1674,6 +1724,7 @@ fn run_shard(
     log_dir: Option<PathBuf>,
     package: Option<Arc<Package>>,
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
+    shop: Option<Arc<dtnext_rules::ShopTables>>,
     max_players: usize,
     snapshot_interval_ms: u64,
     specialization_time_zero: bool,
@@ -1682,6 +1733,7 @@ fn run_shard(
         seed,
         package,
         voucher,
+        shop,
         max_players,
         log_dir.as_deref(),
         id,
@@ -3100,6 +3152,32 @@ fn run_shard(
                 );
                 let _ = reply.send(out);
             }
+            ShardRequest::ShopList {
+                uid,
+                now,
+                kind,
+                char_id_list,
+                reply,
+            } => {
+                let out = worker.shop_list(&uid, now, &kind, char_id_list);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ShopPurchaseState {
+                uid,
+                good_id_map,
+                reply,
+            } => {
+                let out = worker.shop_purchase_state(&uid, good_id_map);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ShopCashPurchaseResult { uid, reply } => {
+                let out = worker.shop_cash_purchase_result(&uid);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ShopCheckForbidden { uid, reply } => {
+                let out = worker.shop_check_forbidden(&uid);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -3123,6 +3201,8 @@ struct ShardWorker {
     package: Option<Arc<Package>>,
     /// 仓库凭证表（data/depot/voucher.json，只读）；None = 干员凭证池为空。
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
+    /// 商店静态售卖表（data/shop/*.json，只读）；None = 列表退化空。
+    shop: Option<Arc<dtnext_rules::ShopTables>>,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
     /// 内容包里的加工站配方（B：加工站合成）；缺包时为空表，合成 no-op。
@@ -3168,6 +3248,7 @@ impl ShardWorker {
         seed: PlayerSeed,
         package: Option<Arc<Package>>,
         voucher: Option<Arc<dtnext_rules::VoucherTable>>,
+        shop: Option<Arc<dtnext_rules::ShopTables>>,
         max_players: usize,
         log_dir: Option<&std::path::Path>,
         shard_id: usize,
@@ -3236,6 +3317,7 @@ impl ShardWorker {
             seed,
             package,
             voucher,
+            shop,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
@@ -5637,6 +5719,86 @@ impl ShardWorker {
             gzip: false,
         })
     }
+    /// 模块 #19：/shop/* 列表投影（只读；静态售卖表 + 存档已购 + 空字段补齐）。
+    fn shop_list(
+        &mut self,
+        uid: &str,
+        now: i64,
+        kind: &str,
+        char_id_list: Option<Vec<String>>,
+    ) -> ShardResult {
+        let Some(kind) = dtnext_rules::ShopListKind::from_wire(kind) else {
+            return Err(ShardError::internal(format!("unknown shop list kind: {kind}")));
+        };
+        let package = self.package.clone();
+        let tables = self.shop.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        // charIdList 目前不参与过滤（参考实现同样忽略，见 docs/research/shop-read-spec.md R5）。
+        let _ = &char_id_list;
+        let body = tables.list_body(kind, package.as_deref(), &mut player.player, now);
+        let item_count = ["goodList", "goods", "groups"]
+            .iter()
+            .filter_map(|key| body.get(key).and_then(serde_json::Value::as_array))
+            .map(|list| list.len())
+            .sum::<usize>();
+        let part = player.take_delta_part();
+        tracing::info!(?kind, item_count, "shop list");
+        let bytes = Self::depot_merged_body(body, &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #19：/shop/getGoodPurchaseState（只读；扁平 goodId→1/-1）。
+    fn shop_purchase_state(
+        &mut self,
+        uid: &str,
+        good_id_map: Option<serde_json::Value>,
+    ) -> ShardResult {
+        let tables = self.shop.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = tables.purchase_state(&mut player.player, good_id_map.as_ref());
+        let count = body
+            .get("result")
+            .and_then(serde_json::Value::as_object)
+            .map(|map| map.len())
+            .unwrap_or(0);
+        let part = player.take_delta_part();
+        tracing::info!(count, "shop getGoodPurchaseState");
+        let bytes = Self::depot_merged_body(body, &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #19：/shop/getCashGoodPurchaseResult（只读；回填 CASH.info）。
+    fn shop_cash_purchase_result(&mut self, uid: &str) -> ShardResult {
+        let tables = self.shop.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = tables.cash_purchase_result(&mut player.player);
+        let part = player.take_delta_part();
+        let bytes = Self::depot_merged_body(body, &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #19：/shop/checkForbidden（只读；正常账号两个空数组）。
+    fn shop_check_forbidden(&mut self, uid: &str) -> ShardResult {
+        let tables = self.shop.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = tables.check_forbidden();
+        let part = player.take_delta_part();
+        let bytes = Self::depot_merged_body(body, &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
     /// 模块 #17：/depot/getVoucherDetail（只读；voucher.json 优先，其次材料凭证反查）。
     fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
         let package = self.package.clone();

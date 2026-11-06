@@ -3121,6 +3121,257 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ShopLowGoodList => {
+            let Some(_req) = dtnext_contract::request::GetLowGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "low".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopHighGoodList => {
+            let Some(_req) = dtnext_contract::request::GetHighGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "high".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopClassicGoodList => {
+            let Some(_req) = dtnext_contract::request::GetClassicGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "classic".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopExtraGoodList => {
+            let Some(_req) = dtnext_contract::request::GetExtraGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "extra".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopLmtgsGoodList => {
+            let Some(_req) = dtnext_contract::request::GetLMTGSGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "lmtgs".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopEpgsGoodList => {
+            let Some(_req) = dtnext_contract::request::GetEPGSGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "epgs".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopRepGoodList => {
+            let Some(_req) = dtnext_contract::request::GetREPGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "rep".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopSkinGoodList => {
+            let Some(req) = dtnext_contract::request::GetSkinGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "skin".to_string(),
+                char_id_list: req.char_id_list,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopCashGoodList => {
+            let Some(_req) = dtnext_contract::request::GetCashGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "cash".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopGpGoodList => {
+            let Some(_req) = dtnext_contract::request::GetGPGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "gp".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopFurniGoodList => {
+            let Some(_req) = dtnext_contract::request::GetFurniGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "furni".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopSocialGoodList => {
+            let Some(_req) = dtnext_contract::request::GetSocialGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "social".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopVoucherSkinGoodList => {
+            let Some(_req) = dtnext_contract::request::GetVoucherSkinGoodListRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopList {
+                uid: uid_for_shard,
+                now,
+                kind: "voucher-skin".to_string(),
+                char_id_list: None,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopGoodPurchaseState => {
+            let Some(req) =
+                dtnext_contract::request::GetGoodPurchaseStateRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopPurchaseState {
+                uid: uid_for_shard,
+                good_id_map: Some(req.good_id_map),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopCashPurchaseResult => {
+            let Some(_req) =
+                dtnext_contract::request::GetCashGoodPurchaseResultRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopCashPurchaseResult {
+                uid: uid_for_shard,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ShopCheckForbidden => {
+            let Some(_req) =
+                dtnext_contract::request::PlayerCheckForbiddenRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopCheckForbidden {
+                uid: uid_for_shard,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::GetVoucherDetail => {
             let Some(req) =
                 dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()

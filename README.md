@@ -1378,13 +1378,44 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   已知取舍：结算不做状态守卫、battleFinish 的 completeState 完全信任客户端加密载荷（与参考实现同口径，无战斗凭证/去重）；
   layerReward 比参考实现严（拒绝白领未通关层）；当存档 `tower.season.id` 与当期赛季不一致时不换代、也不写 passWithGodCard/slots（R9，与参考实现一致）；
   候选随机与 sweep 奖励顺序由显式种子/层号决定，重放不重抽。
+- 第六十九切片（M2：商店只读 16 端点，shop **16/34**）：
+  `/shop/getLowGoodList`、`/shop/getHighGoodList`、`/shop/getClassicGoodList`、`/shop/getExtraGoodList`、
+  `/shop/getLMTGSGoodList`、`/shop/getEPGSGoodList`、`/shop/getRepGoodList`、`/shop/getSkinGoodList`、
+  `/shop/getCashGoodList`、`/shop/getGPGoodList`、`/shop/getFurniGoodList`、`/shop/getSocialGoodList`、
+  `/shop/getVoucherSkinGoodList`、`/shop/getGoodPurchaseState`、`/shop/getCashGoodPurchaseResult`、`/shop/checkForbidden`。
+  商品静态售卖表在内容包外置目录 `data/shop/*.json`（12 份表共 392,061 B，形状取自参考仓库、数值为夹具不可信）；
+  `shop_client_table` 只有展示/解锁/礼包元数据，不含在售商品。列表响应 = 静态表 + 存档已购合并 + 客户端响应类字段补齐：
+  Low 补 `groupsInfo/shopEndTime/newFlag/type`；High/Classic/Extra 的静态窗口过期时按参考实现 `_keepStaticGoodsOpen`
+  把 `goodStartTime/goodEndTime` 整体顺移到 `now-60 / now+90 天`（实测 High 19/19、Classic 3/3、Extra 17/17 全过期，
+  否则客户端按 start+14 天算出负剩余并禁买）；REP 把 `availCount` 抬到已购数（`good_REP_1` 460→600）避免剩余为负；
+  Skin 按 `skin_table.CharSkins`（2,442 条）过滤不存在的 skinId 并重排 slotId、补 `gachaGoodList`；GP 补
+  `condtionTriggerGroup/conditionChooseGroup`（客户端拼写）；Furni 的 `groups[*]` 补 `imageList`；Social 合并存档
+  `charPurchase/costSocialPoint`（玩家优先）、缺失 `creditGroup` 缺省 `creditGroup1`、缺失 costSocialPoint 补 0；
+  VoucherSkin 只保留 `isRedeem` 且皮肤存在的条目（当前数据 0 条）；`getGoodPurchaseState` 按请求 `goodIdMap` 的
+  7 个桶逐 goodId 判 `1`（可买）/`-1`（已购），未知桶忽略；`checkForbidden` 回 CS `PlayerCheckForbiddenResult`
+  `{gacha:[],shop:[]}`（参考实现字段名错，未采用）；`getCashGoodPurchaseResult` 回 `{result:{info}}`。
+  新增 `crates/dtnext-rules/src/shop.rs`（静态表加载 + 13 类列表投影）与配置项 `shop_path`（缺省 `data/shop`，
+  目录缺失时列表退化空并 warn）；16 个端点全部只读、写空增量、不写 WAL。
+  真实存档验证 **78 项断言全绿**（16 端点 200 + 空增量；Low/REP/Social/GP/Furni/Skin 字段逐项；Extra
+  lastClick=1737533025 与 17/17 窗口顺移；High/Classic 窗口顺移；REP 三档 availCount；Skin 槽位 1..159 连续；
+  注入伪 skinId 的 fixture 被过滤且槽位重排 1..160；purchaseState 4 桶 3 个 -1 + 伪造 id 1；
+  checkForbidden 两空数组；16 端点畸形体 400 / 无 secret 401；只读端点前后 WAL 66→66 字节无写入）；
+  kill -9 后同 WAL 重启 `pending_records=6`、stderr 空、`shop` 分区逐字节一致；
+  release 延迟 p50/p95（40 次）：getLowGoodList 1.11/2.75ms、getHighGoodList 1.91/3.16、getClassicGoodList 1.02/2.35、
+  getExtraGoodList 0.94/1.24、getLMTGSGoodList 0.70/1.01、getEPGSGoodList 1.08/1.49、getRepGoodList 1.87/2.88、
+  getSkinGoodList 2.58/3.60、getCashGoodList 0.80/1.02、getGPGoodList 1.34/1.57、getFurniGoodList 3.15/4.29、
+  getSocialGoodList 1.25/1.97、getVoucherSkinGoodList 2.13/4.62、getGoodPurchaseState 1.03/3.00、
+  getCashGoodPurchaseResult 0.46/0.79、checkForbidden 0.39/0.71。
+  契约 207→**223** 端点、服务码覆盖 206→**222/348**（shop 服务码 **16/34**，余 18 个 buy/decompose/useVoucherSkin 留待下一片）。
+  已知取舍：静态表数值来自参考仓库夹具，只保证形状；未做参考实现的动态自动商品（按卡池生成干员/皮肤商品、跨日/跨月刷新），
+  读端点保持无副作用；`shop_client_table` 的礼包元数据暂未参与列表装配。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、
-   homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成；
+   homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **16/34**（读端点全实现）；
    campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football 等战斗类）、
    quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**206/348**）。
+  `scripts/contract.ps1 -Report`（**222/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -2037,6 +2068,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十六切片（M2：陷阱队 / 演出剧情 / survey+admin stub / 矢量突破赛季记录，6 端点；templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1）——陷阱队缺参/未知领域回 result:1 不写档、演出剧情按 storyVariantData 变体键+StoryId fail-closed、遥测/管理 stub 恒回固定体、赛季记录只读投影 act3break 的 32 关状态与最佳层；真实存档 32 项断言 + kill -9 重放（pending_records=4）全绿，契约 187 端点 / 186 covered
 - [x] 第六十七切片（M2：仓库/凭证 8 端点，depot 8/8）——voucher.json 可选数据文件（28 条干员凭证池）+ 内容包材料池/满潜反查、四重校验的自选凭证、随机抽中结果写 WAL 不重抽；真实存档 55 项断言 + kill -9 重放（pending_records=25）逐字段一致，契约 195 端点 / 194 covered
 - [x] 第六十八切片（M2：保全派驻 / 爬塔 12 端点，tower 12/12）——8 状态严格守卫（非法顺序 400）、战斗 AES 解密与 pendingBattle 凭证、completeState 2/3 才算通关、招募轮次按 charRecruitTimes、结算级联（best/hardBest/unlockHard/training/canSweep/hasTowerPass/passWithGodCard/season slots/7 种赛季任务）、层奖与扫荡的持有上限 60/24 与扣费；WAL 134-145 可重放（battleFinish 记 completeState/trap/seed 不再解密）；真实存档 85 项断言（含 completeState=1 不推进、困难 _ex 层、部分结算）+ kill -9 重放（pending_records=51）逐字段一致；修复三处奖励未入账；契约 207 端点 / 206 covered
+- [x] 第六十九切片（M2：商店只读 16 端点，shop 16/34）——静态售卖表 + 存档已购合并 + CS 字段补齐；High/Classic/Extra 过期窗口整体顺移（now-60/now+90 天）、REP availCount 抬到已购、Skin 按 CharSkins 过滤并重排 slotId、Social 合并 charPurchase/costSocialPoint、GP/Furni/Low 字段补齐、purchaseState 7 桶判 1/-1、checkForbidden 两空数组；`data/shop` 12 份表随仓库提交、参数 `shop_path`；真实存档 78 项断言（含伪 skinId 过滤与 WAL 无写入）+ kill -9 重放（pending_records=6）shop 分区逐字节一致；契约 223 端点 / 222 covered
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

@@ -9020,6 +9020,330 @@
           }
         ]
       }
+    },
+    {
+      "service": "shop/getLowGoodList",
+      "path": "/shop/getLowGoodList",
+      "method": "POST",
+      "request": "GetLowGoodListRequest",
+      "response": "GetLowGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-low-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getHighGoodList",
+      "path": "/shop/getHighGoodList",
+      "method": "POST",
+      "request": "GetHighGoodListRequest",
+      "response": "GetHighGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-high-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getClassicGoodList",
+      "path": "/shop/getClassicGoodList",
+      "method": "POST",
+      "request": "GetClassicGoodListRequest",
+      "response": "GetClassicGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-classic-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getExtraGoodList",
+      "path": "/shop/getExtraGoodList",
+      "method": "POST",
+      "request": "GetExtraGoodListRequest",
+      "response": "GetExtraGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-extra-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getLMTGSGoodList",
+      "path": "/shop/getLMTGSGoodList",
+      "method": "POST",
+      "request": "GetLMTGSGoodListRequest",
+      "response": "GetLMTGSGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-lmtgs-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getEPGSGoodList",
+      "path": "/shop/getEPGSGoodList",
+      "method": "POST",
+      "request": "GetEPGSGoodListRequest",
+      "response": "GetEPGSGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-epgs-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getRepGoodList",
+      "path": "/shop/getRepGoodList",
+      "method": "POST",
+      "request": "GetREPGoodListRequest",
+      "response": "GetREPGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-rep-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getSkinGoodList",
+      "path": "/shop/getSkinGoodList",
+      "method": "POST",
+      "request": "GetSkinGoodListRequest",
+      "response": "GetSkinGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_id_list",
+            "wire": [
+              "charIdList"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "shop-skin-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getCashGoodList",
+      "path": "/shop/getCashGoodList",
+      "method": "POST",
+      "request": "GetCashGoodListRequest",
+      "response": "GetCashGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-cash-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getGPGoodList",
+      "path": "/shop/getGPGoodList",
+      "method": "POST",
+      "request": "GetGPGoodListRequest",
+      "response": "GetGPGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-gp-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getFurniGoodList",
+      "path": "/shop/getFurniGoodList",
+      "method": "POST",
+      "request": "GetFurniGoodListRequest",
+      "response": "BuildingGetFurnitureGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-furni-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getSocialGoodList",
+      "path": "/shop/getSocialGoodList",
+      "method": "POST",
+      "request": "GetSocialGoodListRequest",
+      "response": "GetSocialGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-social-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getVoucherSkinGoodList",
+      "path": "/shop/getVoucherSkinGoodList",
+      "method": "POST",
+      "request": "GetVoucherSkinGoodListRequest",
+      "response": "VoucherSkinGetGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-voucher-skin-good-list",
+      "auth": true
+    },
+    {
+      "service": "shop/getGoodPurchaseState",
+      "path": "/shop/getGoodPurchaseState",
+      "method": "POST",
+      "request": "GetGoodPurchaseStateRequest",
+      "response": "GetGoodPurchaseStateResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "good_id_map",
+            "wire": [
+              "goodIdMap"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "shop-good-purchase-state",
+      "auth": true
+    },
+    {
+      "service": "shop/getCashGoodPurchaseResult",
+      "path": "/shop/getCashGoodPurchaseResult",
+      "method": "POST",
+      "request": "GetCashGoodPurchaseResultRequest",
+      "response": "GetCashGoodPurchaseResultResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-cash-purchase-result",
+      "auth": true
+    },
+    {
+      "service": "shop/checkForbidden",
+      "path": "/shop/checkForbidden",
+      "method": "POST",
+      "request": "PlayerCheckForbiddenRequest",
+      "response": "PlayerCheckForbiddenResult",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "shop-check-forbidden",
+      "auth": true
     }
   ]
 }

@@ -356,6 +356,38 @@ pub enum Handler {
     RetroUnlockBlock,
     /// `set-low-power`
     SetLowPower,
+    /// `shop-check-forbidden`
+    ShopCheckForbidden,
+    /// `shop-cash-good-list`
+    ShopCashGoodList,
+    /// `shop-cash-purchase-result`
+    ShopCashPurchaseResult,
+    /// `shop-classic-good-list`
+    ShopClassicGoodList,
+    /// `shop-epgs-good-list`
+    ShopEpgsGoodList,
+    /// `shop-extra-good-list`
+    ShopExtraGoodList,
+    /// `shop-furni-good-list`
+    ShopFurniGoodList,
+    /// `shop-gp-good-list`
+    ShopGpGoodList,
+    /// `shop-good-purchase-state`
+    ShopGoodPurchaseState,
+    /// `shop-high-good-list`
+    ShopHighGoodList,
+    /// `shop-lmtgs-good-list`
+    ShopLmtgsGoodList,
+    /// `shop-low-good-list`
+    ShopLowGoodList,
+    /// `shop-rep-good-list`
+    ShopRepGoodList,
+    /// `shop-skin-good-list`
+    ShopSkinGoodList,
+    /// `shop-social-good-list`
+    ShopSocialGoodList,
+    /// `shop-voucher-skin-good-list`
+    ShopVoucherSkinGoodList,
     /// `delete-friend`
     DeleteFriend,
     /// `get-friend-and-request-send-list`
@@ -470,7 +502,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 207;
+pub const ENDPOINT_COUNT: usize = 223;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -635,6 +667,22 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/retro/getRetroTrailReward", path: "/retro/getRetroTrailReward", method: Method::Post, request: Some("RetroTrailRewardRequest"), response: "RetroTrailRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroTrailReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/retro/unlockRetroBlock", path: "/retro/unlockRetroBlock", method: Method::Post, request: Some("RetroUnlockRetroBlockRequest"), response: "RetroUnlockRetroBlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroUnlockBlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/checkForbidden", path: "/shop/checkForbidden", method: Method::Post, request: Some("PlayerCheckForbiddenRequest"), response: "PlayerCheckForbiddenResult", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopCheckForbidden), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getCashGoodList", path: "/shop/getCashGoodList", method: Method::Post, request: Some("GetCashGoodListRequest"), response: "GetCashGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopCashGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getCashGoodPurchaseResult", path: "/shop/getCashGoodPurchaseResult", method: Method::Post, request: Some("GetCashGoodPurchaseResultRequest"), response: "GetCashGoodPurchaseResultResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopCashPurchaseResult), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getClassicGoodList", path: "/shop/getClassicGoodList", method: Method::Post, request: Some("GetClassicGoodListRequest"), response: "GetClassicGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopClassicGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getEPGSGoodList", path: "/shop/getEPGSGoodList", method: Method::Post, request: Some("GetEPGSGoodListRequest"), response: "GetEPGSGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopEpgsGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getExtraGoodList", path: "/shop/getExtraGoodList", method: Method::Post, request: Some("GetExtraGoodListRequest"), response: "GetExtraGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopExtraGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getFurniGoodList", path: "/shop/getFurniGoodList", method: Method::Post, request: Some("GetFurniGoodListRequest"), response: "BuildingGetFurnitureGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopFurniGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getGPGoodList", path: "/shop/getGPGoodList", method: Method::Post, request: Some("GetGPGoodListRequest"), response: "GetGPGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopGpGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getGoodPurchaseState", path: "/shop/getGoodPurchaseState", method: Method::Post, request: Some("GetGoodPurchaseStateRequest"), response: "GetGoodPurchaseStateResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopGoodPurchaseState), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getHighGoodList", path: "/shop/getHighGoodList", method: Method::Post, request: Some("GetHighGoodListRequest"), response: "GetHighGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopHighGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getLMTGSGoodList", path: "/shop/getLMTGSGoodList", method: Method::Post, request: Some("GetLMTGSGoodListRequest"), response: "GetLMTGSGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopLmtgsGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getLowGoodList", path: "/shop/getLowGoodList", method: Method::Post, request: Some("GetLowGoodListRequest"), response: "GetLowGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopLowGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getRepGoodList", path: "/shop/getRepGoodList", method: Method::Post, request: Some("GetREPGoodListRequest"), response: "GetREPGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopRepGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getSkinGoodList", path: "/shop/getSkinGoodList", method: Method::Post, request: Some("GetSkinGoodListRequest"), response: "GetSkinGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopSkinGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getSocialGoodList", path: "/shop/getSocialGoodList", method: Method::Post, request: Some("GetSocialGoodListRequest"), response: "GetSocialGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopSocialGoodList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/shop/getVoucherSkinGoodList", path: "/shop/getVoucherSkinGoodList", method: Method::Post, request: Some("GetVoucherSkinGoodListRequest"), response: "VoucherSkinGetGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopVoucherSkinGoodList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/getFriendList", path: "/social/getFriendList", method: Method::Post, request: Some("GetFriendListRequest"), response: "GetFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendList), auth: true, client_surface: true, client_types: true },
@@ -1003,24 +1051,24 @@ pub mod surface {
         ServiceCode { code: "SHOP_BUY_REP_GOOD", path: "/shop/buyRepGood", kind: MatchKind::Missing, refs: 2, implemented: false },
         ServiceCode { code: "SHOP_BUY_SKIN_GOOD", path: "/shop/buySkinGood", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "SHOP_BUY_SOCIAL_GOOD", path: "/shop/buySocialGood", kind: MatchKind::Segment, refs: 2, implemented: false },
-        ServiceCode { code: "CHECK_FORBIDDEN", path: "/shop/checkForbidden", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CHECK_FORBIDDEN", path: "/shop/checkForbidden", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SHOP_DECOMPOSE_CLASSIC_POTENTIAL", path: "/shop/decomposeClassicPotentialItem", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "SHOP_DECOMPOSE_POTENTIAL", path: "/shop/decomposePotentialItem", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "SHOP_CASH_LIST", path: "/shop/getCashGoodList", kind: MatchKind::Segment, refs: 3, implemented: false },
-        ServiceCode { code: "SHOP_GET_CASH_PURCHASE_RESULT", path: "/shop/getCashGoodPurchaseResult", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "SHOP_CLASSIC_QC_LIST", path: "/shop/getClassicGoodList", kind: MatchKind::Segment, refs: 2, implemented: false },
-        ServiceCode { code: "SHOP_EPGS_LIST", path: "/shop/getEPGSGoodList", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "SHOP_EXTRA_QC_LIST", path: "/shop/getExtraGoodList", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "SHOP_GET_FURNITURESHOP_LIST", path: "/shop/getFurniGoodList", kind: MatchKind::Segment, refs: 4, implemented: false },
-        ServiceCode { code: "SHOP_GP_LIST", path: "/shop/getGPGoodList", kind: MatchKind::Segment, refs: 4, implemented: false },
-        ServiceCode { code: "SHOP_PURCHASE_STATE", path: "/shop/getGoodPurchaseState", kind: MatchKind::Segment, refs: 7, implemented: false },
-        ServiceCode { code: "SHOP_HIGH_QC_LIST", path: "/shop/getHighGoodList", kind: MatchKind::Segment, refs: 3, implemented: false },
-        ServiceCode { code: "SHOP_LMTGS_LIST", path: "/shop/getLMTGSGoodList", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "SHOP_LOW_QC_LIST", path: "/shop/getLowGoodList", kind: MatchKind::Segment, refs: 2, implemented: false },
-        ServiceCode { code: "SHOP_REP_LIST", path: "/shop/getRepGoodList", kind: MatchKind::Missing, refs: 2, implemented: false },
-        ServiceCode { code: "SHOP_SKIN_LIST", path: "/shop/getSkinGoodList", kind: MatchKind::Segment, refs: 4, implemented: false },
-        ServiceCode { code: "SHOP_SOCIAL_LIST", path: "/shop/getSocialGoodList", kind: MatchKind::Segment, refs: 3, implemented: false },
-        ServiceCode { code: "SHOP_GET_VOUCHER_SKIN_GOOD_LIST", path: "/shop/getVoucherSkinGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "SHOP_CASH_LIST", path: "/shop/getCashGoodList", kind: MatchKind::Segment, refs: 3, implemented: true },
+        ServiceCode { code: "SHOP_GET_CASH_PURCHASE_RESULT", path: "/shop/getCashGoodPurchaseResult", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "SHOP_CLASSIC_QC_LIST", path: "/shop/getClassicGoodList", kind: MatchKind::Segment, refs: 2, implemented: true },
+        ServiceCode { code: "SHOP_EPGS_LIST", path: "/shop/getEPGSGoodList", kind: MatchKind::Segment, refs: 1, implemented: true },
+        ServiceCode { code: "SHOP_EXTRA_QC_LIST", path: "/shop/getExtraGoodList", kind: MatchKind::Segment, refs: 1, implemented: true },
+        ServiceCode { code: "SHOP_GET_FURNITURESHOP_LIST", path: "/shop/getFurniGoodList", kind: MatchKind::Segment, refs: 4, implemented: true },
+        ServiceCode { code: "SHOP_GP_LIST", path: "/shop/getGPGoodList", kind: MatchKind::Segment, refs: 4, implemented: true },
+        ServiceCode { code: "SHOP_PURCHASE_STATE", path: "/shop/getGoodPurchaseState", kind: MatchKind::Segment, refs: 7, implemented: true },
+        ServiceCode { code: "SHOP_HIGH_QC_LIST", path: "/shop/getHighGoodList", kind: MatchKind::Segment, refs: 3, implemented: true },
+        ServiceCode { code: "SHOP_LMTGS_LIST", path: "/shop/getLMTGSGoodList", kind: MatchKind::Segment, refs: 1, implemented: true },
+        ServiceCode { code: "SHOP_LOW_QC_LIST", path: "/shop/getLowGoodList", kind: MatchKind::Segment, refs: 2, implemented: true },
+        ServiceCode { code: "SHOP_REP_LIST", path: "/shop/getRepGoodList", kind: MatchKind::Missing, refs: 2, implemented: true },
+        ServiceCode { code: "SHOP_SKIN_LIST", path: "/shop/getSkinGoodList", kind: MatchKind::Segment, refs: 4, implemented: true },
+        ServiceCode { code: "SHOP_SOCIAL_LIST", path: "/shop/getSocialGoodList", kind: MatchKind::Segment, refs: 3, implemented: true },
+        ServiceCode { code: "SHOP_GET_VOUCHER_SKIN_GOOD_LIST", path: "/shop/getVoucherSkinGoodList", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "SHOP_USE_VOUCHER_SKIN", path: "/shop/useVoucherSkin", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "SOCIAL_FRIEND_DELETE", path: "/social/deleteFriend", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SOCIAL_GET_FRIEND_AND_REQUEST_SEND_LIST", path: "/social/getFriendAndRequestSendList", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -4344,6 +4392,236 @@ pub mod request {
             Ok(Self {
                 new_value: crate::body::require_i64_in("newValue", body.required_i64(&["newValue"])?, Some(0i64), Some(1i64))?,
             })
+        }
+    }
+
+    /// /shop/checkForbidden 的请求体（PlayerCheckForbiddenRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PlayerCheckForbiddenRequest {
+    }
+
+    impl PlayerCheckForbiddenRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getCashGoodList 的请求体（GetCashGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetCashGoodListRequest {
+    }
+
+    impl GetCashGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getCashGoodPurchaseResult 的请求体（GetCashGoodPurchaseResultRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetCashGoodPurchaseResultRequest {
+    }
+
+    impl GetCashGoodPurchaseResultRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getClassicGoodList 的请求体（GetClassicGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetClassicGoodListRequest {
+    }
+
+    impl GetClassicGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getEPGSGoodList 的请求体（GetEPGSGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetEPGSGoodListRequest {
+    }
+
+    impl GetEPGSGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getExtraGoodList 的请求体（GetExtraGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetExtraGoodListRequest {
+    }
+
+    impl GetExtraGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getFurniGoodList 的请求体（GetFurniGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetFurniGoodListRequest {
+    }
+
+    impl GetFurniGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getGPGoodList 的请求体（GetGPGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetGPGoodListRequest {
+    }
+
+    impl GetGPGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getGoodPurchaseState 的请求体（GetGoodPurchaseStateRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetGoodPurchaseStateRequest {
+        pub good_id_map: serde_json::Value,
+    }
+
+    impl GetGoodPurchaseStateRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                good_id_map: body.json(&["goodIdMap"])?,
+            })
+        }
+    }
+
+    /// /shop/getHighGoodList 的请求体（GetHighGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetHighGoodListRequest {
+    }
+
+    impl GetHighGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getLMTGSGoodList 的请求体（GetLMTGSGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetLMTGSGoodListRequest {
+    }
+
+    impl GetLMTGSGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getLowGoodList 的请求体（GetLowGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetLowGoodListRequest {
+    }
+
+    impl GetLowGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getRepGoodList 的请求体（GetREPGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetREPGoodListRequest {
+    }
+
+    impl GetREPGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getSkinGoodList 的请求体（GetSkinGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetSkinGoodListRequest {
+        pub char_id_list: Option<Vec<String>>,
+    }
+
+    impl GetSkinGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_id_list: body.string_list(&["charIdList"])?,
+            })
+        }
+    }
+
+    /// /shop/getSocialGoodList 的请求体（GetSocialGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetSocialGoodListRequest {
+    }
+
+    impl GetSocialGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /shop/getVoucherSkinGoodList 的请求体（GetVoucherSkinGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetVoucherSkinGoodListRequest {
+    }
+
+    impl GetVoucherSkinGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
         }
     }
 
