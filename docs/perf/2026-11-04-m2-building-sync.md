@@ -3229,3 +3229,64 @@ gold 5,864,506、inventory `2002/2003/30093`；重复调用仍空增量。7 条 
   `HandbookUnlockParam` 的 `UnlockParam1/2/3` 同样是字符串。
 - **密录勋章可能不存在**：`medal_table` 里部分密录没有对应 `CharStoryUnlock` 勋章，此时只写 addon、响应 `pushMessage` 为空数组。
 - **`CHAR` 奖励缺口**：异格任务奖励里若有 `CHAR` 类型仍按既有策略跳过（未实现干员入队），与本项目其它发奖路径一致。
+
+## 第六十一切片：公开招募 7 端点 + 干员获取核心（gacha 7/12）
+
+### 1. 实现
+
+| 层 | 内容 |
+| --- | --- |
+| 规则层 | 新 `crates/dtnext-rules/src/char_grant.rs`（`grant_char`：新干员骨架 + 技能/模组归一化 + `curCharInstId` 自增 + 凭证；重复干员 dex 计数 / 潜能道具 / `potentialRank+1` / 按稀有度发凭证）；新 `crates/dtnext-rules/src/recruit.rs`（`RecruitData` + `OnceLock`、splitmix64 `Rng`、`refresh_tags`、`rarity_range`、`generate_valid_tags`、7 个端点函数，后三者带「重放记录值」参数）；`char_growth.rs` 的 `official_skills/reconcile_skills/char_equips/reconcile_equips` 与 `EquipInfo` 改 `pub(crate)` |
+| 契约 | 160 → **167** 端点（7 条 `type_source:"internal"`、POST/200/delta）；`RESPONSE_COUNT` 153 → 160；`contract-gen --check` 一致 |
+| shard | WAL `OP_RECRUIT_SYNC=110` … `OP_RECRUIT_REFRESH_TAGS=116`（7 个）；7 个 `ShardRequest` 变体 + dispatch + `ShardWorker` 方法（先跑规则拿随机结果，再写 WAL，最后拼 delta）+ `PlayerWorker` 响应 + `apply_record` 7 个重放分支 |
+| net | 7 个 handler（`Handler::SyncNormalGacha/FinishNormalGacha/NormalGacha/BoostNormalGacha/CancelNormalGacha/BuyRecruitSlot/RefreshTags`） |
+
+`finishNormalGacha` 的响应形状在 shard 内用 `granted_items_json` 拼
+`{"result":0,"charGet":{"charInstId":…,"charId":…,"isNew":…,"itemGet":[…],"potent":{…}},"playerDataDelta":…}`。
+
+### 2. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000）
+
+| 用例 | 结果 |
+| --- | --- |
+| `syncNormalGacha` | 4 个到期槽 `state 2→3`，空 delta |
+| `cancelNormalGacha` | 槽位清空并重新给 5 个标签 |
+| `buyRecruitSlot` | 第 5 槽建立；`slotId=99` / `-1` → 400「未知招募位」 |
+| `normalGacha` | 写 `state=2`、`selectTags`、`startTs/realFinishTs`、5 个 tags；招聘许可 112→111 |
+| `boostNormalGacha` | `state=3`、`realFinishTs=now`；加急许可 639→638；重复调用不再扣 |
+| `finishNormalGacha` | 两次均出重复干员：`result:0` + `charGet`，dex 计数与实例号写入、`curCharInstId` 不变、`potent.now == potentialRank` |
+| finish 未开始 / 未完成 | 400（两种文案） |
+| `refreshTags` | HIRE `slot_23` 人脉 `refreshCount` 2→1→0，第 3 次空 delta（不再扣） |
+| 畸形体 / 无 secret | 400 / 401 |
+
+新干员路径（第二套种子：删掉 111 个 2-4 星干员的 `dexNav` 条目，让 540 分钟保底池只剩未拥有干员）：
+`isNew:true`、实例号 318、`curCharInstId` 318→319、高级凭证 161→162、新干员字段全部为默认值（1 级 / 0 信赖 / 0 潜 /
+`skin="{charId}#1"` / `CN_MANDARIN`）、技能与模组已按阶段归一化，共 12 项断言全绿。
+
+崩溃重放：主场景 kill -9 后同 WAL 重启（`pending_records=19`）11 项断言全绿；新干员场景（`pending_records=5`）5 项全绿。
+随机结果都在 WAL payload 里，重放不会重新抽卡，也不会多发凭证/潜能道具。
+
+### 3. 端点延迟（release + Node fetch，30 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/gacha/syncNormalGacha` | 0.69ms | 1.90ms |
+| `/gacha/cancelNormalGacha` | 0.59ms | 1.05ms |
+| `/gacha/buyRecruitSlot` | 0.60ms | 0.75ms |
+| `/gacha/refreshTags` | 0.58ms | 0.89ms |
+| `/gacha/normalGacha` | 0.58ms | 0.86ms |
+| `/gacha/boostNormalGacha` | 0.59ms | 1.09ms |
+| `/gacha/finishNormalGacha` | 0.40ms | 0.71ms |
+
+首次调用都含一次 `RecruitData` 构建（解析 `RecruitDetail` 与 character_table），之后走 `OnceLock` 缓存。
+
+### 4. 取舍与教训
+
+- **本地化名与英文名**：`GachaTable.RecruitDetail` 里是客户端本地化名（中文），只有机器人/联动干员写英文名。
+  最初只按 `Appellation` 匹配，可招募池只剩 7 人、稀有度池几乎为空，表现为 `refreshTags`/`cancel` 的标签偶发空数组、
+  以及抽卡几乎没有候选；改成同时匹配 `Name` 与 `Appellation` 后 166 人、`by_rarity=[11,5,16,42,56,36]`。
+- **首次新干员 dex 计数**：参考实现先写 `count=0` 再自增，落库是 1；实现里直接写 1，否则首次新干员的收藏计数会少 1。
+- **槽位写粒度**：槽位必须逐字段写（`state`、`startTs` 等），整槽写对象会落成 Raw 叶子，之后按子路径读会报
+  `state path [...] hits a non-object`（与前面切片的状态层约束一致）。
+- **`RecruitDetail` 的换行**：段内换行是字面反斜杠 + `n` 两个字符，不是真换行；解析前要还原，段间分隔是 `----` 行。
+- **`CHAR` 奖励缺口**：`grant.rs` 仍跳过 `CHAR` 类型奖励，招募路径走的是新的 `grant_char`；后续若让任务/邮件发干员，
+  应把 `grant.rs` 的 `CHAR` 分支接到 `grant_char` 上。

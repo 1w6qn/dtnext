@@ -1275,6 +1275,33 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 仍按既有策略跳过（未实现干员入队）。契约 156 → **160** 端点（`RESPONSE_COUNT` 149 → **153**），WAL 新增
 > `OP_SP_CHAR_MISSION_REWARD=108`、`OP_ADDON_STORY_UNLOCK=109` 两个可重放 op。
 
+> **第六十一切片（公开招募 + 干员获取，gacha 7/12）**：招募状态机落在 `recruit.normal.slots[slotId]`，每个槽位
+> `{state(1 空/2 进行中/3 可领取), tags[5], selectTags[{tagId,pick}], startTs, durationInSec, maxFinishTs, realFinishTs}`。
+> 七个端点：`syncNormalGacha` 只把到期的 `state=2` 推到 3（不改时间戳）；`cancelNormalGacha` / `buyRecruitSlot` 重置为
+> 空槽并重新摇 5 个标签（`buy` 只允许 `0..=现有槽数`，否则 400「未知招募位」）；`normalGacha` 写进行中槽位并扣 1 张
+> 招聘许可（7001 `TKT_RECRUIT`）；`boostNormalGacha` 仅在 `state=2` 时把 `realFinishTs=now` 推到 3 并扣 1 张加急许可
+> （7002 `TKT_INST_FIN`）；`refreshTags` 要求 `building.rooms.HIRE` 里有干员进驻，读 `refreshCount ?? refreshStock`，
+> 用一次减一（第 3 个网位/人脉见底后不再刷新）；`finishNormalGacha` 校验「槽位存在 / 已开始 / 已完成」后出干员、
+> 回写 `selectTags.pick`（玩家选的词条里结果干员不具备的置 0）、把槽位重置成空槽。
+>
+> 标签生成：`RecruitData` 首次访问时从 `gacha_table` 载入 `GachaTags`（去掉末尾两个性别 tag）、`RecruitRarityTable`、
+> `SpecialTagRarityTable` 与 `RecruitDetail` 解析出的可招募名单（按星级分段、去富文本、按 `/` 切名；名单里是客户端本地化名，
+> 因此同时匹配 `Name` 与 `Appellation`，最终 166 人），再对每个干员用 `TagList`（中文标签名反查 TagId）与 `Position`（1 近战位/
+> 2 远程位）、`Profession` 建 tag 集合。`refreshTagList` 按官方权重（6★ 0.21%、5★ 0.52%、4★ 14.99%、3★ 79.11%、2★ 3.51%、
+> 1★ 0.55%）每次抽 10 个稀有度组、每组随机一人取并集，直到 >=5 再采样 5 个排序。`generateValidTags` 从玩家勾选里随机取
+> 0~3 个，按 `min(round(duration/60))` 查 `RecruitRarityTable`（缺省 540 分钟 → 2-4 星；>=540 分钟时若勾选含 11/14 则
+> 覆盖成 6/5 星），候选按命中词条数降序；无匹配时上限 +1 并按 `[5,15,77,2,1]` 加权抽稀有度组。
+>
+> 干员获取：`char_grant::grant_char` 复用 `char_growth` 的技能/模组归一化（`reconcile_skills` / `reconcile_equips` 改为
+> `pub(crate)`）。新干员用 `troop.curCharInstId` 作实例号，逐标量写默认字段（1 级、0 信赖、0 潜、`skin="{charId}#1"`、
+> 默认语音 `CN_MANDARIN`）后归一化技能与模组，`curCharInstId+=1`，发 1 张 4004 高级凭证；`dexNav.character[charId]`
+> 记 `{charInstId, count:1}`。重复干员累加 dex 计数、发 1 个潜能道具，未满潜时写 `potentialRank+1` 并回
+> `potent{delta:1, now}`，再按稀有度发凭证（6★/5★ 高级凭证、4★ 及以下资质凭证，重复超过 6 次 ×1.5）。
+> 已知取舍：参考实现的 `from=CLASSIC` 分支按星级发 `classic_normal_ticket` 已实现，但经典招募本身没有开放端点；
+> 干员获取尚未接入 `grant.rs` 的 `CHAR` 奖励分支（任务/邮件发干员仍跳过）。契约 160 → **167** 端点、服务码 166/348，
+> WAL 新增 `OP_RECRUIT_SYNC=110` … `OP_RECRUIT_REFRESH_TAGS=116`；随机结果（标签/干员/人脉余额）全部写进 WAL payload，
+> 重放不重抽。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

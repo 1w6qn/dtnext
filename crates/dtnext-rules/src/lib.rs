@@ -6,6 +6,7 @@
 pub mod accrue;
 pub mod char_growth;
 pub mod business_card;
+pub mod char_grant;
 pub mod char_ops;
 pub mod checkin;
 pub mod char_rotation;
@@ -27,6 +28,7 @@ pub mod mission;
 pub mod mood;
 pub mod preset;
 pub mod quest;
+pub mod recruit;
 pub mod reslock;
 pub mod reset;
 pub mod resource_points;
@@ -107,6 +109,12 @@ pub use clue::{
     send_clue, send_clue_auto, take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants,
     DailyClueOutcome, DeleteClueOutcome, MeetingRewardOutcome, ReceiveClueOutcome, SendClueOutcome,
     CLUE_TABLE,
+};
+pub use char_grant::{grant_char, CharGetOutcome, CharPotent};
+pub use recruit::{
+    boost_normal_gacha, buy_recruit_slot, cancel_normal_gacha, finish_normal_gacha,
+    normal_gacha, refresh_normal_tags, sync_normal_gacha, FinishOutcome, FinishRecord,
+    RefreshOutcome,
 };
 pub use construction::{
     build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level, room_phase,

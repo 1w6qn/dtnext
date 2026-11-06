@@ -1,0 +1,294 @@
+//! 干员获取（char:get）核心：抽卡 / 公开招募共用的入队与重复干员结算。
+//!
+//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts 的 onCharGet：
+//! - 新干员：写 dexNav.character[charId] = {charInstId, count}（CLASSIC 同时写 classicCount），
+//!   按官服初始形态建档（1 级 / 精 0 / 潜 0 / 技能 1 级 / 默认皮 charId#1），校正技能与模组占位后
+//!   troop.curCharInstId 自增，并发放 1 张高级凭证（4004 HGG_SHD）；CLASSIC 改发 classic_normal_ticket ×10。
+//! - 重复干员：发放该干员 PotentialItemId ×1；潜力未满时响应带 potent{delta:1,now} 并写 potentialRank，
+//!   再按星级发凭证（6★ 4004×ceil(10×mul)、5★ 4004×ceil(5×mul)、4★ 4005×30、3★ 4005×5、2★/1★ 4005×1；
+//!   mul = dexCount > 6 ? 1.5 : 1）。
+//!
+//! 新干员建档只能用「逐标量/叶子写入」：状态层把整对象写入落成 Raw 叶子，之后按子路径写会
+//! hits a non-object；技能与模组占位沿用 char_growth 的整对象写回口径。
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Value};
+
+use crate::char_growth::{char_equips, reconcile_equips, reconcile_skills};
+use crate::char_ops::{
+    char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
+};
+use crate::grant::{grant_rewards, RewardBundle};
+use crate::item::item_type_name;
+use crate::{GrantedItem, RuleError};
+
+/// 潜力提升信息（响应 GachaResult.potent）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharPotent {
+    pub delta: i64,
+    pub now: i64,
+}
+
+/// 一次干员获取的结果（GachaResult 的字段子集 + 实际入账的 items）。
+#[derive(Debug, Clone)]
+pub struct CharGetOutcome {
+    pub char_inst_id: i64,
+    pub char_id: String,
+    pub is_new: bool,
+    pub potent: Option<CharPotent>,
+    pub items: Vec<GrantedItem>,
+}
+
+/// 默认最大潜力等级（character_table 缺字段时的兜底）。
+const DEFAULT_MAX_POTENTIAL: i64 = 5;
+/// 高级凭证 / 资质凭证的 item id 与类型。
+const HGG_VOUCHER_ID: &str = "4004";
+const HGG_VOUCHER_TYPE: &str = "HGG_SHD";
+const LGG_VOUCHER_ID: &str = "4005";
+const LGG_VOUCHER_TYPE: &str = "LGG_SHD";
+const CLASSIC_TICKET_ID: &str = "classic_normal_ticket";
+const CLASSIC_TICKET_TYPE: &str = "CLASSIC_SHD";
+/// 默认语音语言。
+const DEFAULT_VOICE_LAN: &str = "CN_MANDARIN";
+
+/// 发一种道具并收集响应 items（数量 <= 0 时跳过）。
+fn push_grant(
+    state: &mut PlayerState,
+    now: i64,
+    items: &mut Vec<GrantedItem>,
+    id: &str,
+    count: i64,
+    item_type: &str,
+) -> Result<(), RuleError> {
+    if count <= 0 {
+        return Ok(());
+    }
+    let granted = grant_rewards(state, now, &[RewardBundle::new(id, count, item_type)])?;
+    crate::grant::merge_items(items, granted);
+    Ok(())
+}
+
+/// 新干员建档：逐标量写 troop.chars[instId]，再校正技能与模组占位。
+fn create_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_inst_id: i64,
+    char_id: &str,
+) -> Result<bool, RuleError> {
+    let key = char_key(char_inst_id);
+    let mut changed = false;
+    changed |= state.set_i64(&["troop", "chars", key.as_str(), "instId"], char_inst_id)?;
+    changed |= set_char_value(
+        state,
+        char_inst_id,
+        "charId",
+        Value::String(char_id.to_string()),
+    )?;
+    for (name, value) in [
+        ("favorPoint", 0),
+        ("potentialRank", 0),
+        ("mainSkillLvl", 1),
+        ("level", 1),
+        ("exp", 0),
+        ("evolvePhase", 0),
+        ("defaultSkillIndex", -1),
+        ("gainTime", now),
+    ] {
+        changed |= set_char_value(state, char_inst_id, name, json!(value))?;
+    }
+    changed |= set_char_value(
+        state,
+        char_inst_id,
+        "skin",
+        Value::String(format!("{char_id}#1")),
+    )?;
+    changed |= set_char_value(
+        state,
+        char_inst_id,
+        "voiceLan",
+        Value::String(DEFAULT_VOICE_LAN.to_string()),
+    )?;
+    changed |= set_char_value(state, char_inst_id, "skills", Value::Array(Vec::new()))?;
+    // 模组占位：E0 全部 hide=1 / locked=1 / level=1（与官服存档同形，精二后由 reconcile 打开）。
+    let mut equip = serde_json::Map::new();
+    for info in char_equips(package, char_id) {
+        equip.insert(info.uid.clone(), json!({ "hide": 1, "locked": 1, "level": 1 }));
+    }
+    changed |= set_char_value(state, char_inst_id, "equip", Value::Object(equip))?;
+    changed |= set_char_value(state, char_inst_id, "currentEquip", Value::Null)?;
+    changed |= reconcile_skills(state, package, char_inst_id, char_id)?;
+    changed |= reconcile_equips(state, package, char_inst_id, char_id)?;
+    Ok(changed)
+}
+
+/// 读取干员实例 id：dex 指向悬空时按 charId 在 roster 找回并同步修正 dex。
+fn resolve_inst_id(
+    state: &mut PlayerState,
+    char_id: &str,
+    dex_inst: i64,
+) -> Result<i64, RuleError> {
+    let matched = char_object(state, dex_inst)
+        .as_ref()
+        .and_then(char_id_of)
+        .as_deref()
+        == Some(char_id);
+    if matched {
+        return Ok(dex_inst);
+    }
+    let Some(keys) = state.object_keys(&["troop", "chars"]) else {
+        return Ok(dex_inst);
+    };
+    for raw_key in keys {
+        let Ok(inst) = raw_key.parse::<i64>() else {
+            continue;
+        };
+        let matched = char_object(state, inst)
+            .as_ref()
+            .and_then(char_id_of)
+            .as_deref()
+            == Some(char_id);
+        if matched {
+            state.set_i64(&["dexNav", "character", char_id, "charInstId"], inst)?;
+            return Ok(inst);
+        }
+    }
+    Ok(dex_inst)
+}
+
+/// 获取干员（from = "NORMAL" / "CLASSIC"）。
+pub fn grant_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+    from: &str,
+) -> Result<CharGetOutcome, RuleError> {
+    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
+        return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
+    };
+    let rarity = record.i64("Rarity").unwrap_or(0).max(0);
+    let max_potential = record
+        .i64("MaxPotentialLevel")
+        .unwrap_or(DEFAULT_MAX_POTENTIAL);
+    let classic = from == "CLASSIC";
+
+    let dex_inst = state
+        .get_i64(&["dexNav", "character", char_id, "charInstId"])
+        .unwrap_or(0);
+    let is_new = !state.contains(&["dexNav", "character", char_id]);
+    let mut items: Vec<GrantedItem> = Vec::new();
+    let mut potent: Option<CharPotent> = None;
+
+    let char_inst_id = if is_new {
+        let inst_id = state
+            .get_i64(&["troop", "curCharInstId"])
+            .unwrap_or(1)
+            .max(1);
+        state.set_i64(&["dexNav", "character", char_id, "charInstId"], inst_id)?;
+        // 参考实现先写 count=0 再自增，落库就是 1。
+        state.set_i64(&["dexNav", "character", char_id, "count"], 1)?;
+        if classic {
+            state.set_i64(&["dexNav", "character", char_id, "classicCount"], 1)?;
+        }
+        create_char(state, package, now, inst_id, char_id)?;
+        state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
+        if classic {
+            push_grant(
+                state,
+                now,
+                &mut items,
+                CLASSIC_TICKET_ID,
+                10,
+                CLASSIC_TICKET_TYPE,
+            )?;
+        } else {
+            push_grant(state, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
+        }
+        inst_id
+    } else {
+        let inst_id = resolve_inst_id(state, char_id, dex_inst)?;
+        let count = state
+            .get_i64(&["dexNav", "character", char_id, "count"])
+            .unwrap_or(0)
+            + 1;
+        state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
+        if classic {
+            let classic_count = state
+                .get_i64(&["dexNav", "character", char_id, "classicCount"])
+                .unwrap_or(0)
+                + 1;
+            state.set_i64(
+                &["dexNav", "character", char_id, "classicCount"],
+                classic_count,
+            )?;
+        }
+        // 潜能道具（每个重复干员发 1 张）。
+        if let Some(potent_item) = record.str("PotentialItemId").filter(|id| !id.is_empty()) {
+            let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_string());
+            push_grant(state, now, &mut items, potent_item, 1, &ty)?;
+        }
+        let current_rank = char_object(state, inst_id)
+            .as_ref()
+            .and_then(|char| char_i64(char, "potentialRank"))
+            .unwrap_or(0);
+        if current_rank < max_potential {
+            let next = current_rank + 1;
+            potent = Some(CharPotent {
+                delta: 1,
+                now: next,
+            });
+            set_char_value(state, inst_id, "potentialRank", json!(next))?;
+        }
+        let mul: f64 = if count > 6 { 1.5 } else { 1.0 };
+        if classic {
+            let tickets = match rarity {
+                5 => 100,
+                4 => 50,
+                3 => 5,
+                2 => 1,
+                _ => 0,
+            };
+            push_grant(
+                state,
+                now,
+                &mut items,
+                CLASSIC_TICKET_ID,
+                tickets,
+                CLASSIC_TICKET_TYPE,
+            )?;
+        } else {
+            match rarity {
+                5 => push_grant(
+                    state,
+                    now,
+                    &mut items,
+                    HGG_VOUCHER_ID,
+                    (10.0 * mul).ceil() as i64,
+                    HGG_VOUCHER_TYPE,
+                )?,
+                4 => push_grant(
+                    state,
+                    now,
+                    &mut items,
+                    HGG_VOUCHER_ID,
+                    (5.0 * mul).ceil() as i64,
+                    HGG_VOUCHER_TYPE,
+                )?,
+                3 => push_grant(state, now, &mut items, LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE)?,
+                2 => push_grant(state, now, &mut items, LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE)?,
+                _ => push_grant(state, now, &mut items, LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE)?,
+            }
+        }
+        inst_id
+    };
+
+    Ok(CharGetOutcome {
+        char_inst_id,
+        char_id: char_id.to_string(),
+        is_new,
+        potent,
+        items,
+    })
+}
