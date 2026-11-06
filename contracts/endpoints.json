@@ -7949,6 +7949,186 @@
           }
         ]
       }
+    },
+    {
+      "service": "templateTrap/setTrapSquad",
+      "path": "/templateTrap/setTrapSquad",
+      "method": "POST",
+      "request": "SetTemplateTrapRequest",
+      "response": "SetTemplateTrapResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "trap_domain_id",
+            "wire": [
+              "trapDomainId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "trap_squad",
+            "wire": [
+              "trapSquad"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "template-trap-set-trap-squad",
+      "auth": true
+    },
+    {
+      "service": "performanceStory/startStory",
+      "path": "/performanceStory/startStory",
+      "method": "POST",
+      "request": "PerformanceStoryRequest",
+      "response": "PerformanceStoryResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "story_id",
+            "wire": [
+              "storyId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "performance-story-start-story",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "survey/startSurvey",
+      "path": "/survey/startSurvey",
+      "method": "POST",
+      "request": "StartSurveyRequest",
+      "response": "StartSurveyResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "survey_id",
+            "wire": [
+              "surveyId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "survey-start-survey",
+      "auth": true
+    },
+    {
+      "service": "admin/cheat",
+      "path": "/admin/cheat",
+      "method": "POST",
+      "request": "CheatRequest",
+      "response": "CheatResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "cmd",
+            "wire": [
+              "cmd"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "admin-cheat",
+      "auth": true
+    },
+    {
+      "service": "admin/getVersion",
+      "path": "/admin/getVersion",
+      "method": "POST",
+      "request": null,
+      "response": "AdminVersionResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "admin-get-version",
+      "auth": true
+    },
+    {
+      "service": "vecBreakV2/getSeasonRecord",
+      "path": "/vecBreakV2/getSeasonRecord",
+      "method": "POST",
+      "request": "VecBreakV2SeasonRecordRequest",
+      "response": "VecBreakV2SeasonRecordResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "vec-break-v2-get-season-record",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "seasons",
+            "kind": "json",
+            "wire": "seasons"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

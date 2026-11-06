@@ -3523,3 +3523,59 @@ kill -9 后同 WAL 重启：`pending_records=12`、stderr 空；`/account/syncDa
   `history` 数组——早期按「key 直接是数组」写会在测试里静默返回 `null`（连签永远领不到），由首轮验证暴露。
 - **嵌套 dict 不能用 `package.keys`**：`display_meta_table` 的 `MailArchiveInfoDict` 未登记为顶层容器，
   必须走 `root_record → table("MailArchiveData") → list("MailArchiveInfoDict")` 逐条读 `Key`。
+
+## 第六十六切片：陷阱队 / 演出剧情 / 遥测 stub / 矢量突破赛季记录（6 端点）
+
+范围：`/templateTrap/setTrapSquad`、`/performanceStory/startStory`、`/survey/startSurvey`、`/admin/cheat`、
+`/admin/getVersion`、`/vecBreakV2/getSeasonRecord`（templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1）。
+
+### 1. 实现
+
+| 层 | 改动 |
+| --- | --- |
+| rules | 新 `template_trap.rs`（整分区读改写 `templateTrap.domains[id].squad`，缺参/未知领域回 `applied=false` + `changed=false`）、
+| | `performance_story.rs`（`display_meta_table.StoryVariantData` 变体键 + `StoryId` 白名单，整分区写 `performanceStory.unlock`）、
+| | `vec_break.rs`（`activity_table.Activity.TypeActVecBreakV2Data` 逐条 Key 匹配 → 当前赛季；32 关 state；最佳核心突破层；`VEC_BREAK_V2` 的 buff/showTs/squads） |
+| contract | 6 条（4 个 delta、2 个 plain），`RESPONSE_COUNT` 175；`contract-gen` = 187 endpoints / 186 covered |
+| shard | `OP_TEMPLATE_TRAP_SET_SQUAD=127`、`OP_PERFORMANCE_STORY_START=128`；2 个写变体 + 1 个只读 `VecBreakSeasonRecord`；重放分支复用同一规则函数 |
+| net | 6 个 handler（陷阱队成功体手拼 `trapDomainId/trapSquad/playerDataDelta`、失败体 `result:1`；stub 直接 `json_ok`） |
+
+### 2. 行为验证（真实存档 + 内容包 7b477ef3… + 冻结 1700000000，32 项全绿）
+
+| 场景 | 结果 |
+| --- | --- |
+| `setTrapSquad{act32side,[trap_ads]}` | 回显 `trapDomainId/trapSquad`；delta `templateTrap.domains.act32side.squad=["trap_ads"]` |
+| 同值再写 | 200 空增量（且不写 WAL） |
+| 未知领域 `act99side` / 缺 `trapSquad` / 空体 `{}` | `result:1` + 空增量 |
+| `startStory` 变体键 / `StoryId` | 分别写 `performanceStory.unlock[...variation01]=1`、`...level_main_15-15_end=1`，重复空增量 |
+| 未知 storyId | 400「未知演出剧情：nope」 |
+| survey/admin stub | `{}` / `{status:0,result:0}`（逐字节） |
+| `getSeasonRecord` | `seasons.act3break`；stageInfo 32 关（offense 12 + hard 4 + defense 16），种子通关的 `act3break_07/_h02/_sp03` state=3、未玩关 0；`bestRecord.stageId=act3break_07`、`buff=["act3break_02"]`、`showTs=1700000123`、`squad=[]`、`assistChar={}`；两次调用完全一致 |
+| 负例 | 畸形 body → 400；无 secret → 401 |
+
+### 3. 崩溃重放
+
+kill -9 后同 WAL 重启：`pending_records=4`（1 条 syncData 就绪探针 + 陷阱队 1 + 演出剧情 2，同值写入不记账）、stderr 空；
+`/account/syncData` 的 `templateTrap.domains.act32side.squad` 与 `performanceStory.unlock` 两个键逐值复演，
+重复写仍空增量，赛季记录不变。
+
+### 4. 延迟（release，node fetch 40 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/templateTrap/setTrapSquad` | 0.68ms | 1.57ms |
+| `/performanceStory/startStory` | 0.66ms | 0.93ms |
+| `/survey/startSurvey` | 0.22ms | 0.37ms |
+| `/admin/cheat` | 0.22ms | 0.40ms |
+| `/admin/getVersion` | 0.22ms | 0.78ms |
+| `/vecBreakV2/getSeasonRecord` | 1.80ms | 2.74ms |
+
+### 5. 取舍与教训
+
+- **嵌套 dict 只能顺序遍历**：`activity_table` 的 manifest 索引只覆盖顶层字段，`TypeActVecBreakV2Data` 必须
+  `root_record → table("Activity") → list(...)` 逐条匹配 Key；赛季记录每次请求遍历 3 个赛季 × 32 关，未做缓存
+  （若后续被高频轮询，可按内容包 hash 缓存 `SeasonConfig`）。
+- **同值写入要区分 applied/changed**：首版对「与存档一致」也回 `applied=true` 并写 WAL，重启 `pending_records` 多出 1 条；
+  改为 `applied`（业务成功）/`changed`（需落盘）双标志后，同值请求既不产生 delta 也不记账。
+- **stub 端点不要臆造存档字段**：survey/admin 参考实现就是遥测/管理端别名，只回固定体；赛季记录只读，不懒初始化
+  `activity.VEC_BREAK_V2`（真实存档缺该键时按 `[]/now/[]` 兜底）。

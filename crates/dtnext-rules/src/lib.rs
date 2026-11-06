@@ -29,6 +29,7 @@ pub mod meeting_board;
 pub mod mission;
 pub mod mood;
 pub mod open_server;
+pub mod performance_story;
 pub mod preset;
 pub mod quest;
 pub mod recruit;
@@ -44,8 +45,10 @@ pub mod social_ops;
 pub mod sp_char;
 pub mod specialization;
 pub mod story_review;
+pub mod template_trap;
 pub mod trading;
 pub mod user_profile;
+pub mod vec_break;
 pub mod workshop;
 pub mod workshop_synth;
 
@@ -62,6 +65,9 @@ pub use business_card::{edit_name_card, NameCardKind};
 pub use campaign::{battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome};
 pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
 pub use invite::{process_invite, switch_invite_accept};
+pub use performance_story::{performance_story_ids, start_story};
+pub use template_trap::{set_trap_squad, TrapSquadOutcome};
+pub use vec_break::season_record;
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward, CHAIN_FINAL_INDEX,
     CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD, OPEN_SERVER_ROOT_CLASS,

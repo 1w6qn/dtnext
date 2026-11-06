@@ -46,6 +46,10 @@ pub enum Handler {
     ActivityGetChainLogInReward,
     /// `activity-get-open-server-check-in-reward`
     ActivityGetOpenServerCheckInReward,
+    /// `admin-cheat`
+    AdminCheat,
+    /// `admin-get-version`
+    AdminGetVersion,
     /// `server-time-auth`
     ServerTimeAuth,
     /// `set-background`
@@ -300,6 +304,8 @@ pub enum Handler {
     OnlineLoginout,
     /// `online-ping`
     OnlinePing,
+    /// `performance-story-start-story`
+    PerformanceStoryStartStory,
     /// `quest-change-squad-name`
     QuestChangeSquadName,
     /// `quest-finish-story-stage`
@@ -372,6 +378,10 @@ pub enum Handler {
     StoryreviewTrailReward,
     /// `storyreview-unlock-story-by-coin`
     StoryreviewUnlockStoryByCoin,
+    /// `survey-start-survey`
+    SurveyStartSurvey,
+    /// `template-trap-set-trap-squad`
+    TemplateTrapSetTrapSquad,
     /// `bind-nick-name`
     BindNickName,
     /// `buy-ap`
@@ -394,6 +404,8 @@ pub enum Handler {
     UseItems,
     /// `use-rename-card`
     UseRenameCard,
+    /// `vec-break-v2-get-season-record`
+    VecBreakV2GetSeasonRecord,
 }
 
 #[derive(Debug)]
@@ -418,7 +430,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 181;
+pub const ENDPOINT_COUNT: usize = 187;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -428,6 +440,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/getChainLogInFinalRewards", path: "/activity/getChainLogInFinalRewards", method: Method::Post, request: Some("GetChainLogInFinalRewardsRequest"), response: "GetChainLogInFinalRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInFinalRewards), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getChainLogInReward", path: "/activity/getChainLogInReward", method: Method::Post, request: Some("GetChainLogInRewardRequest"), response: "GetChainLogInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetOpenServerCheckInReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/admin/cheat", path: "/admin/cheat", method: Method::Post, request: Some("CheatRequest"), response: "CheatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminCheat), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/admin/getVersion", path: "/admin/getVersion", method: Method::Post, request: None, response: "AdminVersionResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminGetVersion), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
@@ -555,6 +569,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/npcAudio/changeLan", path: "/npcAudio/changeLan", method: Method::Post, request: Some("NpcAudioChangeLanRequest"), response: "NpcAudioChangeLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::NpcAudioChangeLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/loginout", path: "/online/v1/loginout", method: Method::Post, request: Some("OnlineLoginoutRequest"), response: "OnlineLoginoutResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlineLoginout), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/ping", path: "/online/v1/ping", method: Method::Post, request: Some("OnlinePingRequest"), response: "OnlinePingResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlinePing), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("ChangeSquadNameRequest"), response: "ChangeSquadNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/finishStoryStage", path: "/quest/finishStoryStage", method: Method::Post, request: Some("FinishStoryStageRequest"), response: "FinishStoryStageResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestFinishStoryStage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/getAssistList", path: "/quest/getAssistList", method: Method::Post, request: Some("GetAssistListRequest"), response: "GetAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetAssistList), auth: true, client_surface: true, client_types: false },
@@ -591,6 +606,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/storyreview/rewardGroup", path: "/storyreview/rewardGroup", method: Method::Post, request: Some("StoryReviewRewardRequest"), response: "StoryReviewRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewRewardGroup), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/storyreview/trailReward", path: "/storyreview/trailReward", method: Method::Post, request: Some("StoryReviewGetTrialRewardRequest"), response: "StoryReviewGetTrialRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewTrailReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/storyreview/unlockStoryByCoin", path: "/storyreview/unlockStoryByCoin", method: Method::Post, request: Some("UnlockStoryByCoinRequest"), response: "UnlockStoryByCoinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewUnlockStoryByCoin), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/survey/startSurvey", path: "/survey/startSurvey", method: Method::Post, request: Some("StartSurveyRequest"), response: "StartSurveyResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SurveyStartSurvey), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/templateTrap/setTrapSquad", path: "/templateTrap/setTrapSquad", method: Method::Post, request: Some("SetTemplateTrapRequest"), response: "SetTemplateTrapResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TemplateTrapSetTrapSquad), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/buyAp", path: "/user/buyAp", method: Method::Post, request: Some("BuyApRequest"), response: "BuyApResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyAp), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
@@ -602,6 +619,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useItems", path: "/user/useItems", method: Method::Post, request: Some("UseItemsRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItems), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useRenameCard", path: "/user/useRenameCard", method: Method::Post, request: Some("UseRenameCardRequest"), response: "UseRenameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseRenameCard), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/vecBreakV2/getSeasonRecord", path: "/vecBreakV2/getSeasonRecord", method: Method::Post, request: Some("VecBreakV2SeasonRecordRequest"), response: "VecBreakV2SeasonRecordResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::VecBreakV2GetSeasonRecord), auth: true, client_surface: true, client_types: false },
 ];
 
 /// 全部端点。
@@ -674,8 +692,8 @@ pub mod surface {
         ServiceCode { code: "VEC_BREAK_V2_DEFENSE_BATTLE_FINISH", path: "/activity/vecBreakV2/defendBattleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "VEC_BREAK_V2_DEFENSE_BATTLE_START", path: "/activity/vecBreakV2/defendBattleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "VEC_BREAK_V2_SET_DEFEND", path: "/activity/vecBreakV2/setDefend", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHEAT", path: "/admin/cheat", kind: MatchKind::Loose, refs: 0, implemented: false },
-        ServiceCode { code: "VERSION", path: "/admin/getVersion", kind: MatchKind::Loose, refs: 0, implemented: false },
+        ServiceCode { code: "CHEAT", path: "/admin/cheat", kind: MatchKind::Loose, refs: 0, implemented: true },
+        ServiceCode { code: "VERSION", path: "/admin/getVersion", kind: MatchKind::Loose, refs: 0, implemented: true },
         ServiceCode { code: "SET_BACK_GROUND", path: "/background/setBackground", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_ACCELERATE_ORDER", path: "/building/accelerateOrder", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BUILDING_ACCELERATE_SOLUTION", path: "/building/accelerateSolution", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -844,7 +862,7 @@ pub mod surface {
         ServiceCode { code: "PAY_CREATE_ORDER", path: "/pay/createOrder", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "SDK_PAY_CREATE_ORDER_APPSTORE", path: "/pay/createOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: false },
         ServiceCode { code: "PAY_GET_UNCONFIRMED_ORDER_LIST", path: "/pay/getUnconfirmedOrderIdList", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "REFRESH_PERFORMANCE_STORY_BEFORE_START", path: "/performanceStory/startStory", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "REFRESH_PERFORMANCE_STORY_BEFORE_START", path: "/performanceStory/startStory", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "DEFAULT_BATTLE_FINISH", path: "/quest/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "DEFAULT_BATTLE_START", path: "/quest/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "SQUAD_RENAME", path: "/quest/changeSquadName", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -963,10 +981,10 @@ pub mod surface {
         ServiceCode { code: "STORY_REVIEW_GET_REWARDS", path: "/storyreview/rewardGroup", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "STORY_REVIEW_GET_TRIAL_REWARD", path: "/storyreview/trailReward", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "STORY_REVIEW_UNLOCK", path: "/storyreview/unlockStoryByCoin", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "SURVEY_START", path: "/survey/startSurvey", kind: MatchKind::Loose, refs: 0, implemented: false },
+        ServiceCode { code: "SURVEY_START", path: "/survey/startSurvey", kind: MatchKind::Loose, refs: 0, implemented: true },
         ServiceCode { code: "TEMPLATE_SHOP_BUY_GOOD", path: "/templateShop/buyGood", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "TEMPLATE_SHOP_GET_GOOD_LIST", path: "/templateShop/getGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "TEMPLATE_TRAP_SET_SQUAD_LIST", path: "/templateTrap/setTrapSquad", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "TEMPLATE_TRAP_SET_SQUAD_LIST", path: "/templateTrap/setTrapSquad", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CLIMB_TOWER_BATTLE_FINISH", path: "/tower/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "CLIMB_TOWER_BATTLE_START", path: "/tower/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "CLIMB_TOWER_RECRUIT_SUB_GOD_CARD", path: "/tower/chooseSubGodCard", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -1004,7 +1022,7 @@ pub mod surface {
         ServiceCode { code: "USE_ITEMS", path: "/user/useItems", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "USE_RENAME_CARD", path: "/user/useRenameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_GUEST_LOGIN", path: "/user/v1/guestLogin", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "VEC_BREAK_V2_GET_SEASON_RECORD", path: "/vecBreakV2/getSeasonRecord", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "VEC_BREAK_V2_GET_SEASON_RECORD", path: "/vecBreakV2/getSeasonRecord", kind: MatchKind::Exact, refs: 0, implemented: true },
     ];
 
     /// 按路径精确查找（ALL 按 path 排序；同路径别名取第一行）。
@@ -1555,6 +1573,23 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.required_i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /admin/cheat 的请求体（CheatRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CheatRequest {
+        pub cmd: Option<String>,
+    }
+
+    impl CheatRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                cmd: body.string(&["cmd"])?,
             })
         }
     }
@@ -3765,6 +3800,23 @@ pub mod request {
         }
     }
 
+    /// /performanceStory/startStory 的请求体（PerformanceStoryRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PerformanceStoryRequest {
+        pub story_id: String,
+    }
+
+    impl PerformanceStoryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                story_id: body.required_string(&["storyId"])?,
+            })
+        }
+    }
+
     /// /quest/changeSquadName 的请求体（ChangeSquadNameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeSquadNameRequest {
@@ -4408,6 +4460,42 @@ pub mod request {
         }
     }
 
+    /// /survey/startSurvey 的请求体（StartSurveyRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct StartSurveyRequest {
+        pub survey_id: Option<String>,
+    }
+
+    impl StartSurveyRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                survey_id: body.string(&["surveyId"])?,
+            })
+        }
+    }
+
+    /// /templateTrap/setTrapSquad 的请求体（SetTemplateTrapRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SetTemplateTrapRequest {
+        pub trap_domain_id: Option<String>,
+        pub trap_squad: Option<Vec<String>>,
+    }
+
+    impl SetTemplateTrapRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                trap_domain_id: body.string(&["trapDomainId"])?,
+                trap_squad: body.string_list(&["trapSquad"])?,
+            })
+        }
+    }
+
     /// /user/bindNickName 的请求体（BindNickNameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BindNickNameRequest {
@@ -4584,6 +4672,20 @@ pub mod request {
                 inst_id: body.i64(&["instId"])?,
                 nick_name: body.required_string(&["nickName"])?,
             })
+        }
+    }
+
+    /// /vecBreakV2/getSeasonRecord 的请求体（VecBreakV2SeasonRecordRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2SeasonRecordRequest {
+    }
+
+    impl VecBreakV2SeasonRecordRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
         }
     }
 }
@@ -5550,6 +5652,13 @@ pub mod response {
         ])
     }
 
+    /// /performanceStory/startStory 的响应体（成功状态 200）。
+    pub fn performance_story_start_story_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/changeSquadName 的响应体（成功状态 200）。
     pub fn quest_change_squad_name_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -5921,6 +6030,14 @@ pub mod response {
         ])
     }
 
+    /// /vecBreakV2/getSeasonRecord 的响应体（成功状态 200）。
+    pub fn vec_break_v2_get_season_record_body(seasons: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("seasons", Part::Json(seasons)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 173;
+    pub const RESPONSE_COUNT: usize = 175;
 }

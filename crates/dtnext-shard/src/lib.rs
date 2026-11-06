@@ -81,6 +81,7 @@ use persist::{
     OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD, OP_CAMPAIGN_BATTLE_SWEEP,
     OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
     OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
+    OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1218,6 +1219,27 @@ pub enum ShardRequest {
     },
     /// 模块 #15：/mailCollection/getList（只读，取内容包邮件收藏 id 列表）。
     MailCollectionSnapshot { reply: oneshot::Sender<ShardResult> },
+    /// 模块 #16：/templateTrap/setTrapSquad（WAL op=127）。
+    TemplateTrapSetSquad {
+        uid: String,
+        now: i64,
+        trap_domain_id: Option<String>,
+        trap_squad: Option<Vec<String>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #16：/performanceStory/startStory（WAL op=128）。
+    PerformanceStoryStart {
+        uid: String,
+        now: i64,
+        story_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #16：/vecBreakV2/getSeasonRecord（只读；取内容包赛季配置 + 存档通关状态）。
+    VecBreakSeasonRecord {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -2640,6 +2662,34 @@ fn run_shard(
             }
             ShardRequest::MailCollectionSnapshot { reply } => {
                 let out = worker.mail_collection_snapshot();
+                let _ = reply.send(out);
+            }
+            ShardRequest::TemplateTrapSetSquad {
+                uid,
+                now,
+                trap_domain_id,
+                trap_squad,
+                reply,
+            } => {
+                let out = worker.template_trap_set_trap_squad(
+                    &uid,
+                    now,
+                    trap_domain_id.as_deref(),
+                    trap_squad.as_deref(),
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::PerformanceStoryStart {
+                uid,
+                now,
+                story_id,
+                reply,
+            } => {
+                let out = worker.performance_story_start(&uid, now, &story_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakSeasonRecord { uid, now, reply } => {
+                let out = worker.vec_break_season_record(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -4709,6 +4759,96 @@ impl ShardWorker {
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::invite_process_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #16：/templateTrap/setTrapSquad（WAL op=127）。
+    fn template_trap_set_trap_squad(
+        &mut self,
+        uid: &str,
+        now: i64,
+        trap_domain_id: Option<&str>,
+        trap_squad: Option<&[String]>,
+    ) -> ShardResult {
+        let (applied, changed) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = dtnext_rules::set_trap_squad(&mut player.player, trap_domain_id, trap_squad)
+                .map_err(ShardError::from)?;
+            (outcome.applied, outcome.changed)
+        };
+        let domain_id = trap_domain_id.unwrap_or_default();
+        let squad: Vec<String> = trap_squad.map(<[String]>::to_vec).unwrap_or_default();
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "trapDomainId": domain_id,
+                "trapSquad": squad,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TEMPLATE_TRAP_SET_SQUAD, &payload);
+        }
+        tracing::info!(trap_domain_id = domain_id, applied, changed, "setTrapSquad");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        let mut bytes: Vec<u8> = Vec::new();
+        if applied {
+            let echo = serde_json::to_vec(&serde_json::json!({
+                "trapDomainId": domain_id,
+                "trapSquad": squad,
+            }))
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+            let head = echo.strip_suffix(&[b'}']).unwrap_or(&echo);
+            bytes.extend_from_slice(head);
+            bytes.extend_from_slice(b",\"playerDataDelta\":{");
+        } else {
+            bytes.extend_from_slice(b"{\"result\":1,\"playerDataDelta\":{");
+        }
+        bytes.extend_from_slice(part.as_bytes());
+        bytes.extend_from_slice(b"}}");
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #16：/performanceStory/startStory（WAL op=128）。
+    fn performance_story_start(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
+        let changed = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::start_story(&mut player.player, package.as_deref(), story_id)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "storyId": story_id })).unwrap_or_default();
+            self.log_record(now, uid, OP_PERFORMANCE_STORY_START, &payload);
+        }
+        tracing::info!(story_id, changed, "startPerformanceStory");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::performance_story_start_story_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #16：/vecBreakV2/getSeasonRecord（只读）。
+    fn vec_break_season_record(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self.package.clone();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let seasons = dtnext_rules::season_record(&mut player.player, package.as_deref(), now)
+            .map_err(ShardError::from)?;
+        let seasons_json =
+            serde_json::to_vec(&seasons).map_err(|err| ShardError::internal(err.to_string()))?;
+        let season_count = seasons.as_object().map(|map| map.len()).unwrap_or(0);
+        let part = player.take_delta_part();
+        tracing::info!(season_count, "vecBreakSeasonRecord");
+        Ok(ShardReply {
+            bytes: Bytes::from(response::vec_break_v2_get_season_record_body(
+                &seasons_json,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -8240,6 +8380,49 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay processInvite failed; skipping"
+                );
+            }
+        }
+        OP_TEMPLATE_TRAP_SET_SQUAD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let domain_id = payload
+                .get("trapDomainId")
+                .and_then(serde_json::Value::as_str);
+            let squad: Option<Vec<String>> = payload
+                .get("trapSquad")
+                .and_then(|value| serde_json::from_value(value.clone()).ok());
+            if let Err(err) =
+                dtnext_rules::set_trap_squad(state, domain_id, squad.as_deref())
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setTrapSquad failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_PERFORMANCE_STORY_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let story_id = payload
+                .get("storyId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::start_story(state, Some(package.as_ref()), story_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay startPerformanceStory failed; skipping (original request did not apply)"
                 );
             }
         }
