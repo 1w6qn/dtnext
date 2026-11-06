@@ -458,6 +458,12 @@ pub fn boost_potential(
         }
     }
     allowed.push(FULL_POTENTIAL_VOUCHER.to_string());
+    // 满潜能凭证是逐干员的真实道具（如 voucher_full_lava2），按 ItemType 放行（通用道具，任意干员可用）。
+    if !allowed.iter().any(|allowed| allowed == item_id)
+        && crate::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER)
+    {
+        allowed.push(item_id.to_string());
+    }
     if !allowed.iter().any(|allowed| allowed == item_id) {
         return Ok(CharOutcome::empty(char_inst_id));
     }

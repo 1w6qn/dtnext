@@ -8129,6 +8129,392 @@
           }
         ]
       }
+    },
+    {
+      "service": "depot/getVoucherDetail",
+      "path": "/depot/getVoucherDetail",
+      "method": "POST",
+      "request": "GetVoucherDetailRequest",
+      "response": "GetVoucherDetailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-voucher-detail",
+      "auth": true
+    },
+    {
+      "service": "depot/voucherGacha",
+      "path": "/depot/voucherGacha",
+      "method": "POST",
+      "request": "VoucherGachaDetailRequest",
+      "response": "VoucherGachaDetailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "voucher-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "wire": "items"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "depot/getCharGachaVoucherDetail",
+      "path": "/depot/getCharGachaVoucherDetail",
+      "method": "POST",
+      "request": "VoucherCharDetailRequest",
+      "response": "VoucherCharDetailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-char-gacha-voucher-detail",
+      "auth": true
+    },
+    {
+      "service": "depot/getMaterialVoucherDetail",
+      "path": "/depot/getMaterialVoucherDetail",
+      "method": "POST",
+      "request": "VoucherItemDetailRequest",
+      "response": "VoucherItemDetailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-material-voucher-detail",
+      "auth": true
+    },
+    {
+      "service": "depot/useCharGachaVoucher",
+      "path": "/depot/useCharGachaVoucher",
+      "method": "POST",
+      "request": "UseCharGachaVoucherRequest",
+      "response": "UseCharGachaVoucherResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "use-char-gacha-voucher",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "depot/useMaterialVoucher",
+      "path": "/depot/useMaterialVoucher",
+      "method": "POST",
+      "request": "UseMaterialVoucherRequest",
+      "response": "UseMaterialVoucherResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "use-material-voucher",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "item_get",
+            "kind": "json",
+            "wire": "itemGet"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "depot/useFullPotentialItem",
+      "path": "/depot/useFullPotentialItem",
+      "method": "POST",
+      "request": "UseFullPotentialItemRequest",
+      "response": "UseFullPotentialItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "target_rank",
+            "wire": [
+              "targetRank"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "use-full-potential-item",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "depot/useOptionVoucher",
+      "path": "/depot/useOptionVoucher",
+      "method": "POST",
+      "request": "UseOptionalVoucherRequest",
+      "response": "UseOptionalVoucherResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "voucher_count",
+            "wire": [
+              "voucherCount"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "choices",
+            "wire": [
+              "choices"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "use-option-voucher",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "item_get",
+            "kind": "json",
+            "wire": "itemGet"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

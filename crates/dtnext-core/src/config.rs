@@ -44,6 +44,9 @@ pub struct Config {
     /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
     #[serde(default)]
     pub mail_seed_file: Option<String>,
+    /// 仓库凭证表（干员兑换券池）；缺省 `data/depot/voucher.json`，文件缺失时干员凭证不可用
+    #[serde(default)]
+    pub voucher_path: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -80,6 +83,7 @@ impl Default for Config {
             social_path: None,
             mail_path: None,
             mail_seed_file: None,
+            voucher_path: None,
             log: LogConfig::default(),
         }
     }

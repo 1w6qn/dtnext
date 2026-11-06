@@ -49,6 +49,8 @@ use persist::{
     OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
 };
 use persist::{
+    OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
+    OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA,
     OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_PRESET_NAME,
     OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE, OP_COMPLETE_UPGRADE_SPECIALIZATION,
     OP_CONFIRM_PRIVATE_DORM_INTIMACY,
@@ -119,6 +121,8 @@ pub struct ShardOptions {
     pub log_dir: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
+    /// 仓库凭证表文件（data/depot/voucher.json）；None/缺失时干员凭证池为空。
+    pub voucher_path: Option<PathBuf>,
     /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
@@ -132,6 +136,7 @@ impl Default for ShardOptions {
         Self {
             log_dir: None,
             package: None,
+            voucher_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
             specialization_time_zero: false,
@@ -1240,6 +1245,68 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #17：/depot/getVoucherDetail（只读；凭证详情 + delta）。
+    DepotVoucherDetail {
+        uid: String,
+        item_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/getCharGachaVoucherDetail（只读；干员凭证池 + delta）。
+    DepotCharGachaInfo {
+        uid: String,
+        item_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/getMaterialVoucherDetail（只读；材料凭证池 + delta）。
+    DepotMaterialInfo {
+        uid: String,
+        item_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/voucherGacha（WAL op=129；从凭证池选一个指定条目）。
+    DepotVoucherGacha {
+        uid: String,
+        now: i64,
+        item_id: String,
+        inst_id: Option<String>,
+        char_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/useCharGachaVoucher（WAL op=130；随机发放池内一个干员）。
+    DepotUseCharVoucher {
+        uid: String,
+        now: i64,
+        item_id: String,
+        inst_id: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/useMaterialVoucher（WAL op=131；随机发放 count 个材料）。
+    DepotUseMaterialVoucher {
+        uid: String,
+        now: i64,
+        item_id: String,
+        inst_id: Option<String>,
+        count: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/useFullPotentialItem（WAL op=132；把目标干员潜能提到上限）。
+    DepotUseFullPotential {
+        uid: String,
+        now: i64,
+        item_id: String,
+        char_inst_id: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #17：/depot/useOptionVoucher（WAL op=133；按白名单发放选项凭证选择）。
+    DepotUseOptionVoucher {
+        uid: String,
+        now: i64,
+        item_id: String,
+        inst_id: Option<String>,
+        voucher_count: Option<i64>,
+        choices: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -1386,6 +1453,38 @@ impl ShardRouter {
         let shards = shards.max(1);
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
+        // 凭证表只读，一次性加载后各分片共享（文件缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
+        let voucher = match options.voucher_path.as_deref() {
+            Some(path) => match std::fs::read(path) {
+                Ok(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
+                    Ok(table) => {
+                        tracing::info!(
+                            path = %path.display(),
+                            entries = table.len(),
+                            "voucher table loaded"
+                        );
+                        Some(Arc::new(table))
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            path = %path.display(),
+                            error = %err,
+                            "voucher table invalid; char voucher pools disabled"
+                        );
+                        None
+                    }
+                },
+                Err(err) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %err,
+                        "voucher table missing; char voucher pools disabled"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
         let mut handles = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
@@ -1393,6 +1492,7 @@ impl ShardRouter {
             let seed = seed.clone();
             let log_dir = options.log_dir.clone();
             let package = options.package.clone();
+            let voucher = voucher.clone();
             let max_players = options.max_players_per_shard.max(1);
             let snapshot_interval_ms = options.snapshot_interval_ms;
             let specialization_time_zero = options.specialization_time_zero;
@@ -1405,6 +1505,7 @@ impl ShardRouter {
                         rx,
                         log_dir,
                         package,
+                        voucher,
                         max_players,
                         snapshot_interval_ms,
                         specialization_time_zero,
@@ -1479,6 +1580,7 @@ fn run_shard(
     rx: Receiver<ShardRequest>,
     log_dir: Option<PathBuf>,
     package: Option<Arc<Package>>,
+    voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     max_players: usize,
     snapshot_interval_ms: u64,
     specialization_time_zero: bool,
@@ -1486,6 +1588,7 @@ fn run_shard(
     let mut worker = ShardWorker::new(
         seed,
         package,
+        voucher,
         max_players,
         log_dir.as_deref(),
         id,
@@ -2692,6 +2795,103 @@ fn run_shard(
                 let out = worker.vec_break_season_record(&uid, now);
                 let _ = reply.send(out);
             }
+            ShardRequest::DepotVoucherDetail {
+                uid,
+                item_id,
+                reply,
+            } => {
+                let out = worker.depot_voucher_detail(&uid, &item_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotCharGachaInfo {
+                uid,
+                item_id,
+                reply,
+            } => {
+                let out = worker.depot_char_gacha_info(&uid, &item_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotMaterialInfo {
+                uid,
+                item_id,
+                reply,
+            } => {
+                let out = worker.depot_material_info(&uid, &item_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotVoucherGacha {
+                uid,
+                now,
+                item_id,
+                inst_id,
+                char_id,
+                reply,
+            } => {
+                let out = worker.depot_voucher_gacha(
+                    &uid,
+                    now,
+                    &item_id,
+                    inst_id.as_deref(),
+                    &char_id,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotUseCharVoucher {
+                uid,
+                now,
+                item_id,
+                inst_id,
+                reply,
+            } => {
+                let out = worker.depot_use_char_voucher(&uid, now, &item_id, inst_id.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotUseMaterialVoucher {
+                uid,
+                now,
+                item_id,
+                inst_id,
+                count,
+                reply,
+            } => {
+                let out = worker.depot_use_material_voucher(
+                    &uid,
+                    now,
+                    &item_id,
+                    inst_id.as_deref(),
+                    count,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotUseFullPotential {
+                uid,
+                now,
+                item_id,
+                char_inst_id,
+                reply,
+            } => {
+                let out = worker.depot_use_full_potential(&uid, now, &item_id, char_inst_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::DepotUseOptionVoucher {
+                uid,
+                now,
+                item_id,
+                inst_id,
+                voucher_count,
+                choices,
+                reply,
+            } => {
+                let out = worker.depot_use_option_voucher(
+                    &uid,
+                    now,
+                    &item_id,
+                    inst_id.as_deref(),
+                    voucher_count,
+                    &choices,
+                );
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -2713,6 +2913,8 @@ fn run_shard(
 struct ShardWorker {
     seed: PlayerSeed,
     package: Option<Arc<Package>>,
+    /// 仓库凭证表（data/depot/voucher.json，只读）；None = 干员凭证池为空。
+    voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
     /// 内容包里的加工站配方（B：加工站合成）；缺包时为空表，合成 no-op。
@@ -2757,6 +2959,7 @@ impl ShardWorker {
     fn new(
         seed: PlayerSeed,
         package: Option<Arc<Package>>,
+        voucher: Option<Arc<dtnext_rules::VoucherTable>>,
         max_players: usize,
         log_dir: Option<&std::path::Path>,
         shard_id: usize,
@@ -2824,6 +3027,7 @@ impl ShardWorker {
         Self {
             seed,
             package,
+            voucher,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
@@ -4853,6 +5057,375 @@ impl ShardWorker {
         })
     }
 
+    /// 手拼 depot 详情响应：凭证体 + playerDataDelta（详情端点没有可展开的 response layout）。
+    fn depot_merged_body(
+        body: serde_json::Value,
+        part: &str,
+    ) -> Result<Vec<u8>, ShardError> {
+        let mut body = body;
+        let delta: serde_json::Value = serde_json::from_str(&format!("{{{part}}}"))
+            .unwrap_or_else(|_| serde_json::json!({ "modified": {}, "deleted": {} }));
+        let map = body
+            .as_object_mut()
+            .ok_or_else(|| ShardError::internal("depot 响应体不是对象"))?;
+        map.insert("playerDataDelta".to_string(), delta);
+        serde_json::to_vec(&body).map_err(|err| ShardError::internal(err.to_string()))
+    }
+
+    /// 模块 #17：/depot/getVoucherDetail（只读；voucher.json 优先，其次材料凭证反查）。
+    fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
+        let package = self.package.clone();
+        let voucher = self.voucher.clone();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let info = dtnext_rules::voucher_info(package.as_deref(), voucher.as_deref(), item_id);
+        tracing::info!(item_id, known = info.is_some(), "getVoucherDetail");
+        let body = match info {
+            Some(info) => dtnext_rules::detail_json(&info),
+            None => serde_json::json!({}),
+        };
+        let part = player.take_delta_part();
+        let bytes = Self::depot_merged_body(body, &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/getCharGachaVoucherDetail（只读；info 缺失时回 null）。
+    fn depot_char_gacha_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
+        let package = self.package.clone();
+        let voucher = self.voucher.clone();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let info = dtnext_rules::char_info_json(package.as_deref(), voucher.as_deref(), item_id)
+            .unwrap_or(serde_json::Value::Null);
+        let known = !info.is_null();
+        tracing::info!(item_id, known, "getCharGachaVoucherDetail");
+        let part = player.take_delta_part();
+        let bytes = Self::depot_merged_body(serde_json::json!({ "info": info }), &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/getMaterialVoucherDetail（只读；材料/芯片凭证池）。
+    fn depot_material_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
+        let package = self.package.clone();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let info = dtnext_rules::material_info_json(package.as_deref(), item_id);
+        let pool = info
+            .get("pool")
+            .and_then(|pool| pool.as_array())
+            .map(|pool| pool.len())
+            .unwrap_or(0);
+        tracing::info!(item_id, pool, "getMaterialVoucherDetail");
+        let part = player.take_delta_part();
+        let bytes = Self::depot_merged_body(serde_json::json!({ "info": info }), &part)?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/voucherGacha（先写 WAL，再从凭证池取指定条目；WAL op=129）。
+    fn depot_voucher_gacha(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<&str>,
+        char_id: &str,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "itemId": item_id,
+            "instId": inst_id,
+            "charId": char_id,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_DEPOT_VOUCHER_GACHA, &payload);
+        let package = self.package.clone();
+        let voucher = self.voucher.clone();
+        let items = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::voucher_gacha(
+                &mut player.player,
+                package.as_deref(),
+                voucher.as_deref(),
+                now,
+                item_id,
+                inst_id,
+                char_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        let items = items.unwrap_or_default();
+        let js = Self::granted_items_json(&items)?;
+        tracing::info!(item_id, char_id, items = items.len(), "voucherGacha");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::voucher_gacha_body(&js, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/useCharGachaVoucher（随机池抽，抽中结果写 WAL；WAL op=130）。
+    fn depot_use_char_voucher(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<&str>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let Some(package) = self.package.clone() else {
+            // 无内容包：不抽不扣，保持客户端可重试。
+            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let part = player.take_delta_part();
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::use_char_gacha_voucher_body(part.as_bytes())),
+                gzip: false,
+            });
+        };
+        let voucher = self.voucher.clone();
+        let seq = match self.store.as_ref() {
+            Some(store) => store.next_seq,
+            None => {
+                self.synthesis_seq += 1;
+                self.synthesis_seq
+            }
+        };
+        let mut rng = dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(
+            uid, seq, now, item_id, 1,
+        ));
+        let picked = dtnext_rules::plan_char_voucher(
+            Some(&package),
+            voucher.as_deref(),
+            item_id,
+            &mut rng,
+        )
+        .map_err(ShardError::from)?;
+        if let Some(picked) = &picked {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "itemId": item_id,
+                "instId": inst_id,
+                "charId": picked.id,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_DEPOT_USE_CHAR_VOUCHER, &payload);
+            let applied = {
+                let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+                dtnext_rules::apply_char_voucher(
+                    &mut player.player,
+                    &package,
+                    now,
+                    item_id,
+                    inst_id,
+                    picked,
+                )
+                .map_err(ShardError::from)?
+            };
+            tracing::info!(
+                item_id,
+                char_id = %picked.id,
+                applied = applied.is_some(),
+                "useCharGachaVoucher"
+            );
+        } else {
+            tracing::info!(item_id, "useCharGachaVoucher: 池为空或未登记，跳过消耗");
+        }
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::use_char_gacha_voucher_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/useMaterialVoucher（随机材料抽，抽中结果写 WAL；WAL op=131）。
+    fn depot_use_material_voucher(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<&str>,
+        count: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let Some(package) = self.package.clone() else {
+            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let part = player.take_delta_part();
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::use_material_voucher_body(b"[]", part.as_bytes())),
+                gzip: false,
+            });
+        };
+        let use_count = count.unwrap_or(1);
+        let seq = match self.store.as_ref() {
+            Some(store) => store.next_seq,
+            None => {
+                self.synthesis_seq += 1;
+                self.synthesis_seq
+            }
+        };
+        let mut rng = dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(
+            uid,
+            seq,
+            now,
+            item_id,
+            use_count,
+        ));
+        let picks = dtnext_rules::plan_material_voucher(
+            Some(&package),
+            item_id,
+            use_count,
+            &mut rng,
+        )
+        .map_err(ShardError::from)?;
+        let items = match &picks {
+            None => Vec::new(),
+            Some(picks) => {
+                let picked: Vec<String> =
+                    picks.iter().map(|pick| pick.id.clone()).collect();
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "itemId": item_id,
+                    "instId": inst_id,
+                    "count": use_count,
+                    "picks": picked,
+                }))
+                .unwrap_or_default();
+                self.log_record(now, uid, OP_DEPOT_USE_MATERIAL_VOUCHER, &payload);
+                let granted = {
+                    let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+                    dtnext_rules::apply_material_voucher(
+                        &mut player.player,
+                        &package,
+                        now,
+                        item_id,
+                        inst_id,
+                        picks,
+                    )
+                    .map_err(ShardError::from)?
+                };
+                let granted = granted.unwrap_or_default();
+                tracing::info!(
+                    item_id,
+                    count = use_count,
+                    granted = granted.len(),
+                    "useMaterialVoucher"
+                );
+                granted
+            }
+        };
+        let js = Self::granted_items_json(&items)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::use_material_voucher_body(&js, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/useFullPotentialItem（WAL op=132；目标干员潜能提到上限）。
+    fn depot_use_full_potential(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        char_inst_id: Option<i64>,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "itemId": item_id,
+            "charInstId": char_inst_id,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_DEPOT_USE_FULL_POTENTIAL, &payload);
+        let package = self.package.clone();
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::use_full_potential(
+                &mut player.player,
+                package.as_deref(),
+                item_id,
+                char_inst_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        tracing::info!(item_id, ?char_inst_id, changed, "useFullPotentialItem");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::use_full_potential_item_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #17：/depot/useOptionVoucher（校验链通过才扣证；WAL op=133）。
+    fn depot_use_option_voucher(
+        &mut self,
+        uid: &str,
+        now: i64,
+        item_id: &str,
+        inst_id: Option<&str>,
+        voucher_count: Option<i64>,
+        choices: &serde_json::Value,
+    ) -> ShardResult {
+        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        // 先按 rules 的校验链预判（不写 WAL 的拒绝路径与参考实现同口径：200 空回执）。
+        let Some(package) = self.package.clone() else {
+            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let part = player.take_delta_part();
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::use_option_voucher_body(b"[]", part.as_bytes())),
+                gzip: false,
+            });
+        };
+        let voucher = self.voucher.clone();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "itemId": item_id,
+            "instId": inst_id,
+            "voucherCount": voucher_count,
+            "choices": choices,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_DEPOT_USE_OPTION_VOUCHER, &payload);
+        let echo = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::use_option_voucher(
+                &mut player.player,
+                Some(&package),
+                voucher.as_deref(),
+                now,
+                item_id,
+                inst_id,
+                voucher_count,
+                choices,
+            )
+            .map_err(ShardError::from)?
+        };
+        let echo = echo.unwrap_or_default();
+        let item_get: Vec<serde_json::Value> = echo
+            .iter()
+            .map(|(id, count)| serde_json::json!({ "id": id, "count": count }))
+            .collect();
+        let js = serde_json::to_vec(&item_get)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        tracing::info!(item_id, picks = echo.len(), "useOptionVoucher");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::use_option_voucher_body(&js, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #15：/mailCollection/getList（只读；返回内容包里的邮件收藏 id 列表）。
     fn mail_collection_snapshot(&self) -> ShardResult {
         let package = self
@@ -5433,6 +6006,7 @@ impl ShardWorker {
                         &self.trading,
                         &self.clue,
                         self.furniture.as_ref(),
+                        self.voucher.as_deref(),
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -5494,6 +6068,7 @@ impl ShardWorker {
         let ShardWorker {
             seed,
             package,
+            voucher,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
@@ -5556,6 +6131,7 @@ impl ShardWorker {
                 trading,
                 clue,
                 furniture.as_ref(),
+                voucher.as_deref(),
                 uid,
             )?;
             writer.add(uid, state.user_bytes())?;
@@ -5669,6 +6245,7 @@ impl ShardStore {
         trading: &TradingConstants,
         clue: &ClueConstants,
         furniture: &FurnitureIndex,
+        voucher: Option<&dtnext_rules::VoucherTable>,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -5703,6 +6280,7 @@ impl ShardStore {
                 if record.seq >= base_seq {
                     apply_record(
                         package,
+                        voucher,
                         formulas,
                         workshop_formulas,
                         workshop_bonus,
@@ -5791,6 +6369,7 @@ fn replay_equipment(
 /// 重放时规则错误按"原请求未生效"处理（规则均为先校验后扣减，失败不落状态）。
 fn apply_record(
     package: Option<&Arc<Package>>,
+    voucher: Option<&dtnext_rules::VoucherTable>,
     formulas: &HashMap<String, ManufactFormula>,
     workshop_formulas: &HashMap<String, WorkshopFormula>,
     workshop_bonus: &HashMap<String, Vec<String>>,
@@ -8426,6 +9005,171 @@ fn apply_record(
                 );
             }
         }
+        OP_DEPOT_VOUCHER_GACHA => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
+            let char_id = payload
+                .get("charId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::voucher_gacha(
+                state,
+                package.map(|value| &**value),
+                voucher,
+                record.ts,
+                item_id,
+                inst_id,
+                char_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay depot voucherGacha failed; skipping"
+                );
+            }
+        }
+        OP_DEPOT_USE_CHAR_VOUCHER => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
+            let Some(char_id) = payload.get("charId").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let picked = dtnext_rules::VoucherItem {
+                id: char_id.to_string(),
+                count: 1,
+                ty: "CHAR".to_string(),
+            };
+            if let Err(err) = dtnext_rules::apply_char_voucher(
+                state,
+                package,
+                record.ts,
+                item_id,
+                inst_id,
+                &picked,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay depot useCharGachaVoucher failed; skipping"
+                );
+            }
+        }
+        OP_DEPOT_USE_MATERIAL_VOUCHER => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
+            let picks: Vec<dtnext_rules::VoucherItem> = payload
+                .get("picks")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(|id| dtnext_rules::VoucherItem {
+                            id: id.to_string(),
+                            count: 1,
+                            ty: String::new(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::apply_material_voucher(
+                state,
+                package,
+                record.ts,
+                item_id,
+                inst_id,
+                &picks,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay depot useMaterialVoucher failed; skipping"
+                );
+            }
+        }
+        OP_DEPOT_USE_FULL_POTENTIAL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let char_inst_id = payload.get("charInstId").and_then(serde_json::Value::as_i64);
+            if let Err(err) = dtnext_rules::use_full_potential(
+                state,
+                package.map(|value| &**value),
+                item_id,
+                char_inst_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay depot useFullPotentialItem failed; skipping"
+                );
+            }
+        }
+        OP_DEPOT_USE_OPTION_VOUCHER => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
+            let voucher_count = payload
+                .get("voucherCount")
+                .and_then(serde_json::Value::as_i64);
+            let choices = payload
+                .get("choices")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(err) = dtnext_rules::use_option_voucher(
+                state,
+                package.map(|value| &**value),
+                voucher,
+                record.ts,
+                item_id,
+                inst_id,
+                voucher_count,
+                &choices,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay depot useOptionVoucher failed; skipping"
+                );
+            }
+        }
         OP_SP_CHAR_MISSION_REWARD => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -9013,7 +9757,10 @@ struct BodyCache {
 }
 
 impl PlayerWorker {
-    fn new(player: PlayerState, package: Option<Arc<Package>>) -> Self {
+    fn new(
+        player: PlayerState,
+        package: Option<Arc<Package>>,
+    ) -> Self {
         Self {
             player,
             package,

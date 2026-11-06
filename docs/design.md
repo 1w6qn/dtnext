@@ -1362,6 +1362,26 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 都整分区读改写（嵌套对象在状态层是 Raw 叶子），同值写入不产生 delta 也不写 WAL；新增 WAL `OP_TEMPLATE_TRAP_SET_SQUAD=127`、
 > `OP_PERFORMANCE_STORY_START=128`。取舍：admin/cheat 只保证路径可达、不执行作弊；赛季记录每次请求遍历内容包嵌套 dict（未缓存），
 > release p50 1.80ms。
+> **第六十七切片（仓库/凭证 8 端点，depot 8/8）**：`dtnext-rules/src/depot.rs`（新建，约 680 行）把凭证拆成三层：
+> ① `VoucherTable`（可选数据文件 `data/depot/voucher.json`，28 条 CHAR_VOUCHER，配置 `voucher_path`）提供干员池；
+> ② `material_pool` 从内容包 `item_table.Items[*].VoucherRelateList`（条目只有 `VoucherId`/`VoucherItemType` 两个字段，
+> 池物品 id 就是遍历到的 key）反查材料/芯片池，按 `SortId` 升序，实测 9 个池（材料凭证 21 项、芯片自助盒 8 项）；
+> ③ `FullPotentialCharacters`（38 条）提供干员 → 满潜道具反查。余额按物品类型三选一：
+> status 字段 / `consumable[itemId][instId].count` / `inventory[itemId]`（复用 `item.rs` 的 `status_field`/`is_consumable_type`，
+> 并把 `deduct`/`grant` 提升为 `pub(crate)` 供本模块复用）。
+> 读端点：getVoucherDetail（voucher.json 优先，其次材料池合成 `MATERIAL_VOUCHER`；未知凭证回空体 + 增量）、
+> getCharGachaVoucherDetail（`{info:null}` 或 pool 映射 `{charId}`；材料凭证也回 info——参考实现同口径）、
+> getMaterialVoucherDetail（pool 逐项带 groupId/sortId）。写端点：voucherGacha（charId 必须在该池 itemList 内且持有 ≥1，
+> 扣 1 张后 `grant_char` 或按真实物品类型发放）；useCharGachaVoucher（池 = itemList 中 `type=="CHAR"`，随机源是
+> splitmix64 的 `voucher_seed(uid,seq,now,itemId,count)`，抽中结果先写 WAL 再应用）；useMaterialVoucher（count 正整数、
+> 有放回抽 count 次，picks 写 WAL）；useFullPotentialItem（目标 = `MaxPotentialLevel-1`，走 `char_ops::boost_potential`，
+> 并为 `itemType==VOUCHER_FULL_POTENTIAL` 的逐干员道具放行——原先只认三个 itemId 白名单）；useOptionVoucher
+> （voucherCount 正整数 → choices 形状 → 凭证存在 → id 白名单 → 条数 ≤ pickNum×consume → 单项 count ≤ 池内 count → 持有足量，
+> 任一失败 200 空回执且不扣证）。新增 WAL `OP_DEPOT_VOUCHER_GACHA=129` … `OP_DEPOT_USE_OPTION_VOUCHER=133`，
+> 重放分支用 payload 里记录的结果（不重抽）。`ShardOptions.voucher_path` 在分片启动时一次性读入 `Arc<VoucherTable>`，
+> 缺失只 warn（干员池禁用），不影响材料/满潜凭证。契约 187 → **195** 端点、服务码 194/348。
+> 已知取舍：useOptionVoucher 拒绝路径也会先记一条 WAL（重放为 no-op）；材料池顺序依赖内容包 SortId。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

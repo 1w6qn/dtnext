@@ -100,12 +100,27 @@ async fn main() -> anyhow::Result<()> {
         }
         None => None,
     };
+    let voucher_path = cfg
+        .voucher_path
+        .clone()
+        .unwrap_or_else(|| "data/depot/voucher.json".to_string());
+    let voucher_path = if std::path::Path::new(&voucher_path).is_file() {
+        tracing::info!(path = %voucher_path, "voucher table configured");
+        Some(std::path::PathBuf::from(voucher_path))
+    } else {
+        tracing::warn!(
+            path = %voucher_path,
+            "voucher table missing; char voucher pools disabled"
+        );
+        None
+    };
     let options = dtnext_shard::ShardOptions {
         log_dir,
         package,
         max_players_per_shard: cfg.max_players_per_shard.max(1),
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         specialization_time_zero: cfg.specialization_time_zero,
+        voucher_path,
     };
     let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
         .context("spawn shard runtime")?;

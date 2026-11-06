@@ -244,6 +244,22 @@ pub enum Handler {
     CharRotationSetCurrent,
     /// `char-rotation-update-preset`
     CharRotationUpdatePreset,
+    /// `get-char-gacha-voucher-detail`
+    GetCharGachaVoucherDetail,
+    /// `get-material-voucher-detail`
+    GetMaterialVoucherDetail,
+    /// `get-voucher-detail`
+    GetVoucherDetail,
+    /// `use-char-gacha-voucher`
+    UseCharGachaVoucher,
+    /// `use-full-potential-item`
+    UseFullPotentialItem,
+    /// `use-material-voucher`
+    UseMaterialVoucher,
+    /// `use-option-voucher`
+    UseOptionVoucher,
+    /// `voucher-gacha`
+    VoucherGacha,
     /// `boost-normal-gacha`
     BoostNormalGacha,
     /// `buy-recruit-slot`
@@ -430,7 +446,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 187;
+pub const ENDPOINT_COUNT: usize = 195;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -539,6 +555,14 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/charRotation/deletePreset", path: "/charRotation/deletePreset", method: Method::Post, request: Some("CharRotationDeletePresetRequest"), response: "CharRotationDeletePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationDeletePreset), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charRotation/setCurrent", path: "/charRotation/setCurrent", method: Method::Post, request: Some("CharRotationSetCurrentRequest"), response: "CharRotationSetCurrentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationSetCurrent), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charRotation/updatePreset", path: "/charRotation/updatePreset", method: Method::Post, request: Some("CharRotationUpdatePresetRequest"), response: "CharRotationUpdatePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationUpdatePreset), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/getCharGachaVoucherDetail", path: "/depot/getCharGachaVoucherDetail", method: Method::Post, request: Some("VoucherCharDetailRequest"), response: "VoucherCharDetailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetCharGachaVoucherDetail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/getMaterialVoucherDetail", path: "/depot/getMaterialVoucherDetail", method: Method::Post, request: Some("VoucherItemDetailRequest"), response: "VoucherItemDetailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetMaterialVoucherDetail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/getVoucherDetail", path: "/depot/getVoucherDetail", method: Method::Post, request: Some("GetVoucherDetailRequest"), response: "GetVoucherDetailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetVoucherDetail), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/useCharGachaVoucher", path: "/depot/useCharGachaVoucher", method: Method::Post, request: Some("UseCharGachaVoucherRequest"), response: "UseCharGachaVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseCharGachaVoucher), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/useFullPotentialItem", path: "/depot/useFullPotentialItem", method: Method::Post, request: Some("UseFullPotentialItemRequest"), response: "UseFullPotentialItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseFullPotentialItem), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/useMaterialVoucher", path: "/depot/useMaterialVoucher", method: Method::Post, request: Some("UseMaterialVoucherRequest"), response: "UseMaterialVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseMaterialVoucher), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/useOptionVoucher", path: "/depot/useOptionVoucher", method: Method::Post, request: Some("UseOptionalVoucherRequest"), response: "UseOptionalVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseOptionVoucher), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/depot/voucherGacha", path: "/depot/voucherGacha", method: Method::Post, request: Some("VoucherGachaDetailRequest"), response: "VoucherGachaDetailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::VoucherGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/boostNormalGacha", path: "/gacha/boostNormalGacha", method: Method::Post, request: Some("BoostNormalGachaRequest"), response: "BoostNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BoostNormalGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/buyRecruitSlot", path: "/gacha/buyRecruitSlot", method: Method::Post, request: Some("BuyRecruitSlotRequest"), response: "BuyRecruitSlotResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyRecruitSlot), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/cancelNormalGacha", path: "/gacha/cancelNormalGacha", method: Method::Post, request: Some("CancelNormalGachaRequest"), response: "CancelNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CancelNormalGacha), auth: true, client_surface: true, client_types: false },
@@ -814,14 +838,14 @@ pub mod surface {
         ServiceCode { code: "CRISIS_V2_GET_SHOP_INFO", path: "/crisisV2/getGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CRISIS_V2_GET_INFO", path: "/crisisV2/getInfo", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "CRISIS_V2_GET_SNAPSHOT", path: "/crisisV2/getSnapshot", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "CHAR_GACHA_VOUCHER_DETAIL", path: "/depot/getCharGachaVoucherDetail", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ITEM_GACHA_VOUCHER_DETAIL", path: "/depot/getMaterialVoucherDetail", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "GET_VOUCHER_DETAIL", path: "/depot/getVoucherDetail", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CHAR_GACHA_VOUCHER", path: "/depot/useCharGachaVoucher", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "USE_FULL_POTENTIAL_ITEM", path: "/depot/useFullPotentialItem", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ITEM_GACHA_VOUCHER", path: "/depot/useMaterialVoucher", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "USE_OPTION_VOUCHER", path: "/depot/useOptionVoucher", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "VOUCHER_GACHA", path: "/depot/voucherGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CHAR_GACHA_VOUCHER_DETAIL", path: "/depot/getCharGachaVoucherDetail", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ITEM_GACHA_VOUCHER_DETAIL", path: "/depot/getMaterialVoucherDetail", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "GET_VOUCHER_DETAIL", path: "/depot/getVoucherDetail", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CHAR_GACHA_VOUCHER", path: "/depot/useCharGachaVoucher", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "USE_FULL_POTENTIAL_ITEM", path: "/depot/useFullPotentialItem", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ITEM_GACHA_VOUCHER", path: "/depot/useMaterialVoucher", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "USE_OPTION_VOUCHER", path: "/depot/useOptionVoucher", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "VOUCHER_GACHA", path: "/depot/voucherGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ADVANCED_GACHA", path: "/gacha/advancedGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "BOOST_NORMAL_GACHA", path: "/gacha/boostNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUY_RECRUIT_SLOT", path: "/gacha/buyRecruitSlot", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -3315,6 +3339,164 @@ pub mod request {
         }
     }
 
+    /// /depot/getCharGachaVoucherDetail 的请求体（VoucherCharDetailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VoucherCharDetailRequest {
+        pub item_id: String,
+    }
+
+    impl VoucherCharDetailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+            })
+        }
+    }
+
+    /// /depot/getMaterialVoucherDetail 的请求体（VoucherItemDetailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VoucherItemDetailRequest {
+        pub item_id: String,
+    }
+
+    impl VoucherItemDetailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+            })
+        }
+    }
+
+    /// /depot/getVoucherDetail 的请求体（GetVoucherDetailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetVoucherDetailRequest {
+        pub item_id: String,
+        pub inst_id: Option<String>,
+    }
+
+    impl GetVoucherDetailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.string_or_number(&["instId"])?,
+            })
+        }
+    }
+
+    /// /depot/useCharGachaVoucher 的请求体（UseCharGachaVoucherRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseCharGachaVoucherRequest {
+        pub item_id: String,
+        pub inst_id: Option<String>,
+    }
+
+    impl UseCharGachaVoucherRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.string_or_number(&["instId"])?,
+            })
+        }
+    }
+
+    /// /depot/useFullPotentialItem 的请求体（UseFullPotentialItemRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseFullPotentialItemRequest {
+        pub item_id: String,
+        pub char_inst_id: Option<i64>,
+        pub target_rank: Option<i64>,
+    }
+
+    impl UseFullPotentialItemRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                char_inst_id: body.i64(&["charInstId"])?,
+                target_rank: body.i64(&["targetRank"])?,
+            })
+        }
+    }
+
+    /// /depot/useMaterialVoucher 的请求体（UseMaterialVoucherRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseMaterialVoucherRequest {
+        pub item_id: String,
+        pub inst_id: Option<String>,
+        pub count: Option<i64>,
+    }
+
+    impl UseMaterialVoucherRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.string_or_number(&["instId"])?,
+                count: body.i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /depot/useOptionVoucher 的请求体（UseOptionalVoucherRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UseOptionalVoucherRequest {
+        pub item_id: String,
+        pub inst_id: Option<String>,
+        pub voucher_count: Option<i64>,
+        pub choices: serde_json::Value,
+    }
+
+    impl UseOptionalVoucherRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.string_or_number(&["instId"])?,
+                voucher_count: body.i64(&["voucherCount"])?,
+                choices: body.json(&["choices"])?,
+            })
+        }
+    }
+
+    /// /depot/voucherGacha 的请求体（VoucherGachaDetailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VoucherGachaDetailRequest {
+        pub item_id: String,
+        pub inst_id: Option<String>,
+        pub char_id: String,
+    }
+
+    impl VoucherGachaDetailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                item_id: body.required_string(&["itemId"])?,
+                inst_id: body.string_or_number(&["instId"])?,
+                char_id: body.required_string(&["charId"])?,
+            })
+        }
+    }
+
     /// /gacha/boostNormalGacha 的请求体（BoostNormalGachaRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BoostNormalGachaRequest {
@@ -5461,6 +5643,44 @@ pub mod response {
         ])
     }
 
+    /// /depot/useCharGachaVoucher 的响应体（成功状态 200）。
+    pub fn use_char_gacha_voucher_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /depot/useFullPotentialItem 的响应体（成功状态 200）。
+    pub fn use_full_potential_item_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /depot/useMaterialVoucher 的响应体（成功状态 200）。
+    pub fn use_material_voucher_body(item_get: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("itemGet", Part::Json(item_get)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /depot/useOptionVoucher 的响应体（成功状态 200）。
+    pub fn use_option_voucher_body(item_get: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("itemGet", Part::Json(item_get)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /depot/voucherGacha 的响应体（成功状态 200）。
+    pub fn voucher_gacha_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /gacha/boostNormalGacha 的响应体（成功状态 200）。
     pub fn boost_normal_gacha_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -6039,5 +6259,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 175;
+    pub const RESPONSE_COUNT: usize = 180;
 }
