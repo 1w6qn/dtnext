@@ -2931,6 +2931,59 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::BattleSweep => {
+            let Some(req) = dtnext_contract::request::CampaignSweepRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignBattleSweep {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                item_id: req.item_id.unwrap_or_default(),
+                inst_id: req.inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetBreakReward => {
+            let Some(req) =
+                dtnext_contract::request::CampaignConfirmBreakRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignBreakReward {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                index_list: req.index_list.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetExMissionReward => {
+            let Some(req) =
+                dtnext_contract::request::CampaignGetCommonMissionRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignExMissionReward {
+                uid: uid_for_shard,
+                now,
+                mission_id: req.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

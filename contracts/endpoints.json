@@ -7372,6 +7372,209 @@
         ]
       },
       "type_source": "internal"
+    },
+    {
+      "service": "campaignV2/battleSweep",
+      "path": "/campaignV2/battleSweep",
+      "method": "POST",
+      "request": "CampaignSweepRequest",
+      "response": "CampaignSweepResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "battle-sweep",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "wire": "result"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "rewards",
+            "kind": "json",
+            "wire": "rewards"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages"
+          },
+          {
+            "name": "unusual_rewards",
+            "kind": "json",
+            "wire": "unusualRewards"
+          },
+          {
+            "name": "additional_rewards",
+            "kind": "json",
+            "wire": "additionalRewards"
+          },
+          {
+            "name": "furniture_rewards",
+            "kind": "json",
+            "wire": "furnitureRewards"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "kind": "json",
+            "wire": "diamondMaterialRewards"
+          },
+          {
+            "name": "current_fee_before",
+            "kind": "i64",
+            "wire": "currentFeeBefore"
+          },
+          {
+            "name": "current_fee_after",
+            "kind": "i64",
+            "wire": "currentFeeAfter"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "campaignV2/getBreakReward",
+      "path": "/campaignV2/getBreakReward",
+      "method": "POST",
+      "request": "CampaignConfirmBreakRewardRequest",
+      "response": "CampaignConfirmBreakRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "index_list",
+            "wire": [
+              "indexList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-break-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "fee_add",
+            "kind": "i64",
+            "wire": "feeAdd"
+          },
+          {
+            "name": "items",
+            "kind": "json",
+            "wire": "items"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "campaignV2/getExMissionReward",
+      "path": "/campaignV2/getExMissionReward",
+      "method": "POST",
+      "request": "CampaignGetCommonMissionRewardRequest",
+      "response": "CampaignGetCommonMissionRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-ex-mission-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "fee_add",
+            "kind": "i64",
+            "wire": "feeAdd"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
     }
   ]
 }

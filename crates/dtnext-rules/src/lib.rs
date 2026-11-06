@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod campaign;
 pub mod char_growth;
 pub mod business_card;
 pub mod char_grant;
@@ -56,6 +57,7 @@ pub use diy::{
     SavePresetOutcome,
 };
 pub use business_card::{edit_name_card, NameCardKind};
+pub use campaign::{battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome};
 pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data};

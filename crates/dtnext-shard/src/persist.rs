@@ -999,3 +999,12 @@ pub const OP_RECRUIT_REFRESH_TAGS: u16 = 116;
 pub const OP_RETRO_UNLOCK_BLOCK: u16 = 117;
 /// 模块 #13：/retro/getRetroTrailReward（{retroId,rewardId}）。
 pub const OP_RETRO_TRAIL_REWARD: u16 = 118;
+
+/// 模块 #14：/campaignV2/getBreakReward（{stageId,indexList}）。
+pub const OP_CAMPAIGN_BREAK_REWARD: u16 = 119;
+
+/// 模块 #14：/campaignV2/getExMissionReward（{missionId}）。
+pub const OP_CAMPAIGN_EX_MISSION_REWARD: u16 = 120;
+
+/// 模块 #14：/campaignV2/battleSweep（{stageId,itemId,instId}）。
+pub const OP_CAMPAIGN_BATTLE_SWEEP: u16 = 121;
