@@ -153,7 +153,7 @@ pub fn retro_trail_reward(
         return Ok(Vec::new());
     }
     let bundle = RewardBundle::new(item_id.clone(), count, ty.clone());
-    if !grant_reward(state, now, &bundle)? {
+    if !grant_reward(state, Some(package), now, &bundle)? {
         tracing::warn!(
             item = item_id.as_str(),
             ty = ty.as_str(),

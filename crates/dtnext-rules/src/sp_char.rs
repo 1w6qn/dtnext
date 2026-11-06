@@ -181,7 +181,7 @@ pub fn get_sp_char_mission_reward(
     }
     state.set_i64(&["troop", "charMission", char_id, mission_id], 2)?;
     let rewards = mission_rewards(package, &mission);
-    let items = grant_rewards(state, now, &rewards)?;
+    let items = grant_rewards(state, Some(package), now, &rewards)?;
     Ok(SpCharMissionOutcome {
         items,
         changed: true,

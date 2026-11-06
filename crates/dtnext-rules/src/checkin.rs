@@ -220,7 +220,7 @@ pub fn check_in(
     if idx != usize::MAX {
         let reward = rewards[idx].clone();
         if reward.count > 0 && !reward.id.is_empty() {
-            granted = grant_rewards(state, now, &[reward])?;
+            granted = grant_rewards(state, Some(package), now, &[reward])?;
         }
         match map.get_mut("checkInHistory").and_then(Value::as_array_mut) {
             Some(history) => history.push(Value::from(0)),
@@ -233,7 +233,7 @@ pub fn check_in(
     let subscription_items = if subscription.is_empty() {
         Vec::new()
     } else {
-        grant_rewards(state, now, &subscription)?
+        grant_rewards(state, Some(package), now, &subscription)?
     };
     write_partition(state, &map)?;
     Ok(CheckInOutcome {
@@ -290,7 +290,7 @@ pub fn team_collection_reward(
 
     team.insert(reward_id.to_string(), Value::from(1));
     state.set_value(&["collectionReward"], Value::Object(collection))?;
-    grant_rewards(state, now, &[reward])
+    grant_rewards(state, Some(package), now, &[reward])
 }
 
 /// 某势力已收集干员的信赖点数合计（charId 去重取最大值，与参考实现同口径）。

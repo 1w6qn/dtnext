@@ -312,7 +312,7 @@ pub fn finish_story_stage(
         state.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 1)?;
         state.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     }
-    let rewards = grant_rewards(state, now, &story_rewards(package, stage_id))?;
+    let rewards = grant_rewards(state, Some(package), now, &story_rewards(package, stage_id))?;
     Ok(FinishStoryOutcome {
         result: 0,
         rewards,
@@ -386,7 +386,7 @@ pub fn cow_level_reward(
             "rewardTs": now,
         }),
     )?;
-    grant_rewards(state, now, &rewards)
+    grant_rewards(state, Some(package), now, &rewards)
 }
 
 // ---------------------------------------------------------------------------
@@ -486,7 +486,7 @@ pub fn mainline_record_rewards(
     for record_id in &claimed {
         state.set_i64(&["mainline", "record", record_id.as_str()], 1)?;
     }
-    grant_rewards(state, now, &rewards)
+    grant_rewards(state, Some(package), now, &rewards)
 }
 
 /// /quest/getMainlineCache：发 mainline.cache 并清空。
@@ -505,7 +505,7 @@ pub fn mainline_cache(
         }
     }
     state.set_value(&["mainline", "cache"], Value::Array(Vec::new()))?;
-    grant_rewards(state, now, &rewards)
+    grant_rewards(state, package, now, &rewards)
 }
 
 // ---------------------------------------------------------------------------

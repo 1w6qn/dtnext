@@ -55,6 +55,7 @@ const DEFAULT_VOICE_LAN: &str = "CN_MANDARIN";
 /// 发一种道具并收集响应 items（数量 <= 0 时跳过）。
 fn push_grant(
     state: &mut PlayerState,
+    package: &Package,
     now: i64,
     items: &mut Vec<GrantedItem>,
     id: &str,
@@ -64,7 +65,7 @@ fn push_grant(
     if count <= 0 {
         return Ok(());
     }
-    let granted = grant_rewards(state, now, &[RewardBundle::new(id, count, item_type)])?;
+    let granted = grant_rewards(state, Some(package), now, &[RewardBundle::new(id, count, item_type)])?;
     crate::grant::merge_items(items, granted);
     Ok(())
 }
@@ -197,6 +198,7 @@ pub fn grant_char(
         if classic {
             push_grant(
                 state,
+                package,
                 now,
                 &mut items,
                 CLASSIC_TICKET_ID,
@@ -204,7 +206,7 @@ pub fn grant_char(
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            push_grant(state, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
+            push_grant(state, package, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
         }
         inst_id
     } else {
@@ -227,7 +229,7 @@ pub fn grant_char(
         // 潜能道具（每个重复干员发 1 张）。
         if let Some(potent_item) = record.str("PotentialItemId").filter(|id| !id.is_empty()) {
             let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_string());
-            push_grant(state, now, &mut items, potent_item, 1, &ty)?;
+            push_grant(state, package, now, &mut items, potent_item, 1, &ty)?;
         }
         let current_rank = char_object(state, inst_id)
             .as_ref()
@@ -252,6 +254,7 @@ pub fn grant_char(
             };
             push_grant(
                 state,
+                package,
                 now,
                 &mut items,
                 CLASSIC_TICKET_ID,
@@ -262,6 +265,7 @@ pub fn grant_char(
             match rarity {
                 5 => push_grant(
                     state,
+                    package,
                     now,
                     &mut items,
                     HGG_VOUCHER_ID,
@@ -270,15 +274,16 @@ pub fn grant_char(
                 )?,
                 4 => push_grant(
                     state,
+                    package,
                     now,
                     &mut items,
                     HGG_VOUCHER_ID,
                     (5.0 * mul).ceil() as i64,
                     HGG_VOUCHER_TYPE,
                 )?,
-                3 => push_grant(state, now, &mut items, LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE)?,
-                2 => push_grant(state, now, &mut items, LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE)?,
-                _ => push_grant(state, now, &mut items, LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE)?,
+                3 => push_grant(state, package, now, &mut items, LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE)?,
+                2 => push_grant(state, package, now, &mut items, LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE)?,
+                _ => push_grant(state, package, now, &mut items, LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE)?,
             }
         }
         inst_id

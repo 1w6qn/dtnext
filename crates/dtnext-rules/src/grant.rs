@@ -10,10 +10,10 @@
 //! - consumable 型（AP_SUPPLY/RENAMING_CARD/...）→ `consumable[id][""].count`；
 //! - 其它（MATERIAL/CARD_EXP/PLOT_ITEM/SO_CHAR_EXP/...）→ `inventory[id]`。
 //!
-//! **未实现：CHAR（干员入队/潜能/信物）**。参考实现经 `char:get` 事件进入角色域
-//! （charBuild 尚未实现），此处 fail-closed 跳过并记 warn，绝不写入不完整的 troop 结构
-//! （写错会让客户端读取干员列表失败）。等 charBuild 切片落地后再接。
+//! - `CHAR` → 走 `char_grant::grant_char` 入队/重复结算（新干员发凭证、重复发潜能道具），
+//!   需要内容包；缺包时 fail-closed 跳过并记 warn。
 
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::item::{grant_ap, is_consumable_type, status_field};
@@ -37,9 +37,10 @@ impl RewardBundle {
     }
 }
 
-/// 发放单个奖励；返回是否真的入账（CHAR 等未支持类型返回 false）。
+/// 发放单个奖励；返回是否真的入账（缺少内容包的 CHAR 返回 false）。
 pub fn grant_reward(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
 ) -> Result<bool, RuleError> {
@@ -75,11 +76,24 @@ pub fn grant_reward(
             Ok(true)
         }
         "CHAR" => {
-            tracing::warn!(
-                item = id,
-                "reward granting: CHAR is not implemented yet (charBuild slice); reward skipped"
-            );
-            Ok(false)
+            let Some(package) = package else {
+                tracing::warn!(
+                    item = id,
+                    "reward granting: CHAR needs the content package; reward skipped"
+                );
+                return Ok(false);
+            };
+            // 数量通常是 1；上限截断避免畸形奖励数据把循环放大。
+            for _ in 0..reward.count.clamp(1, 8) {
+                let outcome = crate::char_grant::grant_char(state, package, now, id, "NORMAL")?;
+                tracing::info!(
+                    char = id,
+                    char_inst_id = outcome.char_inst_id,
+                    is_new = outcome.is_new,
+                    "reward granting: char"
+                );
+            }
+            Ok(true)
         }
         _ if is_consumable_type(ty) => {
             let path = ["consumable", id, "", "count"];
@@ -97,12 +111,13 @@ pub fn grant_reward(
 /// 批量发放并聚合成响应 items（同 type+id 合并，保留首次出现顺序）。
 pub fn grant_rewards(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     rewards: &[RewardBundle],
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
-        if !grant_reward(state, now, reward)? {
+        if !grant_reward(state, package, now, reward)? {
             continue;
         }
         merge_item(

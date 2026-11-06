@@ -6856,7 +6856,7 @@ fn apply_record(
                     Some(dtnext_rules::RewardBundle::new(id, count, ty))
                 })
                 .collect();
-            if let Err(err) = dtnext_rules::grant_rewards(state, record.ts, &rewards) {
+            if let Err(err) = dtnext_rules::grant_rewards(state, package.map(|value| &**value), record.ts, &rewards) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -9455,7 +9455,7 @@ impl PlayerWorker {
         all: bool,
     ) -> ShardResult {
         let granted =
-            dtnext_rules::grant_rewards(&mut self.player, now, items).map_err(ShardError::from)?;
+            dtnext_rules::grant_rewards(&mut self.player, self.package.as_deref(), now, items).map_err(ShardError::from)?;
         tracing::info!(items = granted.len(), all, "mailGrantItems");
         let items = Self::granted_items_json(&granted)?;
         let part = self.take_delta_part();
