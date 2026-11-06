@@ -6026,6 +6026,476 @@
           }
         ]
       }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "reslock/lockInventory",
+      "path": "/reslock/lockInventory",
+      "request": "ReslockLockInventoryRequest",
+      "response": "ReslockLockInventoryResponse",
+      "handler": "reslock-lock-inventory",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "reslock/unlockInventory",
+      "path": "/reslock/unlockInventory",
+      "request": "ReslockUnlockInventoryRequest",
+      "response": "ReslockUnlockInventoryResponse",
+      "handler": "reslock-unlock-inventory",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "reslock/lockConsumable",
+      "path": "/reslock/lockConsumable",
+      "request": "ReslockLockConsumableRequest",
+      "response": "ReslockLockConsumableResponse",
+      "handler": "reslock-lock-consumable",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "reslock/unlockConsumable",
+      "path": "/reslock/unlockConsumable",
+      "request": "ReslockUnlockConsumableRequest",
+      "response": "ReslockUnlockConsumableResponse",
+      "handler": "reslock-unlock-consumable",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "medal/rewardMedal",
+      "path": "/medal/rewardMedal",
+      "request": "RewardMedalRequest",
+      "response": "RewardMedalResponse",
+      "handler": "medal-reward-medal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "medal_id",
+            "wire": [
+              "medalId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "group",
+            "wire": [
+              "group"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "medal/setCustomData",
+      "path": "/medal/setCustomData",
+      "request": "MedalSetCustomDataRequest",
+      "response": "MedalSetCustomDataResponse",
+      "handler": "medal-set-custom-data",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "businessCard/editNameCard",
+      "path": "/businessCard/editNameCard",
+      "request": "EditNameCardRequest",
+      "response": "EditNameCardResponse",
+      "handler": "business-card-edit-name-card",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "flag",
+            "wire": [
+              "flag"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "content",
+            "wire": [
+              "content"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "businessCard/getOtherPlayerNameCard",
+      "path": "/businessCard/getOtherPlayerNameCard",
+      "request": "GetOtherPlayerNameCardRequest",
+      "response": "GetOtherPlayerNameCardResponse",
+      "handler": "business-card-get-other-player-name-card",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "uid",
+            "wire": [
+              "uid",
+              "id"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "name_card",
+            "kind": "json",
+            "wire": "nameCard",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "user/checkIn",
+      "path": "/user/checkIn",
+      "request": "CheckInRequest",
+      "response": "CheckInResponse",
+      "handler": "user-check-in",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "sign_in_rewards",
+            "kind": "json",
+            "wire": "signInRewards",
+            "source": "compat"
+          },
+          {
+            "name": "subscription_rewards",
+            "kind": "json",
+            "wire": "subscriptionRewards",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "user/receiveTeamCollectionReward",
+      "path": "/user/receiveTeamCollectionReward",
+      "request": "ReceiveTeamCollectionRewardRequest",
+      "response": "ReceiveTeamCollectionRewardResponse",
+      "handler": "user-receive-team-collection-reward",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "reward_id",
+            "wire": [
+              "rewardId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

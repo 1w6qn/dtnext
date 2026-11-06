@@ -1224,6 +1224,27 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `starFriendAssistList/allowAskTs` 不下发；新关卡必须逐叶子写（`set_value(Value::Object)` 会落成 Raw 叶子，
 > 之后按嵌套路径读取会失败）。契约 131 → **140** 端点（`RESPONSE_COUNT` 124 → 133）。
 
+> 第五十八切片补保险库 / 勋章 / 名片 / 签到 / 团队收集（reslock **4/4**、medal **2/2**、businessCard **2/2**、user **11/23**）。
+> 规则层新增 4 个模块：`reslock.rs` 按 `item_table.Items.CanReslock` 校验资格，inventory 与
+> `consumable[itemId][instId].count` 双侧移入/移出（移出不再校验资格，计数归零保留条目；consumable 计数
+> 只写标量叶子，避免整桶 Raw 叶子破坏后续 grant）；`medal.rs` 的 `rewardMedal` 四重判定（未获得 / 已领
+> `rts != -1` / 未完成（`fts<=0 && val[0][0] < val[0][1]`）/ 奖励组不存在）后发奖并写 `rts=now`，
+> `setCustomData` 把布局归一化为 `{layout:[{id,pos:[number...]}]}`（字符串先 JSON.parse，非法项丢弃），
+> index 缺省 `"1"` 且限定 1..999；`business_card.rs` 以 `display_meta_table.NameCardV2Data` 的
+> SkinData / RemovableModuleData ∪ FixedModuleData 为白名单，flag 1/2/4 分别写 `componentOrder` /
+> `skin.selected` / `misc`，客户端在非对应模式显式传 null 时形状不符→不写（不报 422），未知 id 回 400。
+> `checkin.rs`：「刷新靠事件总线」在本地没有事件系统，改为请求时惰性刷新——存档新增 
+> `checkInRefreshDay`（day key = `(now+4*3600)/86400`，官方 UTC+8 04:00 日界）：首次见只记日期，
+> 换日且 `canCheckIn != 1` 时置 1 且 `checkInRewardIndex += 1`；月组按 `SignStartTime/SignEndTime` 命中，
+> 月卡窗口（`status.monthlySubscriptionStartTime/EndTime` 覆盖 now）追发 `MonthlySubItem[currentMonthlySubId]` 的
+> 对应档位。团队收集按 `handbook_info_table.TeamMissionList[rewardId]` 的 PowerId/FavorPoint，统计
+> `troop.chars` 按 charId 去重的最大信赖（干员 `MainPower` 的 NationId/GroupId/TeamId 匹配势力），
+> 达标才写 `collectionReward.team[rewardId]=1` 并入账。
+> 已知取舍：签到懒刷新依赖请求触发，玩家整日不登录时不会提前翻页（下次登录首次请求补齐）；月卡订阅的
+> `MonthlySubItem` 只取 index 1（长度不足取 0），未实现多档叠加；团队收集不处理「势力未开放」。
+> 契约 140 → **150** 端点（`RESPONSE_COUNT` 133 → 143），WAL 新增 
+> `OP_RESLOCK=96` … `OP_TEAM_COLLECTION_REWARD=101` 六个可重放 op。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

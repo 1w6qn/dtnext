@@ -33,6 +33,9 @@ use dtnext_rules::{
     BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
     TradingConstants, WorkshopFormula,
 };
+
+/// 分片请求里对外暴露的规则枚举（net 层构造请求时无需再依赖 dtnext-rules）。
+pub use dtnext_rules::ReslockKind;
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
@@ -67,6 +70,8 @@ use persist::{
     OP_GRANT_MAIL_ITEMS,
     OP_SQUAD_FORMATION, OP_CHANGE_SQUAD_NAME, OP_UNLOCK_HIDE_STAGE, OP_FINISH_STORY_STAGE,
     OP_GET_MAINLINE_CACHE, OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_RECORD_REWARDS,
+    OP_RESLOCK, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM, OP_EDIT_NAME_CARD, OP_CHECK_IN,
+    OP_TEAM_COLLECTION_REWARD,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -968,6 +973,52 @@ pub enum ShardRequest {
     /// 模块 #8：/quest/getAssistList 的职业查询（只读；按 charId 回职业名）。
     QuestCharProfessions {
         char_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+
+    /// 模块 #9：/reslock/*（WAL op=96；payload 的 op 区分四条方向）。
+    Reslock {
+        uid: String,
+        now: i64,
+        kind: dtnext_rules::ReslockKind,
+        item_id: String,
+        inst_id: Option<String>,
+        count: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #9：/medal/rewardMedal（WAL op=97）。
+    MedalReward {
+        uid: String,
+        now: i64,
+        medal_id: String,
+        group: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #9：/medal/setCustomData（WAL op=98）。
+    MedalSetCustomData {
+        uid: String,
+        index: Option<String>,
+        data: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #9：/businessCard/editNameCard（WAL op=99）。
+    EditNameCard {
+        uid: String,
+        flag: i64,
+        content: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #9：/user/checkIn（WAL op=100）。
+    CheckIn {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #9：/user/receiveTeamCollectionReward（WAL op=101）。
+    TeamCollectionReward {
+        uid: String,
+        now: i64,
+        reward_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -2109,6 +2160,60 @@ fn run_shard(
             }
             ShardRequest::QuestCharProfessions { char_ids, reply } => {
                 let out = worker.quest_char_professions(&char_ids);
+                let _ = reply.send(out);
+            }
+
+            ShardRequest::Reslock {
+                uid,
+                now,
+                kind,
+                item_id,
+                inst_id,
+                count,
+                reply,
+            } => {
+                let out = worker.reslock(&uid, now, kind, &item_id, inst_id.as_deref(), count);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MedalReward {
+                uid,
+                now,
+                medal_id,
+                group,
+                reply,
+            } => {
+                let out = worker.medal_reward(&uid, now, &medal_id, &group);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MedalSetCustomData {
+                uid,
+                index,
+                data,
+                reply,
+            } => {
+                let out = worker.medal_set_custom_data(&uid, index.as_deref(), &data);
+                let _ = reply.send(out);
+            }
+            ShardRequest::EditNameCard {
+                uid,
+                flag,
+                content,
+                reply,
+            } => {
+                let out = worker.edit_name_card(&uid, flag, &content);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CheckIn { uid, now, reply } => {
+                let out = worker.check_in(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TeamCollectionReward {
+                uid,
+                now,
+                reward_id,
+                reply,
+            } => {
+                let out = worker.team_collection_reward(&uid, now, &reward_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -3650,6 +3755,89 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.finish_story_stage_response(now, stage_id, package.as_deref())
+    }
+
+
+    /// 模块 #9：/reslock/*（先写 WAL，再搬动物品；WAL op=96）。
+    fn reslock(
+        &mut self,
+        uid: &str,
+        now: i64,
+        kind: dtnext_rules::ReslockKind,
+        item_id: &str,
+        inst_id: Option<&str>,
+        count: i64,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({
+            "op": kind.wire(),
+            "itemId": item_id,
+            "instId": inst_id,
+            "count": count,
+        });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_RESLOCK, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.reslock_response(kind, item_id, inst_id, count, package.as_deref())
+    }
+
+    /// 模块 #9：/medal/rewardMedal（先写 WAL，再按勋章进度发奖；WAL op=97）。
+    fn medal_reward(&mut self, uid: &str, now: i64, medal_id: &str, group: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "medalId": medal_id, "group": group });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_MEDAL_REWARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.medal_reward_response(now, medal_id, group, package.as_deref())
+    }
+
+    /// 模块 #9：/medal/setCustomData（先写 WAL，再写 medal.custom；WAL op=98）。
+    fn medal_set_custom_data(
+        &mut self,
+        uid: &str,
+        index: Option<&str>,
+        data: &serde_json::Value,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "index": index, "data": data });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(0, uid, OP_MEDAL_SET_CUSTOM, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.medal_set_custom_data_response(index, data)
+    }
+
+    /// 模块 #9：/businessCard/editNameCard（先写 WAL，再写 nameCardStyle；WAL op=99）。
+    fn edit_name_card(&mut self, uid: &str, flag: i64, content: &serde_json::Value) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "flag": flag, "content": content });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(0, uid, OP_EDIT_NAME_CARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.edit_name_card_response(flag, content, package.as_deref())
+    }
+
+    /// 模块 #9：/user/checkIn（先写 WAL，再结算签到；WAL op=100）。
+    fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::to_vec(&serde_json::json!({})).unwrap_or_default();
+        self.log_record(now, uid, OP_CHECK_IN, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.check_in_response(now, package.as_deref())
+    }
+
+    /// 模块 #9：/user/receiveTeamCollectionReward（先写 WAL，再按势力信赖发奖；WAL op=101）。
+    fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "rewardId": reward_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_TEAM_COLLECTION_REWARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.team_collection_reward_response(now, reward_id, package.as_deref())
     }
 
     /// 模块 #8：/quest/getMainlineCache（先写 WAL，再清空主线奖励缓存；WAL op=93）。
@@ -6184,6 +6372,138 @@ fn apply_record(
                 );
             }
         }
+
+        OP_RESLOCK => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(kind) = payload
+                .get("op")
+                .and_then(serde_json::Value::as_str)
+                .and_then(dtnext_rules::ReslockKind::from_wire)
+            else {
+                return;
+            };
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
+            let count = payload
+                .get("count")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            if let Err(err) = dtnext_rules::apply_reslock(
+                state,
+                package.map(|value| &**value),
+                kind,
+                item_id,
+                inst_id,
+                count,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay reslock failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_MEDAL_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let medal_id = payload
+                .get("medalId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let group = payload
+                .get("group")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let Some(package) = package.map(|value| &**value) else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::reward_medal(state, package, record.ts, medal_id, group)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rewardMedal failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_MEDAL_SET_CUSTOM => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let index = payload.get("index").and_then(serde_json::Value::as_str);
+            let data = payload.get("data").cloned().unwrap_or(serde_json::Value::Null);
+            if let Err(err) = dtnext_rules::set_custom_data(state, index, &data) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay setMedalCustomData failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_EDIT_NAME_CARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let flag = payload
+                .get("flag")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let content = payload.get("content").cloned().unwrap_or(serde_json::Value::Null);
+            if let Err(err) =
+                dtnext_rules::edit_name_card(state, package.map(|value| &**value), flag, &content)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay editNameCard failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_CHECK_IN => {
+            let Some(package) = package.map(|value| &**value) else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::check_in(state, package, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay checkIn failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_TEAM_COLLECTION_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let reward_id = payload
+                .get("rewardId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let Some(package) = package.map(|value| &**value) else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::team_collection_reward(state, package, record.ts, reward_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay receiveTeamCollectionReward failed; skipping (original request did not apply)"
+                );
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -8033,6 +8353,147 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::sell_char_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+
+    /// 模块 #9：/reslock/* 的规则处理（四方向共用一个响应形状：仅 delta）。
+    fn reslock_response(
+        &mut self,
+        kind: dtnext_rules::ReslockKind,
+        item_id: &str,
+        inst_id: Option<&str>,
+        count: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let moved = dtnext_rules::apply_reslock(
+            &mut self.player,
+            package,
+            kind,
+            item_id,
+            inst_id,
+            count,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(op = kind.wire(), item_id, count = moved, "reslock");
+        let part = self.take_delta_part();
+        let bytes = match kind {
+            dtnext_rules::ReslockKind::LockInventory => {
+                response::reslock_lock_inventory_body(part.as_bytes())
+            }
+            dtnext_rules::ReslockKind::UnlockInventory => {
+                response::reslock_unlock_inventory_body(part.as_bytes())
+            }
+            dtnext_rules::ReslockKind::LockConsumable => {
+                response::reslock_lock_consumable_body(part.as_bytes())
+            }
+            dtnext_rules::ReslockKind::UnlockConsumable => {
+                response::reslock_unlock_consumable_body(part.as_bytes())
+            }
+        };
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #9：/medal/rewardMedal 的规则处理（items + delta）。
+    fn medal_reward_response(
+        &mut self,
+        now: i64,
+        medal_id: &str,
+        group: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验勋章"))?;
+        let items = dtnext_rules::reward_medal(&mut self.player, package, now, medal_id, group)
+            .map_err(ShardError::from)?;
+        tracing::info!(medal_id, items = items.len(), "rewardMedal");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::medal_reward_medal_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #9：/medal/setCustomData 的规则处理（仅 delta）。
+    fn medal_set_custom_data_response(
+        &mut self,
+        index: Option<&str>,
+        data: &serde_json::Value,
+    ) -> ShardResult {
+        let changed = dtnext_rules::set_custom_data(&mut self.player, index, data)
+            .map_err(ShardError::from)?;
+        tracing::info!(changed, "setMedalCustomData");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::medal_set_custom_data_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #9：/businessCard/editNameCard 的规则处理（仅 delta）。
+    fn edit_name_card_response(
+        &mut self,
+        flag: i64,
+        content: &serde_json::Value,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let changed = dtnext_rules::edit_name_card(&mut self.player, package, flag, content)
+            .map_err(ShardError::from)?;
+        tracing::info!(flag, changed, "editNameCard");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::business_card_edit_name_card_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #9：/user/checkIn 的规则处理（签到奖励 + 订阅奖励 + delta）。
+    fn check_in_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法结算签到"))?;
+        let outcome = dtnext_rules::check_in(&mut self.player, package, now)
+            .map_err(ShardError::from)?;
+        tracing::info!(
+            sign_in = outcome.sign_in.len(),
+            subscription = outcome.subscription.len(),
+            changed = outcome.changed,
+            "checkIn"
+        );
+        let sign_in = Self::granted_items_json(&outcome.sign_in)?;
+        let subscription = Self::granted_items_json(&outcome.subscription)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::user_check_in_body(
+                &sign_in,
+                &subscription,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #9：/user/receiveTeamCollectionReward 的规则处理（items + delta）。
+    fn team_collection_reward_response(
+        &mut self,
+        now: i64,
+        reward_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验团队收集奖励"))?;
+        let items = dtnext_rules::team_collection_reward(&mut self.player, package, now, reward_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(reward_id, items = items.len(), "receiveTeamCollectionReward");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::user_receive_team_collection_reward_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }

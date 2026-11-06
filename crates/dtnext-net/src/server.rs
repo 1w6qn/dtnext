@@ -2656,6 +2656,181 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ReslockLockInventory => {
+            let Some(req) = dtnext_contract::request::ReslockLockInventoryRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Reslock {
+                uid: uid_for_shard,
+                now,
+                kind: dtnext_shard::ReslockKind::LockInventory,
+                item_id: req.item_id,
+                inst_id: None,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ReslockUnlockInventory => {
+            let Some(req) =
+                dtnext_contract::request::ReslockUnlockInventoryRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Reslock {
+                uid: uid_for_shard,
+                now,
+                kind: dtnext_shard::ReslockKind::UnlockInventory,
+                item_id: req.item_id,
+                inst_id: None,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ReslockLockConsumable => {
+            let Some(req) = dtnext_contract::request::ReslockLockConsumableRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Reslock {
+                uid: uid_for_shard,
+                now,
+                kind: dtnext_shard::ReslockKind::LockConsumable,
+                item_id: req.item_id,
+                inst_id: Some(req.inst_id),
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ReslockUnlockConsumable => {
+            let Some(req) =
+                dtnext_contract::request::ReslockUnlockConsumableRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Reslock {
+                uid: uid_for_shard,
+                now,
+                kind: dtnext_shard::ReslockKind::UnlockConsumable,
+                item_id: req.item_id,
+                inst_id: Some(req.inst_id),
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::MedalRewardMedal => {
+            let Some(req) = dtnext_contract::request::RewardMedalRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MedalReward {
+                uid: uid_for_shard,
+                now,
+                medal_id: req.medal_id,
+                group: req.group,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::MedalSetCustomData => {
+            let Some(req) = dtnext_contract::request::MedalSetCustomDataRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MedalSetCustomData {
+                uid: uid_for_shard,
+                index: req.index,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BusinessCardEditNameCard => {
+            let Some(req) = dtnext_contract::request::EditNameCardRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditNameCard {
+                uid: uid_for_shard,
+                flag: req.flag.unwrap_or(0),
+                content: req.content,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BusinessCardGetOtherPlayerNameCard => {
+            let Some(req) =
+                dtnext_contract::request::GetOtherPlayerNameCardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            if req.uid.is_empty() {
+                return Ok(social_bad_request("uid 不能为空"));
+            }
+            let Some(profiles) = social_profiles(&state, &[req.uid]).await else {
+                return Ok(service_unavailable());
+            };
+            let name_card = profiles.first().cloned().unwrap_or_default();
+            Ok(json_ok(
+                dtnext_contract::response::business_card_get_other_player_name_card_body(
+                    &name_card,
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
+        }
+        Handler::UserCheckIn => {
+            if dtnext_contract::request::CheckInRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CheckIn {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UserReceiveTeamCollectionReward => {
+            let Some(req) =
+                dtnext_contract::request::ReceiveTeamCollectionRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::TeamCollectionReward {
+                    uid: uid_for_shard,
+                    now,
+                    reward_id: req.reward_id,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());
