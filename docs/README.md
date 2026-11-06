@@ -19,6 +19,10 @@
 | [04-assets](data/04-assets.md) | 热更清单、.dat/AB/TextAsset、data-package、资源服务、mod 覆盖 |
 | [05-runtime-structures](data/05-runtime-structures.md) | 分片/玩家/日志/快照/缓存等运行时结构 |
 
+## 构建与打包
+
+- [apk-workflow](apk-workflow.md) —— 官服 APK 就地改包（`tools/apk-build`）：manifest/arsc/NSC/zip/签名规则、`build.json`、验证 oracle 与未验证风险。
+
 ## 调研（行为规格与证据，按主题）
 
 | 文档 | 对象 | 一句话结论 |
