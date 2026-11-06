@@ -1217,11 +1217,37 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     ④ 邮件种子模板带 `CHAR` 附件 → `receiveMail` 入队、重复领取空 `items`；
   - kill -9 后同 WAL 重启：场景① `pending_records=5`、场景③ `pending_records=4`，重放不重复发干员（计数 / 凭证 / 已领标记不变），
     重复领取与重复确认均空增量；`cargo build --workspace --all-targets` 0 warning。
+- 第六十四切片：剿灭作战 campaignV2 3 端点（battleSweep / getBreakReward / getExMissionReward，campaignV2 **3/5**），契约 170 → **173** 端点、服务码覆盖 169 → **172/348**：
+  - 选型：campaignV2 5 个服务码里做 3 个非战斗端点，battleStart/battleFinish 依赖战斗内核仍留后；官方 `campaign_table` 齐备
+    （Campaigns 37 / CampaignMissions 4 / CampaignGroups 21 / CampaignRegions 37 / CampaignZones 16 / StageIndexInZoneMap 23），
+    没有手工数据依赖——这与 crisis 符文点位、gacha 剩余 5 个（`gacha_detail_table.json`）、depot（voucher.json）不同；
+  - 每周合成玉：上限取存档 `campaignsV2.campaignTotalFee`（缺省 1800），每击杀 1 或每档 `BreakFeeAdd` 计 1 颗合成玉
+    （`4003` `DIAMOND_SHD`）；周界按「UTC+8 每周一 04:00」用 `(days+3).div_euclid(7)`（`days=(ts+14400).div_euclid(86400)`）比较，
+    跨周读取按 0 计，首次写入时把 `campaignCurrentFee` 清零并刷新 `lastRefreshTs`；
+  - `/campaignV2/getBreakReward`：`campaign_table.Campaigns[stageId].BreakLadders`（camp_01/02/03 各 8 档，killCnt 100/200/250/300/325/350/375/400；
+    camp_02 每档 `BreakFeeAdd=50`、camp_03 交替 25）逐档判定 `maxKills >= killCnt`，`rewardStatus[index]=1` 幂等，
+    `indexList` 为空表示一键领取全部达标档，回 `{feeAdd, items}`，累计 fee 按本周剩余额度封顶；
+  - `/campaignV2/getExMissionReward`：4 条 `exterminateActivity_1..4`（`Param[0]`=200/300/350/400、`BreakFeeAdd=25`），
+    `missions[id]` 0→1→2 状态机；因未接 battleFinish，领取前按「所有委托里的最大 `maxKills`」惰性刷新 0→1，回 `{feeAdd}`；
+  - `/campaignV2/battleSweep`：代理指挥卡（`EXTERMINATION_AGENT` 消耗品实例）+ 理智（camp_01 20 AP、camp_02/03 25 AP）+ `maxKills>0`
+    三重前提，全部通过才扣 1 张卡与理智，并按 `min(maxKills, 本周剩余额度)` 发合成玉，回 `result / currentFeeBefore / currentFeeAfter /
+    diamondMaterialRewards` 等字段；任一前提不满足回 `result:1` 且不消耗；
+  - 实现：新 `crates/dtnext-rules/src/campaign.rs`（`campaignsV2` 必须整对象读改写——`rewardStatus` 是数组，状态层会落成 Raw 叶子）；
+    WAL 新增 `OP_CAMPAIGN_BREAK_REWARD=119`、`OP_CAMPAIGN_EX_MISSION_REWARD=120`、`OP_CAMPAIGN_BATTLE_SWEEP=121`；
+  - 真实存档验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，39 项断言全绿）：camp_01 一键领 8 档 → 5 条奖励合并入账
+    （`4005`×24、`4004`×24、`2002`×28、`2003`×45、`4001`×118000）、gold 5,729,506→5,847,506；camp_02 指定 `[0,3]` → `feeAdd=100`、
+    `diamondShard` 1,570→1,670；`getExMissionReward` 惰性刷新 4 条委托、两次领取各 `feeAdd=25`；`battleSweep` camp_01 → `result:0`、
+    `currentFee` 150→550、合成玉 +400、ap 22→2、卡 5→4；理智不足 / 缺卡 / 错卡 / 未知关卡 / 不存在实例均 `result:1` 空增量；
+  - kill -9 后同 WAL 重启（`pending_records=18`）：`/account/syncData` 与崩溃前逐字段一致，重复领取 / 重复委托 / 重复扫荡仍是空增量或 `result:1`；
+    周重置验证（`frozen_time=1700604800` 同 WAL 重启）camp_02 一键 → `feeAdd=300`、`campaignCurrentFee` 从 550 归零后重新累计到 300、
+    `lastRefreshTs` 刷新，`missions` 不重置；
+  - release 延迟 p50/p95（40 次）：getBreakReward 0.85/1.45ms、getExMissionReward 0.72/1.06ms、battleSweep 成功路径 0.91/1.61ms
+    （首个成功请求 28ms 含玩家物化）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online/retro 各自整域完成；quest **9/13**、gacha **7/12**、
-   user 域 11/23、charBuild **22/24**（剩 2 个战斗类 `addonStage/battleStart|battleFinish`，依赖战斗内核）；
+   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online/retro 各自整域完成；campaignV2 **3/5**
+   （剩 battleStart/battleFinish 依赖战斗内核）、quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**169/348**）。
+  `scripts/contract.ps1 -Report`（**172/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1870,6 +1896,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十一切片（M2：公开招募 7 端点 + 干员获取核心，gacha 7/12）
 - [x] 第六十二切片（M2：回溯域 3 端点，retro 3/3）——事相结晶解锁插曲（成本/已解锁/余额三重校验）、轨迹奖励星级门槛与幂等、通行证奖励占位；WAL 117-118 可重放；契约 167→170 端点、服务码覆盖 166→169；真实存档验证 24 项 + kill -9 重放 11 项全绿——招募槽位状态机 / 标签随机刷新 / 稀有度保底与资深词条 / 出干员入队与重复干员潜能信物 / 人脉次数扣减；随机结果写 WAL 保证重放不重抽；契约 160→167 端点、服务码覆盖 159→166；真实存档验证 44 项 + 新干员路径 12 项 + kill -9 重放 11 项/5 项全绿——任务条件校验与奖励、密录归属与 AWAKE/FAVOR 门槛、CharStoryUnlock 勋章、专精别名复用既有 WAL；契约 156→160 端点、服务码覆盖 155→159；真实存档验证 37 项 + kill -9 后 WAL 重放（pending_records=17）18 项断言全绿
 - [x] 第六十三切片（M2：CHAR 奖励接入发放管道）——`grant_reward`/`grant_rewards` 增加内容包参数并接 `char_grant::grant_char`，任务 / 邮件 / 回溯轨迹的干员奖励可入队（新干员建档 + 凭证、重复干员潜能道具与计数）；真实存档 4 场景 35 项 + kill -9 重放（pending_records=5/4）全绿；契约保持 170 端点 / 169 covered
+- [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

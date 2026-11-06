@@ -3382,3 +3382,70 @@ gold 5,864,506、inventory `2002/2003/30093`；重复调用仍空增量。7 条 
   重放路径也能安全拿到同一份包。
 - **数量上限**：`CHAR` 奖励的 `Count` 正常是 1，用 `clamp(1, 8)` 防御畸形数据把「重复干员结算」循环放大。
 - **缺包 fail-closed**：回 false 让调用方保持「不写已领标记」的语义，宁可当场失败可重试，也不吞奖励。
+
+## 第六十四切片：剿灭作战 campaignV2 3 端点
+
+### 1. 范围
+
+| 端点 | 语义 | 响应要点 |
+| --- | --- | --- |
+| `/campaignV2/getBreakReward` | 按 `BreakLadders` 逐档结算剿灭档位奖励 | `feeAdd` + `items`（合并后）+ delta |
+| `/campaignV2/getExMissionReward` | 领取剿灭委托奖励（4 条 `exterminateActivity_1..4`） | `feeAdd` + delta |
+| `/campaignV2/battleSweep` | 代理指挥扫荡：扣 1 张代理卡 + 理智，发合成玉 | `result` / `currentFeeBefore` / `currentFeeAfter` / `diamondMaterialRewards` + delta |
+
+选择理由：官方 `campaign_table` 齐备（Campaigns 37 / CampaignMissions 4 / CampaignGroups 21 / CampaignRegions 37 / CampaignZones 16 /
+StageIndexInZoneMap 23 / CampaignRotateStageOpenTimes 34），参考实现 `app/game/modules/campaignV2/{routes,campaign-sweep,accrue}.ts`
+全部走 `excel.StageTable` + `excel.CampaignTable`，没有参考仓库手工维护的数据文件——与 crisis、gacha 剩余 5 个、depot 不同。
+`battleStart` / `battleFinish` 依赖战斗内核，本切片不做，`maxKills` 只能来自存档/运营。
+
+### 2. 实现
+
+| 模块 | 内容 |
+| --- | --- |
+| `crates/dtnext-rules/src/campaign.rs`（新建） | `break_reward` / `ex_mission_reward` / `battle_sweep`；`campaignsV2` 整对象读改写；周界 `(days+3).div_euclid(7)`（`days=(ts+14400).div_euclid(86400)`，即 UTC+8 周一 04:00）；`ensure_week` 补 `campaignTotalFee`（缺省 1800）/`campaignCurrentFee`/`lastRefreshTs` 并按周清零；`budget_read` 跨周只读视 0 |
+| WAL | `OP_CAMPAIGN_BREAK_REWARD=119`（payload `{stageId,indexList}`）、`OP_CAMPAIGN_EX_MISSION_REWARD=120`（`{missionId}`）、`OP_CAMPAIGN_BATTLE_SWEEP=121`（`{stageId,itemId,instId}`） |
+| 契约 | 170 → **173** 端点（全部 internal/200/delta）；生成 `Handler::{BattleSweep,GetBreakReward,GetExMissionReward}`、`CampaignSweepRequest{stage_id,item_id,inst_id}`、`CampaignConfirmBreakRewardRequest{stage_id,index_list}`、`CampaignGetCommonMissionRewardRequest{id}`；服务码覆盖 169 → **172/348** |
+| shard / net | 3 个 `ShardRequest` 变体 + dispatch + `ShardWorker` 方法（player_mut → 规则 → WAL → `take_delta_part` → 响应）+ 3 个重放分支；net 3 个 handler 在 `Handler::LockChar` 前 |
+
+关键细节：`campaignsV2.instances[stageId].rewardStatus` 是数组，状态层把数组落成 Raw 叶子，因此该分区必须整体读出、改完整体写回；
+`BreakLadders` 的 `RewardItem` 是 `clz_Torappu_ItemBundle`，`Type` 是枚举（用 `pkg.enum_name("enum__Torappu_ItemType", rec.i64("Type"))`）。
+
+### 3. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，39 项断言全绿）
+
+种子：真实存档副本，`campaignCurrentFee=0`、`lastRefreshTs=1700000000`、camp_01/camp_02 `rewardStatus` 全 0、`missions` 全 0、
+`status.ap=22`、`lastApAddTime=1700000000`、代理卡 `consumable.EXTERMINATION_AGENT[597].count=5`。
+
+| 场景 | 断言要点 |
+| --- | --- |
+| camp_01 一键领 8 档（`indexList=[]`） | `feeAdd=0`（额度已满 1800）；`items` 合并 5 条：`4005`×24、`4004`×24、`2002`×28、`2003`×45、`4001`×118000；gold 5,729,506→5,847,506；`rewardStatus` 全 1；重复调用空增量 |
+| camp_02 指定 `[0,3]` | `feeAdd=100`（两档×50）；`diamondShard` 1,570→1,670；`items` 4 条；状态 `[1,0,0,1,0,0,0,0]` |
+| `getExMissionReward` | `mission_1` → `feeAdd=25`、`missions={1:2,2:1,3:1,4:1}`（领取前按最大 `maxKills` 惰性刷新）；`mission_4` → `feeAdd=25`、`mission4=2`；重复/未知 mission → `feeAdd=0` 空增量 |
+| `battleSweep` camp_01（instId 597） | `result:0`、`currentFeeBefore=150` / `currentFeeAfter=550`、`diamondMaterialRewards=[{id:"4003",count:400,type:"DIAMOND_SHD"}]`、ap 22→2、卡 5→4、`diamondShard` 2,120 |
+| 反例 | 再次 sweep（理智不足）→ `result:1`、before/after 不变；缺 `stageId` → 400；缺 `itemId` / 错 item（3003）/ 未知 stage / 不存在的 instId → `result:1`；畸形 JSON → 400；无 secret → 401 |
+
+### 4. 崩溃重放与周重置
+
+- kill -9 后同 WAL 重启：`pending_records=18`，`/account/syncData` 与崩溃前 deep-equal；重复领取 / 重复委托 / 重复扫荡仍空增量或 `result:1`（不重复发奖）。
+- 周重置：`frozen_time=1700604800`（+604800）同 WAL 重启 → `getBreakReward` camp_02 一键 → `feeAdd=300`（6 档×50），
+  delta `campaignsV2={campaignCurrentFee:300,lastRefreshTs:1700604800}`；`missions` 不重置（重置只作用于每周合成玉额度）。
+
+### 5. 延迟（release，node fetch 40 次，含客户端开销）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/campaignV2/getBreakReward` | 0.85ms | 1.45ms |
+| `/campaignV2/getExMissionReward` | 0.72ms | 1.06ms |
+| `/campaignV2/battleSweep`（成功路径） | 0.91ms | 1.61ms |
+
+首个成功请求 28ms（含玩家物化与内容包首次读取），之后走缓存。
+
+### 6. 取舍与教训
+
+- **`campaignsV2` 整对象读改写**：`rewardStatus` 是数组，状态层会落成 Raw 字节叶子，任何子路径写入都会报 `hits a non-object`；
+  整体读→改→写回是这套状态层下唯一稳定的做法（与 retro / storyreview / diy 的教训一致）。
+- **惰性刷新代替事件**：没有 battleFinish，`missions` 的 0→1 推进改成领取时按当前最大 `maxKills` 刷新；
+  等战斗内核接入后应改为 battleFinish 里调用 `refreshCampaignMissions`。
+- **先校验后消耗**：`battleSweep` 的所有前提（关卡、实例、代理卡、理智、额度）都在写档前完成，失败路径不扣卡不扣理智，
+  避免「失败但已扣资源」需要补偿的语义。
+- **额度封顶拆两处**：`getBreakReward` 的 `feeAdd` 与 `battleSweep` 的合成玉数都按 `min(收益, 本周剩余额度)` 计，
+  但档位/委托的领取标记仍照常写，避免额度满时把奖励卡成「永远领不了」。

@@ -174,6 +174,12 @@ pub enum Handler {
     BusinessCardEditNameCard,
     /// `business-card-get-other-player-name-card`
     BusinessCardGetOtherPlayerNameCard,
+    /// `battle-sweep`
+    BattleSweep,
+    /// `get-break-reward`
+    GetBreakReward,
+    /// `get-ex-mission-reward`
+    GetExMissionReward,
     /// `change-mark-star`
     ChangeMarkStar,
     /// `char-build-addon-story-unlock`
@@ -396,7 +402,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 170;
+pub const ENDPOINT_COUNT: usize = 173;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -470,6 +476,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/businessCard/editNameCard", path: "/businessCard/editNameCard", method: Method::Post, request: Some("EditNameCardRequest"), response: "EditNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardEditNameCard), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/businessCard/getOtherPlayerNameCard", path: "/businessCard/getOtherPlayerNameCard", method: Method::Post, request: Some("GetOtherPlayerNameCardRequest"), response: "GetOtherPlayerNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardGetOtherPlayerNameCard), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/campaignV2/battleSweep", path: "/campaignV2/battleSweep", method: Method::Post, request: Some("CampaignSweepRequest"), response: "CampaignSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BattleSweep), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/campaignV2/getBreakReward", path: "/campaignV2/getBreakReward", method: Method::Post, request: Some("CampaignConfirmBreakRewardRequest"), response: "CampaignConfirmBreakRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetBreakReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/campaignV2/getExMissionReward", path: "/campaignV2/getExMissionReward", method: Method::Post, request: Some("CampaignGetCommonMissionRewardRequest"), response: "CampaignGetCommonMissionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetExMissionReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/addonStory/unlock", path: "/charBuild/addonStory/unlock", method: Method::Post, request: Some("AddonStoryUnlockRequest"), response: "AddonStoryUnlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildAddonStoryUnlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/batchSetCharVoiceLan", path: "/charBuild/batchSetCharVoiceLan", method: Method::Post, request: Some("BatchSetCharVoiceLanRequest"), response: "BatchSetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchSetCharVoiceLan), auth: true, client_surface: true, client_types: false },
@@ -712,9 +721,9 @@ pub mod surface {
         ServiceCode { code: "GET_OTHER_PLAYER_NAME_CARD", path: "/businessCard/getOtherPlayerNameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_BATTLE_FINISH", path: "/campaignV2/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "CAMP_BATTLE_START", path: "/campaignV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "CAMP_BATTLE_SWEEP", path: "/campaignV2/battleSweep", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CAMP_CONFIRM_BREAK_REWARD", path: "/campaignV2/getBreakReward", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CAMP_BATTLE_SWEEP", path: "/campaignV2/battleSweep", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CAMP_CONFIRM_BREAK_REWARD", path: "/campaignV2/getBreakReward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_GUEST_CAPTCHA", path: "/captcha/v1/register", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: false },
@@ -2625,6 +2634,63 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 uid: body.required_string(&["uid", "id"])?,
+            })
+        }
+    }
+
+    /// /campaignV2/battleSweep 的请求体（CampaignSweepRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CampaignSweepRequest {
+        pub stage_id: String,
+        pub item_id: Option<String>,
+        pub inst_id: Option<i64>,
+    }
+
+    impl CampaignSweepRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+                item_id: body.string(&["itemId"])?,
+                inst_id: body.i64(&["instId"])?,
+            })
+        }
+    }
+
+    /// /campaignV2/getBreakReward 的请求体（CampaignConfirmBreakRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CampaignConfirmBreakRewardRequest {
+        pub stage_id: String,
+        pub index_list: Option<Vec<i64>>,
+    }
+
+    impl CampaignConfirmBreakRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+                index_list: body.i64_list(&["indexList"])?,
+            })
+        }
+    }
+
+    /// /campaignV2/getExMissionReward 的请求体（CampaignGetCommonMissionRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CampaignGetCommonMissionRewardRequest {
+        pub id: String,
+    }
+
+    impl CampaignGetCommonMissionRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
             })
         }
     }
@@ -4867,6 +4933,40 @@ pub mod response {
         ])
     }
 
+    /// /campaignV2/battleSweep 的响应体（成功状态 200）。
+    pub fn battle_sweep_body(result: i64, ap_fail_return: i64, rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], diamond_material_rewards: &[u8], current_fee_before: i64, current_fee_after: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("currentFeeBefore", Part::I64(current_fee_before)),
+            ("currentFeeAfter", Part::I64(current_fee_after)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /campaignV2/getBreakReward 的响应体（成功状态 200）。
+    pub fn get_break_reward_body(fee_add: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("feeAdd", Part::I64(fee_add)),
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /campaignV2/getExMissionReward 的响应体（成功状态 200）。
+    pub fn get_ex_mission_reward_body(fee_add: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("feeAdd", Part::I64(fee_add)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /char/changeMarkStar 的响应体（成功状态 200）。
     pub fn change_mark_star_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -5596,5 +5696,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 163;
+    pub const RESPONSE_COUNT: usize = 166;
 }

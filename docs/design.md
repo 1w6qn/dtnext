@@ -1324,6 +1324,16 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 验证覆盖四条真实链路：回溯轨迹领重复干员、删档种子走新干员路径、任务 `act4mainssPermanent_5` 发 `char_4226_veen`、
 > 邮件种子 CHAR 附件；kill -9 后 WAL 重放不重复发干员。契约仍 170 端点 / 169 covered。
 
+> **第六十四切片（剿灭作战 campaignV2 3 端点）**：`campaign_table` 没有手工数据依赖（Campaigns 37 / CampaignMissions 4 / CampaignGroups 21 /
+> CampaignRegions 37 / CampaignZones 16），因此与 crisis（符文点位在参考仓库手工 json）、gacha 剩余 5 个、depot 不同，可以整段实现。
+> 每周合成玉上限取存档 `campaignsV2.campaignTotalFee`（缺省 1800），周界用 `(days+3).div_euclid(7)`（`days=(ts+14400).div_euclid(86400)`）
+> 比较，即 UTC+8 每周一 04:00 归零；`/campaignV2/getBreakReward` 按 `BreakLadders` 的 `killCnt` 与存档 `maxKills` 判定，
+> `rewardStatus[index]=1` 幂等，`indexList` 空为一键全部达标档，累计 fee 按本周剩余额度封顶；`/campaignV2/getExMissionReward` 走 0/1/2
+> 状态机，因未接 battleFinish，领取前按全部委托的最大 `maxKills` 惰性刷新 0→1；`/campaignV2/battleSweep` 的三重前提
+> （`maxKills>0`、`EXTERMINATION_AGENT` 消耗品实例、理智 ≥ `StageTable.ApCost`）全部通过才扣卡扣理智并发合成玉，否则 `result:1` 不消耗。
+> `campaignsV2` 必须整对象读改写（`rewardStatus` 是数组，状态层会落成 Raw 叶子，子路径写会报 non-object）。契约 170 → **173** 端点、
+> 服务码 172/348，WAL 新增 `OP_CAMPAIGN_BREAK_REWARD=119`、`OP_CAMPAIGN_EX_MISSION_REWARD=120`、`OP_CAMPAIGN_BATTLE_SWEEP=121`。
+> 已知缺口：battleStart/battleFinish 未实现（依赖战斗内核），`maxKills` 只能由存档/运营给出，委托任务靠领取时惰性刷新推进。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

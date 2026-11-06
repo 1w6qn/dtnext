@@ -78,6 +78,7 @@ use persist::{
     OP_RECRUIT_SYNC, OP_RECRUIT_CANCEL, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_NORMAL,
     OP_RECRUIT_BOOST, OP_RECRUIT_FINISH, OP_RECRUIT_REFRESH_TAGS,
     OP_RETRO_UNLOCK_BLOCK, OP_RETRO_TRAIL_REWARD,
+    OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD, OP_CAMPAIGN_BATTLE_SWEEP,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1148,6 +1149,30 @@ pub enum ShardRequest {
         now: i64,
         retro_id: String,
         reward_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #14：/campaignV2/getBreakReward（WAL op=119）。
+    CampaignBreakReward {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        index_list: Vec<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #14：/campaignV2/getExMissionReward（WAL op=120）。
+    CampaignExMissionReward {
+        uid: String,
+        now: i64,
+        mission_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #14：/campaignV2/battleSweep（WAL op=121）。
+    CampaignBattleSweep {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        item_id: String,
+        inst_id: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -2492,6 +2517,36 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.retro_trail_reward(&uid, now, &retro_id, &reward_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CampaignBreakReward {
+                uid,
+                now,
+                stage_id,
+                index_list,
+                reply,
+            } => {
+                let out = worker.campaign_break_reward(&uid, now, &stage_id, &index_list);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CampaignExMissionReward {
+                uid,
+                now,
+                mission_id,
+                reply,
+            } => {
+                let out = worker.campaign_ex_mission_reward(&uid, now, &mission_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CampaignBattleSweep {
+                uid,
+                now,
+                stage_id,
+                item_id,
+                inst_id,
+                reply,
+            } => {
+                let out = worker.campaign_battle_sweep(&uid, now, &stage_id, &item_id, inst_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -4469,6 +4524,133 @@ impl ShardWorker {
             gzip: false,
         })
     }
+    /// 模块 #14：/campaignV2/getBreakReward（先写 WAL，再按档位发放突破奖励；WAL op=119）。
+    fn campaign_break_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+        index_list: &[i64],
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭奖励请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::break_reward(&mut player.player, &package, now, stage_id, index_list)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "stageId": stage_id,
+            "indexList": index_list,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_CAMPAIGN_BREAK_REWARD, &payload);
+        tracing::info!(
+            stage_id,
+            fee_add = outcome.fee_add,
+            items = outcome.items.len(),
+            all_claimed = outcome.all_claimed,
+            "getBreakReward"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::get_break_reward_body(
+                outcome.fee_add,
+                &items,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #14：/campaignV2/getExMissionReward（先写 WAL，再领委托任务奖励；WAL op=120）。
+    fn campaign_ex_mission_reward(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭委托请求"))?;
+        let fee_add = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::ex_mission_reward(&mut player.player, &package, now, mission_id)
+                .map_err(ShardError::from)?
+        };
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "missionId": mission_id })).unwrap_or_default();
+        self.log_record(now, uid, OP_CAMPAIGN_EX_MISSION_REWARD, &payload);
+        tracing::info!(mission_id, fee_add, "getExMissionReward");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::get_ex_mission_reward_body(fee_add, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #14：/campaignV2/battleSweep（先写 WAL，再消耗代理指挥卡与理智结算合成玉；WAL op=121）。
+    fn campaign_battle_sweep(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+        item_id: &str,
+        inst_id: Option<i64>,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭扫荡请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::battle_sweep(
+                &mut player.player,
+                &package,
+                now,
+                stage_id,
+                item_id,
+                inst_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "stageId": stage_id,
+            "itemId": item_id,
+            "instId": inst_id,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_CAMPAIGN_BATTLE_SWEEP, &payload);
+        tracing::info!(
+            stage_id,
+            item_id,
+            result = outcome.result,
+            before = outcome.current_fee_before,
+            after = outcome.current_fee_after,
+            "battleSweep"
+        );
+        let diamonds = Self::granted_items_json(&outcome.diamond_rewards)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::battle_sweep_body(
+                outcome.result,
+                0,
+                b"[]",
+                b"[]",
+                b"[]",
+                b"[]",
+                b"[]",
+                &diamonds,
+                outcome.current_fee_before,
+                outcome.current_fee_after,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
     /// 模块 #11：/charBuild/getSpCharMissionReward（先写 WAL，再发异格任务奖励；WAL op=108）。
     fn sp_char_mission_reward(
         &mut self,
@@ -7573,6 +7755,82 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay getRetroTrailReward failed; skipping"
+                );
+            }
+        }
+        OP_CAMPAIGN_BREAK_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let index_list: Vec<i64> = payload
+                .get("indexList")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| list.iter().filter_map(serde_json::Value::as_i64).collect())
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::break_reward(state, &**package, record.ts, stage_id, &index_list)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getBreakReward failed; skipping"
+                );
+            }
+        }
+        OP_CAMPAIGN_EX_MISSION_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let mission_id = payload
+                .get("missionId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::ex_mission_reward(state, &**package, record.ts, mission_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getExMissionReward failed; skipping"
+                );
+            }
+        }
+        OP_CAMPAIGN_BATTLE_SWEEP => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let inst_id = payload.get("instId").and_then(serde_json::Value::as_i64);
+            if let Err(err) = dtnext_rules::battle_sweep(
+                state, &**package, record.ts, stage_id, item_id, inst_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay battleSweep failed; skipping"
                 );
             }
         }
