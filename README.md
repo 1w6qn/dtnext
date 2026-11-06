@@ -1125,10 +1125,37 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - **踩坑**：① 状态层把非整数 JSON 落成 Raw 叶子，回顾组对象与 `status.flags` 都必须「整对象读 → 改 → 整路径写回」，
     子路径写会 `hits a non-object`；② 生成物里的响应体函数带端点前缀（`storyreview_read_story_body` /
     `story_finish_story_body`），按 `read_story_body` 直写会 E0425。
+- 第六十切片：charBuild 收尾 4 端点（异格干员任务奖励、干员密录解锁、charBuild 侧专精别名），charBuild **22/24**、服务码覆盖 155 → **159/348**：
+  - 端点：`/charBuild/getSpCharMissionReward`、`/charBuild/addonStory/unlock`、`/charBuild/upgradeSpecialization`、
+    `/charBuild/completeUpgradeSpecialization`（后两个是 `/building/upgradeSpecialization|completeUpgradeSpecialization` 的同语义别名，
+    只是服务码不同：`UPGRADE_SPECIALIZATION` / `CONFIRM_SPECIALIZATION`；net 直接复用既有 `ShardRequest::UpgradeSpecialization` /
+    `CompleteUpgradeSpecialization`，不新增 WAL）；
+  - 规则层新增 `crates/dtnext-rules/src/sp_char.rs`：`get_sp_char_mission_reward` 从 `char_meta_table.SpCharMissions`（两层 `vec<{Key,Value}>`）
+    定位任务，校验「不存在 / 已领（`troop.charMission[...]=2`）/ `EVOLVE_PHASE` 条件的精英化与等级」后写标记并走 `grant_rewards`；
+    `addon_story_unlock` 以 `handbook_info_table.HandbookDict[charId].HandbookAvgList` 校验密录归属，再校验持有、`AWAKE`（精英化 + 等级）、
+    `FAVOR`（显示信赖经 `favor_table.FavorFrames` 换算成内部 `favorPoint`，缺表按 `ceil(favor/200*MaxFavor)`），通过后写
+    `troop.addon[charId].story[storyId] = {fts,rts}` 并把 `medal_table.MedalList` 里 `Template=CharStoryUnlock` 且 `UnlockParam` 命中
+    char/story 的勋章写进 `medal.medals`（`rts=-1`），响应回 `pushMessage[{path:"medalFinish",payload:{idList}}]`；
+  - WAL 新增 `OP_SP_CHAR_MISSION_REWARD=108`、`OP_ADDON_STORY_UNLOCK=109`（payload `{charId,missionId}` / `{charId,storyId}`）；
+    shard 各 1 个 `ShardRequest` 变体 + worker + 响应方法 + `apply_record` 重放分支；
+  - 契约 156 → **160** 端点（4 条 `type_source:"internal"`），`RESPONSE_COUNT` 149 → **153**；`contract-gen --check` 一致；
+  - 真实存档验证 37 项全绿（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000；种子把 `char_1011_lava2` 的 `evolvePhase` 置 2、
+    `char_211_adnach` 的 `favorPoint` 置 0 以覆盖条件边）：`char_121_lava/mission_1` 发 CARD_EXP×60 + GOLD×25000、
+    `char_1011_lava2/mission_1` 发 4 件材料 + CARD_EXP×80 + GOLD×80000、`char_1027_greyy2/mission_0` 精英化条件通过；
+    重复领 / 已领 / 未知任务 / 精英化不足 400；`char_122_beagle/story_beagle_set_1` 解锁写 addon + 勋章 + pushMessage，
+    重复解锁空增量；未知密录 / 未持有干员 / 精英化不足 / 信赖不足 400；charBuild 专精别名即时专一 + 无训练完成空增量 + 已满级空增量；
+    畸形体 400、无 secret 401；
+  - kill -9 后同 WAL 重启（`pending_records=17`，7 条原始请求本应失败的 replay 告警）：18 项重放断言全绿（三处 `troop.charMission` 标记、
+    `troop.addon` 密录、勋章、`troop.chars.253.skills[2].specializeLevel=1`、gold 5,864,506、inventory 2002/2003/30093），重复调用仍空增量；
+  - 端点延迟（release + Node fetch，40 次 p50/p95）：异格任务 0.64/1.33、密录解锁 0.97/1.47、专精升级 0.69/0.94、专精完成 0.62/0.86 ms；
+  - **踩坑**：① `troop.charMission` 与 `troop.addon` 都是 **troop 下的全局 map（按 charId 键）**，不是干员实例对象里的字段，
+    重放断言按实例路径读会全空；② 密录 `UnlockParam` 是 `vec<clz_Torappu_HandbookUnlockParam>`，字段是字符串
+    `UnlockType/UnlockParam1/UnlockParam2/UnlockParam3`（`enum__Torappu_DataUnlockType`：AWAKE=1、FAVOR=2）；
+    ③ `SpCharMissionData.Param` 是 `vec<string>`（`List::str(i)` 逐项读，按 `i64("Value")` 读会全空）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、user 域 11/23、charBuild 18/24（见上）；
+   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、user 域 11/23、charBuild **22/24**（剩 2 个战斗类 `addonStage/battleStart|battleFinish`，依赖战斗内核）；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**155/348**）。
+  `scripts/contract.ps1 -Report`（**159/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1773,6 +1800,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十七切片（M2：任务域 9 端点，quest 9/13）——编队/隐藏关/剧情首通/牛关/主线节点奖励/主线缓存/助战列表；契约 131→140 端点、服务码覆盖 130→139；真实存档验证 56 项 + kill -9 后 WAL 重放（pending_records=28）syncData 逐字节一致
 - [x] 第五十八切片（M2：保险库 / 勋章 / 名片 / 签到 / 团队收集 10 端点，reslock 4/4、medal 2/2、businessCard 2/2、user 11/23）——CanReslock 双侧移入移出、勋章四重判定与自定义布局、名片 id 白名单、签到惰性日/月重置、团队收集势力信赖门槛；契约 140→150 端点、服务码覆盖 139→149；真实存档验证 57 项 + kill -9 后 WAL 重放（pending_records=47）与次日惰性重置 10 项
 - [x] 第五十九切片（M2：剧情回顾 5 端点 + 剧情推进 1 端点，storyreview 5/5、story 1/1）——组 key 推导/阅读计数/碎片解锁/组奖励/试玩奖励/剧情 flags；契约 150→156 端点、服务码覆盖 149→155；真实存档验证 59 项 + kill -9 后 WAL 重放（pending_records=22）逐字段一致
+- [x] 第六十切片（M2：charBuild 收尾 4 端点，异格干员任务 / 密录解锁 / 专精别名，charBuild 22/24）——任务条件校验与奖励、密录归属与 AWAKE/FAVOR 门槛、CharStoryUnlock 勋章、专精别名复用既有 WAL；契约 156→160 端点、服务码覆盖 155→159；真实存档验证 37 项 + kill -9 后 WAL 重放（pending_records=17）18 项断言全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

@@ -968,3 +968,9 @@ pub const OP_STORY_REVIEW_TRAIL_REWARD: u16 = 106;
 
 /// 模块 #10：/story/finishStory（payload = {storyId}，ts=请求 now）。
 pub const OP_FINISH_STORY: u16 = 107;
+
+/// 模块 #11：/charBuild/getSpCharMissionReward（payload = {charId,missionId}，ts=请求 now）。
+pub const OP_SP_CHAR_MISSION_REWARD: u16 = 108;
+
+/// 模块 #11：/charBuild/addonStory/unlock（payload = {charId,storyId}，ts=请求 now）。
+pub const OP_ADDON_STORY_UNLOCK: u16 = 109;

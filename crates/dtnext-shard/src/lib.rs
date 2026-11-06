@@ -74,6 +74,7 @@ use persist::{
     OP_TEAM_COLLECTION_REWARD,
     OP_STORY_REVIEW_MARK_ACCE_KNOWN, OP_STORY_REVIEW_READ, OP_STORY_REVIEW_UNLOCK_BY_COIN,
     OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD, OP_FINISH_STORY,
+    OP_SP_CHAR_MISSION_REWARD, OP_ADDON_STORY_UNLOCK,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1062,6 +1063,22 @@ pub enum ShardRequest {
     FinishStory {
         uid: String,
         now: i64,
+        story_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #11：/charBuild/getSpCharMissionReward（WAL op=108）。
+    SpCharMissionReward {
+        uid: String,
+        now: i64,
+        char_id: String,
+        mission_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #11：/charBuild/addonStory/unlock（WAL op=109）。
+    AddonStoryUnlock {
+        uid: String,
+        now: i64,
+        char_id: String,
         story_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -2308,6 +2325,26 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.finish_story(&uid, now, &story_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::SpCharMissionReward {
+                uid,
+                now,
+                char_id,
+                mission_id,
+                reply,
+            } => {
+                let out = worker.sp_char_mission_reward(&uid, now, &char_id, &mission_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::AddonStoryUnlock {
+                uid,
+                now,
+                char_id,
+                story_id,
+                reply,
+            } => {
+                let out = worker.addon_story_unlock(&uid, now, &char_id, &story_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -4000,6 +4037,40 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.finish_story_response(story_id, package.as_deref())
+    }
+
+    /// 模块 #11：/charBuild/getSpCharMissionReward（先写 WAL，再发异格任务奖励；WAL op=108）。
+    fn sp_char_mission_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_id: &str,
+        mission_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charId": char_id, "missionId": mission_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SP_CHAR_MISSION_REWARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.sp_char_mission_reward_response(now, char_id, mission_id, package.as_deref())
+    }
+
+    /// 模块 #11：/charBuild/addonStory/unlock（先写 WAL，再解锁密录；WAL op=109）。
+    fn addon_story_unlock(
+        &mut self,
+        uid: &str,
+        now: i64,
+        char_id: &str,
+        story_id: &str,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "charId": char_id, "storyId": story_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_ADDON_STORY_UNLOCK, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.addon_story_unlock_response(now, char_id, story_id, package.as_deref())
     }
 
     /// 模块 #8：/quest/getMainlineCache（先写 WAL，再清空主线奖励缓存；WAL op=93）。
@@ -6782,6 +6853,66 @@ fn apply_record(
                 );
             }
         }
+        OP_SP_CHAR_MISSION_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let char_id = payload
+                .get("charId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let mission_id = payload
+                .get("missionId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::get_sp_char_mission_reward(
+                state,
+                package,
+                record.ts,
+                char_id,
+                mission_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getSpCharMissionReward failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_ADDON_STORY_UNLOCK => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let char_id = payload
+                .get("charId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let story_id = payload
+                .get("storyId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::addon_story_unlock(
+                state,
+                package,
+                record.ts,
+                char_id,
+                story_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay addonStoryUnlock failed; skipping (original request did not apply)"
+                );
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -8869,6 +9000,78 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::story_finish_story_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #11：/charBuild/getSpCharMissionReward 的规则处理（items + delta）。
+    fn sp_char_mission_reward_response(
+        &mut self,
+        now: i64,
+        char_id: &str,
+        mission_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取异格干员任务奖励"))?;
+        let outcome = dtnext_rules::get_sp_char_mission_reward(
+            &mut self.player,
+            package,
+            now,
+            char_id,
+            mission_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(
+            char_id,
+            mission_id,
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "getSpCharMissionReward"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_build_get_sp_char_mission_reward_body(
+                &items,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #11：/charBuild/addonStory/unlock 的规则处理（rewards 恒 null + pushMessage + delta）。
+    fn addon_story_unlock_response(
+        &mut self,
+        now: i64,
+        char_id: &str,
+        story_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法解锁密录"))?;
+        let medal = dtnext_rules::addon_story_unlock(
+            &mut self.player,
+            package,
+            now,
+            char_id,
+            story_id,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(char_id, story_id, medal = ?medal, "addonStoryUnlock");
+        let push = match medal {
+            Some(medal_id) => serde_json::to_vec(
+                &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": [medal_id] } }]),
+            )
+            .unwrap_or_else(|_| b"[]".to_vec()),
+            None => b"[]".to_vec(),
+        };
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_build_addon_story_unlock_body(
+                b"null",
+                &push,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }

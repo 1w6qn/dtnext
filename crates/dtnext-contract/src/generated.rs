@@ -176,6 +176,8 @@ pub enum Handler {
     BusinessCardGetOtherPlayerNameCard,
     /// `change-mark-star`
     ChangeMarkStar,
+    /// `char-build-addon-story-unlock`
+    CharBuildAddonStoryUnlock,
     /// `batch-set-char-voice-lan`
     BatchSetCharVoiceLan,
     /// `boost-potential`
@@ -186,10 +188,14 @@ pub enum Handler {
     ChangeCharTemplate,
     /// `change-skin-sp-state`
     ChangeSkinSpState,
+    /// `char-build-complete-upgrade-specialization`
+    CharBuildCompleteUpgradeSpecialization,
     /// `evolve-char`
     EvolveChar,
     /// `evolve-char-use-item`
     EvolveCharUseItem,
+    /// `char-build-get-sp-char-mission-reward`
+    CharBuildGetSpCharMissionReward,
     /// `lock-char`
     LockChar,
     /// `sell-char`
@@ -210,6 +216,8 @@ pub enum Handler {
     UpgradeEquipment,
     /// `upgrade-skill`
     UpgradeSkill,
+    /// `char-build-upgrade-specialization`
+    CharBuildUpgradeSpecialization,
     /// `upgrade-specialized-skill-use-item`
     UpgradeSpecializedSkillUseItem,
     /// `char-rotation-create-preset`
@@ -368,7 +376,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 156;
+pub const ENDPOINT_COUNT: usize = 160;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -443,13 +451,16 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/businessCard/editNameCard", path: "/businessCard/editNameCard", method: Method::Post, request: Some("EditNameCardRequest"), response: "EditNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardEditNameCard), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/businessCard/getOtherPlayerNameCard", path: "/businessCard/getOtherPlayerNameCard", method: Method::Post, request: Some("GetOtherPlayerNameCardRequest"), response: "GetOtherPlayerNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardGetOtherPlayerNameCard), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/addonStory/unlock", path: "/charBuild/addonStory/unlock", method: Method::Post, request: Some("AddonStoryUnlockRequest"), response: "AddonStoryUnlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildAddonStoryUnlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/batchSetCharVoiceLan", path: "/charBuild/batchSetCharVoiceLan", method: Method::Post, request: Some("BatchSetCharVoiceLanRequest"), response: "BatchSetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchSetCharVoiceLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/boostPotential", path: "/charBuild/boostPotential", method: Method::Post, request: Some("BoostPotentialRequest"), response: "BoostPotentialResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BoostPotential), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/changeCharSkin", path: "/charBuild/changeCharSkin", method: Method::Post, request: Some("ChangeCharSkinRequest"), response: "ChangeCharSkinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeCharSkin), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/changeCharTemplate", path: "/charBuild/changeCharTemplate", method: Method::Post, request: Some("ChangeCharTemplateRequest"), response: "ChangeCharTemplateResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeCharTemplate), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/changeSkinSpState", path: "/charBuild/changeSkinSpState", method: Method::Post, request: Some("ChangeCharSkinSpStateRequest"), response: "ChangeCharSkinSpStateResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeSkinSpState), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/completeUpgradeSpecialization", path: "/charBuild/completeUpgradeSpecialization", method: Method::Post, request: Some("CharBuildCompleteUpgradeSpecializationRequest"), response: "CharBuildCompleteUpgradeSpecializationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildCompleteUpgradeSpecialization), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/evolveChar", path: "/charBuild/evolveChar", method: Method::Post, request: Some("EvolveCharRequest"), response: "EvolveCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::EvolveChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/evolveCharUseItem", path: "/charBuild/evolveCharUseItem", method: Method::Post, request: Some("EvolveCharUseItemRequest"), response: "EvolveCharUseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::EvolveCharUseItem), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/getSpCharMissionReward", path: "/charBuild/getSpCharMissionReward", method: Method::Post, request: Some("GetSpCharMissionRewardRequest"), response: "GetSpCharMissionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildGetSpCharMissionReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/lockChar", path: "/charBuild/lockChar", method: Method::Post, request: Some("LockCharRequest"), response: "LockCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::LockChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/sellChar", path: "/charBuild/sellChar", method: Method::Post, request: Some("SellCharRequest"), response: "SellCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SellChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/setCharVoiceLan", path: "/charBuild/setCharVoiceLan", method: Method::Post, request: Some("SetCharVoiceLanRequest"), response: "SetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetCharVoiceLan), auth: true, client_surface: true, client_types: false },
@@ -460,6 +471,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/charBuild/upgradeCharLevelMaxUseItem", path: "/charBuild/upgradeCharLevelMaxUseItem", method: Method::Post, request: Some("UpgradeCharLevelMaxUseItemRequest"), response: "UpgradeCharLevelMaxUseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeCharLevelMaxUseItem), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeEquipment", path: "/charBuild/upgradeEquipment", method: Method::Post, request: Some("UpgradeEquipmentRequest"), response: "UpgradeEquipmentResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeEquipment), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeSkill", path: "/charBuild/upgradeSkill", method: Method::Post, request: Some("UpgradeSkillRequest"), response: "UpgradeSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSkill), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/upgradeSpecialization", path: "/charBuild/upgradeSpecialization", method: Method::Post, request: Some("CharBuildUpgradeSpecializationRequest"), response: "CharBuildUpgradeSpecializationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildUpgradeSpecialization), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/upgradeSpecializedSkillUseItem", path: "/charBuild/upgradeSpecializedSkillUseItem", method: Method::Post, request: Some("UpgradeSpecializedSkillUseItemRequest"), response: "UpgradeSpecializedSkillUseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UpgradeSpecializedSkillUseItem), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charRotation/createPreset", path: "/charRotation/createPreset", method: Method::Post, request: Some("CharRotationCreatePresetRequest"), response: "CharRotationCreatePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationCreatePreset), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charRotation/deletePreset", path: "/charRotation/deletePreset", method: Method::Post, request: Some("CharRotationDeletePresetRequest"), response: "CharRotationDeletePresetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharRotationDeletePreset), auth: true, client_surface: true, client_types: false },
@@ -677,16 +689,16 @@ pub mod surface {
         ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BATTLE_START_ADDON", path: "/charBuild/addonStage/battleStart", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "UNLOCK_CHAR_WORD_STORY", path: "/charBuild/addonStory/unlock", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "UNLOCK_CHAR_WORD_STORY", path: "/charBuild/addonStory/unlock", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATCH_SET_CHAR_VOICE_LAN", path: "/charBuild/batchSetCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOOST_POTENTIAL", path: "/charBuild/boostPotential", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_SKIN_SELECT", path: "/charBuild/changeCharSkin", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_TEMPLATE_SELECT", path: "/charBuild/changeCharTemplate", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_SKIN_SP_STATE", path: "/charBuild/changeSkinSpState", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "CONFIRM_SPECIALIZATION", path: "/charBuild/completeUpgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "CONFIRM_SPECIALIZATION", path: "/charBuild/completeUpgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "EVOLVE_CHAR", path: "/charBuild/evolveChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "EVOLVE_CHAR_USE_ITEM", path: "/charBuild/evolveCharUseItem", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "GET_SP_CHAR_MISSION_REWARD", path: "/charBuild/getSpCharMissionReward", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "GET_SP_CHAR_MISSION_REWARD", path: "/charBuild/getSpCharMissionReward", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "LOCK_CHAR", path: "/charBuild/lockChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SELL_CHAR", path: "/charBuild/sellChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SET_CHAR_VOICE_LAN", path: "/charBuild/setCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -697,7 +709,7 @@ pub mod surface {
         ServiceCode { code: "UPGRADE_CHAR_LEVEL_MAX", path: "/charBuild/upgradeCharLevelMaxUseItem", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_EQUIPMENT", path: "/charBuild/upgradeEquipment", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_SKILL", path: "/charBuild/upgradeSkill", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "UPGRADE_SPECIALIZATION", path: "/charBuild/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "UPGRADE_SPECIALIZATION", path: "/charBuild/upgradeSpecialization", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "UPGRADE_SPEC_SKILL_USING_ITEM", path: "/charBuild/upgradeSpecializedSkillUseItem", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHAR_ROTATION_CREATE_PRESET", path: "/charRotation/createPreset", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHAR_ROTATION_DELETE_PRESET", path: "/charRotation/deletePreset", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -2604,6 +2616,25 @@ pub mod request {
         }
     }
 
+    /// /charBuild/addonStory/unlock 的请求体（AddonStoryUnlockRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AddonStoryUnlockRequest {
+        pub char_id: String,
+        pub story_id: String,
+    }
+
+    impl AddonStoryUnlockRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_id: body.required_string(&["charId"])?,
+                story_id: body.required_string(&["storyId"])?,
+            })
+        }
+    }
+
     /// /charBuild/batchSetCharVoiceLan 的请求体（BatchSetCharVoiceLanRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BatchSetCharVoiceLanRequest {
@@ -2699,6 +2730,20 @@ pub mod request {
         }
     }
 
+    /// /charBuild/completeUpgradeSpecialization 的请求体（CharBuildCompleteUpgradeSpecializationRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CharBuildCompleteUpgradeSpecializationRequest {
+    }
+
+    impl CharBuildCompleteUpgradeSpecializationRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /charBuild/evolveChar 的请求体（EvolveCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EvolveCharRequest {
@@ -2735,6 +2780,25 @@ pub mod request {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string(&["instId"])?,
+            })
+        }
+    }
+
+    /// /charBuild/getSpCharMissionReward 的请求体（GetSpCharMissionRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetSpCharMissionRewardRequest {
+        pub char_id: String,
+        pub mission_id: String,
+    }
+
+    impl GetSpCharMissionRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_id: body.required_string(&["charId"])?,
+                mission_id: body.required_string(&["missionId"])?,
             })
         }
     }
@@ -2931,6 +2995,27 @@ pub mod request {
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 target_level: body.required_i64(&["targetLevel"])?,
+            })
+        }
+    }
+
+    /// /charBuild/upgradeSpecialization 的请求体（CharBuildUpgradeSpecializationRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CharBuildUpgradeSpecializationRequest {
+        pub char_inst_id: Option<i64>,
+        pub skill_index: Option<i64>,
+        pub target_level: Option<i64>,
+    }
+
+    impl CharBuildUpgradeSpecializationRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_inst_id: body.i64(&["charInstId"])?,
+                skill_index: body.i64(&["skillIndex"])?,
+                target_level: body.i64(&["targetLevel"])?,
             })
         }
     }
@@ -4594,6 +4679,15 @@ pub mod response {
         ])
     }
 
+    /// /charBuild/addonStory/unlock 的响应体（成功状态 200）。
+    pub fn char_build_addon_story_unlock_body(rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("rewards", Part::Json(rewards)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /charBuild/batchSetCharVoiceLan 的响应体（成功状态 200）。
     pub fn batch_set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -4630,6 +4724,13 @@ pub mod response {
         ])
     }
 
+    /// /charBuild/completeUpgradeSpecialization 的响应体（成功状态 200）。
+    pub fn char_build_complete_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /charBuild/evolveChar 的响应体（成功状态 200）。
     pub fn evolve_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -4640,6 +4741,14 @@ pub mod response {
     /// /charBuild/evolveCharUseItem 的响应体（成功状态 200）。
     pub fn evolve_char_use_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/getSpCharMissionReward 的响应体（成功状态 200）。
+    pub fn char_build_get_sp_char_mission_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -4711,6 +4820,13 @@ pub mod response {
 
     /// /charBuild/upgradeSkill 的响应体（成功状态 200）。
     pub fn upgrade_skill_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/upgradeSpecialization 的响应体（成功状态 200）。
+    pub fn char_build_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -5208,5 +5324,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 149;
+    pub const RESPONSE_COUNT: usize = 153;
 }

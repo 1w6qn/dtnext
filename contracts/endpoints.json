@@ -6742,6 +6742,196 @@
           }
         ]
       }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "charBuild/getSpCharMissionReward",
+      "path": "/charBuild/getSpCharMissionReward",
+      "request": "GetSpCharMissionRewardRequest",
+      "response": "GetSpCharMissionRewardResponse",
+      "handler": "char-build-get-sp-char-mission-reward",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "mission_id",
+            "wire": [
+              "missionId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "charBuild/addonStory/unlock",
+      "path": "/charBuild/addonStory/unlock",
+      "request": "AddonStoryUnlockRequest",
+      "response": "AddonStoryUnlockResponse",
+      "handler": "char-build-addon-story-unlock",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "story_id",
+            "wire": [
+              "storyId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "charBuild/upgradeSpecialization",
+      "path": "/charBuild/upgradeSpecialization",
+      "request": "CharBuildUpgradeSpecializationRequest",
+      "response": "CharBuildUpgradeSpecializationResponse",
+      "handler": "char-build-upgrade-specialization",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_inst_id",
+            "wire": [
+              "charInstId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "skill_index",
+            "wire": [
+              "skillIndex"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "target_level",
+            "wire": [
+              "targetLevel"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "service": "charBuild/completeUpgradeSpecialization",
+      "path": "/charBuild/completeUpgradeSpecialization",
+      "request": "CharBuildCompleteUpgradeSpecializationRequest",
+      "response": "CharBuildCompleteUpgradeSpecializationResponse",
+      "handler": "char-build-complete-upgrade-specialization",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

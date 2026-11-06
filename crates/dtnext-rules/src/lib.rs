@@ -35,6 +35,7 @@ pub mod room_speed;
 pub mod settings;
 pub mod social_profile;
 pub mod social_ops;
+pub mod sp_char;
 pub mod specialization;
 pub mod story_review;
 pub mod trading;
@@ -167,6 +168,9 @@ pub use social_profile::social_profile;
 pub use social_ops::{
     receive_social_point, set_assist_char_list, set_card_show_medal, AssistOutcome, MedalOutcome,
     SocialPointOutcome,
+};
+pub use sp_char::{
+    addon_story_unlock, get_sp_char_mission_reward, SpCharMissionOutcome,
 };
 pub use story_review::{
     finish_story, group_key_of, mark_story_acce_known, read_story, reward_group, trail_reward,

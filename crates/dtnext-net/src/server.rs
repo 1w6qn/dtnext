@@ -3060,6 +3060,80 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::CharBuildGetSpCharMissionReward => {
+            let Some(req) =
+                dtnext_contract::request::GetSpCharMissionRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SpCharMissionReward {
+                uid: uid_for_shard,
+                now,
+                char_id: req.char_id,
+                mission_id: req.mission_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharBuildAddonStoryUnlock => {
+            let Some(req) = dtnext_contract::request::AddonStoryUnlockRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AddonStoryUnlock {
+                uid: uid_for_shard,
+                now,
+                char_id: req.char_id,
+                story_id: req.story_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharBuildUpgradeSpecialization => {
+            let Some(req) =
+                dtnext_contract::request::CharBuildUpgradeSpecializationRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeSpecialization {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                skill_index: req.skill_index,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharBuildCompleteUpgradeSpecialization => {
+            let Some(_req) =
+                dtnext_contract::request::CharBuildCompleteUpgradeSpecializationRequest::parse(&body)
+                    .ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CompleteUpgradeSpecialization {
+                    uid: uid_for_shard,
+                    now,
+                    char_inst_id: None,
+                    target_skill: None,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ServerTime | Handler::ServerTimeAuth => Ok(not_found(&method, &path)),
     }
 }

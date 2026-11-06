@@ -1259,6 +1259,22 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `OP_STORY_REVIEW_MARK_ACCE_KNOWN=102` … `OP_FINISH_STORY=107` 六个可重放 op（回顾组与 `status.flags` 都按整对象
 > 读改写，避免 Raw 叶子塌陷）。
 
+> 第六十切片补 charBuild 收尾 4 个端点：异格干员任务奖励（`/charBuild/getSpCharMissionReward`）、干员密录解锁
+> （`/charBuild/addonStory/unlock`）与 charBuild 侧两个专精别名（`/charBuild/upgradeSpecialization`、
+> `/charBuild/completeUpgradeSpecialization`；与 `/building/*` 同名端点语义一致，只是服务码不同，net 复用同一对
+> `ShardRequest`，因此不新增 WAL）。异格任务从 `char_meta_table.SpCharMissions`（`dict__string__list_dict__string__clz_Torappu_SpCharMissionData`，
+> 要按两层 `vec<{Key,Value}>` 逐层遍历）定位，任务不存在 / `troop.charMission[charId][missionId] == 2` / `CondType=EVOLVE_PHASE`
+> 的 `Param=[phase, level]` 不达标都回 400，通过后写标记并走 `grant_rewards`。密录以
+> `handbook_info_table.HandbookDict[charId].HandbookAvgList` 的 `StorySetId` 校验归属，随后依次校验「已持有该干员」、
+> `UnlockParam` 里的 `AWAKE`（`UnlockParam1/2` 是字符串，精英化 + 等级）与 `FAVOR`（显示信赖 0~200 经
+> `favor_table.FavorFrames` 换算成内部 `favorPoint`，缺表按 `ceil(favor/200*MaxFavor)`）：通过后写
+> `troop.addon[charId].story[storyId] = {fts:now, rts:now}`，并把 `medal_table.MedalList` 中 `Template=CharStoryUnlock`、
+> `UnlockParam` 命中 (charId, storyId) 的勋章写进 `medal.medals`（`rts=-1`），响应带
+> `pushMessage:[{path:"medalFinish", payload:{idList:[medalId]}}]`（参考实现重复解锁仍回同一勋章，本实现保持一致）。
+> 已知取舍：参考实现的密录解锁会额外 emit ODC 事件与干员档案刷新，本项目没有事件系统故不实现；异格任务的 `CHAR` 奖励
+> 仍按既有策略跳过（未实现干员入队）。契约 156 → **160** 端点（`RESPONSE_COUNT` 149 → **153**），WAL 新增
+> `OP_SP_CHAR_MISSION_REWARD=108`、`OP_ADDON_STORY_UNLOCK=109` 两个可重放 op。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
