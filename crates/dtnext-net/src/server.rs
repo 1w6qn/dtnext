@@ -3181,6 +3181,56 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::RetroUnlockBlock => {
+            let Some(req) =
+                dtnext_contract::request::RetroUnlockRetroBlockRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RetroUnlockBlock {
+                uid: uid_for_shard,
+                now,
+                retro_id: req.retro_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RetroTrailReward => {
+            let Some(req) =
+                dtnext_contract::request::RetroTrailRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RetroTrailReward {
+                uid: uid_for_shard,
+                now,
+                retro_id: req.retro_id,
+                reward_id: req.reward_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RetroPassReward => {
+            let Some(_req) =
+                dtnext_contract::request::RetroGetPassRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 官方内容包没有 retroData.rewards 数据源：恒回空 items（规则层同为占位）。
+            Ok(json_status(
+                StatusCode::OK,
+                dtnext_contract::response::retro_pass_reward_body(
+                    b"[]",
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
+        }
         Handler::CharBuildGetSpCharMissionReward => {
             let Some(req) =
                 dtnext_contract::request::GetSpCharMissionRewardRequest::parse(&body).ok()

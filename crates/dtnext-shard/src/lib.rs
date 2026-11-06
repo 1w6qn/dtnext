@@ -77,6 +77,7 @@ use persist::{
     OP_SP_CHAR_MISSION_REWARD, OP_ADDON_STORY_UNLOCK,
     OP_RECRUIT_SYNC, OP_RECRUIT_CANCEL, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_NORMAL,
     OP_RECRUIT_BOOST, OP_RECRUIT_FINISH, OP_RECRUIT_REFRESH_TAGS,
+    OP_RETRO_UNLOCK_BLOCK, OP_RETRO_TRAIL_REWARD,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1132,6 +1133,21 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         slot_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #13：/retro/unlockRetroBlock（WAL op=117）。
+    RetroUnlockBlock {
+        uid: String,
+        now: i64,
+        retro_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #13：/retro/getRetroTrailReward（WAL op=118）。
+    RetroTrailReward {
+        uid: String,
+        now: i64,
+        retro_id: String,
+        reward_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -2457,6 +2473,25 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.recruit_refresh_tags(&uid, now, slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RetroUnlockBlock {
+                uid,
+                now,
+                retro_id,
+                reply,
+            } => {
+                let out = worker.retro_unlock_block(&uid, now, &retro_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RetroTrailReward {
+                uid,
+                now,
+                retro_id,
+                reward_id,
+                reply,
+            } => {
+                let out = worker.retro_trail_reward(&uid, now, &retro_id, &reward_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -4368,6 +4403,72 @@ impl ShardWorker {
         })
     }
 
+    /// 模块 #13：/retro/unlockRetroBlock（WAL op=117）。
+    /// 奖励列表序列化（响应里的 items 字段）。
+    fn granted_items_json(items: &[dtnext_rules::GrantedItem]) -> Result<Vec<u8>, ShardError> {
+        let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
+        serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
+    }
+    fn retro_unlock_block(&mut self, uid: &str, now: i64, retro_id: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::unlock_retro_block(&mut player.player, &package, retro_id)
+                .map_err(ShardError::from)?
+        };
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "retroId": retro_id })).unwrap_or_default();
+        self.log_record(now, uid, OP_RETRO_UNLOCK_BLOCK, &payload);
+        tracing::info!(
+            retro_id,
+            unlocked = outcome.unlocked,
+            coin = outcome.coin,
+            "unlockRetroBlock"
+        );
+        let result = if outcome.unlocked { 0 } else { 1 };
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::retro_unlock_block_body(result, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #13：/retro/getRetroTrailReward（先写 WAL，再发轨迹奖励；WAL op=118）。
+    fn retro_trail_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        retro_id: &str,
+        reward_id: &str,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
+        let items = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::retro_trail_reward(&mut player.player, &package, now, retro_id, reward_id)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "retroId": retro_id,
+            "rewardId": reward_id,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RETRO_TRAIL_REWARD, &payload);
+        tracing::info!(retro_id, reward_id, items = items.len(), "getRetroTrailReward");
+        let js = Self::granted_items_json(&items)?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::retro_trail_reward_body(&js, part.as_bytes())),
+            gzip: false,
+        })
+    }
     /// 模块 #11：/charBuild/getSpCharMissionReward（先写 WAL，再发异格任务奖励；WAL op=108）。
     fn sp_char_mission_reward(
         &mut self,
@@ -7426,6 +7527,52 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay refreshTags failed; skipping"
+                );
+            }
+        }
+        OP_RETRO_UNLOCK_BLOCK => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let retro_id = payload
+                .get("retroId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::unlock_retro_block(state, &**package, retro_id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay unlockRetroBlock failed; skipping"
+                );
+            }
+        }
+        OP_RETRO_TRAIL_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let retro_id = payload
+                .get("retroId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let reward_id = payload
+                .get("rewardId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::retro_trail_reward(state, &**package, record.ts, retro_id, reward_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay getRetroTrailReward failed; skipping"
                 );
             }
         }

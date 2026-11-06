@@ -3290,3 +3290,56 @@ gold 5,864,506、inventory `2002/2003/30093`；重复调用仍空增量。7 条 
 - **`RecruitDetail` 的换行**：段内换行是字面反斜杠 + `n` 两个字符，不是真换行；解析前要还原，段间分隔是 `----` 行。
 - **`CHAR` 奖励缺口**：`grant.rs` 仍跳过 `CHAR` 类型奖励，招募路径走的是新的 `grant_char`；后续若让任务/邮件发干员，
   应把 `grant.rs` 的 `CHAR` 分支接到 `grant_char` 上。
+
+## 第六十二切片：回溯域 3 端点（retro 3/3）
+
+### 1. 实现
+
+| 层 | 内容 |
+| --- | --- |
+| 规则层 | 新 `crates/dtnext-rules/src/retro.rs`：`unlock_retro_block`（`RetroUnlockCost` 读取 + 块/余额校验 + 扣结晶置 open）、`retro_trail_reward`（`RetroTrailList` 查奖励、`StageList` 星级求和校验、`retro.trail` 幂等、`grant_reward` 发放）、`retro_pass_reward`（占位空列表） |
+| 契约 | 167 → **170** 端点（3 条 `type_source:"internal"`）；`RESPONSE_COUNT` 160 → 163；`contract-gen --check` 一致 |
+| shard | WAL `OP_RETRO_UNLOCK_BLOCK=117`、`OP_RETRO_TRAIL_REWARD=118`；2 个 `ShardRequest` 变体 + dispatch + worker（先跑规则写 WAL，再拼响应）+ 重放分支 |
+| net | 3 个 handler（`Handler::RetroUnlockBlock/RetroTrailReward/RetroPassReward`），通行证奖励直接回空 `items` |
+
+### 2. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，24 项全绿）
+
+种子把 3 个不在存档里的回溯块（`permanent_sidestory_25/26/27_*`）置 `{locked:1,open:0}`，`retro.coin=2`。
+
+| 用例 | 结果 |
+| --- | --- |
+| 解锁 25 | 200，`result:0`，`retro.coin` 2→1，块 `open=1/locked=0` |
+| 解锁 26 | 200，`result:0`，`coin` 1→0 |
+| 解锁 27（余额不足） | 200，`result:1`，空增量 |
+| 重复解锁 25 / 未知块 | 200，`result:1`，空增量 |
+| 轨迹奖励 `trailReward_sidestory_14_4`（家具） | `items=[{id:furni_dropS026_envy_01,count:1,type:FURN}]`，`building.furniture.count` 1→2 |
+| 重复领取 | 200，`items:[]`，空增量 |
+| 轨迹奖励 `trailReward_sidestory_2_7`（皮肤） | `items=[{id:char_212_ansel@summer#1,type:CHAR_SKIN}]`，`skin.skinTs=1700000000` |
+| 星级不足（`sidestory_11_4`，需 48 星、实际 45） | `items:[]`，空增量，不写标记 |
+| 未知奖励 id | `items:[]`，空增量 |
+| 通行证奖励 | 200，`items:[]`，空增量 |
+| 畸形体 / 无 secret | 400 / 401 |
+
+崩溃重放：kill -9 后同 WAL 重启（`pending_records=12`），11 项断言全绿——`coin=0`、块 25/26 已开、块 27 仍锁、
+两条 trail 标记为 1、家具计数 2、皮肤 `skinTs=1700000000`；重复解锁/领取仍 `result:1`/空增量。
+
+### 3. 端点延迟（release + Node fetch，40 次；热进程）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/retro/unlockRetroBlock` | 1.00ms | 3.94ms |
+| `/retro/getRetroTrailReward` | 0.70ms | 0.97ms |
+| `/retro/getRetroPassReward` | 0.38ms | 0.91ms |
+
+冷进程首个解锁请求会触发玩家物化，实测偶发 ~120ms（与既有首请求成本同性质，不计入稳态）。
+
+### 4. 取舍与教训
+
+- **星级门槛的口径**：参考实现用 `dungeon.stages[stageId].state` 求和并「单关封顶 3、异常值按 0」，本实现一致；
+  用 `StageList`（21-36 关）而不是全部关卡，避免把同插曲之外的进度算进来。
+- **通行证奖励没有数据源**：参考仓库的 `retroData.rewards` 是手工数据，官方 `activity_table` 的 `schema.json` 里没有该字段；
+  照实返回空 `items` 比伪造奖励更安全（客户端对空列表的展示是「暂无可领」）。
+- **CHAR 奖励的坑**：轨迹奖励里有 30 个干员奖励，`grant.rs` 目前跳过 `CHAR`；本实现遇到时直接回空且**不写已领标记**，
+  等 `grant.rs` 接入 `grant_char` 后再放开（否则会永久吞掉玩家奖励）。
+- **每周结晶补充**：`retro.supplement` 的周重置与登录补发在参考实现由 `refresh:weekly` 事件驱动；本项目没有事件系统，
+  该逻辑应挂到签到/状态刷新链路，未在本切片实现（已记入已知缺口）。
