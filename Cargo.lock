@@ -456,9 +456,12 @@ dependencies = [
 name = "dtnext-rules"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "anyhow",
+ "cbc",
  "dtnext-data",
  "dtnext-state",
+ "hex",
  "serde_json",
  "tracing",
 ]

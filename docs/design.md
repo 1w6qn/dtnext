@@ -1382,6 +1382,38 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 缺失只 warn（干员池禁用），不影响材料/满潜凭证。契约 187 → **195** 端点、服务码 194/348。
 > 已知取舍：useOptionVoucher 拒绝路径也会先记一条 WAL（重放为 no-op）；材料池顺序依赖内容包 SortId。
 
+> **第六十八切片（保全派驻 / 爬塔 12 端点，tower 12/12）**：规则层新建 `dtnext-rules/src/tower.rs`（约 1800 行）。
+> 状态机 `tower.current.status.state` 8 值：NONE → INIT_GOD_CARD → INIT_BUFF → INIT_CARD → STANDBY →
+> (RECRUIT | SUB_GOD_CARD_RECRUIT | END)，本实现给 createGame/initGodCard/initGame/initCard/battleStart/battleFinish/recruit/
+> chooseSubGodCard 加严格守卫（非法顺序 400），只有 settleGame 不设守卫（客户端放弃局也必须能结算清空，避免死锁）。
+> 内容包访问全部 Option 降级：Towers{Levels,HardLevels,CardId,TowerType,StageNum}、Levels{LayerNum,LevelId}、
+> DetailConst{Lower/HigherItemId+Limit、SweepCostCount、SquadMemStartTime、CharRecruitTimes、CharRecruitChoiceCount}、
+> RewardInfoList(HardMode) 6 档、SeasonInfos{StartTs,EndTs,Towers}、MissionGroup→MissionData{Template,Param,Rewards}、
+> MainCards/SubCards/TacticalBuffs(Profession 枚举对齐八职业)。
+> 战斗数据是客户端 AES-128-CBC/PKCS7 载荷：hex 解码后末 16B 为 IV，key = md5("pM6Umv*^hVQuB6t&" + loginTime)，
+> loginTime 取存档 pushFlags.status（syncData 刷新）；本实现自带 RFC1321 MD5（常量表写死，避免浮点 sin 差异）与 aes/cbc/hex
+> 依赖（workspace 已有）。只有 completeState 2/3 视为通关（参考实现 0/1 之外即通关）；battleStart 写
+> current.pendingBattle 作为一次性凭证，battleFinish 校验它等于 layer[coord].id 后消费——这是比参考实现多的一层守卫；
+> 但 completeState 仍完全由客户端自述，没有战斗内核凭证/去重。
+> 通关级联：layer.pass=1、coord+1、halftime.count=CharRecruitTimes；状态按 `coord==2 && layerCount>=3` → SUB_GOD_CARD_RECRUIT、
+> 最后一层 → END、否则 RECRUIT。recruit 每层两轮（count>1 递减保持 RECRUIT，否则清零 STANDBY），!giveUp 按 charId 取首个实例
+> 写 cards[len+2] 并推进 TowerRecruit 任务；chooseSubGodCard 写 subGodCardId 并去重追加 outer.pickedGodCard。
+> settleGame 按已 pass 层（经 Levels.LayerNum 折算层号）领首通奖（8 档 token，持有上限 60/24），写 best/hardBest，
+> 全通且普通 → unlockHard，训练塔（TowerType==0）→ outer.training，当期赛季塔全通 → canSweep/canSweepHard，
+> 全通 → hasTowerPass=1 与 season.passWithGodCard[godCard] 去重追加，now>=SquadMemStartTime 且编队非空 →
+> season.slots[tower] 按 godCard 覆盖/追加 {godCardId,squad}，推进 7 种赛季任务模板
+> （TowerCardPassLayer/Challenge/Squad/SquadWithProfession/SettlePass/SettleLayer/Recruit），最后清空 current。
+> layerReward 比参考实现严：layers 缺省 = 本局已 pass 层，且只允许 ≤ best 或本局已 pass 层（拒绝 R2 任意塔白领）；
+> 幂等标记是 outer.towers[tower].reward[]。seasonMissonsAward 按任务 hasRecv/value≥target 发奖。
+> sweepGame 需 canSweep/canSweepHard；itemId 存在才扣 SweepCostCount（默认 2，扣费直写 inventory），一次性领 1..towerLevels 全层奖，
+> 返回 reward 的持有数区间（from/to = 扣费后的库存 before/after）、ts/tower/isHard/best。三种奖励路径都统一走 `item::grant`
+> （验证中修掉了「只返回 GrantedItem 不写库存」的静默 bug）。
+> 随机源：候选刷新与招募用显式种子 `tower_seed(uid,seq,now,tag)`（FNV-1a + splitmix64），WAL 记录 seed，重放同候选/同顺序。
+> WAL 新增 `OP_TOWER_CREATE_GAME=134` … `OP_TOWER_SWEEP_GAME=145`；battleFinish 只记 {completeState,trap,seed}，
+> 重放走 `battle_finish_replay` 不再解密原始 data。契约 195 → **207** 端点、服务码覆盖 206/348（RESPONSE_COUNT 185）。
+> 已知取舍：completeState 不可信（无凭证/无 battleId 去重）；season.id 不换代（R9，与参考实现一致），
+> 存档 season.id 与当期不一致时 passWithGodCard/slots/canSweep 都不写；layerReward 的「≤best」限制拒绝跨塔补领历史层。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

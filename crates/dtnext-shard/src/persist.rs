@@ -1032,3 +1032,28 @@ pub const OP_DEPOT_USE_MATERIAL_VOUCHER: u16 = 131;
 pub const OP_DEPOT_USE_FULL_POTENTIAL: u16 = 132;
 /// 仓库凭证：使用选项凭证（payload {itemId, instId, choices, voucherCount}）。
 pub const OP_DEPOT_USE_OPTION_VOUCHER: u16 = 133;
+
+/// 保全派驻：建局（payload {tower,isHard}）。
+pub const OP_TOWER_CREATE_GAME: u16 = 134;
+/// 保全派驻：选主神卡（payload {godCardId}）。
+pub const OP_TOWER_INIT_GOD_CARD: u16 = 135;
+/// 保全派驻：初始化战术（payload {strategy,tactical}）。
+pub const OP_TOWER_INIT_GAME: u16 = 136;
+/// 保全派驻：初始编队/卡组（payload {slots:[{charInstId,skillIndex,currentEquip}]}）。
+pub const OP_TOWER_INIT_CARD: u16 = 137;
+/// 保全派驻：开战（payload {stageId}）。
+pub const OP_TOWER_BATTLE_START: u16 = 138;
+/// 保全派驻：战斗结算（payload {completeState,trap,seed}；不含原始 data）。
+pub const OP_TOWER_BATTLE_FINISH: u16 = 139;
+/// 保全派驻：战后招募（payload {charId,giveUp,seed}）。
+pub const OP_TOWER_RECRUIT: u16 = 140;
+/// 保全派驻：选副神卡（payload {subGodCardId}）。
+pub const OP_TOWER_CHOOSE_SUB_GOD_CARD: u16 = 141;
+/// 保全派驻：结算对局（payload {}，时间在 header）。
+pub const OP_TOWER_SETTLE_GAME: u16 = 142;
+/// 保全派驻：领取层首通奖（payload {tower,layers}）。
+pub const OP_TOWER_LAYER_REWARD: u16 = 143;
+/// 保全派驻：领取赛季任务奖（payload {missionIds}）。
+pub const OP_TOWER_SEASON_MISSION_AWARD: u16 = 144;
+/// 保全派驻：扫荡（payload {tower,isHard,itemId}）。
+pub const OP_TOWER_SWEEP_GAME: u16 = 145;

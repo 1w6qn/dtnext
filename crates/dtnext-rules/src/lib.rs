@@ -47,6 +47,7 @@ pub mod sp_char;
 pub mod specialization;
 pub mod story_review;
 pub mod template_trap;
+pub mod tower;
 pub mod trading;
 pub mod user_profile;
 pub mod vec_break;
@@ -75,6 +76,12 @@ pub use depot::{
 pub use performance_story::{performance_story_ids, start_story};
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
 pub use vec_break::season_record;
+pub use tower::{
+    battle_finish, battle_finish_replay, battle_start, choose_sub_god_card, create_game, init_card,
+    init_game, init_god_card, layer_reward, login_time_of, recruit, season_mission_award,
+    settle_game, sweep_game, tower_seed, BattleFinishOutcome, SweepReward, TowerSettleOutcome,
+    TowerSlot, TowerSweepOutcome, TrapInfo,
+};
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward, CHAIN_FINAL_INDEX,
     CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD, OPEN_SERVER_ROOT_CLASS,

@@ -84,6 +84,10 @@ use persist::{
     OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
     OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
     OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
+    OP_TOWER_LAYER_REWARD, OP_TOWER_SEASON_MISSION_AWARD, OP_TOWER_SWEEP_GAME,
+    OP_TOWER_BATTLE_FINISH, OP_TOWER_BATTLE_START, OP_TOWER_CHOOSE_SUB_GOD_CARD, OP_TOWER_CREATE_GAME,
+    OP_TOWER_INIT_CARD, OP_TOWER_INIT_GAME, OP_TOWER_INIT_GOD_CARD, OP_TOWER_RECRUIT,
+    OP_TOWER_SETTLE_GAME,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1305,6 +1309,95 @@ pub enum ShardRequest {
         inst_id: Option<String>,
         voucher_count: Option<i64>,
         choices: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/createGame（WAL op=134；按塔表建层，current 置 INIT_GOD_CARD）。
+    TowerCreateGame {
+        uid: String,
+        now: i64,
+        tower: String,
+        is_hard: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/initGodCard（WAL op=135）。
+    TowerInitGodCard {
+        uid: String,
+        now: i64,
+        god_card_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/initGame（WAL op=136；strategy + 八职业战术配置）。
+    TowerInitGame {
+        uid: String,
+        now: i64,
+        strategy: String,
+        tactical: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/initCard（WAL op=137）。
+    TowerInitCard {
+        uid: String,
+        now: i64,
+        slots: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/battleStart（WAL op=138）。
+    TowerBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/battleFinish（WAL op=139；只记解密结论，不记原始 data）。
+    TowerBattleFinish {
+        uid: String,
+        now: i64,
+        data: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/recruit（WAL op=140）。
+    TowerRecruit {
+        uid: String,
+        now: i64,
+        char_id: String,
+        give_up: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/chooseSubGodCard（WAL op=141）。
+    TowerChooseSubGodCard {
+        uid: String,
+        now: i64,
+        sub_god_card_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/settleGame（WAL op=142；经济结算，DURABLE）。
+    TowerSettleGame {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/layerReward（WAL op=143；DURABLE）。
+    TowerLayerReward {
+        uid: String,
+        now: i64,
+        tower: Option<String>,
+        layers: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/seasonMissonsAward（WAL op=144；DURABLE）。
+    TowerSeasonMissionAward {
+        uid: String,
+        now: i64,
+        mission_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #18：/tower/sweepGame（WAL op=145；DURABLE）。
+    TowerSweepGame {
+        uid: String,
+        now: i64,
+        tower: Option<String>,
+        is_hard: Option<bool>,
+        item_id: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -2889,6 +2982,121 @@ fn run_shard(
                     inst_id.as_deref(),
                     voucher_count,
                     &choices,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerCreateGame {
+                uid,
+                now,
+                tower,
+                is_hard,
+                reply,
+            } => {
+                let out = worker.tower_create_game(&uid, now, &tower, is_hard);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerInitGodCard {
+                uid,
+                now,
+                god_card_id,
+                reply,
+            } => {
+                let out = worker.tower_init_god_card(&uid, now, &god_card_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerInitGame {
+                uid,
+                now,
+                strategy,
+                tactical,
+                reply,
+            } => {
+                let out = worker.tower_init_game(&uid, now, &strategy, &tactical);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerInitCard {
+                uid,
+                now,
+                slots,
+                reply,
+            } => {
+                let out = worker.tower_init_card(&uid, now, &slots);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerBattleStart {
+                uid,
+                now,
+                stage_id,
+                reply,
+            } => {
+                let out = worker.tower_battle_start(&uid, now, &stage_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerBattleFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
+                let out = worker.tower_battle_finish(&uid, now, &data);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerRecruit {
+                uid,
+                now,
+                char_id,
+                give_up,
+                reply,
+            } => {
+                let out = worker.tower_recruit(&uid, now, &char_id, give_up);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerChooseSubGodCard {
+                uid,
+                now,
+                sub_god_card_id,
+                reply,
+            } => {
+                let out = worker.tower_choose_sub_god_card(&uid, now, &sub_god_card_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerSettleGame { uid, now, reply } => {
+                let out = worker.tower_settle_game(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerLayerReward {
+                uid,
+                now,
+                tower,
+                layers,
+                reply,
+            } => {
+                let out = worker.tower_layer_reward(&uid, now, tower.as_deref(), &layers);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerSeasonMissionAward {
+                uid,
+                now,
+                mission_ids,
+                reply,
+            } => {
+                let out = worker.tower_season_mission_award(&uid, now, &mission_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TowerSweepGame {
+                uid,
+                now,
+                tower,
+                is_hard,
+                item_id,
+                reply,
+            } => {
+                let out = worker.tower_sweep_game(
+                    &uid,
+                    now,
+                    tower.as_deref(),
+                    is_hard,
+                    item_id.as_deref(),
                 );
                 let _ = reply.send(out);
             }
@@ -5072,6 +5280,363 @@ impl ShardWorker {
         serde_json::to_vec(&body).map_err(|err| ShardError::internal(err.to_string()))
     }
 
+    /// 模块 #18：/tower/createGame（WAL op=134；未知塔/无层 → 200 result:1）。
+    fn tower_create_game(&mut self, uid: &str, now: i64, tower: &str, is_hard: bool) -> ShardResult {
+        let applied = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::create_game(&mut player.player, package.as_deref(), tower, is_hard, now)
+                .map_err(ShardError::from)?
+        };
+        if applied {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "tower": tower,
+                "isHard": is_hard,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TOWER_CREATE_GAME, &payload);
+        }
+        tracing::info!(tower, is_hard, applied, "towerCreateGame");
+        let part = self.tower_part(uid);
+        tower_plain_body(applied, &part)
+    }
+
+    /// 模块 #18：/tower/initGodCard（WAL op=135）。
+    fn tower_init_god_card(&mut self, uid: &str, now: i64, god_card_id: &str) -> ShardResult {
+        {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::init_god_card(&mut player.player, package.as_deref(), god_card_id)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "godCardId": god_card_id }))
+            .unwrap_or_default();
+        self.log_record(now, uid, OP_TOWER_INIT_GOD_CARD, &payload);
+        tracing::info!(god_card_id, "towerInitGodCard");
+        let part = self.tower_part(uid);
+        tower_plain_body(true, &part)
+    }
+
+    /// 模块 #18：/tower/initGame（WAL op=136）。
+    fn tower_init_game(
+        &mut self,
+        uid: &str,
+        now: i64,
+        strategy: &str,
+        tactical: &serde_json::Value,
+    ) -> ShardResult {
+        {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::init_game(&mut player.player, package.as_deref(), strategy, tactical)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "strategy": strategy,
+            "tactical": tactical,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_TOWER_INIT_GAME, &payload);
+        tracing::info!(strategy, "towerInitGame");
+        let part = self.tower_part(uid);
+        tower_plain_body(true, &part)
+    }
+
+    /// 模块 #18：/tower/initCard（WAL op=137；空槽位 → 200 result:1）。
+    fn tower_init_card(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slots: &serde_json::Value,
+    ) -> ShardResult {
+        let slots = tower_slots(slots);
+        let applied = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::init_card(&mut player.player, package.as_deref(), &slots)
+                .map_err(ShardError::from)?
+        };
+        if applied {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "slots": slots
+                    .iter()
+                    .map(|slot| serde_json::json!({
+                        "charInstId": slot.char_inst_id,
+                        "skillIndex": slot.skill_index,
+                        "currentEquip": slot.current_equip,
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TOWER_INIT_CARD, &payload);
+        }
+        tracing::info!(slots = slots.len(), applied, "towerInitCard");
+        let part = self.tower_part(uid);
+        tower_plain_body(applied, &part)
+    }
+
+    /// 模块 #18：/tower/battleStart（WAL op=138；登记战斗凭证）。
+    fn tower_battle_start(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::battle_start(&mut player.player, stage_id).map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "stageId": stage_id }))
+            .unwrap_or_default();
+        self.log_record(now, uid, OP_TOWER_BATTLE_START, &payload);
+        tracing::info!(stage_id, "towerBattleStart");
+        let part = self.tower_part(uid);
+        tower_plain_body(true, &part)
+    }
+
+    /// 模块 #18：/tower/battleFinish（WAL op=139；只记解密结论 + 种子）。
+    fn tower_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
+        let seed = self.tower_seed_for(uid, now, "battleFinish");
+        let package = self.package.clone();
+        let login_time = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::login_time_of(&mut player.player)
+        };
+        let outcome = {
+            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            dtnext_rules::battle_finish(
+                &mut player.player,
+                package.as_deref(),
+                login_time,
+                data,
+                seed,
+            )
+            .map_err(ShardError::from)?
+        };
+        if !outcome.decrypt_failed {
+            let trap: Vec<serde_json::Value> =
+                outcome.trap.iter().map(dtnext_rules::TrapInfo::to_json).collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "completeState": outcome.complete_state,
+                "trap": trap,
+                "seed": seed,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TOWER_BATTLE_FINISH, &payload);
+        }
+        tracing::info!(
+            passed = outcome.passed,
+            decrypt_failed = outcome.decrypt_failed,
+            "towerBattleFinish"
+        );
+        let trap_json = serde_json::to_vec(
+            &outcome
+                .trap
+                .iter()
+                .map(dtnext_rules::TrapInfo::to_json)
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|err| ShardError::internal(err.to_string()))?;
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::tower_battle_finish_body(
+            b"[]",
+            false,
+            &trap_json,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #18：/tower/recruit（WAL op=140；每层两轮，第二轮回 STANDBY）。
+    fn tower_recruit(&mut self, uid: &str, now: i64, char_id: &str, give_up: bool) -> ShardResult {
+        let seed = self.tower_seed_for(uid, now, "recruit");
+        {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::recruit(
+                &mut player.player,
+                package.as_deref(),
+                char_id,
+                give_up,
+                now,
+                seed,
+            )
+            .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "charId": char_id,
+            "giveUp": give_up,
+            "seed": seed,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_TOWER_RECRUIT, &payload);
+        tracing::info!(char_id, give_up, "towerRecruit");
+        let part = self.tower_part(uid);
+        tower_plain_body(true, &part)
+    }
+
+    /// 模块 #18：/tower/chooseSubGodCard（WAL op=141）。
+    fn tower_choose_sub_god_card(&mut self, uid: &str, now: i64, sub_god_card_id: &str) -> ShardResult {
+        {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::choose_sub_god_card(&mut player.player, package.as_deref(), sub_god_card_id)
+                .map_err(ShardError::from)?;
+        }
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "subGodCardId": sub_god_card_id }))
+                .unwrap_or_default();
+        self.log_record(now, uid, OP_TOWER_CHOOSE_SUB_GOD_CARD, &payload);
+        tracing::info!(sub_god_card_id, "towerChooseSubGodCard");
+        let part = self.tower_part(uid);
+        tower_plain_body(true, &part)
+    }
+
+    /// 模块 #18：/tower/settleGame（WAL op=142；结算后清空对局）。
+    fn tower_settle_game(&mut self, uid: &str, now: i64) -> ShardResult {
+        let outcome = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::settle_game(&mut player.player, package.as_deref(), now)
+                .map_err(ShardError::from)?
+        };
+        let part = self.tower_part(uid);
+        if !is_empty_part(&part) {
+            self.log_record(now, uid, OP_TOWER_SETTLE_GAME, b"{}");
+        }
+        tracing::info!(
+            cleared_layers = outcome.cleared_layers,
+            granted = outcome.granted.len(),
+            "towerSettleGame"
+        );
+        Self::tower_bytes(response::tower_settle_game_body(now, part.as_bytes()))
+    }
+
+    /// 模块 #18：/tower/layerReward（WAL op=143）。
+    fn tower_layer_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        tower: Option<&str>,
+        layers: &serde_json::Value,
+    ) -> ShardResult {
+        let items = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::layer_reward(&mut player.player, package.as_deref(), tower, Some(layers), now)
+                .map_err(ShardError::from)?
+        };
+        let part = self.tower_part(uid);
+        if !is_empty_part(&part) {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "tower": tower,
+                "layers": layers,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TOWER_LAYER_REWARD, &payload);
+        }
+        tracing::info!(layers = layers.as_array().map(|list| list.len()).unwrap_or(0), items = items.len(), "towerLayerReward");
+        let js = Self::granted_items_json(&items)?;
+        Self::tower_bytes(response::tower_layer_reward_body(&js, part.as_bytes()))
+    }
+
+    /// 模块 #18：/tower/seasonMissonsAward（WAL op=144）。
+    fn tower_season_mission_award(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mission_ids: &[String],
+    ) -> ShardResult {
+        let items = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let wanted = if mission_ids.is_empty() {
+                None
+            } else {
+                Some(mission_ids)
+            };
+            dtnext_rules::season_mission_award(&mut player.player, package.as_deref(), wanted, now)
+                .map_err(ShardError::from)?
+        };
+        let part = self.tower_part(uid);
+        if !items.is_empty() {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "missionIds": mission_ids })).unwrap_or_default();
+            self.log_record(now, uid, OP_TOWER_SEASON_MISSION_AWARD, &payload);
+        }
+        tracing::info!(mission_ids = mission_ids.len(), items = items.len(), "towerSeasonMissionAward");
+        let js = Self::granted_items_json(&items)?;
+        Self::tower_bytes(response::tower_season_missons_award_body(&js, part.as_bytes()))
+    }
+
+    /// 模块 #18：/tower/sweepGame（WAL op=145；需 canSweep，itemId 可省略）。
+    fn tower_sweep_game(
+        &mut self,
+        uid: &str,
+        now: i64,
+        tower: Option<&str>,
+        is_hard: Option<bool>,
+        item_id: Option<&str>,
+    ) -> ShardResult {
+        let outcome = {
+            let package = self.package.clone();
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::sweep_game(
+                &mut player.player,
+                package.as_deref(),
+                tower,
+                is_hard,
+                item_id,
+                now,
+            )
+            .map_err(ShardError::from)?
+        };
+        let part = self.tower_part(uid);
+        if outcome.ok {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "tower": tower,
+                "isHard": is_hard,
+                "itemId": item_id,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TOWER_SWEEP_GAME, &payload);
+        }
+        tracing::info!(ok = outcome.ok, tower = %outcome.tower, "towerSweepGame");
+        if !outcome.ok {
+            return tower_plain_body(false, &part);
+        }
+        let reward = serde_json::to_vec(&outcome.reward.to_json())
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let tower_json = serde_json::to_vec(&serde_json::json!(outcome.tower))
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        Self::tower_bytes(response::tower_sweep_game_body(
+            &reward,
+            now,
+            &tower_json,
+            outcome.is_hard,
+            outcome.best,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 取玩家 delta 内层（无脏分区时空增量）。
+    fn tower_part(&mut self, uid: &str) -> String {
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.take_delta_part()
+    }
+
+    /// 随机种子：WAL 序号 + now + tag 的 FNV-1a；重放不重算（种子已记入 payload）。
+    fn tower_seed_for(&mut self, uid: &str, now: i64, tag: &str) -> u64 {
+        let seq = match self.store.as_ref() {
+            Some(store) => store.next_seq,
+            None => {
+                self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
+                self.synthesis_seq
+            }
+        };
+        dtnext_rules::tower_seed(uid, seq, now, tag)
+    }
+
+    fn tower_bytes(bytes: Vec<u8>) -> ShardResult {
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
     /// 模块 #17：/depot/getVoucherDetail（只读；voucher.json 优先，其次材料凭证反查）。
     fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
         let package = self.package.clone();
@@ -8962,6 +9527,307 @@ fn apply_record(
                 );
             }
         }
+        OP_TOWER_CREATE_GAME => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let tower = payload
+                .get("tower")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let is_hard = payload
+                .get("isHard")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if let Err(err) = dtnext_rules::create_game(
+                state,
+                package.map(|value| &**value),
+                tower,
+                is_hard,
+                record.ts,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower createGame failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_INIT_GOD_CARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let god_card_id = payload
+                .get("godCardId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::init_god_card(
+                state,
+                package.map(|value| &**value),
+                god_card_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower initGodCard failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_INIT_GAME => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let strategy = payload
+                .get("strategy")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let tactical = payload
+                .get("tactical")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Err(err) = dtnext_rules::init_game(
+                state,
+                package.map(|value| &**value),
+                strategy,
+                &tactical,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower initGame failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_INIT_CARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let slots = tower_slots(&payload["slots"]);
+            if let Err(err) = dtnext_rules::init_card(
+                state,
+                package.map(|value| &**value),
+                &slots,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower initCard failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_BATTLE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::battle_start(state, stage_id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower battleStart failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_BATTLE_FINISH => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let complete_state = payload
+                .get("completeState")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let trap: Vec<(String, String)> = payload
+                .get("trap")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|entry| {
+                            let pair = entry.as_array()?;
+                            Some((
+                                pair.first()?.as_str()?.to_string(),
+                                pair.get(1)?.as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let seed = payload
+                .get("seed")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            if let Err(err) = dtnext_rules::battle_finish_replay(
+                state,
+                package.map(|value| &**value),
+                complete_state,
+                &trap,
+                seed,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower battleFinish failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_RECRUIT => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let char_id = payload
+                .get("charId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let give_up = payload
+                .get("giveUp")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let seed = payload
+                .get("seed")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            if let Err(err) = dtnext_rules::recruit(
+                state,
+                package.map(|value| &**value),
+                char_id,
+                give_up,
+                record.ts,
+                seed,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower recruit failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_CHOOSE_SUB_GOD_CARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let sub_god_card_id = payload
+                .get("subGodCardId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::choose_sub_god_card(
+                state,
+                package.map(|value| &**value),
+                sub_god_card_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower chooseSubGodCard failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_SETTLE_GAME => {
+            if let Err(err) = dtnext_rules::settle_game(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower settleGame failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_LAYER_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let tower = payload
+                .get("tower")
+                .and_then(serde_json::Value::as_str);
+            let layers = payload
+                .get("layers")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            if let Err(err) = dtnext_rules::layer_reward(
+                state,
+                package.map(|value| &**value),
+                tower,
+                Some(&layers),
+                record.ts,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower layerReward failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_SEASON_MISSION_AWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let mission_ids: Vec<String> = payload
+                .get("missionIds")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::season_mission_award(
+                state,
+                package.map(|value| &**value),
+                Some(&mission_ids),
+                record.ts,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower seasonMissionAward failed; skipping"
+                );
+            }
+        }
+        OP_TOWER_SWEEP_GAME => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let tower = payload
+                .get("tower")
+                .and_then(serde_json::Value::as_str);
+            let is_hard = payload
+                .get("isHard")
+                .and_then(serde_json::Value::as_bool);
+            let item_id = payload
+                .get("itemId")
+                .and_then(serde_json::Value::as_str);
+            if let Err(err) = dtnext_rules::sweep_game(
+                state,
+                package.map(|value| &**value),
+                tower,
+                is_hard,
+                item_id,
+                record.ts,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay tower sweepGame failed; skipping"
+                );
+            }
+        }
         OP_TEMPLATE_TRAP_SET_SQUAD => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -12605,7 +13471,51 @@ impl PlayerWorker {
     }
 }
 
-/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
+
+/// 空增量内层（与 `dtnext_contract::encode::EMPTY_DELTA` 一致）。
+const EMPTY_DELTA_PART: &str = r#""modified":{},"deleted":{}"#;
+
+fn is_empty_part(part: &str) -> bool {
+    part == EMPTY_DELTA_PART
+}
+
+/// 手拼 `{...}` 的普通 delta 响应；`applied=false` 时前置 `"result":1`。
+fn tower_plain_body(applied: bool, part: &str) -> ShardResult {
+    let mut bytes = Vec::with_capacity(part.len() + 64);
+    if applied {
+        bytes.extend_from_slice(b"{\"playerDataDelta\":{");
+    } else {
+        bytes.extend_from_slice(b"{\"result\":1,\"playerDataDelta\":{");
+    }
+    bytes.extend_from_slice(part.as_bytes());
+    bytes.extend_from_slice(b"}}");
+    Ok(ShardReply {
+        bytes: Bytes::from(bytes),
+        gzip: false,
+    })
+}
+/// 把 initCard 的 `slots` JSON 解析成规则层结构（缺元素/类型错一律跳过，由规则层校验空表）。
+fn tower_slots(value: &serde_json::Value) -> Vec<dtnext_rules::TowerSlot> {
+    value
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|slot| {
+                    Some(dtnext_rules::TowerSlot {
+                        char_inst_id: slot.get("charInstId")?.as_i64()?,
+                        skill_index: slot
+                            .get("skillIndex")
+                            .and_then(serde_json::Value::as_i64),
+                        current_equip: slot
+                            .get("currentEquip")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
 fn delta_part(json: &str) -> Option<String> {
     const PREFIX: &str = "{\"playerDataDelta\":{";
     json.strip_prefix(PREFIX)?

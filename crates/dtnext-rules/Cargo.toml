@@ -10,3 +10,6 @@ serde_json = { workspace = true }
 dtnext-data = { path = "../dtnext-data" }
 dtnext-state = { path = "../dtnext-state" }
 tracing = { workspace = true }
+aes = { workspace = true }
+cbc = { workspace = true }
+hex = { workspace = true }
