@@ -75,6 +75,8 @@ use persist::{
     OP_STORY_REVIEW_MARK_ACCE_KNOWN, OP_STORY_REVIEW_READ, OP_STORY_REVIEW_UNLOCK_BY_COIN,
     OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD, OP_FINISH_STORY,
     OP_SP_CHAR_MISSION_REWARD, OP_ADDON_STORY_UNLOCK,
+    OP_RECRUIT_SYNC, OP_RECRUIT_CANCEL, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_NORMAL,
+    OP_RECRUIT_BOOST, OP_RECRUIT_FINISH, OP_RECRUIT_REFRESH_TAGS,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1080,6 +1082,56 @@ pub enum ShardRequest {
         now: i64,
         char_id: String,
         story_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/syncNormalGacha（WAL op=110）。
+    RecruitSync {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/cancelNormalGacha（WAL op=111）。
+    RecruitCancel {
+        uid: String,
+        now: i64,
+        slot_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/buyRecruitSlot（WAL op=112）。
+    RecruitBuySlot {
+        uid: String,
+        now: i64,
+        slot_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/normalGacha（WAL op=113）。
+    RecruitNormal {
+        uid: String,
+        now: i64,
+        slot_id: i64,
+        tag_list: Vec<i64>,
+        duration: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
+    RecruitBoost {
+        uid: String,
+        now: i64,
+        slot_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/finishNormalGacha（WAL op=115）。
+    RecruitFinish {
+        uid: String,
+        now: i64,
+        slot_id: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #12：/gacha/refreshTags（WAL op=116）。
+    RecruitRefreshTags {
+        uid: String,
+        now: i64,
+        slot_id: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -2345,6 +2397,66 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.addon_story_unlock(&uid, now, &char_id, &story_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitSync { uid, now, reply } => {
+                let out = worker.recruit_sync(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitCancel {
+                uid,
+                now,
+                slot_id,
+                reply,
+            } => {
+                let out = worker.recruit_cancel(&uid, now, slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitBuySlot {
+                uid,
+                now,
+                slot_id,
+                reply,
+            } => {
+                let out = worker.recruit_buy_slot(&uid, now, slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitNormal {
+                uid,
+                now,
+                slot_id,
+                tag_list,
+                duration,
+                reply,
+            } => {
+                let out = worker.recruit_normal(&uid, now, slot_id, &tag_list, duration);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitBoost {
+                uid,
+                now,
+                slot_id,
+                reply,
+            } => {
+                let out = worker.recruit_boost(&uid, now, slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitFinish {
+                uid,
+                now,
+                slot_id,
+                reply,
+            } => {
+                let out = worker.recruit_finish(&uid, now, slot_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecruitRefreshTags {
+                uid,
+                now,
+                slot_id,
+                reply,
+            } => {
+                let out = worker.recruit_refresh_tags(&uid, now, slot_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -4037,6 +4149,223 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.finish_story_response(story_id, package.as_deref())
+    }
+
+    /// 模块 #12：/gacha/syncNormalGacha（WAL op=110）。
+    fn recruit_sync(&mut self, uid: &str, now: i64) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::sync_normal_gacha(&mut player.player, now).map_err(ShardError::from)?
+        };
+        self.log_record(now, uid, OP_RECRUIT_SYNC, b"{}");
+        tracing::info!(changed, "syncNormalGacha");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::sync_normal_gacha_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #12：/gacha/cancelNormalGacha（WAL op=111）。
+    fn recruit_cancel(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+        let tags = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::cancel_normal_gacha(&mut player.player, &package, slot_id, None)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
+            .unwrap_or_default();
+        self.log_record(now, uid, OP_RECRUIT_CANCEL, &payload);
+        tracing::info!(slot_id, tags = tags.len(), "cancelNormalGacha");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::cancel_normal_gacha_body(0, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #12：/gacha/buyRecruitSlot（WAL op=112）。
+    fn recruit_buy_slot(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+        let tags = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::buy_recruit_slot(&mut player.player, &package, slot_id, None)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
+            .unwrap_or_default();
+        self.log_record(now, uid, OP_RECRUIT_BUY_SLOT, &payload);
+        tracing::info!(slot_id, "buyRecruitSlot");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::buy_recruit_slot_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #12：/gacha/normalGacha（WAL op=113）。
+    fn recruit_normal(
+        &mut self,
+        uid: &str,
+        now: i64,
+        slot_id: i64,
+        tag_list: &[i64],
+        duration: i64,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+        let tags = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::normal_gacha(
+                &mut player.player,
+                &package,
+                now,
+                slot_id,
+                tag_list,
+                duration,
+                None,
+            )
+            .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "slotId": slot_id,
+            "tagList": tag_list,
+            "duration": duration,
+            "tags": tags,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RECRUIT_NORMAL, &payload);
+        tracing::info!(slot_id, duration, tags = tags.len(), "normalGacha");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::normal_gacha_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
+    fn recruit_boost(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::boost_normal_gacha(&mut player.player, &package, now, slot_id)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "slotId": slot_id }))
+            .unwrap_or_default();
+        self.log_record(now, uid, OP_RECRUIT_BOOST, &payload);
+        tracing::info!(slot_id, "boostNormalGacha");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::boost_normal_gacha_body(0, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #12：/gacha/finishNormalGacha（WAL op=115）。
+    fn recruit_finish(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::finish_normal_gacha(&mut player.player, &package, now, slot_id, None)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "slotId": slot_id,
+            "charId": outcome.record.char_id,
+            "filterTags": outcome.record.filter_tags,
+            "tags": outcome.record.tags,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RECRUIT_FINISH, &payload);
+        tracing::info!(
+            slot_id,
+            char_id = outcome.char_get.char_id,
+            is_new = outcome.char_get.is_new,
+            "finishNormalGacha"
+        );
+        let items = PlayerWorker::granted_items_json(&outcome.char_get.items)?;
+        let item_get: serde_json::Value =
+            serde_json::from_slice(&items).unwrap_or(serde_json::Value::Null);
+        let mut char_get = serde_json::Map::new();
+        char_get.insert(
+            "charInstId".to_string(),
+            serde_json::json!(outcome.char_get.char_inst_id),
+        );
+        char_get.insert(
+            "charId".to_string(),
+            serde_json::json!(outcome.char_get.char_id),
+        );
+        char_get.insert(
+            "isNew".to_string(),
+            serde_json::json!(outcome.char_get.is_new),
+        );
+        char_get.insert("itemGet".to_string(), item_get);
+        if let Some(potent) = outcome.char_get.potent {
+            char_get.insert(
+                "potent".to_string(),
+                serde_json::json!({ "delta": potent.delta, "now": potent.now }),
+            );
+        }
+        let char_get =
+            serde_json::to_vec(&serde_json::Value::Object(char_get)).unwrap_or_default();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::finish_normal_gacha_body(
+                0,
+                &char_get,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #12：/gacha/refreshTags（WAL op=116）。
+    fn recruit_refresh_tags(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::refresh_normal_tags(&mut player.player, &package, slot_id, None, None)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "slotId": slot_id,
+            "tags": outcome.tags,
+            "stock": outcome.stock,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RECRUIT_REFRESH_TAGS, &payload);
+        tracing::info!(slot_id, consumed = outcome.stock.is_some(), "refreshTags");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::refresh_tags_body(part.as_bytes())),
+            gzip: false,
+        })
     }
 
     /// 模块 #11：/charBuild/getSpCharMissionReward（先写 WAL，再发异格任务奖励；WAL op=108）。
@@ -6850,6 +7179,253 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay finishStory failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_RECRUIT_SYNC => {
+            if let Err(err) = dtnext_rules::sync_normal_gacha(state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay syncNormalGacha failed; skipping"
+                );
+            }
+        }
+        OP_RECRUIT_CANCEL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let tags: Vec<i64> = payload
+                .get("tags")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::cancel_normal_gacha(
+                state,
+                package,
+                slot_id,
+                Some(&tags),
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay cancelNormalGacha failed; skipping"
+                );
+            }
+        }
+        OP_RECRUIT_BUY_SLOT => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let tags: Vec<i64> = payload
+                .get("tags")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::buy_recruit_slot(
+                state,
+                package,
+                slot_id,
+                Some(&tags),
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay buyRecruitSlot failed; skipping"
+                );
+            }
+        }
+        OP_RECRUIT_NORMAL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let duration = payload
+                .get("duration")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let tag_list: Vec<i64> = payload
+                .get("tagList")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let tags: Vec<i64> = payload
+                .get("tags")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::normal_gacha(
+                state,
+                package,
+                record.ts,
+                slot_id,
+                &tag_list,
+                duration,
+                Some(&tags),
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay normalGacha failed; skipping"
+                );
+            }
+        }
+        OP_RECRUIT_BOOST => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::boost_normal_gacha(state, package, record.ts, slot_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay boostNormalGacha failed; skipping"
+                );
+            }
+        }
+        OP_RECRUIT_FINISH => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let char_id = payload
+                .get("charId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let filter_tags: Vec<i64> = payload
+                .get("filterTags")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let tags: Vec<i64> = payload
+                .get("tags")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let record_data = dtnext_rules::FinishRecord {
+                char_id,
+                filter_tags,
+                tags,
+            };
+            if let Err(err) = dtnext_rules::finish_normal_gacha(
+                state,
+                package,
+                record.ts,
+                slot_id,
+                Some(&record_data),
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay finishNormalGacha failed; skipping"
+                );
+            }
+        }
+        OP_RECRUIT_REFRESH_TAGS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let slot_id = payload
+                .get("slotId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default();
+            let tags: Vec<i64> = payload
+                .get("tags")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let stock = Some(payload.get("stock").and_then(serde_json::Value::as_i64));
+            if let Err(err) = dtnext_rules::refresh_normal_tags(
+                state,
+                package,
+                slot_id,
+                Some(&tags),
+                stock,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay refreshTags failed; skipping"
                 );
             }
         }

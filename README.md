@@ -1152,10 +1152,39 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     重放断言按实例路径读会全空；② 密录 `UnlockParam` 是 `vec<clz_Torappu_HandbookUnlockParam>`，字段是字符串
     `UnlockType/UnlockParam1/UnlockParam2/UnlockParam3`（`enum__Torappu_DataUnlockType`：AWAKE=1、FAVOR=2）；
     ③ `SpCharMissionData.Param` 是 `vec<string>`（`List::str(i)` 逐项读，按 `i64("Value")` 读会全空）。
+- 第六十一切片：公开招募 7 端点 + 干员获取核心，gacha **7/12**、服务码覆盖 159 → **166/348**：
+  - 端点：`/gacha/syncNormalGacha`、`/gacha/finishNormalGacha`、`/gacha/normalGacha`、`/gacha/boostNormalGacha`、
+    `/gacha/cancelNormalGacha`、`/gacha/buyRecruitSlot`、`/gacha/refreshTags`；
+  - 新 `crates/dtnext-rules/src/char_grant.rs`：`grant_char` 复用 `char_growth.rs` 的 `reconcile_skills`/`reconcile_equips`（改为 `pub(crate)`），
+    新干员逐标量建 `troop.chars[instId]` 骨架 → 技能/模组归一化 → `curCharInstId+=1`，发 4004 高级凭证；重复干员累加 `dexNav` 计数、
+    发潜能道具、未满潜写 `potentialRank+1` 并回 `potent{delta,now}`，按稀有度发高级/资质凭证（重复 7 次以上 ×1.5）；
+  - 新 `crates/dtnext-rules/src/recruit.rs`：`RecruitData`（`OnceLock` 缓存 tag 表、可招募干员与稀有度池）+ splitmix64 `Rng`；
+    `refresh_tags` 按官方稀有度权重抽 10 组取并集再采样 5 个，`generate_valid_tags` 按 `RecruitRarityTable`（540 分钟保底 2-4 星、
+    `SpecialTagRarityTable` 11/14 覆盖 6/5 星）筛候选、按命中词条数降序，无匹配时放宽一档按 `[5,15,77,2,1]` 加权；
+    `selectTags.pick` 回写「结果干员不具备的词条」，`finish` 复用 `cancel` 重置槽位；
+  - **随机性与重放**：所有随机结果（标签列表 / 出干员 charId + filterTags / 人脉剩余次数）都写进 WAL payload，重放直接套用记录值，
+    因此 kill -9 重放不会重新抽卡；
+  - WAL 新增 `OP_RECRUIT_SYNC=110` … `OP_RECRUIT_REFRESH_TAGS=116`（7 个），shard 7 个 `ShardRequest` 变体 + worker + 响应方法 + 重放分支；
+    `finishNormalGacha` 的响应在 shard 内用 `granted_items_json` 拼 `charGet{charInstId,charId,isNew,itemGet,potent?}`；
+  - 契约 160 → **167** 端点（7 条 `type_source:"internal"`），`RESPONSE_COUNT` 153 → **160**；`contract-gen --check` 一致；
+  - 真实存档验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000）：主套件 44 项全绿（sync 把 4 槽从进行中推到可领取、cancel 刷新标签、
+    buyRecruitSlot 建第 5 槽与「未知招募位」400、normalGacha 扣招聘许可 112→111、boost 扣加急许可 639→638、finish 出重复干员并累加 dex/潜能、
+    未开始与未完成 finish 400、refreshTags 把 HIRE 房间人脉 2→1→0 后不再扣）；新干员路径 12 项全绿（删掉 111 个 2-4 星干员的 dexNav 后
+    finish 出 `isNew:true`、instId 318、`curCharInstId` 318→319、高级凭证 161→162、新干员全部默认字段与技能/模组归一化）；
+  - kill -9 后同 WAL 重启：主场景 `pending_records=19`、重放 11 项全绿；新干员场景 `pending_records=5`、重放 5 项全绿（槽位状态、券数量、
+    `curCharInstId`、roster、dex 与两处 `dexNav` 条目逐值一致）；
+  - 端点延迟（release + Node fetch，30 次 p50/p95）：sync 0.69/1.90、cancel 0.59/1.05、buy 0.60/0.75、refresh 0.58/0.89、
+    normal 0.58/0.86、boost 0.59/1.09、finish 0.40/0.71 ms；
+  - **踩坑**：① `GachaTable.RecruitDetail` 里是**客户端本地化名**（中文），机器人/联动干员才是英文名，只按 `Appellation` 匹配会让
+    可招募池只剩 7 人、稀有度池几乎为空（表现为 `refreshTags`/`cancel` 的标签偶发空数组），必须同时接受 `Name` 与 `Appellation`；
+    ② 新干员的 `dexNav.character[charId].count` 参考实现是「先写 0 再自增」，落库是 1，写 0 会让首次新干员计数错误；
+    ③ 招募槽位必须逐字段写（`state=2` 等），整槽写对象会变成 Raw 叶子、后续路径写报 `hits a non-object`；
+    ④ `RecruitDetail` 里段内换行是字面反斜杠加 n 两个字符，解析前要还原成真换行。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、user 域 11/23、charBuild **22/24**（剩 2 个战斗类 `addonStage/battleStart|battleFinish`，依赖战斗内核）；
+   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、gacha **7/12**、
+   user 域 11/23、charBuild **22/24**（剩 2 个战斗类 `addonStage/battleStart|battleFinish`，依赖战斗内核）；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**159/348**）。
+  `scripts/contract.ps1 -Report`（**166/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1800,7 +1829,8 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十七切片（M2：任务域 9 端点，quest 9/13）——编队/隐藏关/剧情首通/牛关/主线节点奖励/主线缓存/助战列表；契约 131→140 端点、服务码覆盖 130→139；真实存档验证 56 项 + kill -9 后 WAL 重放（pending_records=28）syncData 逐字节一致
 - [x] 第五十八切片（M2：保险库 / 勋章 / 名片 / 签到 / 团队收集 10 端点，reslock 4/4、medal 2/2、businessCard 2/2、user 11/23）——CanReslock 双侧移入移出、勋章四重判定与自定义布局、名片 id 白名单、签到惰性日/月重置、团队收集势力信赖门槛；契约 140→150 端点、服务码覆盖 139→149；真实存档验证 57 项 + kill -9 后 WAL 重放（pending_records=47）与次日惰性重置 10 项
 - [x] 第五十九切片（M2：剧情回顾 5 端点 + 剧情推进 1 端点，storyreview 5/5、story 1/1）——组 key 推导/阅读计数/碎片解锁/组奖励/试玩奖励/剧情 flags；契约 150→156 端点、服务码覆盖 149→155；真实存档验证 59 项 + kill -9 后 WAL 重放（pending_records=22）逐字段一致
-- [x] 第六十切片（M2：charBuild 收尾 4 端点，异格干员任务 / 密录解锁 / 专精别名，charBuild 22/24）——任务条件校验与奖励、密录归属与 AWAKE/FAVOR 门槛、CharStoryUnlock 勋章、专精别名复用既有 WAL；契约 156→160 端点、服务码覆盖 155→159；真实存档验证 37 项 + kill -9 后 WAL 重放（pending_records=17）18 项断言全绿
+- [x] 第六十切片（M2：charBuild 收尾 4 端点，异格干员任务 / 密录解锁 / 专精别名，charBuild 22/24）
+- [x] 第六十一切片（M2：公开招募 7 端点 + 干员获取核心，gacha 7/12）——招募槽位状态机 / 标签随机刷新 / 稀有度保底与资深词条 / 出干员入队与重复干员潜能信物 / 人脉次数扣减；随机结果写 WAL 保证重放不重抽；契约 160→167 端点、服务码覆盖 159→166；真实存档验证 44 项 + 新干员路径 12 项 + kill -9 重放 11 项/5 项全绿——任务条件校验与奖励、密录归属与 AWAKE/FAVOR 门槛、CharStoryUnlock 勋章、专精别名复用既有 WAL；契约 156→160 端点、服务码覆盖 155→159；真实存档验证 37 项 + kill -9 后 WAL 重放（pending_records=17）18 项断言全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

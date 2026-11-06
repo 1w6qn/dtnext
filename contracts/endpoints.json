@@ -6932,6 +6932,305 @@
           }
         ]
       }
+    },
+    {
+      "service": "gacha/syncNormalGacha",
+      "path": "/gacha/syncNormalGacha",
+      "method": "POST",
+      "request": "SyncNormalGachaRequest",
+      "response": "SyncNormalGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "handler": "sync-normal-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/finishNormalGacha",
+      "path": "/gacha/finishNormalGacha",
+      "method": "POST",
+      "request": "FinishNormalGachaRequest",
+      "response": "FinishNormalGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "finish-normal-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "char_get",
+            "kind": "json",
+            "wire": "charGet",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/normalGacha",
+      "path": "/gacha/normalGacha",
+      "method": "POST",
+      "request": "NormalGachaRequest",
+      "response": "NormalGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "tag_list",
+            "wire": [
+              "tagList"
+            ],
+            "ty": "i64-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "special_tag_id",
+            "wire": [
+              "specialTagId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "duration",
+            "wire": [
+              "duration"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "normal-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/boostNormalGacha",
+      "path": "/gacha/boostNormalGacha",
+      "method": "POST",
+      "request": "BoostNormalGachaRequest",
+      "response": "BoostNormalGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "buy",
+            "wire": [
+              "buy"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "boost-normal-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/cancelNormalGacha",
+      "path": "/gacha/cancelNormalGacha",
+      "method": "POST",
+      "request": "CancelNormalGachaRequest",
+      "response": "CancelNormalGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "cancel-normal-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/buyRecruitSlot",
+      "path": "/gacha/buyRecruitSlot",
+      "method": "POST",
+      "request": "BuyRecruitSlotRequest",
+      "response": "BuyRecruitSlotResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "buy-recruit-slot",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/refreshTags",
+      "path": "/gacha/refreshTags",
+      "method": "POST",
+      "request": "RefreshTagsGachaRequest",
+      "response": "RefreshTagsGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "slot_id",
+            "wire": [
+              "slotId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "refresh-tags",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
     }
   ]
 }

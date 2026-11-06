@@ -974,3 +974,24 @@ pub const OP_SP_CHAR_MISSION_REWARD: u16 = 108;
 
 /// 模块 #11：/charBuild/addonStory/unlock（payload = {charId,storyId}，ts=请求 now）。
 pub const OP_ADDON_STORY_UNLOCK: u16 = 109;
+
+/// 模块 #12：/gacha/syncNormalGacha（payload = {}，ts=请求 now）。
+pub const OP_RECRUIT_SYNC: u16 = 110;
+
+/// 模块 #12：/gacha/cancelNormalGacha（payload = {slotId,tags}，tags 为重放用的刷新结果）。
+pub const OP_RECRUIT_CANCEL: u16 = 111;
+
+/// 模块 #12：/gacha/buyRecruitSlot（payload = {slotId,tags}）。
+pub const OP_RECRUIT_BUY_SLOT: u16 = 112;
+
+/// 模块 #12：/gacha/normalGacha（payload = {slotId,tagList,duration,tags}）。
+pub const OP_RECRUIT_NORMAL: u16 = 113;
+
+/// 模块 #12：/gacha/boostNormalGacha（payload = {slotId}）。
+pub const OP_RECRUIT_BOOST: u16 = 114;
+
+/// 模块 #12：/gacha/finishNormalGacha（payload = {slotId,charId,filterTags,tags}）。
+pub const OP_RECRUIT_FINISH: u16 = 115;
+
+/// 模块 #12：/gacha/refreshTags（payload = {slotId,tags,stock}，stock=null 表示未消耗人脉）。
+pub const OP_RECRUIT_REFRESH_TAGS: u16 = 116;

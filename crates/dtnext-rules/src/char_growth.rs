@@ -158,7 +158,7 @@ fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) 
 }
 
 /// 技能官方解锁表（skillId + 解锁所需精英阶段）。
-fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
+pub(crate) fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Vec::new();
     };
@@ -186,7 +186,7 @@ fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
 
 /// 按官服线校正干员技能：保留已有 state/specializeLevel/completeUpgradeTime，按阶段校正 unlock，
 /// 补齐缺失技能并按官方顺序重排，最后校正 defaultSkillIndex（有技能时指向已解锁技能）。
-fn reconcile_skills(
+pub(crate) fn reconcile_skills(
     state: &mut PlayerState,
     package: &Package,
     char_inst_id: i64,
@@ -277,14 +277,14 @@ fn reconcile_skills(
 }
 
 /// 单个模组的占位校正信息。
-struct EquipInfo {
-    uid: String,
-    show_phase: i64,
-    free_unlock: bool,
+pub(crate) struct EquipInfo {
+    pub(crate) uid: String,
+    pub(crate) show_phase: i64,
+    pub(crate) free_unlock: bool,
 }
 
 /// 干员模组列表（扫描 uniequip_table.EquipDict 按 CharId 归属；顺序按索引键序，确定性）。
-fn char_equips(package: &Package, char_id: &str) -> Vec<EquipInfo> {
+pub(crate) fn char_equips(package: &Package, char_id: &str) -> Vec<EquipInfo> {
     let Some(keys) = package.keys(UNIEQUIP_TABLE, EQUIP_DICT_CONTAINER) else {
         return Vec::new();
     };
@@ -313,7 +313,7 @@ fn char_equips(package: &Package, char_id: &str) -> Vec<EquipInfo> {
 
 /// 按官服线校正模组占位：补齐缺失条目、按 ShowEvolvePhase 校正 hide、精二且无条件解锁的置
 /// locked=0，并在精二后把 currentEquip 指向首个已解锁模组。阿米娅整条跳过（模组挂在异格模板下）。
-fn reconcile_equips(
+pub(crate) fn reconcile_equips(
     state: &mut PlayerState,
     package: &Package,
     char_inst_id: i64,

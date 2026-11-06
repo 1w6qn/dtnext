@@ -3060,6 +3060,127 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::SyncNormalGacha => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitSync {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::FinishNormalGacha => {
+            let Some(req) =
+                dtnext_contract::request::FinishNormalGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitFinish {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::NormalGacha => {
+            let Some(req) = dtnext_contract::request::NormalGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let (Some(slot_id), Some(tag_list), Some(duration)) =
+                (req.slot_id, req.tag_list, req.duration)
+            else {
+                return Ok(json_ok(dtnext_contract::response::normal_gacha_body(
+                    dtnext_contract::encode::EMPTY_DELTA,
+                )));
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitNormal {
+                uid: uid_for_shard,
+                now,
+                slot_id,
+                tag_list,
+                duration,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BoostNormalGacha => {
+            let Some(req) =
+                dtnext_contract::request::BoostNormalGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitBoost {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CancelNormalGacha => {
+            let Some(req) =
+                dtnext_contract::request::CancelNormalGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitCancel {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BuyRecruitSlot => {
+            let Some(req) =
+                dtnext_contract::request::BuyRecruitSlotRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitBuySlot {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RefreshTags => {
+            let Some(req) =
+                dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitRefreshTags {
+                uid: uid_for_shard,
+                now,
+                slot_id: req.slot_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::CharBuildGetSpCharMissionReward => {
             let Some(req) =
                 dtnext_contract::request::GetSpCharMissionRewardRequest::parse(&body).ok()
