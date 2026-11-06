@@ -304,6 +304,12 @@ pub enum Handler {
     ReslockUnlockConsumable,
     /// `reslock-unlock-inventory`
     ReslockUnlockInventory,
+    /// `retro-pass-reward`
+    RetroPassReward,
+    /// `retro-trail-reward`
+    RetroTrailReward,
+    /// `retro-unlock-block`
+    RetroUnlockBlock,
     /// `set-low-power`
     SetLowPower,
     /// `delete-friend`
@@ -390,7 +396,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 167;
+pub const ENDPOINT_COUNT: usize = 170;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -529,6 +535,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/reslock/lockInventory", path: "/reslock/lockInventory", method: Method::Post, request: Some("ReslockLockInventoryRequest"), response: "ReslockLockInventoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockLockInventory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/reslock/unlockConsumable", path: "/reslock/unlockConsumable", method: Method::Post, request: Some("ReslockUnlockConsumableRequest"), response: "ReslockUnlockConsumableResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockUnlockConsumable), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/reslock/unlockInventory", path: "/reslock/unlockInventory", method: Method::Post, request: Some("ReslockUnlockInventoryRequest"), response: "ReslockUnlockInventoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockUnlockInventory), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/retro/getRetroPassReward", path: "/retro/getRetroPassReward", method: Method::Post, request: Some("RetroGetPassRewardRequest"), response: "RetroGetPassRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroPassReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/retro/getRetroTrailReward", path: "/retro/getRetroTrailReward", method: Method::Post, request: Some("RetroTrailRewardRequest"), response: "RetroTrailRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroTrailReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/retro/unlockRetroBlock", path: "/retro/unlockRetroBlock", method: Method::Post, request: Some("RetroUnlockRetroBlockRequest"), response: "RetroUnlockRetroBlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroUnlockBlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
@@ -823,9 +832,9 @@ pub mod surface {
         ServiceCode { code: "ITEM_REPO_LOCK_INVENTORY", path: "/reslock/lockInventory", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ITEM_REPO_UNLOCK_CONSUMABLE", path: "/reslock/unlockConsumable", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ITEM_REPO_UNLOCK_INVENTORY", path: "/reslock/unlockInventory", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "RETRO_PASS_REWARD", path: "/retro/getRetroPassReward", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "RETRO_TRAIL_REWARDGET", path: "/retro/getRetroTrailReward", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "RETRO_UNLOCK", path: "/retro/unlockRetroBlock", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "RETRO_PASS_REWARD", path: "/retro/getRetroPassReward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "RETRO_TRAIL_REWARDGET", path: "/retro/getRetroTrailReward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "RETRO_UNLOCK", path: "/retro/unlockRetroBlock", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_ACTIVATE_TICKET", path: "/rlv2/activeRecruitTicket", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_BANK_INVEST", path: "/rlv2/bankPut", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_BANK_WITHDRAW", path: "/rlv2/bankWithdraw", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -3758,6 +3767,61 @@ pub mod request {
         }
     }
 
+    /// /retro/getRetroPassReward 的请求体（RetroGetPassRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RetroGetPassRewardRequest {
+        pub retro_id: String,
+        pub activity_id: String,
+    }
+
+    impl RetroGetPassRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                retro_id: body.required_string(&["retroId"])?,
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /retro/getRetroTrailReward 的请求体（RetroTrailRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RetroTrailRewardRequest {
+        pub retro_id: String,
+        pub reward_id: String,
+    }
+
+    impl RetroTrailRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                retro_id: body.required_string(&["retroId"])?,
+                reward_id: body.required_string(&["rewardId"])?,
+            })
+        }
+    }
+
+    /// /retro/unlockRetroBlock 的请求体（RetroUnlockRetroBlockRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RetroUnlockRetroBlockRequest {
+        pub retro_id: String,
+    }
+
+    impl RetroUnlockRetroBlockRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                retro_id: body.required_string(&["retroId"])?,
+            })
+        }
+    }
+
     /// /setting/perf/setLowPower 的请求体（SetLowPowerRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetLowPowerRequest {
@@ -5259,6 +5323,30 @@ pub mod response {
         ])
     }
 
+    /// /retro/getRetroPassReward 的响应体（成功状态 200）。
+    pub fn retro_pass_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /retro/getRetroTrailReward 的响应体（成功状态 200）。
+    pub fn retro_trail_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /retro/unlockRetroBlock 的响应体（成功状态 200）。
+    pub fn retro_unlock_block_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /setting/perf/setLowPower 的响应体（成功状态 200）。
     pub fn set_low_power_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -5508,5 +5596,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 160;
+    pub const RESPONSE_COUNT: usize = 163;
 }

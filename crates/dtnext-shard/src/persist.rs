@@ -995,3 +995,7 @@ pub const OP_RECRUIT_FINISH: u16 = 115;
 
 /// 模块 #12：/gacha/refreshTags（payload = {slotId,tags,stock}，stock=null 表示未消耗人脉）。
 pub const OP_RECRUIT_REFRESH_TAGS: u16 = 116;
+/// 模块 #13：/retro/unlockRetroBlock（{retroId}）。
+pub const OP_RETRO_UNLOCK_BLOCK: u16 = 117;
+/// 模块 #13：/retro/getRetroTrailReward（{retroId,rewardId}）。
+pub const OP_RETRO_TRAIL_REWARD: u16 = 118;

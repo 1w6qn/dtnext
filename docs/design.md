@@ -1302,6 +1302,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > WAL 新增 `OP_RECRUIT_SYNC=110` … `OP_RECRUIT_REFRESH_TAGS=116`；随机结果（标签/干员/人脉余额）全部写进 WAL payload，
 > 重放不重抽。
 
+> **第六十二切片（回溯域 3 端点，retro 3/3）**：`retro_table` 是 `clz_Torappu_RetroStageTable`，根记录给
+> `InitRetroCoin=2` / `RetroCoinPerWeek=3` / `RetroUnlockCost=1`，容器给 `RetroActList`（44 个插曲）、
+> `RetroTrailList`（34 条轨迹，每条 `StageList` + `TrailRewardList[{TrailRewardId,StarCount,RewardItem}]`）。
+> `/retro/unlockRetroBlock`：块列表来自玩家档 `retro.block`（31-34 个 `{locked,open}`），校验「块存在 → 未开放 →
+> `retro.coin >= RetroUnlockCost`」，通过后扣结晶并置 `locked=0/open=1`；失败（未知/已开/余额不足）回 `result:1` 且不写档。
+> `/retro/getRetroTrailReward`：按 `(retroId,rewardId)` 查奖励，星级门槛是 `StageList` 各关 `dungeon.stages[stageId].state`
+> 之和（单关封顶 3 星）；未达标、未知奖励、已领（`retro.trail[retroId][rewardId] != 0`）都回空 `items`；通过后写标记再走
+> `grant_reward`（家具/皮肤/材料等既有类型；`CHAR` 仍被 grant 管道跳过，此时不写标记以免吞奖励）。
+> `/retro/getRetroPassReward`：参考实现的奖励源是手工维护的 `activity_table.retroData.rewards`，官方内容包与 `schema.json`
+> 都没有这个字段，因此恒回空 `items`（占位实现）；每周结晶补充（`retro.supplement` 周重置 + 登录补发）属签到/状态刷新链路，
+> 本切片未接。契约 167 → **170** 端点、服务码 169/348，WAL 新增 `OP_RETRO_UNLOCK_BLOCK=117`、`OP_RETRO_TRAIL_REWARD=118`。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
