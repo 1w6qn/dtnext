@@ -266,7 +266,7 @@ fn check_balance(
 }
 
 /// 扣减本体：先校验余额，再按同一来源扣减（不产生负库存）。
-fn deduct(
+pub(crate) fn deduct(
     state: &mut PlayerState,
     item_type: &str,
     item_name: &str,
@@ -310,7 +310,7 @@ pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, Rule
 }
 
 /// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
-fn grant(
+pub(crate) fn grant(
     state: &mut PlayerState,
     now: i64,
     item_id: &str,

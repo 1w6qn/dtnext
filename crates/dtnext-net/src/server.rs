@@ -3121,6 +3121,145 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::GetVoucherDetail => {
+            let Some(req) =
+                dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotVoucherDetail {
+                uid: uid_for_shard,
+                item_id: req.item_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetCharGachaVoucherDetail => {
+            let Some(req) =
+                dtnext_contract::request::VoucherCharDetailRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotCharGachaInfo {
+                uid: uid_for_shard,
+                item_id: req.item_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetMaterialVoucherDetail => {
+            let Some(req) =
+                dtnext_contract::request::VoucherItemDetailRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotMaterialInfo {
+                uid: uid_for_shard,
+                item_id: req.item_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VoucherGacha => {
+            let Some(req) =
+                dtnext_contract::request::VoucherGachaDetailRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotVoucherGacha {
+                uid: uid_for_shard,
+                now,
+                item_id: req.item_id,
+                inst_id: req.inst_id,
+                char_id: req.char_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UseCharGachaVoucher => {
+            let Some(req) =
+                dtnext_contract::request::UseCharGachaVoucherRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotUseCharVoucher {
+                uid: uid_for_shard,
+                now,
+                item_id: req.item_id,
+                inst_id: req.inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UseMaterialVoucher => {
+            let Some(req) =
+                dtnext_contract::request::UseMaterialVoucherRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotUseMaterialVoucher {
+                uid: uid_for_shard,
+                now,
+                item_id: req.item_id,
+                inst_id: req.inst_id,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UseFullPotentialItem => {
+            let Some(req) =
+                dtnext_contract::request::UseFullPotentialItemRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotUseFullPotential {
+                uid: uid_for_shard,
+                now,
+                item_id: req.item_id,
+                char_inst_id: req.char_inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UseOptionVoucher => {
+            let Some(req) =
+                dtnext_contract::request::UseOptionalVoucherRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotUseOptionVoucher {
+                uid: uid_for_shard,
+                now,
+                item_id: req.item_id,
+                inst_id: req.inst_id,
+                voucher_count: req.voucher_count,
+                choices: req.choices,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::BattleSweep => {
             let Some(req) = dtnext_contract::request::CampaignSweepRequest::parse(&body).ok()
             else {

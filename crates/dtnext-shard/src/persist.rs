@@ -1022,3 +1022,13 @@ pub const OP_INVITE_PROCESS: u16 = 126;
 pub const OP_TEMPLATE_TRAP_SET_SQUAD: u16 = 127;
 /// 演出剧情：开始（解锁；payload {storyId}）。
 pub const OP_PERFORMANCE_STORY_START: u16 = 128;
+/// 仓库凭证：选人/选物（payload {itemId, instId, charId}）。
+pub const OP_DEPOT_VOUCHER_GACHA: u16 = 129;
+/// 仓库凭证：使用干员凭证（payload {itemId, instId, charId?}）。
+pub const OP_DEPOT_USE_CHAR_VOUCHER: u16 = 130;
+/// 仓库凭证：使用材料凭证（payload {itemId, instId, count}）。
+pub const OP_DEPOT_USE_MATERIAL_VOUCHER: u16 = 131;
+/// 仓库凭证：使用满潜能凭证（payload {itemId, charInstId?}）。
+pub const OP_DEPOT_USE_FULL_POTENTIAL: u16 = 132;
+/// 仓库凭证：使用选项凭证（payload {itemId, instId, choices, voucherCount}）。
+pub const OP_DEPOT_USE_OPTION_VOUCHER: u16 = 133;

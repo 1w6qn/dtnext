@@ -3579,3 +3579,62 @@ kill -9 后同 WAL 重启：`pending_records=4`（1 条 syncData 就绪探针 + 
   改为 `applied`（业务成功）/`changed`（需落盘）双标志后，同值请求既不产生 delta 也不记账。
 - **stub 端点不要臆造存档字段**：survey/admin 参考实现就是遥测/管理端别名，只回固定体；赛季记录只读，不懒初始化
   `activity.VEC_BREAK_V2`（真实存档缺该键时按 `[]/now/[]` 兜底）。
+
+## 第六十七切片：仓库/凭证 8 端点（depot 8/8）
+
+### 1. 实现面
+
+| 层 | 内容 |
+| --- | --- |
+| rules | `depot.rs`（VoucherTable/voucher.json、material_pool、voucher_info/detail_json/char_info_json/material_info_json、voucher_gacha、plan/apply char/material voucher、use_option_voucher、full_potential_target/use_full_potential；splitmix64 `VoucherRng` + FNV-1a `voucher_seed`）；`item.rs` 的 `deduct`/`grant` 提升 `pub(crate)`；`char_ops.rs` 按 itemType 放行逐干员满潜道具 |
+| data | `data/depot/voucher.json`（155,760B / 28 条 CHAR_VOUCHER）；配置 `voucher_path`（缺省即该路径） |
+| contract | 8 条（3 个只读 + 5 个写），`RESPONSE_COUNT` 175 → 183；`contract-gen` = 195 endpoints / 194 covered |
+| shard | WAL `OP_DEPOT_VOUCHER_GACHA=129`、`OP_DEPOT_USE_CHAR_VOUCHER=130`、`OP_DEPOT_USE_MATERIAL_VOUCHER=131`、`OP_DEPOT_USE_FULL_POTENTIAL=132`、`OP_DEPOT_USE_OPTION_VOUCHER=133`；随机结果写 payload；`ShardOptions.voucher_path` 启动读入 |
+| net | 8 个 handler（getVoucherDetail/charInfo/materialInfo 由分片手拼 JSON + 增量；其余走生成 body） |
+
+### 2. 行为验证（真实存档 + 内容包 7b477ef3… + 冻结 1700000000，55 项全绿）
+
+| 场景 | 结果 |
+| --- | --- |
+| 材料凭证详情 | voucherType=MATERIAL_VOUCHER、pickNum=1、itemList 21 项（30013…31113） |
+| 干员凭证详情 | voucherType=CHAR_VOUCHER、itemList 4 项（char_108_silent/107_liskam/174_slbell/144_red） |
+| 未登记凭证 | getVoucherDetail 回空体 + 增量；getCharGachaVoucherDetail 回 `info:null`；getMaterialVoucherDetail pool 空 |
+| 材料凭证 info | pool 21 项、picId=凭证 id、首项 sortId=1；charInfo 对材料凭证回 MATERIAL_VOUCHER 池（参考实现同口径） |
+| voucherGacha | 消耗 1（2→1），items `[{id:char_144_red,count:1,type:CHAR}]`；越池 charId 空 items 且不扣 |
+| useCharGachaVoucher | 消耗最后一张后回空增量；无库存再调仍空 |
+| useMaterialVoucher | count=2 扣 2 发 2；count=99/0 回空 itemGet 且不扣 |
+| useOptionVoucher | 3211 合法回显 `[{id:3211,count:1}]` 并扣 1（2→1）；越池 30013 / 超池 count=2 / voucherCount=0 / choices 非数组 四类拒绝均不扣 |
+| useFullPotentialItem | 5★ char_4119_wanqin（inst 266）potentialRank 0 → **4**（= MaxPotentialLevel−1），inventory `voucher_full_wanqin` 1→0；重复调用空增量 |
+| 负例 | 缺 itemId / 畸形 JSON / 空体 useOptionVoucher → 400；无 secret / 错 secret → 401 |
+
+### 3. 崩溃重放
+
+kill -9 后同 WAL 重启：`pending_records=25`、stderr 空；`/account/syncData` 与重启前逐字段一致
+（凭证余额 advanced_material_issue_voucher=3 / voucher_item_4pick1=0 / voucher_chip=1、满潜库存 0、干员潜能 4、
+干员数 317、inventory 键 401）——随机抽中结果由 WAL payload 复演，不重抽。
+
+### 4. 延迟（release，node fetch 20 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| `/depot/getVoucherDetail` | 1.22ms | 2.79ms（预热后 60 次；首次 19.8ms 为冷启动） |
+| `/depot/getCharGachaVoucherDetail` | 0.58ms | 1.50ms |
+| `/depot/getMaterialVoucherDetail` | 0.97ms | 1.89ms |
+| `/depot/voucherGacha` | 0.40ms | 0.76ms |
+| `/depot/useCharGachaVoucher` | 0.39ms | 0.62ms |
+| `/depot/useMaterialVoucher` | 1.18ms | 2.11ms |
+| `/depot/useFullPotentialItem` | 0.50ms | 0.79ms |
+| `/depot/useOptionVoucher` | 1.20ms | 1.66ms |
+
+### 5. 取舍与教训
+
+- **客户端内容包不含干员凭证池**：VOUCHER_PICK/CGACHA/MGACHA 自身的 `VoucherRelateList` 为空，池只在官服导出的
+  `voucher.json` 里。按「可选辅助数据文件」接入（仿 social/mail 的 path 模式），缺文件只关干员池、不阻塞其余 6 个凭证端点，
+  避免为 155KB 单文件引入大体积服务端转储。
+- **材料池挂在被换物品上**：`VoucherRelateList` 的条目只有 `VoucherId`/`VoucherItemType`，池物品 id 是遍历到的 key；
+  按「值反查」建池是唯一读法（与参考实现一致）。
+- **满潜道具需放行 itemType**：`boost_potential` 原白名单只认 PotentialItemId 三兄弟 + 一张通用凭证，
+  `voucher_full_*` 会全被拒；补「itemType==VOUCHER_FULL_POTENTIAL 也放行」后才通。
+- **拒绝路径的 WAL 记录**：useOptionVoucher 在规则校验前就 `log_record`，拒绝时留下无副作用记录（重放为 no-op）。
+  优先保证「先记账后改状态」的崩溃安全，代价是 rejection 也占一条 seq；后续若在意可在预判通过后再记账。
+

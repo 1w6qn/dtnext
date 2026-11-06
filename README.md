@@ -1286,13 +1286,42 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   契约 181→**187** 端点、服务码覆盖 180→**186/348**。
   已知取舍：admin/cheat 是 ODPY 管理端别名，只保证路径可达不执行任何作弊；survey 只回空（参考实现同为遥测 stub）；
   赛季记录未做「无当前赛季」的兜底赛季投影（缺包回空 seasons）。
+- 第六十七切片（M2：仓库/凭证 8 端点，depot **8/8**）：
+  `/depot/getVoucherDetail`（凭证详情：voucherType/pickNum/voucherBgDec/extraDataDic/itemList/validTimeInfo，
+  材料/芯片凭证按 `item_table.Items[*].VoucherRelateList` 反查合成池，干员凭证读 `voucher.json`）、
+  `/depot/getCharGachaVoucherDetail`（`{info}`：pool 为凭证 itemList 的 `{charId}`，
+  材料凭证也返回 info 且 voucherType 为 MATERIAL_VOUCHER——与参考实现同口径）、
+  `/depot/getMaterialVoucherDetail`（`{info}`：pool 逐项 `{itemId,itemType,itemNum:1,groupId:"1",sortId:i+1}`）、
+  `/depot/voucherGacha`（指定池内 charId 消耗 1 张并发放该干员/物品）、`/depot/useCharGachaVoucher`（从干员池随机抽 1，
+  抽中结果写 WAL）、`/depot/useMaterialVoucher`（count 张有放回随机抽材料，返回 itemGet）、
+  `/depot/useFullPotentialItem`（把目标干员潜能提到 `MaxPotentialLevel-1`，消耗 1 件逐干员满潜凭证）、
+  `/depot/useOptionVoucher`（白名单 + 条数 ≤ pickNum×voucherCount + 单项 count ≤ 池内 count 四重校验后扣证并发所选）。
+  凭证余额按物品类型三选一（status / consumable[itemId][instId].count / inventory[itemId]）；材料类凭证池来自内容包
+  （`advanced_material_issue_voucher` 等 9 个池，实测 21 项材料 / 8 项芯片材料），干员凭证池来自可选数据文件
+  `data/depot/voucher.json`（155,760B、28 条 CHAR_VOUCHER，参考仓库 `data/depot/voucher.json` 复制），
+  配置项 `voucher_path`（缺省该路径；文件缺失时仅干员池不可用并 warn，其余凭证仍工作）；
+  `item_table.FullPotentialCharacters`（38 条）提供干员 → 满潜道具反查。
+  写端点新增 WAL `OP_DEPOT_VOUCHER_GACHA=129`、`OP_DEPOT_USE_CHAR_VOUCHER=130`、`OP_DEPOT_USE_MATERIAL_VOUCHER=131`、
+  `OP_DEPOT_USE_FULL_POTENTIAL=132`、`OP_DEPOT_USE_OPTION_VOUCHER=133`；随机抽中结果（charId / picks 列表）写进 WAL payload，
+  重放不重抽；3 个只读端点不写 WAL。
+  真实存档验证 **55 项断言全绿**（材料/干员详情池 21/4、未登记凭证空体、getCharGacha 对未知 id 回 null；
+  voucherGacha 消耗 1（2→1）且越池 charId 不扣、useCharGachaVoucher 消耗最后一张后空回执、useMaterialVoucher count=2 扣 2 发 2、
+  count 99/0 不扣、useOptionVoucher 合法选项回显 + 越池/超量/voucherCount=0/choices 非数组四类拒绝均不扣、潜能 5★ 干员
+  `potentialRank 0→4`（= MaxPotentialLevel−1）并消耗库存、负例 400/401）；kill -9 后同一 WAL 重启
+  （`pending_records=25`、stderr 空）后 syncData 与重启前逐字段一致（凭证余额 3/0/1、满潜库存 0、干员潜能 4、干员数 317、库存键 401）；
+  release 延迟 p50/p95（20 次）：getVoucherDetail 1.22/2.79ms（预热后）、getCharGachaVoucherDetail 0.58/1.50、
+  getMaterialVoucherDetail 0.97/1.89、voucherGacha 0.40/0.76、useCharGachaVoucher 0.39/0.62、useMaterialVoucher 1.18/2.11、
+  useFullPotentialItem 0.50/0.79、useOptionVoucher 1.20/1.66。
+  契约 187→**195** 端点、服务码覆盖 186→**194/348**（`RESPONSE_COUNT` 175→**183**）。
+  已知取舍：`useOptionVoucher` 拒绝路径仍会先写一条 WAL 记录（重放为无副作用的 no-op，因为规则层校验不通过就不改状态）；
+  材料凭证池按物品 `SortId` 升序、干员池按 voucher.json 原顺序；`voucherBgDec`/validTimeInfo 原样透传（-1 表示无期限）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、
+   storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成；
    campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football 等战斗类）、
    quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**186/348**）。
+  `scripts/contract.ps1 -Report`（**194/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1943,6 +1972,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十三切片（M2：CHAR 奖励接入发放管道）——`grant_reward`/`grant_rewards` 增加内容包参数并接 `char_grant::grant_char`，任务 / 邮件 / 回溯轨迹的干员奖励可入队（新干员建档 + 凭证、重复干员潜能道具与计数）；真实存档 4 场景 35 项 + kill -9 重放（pending_records=5/4）全绿；契约保持 170 端点 / 169 covered
 - [x] 第六十五切片（M2：开服签到 3 端点 + 邀请 4 端点 + 邮件收藏列表，activity 3/13、invite 4/4、mailCollection 1/1）——连签/累计签到的 history 推进与惰性日刷新（新增 openServerRefreshDay）、单条 vs 数组奖励形状按客户端、邀请 closeAccept/收件箱删条、邮件收藏 id 列表；WAL 122-126 可重放；契约 173→181 端点、服务码覆盖 172→180；真实存档 57 项 + kill -9 重放 6 项全绿
 - [x] 第六十六切片（M2：陷阱队 / 演出剧情 / survey+admin stub / 矢量突破赛季记录，6 端点；templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1）——陷阱队缺参/未知领域回 result:1 不写档、演出剧情按 storyVariantData 变体键+StoryId fail-closed、遥测/管理 stub 恒回固定体、赛季记录只读投影 act3break 的 32 关状态与最佳层；真实存档 32 项断言 + kill -9 重放（pending_records=4）全绿，契约 187 端点 / 186 covered
+- [x] 第六十七切片（M2：仓库/凭证 8 端点，depot 8/8）——voucher.json 可选数据文件（28 条干员凭证池）+ 内容包材料池/满潜反查、四重校验的自选凭证、随机抽中结果写 WAL 不重抽；真实存档 55 项断言 + kill -9 重放（pending_records=25）逐字段一致，契约 195 端点 / 194 covered
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

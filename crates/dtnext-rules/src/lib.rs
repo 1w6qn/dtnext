@@ -10,6 +10,7 @@ pub mod business_card;
 pub mod char_grant;
 pub mod char_ops;
 pub mod checkin;
+pub mod depot;
 pub mod char_rotation;
 pub mod clue;
 pub mod diy;
@@ -65,6 +66,12 @@ pub use business_card::{edit_name_card, NameCardKind};
 pub use campaign::{battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome};
 pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
 pub use invite::{process_invite, switch_invite_accept};
+pub use depot::{
+    apply_char_voucher, apply_material_voucher, char_info_json, detail_json,
+    full_potential_count, material_info_json, material_pool, plan_char_voucher,
+    plan_material_voucher, use_full_potential, use_option_voucher, voucher_gacha,
+    voucher_info, voucher_seed, VoucherInfo, VoucherItem, VoucherRng, VoucherTable,
+};
 pub use performance_story::{performance_story_ids, start_story};
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
 pub use vec_break::season_record;
