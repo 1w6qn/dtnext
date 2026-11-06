@@ -97,7 +97,7 @@ pub fn reward_medal(
     if rewards.is_empty() {
         return Ok(Vec::new());
     }
-    let items = grant_rewards(state, now, &rewards)?;
+    let items = grant_rewards(state, Some(package), now, &rewards)?;
     state.set_i64(&["medal", "medals", medal_id, "rts"], now)?;
     Ok(items)
 }

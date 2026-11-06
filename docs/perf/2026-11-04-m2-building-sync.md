@@ -3343,3 +3343,42 @@ gold 5,864,506、inventory `2002/2003/30093`；重复调用仍空增量。7 条 
   等 `grant.rs` 接入 `grant_char` 后再放开（否则会永久吞掉玩家奖励）。
 - **每周结晶补充**：`retro.supplement` 的周重置与登录补发在参考实现由 `refresh:weekly` 事件驱动；本项目没有事件系统，
   该逻辑应挂到签到/状态刷新链路，未在本切片实现（已记入已知缺口）。
+
+## 第六十三切片：CHAR 奖励接入发放管道
+
+### 1. 动机
+
+`crates/dtnext-rules/src/grant.rs` 是任务 / 邮件 / 兑换 / 剧情 / 勋章 / 回溯共用的「发奖励」管道，
+它对 `CHAR` 类型一直 fail-closed：记一条 warn、返回 false、调用方因此不写已领标记。副作用有两层：
+
+- 回溯轨迹里 30 个干员奖励（`RetroTrailList` 的 `RewardItem.Type=CHAR`）永远领不到；
+- 任务 / 邮件里若有干员奖励同样发不出去（本内容包只有一个任务带 CHAR 奖励：`act4mainssPermanent_5` → `char_4226_veen`）。
+
+### 2. 实现
+
+| 改动 | 内容 |
+| --- | --- |
+| `grant_reward` / `grant_rewards` | 增加 `package: Option<&Package>` 参数；`CHAR` 分支调用 `char_grant::grant_char(state, package, now, id, "NORMAL")`，数量按 `count.clamp(1, 8)` 循环；缺包时仍 warn + 返回 false |
+| 调用点 | 规则层 17 处（checkin ×3、mission ×3、medal、sp_char、story_review ×2、quest ×4、retro、char_grant），按各函数的 `package` / `pkg` / `Option<&Package>` 逐处透传 |
+| `char_grant::push_grant` | 增加 `&Package` 参数（新干员凭证 / 潜能道具 / 资质凭证的发放要读 `item_table`），10 处调用同步透传 |
+| shard 重放 | `OP_GRANT_MAIL_ITEMS` 传 `package.map(|value| &**value)`；`mail_grant_items_response` 传 `self.package.as_deref()` |
+
+### 3. 行为验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，4 场景 35 项断言全绿）
+
+| 场景 | 断言要点 |
+| --- | --- |
+| ① 回溯轨迹领重复干员（`permanent_sidestory_1_...` / `trailReward_sidestory_1_1`，`char_220_grani` 已满潜） | `items=[{id:char_220_grani,count:1,type:CHAR}]`；`dexNav.character.count` 1→2；`inventory.p_char_220_grani` +1；`status.hggShard` +5（Rarity 4）；`potentialRank` 保持 5；`retro.trail` 标记写入；重复领取空 `items` |
+| ② 同一奖励走新干员路径（种子删 `dexNav.character.char_220_grani` + `troop.chars["96"]`） | 建档 `{charInstId:318,count:1}`；`troop.chars[318]` 为 1 级 / 精 0 / 潜 0 / `skin=char_220_grani#1` / 仅首技能 `unlock=1`；`troop.curCharInstId` 318→319；`status.hggShard` +1 |
+| ③ 任务 CHAR（`act4mainssPermanent_5`） | `confirmMission` 回 `items=[CHAR char_4226_veen]`；`dexNav` 建档 + `troop.chars[318]` 入队；任务 `state=3/confirmed=1` |
+| ④ 邮件 CHAR 附件 | 种子模板 `items:[{type:CHAR,id:char_4226_veen,count:1}]`；`receiveMail` 回 CHAR 条目并入队；重复领取空 `items` |
+
+崩溃重放：场景① kill 后同 WAL 重启 `pending_records=5`，`dexNav.count` 仍 2（不是 3）、潜能道具 1、`hggShard=166`、
+`potentialRank=5`、已领标记保留，重复领取空 `items`；场景③ `pending_records=4`，`dex` 计数 1、凭证 162、
+`confirmed=1`，重复确认空 `items`。
+
+### 4. 取舍
+
+- **签名而非全局状态**：把包作为显式参数穿进整条发放管道，虽然改了 17 处调用点，但避免了「发放时读取某个全局内容包」的隐式依赖，
+  重放路径也能安全拿到同一份包。
+- **数量上限**：`CHAR` 奖励的 `Count` 正常是 1，用 `clamp(1, 8)` 防御畸形数据把「重复干员结算」循环放大。
+- **缺包 fail-closed**：回 false 让调用方保持「不写已领标记」的语义，宁可当场失败可重试，也不吞奖励。

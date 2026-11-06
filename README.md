@@ -1200,7 +1200,23 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     （冷进程首个解锁请求含玩家物化，偶发 ~120ms，属既有首请求成本）；
   - **已知缺口**：① 每周事相结晶补充（`supplement` 的周重置与登录补发）属状态刷新/签到链路，本切片未接；
     ② 通行证奖励的数据源是参考仓库手工维护的 `retroData.rewards`，官方内容包没有，故恒空；
-    ③ `CHAR` 类型奖励仍被 `grant.rs` 跳过（轨迹奖励里 30 个干员奖励会回空列表且不记已领，等 `grant.rs` 接入 `grant_char` 后补）。
+    ③ `CHAR` 类型奖励当时仍被 `grant.rs` 跳过（**第六十三切片已补齐**：接入 `grant_char` 后能入队并记已领）。
+- 第六十三切片：CHAR 奖励接入发放管道（任务 / 邮件 / 回溯轨迹发干员），契约保持 **170** 端点、服务码覆盖保持 **169/348**：
+  - 动机：`grant.rs` 之前对 `CHAR` fail-closed 跳过（记 warn、客户端不回条目），使回溯轨迹里 30 个干员奖励、任务与邮件中的干员奖励永远发不出去；
+  - 实现：`grant_reward` / `grant_rewards` 增加 `package: Option<&Package>` 参数（规则层 17 处调用点逐一透传；`char_grant::push_grant` 同步透传），
+    `CHAR` 分支改为调用 `char_grant::grant_char(state, package, now, id, "NORMAL")`——新干员建档 + 高级凭证，重复干员发潜能道具并累加
+    `dexNav.character[charId].count`；数量按 `count.clamp(1, 8)` 循环；缺内容包时仍 fail-closed 返回 false（不写已领标记）；
+  - 连锁修复：`retro_trail_reward` 现在能把干员奖励记为已领并真正入队；任务领取、邮件附件、剧情回顾 / 勋章 / 签到 / 主线奖励里的 `CHAR` 全部走同一管道；
+  - shard：既有重放分支改传包引用（`OP_GRANT_MAIL_ITEMS` 用 `package.map(|value| &**value)`、`mail_grant_items_response` 用 `self.package.as_deref()`）；
+  - 真实存档验证（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000，4 个场景 35 项断言全绿）：
+    ① 回溯轨迹领重复干员（`char_220_grani` 已满潜）→ `items` 回 `CHAR`、`dexNav.character.count` 1→2、潜能道具 `p_char_220_grani` +1、
+    `status.hggShard` +5（Rarity 4 档）、`potentialRank` 保持 5、`retro.trail` 已领标记写入，重复领取空 `items`；
+    ② 种子删掉 `dexNav.character.char_220_grani` 与 `troop.chars["96"]` 后领同一奖励 → 走新干员路径：建档 `{charInstId:318,count:1}`、
+    `troop.chars[318]` 为 1 级 / 精 0 / 潜 0 / 默认皮 / 仅首技能解锁、`troop.curCharInstId` 318→319、`status.hggShard` +1；
+    ③ 任务 `act4mainssPermanent_5`（奖励 CHAR `char_4226_veen`，任务表层是唯一带干员奖励的任务）→ `confirmMission` 入队并置 `confirmed=1`；
+    ④ 邮件种子模板带 `CHAR` 附件 → `receiveMail` 入队、重复领取空 `items`；
+  - kill -9 后同 WAL 重启：场景① `pending_records=5`、场景③ `pending_records=4`，重放不重复发干员（计数 / 凭证 / 已领标记不变），
+    重复领取与重复确认均空增量；`cargo build --workspace --all-targets` 0 warning。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online/retro 各自整域完成；quest **9/13**、gacha **7/12**、
    user 域 11/23、charBuild **22/24**（剩 2 个战斗类 `addonStage/battleStart|battleFinish`，依赖战斗内核）；
@@ -1853,6 +1869,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十切片（M2：charBuild 收尾 4 端点，异格干员任务 / 密录解锁 / 专精别名，charBuild 22/24）
 - [x] 第六十一切片（M2：公开招募 7 端点 + 干员获取核心，gacha 7/12）
 - [x] 第六十二切片（M2：回溯域 3 端点，retro 3/3）——事相结晶解锁插曲（成本/已解锁/余额三重校验）、轨迹奖励星级门槛与幂等、通行证奖励占位；WAL 117-118 可重放；契约 167→170 端点、服务码覆盖 166→169；真实存档验证 24 项 + kill -9 重放 11 项全绿——招募槽位状态机 / 标签随机刷新 / 稀有度保底与资深词条 / 出干员入队与重复干员潜能信物 / 人脉次数扣减；随机结果写 WAL 保证重放不重抽；契约 160→167 端点、服务码覆盖 159→166；真实存档验证 44 项 + 新干员路径 12 项 + kill -9 重放 11 项/5 项全绿——任务条件校验与奖励、密录归属与 AWAKE/FAVOR 门槛、CharStoryUnlock 勋章、专精别名复用既有 WAL；契约 156→160 端点、服务码覆盖 155→159；真实存档验证 37 项 + kill -9 后 WAL 重放（pending_records=17）18 项断言全绿
+- [x] 第六十三切片（M2：CHAR 奖励接入发放管道）——`grant_reward`/`grant_rewards` 增加内容包参数并接 `char_grant::grant_char`，任务 / 邮件 / 回溯轨迹的干员奖励可入队（新干员建档 + 凭证、重复干员潜能道具与计数）；真实存档 4 场景 35 项 + kill -9 重放（pending_records=5/4）全绿；契约保持 170 端点 / 169 covered
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

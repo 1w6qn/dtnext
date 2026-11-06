@@ -291,7 +291,7 @@ fn confirm_one(
             rewards.extend(def.rewards);
         }
     }
-    let granted = grant_rewards(state, now, &rewards)?;
+    let granted = grant_rewards(state, Some(pkg), now, &rewards)?;
     merge_items(&mut out.items, granted);
     Ok(())
 }
@@ -368,7 +368,7 @@ pub fn confirm_mission_group(
             return Ok(out);
         }
     }
-    let granted = grant_rewards(state, now, &group.rewards)?;
+    let granted = grant_rewards(state, Some(pkg), now, &group.rewards)?;
     state.set_i64(&["mission", "missionGroups", group_id], 1)?;
     merge_items(&mut out.items, granted);
     out.changed = true;
@@ -425,7 +425,7 @@ pub fn exchange_mission_rewards(
         &["mission", "missionRewards", "rewards", type_key, reward_id],
         1,
     )?;
-    let granted = grant_rewards(state, now, &reward_def.rewards)?;
+    let granted = grant_rewards(state, Some(pkg), now, &reward_def.rewards)?;
     merge_items(&mut out.items, granted);
     out.changed = true;
     Ok(out)

@@ -283,7 +283,7 @@ pub fn reward_group(
         return Err(RuleError::internal("内容包未加载，无法发放剧情回顾奖励"));
     };
     let rewards = group_rewards(package, group_id);
-    let items = grant_rewards(state, now, &rewards)?;
+    let items = grant_rewards(state, Some(package), now, &rewards)?;
     group.insert("rts".to_string(), json!(now));
     write_review(state, review)?;
     Ok(items)
@@ -337,7 +337,7 @@ pub fn trail_reward(
             return Ok(Vec::new());
         }
     }
-    let items = grant_rewards(state, now, &pending)?;
+    let items = grant_rewards(state, Some(package), now, &pending)?;
     {
         let groups = groups_mut(&mut review);
         let Some(Value::Object(group)) = groups.get_mut(group_id) else {

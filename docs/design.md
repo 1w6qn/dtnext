@@ -1298,7 +1298,7 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 记 `{charInstId, count:1}`。重复干员累加 dex 计数、发 1 个潜能道具，未满潜时写 `potentialRank+1` 并回
 > `potent{delta:1, now}`，再按稀有度发凭证（6★/5★ 高级凭证、4★ 及以下资质凭证，重复超过 6 次 ×1.5）。
 > 已知取舍：参考实现的 `from=CLASSIC` 分支按星级发 `classic_normal_ticket` 已实现，但经典招募本身没有开放端点；
-> 干员获取尚未接入 `grant.rs` 的 `CHAR` 奖励分支（任务/邮件发干员仍跳过）。契约 160 → **167** 端点、服务码 166/348，
+> 干员获取在第六十三切片接入了 `grant.rs` 的 `CHAR` 奖励分支（任务/邮件/轨迹发干员）。契约 160 → **167** 端点、服务码 166/348，
 > WAL 新增 `OP_RECRUIT_SYNC=110` … `OP_RECRUIT_REFRESH_TAGS=116`；随机结果（标签/干员/人脉余额）全部写进 WAL payload，
 > 重放不重抽。
 
@@ -1309,10 +1309,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `retro.coin >= RetroUnlockCost`」，通过后扣结晶并置 `locked=0/open=1`；失败（未知/已开/余额不足）回 `result:1` 且不写档。
 > `/retro/getRetroTrailReward`：按 `(retroId,rewardId)` 查奖励，星级门槛是 `StageList` 各关 `dungeon.stages[stageId].state`
 > 之和（单关封顶 3 星）；未达标、未知奖励、已领（`retro.trail[retroId][rewardId] != 0`）都回空 `items`；通过后写标记再走
-> `grant_reward`（家具/皮肤/材料等既有类型；`CHAR` 仍被 grant 管道跳过，此时不写标记以免吞奖励）。
+> `grant_reward`（家具/皮肤/材料等既有类型；`CHAR` 在第六十三切片接入前会被跳过且不写标记以免吞奖励）。
 > `/retro/getRetroPassReward`：参考实现的奖励源是手工维护的 `activity_table.retroData.rewards`，官方内容包与 `schema.json`
 > 都没有这个字段，因此恒回空 `items`（占位实现）；每周结晶补充（`retro.supplement` 周重置 + 登录补发）属签到/状态刷新链路，
 > 本切片未接。契约 167 → **170** 端点、服务码 169/348，WAL 新增 `OP_RETRO_UNLOCK_BLOCK=117`、`OP_RETRO_TRAIL_REWARD=118`。
+
+> **第六十三切片（CHAR 奖励接入发放管道）**：`grant.rs` 原先对 `CHAR` fail-closed（warn + 不记已领），导致回溯轨迹 30 个
+> 干员奖励、任务与邮件里的干员奖励永远发不出去。本切片给 `grant_reward` / `grant_rewards` 增加 `package: Option<&Package>`
+> 参数（规则层 17 处调用点透传，`char_grant::push_grant` 同步透传），`CHAR` 分支改为调用
+> `char_grant::grant_char(state, package, now, id, "NORMAL")`：新干员建档（1 级 / 精 0 / 潜 0 / 默认皮 / 归一化技能模组 /
+> `curCharInstId` 自增 / 1 张 4004 高级凭证）、重复干员累加 dex 计数并发潜能道具与凭证；数量按 `count.clamp(1, 8)` 循环，
+> 缺内容包时仍 fail-closed 返回 false（调用方不写已领标记）。重放分支同样改为传包引用
+> （`OP_GRANT_MAIL_ITEMS` 用 `package.map(|value| &**value)`，`mail_grant_items_response` 用 `self.package.as_deref()`）。
+> 验证覆盖四条真实链路：回溯轨迹领重复干员、删档种子走新干员路径、任务 `act4mainssPermanent_5` 发 `char_4226_veen`、
+> 邮件种子 CHAR 附件；kill -9 后 WAL 重放不重复发干员。契约仍 170 端点 / 169 covered。
 
 ### 12.2 容量推算
 
