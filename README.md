@@ -33,6 +33,7 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
       data-package/             # 官方 .dat → 内容包 + 主键索引 + schema.json
       contract-gen/             # contracts/endpoints.json → Rust 契约表
       type-map-gen/             # 客户端反编译树 → contracts/type-map.json（路径 → 请求/响应类）
+      apk-build/                # 官服 APK 就地改包：包名/CA/NSC 注入 + v2/v3 签名 → build.json
     scripts/
       env.ps1 build.ps1 bench.ps1 bench-multi.ps1 contract.ps1 type-map.ps1 fix-integrity.ps1
     docs/                       # 设计与数据清单
@@ -122,6 +123,36 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
 - **dtnext-data**：mmap 内容包 + 索引二分查找。探针验证：
   character_table.Characters[char_002_amiya] → offset 1,991,204；item_table.Items[30011]；stage_table.Stages[main_01-07]；
   打开 63 张表 + 258 个索引约 65ms（含进程启动）。
+
+## APK 改包工具（apk-build）
+
+把官服 APK 就地改成「本地测试客户端」：换包名、注入自定义 CA 与 `network-security-config`、可选追加模块 dex/资产，再重新签 v2+v3——**不重编译游戏、不依赖 Android SDK**（无 aapt/d8/apksigner；dex/module 由调用方预先构建传入）。完整规格、改包规则与风险见 [docs/apk-workflow.md](docs/apk-workflow.md)。
+
+    cargo build -p apk-build --release
+
+    # 生成签名身份 + 注入 CA（只需要一次；换身份 = 换签名 = 要卸载重装）
+    apk-build keygen --out-dir tmp/apk-build/identity
+
+    # 改包：钉输入 SHA-256，输出 <out>.apk 与 <out>.apk.build.json
+    apk-build build --input official.apk --output dist/local.apk `
+      --expect-sha256 241ef60e...2498a6 --expect-version-code 210 --expect-version-name 2.7.91 `
+      --module-apk tmp/module.apk --dex tmp/classes7.dex `
+      --provider com.example.bootstrap.BootstrapProvider `
+      --activity com.example.bootstrap.ExportActivity `
+      --host 127.0.0.1 --host as.hypergryph.com
+
+    # 离线复核：签名/对齐/manifest/build.json 哈希与签名身份
+    apk-build verify --apk dist/local.apk --report dist/local.apk.build.json
+    apk-build inspect --apk dist/local.apk
+
+内部模块（`tools/apk-build/src/`）：`axml`（二进制 manifest 解析/改包名/label/组件/属性编辑）、`arsc`（resources.arsc 文件资源增改、包名重写）、`nsc`（手写 network-security-config AXML）、`zip`（流式重打包 + 4 字节对齐 + 逐成员 sha256）、`sign`（纯 Rust 自签 RSA-2048 + v2/v3 签名、可验可反验）、`build`（编排 + 报告）、`report`（`build.json`）。
+
+当前结果（2026-11-06，fixture = KernelSU v3.4.0 11.3 MiB）：
+
+- 端到端产出 550 成员：546 源成员中 544 个逐字节保留，替换 `AndroidManifest.xml` / `resources.arsc`，新增 `res/xml/arklocal_network.xml`、CA、`classes2.dex`、stored payload；`META-INF` 旧签名全部移除、存储成员 data 偏移全部 4 字节对齐。
+- **Java apksig**（uber-apk-signer）独立验证：`signature verified [v2, v3]`，证书 SHA-256 与 `build.json` 一致；`keytool -printcert` 可解析自签证书；`apktool d` 能解出新包名、`@xml/arklocal_network`、注入的 provider/activity、Chinese label。
+- 逐阶段 oracle：`axml`/`nsc`/`arsc` 与 LocalArk 参考 Python 实现**逐字节一致**（2 个真实 fixture、UTF-8/UTF-16 池、已有 NSC 覆盖分支、值引用 label 等）；`zip` 用独立 Python 解析器复核顺序/payload/method/偏移；`sign` 反向验证 apksig 产物（v2+v3 样本、官方 v2-only 样本）。
+- 诚实性边界：`build.json.device_install_verified=false`（本机无 adb/模拟器）；官方 1.5 GiB 包与真机安装未验证；`network_config` 应用层 MD5-RSA 验签不因换 CA 而解决（见 docs §8）。
 
 ## 账号流（M0：login + syncData）
 
