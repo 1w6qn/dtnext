@@ -2831,6 +2831,106 @@ async fn handle(
                 .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::StoryreviewMarkAcceKnown => {
+            if dtnext_contract::request::MarkStoryAcceKnownRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::StoryReviewMarkAcceKnown {
+                    uid: uid_for_shard,
+                    now,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::StoryreviewReadStory => {
+            let Some(req) = dtnext_contract::request::ReadStoryRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::StoryReviewRead {
+                uid: uid_for_shard,
+                now,
+                story_id: req.story_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::StoryreviewUnlockStoryByCoin => {
+            let Some(req) = dtnext_contract::request::UnlockStoryByCoinRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::StoryReviewUnlock {
+                uid: uid_for_shard,
+                now,
+                story_id: req.story_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::StoryreviewRewardGroup => {
+            let Some(req) = dtnext_contract::request::StoryReviewRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::StoryReviewRewardGroup {
+                    uid: uid_for_shard,
+                    now,
+                    group_id: req.group_id,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::StoryreviewTrailReward => {
+            let Some(req) =
+                dtnext_contract::request::StoryReviewGetTrialRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::StoryReviewTrailReward {
+                    uid: uid_for_shard,
+                    now,
+                    group_id: req.group_id,
+                    reward_ids: req.reward_id_list,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::StoryFinishStory => {
+            let Some(req) = dtnext_contract::request::FinishStoryRequest::parse(&body).ok() else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::FinishStory {
+                uid: uid_for_shard,
+                now,
+                story_id: req.story_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::LockChar => {
             let Some(req) = dtnext_contract::request::LockCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());

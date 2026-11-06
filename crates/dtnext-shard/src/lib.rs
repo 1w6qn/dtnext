@@ -72,6 +72,8 @@ use persist::{
     OP_GET_MAINLINE_CACHE, OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_RECORD_REWARDS,
     OP_RESLOCK, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM, OP_EDIT_NAME_CARD, OP_CHECK_IN,
     OP_TEAM_COLLECTION_REWARD,
+    OP_STORY_REVIEW_MARK_ACCE_KNOWN, OP_STORY_REVIEW_READ, OP_STORY_REVIEW_UNLOCK_BY_COIN,
+    OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD, OP_FINISH_STORY,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -1019,6 +1021,48 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         reward_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #10：/storyreview/markStoryAcceKnown（WAL op=102）。
+    StoryReviewMarkAcceKnown {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #10：/storyreview/readStory（WAL op=103）。
+    StoryReviewRead {
+        uid: String,
+        now: i64,
+        story_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #10：/storyreview/unlockStoryByCoin（WAL op=104）。
+    StoryReviewUnlock {
+        uid: String,
+        now: i64,
+        story_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #10：/storyreview/rewardGroup（WAL op=105）。
+    StoryReviewRewardGroup {
+        uid: String,
+        now: i64,
+        group_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #10：/storyreview/trailReward（WAL op=106）。
+    StoryReviewTrailReward {
+        uid: String,
+        now: i64,
+        group_id: String,
+        reward_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #10：/story/finishStory（WAL op=107）。
+    FinishStory {
+        uid: String,
+        now: i64,
+        story_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -2214,6 +2258,56 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.team_collection_reward(&uid, now, &reward_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::StoryReviewMarkAcceKnown { uid, now, reply } => {
+                let out = worker.story_review_mark_acce_known(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::StoryReviewRead {
+                uid,
+                now,
+                story_id,
+                reply,
+            } => {
+                let out = worker.story_review_read(&uid, now, &story_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::StoryReviewUnlock {
+                uid,
+                now,
+                story_id,
+                reply,
+            } => {
+                let out = worker.story_review_unlock(&uid, now, &story_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::StoryReviewRewardGroup {
+                uid,
+                now,
+                group_id,
+                reply,
+            } => {
+                let out = worker.story_review_reward_group(&uid, now, &group_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::StoryReviewTrailReward {
+                uid,
+                now,
+                group_id,
+                reward_ids,
+                reply,
+            } => {
+                let out = worker.story_review_trail_reward(&uid, now, &group_id, &reward_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::FinishStory {
+                uid,
+                now,
+                story_id,
+                reply,
+            } => {
+                let out = worker.finish_story(&uid, now, &story_id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -3838,6 +3932,74 @@ impl ShardWorker {
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player.team_collection_reward_response(now, reward_id, package.as_deref())
+    }
+
+    /// 模块 #10：/storyreview/markStoryAcceKnown（先写 WAL，再写加速标记；WAL op=102）。
+    fn story_review_mark_acce_known(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::to_vec(&serde_json::json!({})).unwrap_or_default();
+        self.log_record(now, uid, OP_STORY_REVIEW_MARK_ACCE_KNOWN, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.story_review_mark_acce_known_response()
+    }
+
+    /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc；WAL op=103）。
+    fn story_review_read(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "storyId": story_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_STORY_REVIEW_READ, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.story_review_read_response(story_id)
+    }
+
+    /// 模块 #10：/storyreview/unlockStoryByCoin（先写 WAL，再扣碎片解锁；WAL op=104）。
+    fn story_review_unlock(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "storyId": story_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_STORY_REVIEW_UNLOCK_BY_COIN, &payload);
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.story_review_unlock_response(now, story_id)
+    }
+
+    /// 模块 #10：/storyreview/rewardGroup（先写 WAL，再发组奖励；WAL op=105）。
+    fn story_review_reward_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "groupId": group_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_STORY_REVIEW_REWARD_GROUP, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.story_review_reward_group_response(now, group_id, package.as_deref())
+    }
+
+    /// 模块 #10：/storyreview/trailReward（先写 WAL，再发试玩奖励；WAL op=106）。
+    fn story_review_trail_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        group_id: &str,
+        reward_ids: &[String],
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "groupId": group_id, "rewardIdList": reward_ids });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_STORY_REVIEW_TRAIL_REWARD, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.story_review_trail_reward_response(now, group_id, reward_ids, package.as_deref())
+    }
+
+    /// 模块 #10：/story/finishStory（先写 WAL，再写 status.flags；WAL op=107）。
+    fn finish_story(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "storyId": story_id });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_FINISH_STORY, &payload);
+        let package = self.package.clone();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        player.finish_story_response(story_id, package.as_deref())
     }
 
     /// 模块 #8：/quest/getMainlineCache（先写 WAL，再清空主线奖励缓存；WAL op=93）。
@@ -6504,6 +6666,122 @@ fn apply_record(
                 );
             }
         }
+        OP_STORY_REVIEW_MARK_ACCE_KNOWN => {
+            if let Err(err) = dtnext_rules::mark_story_acce_known(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay markStoryAcceKnown failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_STORY_REVIEW_READ => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let story_id = payload
+                .get("storyId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::read_story(state, story_id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay readStory failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_STORY_REVIEW_UNLOCK_BY_COIN => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let story_id = payload
+                .get("storyId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::unlock_story_by_coin(state, record.ts, story_id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay unlockStoryByCoin failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_STORY_REVIEW_REWARD_GROUP => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let group_id = payload
+                .get("groupId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::reward_group(state, package.map(|value| &**value), record.ts, group_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rewardGroup failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_STORY_REVIEW_TRAIL_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let group_id = payload
+                .get("groupId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let reward_ids: Vec<String> = payload
+                .get("rewardIdList")
+                .and_then(serde_json::Value::as_array)
+                .map(|array| {
+                    array
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::trail_reward(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                group_id,
+                &reward_ids,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay trailReward failed; skipping (original request did not apply)"
+                );
+            }
+        }
+        OP_FINISH_STORY => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let story_id = payload
+                .get("storyId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::finish_story(state, package.map(|value| &**value), story_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay finishStory failed; skipping (original request did not apply)"
+                );
+            }
+        }
         OP_SET_PUSH_FLAG => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -8494,6 +8772,103 @@ impl PlayerWorker {
                 &items,
                 part.as_bytes(),
             )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #10：/storyreview/markStoryAcceKnown 的规则处理（只回增量）。
+    fn story_review_mark_acce_known_response(&mut self) -> ShardResult {
+        let changed = dtnext_rules::mark_story_acce_known(&mut self.player)
+            .map_err(ShardError::from)?;
+        tracing::info!(changed, "markStoryAcceKnown");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::storyreview_mark_acce_known_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #10：/storyreview/readStory 的规则处理（readCount + delta）。
+    fn story_review_read_response(&mut self, story_id: &str) -> ShardResult {
+        let read_count = dtnext_rules::read_story(&mut self.player, story_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(story_id, read_count, "readStory");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::storyreview_read_story_body(
+                read_count.unwrap_or(0),
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #10：/storyreview/unlockStoryByCoin 的规则处理（unlockTs + delta）。
+    fn story_review_unlock_response(&mut self, now: i64, story_id: &str) -> ShardResult {
+        let unlock_ts = dtnext_rules::unlock_story_by_coin(&mut self.player, now, story_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(story_id, unlock_ts, "unlockStoryByCoin");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::storyreview_unlock_story_by_coin_body(
+                unlock_ts.unwrap_or(0),
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #10：/storyreview/rewardGroup 的规则处理（items + delta）。
+    fn story_review_reward_group_response(
+        &mut self,
+        now: i64,
+        group_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let items = dtnext_rules::reward_group(&mut self.player, package, now, group_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(group_id, items = items.len(), "rewardGroup");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::storyreview_reward_group_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #10：/storyreview/trailReward 的规则处理（items + delta）。
+    fn story_review_trail_reward_response(
+        &mut self,
+        now: i64,
+        group_id: &str,
+        reward_ids: &[String],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let items =
+            dtnext_rules::trail_reward(&mut self.player, package, now, group_id, reward_ids)
+                .map_err(ShardError::from)?;
+        tracing::info!(group_id, items = items.len(), "trailReward");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::storyreview_trail_reward_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #10：/story/finishStory 的规则处理（items 恒空 + delta）。
+    fn finish_story_response(
+        &mut self,
+        story_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let changed = dtnext_rules::finish_story(&mut self.player, package, story_id)
+            .map_err(ShardError::from)?;
+        tracing::info!(story_id, changed, "finishStory");
+        let items = Self::granted_items_json(&[])?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::story_finish_story_body(&items, part.as_bytes())),
             gzip: false,
         })
     }

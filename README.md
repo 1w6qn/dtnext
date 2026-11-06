@@ -1096,10 +1096,39 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 团队收集「信赖不足」边界用临时规则层探针验证：单一 action4 干员信赖 399 → 空增量且不落标记，400 → 发家具并标记；
   - 端点延迟（release + Node fetch，30 次 p50/p95）：保险库 0.72/1.25 与 0.60/0.77、勋章领取 0.50/0.86、
     自定义布局 0.54/1.04、名片编辑 0.46/0.70、看他人名片 0.37/0.52、签到 0.53/1.15、团队收集 0.47/0.75 ms。
+- 第五十九切片：剧情回顾 5 端点 + 剧情推进 1 端点（storyreview **5/5**、story **1/1**，服务码覆盖 149 → **155/348**）：
+  - 端点：`/storyreview/markStoryAcceKnown`、`/storyreview/readStory`、`/storyreview/unlockStoryByCoin`、
+    `/storyreview/rewardGroup`、`/storyreview/trailReward`、`/story/finishStory`；
+  - 规则层新增 `crates/dtnext-rules/src/story_review.rs`：组 key 推导与参考实现 `_groupKeyOf` 同口径（storyId 本身是组 key →
+    最长 `groupKey_` 前缀 → 首段兜底，`min` 补成 `mini`）；`readStory` 命中组内 story 后 `rc += 1` 并回 readCount；
+    `unlockStoryByCoin` 推入 `{id,uts,rc:0}` 并扣 1 个 `STORY_REVIEW_COIN`（余额不足 400「事相碎片不足」）；
+    `rewardGroup` 以 `rts > 0` 判已领（参考实现 JS 的 `if (group.rts)` 把 `-1` 当真值当已领，属真值判断 bug，
+    这里按「时间戳为正 = 已领取」的意图实现），领取写 `rts=now` 并发放 `story_review_table.StoryReviews[groupId].Rewards`；
+    `trailReward` 从 `story_review_meta_table` 的 `MiniActTrialData.MiniActTrialDataMap[groupId].RewardList` 按请求 id
+    过滤未领项、发放并登记 `trailRewards`；`finishStory` 校验 `story_table.Stories` 后写 `status.flags[storyId]=1`；
+  - shard 新增 6 个可重放 WAL op：`OP_STORY_REVIEW_MARK_ACCE_KNOWN=102`、`OP_STORY_REVIEW_READ=103`、
+    `OP_STORY_REVIEW_UNLOCK_BY_COIN=104`、`OP_STORY_REVIEW_REWARD_GROUP=105`、`OP_STORY_REVIEW_TRAIL_REWARD=106`、
+    `OP_FINISH_STORY=107`；net 6 个 handler 直连分片；响应体带 `readCount` / `unlockTs` / `items` 三形状；
+  - 契约 150 → **156** 端点（6 条 `type_source:"internal"`），生成 6 个 handler / 请求体 / `*_body`，
+    `RESPONSE_COUNT` 143 → **149**；`contract-gen --check` 一致；
+  - 真实存档验证 59 项全绿（真实存档 + 内容包 `7b477ef3…` + 冻结 1700000000；种子把 `STORY_REVIEW_COIN` 设为 3、
+    `knownStoryAcceleration` 清 0）：加速标记写入与幂等；readStory rc 0→1→2 与未知 story 空增量；
+    用 `act13mini_level_act13mini_st01` 解锁 → `unlockTs=1700000000` + 碎片 3→2，重复解锁不扣费、未知组不写；
+    `rewardGroup act13mini`（rts=-1）发 GOLD×5000 + CARD_EXP×5 + MATERIAL×2 且 `rts=1700000000`，重复空增量、未知组空；
+    `trailReward act16mini` 发 CHAR_SKIN + FURN 并登记 2 个 trialRewardId，重复空增量、未知组空；
+    `finishStory` 未读剧情写 flags=1、重复空增量、未知剧情 400；10 种畸形体 400、无 secret 401；
+  - kill -9 后同 WAL 重启（`pending_records=22`，仅 1 条原始请求本应失败的 replay 告警）：17 项重放断言全绿
+    （碎片 2、rc 2、act13mini rts/story、act16mini trailRewards、flags、gold +5000 / CARD_EXP +5 / MATERIAL +2、
+    家具 count 1），重复调用全部空增量；
+  - 端点延迟（release + Node fetch，40 次 p50/p95）：加速标记 1.15/2.79、阅读 1.41/1.78、碎片解锁 1.00/1.35、
+    组奖励 0.95/1.18、试玩奖励 0.95/1.31、完成剧情 0.63/0.93 ms；
+  - **踩坑**：① 状态层把非整数 JSON 落成 Raw 叶子，回顾组对象与 `status.flags` 都必须「整对象读 → 改 → 整路径写回」，
+    子路径写会 `hits a non-object`；② 生成物里的响应体函数带端点前缀（`storyreview_read_story_body` /
+    `story_finish_story_body`），按 `read_story_body` 直写会 E0425。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
-   homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、user 域 11/23、charBuild 18/24（见上）；
+   storyreview 5/5、story 1/1、homeTheme/background/setting/npcAudio/charRotation/online 各自整域完成；quest **9/13**、user 域 11/23、charBuild 18/24（见上）；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**149/348**）。
+  `scripts/contract.ps1 -Report`（**155/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -1743,6 +1772,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第五十六切片（M2：性能，gzip 后端换 zlib-rs）——压缩耗时约 −37%、字节 +5.7%；HTTP 层解压与 identity 逐字节一致；实时 buildingSync p50 1.217 / p99 14.94ms、冻结 56,641 rps
 - [x] 第五十七切片（M2：任务域 9 端点，quest 9/13）——编队/隐藏关/剧情首通/牛关/主线节点奖励/主线缓存/助战列表；契约 131→140 端点、服务码覆盖 130→139；真实存档验证 56 项 + kill -9 后 WAL 重放（pending_records=28）syncData 逐字节一致
 - [x] 第五十八切片（M2：保险库 / 勋章 / 名片 / 签到 / 团队收集 10 端点，reslock 4/4、medal 2/2、businessCard 2/2、user 11/23）——CanReslock 双侧移入移出、勋章四重判定与自定义布局、名片 id 白名单、签到惰性日/月重置、团队收集势力信赖门槛；契约 140→150 端点、服务码覆盖 139→149；真实存档验证 57 项 + kill -9 后 WAL 重放（pending_records=47）与次日惰性重置 10 项
+- [x] 第五十九切片（M2：剧情回顾 5 端点 + 剧情推进 1 端点，storyreview 5/5、story 1/1）——组 key 推导/阅读计数/碎片解锁/组奖励/试玩奖励/剧情 flags；契约 150→156 端点、服务码覆盖 149→155；真实存档验证 59 项 + kill -9 后 WAL 重放（pending_records=22）逐字段一致
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +
   OP_USE_ONE_PRESET_QUEUE + OP_ADD_PRESET_QUEUE/OP_DELETE_PRESET_QUEUE/OP_EDIT_PRESET_QUEUE + OP_CHANGE_BGM/OP_SET_BUILDING_ASSIST +

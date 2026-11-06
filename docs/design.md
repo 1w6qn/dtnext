@@ -1245,6 +1245,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 契约 140 → **150** 端点（`RESPONSE_COUNT` 133 → 143），WAL 新增 
 > `OP_RESLOCK=96` … `OP_TEAM_COLLECTION_REWARD=101` 六个可重放 op。
 
+> 第五十九切片补剧情回顾（storyreview **5/5**）与剧情推进（story **1/1**）。组 key 推导沿用参考实现 `_groupKeyOf`：
+> storyId 本身是组 key → 最长 `groupKey_` 前缀 → 首段兜底（含 `min` 不含 `mini` 时补成 `mini`）。
+> `readStory` 组内 story `rc += 1` 并把新值放进响应 `readCount`（参考实现省略该字段）；`unlockStoryByCoin` 组存在且
+> story 未解锁时推入 `{id,uts:now,rc:0}` 并扣 1 个 `STORY_REVIEW_COIN`（余额不足 400）；`rewardGroup` 以
+> `rts > 0` 判定已领取（参考实现的 `if (group.rts)` 会把默认值 `-1` 当真值，属真值判断 bug，本实现按语义意图取正数），
+> 领取写 `rts=now` 并发 `story_review_table.StoryReviews[groupId].Rewards`；`trailReward` 从
+> `story_review_meta_table` 的 `MiniActTrialData.MiniActTrialDataMap[groupId].RewardList` 里按请求 id 过滤、
+> 跳过已登记 `trailRewards` 的条目后发放并登记；`finishStory` 校验 `story_table.Stories` 后写 `status.flags[storyId]=1`
+> （items 恒空）。奖励统一走 `grant_rewards`，因此 `CHAR` 类型仍按既有策略跳过（未实现干员入队），`PLAYER_AVATAR` 落 inventory。
+> 已知取舍：参考实现在 finishStory 里同步 ODC 教程主题与两个勋章事件，本项目没有事件系统故不做；`readStory` 未命中
+> 组/剧情时按参考实现静默空增量。契约 150 → **156** 端点（`RESPONSE_COUNT` 143 → 149），WAL 新增
+> `OP_STORY_REVIEW_MARK_ACCE_KNOWN=102` … `OP_FINISH_STORY=107` 六个可重放 op（回顾组与 `status.flags` 都按整对象
+> 读改写，避免 Raw 叶子塌陷）。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
