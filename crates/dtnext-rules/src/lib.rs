@@ -41,6 +41,7 @@ pub mod resource_points;
 pub mod room;
 pub mod room_speed;
 pub mod settings;
+pub mod shop;
 pub mod social_profile;
 pub mod social_ops;
 pub mod sp_char;
@@ -227,6 +228,7 @@ pub use trading::{
     TradingAccrual, TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
     DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
 };
+pub use shop::{ShopListKind, ShopTables};
 pub use user_profile::{
     avatar_known, bind_nick_name, buy_ap, change_avatar, change_resume, change_secretary,
     evaluate_nick_name, exchange_diamond_shard, parse_use_item_commands, use_items,

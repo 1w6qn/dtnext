@@ -1414,6 +1414,27 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：completeState 不可信（无凭证/无 battleId 去重）；season.id 不换代（R9，与参考实现一致），
 > 存档 season.id 与当期不一致时 passWithGodCard/slots/canSweep 都不写；layerReward 的「≤best」限制拒绝跨塔补领历史层。
 
+> **第六十九切片（商店只读 16 端点，shop 16/34）**：规则层新建 `dtnext-rules/src/shop.rs`（约 530 行）。
+> 商品静态售卖表不在内容包内：内容包 `shop_client_table` 只有展示/解锁/礼包元数据（14 个容器），在售商品拆在外置
+> `data/shop/*.json`（12 份表，共 392,061 B，随仓库提交；形状取自参考仓库夹具，数值不可信）。`ShopTables::from_dir`
+> 启动期一次加载并由各分片 `Arc` 共享（配置 `shop_path`，缺省 `data/shop`，目录缺失时列表退化空并 warn）。
+> 列表投影公式 = 静态表 + 存档已购合并 + 客户端响应类字段补齐（客户端对缺失字段会 null 解引用）：
+> Low 补 `groupsInfo/shopEndTime/newFlag/type`；High/Classic/Extra 的静态 `goodEndTime` 停留在数据版本当时
+> （实测 19/19、3/3、17/17 全过期），按参考实现 `_keepStaticGoodsOpen` 把 `goodStartTime/goodEndTime` 整体顺移为
+> `now-60 / now+90 天`——只改 end 客户端仍显示负剩余，因为界面按 start+14 天算；REP 把 `availCount` 抬到
+> 存档已购数（`good_REP_1` 460→600），避免客户端算出的剩余数为负；Skin 以 `skin_table.CharSkins` 过滤不存在的
+> skinId、按过滤后顺序重排 `slotId`（注入伪 skinId 验证被丢弃），并补 `gachaGoodList`；GP 补
+> `condtionTriggerGroup/conditionChooseGroup`（客户端原拼写）；Furni 给每个 group 补 `imageList`；Social 合并存档
+> `charPurchase/costSocialPoint`（玩家数据优先）并给缺失 `creditGroup` 补 `creditGroup1`；VoucherSkin 只留
+> `isRedeem` 且皮肤存在的条目（当前数据 0 条）。`getGoodPurchaseState` 按请求 `goodIdMap` 的 7 个桶
+> （LS/HS/ES/CASH/GP/SOCIAL/CLASSIC）逐 goodId 判 `1`/`-1`（存档 shop 分区的 `info[{id,count}]` 命中即 -1，
+> GP 嵌套分档取各档最大 count），未知桶与非法形状忽略。`getCashGoodPurchaseResult` 回 `{result:{info}}`；
+> `checkForbidden` 按真实 CS 契约回 `{gacha:[],shop:[]}`（参考实现的 `{forbidden,reason}` 字段名错，不采用）。
+> 13 个列表端点全部只读：不写存档、不写 WAL、必带空 `playerDataDelta`。契约 207 → **223** 端点、服务码覆盖
+> 222/348（shop 服务码 16/34；余 18 个 buy/decompose/useVoucherSkin 留待写端点切片）。
+> 已知取舍：不实现参考实现的动态自动商品（按卡池生成干员/皮肤商品、跨日/跨月刷新存档），读端点保持无副作用；
+> `shop_client_table` 的礼包元数据暂未参与列表装配；`getSkinGoodList.charIdList` 与参考实现一样忽略。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

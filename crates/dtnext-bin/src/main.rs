@@ -114,6 +114,20 @@ async fn main() -> anyhow::Result<()> {
         );
         None
     };
+    let shop_path = cfg
+        .shop_path
+        .clone()
+        .unwrap_or_else(|| "data/shop".to_string());
+    let shop_path = if std::path::Path::new(&shop_path).is_dir() {
+        tracing::info!(path = %shop_path, "shop static tables configured");
+        Some(std::path::PathBuf::from(shop_path))
+    } else {
+        tracing::warn!(
+            path = %shop_path,
+            "shop static table dir missing; shop lists disabled"
+        );
+        None
+    };
     let options = dtnext_shard::ShardOptions {
         log_dir,
         package,
@@ -121,6 +135,7 @@ async fn main() -> anyhow::Result<()> {
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         specialization_time_zero: cfg.specialization_time_zero,
         voucher_path,
+        shop_dir: shop_path,
     };
     let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
         .context("spawn shard runtime")?;

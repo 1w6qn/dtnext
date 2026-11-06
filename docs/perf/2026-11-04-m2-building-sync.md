@@ -3702,3 +3702,77 @@ kill -9 后同 WAL 重启：`pending_records=51`、stderr 空；`tower` / `tower
 - **内容包 TypeMapping 全错**：/tower/* 的生成映射撞名（HandBookAddon/Act12D6/None），契约必须手写 ClimbTower* 请求/响应类；
   否则 handler 根本进不到 rules 层。
 - **CRLF + cmd 重定向**：Rust 源是 CRLF；PowerShell 直管道会丢 cargo 输出，构建脚本统一 `cmd /c "cargo … > tmp\x.txt 2>&1"`。
+
+## 第六十九切片：商店只读 16 端点（shop 16/34）
+
+### 1. 实现
+
+| 层 | 内容 |
+| --- | --- |
+| rules | 新建 `crates/dtnext-rules/src/shop.rs`（约 530 行）：`ShopTables::from_dir` 加载 `data/shop/*.json` 12 份静态表（392,061 B，从参考仓库复制，形状可信/数值不可信）；`ShopListKind` 13 类列表投影 + `purchase_state` / `cash_purchase_result` / `check_forbidden` |
+| 外部数据 | `data/shop/{Low,High,Classic,Extra,LMTGS,EPGS,Rep,Skin,Cash,GP,Furni,Social}GoodList.json` + `credit-shop-rows.json`（后者未被服务端读取，保留仓库形状） |
+| shard | `ShardOptions.shop_dir`（缺省 None）；`ShardRouter::spawn` 一次性加载并在各分片间 `Arc` 共享；4 个请求变体 `ShopList` / `ShopPurchaseState` / `ShopCashPurchaseResult` / `ShopCheckForbidden` 走 `depot_merged_body` 合并空增量 |
+| net | 16 个 handler 插在 `Handler::GetVoucherDetail` 前；列表端点解析 `Get*GoodListRequest`，skin 传 `charIdList`，purchaseState 传 `goodIdMap` |
+| 配置 | `shop_path`（缺省 `data/shop`；目录缺失 → 列表退化空 + warn） |
+| 契约 | 16 条全部 `type_source: internal`（客户端类型映射对 /shop/* 不可用）；契约 207→**223** 端点、服务码覆盖 222/348；`RESPONSE_COUNT` 185 不变（无 `*_body`，手拼响应） |
+
+### 2. 行为验证（真实存档 + 内容包 7b477ef3… + 冻结 1760000000，78 项全绿）
+
+| 场景 | 结果 |
+| --- | --- |
+| 13 个列表 | 全部 200：Low 28 / High 19 / Classic 3 / Extra 17 / LMTGS 5 / EPGS 48 / REP 20 / Skin 159 / Cash 6 / GP 6 组 / Furni 294 件+15 组 / Social 10 / VoucherSkin 0 |
+| Low | groups/goodList 数组、groupsInfo=[]、shopEndTime=0、newFlag=[]、type=0 |
+| High / Classic | progressGoodList 对象、newFlag=[]；静态窗口 19/19、3/3 顺移到 now-60/now+90d |
+| Extra | lastClick=1737533025（存档 ES.lastClick）；17/17 条窗口顺移 |
+| REP | `good_REP_1` availCount 460→600（已购 600）、`good_REP_19` 保持 12、`good_REP_101` 保持 345（已购 212 < 静态） |
+| Skin | 槽位 1..159 连续、全部带 skinId、gachaGoodList=[]；注入伪 `char_fake#1` 的 fixture 被丢弃且槽位重排 1..160 |
+| Social | charPurchase 3 键（char_198_blackd=6 等）、costSocialPoint=113520（存档覆盖静态）、creditGroup=creditGroup2（静态保留） |
+| GP / Furni | condtionTriggerGroup/conditionChooseGroup=[]、6 组商品保留；294 件商品 + 15 组 imageList 数组 |
+| purchaseState | `{LS:[已购,伪造],REP:[good_REP_1],GP:[GP_L_5]}` → 3 个 -1 + 伪造 id 1；未知桶/非法形状忽略回 `{result:{}}` |
+| checkForbidden / cashResult | `{gacha:[],shop:[]}`；`{result:{info:[]}}` |
+| 增量 | 16 端点 `playerDataDelta` 均为 `{"modified":{},"deleted":{}}` |
+| 负例 | 16 端点畸形体 400、无 secret 401；skin 的 charIdList 非数组 400 |
+| 只读性 | 16 端点前后 WAL 66→66 字节（无写入） |
+
+### 3. 崩溃重放
+
+kill -9 后同 WAL 重启：`pending_records=6`、stderr 空；`shop` 分区 34,587 字节与重启前逐字节一致
+（读端点不写 WAL，重放只重建 seed 的 checkpoint 记录）。
+
+### 4. 延迟（release，40 次/端点）
+
+| 端点 | p50 | p95 | 响应字节 |
+| --- | --- | --- | --- |
+| /shop/getLowGoodList | 1.11ms | 2.75ms | 6,320 |
+| /shop/getHighGoodList | 1.91ms | 3.16ms | 32,144 |
+| /shop/getClassicGoodList | 1.02ms | 2.35ms | 5,642 |
+| /shop/getExtraGoodList | 0.94ms | 1.24ms | 4,674 |
+| /shop/getLMTGSGoodList | 0.70ms | 1.01ms | 1,281 |
+| /shop/getEPGSGoodList | 1.08ms | 1.49ms | 7,642 |
+| /shop/getRepGoodList | 1.87ms | 2.88ms | 3,221 |
+| /shop/getSkinGoodList | 2.58ms | 3.60ms | 41,275 |
+| /shop/getCashGoodList | 0.80ms | 1.02ms | 670 |
+| /shop/getGPGoodList | 1.34ms | 1.57ms | 17,500 |
+| /shop/getFurniGoodList | 3.15ms | 4.29ms | 88,644 |
+| /shop/getSocialGoodList | 1.25ms | 1.97ms | 2,020 |
+| /shop/getVoucherSkinGoodList | 2.13ms | 4.62ms | 62 |
+| /shop/getGoodPurchaseState | 1.03ms | 3.00ms | 60 |
+| /shop/getCashGoodPurchaseResult | 0.46ms | 0.79ms | 69 |
+| /shop/checkForbidden | 0.39ms | 0.71ms | 69 |
+
+Furni/Skin 的耗时大头是 `serde_json::Value` 深拷贝 + 编码（88KB/41KB 响应），与内容包无关；16 端点均无缓存，
+静态表已在启动期解析完，单次只是 clone + 局部修补。
+
+### 5. 取舍与教训
+
+- **静态商品不在内容包里**：`shop_client_table` 只描述展示/解锁/礼包，在售商品在参考仓库的 `data/shop/*.json`；
+  先确认这一点再动手，否则会去内容包里找一个不存在的表。
+- **只补 `goodEndTime` 不够**：客户端「限时贩卖」剩余时间按 `goodStartTime + 14 天` 反推，
+  只顺移 end 仍显示负剩余并禁买——参考实现 `_keepStaticGoodsOpen` 同时改写 start/end，实测三个列表全过期。
+- **REP 剩余数会变负**：客户端 `RemainCount = availCount - 已购`，静态 availCount 是数据版本当时的快照，
+  必须抬到 max(静态, 已购)，否则已购玩家看到负数、购买按钮异常。
+- **参考实现的字段名不可全信**：`checkForbidden` 的真实 CS 响应是 `PlayerCheckForbiddenResult{gacha:[],shop:[]}`，
+  参考实现回 `{forbidden,reason}`——按客户端契约写，不按参考实现抄。
+- **service-code 大小写**：客户端路径是 `/shop/getRepGoodList`（小写 ep），参考实现写 `getREPGoodList`；契约清单以客户端为准。
+- **读端点保持无副作用**：参考实现会在读列表时做跨日/跨月刷新并写存档，本实现把刷新留给写端点/后台任务，
+  读请求只投影；代价是需要写端点切片补刷新语义（已记录为已知缺口）。
