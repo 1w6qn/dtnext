@@ -1,0 +1,1317 @@
+//! 高级寻访（headhunting）：/gacha/advancedGacha、/gacha/tenAdvancedGacha、
+//! /gacha/getPoolDetail、/gacha/choosePoolUp、/gacha/getFreeChar。
+//!
+//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/gacha/（logic.ts + gacha.ts +
+//! limit-gacha.ts + kernel/util/gacha-up-list.ts）：
+//! - 消耗：单抽 Diamond→合成玉 600（BOOT 池 380）/ 单抽券 / 限定免费次数 / 道具；
+//!   十连 Diamond→6000（BOOT 3800）/ 十连券 / 单抽券×10 / 中坚券 / 组合券或道具列表。
+//!   先校验余额再扣费，非法券种与空消耗一律 400（防免费抽）。
+//! - 概率：六星基础 = 详情 availCharInfo 中 rarityRank=5 的 totalPercent（0.02）；
+//!   连续 50 抽未出六星后每抽 +2%；一次性五星保底在累计抽数恰达 maxCnt（默认 10）、
+//!   保底仍可用（avail）且本次未出五星及以上时升到五★。
+//! - 保底账本：官方字段 gacha.normal[poolId].{cnt,maxCnt,rarity,avail} 保留原义
+//!   （cnt 为累计抽数、只增不减；avail 为一次性五星保底是否可用）；
+//!   DN 扩展字段 nonHit 记录「连续未出六星抽数」——官方由账号服务单独存放，
+//!   私服随档存进同一对象（与 freeDay 一样属于文档化的扩展字段）。
+//! - 新手池（BOOT_*）：gacha.newbee.{openFlag,cnt,poolId}，gachaTimes（官方 21）次上限，
+//!   最后一抽强制六星；换池重新起算。
+//! - 限定池：gacha.limit[poolId].{leastFree,poolCnt,recruitedFreeChar}；leastFree 按自然日
+//!   从 freeGacha 表刷新（DN 扩展 freeDay 记日序）；每次抽卡 poolCnt+1；累计 300 抽后可领
+//!   当期 UP 六星一次（getFreeChar），领取不入保底计数。
+//! - 定选（SINGLE）：gacha.single[poolId].{singleEnsureCnt,singleEnsureUse,singleEnsureChar}；
+//!   150 抽必得第一名 UP 六星、300 抽必得第二名；提前抽到 UP 六星即清零重计。
+//! - 自选池：choosePoolUp 写 gacha[子结构][poolId].upChar（字典 {稀有度:干员[]}）；
+//!   抽卡时该稀有度只从自选里出，getPoolDetail 把它合进 upCharInfo.perCharList。
+//! - 详情：详情表按 character_table 过滤掉当前版本不存在的干员；缺详情的池回退到
+//!   「首个结构完整的详情」（UP 列表清空），并统一补 gachaObjGroups=null 供客户端解析。
+
+use std::collections::HashMap;
+use std::fmt;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Map, Value};
+
+use crate::char_grant::{grant_char, CharGetOutcome};
+use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::grant::{grant_rewards, RewardBundle};
+use crate::item::{deduct, item_type_name, status_field};
+use crate::RuleError;
+
+/// 内容包内的寻访表名与根类名。
+pub const GACHA_TABLE: &str = "gacha_table";
+/// 内容包内的规则类型枚举。
+pub const RULE_TYPE_ENUM: &str = "enum__Torappu_GachaRuleType";
+/// 详情表的默认相对路径（相对服务器工作目录）。
+pub const GACHA_DETAIL_FILE: &str = "data/gacha/gacha_detail_table.json";
+
+/// 合成玉道具 id（Diamond 抽卡消耗）。
+const DIAMOND_SHARD_ID: &str = "4003";
+/// 限定池 300 抽赠送门槛。
+const LIMIT_FREE_THRESHOLD: i64 = 300;
+/// 一次性五星保底默认抽数。
+const DEFAULT_MAX_CNT: i64 = 10;
+/// 六星稀有度下标。
+const SIX_STAR: i64 = 5;
+/// 五星稀有度下标。
+const FIVE_STAR: i64 = 4;
+/// 自选池兜底 UP 概率档（详情无静态 UP 时）。
+const DEFAULT_UP_PERCENT: f64 = 0.35;
+/// 抽卡类型枚举（对照客户端 GachaType）。
+pub mod gacha_type {
+    /// 合成玉。
+    pub const DIAMOND: i64 = 0;
+    /// 单抽券。
+    pub const SINGLE_TICKET: i64 = 1;
+    /// 十连券。
+    pub const TEN_TICKET: i64 = 2;
+    /// 限定池免费寻访次数。
+    pub const LIMIT_SINGLE: i64 = 3;
+    /// 使用道具。
+    pub const USE_ITEM: i64 = 4;
+    /// 单抽券×10 当十连。
+    pub const TEN_SINGLE_TKT: i64 = 5;
+    /// 中坚单抽券。
+    pub const CLASSIC_SINGLE: i64 = 6;
+    /// 中坚十连券。
+    pub const CLASSIC_TEN: i64 = 7;
+    /// 中坚单抽券×10 当十连。
+    pub const CLASSIC_TEN_SINGLE: i64 = 8;
+    /// 组合券十连（消耗 itemList）。
+    pub const COMBINE_TEN: i64 = 9;
+}
+
+/// 一个卡池的静态配置。
+#[derive(Debug, Clone)]
+pub struct PoolInfo {
+    pub pool_id: String,
+    /// 规则类型名（NORMAL/LIMITED/SINGLE/...；新手池恒 NEWBEE）。
+    pub rule_type: String,
+    pub open_time: i64,
+    pub end_time: i64,
+    /// 限定池凭证 id（LIMITED 每次抽卡附带 1 张）。
+    pub lmtgsid: String,
+    /// 新手池价格（合成玉）；非新手池为 0。
+    pub price: i64,
+    /// 新手池总次数；非新手池为 0。
+    pub times: i64,
+}
+
+/// freeGacha 表的一行（限定池每日免费次数）。
+#[derive(Debug, Clone, Copy)]
+pub struct FreeEntry {
+    pub open_time: i64,
+    pub end_time: i64,
+    pub count: i64,
+}
+
+/// 寻访静态表（卡池配置 + 详情表）。进程内只读，由分片 Arc 共享。
+pub struct GachaTables {
+    pools: HashMap<String, PoolInfo>,
+    free: HashMap<String, FreeEntry>,
+    details: Map<String, Value>,
+    fallback: Option<Value>,
+}
+
+impl fmt::Debug for GachaTables {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GachaTables")
+            .field("pools", &self.pools.len())
+            .field("free", &self.free.len())
+            .field("details", &self.details.len())
+            .field("has_fallback", &self.fallback.is_some())
+            .finish()
+    }
+}
+
+impl GachaTables {
+    /// 从内容包读卡池配置；详情表从 detail_path 读（缺文件则只有回退能力）。
+    pub fn load(package: &Package, detail_path: Option<&Path>) -> Self {
+        let mut pools: HashMap<String, PoolInfo> = HashMap::new();
+        if let Some(keys) = package.keys(GACHA_TABLE, "GachaPoolClient") {
+            for pool_id in keys {
+                let Some(rec) = package.record(GACHA_TABLE, "GachaPoolClient", &pool_id) else {
+                    continue;
+                };
+                let rule_type = match rec.i64("GachaRuleType").unwrap_or(0) {
+                    0 => "NORMAL".to_string(),
+                    value => package
+                        .enum_name(RULE_TYPE_ENUM, value)
+                        .unwrap_or("NORMAL")
+                        .to_string(),
+                };
+                pools.insert(
+                    pool_id.clone(),
+                    PoolInfo {
+                        pool_id,
+                        rule_type,
+                        open_time: rec.i64("OpenTime").unwrap_or(0),
+                        end_time: rec.i64("EndTime").unwrap_or(0),
+                        lmtgsid: rec.str("LMTGSID").unwrap_or("").to_string(),
+                        price: 0,
+                        times: 0,
+                    },
+                );
+            }
+        }
+        if let Some(keys) = package.keys(GACHA_TABLE, "NewbeeGachaPoolClient") {
+            for pool_id in keys {
+                let Some(rec) = package.record(GACHA_TABLE, "NewbeeGachaPoolClient", &pool_id)
+                else {
+                    continue;
+                };
+                pools.insert(
+                    pool_id.clone(),
+                    PoolInfo {
+                        pool_id,
+                        rule_type: "NEWBEE".to_string(),
+                        open_time: 0,
+                        end_time: 0,
+                        lmtgsid: String::new(),
+                        price: rec.i64("GachaPrice").unwrap_or(380),
+                        times: rec.i64("GachaTimes").unwrap_or(21),
+                    },
+                );
+            }
+        }
+        let mut free = HashMap::new();
+        if let Some(keys) = package.keys(GACHA_TABLE, "FreeGacha") {
+            for pool_id in keys {
+                let Some(rec) = package.record(GACHA_TABLE, "FreeGacha", &pool_id) else {
+                    continue;
+                };
+                free.insert(
+                    pool_id,
+                    FreeEntry {
+                        open_time: rec.i64("OpenTime").unwrap_or(0),
+                        end_time: rec.i64("EndTime").unwrap_or(0),
+                        count: rec.i64("FreeCount").unwrap_or(0),
+                    },
+                );
+            }
+        }
+        let mut details = Map::new();
+        if let Some(path) = detail_path {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(root) = serde_json::from_str::<Value>(&text) {
+                    if let Some(map) = root.get("details").and_then(Value::as_object) {
+                        for (pool_id, detail) in map {
+                            let mut detail = detail.clone();
+                            filter_detail(package, &mut detail);
+                            if has_avail(&detail) {
+                                details.insert(pool_id.clone(), detail);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let fallback = details.values().find(|detail| has_avail(detail)).cloned().map(|mut detail| {
+            if let Some(info) = detail.get_mut("upCharInfo") {
+                if let Some(object) = info.as_object_mut() {
+                    object.insert("perCharList".to_string(), Value::Array(Vec::new()));
+                }
+            }
+            detail["limitedChar"] = Value::Array(Vec::new());
+            detail["weightUpCharInfoList"] = Value::Array(Vec::new());
+            detail
+        });
+        Self {
+            pools,
+            free,
+            details,
+            fallback,
+        }
+    }
+
+    pub fn pool(&self, pool_id: &str) -> Option<&PoolInfo> {
+        self.pools.get(pool_id)
+    }
+
+    pub fn pool_count(&self) -> usize {
+        self.pools.len()
+    }
+
+    pub fn detail_count(&self) -> usize {
+        self.details.len()
+    }
+
+    /// 取详情（缺详情回退通用池）；没有任何详情数据时返回 None。
+    pub fn detail(&self, pool_id: &str) -> Option<&Value> {
+        self.details
+            .get(pool_id)
+            .or(self.fallback.as_ref())
+    }
+
+    /// 考虑玩家自选 UP 后某稀有度的候选列表（getPoolDetail 与抽卡共用）。
+    pub fn up_list(&self, state: &mut PlayerState, rule_type: &str, pool_id: &str, rank: i64) -> Vec<String> {
+        let mut list: Vec<String> = Vec::new();
+        if let Some(detail) = self.detail(pool_id) {
+            if let Some(entry) = per_char_entry(detail, rank) {
+                list = string_list(entry.get("charIdList"));
+            }
+        }
+        if let Some(up) = player_up(state, rule_type, pool_id) {
+            let chosen = up_for_rank(&up, rank);
+            if !chosen.is_empty() {
+                list = chosen;
+            }
+        }
+        list
+    }
+}
+
+/// 详情是否含可用稀有度列表。
+fn has_avail(detail: &Value) -> bool {
+    detail
+        .get("availCharInfo")
+        .and_then(|value| value.get("perAvailList"))
+        .and_then(Value::as_array)
+        .map(|list| list.iter().any(|entry| !string_list(entry.get("charIdList")).is_empty()))
+        .unwrap_or(false)
+}
+
+/// 按当前内容包过滤详情里不存在的干员（版本差会让池里残留已删除干员）。
+fn filter_detail(package: &Package, detail: &mut Value) {
+    if let Some(list) = detail
+        .get_mut("availCharInfo")
+        .and_then(|value| value.get_mut("perAvailList"))
+        .and_then(Value::as_array_mut)
+    {
+        list.retain_mut(|entry| {
+            if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
+                ids.retain(|id| id.as_str().map(|id| char_exists(package, id)).unwrap_or(false));
+                !ids.is_empty()
+            } else {
+                false
+            }
+        });
+    }
+    if let Some(list) = detail
+        .get_mut("upCharInfo")
+        .and_then(|value| value.get_mut("perCharList"))
+        .and_then(Value::as_array_mut)
+    {
+        list.retain_mut(|entry| {
+            if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
+                ids.retain(|id| id.as_str().map(|id| char_exists(package, id)).unwrap_or(false));
+                !ids.is_empty()
+            } else {
+                false
+            }
+        });
+    }
+    if let Some(list) = detail.get_mut("limitedChar").and_then(Value::as_array_mut) {
+        list.retain(|id| id.as_str().map(|id| char_exists(package, id)).unwrap_or(false));
+    }
+    if let Some(list) = detail
+        .get_mut("weightUpCharInfoList")
+        .and_then(Value::as_array_mut)
+    {
+        list.retain(|entry| {
+            entry
+                .get("charId")
+                .and_then(Value::as_str)
+                .map(|id| char_exists(package, id))
+                .unwrap_or(false)
+        });
+    }
+}
+
+/// 干员是否在当前内容包里。
+pub fn char_exists(package: &Package, char_id: &str) -> bool {
+    package
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        .is_some()
+}
+
+/// 干员稀有度（0..5）。
+pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
+    package
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        .and_then(|record| record.i64("Rarity"))
+}
+
+/// JSON 字符串数组 → Vec<String>（忽略非字符串项）。
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|text| text.to_string()))
+                .filter(|text| !text.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 详情 availCharInfo.perAvailList 中某稀有度的条目。
+fn avail_entry(detail: &Value, rank: i64) -> Option<&Value> {
+    detail
+        .get("availCharInfo")?
+        .get("perAvailList")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("rarityRank").and_then(Value::as_i64) == Some(rank))
+}
+
+/// 详情 upCharInfo.perCharList 中某稀有度的条目。
+fn per_char_entry(detail: &Value, rank: i64) -> Option<&Value> {
+    detail
+        .get("upCharInfo")?
+        .get("perCharList")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("rarityRank").and_then(Value::as_i64) == Some(rank))
+}
+
+/// 详情某稀有度的候选干员列表（不含 UP）。
+fn avail_chars(detail: &Value, rank: i64) -> Vec<String> {
+    avail_entry(detail, rank)
+        .map(|entry| string_list(entry.get("charIdList")))
+        .unwrap_or_default()
+}
+
+/// 详情全部稀有度及其权重（totalPercent）。
+fn rank_weights(detail: &Value) -> Vec<(i64, f64)> {
+    detail
+        .get("availCharInfo")
+        .and_then(|value| value.get("perAvailList"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|entry| {
+                    let rank = entry.get("rarityRank").and_then(Value::as_i64)?;
+                    let weight = entry
+                        .get("totalPercent")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    Some((rank, weight))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 详情六星基础概率。
+fn base_six_rate(detail: &Value) -> f64 {
+    avail_entry(detail, SIX_STAR)
+        .and_then(|entry| entry.get("totalPercent"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.02)
+}
+
+/// 规则类型 → 玩家存档 gacha 子结构名。
+pub fn rule_container(rule_type: &str) -> &'static str {
+    match rule_type {
+        "ATTAIN" => "attain",
+        "LIMITED" => "limit",
+        "SINGLE" => "single",
+        "CLASSIC" | "CLASSIC_ATTAIN" => "classic",
+        "CLASSIC_DOUBLE" => "doubleGacha",
+        "FESCLASSIC" => "fesClassic",
+        "SPECIAL" => "special",
+        "BACKFLOW" => "backflow",
+        "DOUBLE" => "double",
+        "NEWBEE" => "newbee",
+        "LINKAGE" => "linkage",
+        _ => "normal",
+    }
+}
+
+/// 读取玩家的自选 UP 原值（gacha[子结构][poolId].upChar）。
+fn player_up(state: &mut PlayerState, rule_type: &str, pool_id: &str) -> Option<Value> {
+    let container = rule_container(rule_type);
+    state.get(&["gacha", container, pool_id, "upChar"])
+}
+
+/// 自选 UP 字典中某稀有度的干员列表（兼容字典 / 数组 / 单字符串三种形态）。
+pub fn up_for_rank(up: &Value, rank: i64) -> Vec<String> {
+    match up {
+        Value::Object(map) => {
+            let key = rank.to_string();
+            map.get(&key)
+                .map(|value| string_list(Some(value)))
+                .unwrap_or_default()
+        }
+        Value::Array(_) | Value::String(_) => string_list(Some(up)),
+        _ => Vec::new(),
+    }
+}
+
+/// 自选 UP 字典里出现的全部干员 id（校验用）。
+fn up_all_chars(up: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    match up {
+        Value::Object(map) => {
+            for value in map.values() {
+                out.extend(string_list(Some(value)));
+            }
+        }
+        _ => out.extend(string_list(Some(up))),
+    }
+    out
+}
+
+
+/// 抽卡前的保底状态快照（官方字段 + DN 扩展 nonHit）。
+#[derive(Debug, Clone, Copy)]
+struct PityState {
+    /// 累计抽数（官方字段，只增不减）。
+    cnt: i64,
+    /// 一次性五星保底点。
+    max_cnt: i64,
+    /// 一次性五星保底是否仍可用。
+    avail: bool,
+    /// 连续未出六星抽数（DN 扩展，官方在账号侧）。
+    non_hit: i64,
+}
+
+fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
+    PityState {
+        cnt: state
+            .get_i64(&["gacha", "normal", pool_id, "cnt"])
+            .unwrap_or(0),
+        max_cnt: state
+            .get_i64(&["gacha", "normal", pool_id, "maxCnt"])
+            .unwrap_or(DEFAULT_MAX_CNT),
+        avail: state
+            .get(&["gacha", "normal", pool_id, "avail"])
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true),
+        non_hit: state
+            .get_i64(&["gacha", "normal", pool_id, "nonHit"])
+            .unwrap_or(0),
+    }
+}
+
+fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Result<(), RuleError> {
+    // 首次抽卡补齐官方结构（rarity 由客户端用于展示，保持 4 起）。
+    // 注意：不要整对象写入（对象值会落成 Raw 叶子，后续子路径写入会报
+    // "hits a non-object"），逐字段写入让 set_at 自动补建中间对象。
+    if !state.contains(&["gacha", "normal", pool_id]) {
+        state.set_i64(&["gacha", "normal", pool_id, "cnt"], 0)?;
+        state.set_i64(&["gacha", "normal", pool_id, "maxCnt"], pity.max_cnt)?;
+        state.set_i64(&["gacha", "normal", pool_id, "rarity"], FIVE_STAR)?;
+        state.set_value(
+            &["gacha", "normal", pool_id, "avail"],
+            Value::Bool(pity.avail),
+        )?;
+        state.set_i64(&["gacha", "normal", pool_id, "nonHit"], pity.non_hit)?;
+    }
+    state.set_i64(&["gacha", "normal", pool_id, "cnt"], pity.cnt)?;
+    state.set_i64(&["gacha", "normal", pool_id, "nonHit"], pity.non_hit)?;
+    state.set_value(
+        &["gacha", "normal", pool_id, "avail"],
+        Value::Bool(pity.avail),
+    )?;
+    Ok(())
+}
+
+/// 新手池本次抽卡前的账本视图（换池视为重新起算）。
+fn newbee_cnt(state: &mut PlayerState, pool_id: &str) -> i64 {
+    if state
+        .get_str(&["gacha", "newbee", "poolId"])
+        .as_deref()
+        == Some(pool_id)
+    {
+        state.get_i64(&["gacha", "newbee", "cnt"]).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// 新手池次数上限校验（在扣费与抽取之前）。
+fn assert_newbee_quota(
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    count: i64,
+) -> Result<(), RuleError> {
+    if pool.rule_type != "NEWBEE" || pool.times <= 0 {
+        return Ok(());
+    }
+    let used = newbee_cnt(state, &pool.pool_id);
+    if used + count > pool.times {
+        return Err(RuleError::bad_request(format!(
+            "新手池抽取次数已用完（{used}/{}）",
+            pool.times
+        )));
+    }
+    Ok(())
+}
+
+/// 新手池第 n 抽的账本推进；返回是否强制六星。
+fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> Result<bool, RuleError> {
+    if pool.rule_type != "NEWBEE" {
+        return Ok(false);
+    }
+    let used = newbee_cnt(state, &pool.pool_id);
+    let next = used + 1;
+    let limit = pool.times.max(0);
+    state.set_value(
+        &["gacha", "newbee", "poolId"],
+        Value::String(pool.pool_id.clone()),
+    )?;
+    state.set_i64(&["gacha", "newbee", "cnt"], next)?;
+    let last = limit > 0 && next >= limit;
+    state.set_i64(&["gacha", "newbee", "openFlag"], if last { 0 } else { 1 })?;
+    Ok(last)
+}
+
+/// 定选（SINGLE）保底推进：返回本次强塞的干员（150 抽第一名 UP、300 抽第二名）。
+fn advance_single(
+    state: &mut PlayerState,
+    tables: &GachaTables,
+    pool: &PoolInfo,
+) -> Result<Option<String>, RuleError> {
+    if pool.rule_type != "SINGLE" {
+        return Ok(None);
+    }
+    let up_five = tables.up_list(state, "SINGLE", &pool.pool_id, SIX_STAR);
+    let cnt = state
+        .get_i64(&["gacha", "single", &pool.pool_id, "singleEnsureCnt"])
+        .unwrap_or(0)
+        + 1;
+    state.set_i64(
+        &["gacha", "single", &pool.pool_id, "singleEnsureCnt"],
+        cnt,
+    )?;
+    let record_char = state
+        .get_str(&["gacha", "single", &pool.pool_id, "singleEnsureChar"])
+        .unwrap_or_default();
+    let ensure = if cnt >= LIMIT_FREE_THRESHOLD {
+        Some(
+            up_five
+                .get(1)
+                .or_else(|| up_five.first())
+                .cloned()
+                .unwrap_or(record_char),
+        )
+    } else if cnt >= 150 {
+        Some(up_five.first().cloned().unwrap_or(record_char))
+    } else {
+        None
+    };
+    if let Some(char_id) = ensure.as_deref().filter(|value| !value.is_empty()) {
+        state.set_value(
+            &["gacha", "single", &pool.pool_id, "singleEnsureChar"],
+            Value::String(char_id.to_string()),
+        )?;
+        state.set_value(
+            &["gacha", "single", &pool.pool_id, "singleEnsureUse"],
+            Value::Bool(true),
+        )?;
+    }
+    Ok(ensure.filter(|value| !value.is_empty()))
+}
+
+/// 抽到定选 UP 六星后把 150/300 计数清零重计。
+fn reset_single_if_up(
+    state: &mut PlayerState,
+    tables: &GachaTables,
+    pool: &PoolInfo,
+    char_id: &str,
+) -> Result<(), RuleError> {
+    if pool.rule_type != "SINGLE" {
+        return Ok(());
+    }
+    let up_five = tables.up_list(state, "SINGLE", &pool.pool_id, SIX_STAR);
+    if !up_five.iter().any(|id| id == char_id) {
+        return Ok(());
+    }
+    state.set_i64(&["gacha", "single", &pool.pool_id, "singleEnsureCnt"], 0)?;
+    state.set_value(
+        &["gacha", "single", &pool.pool_id, "singleEnsureUse"],
+        Value::Bool(false),
+    )?;
+    Ok(())
+}
+
+/// 限定池每日免费次数刷新（leastFree 按自然日重置；DN 扩展 freeDay 记日序）。
+fn refresh_limit_free(
+    state: &mut PlayerState,
+    tables: &GachaTables,
+    pool_id: &str,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let Some(free) = tables.free.get(pool_id) else {
+        return Ok(false);
+    };
+    let day = now.div_euclid(86_400);
+    if state.get_i64(&["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
+        return Ok(false);
+    }
+    let count = if free.count > 0 && now >= free.open_time && now <= free.end_time {
+        free.count
+    } else {
+        0
+    };
+    state.set_i64(&["gacha", "limit", pool_id, "freeDay"], day)?;
+    state.set_i64(&["gacha", "limit", pool_id, "leastFree"], count)?;
+    Ok(true)
+}
+
+/// 限定池累计抽数 +1（300 抽赠送判定用）。
+fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> Result<(), RuleError> {
+    let cnt = state
+        .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
+        .unwrap_or(0)
+        + 1;
+    state.set_i64(&["gacha", "limit", pool_id, "poolCnt"], cnt)?;
+    Ok(())
+}
+
+/// 确定性随机源（splitmix64；与公开招募同口径）。
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    fn new() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|value| value.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        let pid = std::process::id() as u64;
+        Self {
+            state: nanos ^ (pid << 32) ^ 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// [0,1) 均匀随机数。
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn bounded(&mut self, bound: usize) -> usize {
+        if bound == 0 {
+            return 0;
+        }
+        (self.next_u64() % bound as u64) as usize
+    }
+
+    fn pick<'a>(&mut self, items: &'a [String]) -> Option<&'a String> {
+        if items.is_empty() {
+            return None;
+        }
+        items.get(self.bounded(items.len()))
+    }
+
+    fn weighted(&mut self, weights: &[(i64, f64)]) -> i64 {
+        let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
+        let mut point = self.next_f64() * total;
+        for (key, weight) in weights {
+            if point < *weight {
+                return *key;
+            }
+            point -= *weight;
+        }
+        weights.last().map(|(key, _)| *key).unwrap_or(FIVE_STAR)
+    }
+}
+
+/// 按保底状态摇一次稀有度。
+fn roll_rank(rng: &mut Rng, detail: &Value, pity: &PityState) -> i64 {
+    let per6 = base_six_rate(detail)
+        + if pity.non_hit < 49 {
+            0.0
+        } else {
+            (pity.non_hit - 49) as f64 * 0.02
+        };
+    let next_cnt = pity.cnt + 1;
+    if rng.next_f64() <= per6 {
+        return SIX_STAR;
+    }
+    let weights = rank_weights(detail);
+    let picked = if weights.is_empty() {
+        FIVE_STAR
+    } else {
+        rng.weighted(&weights)
+    };
+    if picked < FIVE_STAR && next_cnt == pity.max_cnt && pity.avail {
+        FIVE_STAR
+    } else {
+        picked
+    }
+}
+
+/// 在某稀有度里选一名干员：自选 > 静态 UP 概率档 > 全池（weightUp 扩权 4 份）。
+fn choose_char(
+    rng: &mut Rng,
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    rank: i64,
+    ensure: Option<&str>,
+) -> Result<String, RuleError> {
+    if let Some(char_id) = ensure.filter(|value| !value.is_empty()) {
+        return Ok(char_id.to_string());
+    }
+    let detail = tables
+        .detail(&pool.pool_id)
+        .ok_or_else(|| RuleError::internal("卡池详情数据未加载"))?;
+    let self_ups = {
+        let mut list: Vec<String> = Vec::new();
+        if let Some(up) = player_up(state, &pool.rule_type, &pool.pool_id) {
+            list = up_for_rank(&up, rank)
+                .into_iter()
+                .filter(|id| {
+                    char_exists_by_detail(detail, id)
+                        || avail_chars(detail, rank).iter().any(|item| item == id)
+                })
+                .collect();
+        }
+        list
+    };
+    if !self_ups.is_empty() {
+        return rng
+            .pick(&self_ups)
+            .cloned()
+            .ok_or_else(|| RuleError::internal("自选 UP 列表为空"));
+    }
+    let static_entry = per_char_entry(detail, rank);
+    let candidates: Vec<String> = if let Some(entry) = static_entry {
+        let percent = entry
+            .get("percent")
+            .and_then(Value::as_f64)
+            .unwrap_or(DEFAULT_UP_PERCENT);
+        let count = entry.get("count").and_then(Value::as_i64).unwrap_or(1);
+        if rng.next_f64() < percent * count as f64 {
+            string_list(entry.get("charIdList"))
+        } else {
+            let up_set: Vec<String> = string_list(entry.get("charIdList"));
+            let mut list = avail_chars(detail, rank);
+            if let Some(weights) = detail
+                .get("weightUpCharInfoList")
+                .and_then(Value::as_array)
+            {
+                for extra in weights {
+                    if extra.get("rarityRank").and_then(Value::as_i64) != Some(rank) {
+                        continue;
+                    }
+                    if let Some(char_id) = extra.get("charId").and_then(Value::as_str) {
+                        list.extend(std::iter::repeat(char_id.to_string()).take(4));
+                    }
+                }
+            }
+            list.retain(|char_id| !up_set.contains(char_id));
+            list
+        }
+    } else {
+        avail_chars(detail, rank)
+    };
+    rng.pick(&candidates)
+        .cloned()
+        .ok_or_else(|| RuleError::internal(format!("卡池 {} 稀有度 {rank} 没有可用干员", pool.pool_id)))
+}
+
+/// 干员是否出现在详情的任意稀有度列表里（自选校验用，避免额外记录查询）。
+fn char_exists_by_detail(detail: &Value, char_id: &str) -> bool {
+    detail
+        .get("availCharInfo")
+        .and_then(|value| value.get("perAvailList"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter().any(|entry| {
+                entry
+                    .get("charIdList")
+                    .and_then(Value::as_array)
+                    .map(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// 扣费项。
+#[derive(Debug, Clone)]
+struct Cost {
+    id: String,
+    ty: String,
+    count: i64,
+}
+
+impl Cost {
+    fn new(id: impl Into<String>, ty: impl Into<String>, count: i64) -> Self {
+        Self {
+            id: id.into(),
+            ty: ty.into(),
+            count,
+        }
+    }
+
+    fn is_free(&self) -> bool {
+        self.ty == "LIMITED_FREE_GACHA"
+    }
+}
+
+/// 把 useTkt + itemId/itemList 解析为扣费项（非法券种/空消耗 → 400）。
+fn resolve_cost(
+    package: &Package,
+    pool: &PoolInfo,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    item_list: &[(String, i64)],
+    ten: bool,
+) -> Result<Vec<Cost>, RuleError> {
+    if ten {
+        match use_tkt {
+            gacha_type::DIAMOND => {
+                let amount = if pool.price > 0 { pool.price * 10 } else { 6000 };
+                Ok(vec![Cost::new(DIAMOND_SHARD_ID, "DIAMOND_SHD", amount)])
+            }
+            gacha_type::TEN_TICKET => Ok(vec![Cost::new("TKT_GACHA_10", "TKT_GACHA_10", 1)]),
+            gacha_type::TEN_SINGLE_TKT => Ok(vec![Cost::new("TKT_GACHA", "TKT_GACHA", 10)]),
+            gacha_type::CLASSIC_TEN => Ok(vec![Cost::new(
+                "CLASSIC_TKT_GACHA_10",
+                "CLASSIC_TKT_GACHA_10",
+                1,
+            )]),
+            gacha_type::CLASSIC_TEN_SINGLE => Ok(vec![Cost::new(
+                "CLASSIC_TKT_GACHA",
+                "CLASSIC_TKT_GACHA",
+                10,
+            )]),
+            gacha_type::COMBINE_TEN | gacha_type::USE_ITEM => {
+                if item_list.is_empty() {
+                    return Err(RuleError::bad_request(
+                        "使用组合券或道具十连时必须提供 itemList",
+                    ));
+                }
+                let mut costs = Vec::new();
+                for (id, count) in item_list {
+                    costs.push(item_cost(package, id, *count)?);
+                }
+                Ok(costs)
+            }
+            other => Err(RuleError::bad_request(format!(
+                "不支持的抽卡类型：{other}（十连入口）"
+            ))),
+        }
+    } else {
+        match use_tkt {
+            gacha_type::DIAMOND => {
+                let amount = if pool.price > 0 { pool.price } else { 600 };
+                Ok(vec![Cost::new(DIAMOND_SHARD_ID, "DIAMOND_SHD", amount)])
+            }
+            gacha_type::SINGLE_TICKET => Ok(vec![Cost::new("TKT_GACHA", "TKT_GACHA", 1)]),
+            gacha_type::LIMIT_SINGLE => Ok(vec![Cost::new(
+                "LIMITED_FREE_GACHA",
+                "LIMITED_FREE_GACHA",
+                1,
+            )]),
+            gacha_type::USE_ITEM => {
+                let Some(id) = item_id.filter(|value| !value.is_empty()) else {
+                    return Err(RuleError::bad_request("使用道具抽卡时必须提供 itemId"));
+                };
+                Ok(vec![item_cost(package, id, 1)?])
+            }
+            gacha_type::CLASSIC_SINGLE => Ok(vec![Cost::new(
+                "CLASSIC_TKT_GACHA",
+                "CLASSIC_TKT_GACHA",
+                1,
+            )]),
+            other => Err(RuleError::bad_request(format!(
+                "不支持的抽卡类型：{other}（单抽入口）"
+            ))),
+        }
+    }
+}
+
+/// 道具扣费项：类型从 item_table 反查（未知物品 → 400，防免费抽）。
+fn item_cost(package: &Package, id: &str, count: i64) -> Result<Cost, RuleError> {
+    if count <= 0 {
+        return Err(RuleError::bad_request("抽卡道具数量必须为正"));
+    }
+    let ty = item_type_name(package, id)
+        .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
+    Ok(Cost::new(id, ty, count))
+}
+
+/// 某项扣费的当前余额。
+fn cost_balance(state: &mut PlayerState, cost: &Cost, pool_id: &str) -> i64 {
+    if cost.is_free() {
+        return state
+            .get_i64(&["gacha", "limit", pool_id, "leastFree"])
+            .unwrap_or(0);
+    }
+    if let Some(field) = status_field(&cost.ty) {
+        return state.get_i64(&["status", field]).unwrap_or(0);
+    }
+    if crate::item::is_consumable_type(&cost.ty) {
+        return state
+            .get_i64(&["consumable", &cost.id, "", "count"])
+            .unwrap_or(0);
+    }
+    state.inventory_count(&cost.id)
+}
+
+/// 扣费前整体校验（任何一项不足 → 400）。
+fn check_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Result<(), RuleError> {
+    for cost in costs {
+        if cost_balance(state, cost, pool_id) < cost.count {
+            return Err(RuleError::bad_request("资源不足，无法抽卡"));
+        }
+    }
+    Ok(())
+}
+
+/// 真正扣费（免费次数扣 leastFree，其余按类型扣）。
+fn deduct_costs(
+    state: &mut PlayerState,
+    costs: &[Cost],
+    pool_id: &str,
+) -> Result<(), RuleError> {
+    for cost in costs {
+        if cost.is_free() {
+            let left = cost_balance(state, cost, pool_id) - cost.count;
+            state.set_i64(
+                &["gacha", "limit", pool_id, "leastFree"],
+                left.max(0),
+            )?;
+            continue;
+        }
+        deduct(state, &cost.ty, &cost.id, &cost.id, None, cost.count)?;
+    }
+    Ok(())
+}
+
+
+/// 发一次抽卡的附加凭证（LIMITED 池的 LMTGS_COIN），并入该抽的 itemGet。
+fn grant_extra_item(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    outcome: &mut CharGetOutcome,
+    id: &str,
+) -> Result<(), RuleError> {
+    let item_id = if id.is_empty() { "LMTGS_COIN" } else { id };
+    let granted = grant_rewards(
+        state,
+        Some(package),
+        now,
+        &[RewardBundle::new(item_id, 1, "LMTGS_COIN")],
+    )?;
+    crate::grant::merge_items(&mut outcome.items, granted);
+    Ok(())
+}
+
+/// 抽一次（含账本推进与入队）；recorded 为回放时的干员 id。
+fn pull_one(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: &GachaTables,
+    now: i64,
+    pool_id: &str,
+    rng: &mut Rng,
+    recorded: Option<&str>,
+) -> Result<CharGetOutcome, RuleError> {
+    let pool = tables
+        .pool(pool_id)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    let force_six = advance_newbee(state, &pool)?;
+    let ensure = advance_single(state, tables, &pool)?;
+    if pool.rule_type == "LIMITED" {
+        advance_limit_cnt(state, pool_id)?;
+    }
+    let pity = read_pity(state, pool_id);
+    let detail = tables
+        .detail(pool_id)
+        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
+    let (rank, char_id) = match recorded {
+        Some(char_id) => {
+            let rank = char_rarity(package, char_id)
+                .ok_or_else(|| RuleError::bad_request(format!("未知干员：{char_id}")))?;
+            (rank, char_id.to_string())
+        }
+        None => {
+            let rank = if force_six || ensure.is_some() {
+                SIX_STAR
+            } else {
+                roll_rank(rng, detail, &pity)
+            };
+            let char_id = choose_char(rng, tables, state, &pool, rank, ensure.as_deref())?;
+            (rank, char_id)
+        }
+    };
+    let mut pity = pity;
+    pity.cnt += 1;
+    pity.non_hit = if rank == SIX_STAR {
+        0
+    } else {
+        pity.non_hit + 1
+    };
+    if pity.avail && rank >= FIVE_STAR {
+        pity.avail = false;
+    }
+    write_pity(state, pool_id, &pity)?;
+    let classic = matches!(
+        pool.rule_type.as_str(),
+        "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
+    );
+    let from = if classic {
+        "CLASSIC"
+    } else {
+        pool.rule_type.as_str()
+    };
+    let mut outcome = grant_char(state, package, now, &char_id, from)?;
+    if pool.rule_type == "LIMITED" {
+        grant_extra_item(state, package, now, &mut outcome, &pool.lmtgsid)?;
+    }
+    reset_single_if_up(state, tables, &pool, &char_id)?;
+    Ok(outcome)
+}
+
+/// 单抽（/gacha/advancedGacha）。recorded 为 WAL 回放的干员 id 列表（长度 1）。
+pub fn advanced_gacha(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    recorded: Option<&[String]>,
+) -> Result<Vec<CharGetOutcome>, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let pool = tables
+        .pool(pool_id)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    if let Some(ids) = recorded {
+        if ids.len() != 1 {
+            return Err(RuleError::internal("回放数据与抽卡次数不匹配"));
+        }
+    }
+    assert_newbee_quota(state, &pool, 1)?;
+    refresh_limit_free(state, tables, pool_id, now)?;
+    let costs = resolve_cost(package, &pool, use_tkt, item_id, &[], false)?;
+    check_costs(state, &costs, pool_id)?;
+    deduct_costs(state, &costs, pool_id)?;
+    let mut rng = Rng::new();
+    let char_get = pull_one(
+        state,
+        package,
+        tables,
+        now,
+        pool_id,
+        &mut rng,
+        recorded.map(|ids| ids[0].as_str()),
+    )?;
+    Ok(vec![char_get])
+}
+
+/// 十连（/gacha/tenAdvancedGacha）。recorded 为 WAL 回放的 10 个干员 id。
+pub fn ten_advanced_gacha(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_list: &[(String, i64)],
+    recorded: Option<&[String]>,
+) -> Result<Vec<CharGetOutcome>, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let pool = tables
+        .pool(pool_id)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    if let Some(ids) = recorded {
+        if ids.len() != 10 {
+            return Err(RuleError::internal("回放数据与抽卡次数不匹配"));
+        }
+    }
+    assert_newbee_quota(state, &pool, 10)?;
+    refresh_limit_free(state, tables, pool_id, now)?;
+    let costs = resolve_cost(package, &pool, use_tkt, None, item_list, true)?;
+    check_costs(state, &costs, pool_id)?;
+    deduct_costs(state, &costs, pool_id)?;
+    let mut rng = Rng::new();
+    let mut out = Vec::with_capacity(10);
+    for index in 0..10 {
+        out.push(pull_one(
+            state,
+            package,
+            tables,
+            now,
+            pool_id,
+            &mut rng,
+            recorded.map(|ids| ids[index].as_str()),
+        )?);
+    }
+    Ok(out)
+}
+
+/// 卡池详情（/gacha/getPoolDetail）：补 gachaObjGroups、合并玩家自选 UP。
+pub fn pool_detail(
+    tables: Option<&GachaTables>,
+    state: &mut PlayerState,
+    pool_id: &str,
+) -> Result<Value, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let pool = tables
+        .pool(pool_id)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    let detail = tables
+        .detail(pool_id)
+        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
+    let mut out = detail.clone();
+    let object = out
+        .as_object_mut()
+        .ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
+    if !object.contains_key("gachaObjGroups") {
+        object.insert("gachaObjGroups".to_string(), Value::Null);
+    }
+    // 自选池：把玩家 upChar 合进 upCharInfo.perCharList（同稀有度覆盖、count=1）。
+    let up = player_up(state, &pool.rule_type, pool_id);
+    if let Some(up) = up {
+        let mut per = object
+            .get("upCharInfo")
+            .and_then(|info| info.get("perCharList"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let ranks: Vec<i64> = match &up {
+            Value::Object(map) => map.keys().filter_map(|key| key.parse::<i64>().ok()).collect(),
+            _ => up_for_rank(&up, SIX_STAR)
+                .first()
+                .and_then(|id| char_rarity_in_detail(detail, id))
+                .into_iter()
+                .collect(),
+        };
+        for rank in ranks {
+            let list = up_for_rank(&up, rank);
+            if list.is_empty() {
+                continue;
+            }
+            if let Some(entry) = per
+                .iter_mut()
+                .find(|entry| entry.get("rarityRank").and_then(Value::as_i64) == Some(rank))
+            {
+                entry["charIdList"] = json!(list);
+                entry["count"] = json!(1);
+            } else {
+                per.push(json!({
+                    "rarityRank": rank,
+                    "charIdList": list,
+                    "percent": DEFAULT_UP_PERCENT,
+                    "count": 1,
+                }));
+            }
+        }
+        let info = object
+            .entry("upCharInfo".to_string())
+            .or_insert_with(|| json!({}));
+        info["perCharList"] = Value::Array(per);
+    }
+    Ok(out)
+}
+
+/// 详情里按干员 id 反查稀有度（自选 UP 的单字符串形态用）。
+fn char_rarity_in_detail(detail: &Value, char_id: &str) -> Option<i64> {
+    detail
+        .get("availCharInfo")?
+        .get("perAvailList")?
+        .as_array()?
+        .iter()
+        .find(|entry| {
+            entry
+                .get("charIdList")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
+                .unwrap_or(false)
+        })
+        .and_then(|entry| entry.get("rarityRank").and_then(Value::as_i64))
+}
+
+/// 选择卡池 UP（/gacha/choosePoolUp）：成功返回 true，业务拒绝返回 false（result 1）。
+pub fn choose_pool_up(
+    tables: Option<&GachaTables>,
+    package: &Package,
+    state: &mut PlayerState,
+    pool_id: &str,
+    choose_char: &Value,
+) -> Result<bool, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let Some(pool) = tables.pool(pool_id) else {
+        return Ok(false);
+    };
+    if !matches!(choose_char, Value::Object(_) | Value::Array(_) | Value::String(_)) {
+        return Ok(false);
+    }
+    let chars = up_all_chars(choose_char);
+    if chars.is_empty() {
+        return Ok(false);
+    }
+    for char_id in &chars {
+        if !char_exists(package, char_id) {
+            return Ok(false);
+        }
+    }
+    let container = rule_container(&pool.rule_type);
+    state.set_value(
+        &["gacha", container, pool_id, "upChar"],
+        choose_char.clone(),
+    )?;
+    Ok(true)
+}
+
+/// 领取限定池 300 抽赠送的当期 UP 六星（/gacha/getFreeChar）；不可领返回 None。
+pub fn claim_free_char(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+) -> Result<Option<CharGetOutcome>, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let pool = tables
+        .pool(pool_id)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    if pool.rule_type != "LIMITED" {
+        return Ok(None);
+    }
+    let up_six = tables.up_list(state, "LIMITED", pool_id, SIX_STAR);
+    let Some(target) = up_six.first().cloned() else {
+        return Ok(None);
+    };
+    let pool_cnt = state
+        .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
+        .unwrap_or(0);
+    let recruited = state
+        .get(&["gacha", "limit", pool_id, "recruitedFreeChar"])
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if pool_cnt < LIMIT_FREE_THRESHOLD || recruited {
+        return Ok(None);
+    }
+    state.set_value(
+        &["gacha", "limit", pool_id, "recruitedFreeChar"],
+        Value::Bool(true),
+    )?;
+    let mut outcome = grant_char(state, package, now, &target, "LIMITED")?;
+    grant_extra_item(state, package, now, &mut outcome, &pool.lmtgsid)?;
+    Ok(Some(outcome))
+}
+
+/// 卡池规则类型（net 层判断是否走 free char 等）。
+pub fn pool_rule_type(tables: Option<&GachaTables>, pool_id: &str) -> Option<String> {
+    tables
+        .and_then(|tables| tables.pool(pool_id))
+        .map(|pool| pool.rule_type.clone())
+}

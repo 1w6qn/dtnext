@@ -296,20 +296,30 @@ pub enum Handler {
     UseOptionVoucher,
     /// `voucher-gacha`
     VoucherGacha,
+    /// `advanced-gacha`
+    AdvancedGacha,
     /// `boost-normal-gacha`
     BoostNormalGacha,
     /// `buy-recruit-slot`
     BuyRecruitSlot,
     /// `cancel-normal-gacha`
     CancelNormalGacha,
+    /// `choose-pool-up`
+    ChoosePoolUp,
     /// `finish-normal-gacha`
     FinishNormalGacha,
+    /// `get-free-char`
+    GetFreeChar,
+    /// `get-pool-detail`
+    GetPoolDetail,
     /// `normal-gacha`
     NormalGacha,
     /// `refresh-tags`
     RefreshTags,
     /// `sync-normal-gacha`
     SyncNormalGacha,
+    /// `ten-advanced-gacha`
+    TenAdvancedGacha,
     /// `server-time`
     ServerTime,
     /// `home-theme-change`
@@ -574,7 +584,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 259;
+pub const ENDPOINT_COUNT: usize = 264;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -709,13 +719,18 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/depot/useMaterialVoucher", path: "/depot/useMaterialVoucher", method: Method::Post, request: Some("UseMaterialVoucherRequest"), response: "UseMaterialVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseMaterialVoucher), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/depot/useOptionVoucher", path: "/depot/useOptionVoucher", method: Method::Post, request: Some("UseOptionalVoucherRequest"), response: "UseOptionalVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseOptionVoucher), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/depot/voucherGacha", path: "/depot/voucherGacha", method: Method::Post, request: Some("VoucherGachaDetailRequest"), response: "VoucherGachaDetailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::VoucherGacha), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/gacha/advancedGacha", path: "/gacha/advancedGacha", method: Method::Post, request: Some("AdvancedGachaRequest"), response: "AdvancedGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdvancedGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/boostNormalGacha", path: "/gacha/boostNormalGacha", method: Method::Post, request: Some("BoostNormalGachaRequest"), response: "BoostNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BoostNormalGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/buyRecruitSlot", path: "/gacha/buyRecruitSlot", method: Method::Post, request: Some("BuyRecruitSlotRequest"), response: "BuyRecruitSlotResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyRecruitSlot), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/cancelNormalGacha", path: "/gacha/cancelNormalGacha", method: Method::Post, request: Some("CancelNormalGachaRequest"), response: "CancelNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CancelNormalGacha), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/gacha/choosePoolUp", path: "/gacha/choosePoolUp", method: Method::Post, request: Some("ChoosePoolUpRequest"), response: "ChoosePoolUpResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChoosePoolUp), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/finishNormalGacha", path: "/gacha/finishNormalGacha", method: Method::Post, request: Some("FinishNormalGachaRequest"), response: "FinishNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::FinishNormalGacha), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/gacha/getFreeChar", path: "/gacha/getFreeChar", method: Method::Post, request: Some("GetFreeCharRequest"), response: "GetFreeCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFreeChar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/gacha/getPoolDetail", path: "/gacha/getPoolDetail", method: Method::Post, request: Some("GetPoolDetailRequest"), response: "GetPoolDetailResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetPoolDetail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/normalGacha", path: "/gacha/normalGacha", method: Method::Post, request: Some("NormalGachaRequest"), response: "NormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::NormalGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/refreshTags", path: "/gacha/refreshTags", method: Method::Post, request: Some("RefreshTagsGachaRequest"), response: "RefreshTagsGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RefreshTags), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/syncNormalGacha", path: "/gacha/syncNormalGacha", method: Method::Post, request: Some("SyncNormalGachaRequest"), response: "SyncNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncNormalGacha), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/gacha/tenAdvancedGacha", path: "/gacha/tenAdvancedGacha", method: Method::Post, request: Some("TenAdvancedGachaRequest"), response: "TenAdvancedGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TenAdvancedGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/homeTheme/change", path: "/homeTheme/change", method: Method::Post, request: Some("HomeThemeChangeRequest"), response: "HomeThemeChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::HomeThemeChange), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/invite/processInvite", path: "/invite/processInvite", method: Method::Post, request: Some("ProcessInviteRequest"), response: "ProcessInviteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::InviteProcess), auth: true, client_surface: true, client_types: false },
@@ -1038,18 +1053,18 @@ pub mod surface {
         ServiceCode { code: "ITEM_GACHA_VOUCHER", path: "/depot/useMaterialVoucher", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "USE_OPTION_VOUCHER", path: "/depot/useOptionVoucher", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "VOUCHER_GACHA", path: "/depot/voucherGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "ADVANCED_GACHA", path: "/gacha/advancedGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ADVANCED_GACHA", path: "/gacha/advancedGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOOST_NORMAL_GACHA", path: "/gacha/boostNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUY_RECRUIT_SLOT", path: "/gacha/buyRecruitSlot", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CANCEL_NORMAL_GACHA", path: "/gacha/cancelNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "CHOOSE_POOL_UP", path: "/gacha/choosePoolUp", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "CHOOSE_POOL_UP", path: "/gacha/choosePoolUp", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "FINISH_NORMAL_GACHA", path: "/gacha/finishNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "GET_FREE_CHAR", path: "/gacha/getFreeChar", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "GET_POOL_DETAIL", path: "/gacha/getPoolDetail", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "GET_FREE_CHAR", path: "/gacha/getFreeChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "GET_POOL_DETAIL", path: "/gacha/getPoolDetail", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "NORMAL_GACHA", path: "/gacha/normalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REFRESH_TAG_GACHA", path: "/gacha/refreshTags", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SYNC_NORMAL_GACHA", path: "/gacha/syncNormalGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "TEN_ADVANCED_GACHA", path: "/gacha/tenAdvancedGacha", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "TEN_ADVANCED_GACHA", path: "/gacha/tenAdvancedGacha", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SET_THEME", path: "/homeTheme/change", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "INVITE_PROCESS_INVITE", path: "/invite/processInvite", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "INVITE_REFRESH_INVITE_LIST", path: "/invite/refreshInviteList", kind: MatchKind::Exact, refs: 1, implemented: true },
@@ -3990,6 +4005,27 @@ pub mod request {
         }
     }
 
+    /// /gacha/advancedGacha 的请求体（AdvancedGachaRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AdvancedGachaRequest {
+        pub pool_id: String,
+        pub use_tkt: i64,
+        pub item_id: Option<String>,
+    }
+
+    impl AdvancedGachaRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                pool_id: body.required_string(&["poolId"])?,
+                use_tkt: body.required_i64(&["useTkt"])?,
+                item_id: body.string(&["itemId"])?,
+            })
+        }
+    }
+
     /// /gacha/boostNormalGacha 的请求体（BoostNormalGachaRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BoostNormalGachaRequest {
@@ -4043,6 +4079,25 @@ pub mod request {
         }
     }
 
+    /// /gacha/choosePoolUp 的请求体（ChoosePoolUpRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChoosePoolUpRequest {
+        pub pool_id: String,
+        pub choose_char: serde_json::Value,
+    }
+
+    impl ChoosePoolUpRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                pool_id: body.required_string(&["poolId"])?,
+                choose_char: body.required_json(&["chooseChar"])?,
+            })
+        }
+    }
+
     /// /gacha/finishNormalGacha 的请求体（FinishNormalGachaRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FinishNormalGachaRequest {
@@ -4056,6 +4111,42 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_i64(&["slotId"])?,
+            })
+        }
+    }
+
+    /// /gacha/getFreeChar 的请求体（GetFreeCharRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetFreeCharRequest {
+        pub pool_id: String,
+    }
+
+    impl GetFreeCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                pool_id: body.required_string(&["poolId"])?,
+            })
+        }
+    }
+
+    /// /gacha/getPoolDetail 的请求体（GetPoolDetailRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetPoolDetailRequest {
+        pub pool_id: String,
+        pub gacha_obj_group_type: Option<i64>,
+    }
+
+    impl GetPoolDetailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                pool_id: body.required_string(&["poolId"])?,
+                gacha_obj_group_type: body.i64(&["gachaObjGroupType"])?,
             })
         }
     }
@@ -4096,6 +4187,27 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_i64(&["slotId"])?,
+            })
+        }
+    }
+
+    /// /gacha/tenAdvancedGacha 的请求体（TenAdvancedGachaRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TenAdvancedGachaRequest {
+        pub pool_id: String,
+        pub use_tkt: i64,
+        pub item_list: serde_json::Value,
+    }
+
+    impl TenAdvancedGachaRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                pool_id: body.required_string(&["poolId"])?,
+                use_tkt: body.required_i64(&["useTkt"])?,
+                item_list: body.json(&["itemList"])?,
             })
         }
     }
@@ -7130,6 +7242,15 @@ pub mod response {
         ])
     }
 
+    /// /gacha/advancedGacha 的响应体（成功状态 200）。
+    pub fn advanced_gacha_body(result: i64, char_get: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("charGet", Part::Json(char_get)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /gacha/boostNormalGacha 的响应体（成功状态 200）。
     pub fn boost_normal_gacha_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -7153,11 +7274,37 @@ pub mod response {
         ])
     }
 
+    /// /gacha/choosePoolUp 的响应体（成功状态 200）。
+    pub fn choose_pool_up_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /gacha/finishNormalGacha 的响应体（成功状态 200）。
     pub fn finish_normal_gacha_body(result: i64, char_get: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("charGet", Part::Json(char_get)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gacha/getFreeChar 的响应体（成功状态 200）。
+    pub fn get_free_char_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gacha/getPoolDetail 的响应体（成功状态 200）。
+    pub fn get_pool_detail_body(detail_info: &[u8], gacha_obj_group_type: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("detailInfo", Part::Json(detail_info)),
+            ("gachaObjGroupType", Part::I64(gacha_obj_group_type)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -7179,6 +7326,15 @@ pub mod response {
     /// /gacha/syncNormalGacha 的响应体（成功状态 200）。
     pub fn sync_normal_gacha_body(delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gacha/tenAdvancedGacha 的响应体（成功状态 200）。
+    pub fn ten_advanced_gacha_body(result: i64, gacha_result_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("gachaResultList", Part::Json(gacha_result_list)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -7910,5 +8066,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 221;
+    pub const RESPONSE_COUNT: usize = 226;
 }

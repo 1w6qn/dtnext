@@ -1130,3 +1130,13 @@ pub const OP_CRISIS_V2_BUY_GOOD: u16 = 180;
 /// crisisV2/confirmMissions
 pub const OP_CRISIS_V2_CONFIRM_MISSIONS: u16 = 181;
 
+/// /gacha/advancedGacha（高级寻访单抽；payload {poolId,useTkt,itemId,charIds}）。
+pub const OP_GACHA_ADVANCED: u16 = 182;
+/// /gacha/tenAdvancedGacha（高级寻访十连；payload {poolId,useTkt,itemList,charIds}）。
+pub const OP_GACHA_TEN_ADVANCED: u16 = 183;
+/// /gacha/choosePoolUp（选择卡池 UP；payload {poolId,chooseChar}）。
+pub const OP_GACHA_CHOOSE_POOL_UP: u16 = 184;
+/// /gacha/getFreeChar（限定池 300 抽赠送；payload {poolId}）。
+pub const OP_GACHA_FREE_CHAR: u16 = 185;
+
+

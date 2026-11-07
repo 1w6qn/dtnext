@@ -65,6 +65,9 @@ pub struct Config {
     /// 危机合约 V2 赛季文件名（缺省 cc1）
     #[serde(default)]
     pub crisis_v2_season: Option<String>,
+    /// 寻访卡池详情表（`data/gacha/gacha_detail_table.json`）；缺省同路径
+    #[serde(default)]
+    pub gacha_detail_path: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -107,6 +110,7 @@ impl Default for Config {
             crisis_v2_path: None,
             crisis_v1_season: None,
             crisis_v2_season: None,
+            gacha_detail_path: None,
             shop_free_cash_purchase: false,
             log: LogConfig::default(),
         }

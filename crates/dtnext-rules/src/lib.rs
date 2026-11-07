@@ -17,6 +17,7 @@ pub mod crisis;
 pub mod diy;
 pub mod equip;
 pub mod furniture;
+pub mod gacha;
 pub mod grant;
 pub mod intimacy;
 pub mod construction;
@@ -98,6 +99,10 @@ pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward, CHAIN_FINAL_INDEX,
     CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD, OPEN_SERVER_ROOT_CLASS,
     OPEN_SERVER_TABLE, SCHEDULE_FIELD,
+};
+pub use gacha::{
+    advanced_gacha, choose_pool_up, claim_free_char, pool_detail, pool_rule_type, rule_container,
+    ten_advanced_gacha, GachaTables, PoolInfo, GACHA_DETAIL_FILE, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data};

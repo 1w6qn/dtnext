@@ -11146,6 +11146,291 @@
           }
         ]
       }
+    },
+    {
+      "service": "gacha/advancedGacha",
+      "path": "/gacha/advancedGacha",
+      "method": "POST",
+      "request": "AdvancedGachaRequest",
+      "response": "AdvancedGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "pool_id",
+            "wire": [
+              "poolId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "use_tkt",
+            "wire": [
+              "useTkt"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_id",
+            "wire": [
+              "itemId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "advanced-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "char_get",
+            "kind": "json",
+            "wire": "charGet",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/tenAdvancedGacha",
+      "path": "/gacha/tenAdvancedGacha",
+      "method": "POST",
+      "request": "TenAdvancedGachaRequest",
+      "response": "TenAdvancedGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "pool_id",
+            "wire": [
+              "poolId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "use_tkt",
+            "wire": [
+              "useTkt"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "item_list",
+            "wire": [
+              "itemList"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "ten-advanced-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "gacha_result_list",
+            "kind": "json",
+            "wire": "gachaResultList",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/getPoolDetail",
+      "path": "/gacha/getPoolDetail",
+      "method": "POST",
+      "request": "GetPoolDetailRequest",
+      "response": "GetPoolDetailResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "pool_id",
+            "wire": [
+              "poolId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "gacha_obj_group_type",
+            "wire": [
+              "gachaObjGroupType"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-pool-detail",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "detail_info",
+            "kind": "json",
+            "wire": "detailInfo",
+            "source": "compat"
+          },
+          {
+            "name": "gacha_obj_group_type",
+            "kind": "i64",
+            "wire": "gachaObjGroupType",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta",
+            "source": "compat"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/choosePoolUp",
+      "path": "/gacha/choosePoolUp",
+      "method": "POST",
+      "request": "ChoosePoolUpRequest",
+      "response": "ChoosePoolUpResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "pool_id",
+            "wire": [
+              "poolId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "choose_char",
+            "wire": [
+              "chooseChar"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "choose-pool-up",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "gacha/getFreeChar",
+      "path": "/gacha/getFreeChar",
+      "method": "POST",
+      "request": "GetFreeCharRequest",
+      "response": "GetFreeCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "pool_id",
+            "wire": [
+              "poolId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "get-free-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
     }
   ]
 }
