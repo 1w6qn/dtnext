@@ -50,6 +50,7 @@ use persist::{
 };
 use persist::{
     OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR, OP_GACHA_TEN_ADVANCED,
+    OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA,
     OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_PRESET_NAME,
@@ -1660,6 +1661,30 @@ pub enum ShardRequest {
         pool_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #22：/recalRune/battleStart（重构符文战斗上下文；WAL op=186）。
+    RecalRuneBattleStart {
+        uid: String,
+        now: i64,
+        season_id: String,
+        stage_id: String,
+        runes: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #22：/recalRune/battleFinish（计分/通关/最高分；WAL op=187）。
+    RecalRuneBattleFinish {
+        uid: String,
+        now: i64,
+        data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #22：/recalRune/gainSeasonReward（赛季奖励；WAL op=188）。
+    RecalRuneSeasonReward {
+        uid: String,
+        now: i64,
+        season_id: String,
+        reward_type: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
 
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
@@ -1904,6 +1929,19 @@ impl ShardRouter {
             }
             _ => None,
         };
+        let recal_rune = Arc::new(
+            options
+                .package
+                .as_deref()
+                .map(dtnext_rules::RecalRuneTables::load)
+                .unwrap_or_default(),
+        );
+        if recal_rune.season_count() > 0 {
+            tracing::info!(
+                seasons = recal_rune.season_count(),
+                "recalRune static tables loaded"
+            );
+        }
         let mut handles = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
@@ -1915,6 +1953,7 @@ impl ShardRouter {
             let shop = shop.clone();
             let crisis = crisis.clone();
             let gacha = gacha.clone();
+            let recal_rune = recal_rune.clone();
             let shop_free_cash = options.shop_free_cash;
             let max_players = options.max_players_per_shard.max(1);
             let snapshot_interval_ms = options.snapshot_interval_ms;
@@ -1932,6 +1971,7 @@ impl ShardRouter {
                         shop,
                         crisis,
                         gacha,
+                        recal_rune,
                         shop_free_cash,
                         max_players,
                         snapshot_interval_ms,
@@ -2027,6 +2067,7 @@ fn run_shard(
     shop: Option<Arc<dtnext_rules::ShopTables>>,
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
+    recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     shop_free_cash: bool,
     max_players: usize,
     snapshot_interval_ms: u64,
@@ -2039,6 +2080,7 @@ fn run_shard(
         shop,
         crisis,
         gacha,
+        recal_rune,
         shop_free_cash,
         max_players,
         log_dir.as_deref(),
@@ -3706,6 +3748,38 @@ fn run_shard(
                 let out = worker.gacha_free_char(&uid, now, &pool_id);
                 let _ = reply.send(out);
             }
+            ShardRequest::RecalRuneBattleStart {
+                uid,
+                now,
+                season_id,
+                stage_id,
+                runes,
+                reply,
+            } => {
+                let out =
+                    worker.recal_rune_battle_start(&uid, now, &season_id, &stage_id, &runes);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecalRuneBattleFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
+                let out = worker.recal_rune_battle_finish(&uid, now, data.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::RecalRuneSeasonReward {
+                uid,
+                now,
+                season_id,
+                reward_type,
+                reply,
+            } => {
+                let out =
+                    worker.recal_rune_gain_season_reward(&uid, now, &season_id, reward_type);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -3735,6 +3809,8 @@ struct ShardWorker {
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     /// 寻访静态卡池 + 详情表（data/gacha/gacha_detail_table.json，只读）；None = 寻访不可用。
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
+    /// 重构符文静态表（内容包 crisis_v2_table 的 RecalRuneData）；缺包时为空表。
+    recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     /// 是否允许现金商品直接发货（默认 false）。
     shop_free_cash: bool,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
@@ -3785,6 +3861,7 @@ impl ShardWorker {
         shop: Option<Arc<dtnext_rules::ShopTables>>,
         crisis: Option<Arc<dtnext_rules::CrisisTables>>,
         gacha: Option<Arc<dtnext_rules::GachaTables>>,
+        recal_rune: Arc<dtnext_rules::RecalRuneTables>,
         shop_free_cash: bool,
         max_players: usize,
         log_dir: Option<&std::path::Path>,
@@ -3857,6 +3934,7 @@ impl ShardWorker {
             shop,
             crisis,
             gacha,
+            recal_rune,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
@@ -7366,6 +7444,150 @@ impl ShardWorker {
             part.as_bytes(),
         ))
     }
+
+    /// 模块 #22：/recalRune/battleStart（WAL op=186）。
+    fn recal_rune_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        season_id: &str,
+        stage_id: &str,
+        runes: &[String],
+    ) -> ShardResult {
+        let tables = self.recal_rune.clone();
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::recal_rune_battle_start(
+                &mut player.player,
+                &tables,
+                season_id,
+                stage_id,
+                runes,
+                now,
+            )
+            .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "seasonId": season_id,
+            "stageId": stage_id,
+            "runes": runes,
+        }))
+        .unwrap_or_default();
+        let part = self.tower_part(uid);
+        self.log_record(now, uid, OP_RECAL_RUNE_BATTLE_START, &payload);
+        tracing::info!(
+            season_id,
+            stage_id,
+            runes = runes.len(),
+            "recalRune battleStart"
+        );
+        let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
+        Self::tower_bytes(response::recal_rune_battle_start_body(
+            0,
+            &battle_id,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #22：/recalRune/battleFinish（WAL op=187）。
+    fn recal_rune_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+        let tables = self.recal_rune.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let login_time = dtnext_rules::login_time_of(&mut player.player);
+            let outcome = dtnext_rules::recal_rune_battle_finish(
+                &mut player.player,
+                &tables,
+                login_time,
+                data,
+                now,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "seasonId": &outcome.season_id,
+            "stageId": &outcome.stage_id,
+            "state": outcome.state,
+            "score": outcome.score,
+            "runes": &outcome.runes,
+            "hp": outcome.hp,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RECAL_RUNE_BATTLE_FINISH, &payload);
+        tracing::info!(
+            season_id = %outcome.season_id,
+            stage_id = %outcome.stage_id,
+            score = outcome.score,
+            new_record = outcome.new_record,
+            "recalRune battleFinish"
+        );
+        let season_id = serde_json::to_vec(&outcome.season_id).unwrap_or_default();
+        let stage_id = serde_json::to_vec(&outcome.stage_id).unwrap_or_default();
+        let runes = serde_json::to_vec(&outcome.runes).unwrap_or_default();
+        Self::tower_bytes(response::recal_rune_battle_finish_body(
+            &season_id,
+            &stage_id,
+            outcome.state,
+            outcome.score,
+            outcome.new_record,
+            &runes,
+            outcome.hp,
+            outcome.ts,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #22：/recalRune/gainSeasonReward（WAL op=188；只在真领取时记）。
+    fn recal_rune_gain_season_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        season_id: &str,
+        reward_type: i64,
+    ) -> ShardResult {
+        let tables = self.recal_rune.clone();
+        let package = self.package.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = dtnext_rules::recal_rune_gain_season_reward(
+                &mut player.player,
+                &tables,
+                package.as_deref(),
+                now,
+                season_id,
+                reward_type,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.changed {
+            let items_json: Vec<serde_json::Value> =
+                outcome.items.iter().map(|item| item.to_json()).collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "seasonId": season_id,
+                "senior": reward_type == 1,
+                "items": items_json,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_RECAL_RUNE_SEASON_REWARD, &payload);
+        }
+        tracing::info!(
+            season_id,
+            reward_type,
+            items = outcome.items.len(),
+            changed = outcome.changed,
+            "recalRune gainSeasonReward"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        Self::tower_bytes(response::recal_rune_gain_season_reward_body(
+            &items,
+            part.as_bytes(),
+        ))
+    }
+
     /// 模块 #17：/depot/getVoucherDetail（只读；voucher.json 优先，其次材料凭证反查）。
     fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
         let package = self.package.clone();
@@ -9330,6 +9552,123 @@ fn apply_record(
                 dtnext_rules::claim_free_char(state, package, Some(tables), record.ts, pool_id)
             {
                 tracing::warn!(error = %err, "replay getFreeChar failed");
+            }
+        }
+        OP_RECAL_RUNE_BATTLE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let season_id = payload
+                .get("seasonId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let runes: Vec<String> = payload
+                .get("runes")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::recal_rune_battle_start_replay(state, record.ts, season_id, stage_id, &runes)
+            {
+                tracing::warn!(error = %err, "replay recalRune battleStart failed");
+            }
+        }
+        OP_RECAL_RUNE_BATTLE_FINISH => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let season_id = payload
+                .get("seasonId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let state_value = payload
+                .get("state")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let score = payload
+                .get("score")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let hp = payload
+                .get("hp")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let runes: Vec<String> = payload
+                .get("runes")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::recal_rune_battle_finish_replay(
+                state,
+                record.ts,
+                season_id,
+                stage_id,
+                state_value == 1,
+                score,
+                &runes,
+                hp,
+            ) {
+                tracing::warn!(error = %err, "replay recalRune battleFinish failed");
+            }
+        }
+        OP_RECAL_RUNE_SEASON_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let season_id = payload
+                .get("seasonId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let senior = payload
+                .get("senior")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let items: Vec<dtnext_rules::RewardBundle> = payload
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|entry| {
+                            let id = entry.get("id").and_then(serde_json::Value::as_str)?;
+                            let count = entry
+                                .get("count")
+                                .and_then(serde_json::Value::as_i64)
+                                .unwrap_or(0);
+                            let ty = entry
+                                .get("type")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("ITEM");
+                            Some(dtnext_rules::RewardBundle::new(id, count, ty))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::recal_rune_gain_season_reward_replay(
+                state,
+                record.ts,
+                season_id,
+                senior,
+                &items,
+            ) {
+                tracing::warn!(error = %err, "replay recalRune gainSeasonReward failed");
             }
         }
         OP_USE_ITEM => {

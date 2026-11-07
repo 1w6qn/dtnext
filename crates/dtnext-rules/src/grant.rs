@@ -75,6 +75,11 @@ pub fn grant_reward(
             state.set_i64(&["skin", "skinTs", id], now)?;
             Ok(true)
         }
+        "HOME_BACKGROUND" => {
+            // 参考实现 background:get：整条背景记录（`{unlock}`）写入 background.bgs[id]。
+            state.set_value(&["background", "bgs", id], serde_json::json!({ "unlock": now }))?;
+            Ok(true)
+        }
         "CHAR" => {
             let Some(package) = package else {
                 tracing::warn!(

@@ -386,6 +386,12 @@ pub enum Handler {
     QuestUnlockHideStage,
     /// `quest-unlock-stage-fog`
     QuestUnlockStageFog,
+    /// `recal-rune-battle-finish`
+    RecalRuneBattleFinish,
+    /// `recal-rune-battle-start`
+    RecalRuneBattleStart,
+    /// `recal-rune-gain-season-reward`
+    RecalRuneGainSeasonReward,
     /// `reslock-lock-consumable`
     ReslockLockConsumable,
     /// `reslock-lock-inventory`
@@ -584,7 +590,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 264;
+pub const ENDPOINT_COUNT: usize = 267;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -764,6 +770,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/quest/squadFormation", path: "/quest/squadFormation", method: Method::Post, request: Some("SquadFormationRequest"), response: "SquadFormationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestSquadFormation), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/unlockHideStage", path: "/quest/unlockHideStage", method: Method::Post, request: Some("UnlockHideStageRequest"), response: "UnlockHideStageResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestUnlockHideStage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/unlockStageFog", path: "/quest/unlockStageFog", method: Method::Post, request: Some("UnlockStageFogRequest"), response: "UnlockStageFogResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestUnlockStageFog), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/recalRune/battleFinish", path: "/recalRune/battleFinish", method: Method::Post, request: Some("RecalRuneBattleFinishRequest"), response: "RecalRuneBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RecalRuneBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/recalRune/battleStart", path: "/recalRune/battleStart", method: Method::Post, request: Some("RecalRuneBattleStartRequest"), response: "RecalRuneBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RecalRuneBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/recalRune/gainSeasonReward", path: "/recalRune/gainSeasonReward", method: Method::Post, request: Some("RecalRuneSeasonRewardRequest"), response: "RecalRuneSeasonRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RecalRuneGainSeasonReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/reslock/lockConsumable", path: "/reslock/lockConsumable", method: Method::Post, request: Some("ReslockLockConsumableRequest"), response: "ReslockLockConsumableResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockLockConsumable), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/reslock/lockInventory", path: "/reslock/lockInventory", method: Method::Post, request: Some("ReslockLockInventoryRequest"), response: "ReslockLockInventoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockLockInventory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/reslock/unlockConsumable", path: "/reslock/unlockConsumable", method: Method::Post, request: Some("ReslockUnlockConsumableRequest"), response: "ReslockUnlockConsumableResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReslockUnlockConsumable), auth: true, client_surface: true, client_types: false },
@@ -1107,9 +1116,9 @@ pub mod surface {
         ServiceCode { code: "SQUAD_FORMATION", path: "/quest/squadFormation", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UNLOCK_HIDDEN_STAGE", path: "/quest/unlockHideStage", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UNLOCK_STAGE_FOG", path: "/quest/unlockStageFog", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "RECAL_RUNE_BATTLE_FINISH", path: "/recalRune/battleFinish", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "RECAL_RUNE_BATTLE_START", path: "/recalRune/battleStart", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "RECAL_RUNE_SEASON_REWARD", path: "/recalRune/gainSeasonReward", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "RECAL_RUNE_BATTLE_FINISH", path: "/recalRune/battleFinish", kind: MatchKind::Segment, refs: 1, implemented: true },
+        ServiceCode { code: "RECAL_RUNE_BATTLE_START", path: "/recalRune/battleStart", kind: MatchKind::Segment, refs: 1, implemented: true },
+        ServiceCode { code: "RECAL_RUNE_SEASON_REWARD", path: "/recalRune/gainSeasonReward", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ITEM_REPO_LOCK_CONSUMABLE", path: "/reslock/lockConsumable", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ITEM_REPO_LOCK_INVENTORY", path: "/reslock/lockInventory", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ITEM_REPO_UNLOCK_CONSUMABLE", path: "/reslock/unlockConsumable", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -4764,6 +4773,63 @@ pub mod request {
         }
     }
 
+    /// /recalRune/battleFinish 的请求体（RecalRuneBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RecalRuneBattleFinishRequest {
+        pub data: Option<String>,
+    }
+
+    impl RecalRuneBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+            })
+        }
+    }
+
+    /// /recalRune/battleStart 的请求体（RecalRuneBattleStartRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RecalRuneBattleStartRequest {
+        pub season_id: String,
+        pub stage_id: String,
+        pub runes: Vec<String>,
+    }
+
+    impl RecalRuneBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                season_id: body.required_string(&["seasonId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                runes: body.required_string_list(&["runes"])?,
+            })
+        }
+    }
+
+    /// /recalRune/gainSeasonReward 的请求体（RecalRuneSeasonRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RecalRuneSeasonRewardRequest {
+        pub season_id: String,
+        pub reward_type: i64,
+    }
+
+    impl RecalRuneSeasonRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                season_id: body.required_string(&["seasonId"])?,
+                reward_type: body.required_i64(&["rewardType"])?,
+            })
+        }
+    }
+
     /// /reslock/lockConsumable 的请求体（ReslockLockConsumableRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReslockLockConsumableRequest {
@@ -7555,6 +7621,38 @@ pub mod response {
         ])
     }
 
+    /// /recalRune/battleFinish 的响应体（成功状态 200）。
+    pub fn recal_rune_battle_finish_body(season_id: &[u8], stage_id: &[u8], state: i64, score: i64, new_record: bool, runes: &[u8], hp: i64, ts: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("seasonId", Part::Json(season_id)),
+            ("stageId", Part::Json(stage_id)),
+            ("state", Part::I64(state)),
+            ("score", Part::I64(score)),
+            ("newRecord", Part::Bool(new_record)),
+            ("runes", Part::Json(runes)),
+            ("hp", Part::I64(hp)),
+            ("ts", Part::I64(ts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /recalRune/battleStart 的响应体（成功状态 200）。
+    pub fn recal_rune_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /recalRune/gainSeasonReward 的响应体（成功状态 200）。
+    pub fn recal_rune_gain_season_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /reslock/lockConsumable 的响应体（成功状态 200）。
     pub fn reslock_lock_consumable_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8066,5 +8164,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 226;
+    pub const RESPONSE_COUNT: usize = 229;
 }

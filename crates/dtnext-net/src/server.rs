@@ -4071,6 +4071,60 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::RecalRuneBattleStart => {
+            let Some(req) =
+                dtnext_contract::request::RecalRuneBattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecalRuneBattleStart {
+                uid: uid_for_shard,
+                now,
+                season_id: req.season_id,
+                stage_id: req.stage_id,
+                runes: req.runes,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RecalRuneBattleFinish => {
+            let Some(req) =
+                dtnext_contract::request::RecalRuneBattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecalRuneBattleFinish {
+                uid: uid_for_shard,
+                now,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RecalRuneGainSeasonReward => {
+            let Some(req) =
+                dtnext_contract::request::RecalRuneSeasonRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecalRuneSeasonReward {
+                uid: uid_for_shard,
+                now,
+                season_id: req.season_id,
+                reward_type: req.reward_type,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::GetVoucherDetail => {
             let Some(req) =
                 dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()
