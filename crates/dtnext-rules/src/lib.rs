@@ -13,6 +13,7 @@ pub mod checkin;
 pub mod depot;
 pub mod char_rotation;
 pub mod clue;
+pub mod crisis;
 pub mod diy;
 pub mod equip;
 pub mod furniture;
@@ -69,6 +70,15 @@ pub use business_card::{edit_name_card, NameCardKind};
 pub use campaign::{battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome};
 pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
 pub use invite::{process_invite, switch_invite_accept};
+pub use crisis::{
+    CRISIS_V1_DIR, CRISIS_V2_DIR,
+    v1_battle_finish, v1_battle_start, v1_buy_goods, v1_challenge_reward_all,
+    v1_challenge_reward_point, v1_challenge_reward_task, v1_get_all_items, v1_get_good_list,
+    v1_get_info, v1_unlock_map_rank, v1_unlock_rune, v2_battle_finish, v2_battle_start,
+    v2_buy_good, v2_confirm_missions, v2_get_good_list, v2_get_info, v2_get_snapshot,
+    CrisisBattleStart, CrisisEmptyOutcome, CrisisTables, CrisisV1Finish, CrisisV1Info,
+    CrisisV2Finish, CrisisV2Info,
+};
 pub use depot::{
     apply_char_voucher, apply_material_voucher, char_info_json, detail_json,
     full_potential_count, material_info_json, material_pool, plan_char_voucher,

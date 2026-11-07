@@ -93,6 +93,13 @@ use persist::{
     OP_SHOP_BUY_CASH_GOOD, OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_SKIN_GOOD,
     OP_SHOP_BUY_GACHA_SKIN_GOOD, OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_DECOMPOSE_POTENTIAL,
     OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
+    OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
+    OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
+    OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
+    OP_CRISIS_UNLOCK_RUNE,
+    OP_CRISIS_V2_GET_INFO, OP_CRISIS_V2_BATTLE_START, OP_CRISIS_V2_BATTLE_FINISH,
+    OP_CRISIS_V2_GET_SNAPSHOT, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_BUY_GOOD,
+    OP_CRISIS_V2_CONFIRM_MISSIONS,
 
     OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
     OP_WORKSHOP_DECOMPOSITION,
@@ -136,6 +143,14 @@ pub struct ShardOptions {
     pub shop_dir: Option<PathBuf>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false，仅供本地验证）。
     pub shop_free_cash: bool,
+    /// 危机合约 V1 静态地图目录（data/crisis/*.json）；None = 退化最小体。
+    pub crisis_v1_dir: Option<PathBuf>,
+    /// 危机合约 V2 静态地图目录（data/crisisV2/*.json）；None = 退化最小体。
+    pub crisis_v2_dir: Option<PathBuf>,
+    /// 危机合约 V1 赛季文件名（data/crisis/<season>.json）。
+    pub crisis_v1_season: String,
+    /// 危机合约 V2 赛季文件名（data/crisisV2/<season>.json）。
+    pub crisis_v2_season: String,
     /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
@@ -152,6 +167,10 @@ impl Default for ShardOptions {
             voucher_path: None,
             shop_dir: None,
             shop_free_cash: false,
+            crisis_v1_dir: None,
+            crisis_v2_dir: None,
+            crisis_v1_season: "cc1".to_string(),
+            crisis_v2_season: "cc1".to_string(),
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
             specialization_time_zero: false,
@@ -1260,6 +1279,7 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+
     /// 模块 #17：/depot/getVoucherDetail（只读；凭证详情 + delta）。
     DepotVoucherDetail {
         uid: String,
@@ -1514,6 +1534,88 @@ pub enum ShardRequest {
         item_id: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+
+    /// 模块 #20：/crisis/getInfo（WAL op=164；仅 dirty 记）。
+    CrisisGetInfo { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisis/battleStart（WAL op=165）。
+    CrisisBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        rune: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisis/battleFinish（WAL op=166）。
+    CrisisBattleFinish { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisis/challengeRewardTask|Point|All（WAL op=167/168/169）。
+    CrisisChallengeReward {
+        uid: String,
+        now: i64,
+        season_id: String,
+        task_id: Option<String>,
+        point_id: Option<String>,
+        claim_all: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisis/getGoodList（WAL op=170）。
+    CrisisGetGoodList { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisis/buyGoods（WAL op=171）。
+    CrisisBuyGoods {
+        uid: String,
+        now: i64,
+        good_id: String,
+        count: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisis/getAllItems（WAL op=172）。
+    CrisisGetAllItems { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisis/unlockMapRank（WAL op=173）。
+    CrisisUnlockMapRank {
+        uid: String,
+        now: i64,
+        map_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisis/unlockRune（WAL op=174）。
+    CrisisUnlockRune {
+        uid: String,
+        now: i64,
+        season_id: String,
+        rune_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisisV2/getInfo（WAL op=175；仅 dirty 记）。
+    CrisisV2GetInfo { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisisV2/battleStart（WAL op=176）。
+    CrisisV2BattleStart {
+        uid: String,
+        now: i64,
+        map_id: String,
+        rune_slots: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisisV2/battleFinish（WAL op=177）。
+    CrisisV2BattleFinish { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisisV2/getSnapshot（WAL op=178）。
+    CrisisV2GetSnapshot { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisisV2/getGoodList（WAL op=179）。
+    CrisisV2GetGoodList { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    /// 模块 #20：/crisisV2/buyGood（WAL op=180）。
+    CrisisV2BuyGood {
+        uid: String,
+        now: i64,
+        good_id: String,
+        count: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #20：/crisisV2/confirmMissions（WAL op=181）。
+    CrisisV2ConfirmMissions {
+        uid: String,
+        now: i64,
+        map_id: Option<String>,
+        missions: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -1713,6 +1815,34 @@ impl ShardRouter {
             },
             None => None,
         };
+        let crisis = if options.crisis_v1_dir.is_some() || options.crisis_v2_dir.is_some() {
+            let v1 = options
+                .crisis_v1_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(dtnext_rules::CRISIS_V1_DIR));
+            let v2 = options
+                .crisis_v2_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(dtnext_rules::CRISIS_V2_DIR));
+            let tables = dtnext_rules::CrisisTables::load(
+                &v1,
+                &v2,
+                &options.crisis_v1_season,
+                &options.crisis_v2_season,
+            );
+            tracing::info!(
+                v1 = %v1.display(),
+                v2 = %v2.display(),
+                v1_loaded = tables.v1_data().is_some(),
+                v2_loaded = tables.v2_info().is_some(),
+                v1_season = %tables.v1_season,
+                v2_season = %tables.v2_season,
+                "crisis static tables loaded"
+            );
+            Some(Arc::new(tables))
+        } else {
+            None
+        };
         let mut handles = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
@@ -1722,6 +1852,7 @@ impl ShardRouter {
             let package = options.package.clone();
             let voucher = voucher.clone();
             let shop = shop.clone();
+            let crisis = crisis.clone();
             let shop_free_cash = options.shop_free_cash;
             let max_players = options.max_players_per_shard.max(1);
             let snapshot_interval_ms = options.snapshot_interval_ms;
@@ -1737,6 +1868,7 @@ impl ShardRouter {
                         package,
                         voucher,
                         shop,
+                        crisis,
                         shop_free_cash,
                         max_players,
                         snapshot_interval_ms,
@@ -1830,6 +1962,7 @@ fn run_shard(
     package: Option<Arc<Package>>,
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     shop: Option<Arc<dtnext_rules::ShopTables>>,
+    crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     shop_free_cash: bool,
     max_players: usize,
     snapshot_interval_ms: u64,
@@ -1840,6 +1973,7 @@ fn run_shard(
         package,
         voucher,
         shop,
+        crisis,
         shop_free_cash,
         max_players,
         log_dir.as_deref(),
@@ -3392,6 +3526,71 @@ fn run_shard(
                 );
                 let _ = reply.send(out);
             }
+
+            ShardRequest::CrisisGetInfo { uid, now, reply } => {
+                let out = worker.crisis_get_info(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisBattleStart { uid, now, stage_id, rune, reply } => {
+                let out = worker.crisis_battle_start(&uid, now, &stage_id, rune);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisBattleFinish { uid, now, reply } => {
+                let out = worker.crisis_battle_finish(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisChallengeReward { uid, now, season_id, task_id, point_id, claim_all, reply } => {
+                let out = worker.crisis_challenge_reward(&uid, now, &season_id, task_id.as_deref(), point_id.as_deref(), claim_all);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisGetGoodList { uid, now, reply } => {
+                let out = worker.crisis_get_good_list(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisBuyGoods { uid, now, good_id, count, reply } => {
+                let out = worker.crisis_buy_goods(&uid, now, &good_id, count);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisGetAllItems { uid, now, reply } => {
+                let out = worker.crisis_get_all_items(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisUnlockMapRank { uid, now, map_id, reply } => {
+                let out = worker.crisis_unlock_map_rank(&uid, now, &map_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisUnlockRune { uid, now, season_id, rune_id, reply } => {
+                let out = worker.crisis_unlock_rune(&uid, now, &season_id, &rune_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2GetInfo { uid, now, reply } => {
+                let out = worker.crisis_v2_get_info(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2BattleStart { uid, now, map_id, rune_slots, reply } => {
+                let out = worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2BattleFinish { uid, now, reply } => {
+                let out = worker.crisis_v2_battle_finish(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2GetSnapshot { uid, now, reply } => {
+                let out = worker.crisis_v2_get_snapshot(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2GetGoodList { uid, now, reply } => {
+                let out = worker.crisis_v2_get_good_list(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2BuyGood { uid, now, good_id, count, reply } => {
+                let out = worker.crisis_v2_buy_good(&uid, now, &good_id, count);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CrisisV2ConfirmMissions { uid, now, map_id, missions, reply } => {
+                let out = worker.crisis_v2_confirm_missions(&uid, now, map_id.as_deref(), missions);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -3417,6 +3616,8 @@ struct ShardWorker {
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     /// 商店静态售卖表（data/shop/*.json，只读）；None = 列表退化空。
     shop: Option<Arc<dtnext_rules::ShopTables>>,
+    /// 危机合约静态地图表（data/crisis、data/crisisV2，只读）；None = 退化最小体。
+    crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     /// 是否允许现金商品直接发货（默认 false）。
     shop_free_cash: bool,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
@@ -3465,6 +3666,7 @@ impl ShardWorker {
         package: Option<Arc<Package>>,
         voucher: Option<Arc<dtnext_rules::VoucherTable>>,
         shop: Option<Arc<dtnext_rules::ShopTables>>,
+        crisis: Option<Arc<dtnext_rules::CrisisTables>>,
         shop_free_cash: bool,
         max_players: usize,
         log_dir: Option<&std::path::Path>,
@@ -3535,6 +3737,7 @@ impl ShardWorker {
             package,
             voucher,
             shop,
+            crisis,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
@@ -6406,6 +6609,403 @@ impl ShardWorker {
         Self::tower_bytes(response::shop_use_voucher_skin_body(part.as_bytes()))
     }
 
+
+    /// 危机合约固定战斗 id（参考实现 wire 常量；客户端不校验）。
+    const CRISIS_BATTLE_ID: &'static str = "abcdefgh-1234-5678-a1b2c3d4e5f6";
+
+    /// 模块 #20：/crisis/getInfo（写 lst/nst/training.nst，dirty 才落 WAL）。
+    fn crisis_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let out = dtnext_rules::v1_get_info(&mut player.player, &tables, now);
+        let data = serde_json::to_vec(&out.data)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let part = player.take_delta_part();
+        if out.changed {
+            self.log_record(now, uid, OP_CRISIS_GET_INFO, &[]);
+        }
+        tracing::info!(changed = out.changed, "crisis getInfo");
+        Self::tower_bytes(response::crisis_get_info_body(out.ts, &data, part.as_bytes()))
+    }
+
+    /// 模块 #20：/crisis/battleStart。
+    fn crisis_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+        rune: Vec<String>,
+    ) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let out = dtnext_rules::v1_battle_start(&mut player.player, &tables, now, stage_id, &rune);
+        let part = player.take_delta_part();
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "stageId": stage_id, "rune": rune }))
+                .unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_BATTLE_START, &payload);
+        tracing::info!(stage_id, total_risks = out.total_risks, "crisis battleStart");
+        // 契约里 battleId/sign/signStr 是 json 片段，必须是带引号的 JSON 字符串。
+        let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
+        let sign = serde_json::to_vec("abcde").unwrap_or_default();
+        let sign_str = serde_json::to_vec("abcdefg").unwrap_or_default();
+        Self::tower_bytes(response::crisis_battle_start_body(
+            0,
+            &battle_id,
+            &sign,
+            &sign_str,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #20：/crisis/battleFinish（消费战斗凭证，落历史最高分）。
+    fn crisis_battle_finish(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let out = dtnext_rules::v1_battle_finish(&mut player.player, &tables, now);
+        let update = serde_json::to_vec(&serde_json::json!({
+            "point": { "before": out.before, "after": out.after },
+        }))
+        .unwrap_or_default();
+        let part = player.take_delta_part();
+        let payload = serde_json::to_vec(&serde_json::json!({ "score": out.score })).unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_BATTLE_FINISH, &payload);
+        tracing::info!(score = out.score, before = out.before, after = out.after, "crisis battleFinish");
+        Self::tower_bytes(response::crisis_battle_finish_body(
+            0,
+            out.score,
+            &update,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #20：/crisis/challengeRewardTask|Point|All。
+    fn crisis_challenge_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        season_id: &str,
+        task_id: Option<&str>,
+        point_id: Option<&str>,
+        claim_all: bool,
+    ) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let (out, op) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let state = &mut player.player;
+            if claim_all {
+                let out = dtnext_rules::v1_challenge_reward_all(state, &tables, now, season_id)
+                    .map_err(ShardError::from)?;
+                (out, OP_CRISIS_CHALLENGE_REWARD_ALL)
+            } else if let Some(point_id) = point_id {
+                let out = dtnext_rules::v1_challenge_reward_point(
+                    state, &tables, now, season_id, point_id,
+                )
+                .map_err(ShardError::from)?;
+                (out, OP_CRISIS_CHALLENGE_REWARD_POINT)
+            } else {
+                let task_id = task_id.unwrap_or_default();
+                let out = dtnext_rules::v1_challenge_reward_task(
+                    state, &tables, now, season_id, task_id,
+                )
+                .map_err(ShardError::from)?;
+                (out, OP_CRISIS_CHALLENGE_REWARD_TASK)
+            }
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "seasonId": season_id,
+            "taskId": task_id,
+            "pointId": point_id,
+            "all": claim_all,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, op, &payload);
+        let items = Self::granted_items_json(&out.items)?;
+        let part = self.tower_part(uid);
+        tracing::info!(season_id, all = claim_all, items = out.items.len(), "crisis challengeReward");
+        let bytes = match op {
+            OP_CRISIS_CHALLENGE_REWARD_ALL => {
+                response::crisis_challenge_reward_all_body(&items, part.as_bytes())
+            }
+            OP_CRISIS_CHALLENGE_REWARD_POINT => {
+                response::crisis_challenge_reward_point_body(&items, part.as_bytes())
+            }
+            _ => response::crisis_challenge_reward_task_body(&items, part.as_bytes()),
+        };
+        Self::tower_bytes(bytes)
+    }
+
+    /// 模块 #20：/crisis/getGoodList（客户端 CrisisCommonGetShopDataResponse 形状）。
+    fn crisis_get_good_list(&mut self, uid: &str, _now: i64) -> ShardResult {
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = dtnext_rules::v1_get_good_list(&mut player.player);
+        let part = player.take_delta_part();
+        tracing::info!("crisis getGoodList");
+        Self::crisis_good_list_bytes(&body, &part, false)
+    }
+
+    /// 模块 #20：/crisis/buyGoods（只记购买计数，items 恒空）。
+    fn crisis_buy_goods(&mut self, uid: &str, now: i64, good_id: &str, count: i64) -> ShardResult {
+        let out = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v1_buy_goods(&mut player.player, good_id, count)
+                .map_err(ShardError::from)?
+        };
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "goodId": good_id, "count": count }))
+                .unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_BUY_GOODS, &payload);
+        let items = Self::granted_items_json(&out.items)?;
+        let part = self.tower_part(uid);
+        tracing::info!(good_id, count, "crisis buyGoods");
+        Self::tower_bytes(response::crisis_buy_goods_body(&items, part.as_bytes()))
+    }
+
+    /// 模块 #20：/crisis/getAllItems（商店 + 兑换箱）。
+    fn crisis_get_all_items(&mut self, uid: &str, _now: i64) -> ShardResult {
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = dtnext_rules::v1_get_all_items(&mut player.player);
+        let shop = serde_json::to_vec(body.get("shop").unwrap_or(&serde_json::json!({})))
+            .unwrap_or_default();
+        let boxes = serde_json::to_vec(body.get("box").unwrap_or(&serde_json::json!([])))
+            .unwrap_or_default();
+        let part = player.take_delta_part();
+        tracing::info!("crisis getAllItems");
+        Self::tower_bytes(response::crisis_get_all_items_body(&shop, &boxes, part.as_bytes()))
+    }
+
+    /// 模块 #20：/crisis/unlockMapRank。
+    fn crisis_unlock_map_rank(&mut self, uid: &str, now: i64, map_id: &str) -> ShardResult {
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v1_unlock_map_rank(&mut player.player, map_id)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "mapId": map_id })).unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_UNLOCK_MAP_RANK, &payload);
+        let part = self.tower_part(uid);
+        tracing::info!(map_id, "crisis unlockMapRank");
+        Self::tower_bytes(response::crisis_unlock_map_rank_body(part.as_bytes()))
+    }
+
+    /// 模块 #20：/crisis/unlockRune。
+    fn crisis_unlock_rune(
+        &mut self,
+        uid: &str,
+        now: i64,
+        season_id: &str,
+        rune_id: &str,
+    ) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v1_unlock_rune(&mut player.player, &tables, season_id, rune_id)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "seasonId": season_id,
+            "runeId": rune_id,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_UNLOCK_RUNE, &payload);
+        let part = self.tower_part(uid);
+        tracing::info!(season_id, rune_id, "crisis unlockRune");
+        Self::tower_bytes(response::crisis_unlock_rune_body(part.as_bytes()))
+    }
+
+    /// V1/V2 getGoodList 的公共响应拼装（三块 json + delta）。
+    fn crisis_good_list_bytes(body: &serde_json::Value, part: &str, v2: bool) -> ShardResult {
+        let permanent = serde_json::to_vec(body.get("permanent").unwrap_or(&serde_json::json!([])))
+            .unwrap_or_default();
+        let season = serde_json::to_vec(body.get("season").unwrap_or(&serde_json::json!([])))
+            .unwrap_or_default();
+        let progress = serde_json::to_vec(
+            body.get("progressGoodList")
+                .unwrap_or(&serde_json::json!({})),
+        )
+        .unwrap_or_default();
+        let bytes = if v2 {
+            response::crisis_v2_get_good_list_body(
+                &permanent,
+                &season,
+                &progress,
+                part.as_bytes(),
+            )
+        } else {
+            response::crisis_get_good_list_body(&permanent, &season, &progress, part.as_bytes())
+        };
+        Self::tower_bytes(bytes)
+    }
+
+    /// 模块 #20：/crisisV2/getInfo（补齐赛季记录，dirty 才落 WAL）。
+    fn crisis_v2_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let out = dtnext_rules::v2_get_info(&mut player.player, &tables, now);
+        let info = serde_json::to_vec(&out.info)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let part = player.take_delta_part();
+        if out.changed {
+            self.log_record(now, uid, OP_CRISIS_V2_GET_INFO, &[]);
+        }
+        tracing::info!(changed = out.changed, ts = out.ts, "crisisV2 getInfo");
+        Self::tower_bytes(response::crisis_v2_get_info_body(out.ts, &info, part.as_bytes()))
+    }
+
+    /// 模块 #20：/crisisV2/battleStart。
+    fn crisis_v2_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        map_id: &str,
+        rune_slots: Vec<String>,
+    ) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v2_battle_start(&mut player.player, &tables, now, map_id, &rune_slots)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "mapId": map_id,
+            "runeSlots": rune_slots,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_V2_BATTLE_START, &payload);
+        let part = self.tower_part(uid);
+        tracing::info!(map_id, slots = rune_slots.len(), "crisisV2 battleStart");
+        let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
+        Self::tower_bytes(response::crisis_v2_battle_start_body(
+            0,
+            &battle_id,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #20：/crisisV2/battleFinish（计分 + 节点置待领取）。
+    fn crisis_v2_battle_finish(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let out = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v2_battle_finish(&mut player.player, &tables, now)
+                .map_err(ShardError::from)?
+        };
+        let map_id = serde_json::to_vec(&out.map_id).unwrap_or_default();
+        let rune_ids = serde_json::to_vec(&out.rune_ids).unwrap_or_default();
+        let score_record = serde_json::to_vec(&out.score_record).unwrap_or_default();
+        let score_current = serde_json::to_vec(&out.score_current).unwrap_or_default();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "mapId": out.map_id,
+            "runeSlots": out.rune_slots,
+        }))
+        .unwrap_or_default();
+        let part = self.tower_part(uid);
+        self.log_record(now, uid, OP_CRISIS_V2_BATTLE_FINISH, &payload);
+        tracing::info!(
+            map_id = %out.map_id,
+            new_record = out.is_new_record,
+            "crisisV2 battleFinish"
+        );
+        Self::tower_bytes(response::crisis_v2_battle_finish_body(
+            0,
+            &map_id,
+            &rune_ids,
+            out.is_new_record,
+            &score_record,
+            &score_current,
+            b"[0,0]",
+            b"[]",
+            b"[]",
+            now,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #20：/crisisV2/getSnapshot（恒空 simple/detail）。
+    fn crisis_v2_get_snapshot(&mut self, uid: &str, _now: i64) -> ShardResult {
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = dtnext_rules::v2_get_snapshot();
+        let simple = serde_json::to_vec(body.get("simple").unwrap_or(&serde_json::json!({})))
+            .unwrap_or_default();
+        let detail = serde_json::to_vec(body.get("detail").unwrap_or(&serde_json::json!({})))
+            .unwrap_or_default();
+        let part = player.take_delta_part();
+        tracing::info!("crisisV2 getSnapshot");
+        Self::tower_bytes(response::crisis_v2_get_snapshot_body(
+            &simple,
+            &detail,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #20：/crisisV2/getGoodList。
+    fn crisis_v2_get_good_list(&mut self, uid: &str, _now: i64) -> ShardResult {
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = dtnext_rules::v2_get_good_list();
+        let part = player.take_delta_part();
+        tracing::info!("crisisV2 getGoodList");
+        Self::crisis_good_list_bytes(&body, &part, true)
+    }
+
+    /// 模块 #20：/crisisV2/buyGood（只记购买计数）。
+    fn crisis_v2_buy_good(&mut self, uid: &str, now: i64, good_id: &str, count: i64) -> ShardResult {
+        let out = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v2_buy_good(&mut player.player, good_id, count)
+                .map_err(ShardError::from)?
+        };
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "goodId": good_id, "count": count }))
+                .unwrap_or_default();
+        self.log_record(now, uid, OP_CRISIS_V2_BUY_GOOD, &payload);
+        let items = Self::granted_items_json(&out.items)?;
+        let part = self.tower_part(uid);
+        tracing::info!(good_id, count, "crisisV2 buyGood");
+        Self::tower_bytes(response::crisis_v2_buy_good_body(&items, part.as_bytes()))
+    }
+
+    /// 模块 #20：/crisisV2/confirmMissions（三类节点 1→2，发奖）。
+    fn crisis_v2_confirm_missions(
+        &mut self,
+        uid: &str,
+        now: i64,
+        map_id: Option<&str>,
+        missions: serde_json::Value,
+    ) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let package = self.package.clone();
+        let out = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::v2_confirm_missions(
+                &mut player.player,
+                package.as_deref(),
+                &tables,
+                now,
+                map_id,
+                &missions,
+            )
+            .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "mapId": map_id,
+            "missions": missions,
+        }))
+        .unwrap_or_default();
+        if out.changed {
+            self.log_record(now, uid, OP_CRISIS_V2_CONFIRM_MISSIONS, &payload);
+        }
+        let rewards = Self::granted_items_json(&out.items)?;
+        let part = self.tower_part(uid);
+        tracing::info!(
+            changed = out.changed,
+            rewards = out.items.len(),
+            "crisisV2 confirmMissions"
+        );
+        Self::tower_bytes(response::crisis_v2_confirm_missions_body(
+            &rewards,
+            part.as_bytes(),
+        ))
+    }
     /// 模块 #17：/depot/getVoucherDetail（只读；voucher.json 优先，其次材料凭证反查）。
     fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
         let package = self.package.clone();
@@ -7342,6 +7942,7 @@ impl ShardWorker {
                         self.furniture.as_ref(),
                         self.voucher.as_deref(),
                         self.shop.as_deref(),
+                        self.crisis.as_deref(),
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -7405,6 +8006,7 @@ impl ShardWorker {
             package,
             voucher,
             shop,
+            crisis,
             manufact_formulas,
             workshop_formulas,
             workshop_bonus,
@@ -7469,6 +8071,7 @@ impl ShardWorker {
                 furniture.as_ref(),
                 voucher.as_deref(),
                 shop.as_deref(),
+                crisis.as_deref(),
                 uid,
             )?;
             writer.add(uid, state.user_bytes())?;
@@ -7584,6 +8187,7 @@ impl ShardStore {
         furniture: &FurnitureIndex,
         voucher: Option<&dtnext_rules::VoucherTable>,
         shop: Option<&dtnext_rules::ShopTables>,
+        crisis: Option<&dtnext_rules::CrisisTables>,
         uid: &str,
     ) -> Result<PlayerState> {
         let mut state: Option<PlayerState> = None;
@@ -7629,6 +8233,7 @@ impl ShardStore {
                         clue,
                         furniture,
                         shop,
+                        crisis,
                         &mut state,
                         &record,
                     );
@@ -7719,6 +8324,7 @@ fn apply_record(
     clue: &ClueConstants,
     furniture: &FurnitureIndex,
     shop: Option<&dtnext_rules::ShopTables>,
+    crisis: Option<&dtnext_rules::CrisisTables>,
     state: &mut PlayerState,
     record: &Record,
 ) {
@@ -8019,6 +8625,191 @@ fn apply_record(
                 );
             }
         }
+
+        OP_CRISIS_GET_INFO => {
+            if let Some(tables) = crisis {
+                let _ = dtnext_rules::v1_get_info(state, tables, record.ts);
+            }
+        }
+        OP_CRISIS_BATTLE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(tables) = crisis else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let rune: Vec<String> = payload
+                .get("rune")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let _ = dtnext_rules::v1_battle_start(state, tables, record.ts, stage_id, &rune);
+        }
+        OP_CRISIS_BATTLE_FINISH => {
+            if let Some(tables) = crisis {
+                let _ = dtnext_rules::v1_battle_finish(state, tables, record.ts);
+            }
+        }
+        OP_CRISIS_CHALLENGE_REWARD_TASK
+        | OP_CRISIS_CHALLENGE_REWARD_POINT
+        | OP_CRISIS_CHALLENGE_REWARD_ALL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(tables) = crisis else {
+                return;
+            };
+            let season_id = payload
+                .get("seasonId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let task_id = payload
+                .get("taskId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let point_id = payload
+                .get("pointId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let result = match record.op {
+                OP_CRISIS_CHALLENGE_REWARD_ALL => {
+                    dtnext_rules::v1_challenge_reward_all(state, tables, record.ts, season_id)
+                }
+                OP_CRISIS_CHALLENGE_REWARD_POINT => dtnext_rules::v1_challenge_reward_point(
+                    state, tables, record.ts, season_id, point_id,
+                ),
+                _ => dtnext_rules::v1_challenge_reward_task(
+                    state, tables, record.ts, season_id, task_id,
+                ),
+            };
+            if let Err(err) = result {
+                tracing::warn!(error = %err, "replay crisis challenge reward failed");
+            }
+        }
+        OP_CRISIS_BUY_GOODS | OP_CRISIS_V2_BUY_GOOD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let good_id = payload
+                .get("goodId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let count = payload
+                .get("count")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let result = if record.op == OP_CRISIS_BUY_GOODS {
+                dtnext_rules::v1_buy_goods(state, good_id, count)
+            } else {
+                dtnext_rules::v2_buy_good(state, good_id, count)
+            };
+            if let Err(err) = result {
+                tracing::warn!(error = %err, "replay crisis buy failed");
+            }
+        }
+        OP_CRISIS_UNLOCK_MAP_RANK => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let map_id = payload
+                .get("mapId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::v1_unlock_map_rank(state, map_id) {
+                tracing::warn!(error = %err, "replay crisis unlockMapRank failed");
+            }
+        }
+        OP_CRISIS_UNLOCK_RUNE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(tables) = crisis else {
+                return;
+            };
+            let season_id = payload
+                .get("seasonId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let rune_id = payload
+                .get("runeId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::v1_unlock_rune(state, tables, season_id, rune_id) {
+                tracing::warn!(error = %err, "replay crisis unlockRune failed");
+            }
+        }
+        OP_CRISIS_V2_GET_INFO => {
+            if let Some(tables) = crisis {
+                let _ = dtnext_rules::v2_get_info(state, tables, record.ts);
+            }
+        }
+        OP_CRISIS_V2_BATTLE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(tables) = crisis else {
+                return;
+            };
+            let map_id = payload
+                .get("mapId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let rune_slots: Vec<String> = payload
+                .get("runeSlots")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::v2_battle_start(state, tables, record.ts, map_id, &rune_slots)
+            {
+                tracing::warn!(error = %err, "replay crisisV2 battleStart failed");
+            }
+        }
+        OP_CRISIS_V2_BATTLE_FINISH => {
+            if let Some(tables) = crisis {
+                if let Err(err) = dtnext_rules::v2_battle_finish(state, tables, record.ts) {
+                    tracing::warn!(error = %err, "replay crisisV2 battleFinish failed");
+                }
+            }
+        }
+        OP_CRISIS_V2_CONFIRM_MISSIONS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(tables) = crisis else {
+                return;
+            };
+            let map_id = payload
+                .get("mapId")
+                .and_then(serde_json::Value::as_str);
+            let missions = payload
+                .get("missions")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(err) = dtnext_rules::v2_confirm_missions(
+                state, package.map(|value| &**value), tables, record.ts, map_id, &missions,
+            ) {
+                tracing::warn!(error = %err, "replay crisisV2 confirmMissions failed");
+            }
+        }
+        OP_CRISIS_GET_GOOD_LIST
+        | OP_CRISIS_GET_ALL_ITEMS
+        | OP_CRISIS_V2_GET_SNAPSHOT
+        | OP_CRISIS_V2_GET_GOOD_LIST => {}
         OP_USE_ITEM => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                 Ok(payload) => payload,

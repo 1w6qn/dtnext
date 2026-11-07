@@ -10298,6 +10298,854 @@
           }
         ]
       }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/getInfo",
+      "path": "/crisis/getInfo",
+      "request": "CrisisV1GetInfoRequest",
+      "response": "CrisisV1GetInfoResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-get-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "ts",
+            "kind": "i64"
+          },
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/battleStart",
+      "path": "/crisis/battleStart",
+      "request": "CrisisV1BattleStartRequest",
+      "response": "CrisisV1BattleStartResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          },
+          {
+            "name": "rune",
+            "wire": [
+              "rune"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "sign",
+            "kind": "json"
+          },
+          {
+            "name": "sign_str",
+            "wire": "signStr",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/battleFinish",
+      "path": "/crisis/battleFinish",
+      "request": "CrisisV1BattleFinishRequest",
+      "response": "CrisisV1BattleFinishResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "score",
+            "kind": "i64"
+          },
+          {
+            "name": "update_info",
+            "wire": "updateInfo",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/getGoodList",
+      "path": "/crisis/getGoodList",
+      "request": "CrisisV1GetGoodListRequest",
+      "response": "CrisisV1GetGoodListResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-get-good-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "permanent",
+            "kind": "json"
+          },
+          {
+            "name": "season",
+            "kind": "json"
+          },
+          {
+            "name": "progress_good_list",
+            "wire": "progressGoodList",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/buyGoods",
+      "path": "/crisis/buyGoods",
+      "request": "CrisisV1BuyGoodsRequest",
+      "response": "CrisisV1BuyGoodsResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "good_id",
+            "wire": [
+              "goodId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-buy-goods",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/challengeRewardTask",
+      "path": "/crisis/challengeRewardTask",
+      "request": "CrisisV1ChallengeRewardTaskRequest",
+      "response": "CrisisV1ChallengeRewardTaskResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": [
+              "seasonId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          },
+          {
+            "name": "task_id",
+            "wire": [
+              "taskId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-challenge-reward-task",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/challengeRewardPoint",
+      "path": "/crisis/challengeRewardPoint",
+      "request": "CrisisV1ChallengeRewardPointRequest",
+      "response": "CrisisV1ChallengeRewardPointResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": [
+              "seasonId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          },
+          {
+            "name": "point_id",
+            "wire": [
+              "pointId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-challenge-reward-point",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/challengeRewardAll",
+      "path": "/crisis/challengeRewardAll",
+      "request": "CrisisV1ChallengeRewardAllRequest",
+      "response": "CrisisV1ChallengeRewardAllResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": [
+              "seasonId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-challenge-reward-all",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/getAllItems",
+      "path": "/crisis/getAllItems",
+      "request": "CrisisV1GetAllItemsRequest",
+      "response": "CrisisV1GetAllItemsResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-get-all-items",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "shop",
+            "kind": "json"
+          },
+          {
+            "name": "boxes",
+            "kind": "json",
+            "wire": "box"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/unlockMapRank",
+      "path": "/crisis/unlockMapRank",
+      "request": "CrisisV1UnlockMapRankRequest",
+      "response": "CrisisV1UnlockMapRankResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "map_id",
+            "wire": [
+              "mapId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-unlock-map-rank",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisis/unlockRune",
+      "path": "/crisis/unlockRune",
+      "request": "CrisisV1UnlockRuneRequest",
+      "response": "CrisisV1UnlockRuneResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": [
+              "seasonId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          },
+          {
+            "name": "rune_id",
+            "wire": [
+              "runeId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-unlock-rune",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "service": "crisisV2/getInfo",
+      "path": "/crisisV2/getInfo",
+      "request": "CrisisV2GetInfoRequest",
+      "response": "CrisisV2GetInfoResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-v2-get-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "ts",
+            "kind": "i64"
+          },
+          {
+            "name": "info",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "service": "crisisV2/battleStart",
+      "path": "/crisisV2/battleStart",
+      "request": "CrisisV2BattleStartRequest",
+      "response": "CrisisV2BattleStartResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "map_id",
+            "wire": [
+              "mapId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "rune_slots",
+            "wire": [
+              "runeSlots"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "crisis-v2-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "service": "crisisV2/battleFinish",
+      "path": "/crisisV2/battleFinish",
+      "request": "CrisisV2BattleFinishRequest",
+      "response": "CrisisV2BattleFinishResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "battle_log",
+            "wire": [
+              "battleLog"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "crisis-v2-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "map_id",
+            "wire": "mapId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "rune_ids",
+            "wire": "runeIds",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "is_new_record",
+            "wire": "isNewRecord",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "score_record",
+            "wire": "scoreRecord",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "score_current",
+            "wire": "scoreCurrent",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "rune_count",
+            "wire": "runeCount",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "comment_new",
+            "wire": "commentNew",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "comment_old",
+            "wire": "commentOld",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "ts",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "service": "crisisV2/getSnapshot",
+      "path": "/crisisV2/getSnapshot",
+      "request": "CrisisV2GetSnapshotRequest",
+      "response": "CrisisV2GetSnapshotResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-v2-get-snapshot",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "simple_data",
+            "wire": "simple",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "detail_data",
+            "wire": "detail",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisisV2/getGoodList",
+      "path": "/crisisV2/getGoodList",
+      "request": "CrisisV2GetGoodListRequest",
+      "response": "CrisisV2GetGoodListResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "crisis-v2-get-good-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "permanent",
+            "kind": "json"
+          },
+          {
+            "name": "season",
+            "kind": "json"
+          },
+          {
+            "name": "progress_good_list",
+            "wire": "progressGoodList",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "service": "crisisV2/confirmMissions",
+      "path": "/crisisV2/confirmMissions",
+      "request": "CrisisV2GetMissionRewardsRequest",
+      "response": "CrisisV2GetMissionRewardsResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "map_id",
+            "wire": [
+              "mapId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "missions",
+            "wire": [
+              "missions"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "crisis-v2-confirm-missions",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "service": "crisisV2/buyGood",
+      "path": "/crisisV2/buyGood",
+      "request": "CrisisV2BuyGoodRequest",
+      "response": "CrisisV2BuyGoodResponse",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "good_id",
+            "wire": [
+              "goodId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "compat"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "crisis-v2-buy-good",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

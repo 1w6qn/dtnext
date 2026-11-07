@@ -128,6 +128,42 @@ async fn main() -> anyhow::Result<()> {
         );
         None
     };
+    let crisis_v1_dir = cfg
+        .crisis_v1_path
+        .clone()
+        .unwrap_or_else(|| "data/crisis".to_string());
+    let crisis_v1_dir = if std::path::Path::new(&crisis_v1_dir).is_dir() {
+        tracing::info!(path = %crisis_v1_dir, "crisis V1 static tables configured");
+        Some(std::path::PathBuf::from(crisis_v1_dir))
+    } else {
+        tracing::warn!(
+            path = %crisis_v1_dir,
+            "crisis V1 static dir missing; crisis endpoints degrade"
+        );
+        None
+    };
+    let crisis_v2_dir = cfg
+        .crisis_v2_path
+        .clone()
+        .unwrap_or_else(|| "data/crisisV2".to_string());
+    let crisis_v2_dir = if std::path::Path::new(&crisis_v2_dir).is_dir() {
+        tracing::info!(path = %crisis_v2_dir, "crisis V2 static tables configured");
+        Some(std::path::PathBuf::from(crisis_v2_dir))
+    } else {
+        tracing::warn!(
+            path = %crisis_v2_dir,
+            "crisis V2 static dir missing; crisis endpoints degrade"
+        );
+        None
+    };
+    let crisis_v1_season = cfg
+        .crisis_v1_season
+        .clone()
+        .unwrap_or_else(|| "cc1".to_string());
+    let crisis_v2_season = cfg
+        .crisis_v2_season
+        .clone()
+        .unwrap_or_else(|| "cc1".to_string());
     let shop_free_cash = cfg.shop_free_cash_purchase;
     let options = dtnext_shard::ShardOptions {
         log_dir,
@@ -138,6 +174,10 @@ async fn main() -> anyhow::Result<()> {
         voucher_path,
         shop_dir: shop_path,
         shop_free_cash,
+        crisis_v1_dir,
+        crisis_v2_dir,
+        crisis_v1_season,
+        crisis_v2_season,
     };
     let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
         .context("spawn shard runtime")?;

@@ -1093,3 +1093,40 @@ pub const OP_SHOP_DECOMPOSE_POTENTIAL: u16 = 161;
 pub const OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL: u16 = 162;
 /// 商店写端点：使用皮肤凭证（payload {kind,goodId,count…}）。
 pub const OP_SHOP_USE_VOUCHER_SKIN: u16 = 163;
+/// crisis/getInfo（dirty 才记）
+pub const OP_CRISIS_GET_INFO: u16 = 164;
+/// crisis/battleStart
+pub const OP_CRISIS_BATTLE_START: u16 = 165;
+/// crisis/battleFinish
+pub const OP_CRISIS_BATTLE_FINISH: u16 = 166;
+/// crisis/challengeRewardTask
+pub const OP_CRISIS_CHALLENGE_REWARD_TASK: u16 = 167;
+/// crisis/challengeRewardPoint
+pub const OP_CRISIS_CHALLENGE_REWARD_POINT: u16 = 168;
+/// crisis/challengeRewardAll
+pub const OP_CRISIS_CHALLENGE_REWARD_ALL: u16 = 169;
+/// crisis/getGoodList
+pub const OP_CRISIS_GET_GOOD_LIST: u16 = 170;
+/// crisis/buyGoods
+pub const OP_CRISIS_BUY_GOODS: u16 = 171;
+/// crisis/getAllItems
+pub const OP_CRISIS_GET_ALL_ITEMS: u16 = 172;
+/// crisis/unlockMapRank
+pub const OP_CRISIS_UNLOCK_MAP_RANK: u16 = 173;
+/// crisis/unlockRune
+pub const OP_CRISIS_UNLOCK_RUNE: u16 = 174;
+/// crisisV2/getInfo（dirty 才记）
+pub const OP_CRISIS_V2_GET_INFO: u16 = 175;
+/// crisisV2/battleStart
+pub const OP_CRISIS_V2_BATTLE_START: u16 = 176;
+/// crisisV2/battleFinish
+pub const OP_CRISIS_V2_BATTLE_FINISH: u16 = 177;
+/// crisisV2/getSnapshot
+pub const OP_CRISIS_V2_GET_SNAPSHOT: u16 = 178;
+/// crisisV2/getGoodList
+pub const OP_CRISIS_V2_GET_GOOD_LIST: u16 = 179;
+/// crisisV2/buyGood
+pub const OP_CRISIS_V2_BUY_GOOD: u16 = 180;
+/// crisisV2/confirmMissions
+pub const OP_CRISIS_V2_CONFIRM_MISSIONS: u16 = 181;
+

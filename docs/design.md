@@ -1452,6 +1452,33 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 重放调用同一规则函数（`free_cash=true`，记录存在即当时已放行）。契约 223 → **241** 端点、服务码覆盖 240/348（shop 34/34）。
 > 已知取舍：不实现参考实现的跨日/跨月刷新与卡池自动商品；`buyFurniGroup` 对已拥有家具仍可重复购买（与参考实现一致）；
 > `decompose` 只处理请求列表内干员的潜能道具，不做全仓库扫描。
+> **第七十一切片（危机合约 V1/V2 18 端点，crisis 11/11、crisisV2 7/7）**：规则层新建 `dtnext-rules/src/crisis.rs`（约 1,200 行）。
+> 静态数据两层：内容包只有 crisis_table 的 SeasonInfo / crisis_v2_table 的 SeasonInfoDataMap，地图节点、符文计分、挑战/奖励/商店商品
+> 定义只存在于参考仓库的外置 JSON；因此把 `data/crisis`（cc0-cc12，13 份）与 `data/crisisV2`（cc1-cc4，4 份）随仓库提交，
+> 启动期一次 `CrisisTables::load`（配置 `crisis_v1_path`/`crisis_v2_path`/`crisis_v1_season`/`crisis_v2_season`，缺省
+> `data/crisis`、`data/crisisV2`、`cc1`），各分片 `Arc` 共享。V1 语义：`getInfo` 刷新 `lst/nst/training.nst/current`；
+> `battleStart` 只按 `stageRune[stageId][rune].points` 累加风险点并把凭证塞进 `crisis.pendingBattle{kind:"v1",stageId,rune,totalRisks,ts}`；
+> `battleFinish` 消费凭证，`permanent.point`/`challenge.topPoint` 取历史最高（凭证缺失时按存档既有 point 回包，不臆造 0）；
+> 三个 `challengeReward*` 只写领取时间戳（`taskList[id].rts`、`challenge.pointList[id]`、全部 -1 置 now），items 恒空；
+> `buyGoods` 无价格/库存表，只按 goodId 累加 `shop.info[{id,count}]`；`unlockMapRank` 写 `map[id].confirmed=1`（rank 不动）、
+> `unlockRune` 写 `permanent.rune[runeId]=3`；`getGoodList`/`getAllItems` 按客户端 CS 类形状返回（空 permanent/season/progressGoodList、
+> 存档 shop+box）。V2 语义：`battleStart` 校验 map 属于当前赛季（否则 400）并存凭证；`battleFinish` 按 `runeSlots` 纯规则计分 ——
+> 每个 bag（指标集）要求其所有互斥组都选中该组最高分槽位，满足则 `scoreCurrent[bag.dimension] += rewardScore`；
+> 再逐槽累加 `runeDataMap[rune].score`（START/END 的 runeId 为 null 跳过，不塞进 runeIds）——写 `permanent.scoreSingle` 逐维 max、
+> `permanent.runePack[pack]=1`、挑战节点（`PassWithDimScore` 任一维 ≥ 门槛 / `PassWithRunes` 携带清单节点数 ≥ 门槛）置 READY(1)、
+> 奖励节点（`requestBagIdList` 命中数 ≥ `requestBagCnt`）置 `reward{state:1,progress}`；轮换图写 `temporary[mapId].{state,scoreTotal,rune,challenge}`；
+> `confirmMissions` 三类节点 1→2 并按静态 `rewardList` 发奖（CHALLENGE 任意图、RUNEPACK/TREASURE 仅 PERMANENT；轮换图无记录不新建），
+> `CRS_SHOP_COIN_V2` 特判直接写 `crisisV2.shop.coin` 并合成 `rewards` 条目（参考实现对该币种 no-op，会静默吞掉 300/500 币，这里修正）；
+> `getSnapshot` 恒 `{simple:{},detail:{}}`、`getGoodList` 同 V1 空壳、`buyGood` 只记 `shop.info`。WAL 新增 `OP_CRISIS_GET_INFO=164` …
+> `OP_CRISIS_V2_CONFIRM_MISSIONS=181`（只读端点不写 WAL），重放按状态重算。
+> 真实存档（种子 `tmp/crisis-seed.json`，冻结 1760000000）86 项断言全绿：V1 5 符文 → totalRisks 8 → point/topPoint 8、无凭证回 8、
+> buyGoods 30→32、pointList/unlockRune/confirmed 落盘；V2 4 槽（node_2..5）单维 110（bag pack_1 10 + 4×25）、全槽 54 节点
+> 单维最高 290（dim1/dim2）、runePack 9 个指标集全 READY、reward_1/2/3 全 READY、confirmMissions 发 150 币 + 皮肤 `char_131_flameb@whirlwind#6`、
+> 轮换图写 temporary、getSnapshot 空、4 组协议负例；kill -9 后同 WAL 重启 `pending_records=33`，`crisis`/`crisisV2` 分区与原状态
+> 逐字节一致（sha256 同）。契约 241 → **259** 端点、服务码覆盖 258/348（crisis 11/11、crisisV2 7/7）。
+> 已知取舍：cc1 的 keypoint 门槛是 300/400/540，而该图全槽位单维最高 290（数据本身不可达，按参考实现「任一维达标」不伪造），
+> 挑战节点在本赛季保持空；不实现参考实现的 V2 勋章事件派发；V1 battleStart 凭证只存玩家存档（不跨进程，崩溃后 battleFinish 按既有分回包）。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

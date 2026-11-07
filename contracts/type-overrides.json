@@ -79,6 +79,12 @@
       "request": "VoucherSkinUseRequest",
       "response": "VoucherSkinUseResponse",
       "evidence": "客户端 ServiceCode shop/useVoucherSkin（:533）对应 Torappu/VoucherSkinUseRequest.cs（goodId/skinId/itemId:string、instId:int）与 VoucherSkinUseResponse.cs（: PlayerDeltaResponse，无自有字段）；类名把路径词序倒装为 VoucherSkin+Use，启发式未命中，原映射 null/null。"
+    },
+    {
+      "path": "/crisisV2/confirmMissions",
+      "request": "CrisisV2GetMissionRewardsRequest",
+      "response": "CrisisV2GetMissionRewardsResponse",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:614 CRISIS_V2_GET_MISSION_REWARDS = crisisV2/confirmMissions；请求类 Torappu/CrisisV2GetMissionRewardsRequest.cs {mapId:string, missions:List<CrisisV2MissionInfo>{id,type}}，响应类 CrisisV2GetMissionRewardsResponse.cs {rewards:List<RewardItemModel>}（基类 PlayerDeltaResponse）。当前 type-map 该路径 request/response 为 null（启发式未命中）。"
     }
   ]
 }
