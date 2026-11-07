@@ -1510,6 +1510,23 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 教训：① `PlayerState::set_value` 写整对象会落成 Raw 叶子，之后按子路径写会报 `hits a non-object` —— `write_pity` 改为逐字段 set_i64 才补建中间对象；
 > ② 响应增量在 `playerDataDelta.modified` 下；③ `chooseChar` 字典键是稀有度序号（六星 `"5"`）而不是 `"6"`；④ 失败请求不回滚已推进的账本（新手池配额）。
 
+> **第七十三切片（重构符文 3 端点，recalRune 3/3）**：数据全在内容包 `crisis_v2_table`.`clz_Torappu_CrisisV2SharedData`.`RecalRuneData`
+> （2 赛季 × 4 关，逐关符文分值 + 奖章门槛 + ItemBundle 奖励），无外置 JSON；规则层新建 `dtnext-rules/src/recal_rune.rs`。
+> 语义：battleStart 校验赛季/关卡后把 `{seasonId,stageId,runes}` 写入 `recalRune.pendingBattle`（DN 文档化扩展键，客户端忽略）
+> 并回固定 `battleId`；battleFinish 消费上下文，得分 = 所选符文在该关 `Runes[runeId].Score` 之和（表里缺项按 0），
+> 可选 `data` 用 tower 的 AES 解密取 `completeState` 与 `battleData.stats.leftHp`（解密失败/无 data 按通关，对齐参考实现），
+> 随后写 `stage[stageId]={state,record,runes}`：`state=1` 不可逆、`record` 单调不减、同分不算新纪录、
+> runes 记录取得该 record 那次作战；未通关仍建条目（state/record=0）。
+> gainSeasonReward 的奖章数 =「record ≥ 该档关卡奖章分」的关数，达到 `ConstData.Junior/SeniorRewardMedalCount` 才可领；
+> 已领回空 `items` 且不写 WAL；领取写 `reward.{junior|senior}=1` 后走 `grant_rewards`，本切片补齐 `HOME_BACKGROUND` 入账
+> （整条 `{unlock: now}` 写 `background.bgs[id]`，对齐参考 `background:get`）与既有 FURN 入账。
+> WAL 新增 `OP_RECAL_RUNE_BATTLE_START=186` / `OP_RECAL_RUNE_BATTLE_FINISH=187` / `OP_RECAL_RUNE_SEASON_REWARD=188`；
+> 重放不查静态表、不解密，直接按记录结论落档（finish 重算 newRecord 与 live 一致）。
+> 验证：真实存档（种子无 recalRune 分区，冻结 1760000000）61 项断言全绿（四关 14/15/16/15、重复同分不刷新、junior/senior 门槛与
+> 重复领取、家具与背景入账、无上下文 400、坏 JSON/坏档位 400、无 secret 401、坏 data 按通关）；kill -9 后同 WAL 重启
+> `pending_records=23`，recalRune / background / 目标家具三处逐字节一致（sha `167749dd…`），重放后领取幂等 8 项全绿。
+> 契约 264 → **267** 端点、服务码覆盖 266/348。
+> 取舍：battleStart 额外做一次赛季/关卡校验（参考实现不校验，非法赛季要等 finish 才报错），fail-fast 便于定位。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

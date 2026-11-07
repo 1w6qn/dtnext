@@ -1139,4 +1139,11 @@ pub const OP_GACHA_CHOOSE_POOL_UP: u16 = 184;
 /// /gacha/getFreeChar（限定池 300 抽赠送；payload {poolId}）。
 pub const OP_GACHA_FREE_CHAR: u16 = 185;
 
+/// /recalRune/battleStart（重构符文战斗上下文；payload {seasonId,stageId,runes}）。
+pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
+/// /recalRune/battleFinish（计分/通关/最高分；payload {seasonId,stageId,state,score,runes,hp}）。
+pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
+/// /recalRune/gainSeasonReward（赛季奖励；payload {seasonId,senior,items}）。
+pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
+
 

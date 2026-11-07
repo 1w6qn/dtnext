@@ -35,6 +35,7 @@ pub mod open_server;
 pub mod performance_story;
 pub mod preset;
 pub mod quest;
+pub mod recal_rune;
 pub mod recruit;
 pub mod retro;
 pub mod reslock;
@@ -192,6 +193,15 @@ pub use quest::{
     change_squad_name, char_profession, cow_level_reward, finish_story_stage, mainline_cache,
     mainline_record_rewards, parse_slots, squad_formation, stage_known, unlock_hide_stage,
     FinishStoryOutcome, SquadSlot, PROFESSION_ENUM as QUEST_PROFESSION_ENUM,
+};
+pub use recal_rune::{
+    battle_finish as recal_rune_battle_finish,
+    battle_finish_replay as recal_rune_battle_finish_replay,
+    battle_start as recal_rune_battle_start,
+    battle_start_replay as recal_rune_battle_start_replay,
+    gain_season_reward as recal_rune_gain_season_reward,
+    gain_season_reward_replay as recal_rune_gain_season_reward_replay,
+    RecalBattleFinish, RecalRuneTables, RecalSeasonReward,
 };
 pub use retro::{
     retro_pass_reward, retro_trail_reward, retro_unlock_cost, unlock_retro_block,

@@ -3943,3 +3943,51 @@ buyFurniGroup 慢在 16 件家具的 JSON 组装与 `grant_rewards` 逐件写 bu
 - **`chooseChar` 的字典键是 rarityRank**：六星写 `"5"`；写成 `"6"` 时客户端与服务端都取不到自选 UP，抽卡会静默走静态 UP 列表。
 - **失败请求不回滚已推进的账本**：新手池配额在扣费前 +1，若随后扣费失败，下一次请求会报「抽取次数已用完」；与参考实现同口径。
 - **静态表版本要对拍**：详情表来自与内容包同期的参考仓库；缺 11 个池详情但全部走通用回退，不阻塞抽卡。
+
+## 第七十三切片：重构符文 3 端点（recalRune 3/3）
+
+### 1. 静态表与规则层
+- 数据源：内容包 `crisis_v2_table`.`clz_Torappu_CrisisV2SharedData`.`RecalRuneData`（无外置 JSON）。
+  `ConstData` 给 junior/senior 奖章门槛（实测各 3），`Seasons` 给 2 季 × 4 关（`level_recalrune_01-01..04` / `02-01..04`），
+  每关 `JuniorMedalScore=8` / `SeniorMedalScore=15` 与 `Runes[{RuneId,Score}]`（FlatBuffers 省略默认 0 的项，例如 `base`）。
+  奖励是 ItemBundle：junior `furni_recalrunes_blade_01`（FURN，enum 15）、senior `bg_recalrune_1`（HOME_BACKGROUND，enum 52）。
+- `dtnext-rules/src/recal_rune.rs`：`RecalRuneTables::load(&Package)` 一次加载；`battle_start` 校验赛季/关卡后写
+  `recalRune.pendingBattle={seasonId,stageId,runes,ts}`；`battle_finish` 读上下文 → 逐符文 `Score` 求和 → 可选解密
+  tower 战斗包（`completeState==3`、`battleData.stats.leftHp`；失败/缺 data 按通关）→ `apply_finish`：删 pending、
+  `stage[stageId]={state,record,runes}`（通关不可逆、record 单调不减、同分不算新纪录）。
+- `gain_season_reward(rewardType 0/1)`：奖章数 = record ≥ 该档关卡奖章分的关数，`< ConstData 门槛` → 400
+  `重构符文赛季奖励未达成：已获 N / 需 M 枚奖章`；已领 → 空 items 且不写 WAL；领取写 `reward.{junior|senior}=1` 后 `grant_rewards`。
+- `grant.rs` 新增 `HOME_BACKGROUND` 臂：整条 `{unlock: now}` 写 `background.bgs[id]`（对齐参考 `background:get`）。
+- WAL：`OP_RECAL_RUNE_BATTLE_START=186`、`OP_RECAL_RUNE_BATTLE_FINISH=187`、`OP_RECAL_RUNE_SEASON_REWARD=188`；
+  finish 只记结论（state/score/runes/hp），重放不解密；gain 记 `{seasonId,senior,items}`，重放直接补发。
+
+### 2. 运行时验证（真实存档种子，冻结 1760000000，端口 8767）
+| 组 | 结果 |
+| --- | --- |
+| 战斗上下文 | battleStart 未知赛季/关卡 400；合法请求回 `result:0` + 非空 battleId，delta 带 recalRune；无上下文再 finish 400 |
+| 计分 | 01-01 四符文 14 分、01-02 六符文 15 分、01-03 六符文 16 分、01-04 五符文 15 分；重复同分 `newRecord:false`、record 不降 |
+| 落盘形状 | `recalRune.seasons.recalRune_season_1.stage[stageId]={state:1,record,runes}`；未通关路径仍建条目 |
+| junior 奖励 | 3 关达标（门槛 8）→ items `[{furni_recalrunes_blade_01,1,FURN}]`，delta 含 recalRune + building，`furniture[id].count=1`；重复领取空 items 且 delta 空 |
+| senior 奖励 | 仅 2 关达标时 400（message 含「已获 2 / 需 3」）；补 01-04 后 3 关达标 → `bg_recalrune_1`，`background.bgs.bg_recalrune_1.unlock=1760000000`；重复空 |
+| 负例 | gain 未知赛季 / rewardType=2 / 坏 JSON 400、无 secret 401；battleFinish `{data:"zz"}` 解密失败按通关（score 0、record 保持 15） |
+| WAL 重放 | kill -9 后同 WAL 重启 `pending_records=23`、stderr 空；recalRune / background / 目标家具三处 sha 一致（`167749dd…`，1,766 B）；重放后 junior/senior 再领空、无上下文 finish 仍 400（8 项幂等断言） |
+
+### 3. release 延迟（node fetch，每端点 40 次）
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| /recalRune/battleStart | 1.07ms | 4.19ms |
+| /recalRune/battleFinish（含一次 battleStart） | 0.82ms | 1.09ms |
+| /recalRune/gainSeasonReward（已领路径） | 0.61ms | 0.78ms |
+
+`battleStart` 的 max 26.39ms 是首个请求的惰性初始化毛刺；`battleFinish` 采样里 battleStart 已预热，故 p95 仅 1.09ms。
+
+### 4. 教训
+- **契约 `kind:"json"` 的值必须是完整 JSON 片段**：字符串型字段要 `serde_json::to_vec` 自带引号，否则响应是非法 JSON
+  （本切片的 `battleId` 直接复用 `CRISIS_BATTLE_ID` 的 `as_bytes()` 时踩到，与第七十一切片同一坑）。
+- **`GrantedItem` 没有实现 `Serialize`**：WAL payload 里不能直接 `json!({"items": &outcome.items})`，要用 `item.to_json()` 逐条转。
+- **WAL 文件大小不是写入证据**：本切片首轮探针跑完后 `wal-0.log` 一度显示 0 字节（Windows 目录元数据未刷新），
+  以重启日志里的 `pending_records=N` 为准；重放比对用分区 sha，而不是 WAL 文件大小。
+- **重放函数不要依赖静态表**：battleStart 的 live 路径要校验赛季/关卡，但重放不应因内容包缺失而丢记录，
+  故拆出 `battle_start_replay` / `battle_finish_replay` / `gain_season_reward_replay`（表-free，按 payload 结论落档）。
+- **参考实现的 pending 用玩家存档承载**：`recalRune.pendingBattle` 是 DN 扩展键（客户端不消费），
+  这样崩溃重放可以完全复演上下文；`battle_finish` 必须先删 pending 再落 record，重复 finish 才会 400。

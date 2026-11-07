@@ -907,7 +907,7 @@ pub fn login_time_of(state: &mut PlayerState) -> i64 {
 }
 
 /// 解密客户端战斗数据：hex → 末 16 字节 IV，其余 AES-128-CBC 密文 → JSON。
-fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, ()> {
+pub(crate) fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, ()> {
     let bytes = hex::decode(data).map_err(|_| ())?;
     if bytes.len() < 32 || bytes.len() % 16 != 0 {
         return Err(());

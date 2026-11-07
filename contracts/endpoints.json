@@ -11431,6 +11431,198 @@
         ]
       },
       "type_source": "internal"
+    },
+    {
+      "service": "recalRune/battleStart",
+      "path": "/recalRune/battleStart",
+      "method": "POST",
+      "request": "RecalRuneBattleStartRequest",
+      "response": "RecalRuneBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": [
+              "seasonId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "runes",
+            "wire": [
+              "runes"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "recal-rune-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "recalRune/battleFinish",
+      "path": "/recalRune/battleFinish",
+      "method": "POST",
+      "request": "RecalRuneBattleFinishRequest",
+      "response": "RecalRuneBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "recal-rune-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": "seasonId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "stage_id",
+            "wire": "stageId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "state",
+            "kind": "i64"
+          },
+          {
+            "name": "score",
+            "kind": "i64"
+          },
+          {
+            "name": "new_record",
+            "wire": "newRecord",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "runes",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "hp",
+            "kind": "i64"
+          },
+          {
+            "name": "ts",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
+    },
+    {
+      "service": "recalRune/gainSeasonReward",
+      "path": "/recalRune/gainSeasonReward",
+      "method": "POST",
+      "request": "RecalRuneSeasonRewardRequest",
+      "response": "RecalRuneSeasonRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "season_id",
+            "wire": [
+              "seasonId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "reward_type",
+            "wire": [
+              "rewardType"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "recal-rune-gain-season-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "type_source": "internal"
     }
   ]
 }
