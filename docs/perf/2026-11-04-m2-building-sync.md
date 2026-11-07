@@ -3900,3 +3900,46 @@ buyFurniGroup 慢在 16 件家具的 JSON 组装与 `grant_rewards` 逐件写 bu
   参考实现对该类型 no-op，会把 keypoint 的 300/500 币静默吞掉，DN 显式入账并在 rewards 里合成条目。
 - **领奖幂等靠状态迁移**：battleFinish 只把节点置 READY(1)，confirmMissions 才 1→2；重复领取必须回空 rewards 且 delta 为空，
   用「全槽作战两次 + 重复 confirm」验证（第二次 changed=false、无 WAL 写入）。
+
+## 第七十二切片：高级寻访 5 端点（gacha 12/12）
+
+### 1. 静态表与规则层
+- `dtnext-rules/src/gacha.rs`（1,317 行）：`GachaTables::load` 读内容包 `gacha_table`（GachaPoolClient 457 / NewbeeGachaPoolClient 3 /
+  FreeGacha 27）与外置 `data/gacha/gacha_detail_table.json`（453 池，5,061,903 B），按 character_table 过滤不存在的 charId；
+  缺详情池回退首个完整详情并清空 up/limited/weight 列表。五个端点：advancedGacha / tenAdvancedGacha / getPoolDetail（只读，不写 WAL）/
+  choosePoolUp / getFreeChar；WAL OP 182-185 记录 charIds，重放跳过 RNG。
+- 消耗按 GachaType 区分券种（Diamond 600/6000、BOOT 380/3800、TKT_GACHA(_10)、CLASSIC_TKT_GACHA(_10)、LIMITED_FREE_GACHA、
+  UseItem/CombineTenTicket 的 itemId/itemList），先全量校验余额再扣费；六星概率 = 详情 2%（BOOT 0.35）+ `nonHit` 补偿；
+  一次性五星保底 maxCnt；自选 UP 覆盖静态 perCharList；新手池第 21 抽强制六星；SINGLE 150/300 抽强塞；LIMITED 免费次数按自然日刷新、
+  300 抽 getFreeChar 发 LMTGS_COIN。
+
+### 2. 运行时验证（真实存档种子 + 真实内容包 + 冻结 1762000000）
+| 组 | 结果 |
+| --- | --- |
+| 正常抽取 | 单抽/十连各券种 200；diamondShard 100000→99400→…→96620 逐笔对上；classicTenGachaTicket 1→0 后二次 400；TKT_GACHA 20→10、TKT_GACHA_10 5→4 |
+| 新手池 | BOOT 第 21 抽强制六星（charId ∈ BOOT rank5 6 人）、cnt=21/openFlag=0/价 380，再抽 400 |
+| SINGLE | 第 150 抽强塞 up6 首位；抽到 UP 后 singleEnsureCnt 归 0、singleEnsureUse=false |
+| LIMITED | 免费单抽 leastFree→0 / freeDay=20393 / poolCnt=1 且不扣玉；玉抽 poolCnt=2；getFreeChar（poolCnt=300）result 0 + LMTGS_COIN_7601 + recruitedFreeChar=true，重复与普通池 result 1 |
+| 自选/详情 | choosePoolUp 写 upChar {"5":["char_2027_wang"]}；getPoolDetail 同稀有度 charIdList 被覆盖、count=1、percent=0.35；nonHit=100 必六星抽到自选 |
+| 回退/负例 | 缺详情池 DOUBLE_77_0_3 回退 200；未知池/坏 JSON/空 itemList 400；五端点无 secret 401；choose 未知干员/未知池 result 1 且不写 upChar |
+| WAL 重放 | kill -9 后 `pending_records=16`；连续两轮同 WAL 重启，gacha 分区逐字节一致（sha `0854832a…`，15,761 B，chars 321 / pools 164 / limit 23） |
+
+### 3. release 延迟（node fetch，每端点 40 次）
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| /gacha/advancedGacha | 0.82ms | 3.80ms |
+| /gacha/tenAdvancedGacha | 1.22ms | 2.06ms |
+| /gacha/getPoolDetail | 0.54ms | 0.78ms |
+| /gacha/choosePoolUp | 0.59ms | 0.90ms |
+| /gacha/getFreeChar | 0.58ms | 2.41ms |
+
+`advancedGacha` 的 max 37.36ms 是首次抽取（索引/账本惰性初始化）单次毛刺，其余样本 p95 < 4ms。
+
+### 4. 取舍与教训
+- **整对象 `set_value` 落成 Raw 叶子后不能写子路径**：`write_pity` 首次抽卡时用 `set_value(["gacha","normal",pool], json!({...}))`
+  建保底账本，后续 `set_i64([...,"cnt"])` 报 `state path ["BOOT_0_1_1", "cnt"] hits a non-object`（500）。改成逐字段 `set_i64`/
+  `set_value`，让 `set_at` 自动补建中间对象；离线复现脚本 `tmp_gacha_repro.rs` 验证后删除。
+- **响应增量在 `playerDataDelta.modified` 下**：探针一开始在 delta 顶层找字段，误判「没有写入」。
+- **`chooseChar` 的字典键是 rarityRank**：六星写 `"5"`；写成 `"6"` 时客户端与服务端都取不到自选 UP，抽卡会静默走静态 UP 列表。
+- **失败请求不回滚已推进的账本**：新手池配额在扣费前 +1，若随后扣费失败，下一次请求会报「抽取次数已用完」；与参考实现同口径。
+- **静态表版本要对拍**：详情表来自与内容包同期的参考仓库；缺 11 个池详情但全部走通用回退，不阻塞抽卡。

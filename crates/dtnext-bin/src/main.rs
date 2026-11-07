@@ -164,6 +164,20 @@ async fn main() -> anyhow::Result<()> {
         .crisis_v2_season
         .clone()
         .unwrap_or_else(|| "cc1".to_string());
+    let gacha_detail_path = cfg
+        .gacha_detail_path
+        .clone()
+        .unwrap_or_else(|| "data/gacha/gacha_detail_table.json".to_string());
+    let gacha_detail_path = if std::path::Path::new(&gacha_detail_path).is_file() {
+        tracing::info!(path = %gacha_detail_path, "gacha detail table configured");
+        Some(std::path::PathBuf::from(gacha_detail_path))
+    } else {
+        tracing::warn!(
+            path = %gacha_detail_path,
+            "gacha detail table missing; gacha endpoints degrade"
+        );
+        None
+    };
     let shop_free_cash = cfg.shop_free_cash_purchase;
     let options = dtnext_shard::ShardOptions {
         log_dir,
@@ -178,6 +192,7 @@ async fn main() -> anyhow::Result<()> {
         crisis_v2_dir,
         crisis_v1_season,
         crisis_v2_season,
+        gacha_detail_path,
     };
     let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
         .context("spawn shard runtime")?;

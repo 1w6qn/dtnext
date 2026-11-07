@@ -3985,6 +3985,92 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::AdvancedGacha => {
+            let Some(req) = dtnext_contract::request::AdvancedGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GachaAdvanced {
+                uid: uid_for_shard,
+                now,
+                pool_id: req.pool_id,
+                use_tkt: req.use_tkt,
+                item_id: req.item_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::TenAdvancedGacha => {
+            let Some(req) =
+                dtnext_contract::request::TenAdvancedGachaRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GachaTenAdvanced {
+                uid: uid_for_shard,
+                now,
+                pool_id: req.pool_id,
+                use_tkt: req.use_tkt,
+                item_list: req.item_list,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetPoolDetail => {
+            let Some(req) =
+                dtnext_contract::request::GetPoolDetailRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GachaPoolDetail {
+                uid: uid_for_shard,
+                pool_id: req.pool_id,
+                group_type: req.gacha_obj_group_type,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ChoosePoolUp => {
+            let Some(req) = dtnext_contract::request::ChoosePoolUpRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GachaChoosePoolUp {
+                uid: uid_for_shard,
+                now,
+                pool_id: req.pool_id,
+                choose_char: req.choose_char,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::GetFreeChar => {
+            let Some(req) = dtnext_contract::request::GetFreeCharRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GachaFreeChar {
+                uid: uid_for_shard,
+                now,
+                pool_id: req.pool_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::GetVoucherDetail => {
             let Some(req) =
                 dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()

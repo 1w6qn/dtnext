@@ -1251,7 +1251,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - 第六十四切片：剿灭作战 campaignV2 3 端点（battleSweep / getBreakReward / getExMissionReward，campaignV2 **3/5**），契约 170 → **173** 端点、服务码覆盖 169 → **172/348**：
   - 选型：campaignV2 5 个服务码里做 3 个非战斗端点，battleStart/battleFinish 依赖战斗内核仍留后；官方 `campaign_table` 齐备
     （Campaigns 37 / CampaignMissions 4 / CampaignGroups 21 / CampaignRegions 37 / CampaignZones 16 / StageIndexInZoneMap 23），
-    没有手工数据依赖——这与 crisis 符文点位、gacha 剩余 5 个（`gacha_detail_table.json`）、depot（voucher.json）不同；
+    没有手工数据依赖——这与 crisis 符文点位、gacha 抽卡详情（`gacha_detail_table.json`，第七十二切片已接入）、depot（voucher.json）不同；
   - 每周合成玉：上限取存档 `campaignsV2.campaignTotalFee`（缺省 1800），每击杀 1 或每档 `BreakFeeAdd` 计 1 颗合成玉
     （`4003` `DIAMOND_SHD`）；周界按「UTC+8 每周一 04:00」用 `(days+3).div_euclid(7)`（`days=(ts+14400).div_euclid(86400)`）比较，
     跨周读取按 0 计，首次写入时把 `campaignCurrentFee` 清零并刷新 `lastRefreshTs`；
@@ -1433,9 +1433,9 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**；
    campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football 等战斗类）、
-   quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
+   quest **9/13**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**240/348**）。
+  `scripts/contract.ps1 -Report`（**263/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -2094,6 +2094,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   转换表分解；CASH/GP 支付通道用 `shop_free_cash_purchase` 显式开关（缺省关）；WAL OP 146-163 只记成功操作可重放；
   真实存档 57 项断言 + kill -9 重放（pending_records=41，五分区逐字节一致）；契约 241 端点 / 240 covered
 - [x] 第七十一切片（M2：危机合约 V1/V2 18 端点，crisis 11/11、crisisV2 7/7）——`data/crisis`（cc0-cc12）与 `data/crisisV2`（cc1-cc4）静态表随仓库提交，参数 `crisis_v1_path`/`crisis_v2_path`/`crisis_v1_season`/`crisis_v2_season`；V1 battleStart/Finish 只按所选符文风险点落历史最高分（凭证缺失按存档既有分回包）、三个 challengeReward* 只写领取时间戳、unlockMapRank/unlockRune 写 confirmed/符文=3、buyGoods 只记购买计数；V2 battleStart 校验地图属当前赛季、battleFinish 按 6 维纯规则计分（互斥组最高分 + bag rewardScore + 逐槽 runeData）写 scoreSingle/runePack/challenge/reward、confirmMissions 三类节点 1→2 并让 CRS_SHOP_COIN_V2 直接入账（修掉参考实现丢币）、getSnapshot 恒空；WAL OP 164-181；真实存档 86 项断言 + kill -9 重放（pending_records=33）crisis/crisisV2 分区逐字节一致；契约 241→259 端点、服务码覆盖 240→258
+- [x] 第七十二切片（M2：高级寻访 5 端点，gacha **12/12**）——`data/gacha/gacha_detail_table.json`（453 池详情、5,061,903 B）随仓库提交、参数 `gacha_detail_path`；规则层新建 `gacha.rs`：按 GachaType 区分单抽/十连的券种与钻石消耗（BOOT 池 380/3800）、先整体校验余额再扣费、六星概率 2% + `nonHit` 连抽补偿（DN 扩展，官方在账号侧）、一次性五星保底 maxCnt、自选 UP 覆盖静态 perCharList、新手池第 21 抽强制六星、SINGLE 定选 150/300 抽强塞、LIMITED 免费次数按自然日刷新（`freeDay` 扩展）与 300 抽赠送 `getFreeChar`（发 LMTGS_COIN）、`getPoolDetail` 合并玩家自选且缺详情池回退首个完整详情；抽卡结果写 WAL OP 182-185 的 charIds，重放跳过 rng 不重抽；真实存档 76 项断言 + kill -9 两轮 WAL 重放逐字节一致；契约 259→264 端点、服务码覆盖 258→**263/348**
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

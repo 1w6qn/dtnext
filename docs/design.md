@@ -1479,6 +1479,37 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：cc1 的 keypoint 门槛是 300/400/540，而该图全槽位单维最高 290（数据本身不可达，按参考实现「任一维达标」不伪造），
 > 挑战节点在本赛季保持空；不实现参考实现的 V2 勋章事件派发；V1 battleStart 凭证只存玩家存档（不跨进程，崩溃后 battleFinish 按既有分回包）。
 
+> **第七十二切片（高级寻访 5 端点，gacha 12/12）**：规则层新建 `dtnext-rules/src/gacha.rs`（1,317 行）。
+> 静态数据分两层：内容包 `gacha_table` 只有 `GachaPoolClient`（457 池，含 `OpenTime/EndTime/GachaRuleType`(int 枚举)/
+> `LMTGSID`/价格档）与 `NewbeeGachaPoolClient`（3 个新手池）、`FreeGacha`（27 条免费次数窗口），真正决定抽到谁的
+> `availCharInfo`/`upCharInfo`/`weightUpCharInfoList`/`limitedChar` 只存在于参考仓库的外置 `gacha_detail_table.json`
+> （453 池详情，5,061,903 B）；该表随仓库提交到 `data/gacha/`，配置 `gacha_detail_path`（缺省 `data/gacha/gacha_detail_table.json`），
+> 启动期 `GachaTables::load` 一次加载并按 `character_table` 过滤不存在的 charId（版本差），缺详情池回退「首个完整详情」并清空
+> upCharInfo.perCharList / limitedChar / weightUpCharInfoList，保证客户端至少能渲染。
+> 消耗与校验（`advancedGacha` / `tenAdvancedGacha`）：按请求 `GachaType` 选券种 —— Diamond 扣 `4003 DIAMOND_SHD` 600（BOOT 池 380），
+> 十连 6000/3800；SingleTicket=`TKT_GACHA`、TenTicket=`TKT_GACHA_10`、TenSingleTkt=`TKT_GACHA`×10、ClassicSingleTicket=`CLASSIC_TKT_GACHA`、
+> ClassicTenTicket=`CLASSIC_TKT_GACHA_10`、classicTenSingleTicket=`CLASSIC_TKT_GACHA`×10、LimitSingle=`LIMITED_FREE_GACHA`；
+> UseItem/CombineTenTicket 用请求 `itemId`/`itemList`（缺失或空 → 400）。整批消耗先全量校验余额再扣费，非法券种/余额不足/空消耗一律 400。
+> 概率：`per6 = 详情 rarityRank=5 的 totalPercent`（0.02，BOOT 池为 0.35 档）；`gacha.normal[poolId].nonHit` 记录连续未出六星数
+> （官方把它放账号侧，DN 文档化扩展），`per6 += nonHit >= 49 ? (nonHit-49)×0.02 : 0`；未中六星则按各稀有度 totalPercent 加权抽 rank，
+> 若 `cnt+1 == maxCnt` 且 `avail != false` 且抽到 rank<4 则抬到 4（一次性五星保底，抽后 avail 置 false 只降不升）。
+> 选干员：玩家自选 UP（`gacha[子结构][poolId].upChar`，键为 **rarityRank**）中该稀有度非空时只从自选抽；否则 `upCharInfo.perCharList[rank]`
+> 命中 `rand < percent×count` 走 UP 列表；否则从 `availCharInfo.perAvailList[rank]` 排除 UP 列表后抽，并把 `weightUpCharInfoList` 同 rank 的
+> charId 各追加 4 份。出干员统一走 `grant_char`（新干员建档、重复干员潜能道具与凭证），并发放限定池 `LMTGS_COIN`。
+> 三个池型特例：① 新手池 `gacha.newbee{openFlag,cnt,poolId}`，换池 cnt 清零，第 `GachaTimes`（21）抽强制 6★ 且 `openFlag=0`，超配额 400；
+> ② SINGLE 定选 `gacha.single[poolId].{singleEnsureCnt,singleEnsureUse,singleEnsureChar}` 每抽 +1，≥150 强塞 up 六星首位、≥300 强塞次位，
+> 抽到 UP 列表成员即清零；③ LIMITED 的 `leastFree` 按自然日刷新（`freeDay=now/86400` 扩展字段，窗口外按 0），
+> `getFreeChar` 在 `poolCnt>=300` 且未领时发当期 UP 六星（不入保底计数）并置 `recruitedFreeChar=true`，否则 `result:1`。
+> `getPoolDetail` 只读不写 WAL：把玩家自选 UP 合并进 `upCharInfo.perCharList`（同稀有度覆盖 charIdList、count=1、percent=0.35）、
+> 缺 `gachaObjGroups` 补 null；`choosePoolUp` 校验池与干员存在后原值写回 `gacha[子结构][poolId].upChar`，两份校验失败均 `result:1`。
+> 回放：规则函数接受 WAL 记录的 `charIds`，有值则跳过 RNG、按干员稀有度还原 rank，再走同一套账本推进与入队；
+> WAL 新增 `OP_GACHA_ADVANCED=182` / `OP_GACHA_TEN_ADVANCED=183` / `OP_GACHA_CHOOSE_POOL_UP=184` / `OP_GACHA_FREE_CHAR=185`（getPoolDetail 不写 WAL）。
+> 真实存档（种子带 460 池、冻结 1762000000）76 项断言全绿：各券种/钻石余额链逐笔核对、新手池第 21 抽强制六星、SINGLE 第 150 抽强塞 UP、
+> LIMITED 免费次数与 300 抽赠送、自选 UP 与详情合并、缺详情池回退、全套协议负例；kill -9 后同 WAL 连续两轮重启，gacha 分区逐字节一致
+> （sha `0854832a…`，15,761 B）。契约 259 → **264** 端点、服务码覆盖 263/348（gacha 12/12）。
+> 教训：① `PlayerState::set_value` 写整对象会落成 Raw 叶子，之后按子路径写会报 `hits a non-object` —— `write_pity` 改为逐字段 set_i64 才补建中间对象；
+> ② 响应增量在 `playerDataDelta.modified` 下；③ `chooseChar` 字典键是稀有度序号（六星 `"5"`）而不是 `"6"`；④ 失败请求不回滚已推进的账本（新手池配额）。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
