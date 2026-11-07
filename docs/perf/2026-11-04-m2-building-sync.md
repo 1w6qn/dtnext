@@ -3776,3 +3776,74 @@ Furni/Skin 的耗时大头是 `serde_json::Value` 深拷贝 + 编码（88KB/41KB
 - **service-code 大小写**：客户端路径是 `/shop/getRepGoodList`（小写 ep），参考实现写 `getREPGoodList`；契约清单以客户端为准。
 - **读端点保持无副作用**：参考实现会在读列表时做跨日/跨月刷新并写存档，本实现把刷新留给写端点/后台任务，
   读请求只投影；代价是需要写端点切片补刷新语义（已记录为已知缺口）。
+
+## 第七十切片：商店写端点 18 个（shop 34/34）
+
+### 1. 实现
+
+| 层 | 内容 |
+| --- | --- |
+| rules | 新建 `crates/dtnext-rules/src/shop_buy.rs`（约 1,050 行）：`BuyOutcome{accepted,items}`；`buy_store_good`（8 个同构商店）、`buy_cash_good`、`buy_furni_good`、`buy_furni_group`、`buy_skin_good`、`buy_gacha_skin_good`、`buy_gp_good`、`buy_gp_good_with_ticket`、`decompose_potential_item`、`use_voucher_skin`；`buy_progress_tier` 走 `progressGoodList` |
+| shard | `ShardOptions.shop_free_cash: bool`；10 个 `ShardRequest` 变体（8 商店共用 `ShopBuyGood{kind}`）；worker 18 个方法；`apply_record` 18 个重放臂（cash/gp 重放固定 `free_cash=true`） |
+| WAL | `OP_SHOP_BUY_LOW_GOOD=146` … `OP_SHOP_USE_VOUCHER_SKIN=163`（18 个），只记业务成功；payload 记 `goodId/count/groupId/goods/ticketId/charInstIdList/...` |
+| 配置 | `shop_free_cash_purchase`（缺省 false）；`shop_path`（沿用第六十九切片） |
+| 契约 | 18 条全部 `type_source: client`（客户端类可映射）；`type-overrides.json` 新增 5 条手工覆盖（buyFurniGood/buyFurniGroup/buySkinGood/buyGachaSkinGood/useVoucherSkin 的类名与 envelope）；契约 223→**241** 端点、服务码覆盖 240/348 |
+
+### 2. 行为验证（真实存档 + 内容包 7b477ef3… + 冻结 1760000000，57 项全绿）
+
+| 场景 | 结果 |
+| --- | --- |
+| 8 商店成功 | Low lggShard -240、High hggShard 降（重复干员会补 +10 hgg，故只断言方向 + delta 等于随后 sync 值）、Classic classicShard 降、Extra 4006 -600、EPGS `EPGS_COIN` 按价、Rep `REP_COIN` 按价、Social `socialPoint` -40 且 `costSocialPoint` +40 |
+| 限购 | `HS_2111`（availCount=1）第一次成功、第二次 `result:1` + 空 items、不写档 |
+| 进度商品 | `HS_3051`（progressGoodId=AAA50）连买两次：`progressInfo.AAA50.order` 1→2→3，不越档 |
+| LMTGS | 余额 50 < price 300 → `result:1`，货币不变 |
+| Cash | free-cash 下首次购买发 2 钻石（diamondNum=1 × doubleCount）、不扣款 |
+| GP | `GP_gW_149_W_1` 首买成功并记 `shop.GP.weekly.info`、第二次按 availCount=1 拒绝；`buyGPGoodWithTicket` 票券价格档不匹配 → 业务拒绝 |
+| Furni | 单件 `s1_01_1` buyCount=2 → 3401 精确 -500；整组 `wooden_2019` 16 件 → 3401 精确 -5,050；空 goods → `result:1` |
+| Skin | `SS_char_102_texas@winter#1` 写入 `skin.characterSkins`、钻石 -18；重复购买纯空增量 |
+| 盲盒/凭证皮肤 | buyGachaSkinGood 200 + `skinId:null`；useVoucherSkin 无 isRedeem → 纯空增量 |
+| 潜能分解 | `charInstIdList:["150"]`（char_263_skadi）：p_skadi 3→0、hggShard 上涨且 delta 等于随后 sync 值；classic 版本 class_p 2→0、classicShard 上涨；再分解空 items 空增量 |
+| 协议负例 | 畸形体 400、无 secret 401、count=0 400、负数 count 400、缺 goodId 400、未知商品 `result:1` |
+| WAL 重放 | kill -9 后同 WAL 重启 `pending_records=41`（16 次成功写 + 25 次 syncData 记录）、stderr 0 字节；`shop/skin/inventory/status/troop` 五分区与崩溃前逐字节一致 |
+
+### 3. release 延迟（node fetch，每端点 20 次）
+
+| 端点 | p50 | p95 |
+| --- | --- | --- |
+| /shop/buyLowGood | 1.01ms | 2.26ms |
+| /shop/buyHighGood | 0.62ms | 0.82ms |
+| /shop/buyClassicGood | 0.54ms | 0.66ms |
+| /shop/buyExtraGood | 0.53ms | 0.76ms |
+| /shop/buyLMTGSGood | 0.49ms | 0.60ms |
+| /shop/buyEPGSGood | 0.52ms | 0.77ms |
+| /shop/buyRepGood | 0.50ms | 0.63ms |
+| /shop/buySocialGood | 0.44ms | 0.98ms |
+| /shop/buyCashGood | 0.48ms | 0.76ms |
+| /shop/buyFurniGood | 0.90ms | 1.04ms |
+| /shop/buyFurniGroup | 6.98ms | 7.29ms |
+| /shop/buySkinGood | 0.44ms | 0.54ms |
+| /shop/buyGachaSkinGood | 0.48ms | 0.81ms |
+| /shop/buyGPGood | 0.47ms | 0.58ms |
+| /shop/buyGPGoodWithTicket | 0.53ms | 0.67ms |
+| /shop/decomposePotentialItem | 0.48ms | 0.55ms |
+| /shop/decomposeClassicPotentialItem | 0.44ms | 0.73ms |
+| /shop/useVoucherSkin | 0.39ms | 0.46ms |
+
+buyFurniGroup 慢在 16 件家具的 JSON 组装与 `grant_rewards` 逐件写 building 分区；其余端点只做一次读改写信箱 + 一次 WAL append。
+
+### 4. 取舍与教训
+
+- **整节点写回会让深层路径读不到（本轮最大的坑）**：`PlayerState::set_value` 写一个对象时把该节点存成 Raw，之后任何
+  更深路径（`get(["shop","SOCIAL","costSocialPoint"])`、`get(["shop","GP","weekly","info"])`）都静默返回 None。
+  表现：① `buySocialGood` 先写整个 SOCIAL 节点，再按子路径写 costSocialPoint 直接 500 `hits a non-object`；
+  ② GP 已购计数读不到，第二个 `GP_gW_149_W_1` 绕过 availCount=1 限购；③ 进度商品写单档后下一档 order 读成默认 1，
+  永远卡在第一档。修法统一为「只写叶子 / 需要整体时读整节点改完再整节点写回，且之后读同一层级」：
+  `record_purchase` 只写 `shop.<store>.info`、`record_gp_purchase` 只写 `shop.GP.<sub>.info`、`apply_social_extras` 写三个叶子、
+  `buy_progress_tier` 整对象读改写 `progressInfo`。
+- **CASH 商品不是「扣钻石」**：真实 CS 里 buyCashGood 是充值发货（首买 x2），buyGPGood 是现金礼包；私服没有支付回调，
+  所以统一挂在 `shop_free_cash_purchase` 开关后（缺省关，打开后「免费发货、不扣任何货币」）。把「free」理解成「扣钻石」会写错。
+- **重复干员会污染货币断言**：买 CHAR 商品时重复干员走潜能信物转换，会额外加 hggShard/classicShard（实测 +10 hgg），
+  所以 HS/Classic 只能断言方向 + delta 与随后 sync 值一致，不能断言 `新值 = 旧值 - price`。
+- **service-code 大小写**：客户端是 `/shop/buyRepGood`（小写 ep），写成 `buyREPGood` 会 404（非 JSON）——调试时先看是否路由命中。
+- **协议验收要按端点形状**：decompose 的响应没有 `result` 字段（layout 只有 items+delta），空分解是「200 + 空 items + 空增量」，
+  不能拿 `result:1` 当空操作判据。

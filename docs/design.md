@@ -1435,6 +1435,23 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：不实现参考实现的动态自动商品（按卡池生成干员/皮肤商品、跨日/跨月刷新存档），读端点保持无副作用；
 > `shop_client_table` 的礼包元数据暂未参与列表装配；`getSkinGoodList.charIdList` 与参考实现一样忽略。
 
+> **第七十切片（商店写端点 18 个，shop 34/34）**：规则层新建 `dtnext-rules/src/shop_buy.rs`（约 1,050 行）。
+> 写路径统一「先校验后写」：数量非正整数 → `RuleError::bad_request`（400）；未知商品 / 限购（`availCount>0 && 已购+count>avail`）/
+> 余额不足 / 已拥有 / 票券不匹配 → `BuyOutcome::rejected()`（200 + `result:1` + 空 `items`，不写存档、不写 WAL）；
+> 成功 → `RewardBundle` 经 `grant_rewards` 入账并发 `items`，只记一条 WAL。货币按静态表 `price` 扣：LS=lggShard、HS=hggShard、
+> Classic=classicShard、Extra=inventory 4006、EPGS=`EPGS_COIN`、REP=`REP_COIN`、LMTGS=`price.id`、Social=`status.socialPoint`、
+> Furni=3401（COIN_FURN）或 4002（DIAMOND）、Skin=androidDiamond；`buyFurniGroup` 逐件校验后一次扣总额、全成或全败。
+> 购买记录：`shop.<store>.info=[{id,count}]`（累加）；HS/CLASSIC 进度商品 `progressGoodId` 走 `progressInfo{pgid:{order,count}}`，
+> 一次只推进一档（最后一档才 +count）；Social 另记 `costSocialPoint` 与 `charPurchase`；`buySkinGood` 写 `skin.characterSkins/skinTs`；
+> `decompose*` 按 `gacha_table.{Potential,ClassicPotential}MaterialConverter` 的稀有度下标转换潜能道具。
+> CASH 商品（`buyCashGood` / `buyGPGood` / `buyGPGoodWithTicket`）是外部支付通道：私服无支付回调，配置
+> `shop_free_cash_purchase`（缺省 **false**，安全默认）为 true 时才发货；`buyCashGood` 按首次 x2 规则发钻石、`buyGPGood` 直接发
+> 礼包内容（不扣钻石）、`buyGPGoodWithTicket` 校验票券价格档等于礼包 `price` 后扣 1 张票券。`buyGachaSkinGood` 因内容包与静态表
+> 都没有盲盒池数据，恒业务拒绝但回可解析的 `skinId:null`；`useVoucherSkin` 要求商品 `isRedeem`、`currencyUnit != DIAMOND`、
+> 皮肤未拥有、凭证足额，否则纯空增量。WAL 新增 `OP_SHOP_BUY_LOW_GOOD=146` … `OP_SHOP_USE_VOUCHER_SKIN=163`，只记业务成功操作，
+> 重放调用同一规则函数（`free_cash=true`，记录存在即当时已放行）。契约 223 → **241** 端点、服务码覆盖 240/348（shop 34/34）。
+> 已知取舍：不实现参考实现的跨日/跨月刷新与卡池自动商品；`buyFurniGroup` 对已拥有家具仍可重复购买（与参考实现一致）；
+> `decompose` 只处理请求列表内干员的潜能道具，不做全仓库扫描。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

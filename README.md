@@ -1409,13 +1409,33 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   契约 207→**223** 端点、服务码覆盖 206→**222/348**（shop 服务码 **16/34**，余 18 个 buy/decompose/useVoucherSkin 留待下一片）。
   已知取舍：静态表数值来自参考仓库夹具，只保证形状；未做参考实现的动态自动商品（按卡池生成干员/皮肤商品、跨日/跨月刷新），
   读端点保持无副作用；`shop_client_table` 的礼包元数据暂未参与列表装配。
+- 第七十切片（M2：商店写端点 18 个，shop **34/34**）：
+  `/shop/buyLowGood`、`/shop/buyHighGood`、`/shop/buyClassicGood`、`/shop/buyExtraGood`、`/shop/buyLMTGSGood`、
+  `/shop/buyEPGSGood`、`/shop/buyRepGood`、`/shop/buySocialGood`、`/shop/buyCashGood`、`/shop/buyFurniGood`、
+  `/shop/buyFurniGroup`、`/shop/buySkinGood`、`/shop/buyGachaSkinGood`、`/shop/buyGPGood`、`/shop/buyGPGoodWithTicket`、
+  `/shop/decomposePotentialItem`、`/shop/decomposeClassicPotentialItem`、`/shop/useVoucherSkin`。
+  规则层新建 `crates/dtnext-rules/src/shop_buy.rs`：先校验后写的单事务语义（数量非正整数 → 400；未知商品/限购/余额不足/
+  已拥有/票券不符 → 200 + `result:1` + 空 `items`，不写存档也不写 WAL）；进度商品（HS/CLASSIC `progressGoodId`）一次推进一档，
+  `buyFurniGroup` 全成或全败。货币按静态表 price 扣：LS=lggShard、HS=hggShard、Classic=classicShard、Extra=inventory 4006、
+  EPGS/REP/LMTGS=对应货币物品、Social=status.socialPoint、Furni=3401/4002、Skin=androidDiamond；购买记录写 `shop.<store>.info`，
+  Social 另记 `costSocialPoint`/`charPurchase`，HS/CLASSIC 进度写 `progressInfo{pgid:{order,count}}`。18 个端点各配一个 WAL OP
+  （146-163），只记业务成功操作，重放走同一规则函数。CASH 商品（buyCashGood/buyGPGood/buyGPGoodWithTicket）是外部支付通道：
+  私服无支付回调，配置 `shop_free_cash_purchase`（缺省 false，安全默认）为 true 时才「不扣支付款、直接发货」；
+  buyGachaSkinGood 因内容包与静态表都没有盲盒池数据恒业务拒绝但回可解析的 `skinId:null`；useVoucherSkin 要求商品 `isRedeem`、
+  非 DIAMOND 计价、皮肤未拥有、凭证足额。真实存档验证 **57 项断言全绿**（8 商店成功扣费/发货、HS 限购二次拒绝、进度商品两档
+  推进 order 1→3、GP 限购与票券、Furni 单件/整组 3401 精确扣费、皮肤写入 + 重复空增量、两类潜能分解 p_skadi 3→0 与
+  class_p 2→0、协议负例）；kill -9 后同 WAL 重启 `pending_records=41`（16 次成功写 + 25 次 syncData 记录）、stderr 空，
+  shop/skin/inventory/status/troop 五分区逐字节一致；release 延迟 p50/p95：buyFurniGroup 6.98/7.29ms（16 件家具）、其余
+  0.39–1.01 / 0.46–2.26ms。契约 223→**241** 端点、服务码覆盖 222→**240/348**（shop **34/34**）。
+  已知取舍：静态表没有卡池动态商品，未实现参考实现的跨日/跨月刷新与自动商品生成；free-cash 语义下不校验支付凭证；
+  decompose 只处理请求 `charInstIdList` 内干员的潜能道具。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、
-   homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **16/34**（读端点全实现）；
+   homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**；
    campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football 等战斗类）、
    quest **9/13**、gacha **7/12**、user 域 11/23、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**222/348**）。
+  `scripts/contract.ps1 -Report`（**240/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
@@ -2069,6 +2089,10 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第六十七切片（M2：仓库/凭证 8 端点，depot 8/8）——voucher.json 可选数据文件（28 条干员凭证池）+ 内容包材料池/满潜反查、四重校验的自选凭证、随机抽中结果写 WAL 不重抽；真实存档 55 项断言 + kill -9 重放（pending_records=25）逐字段一致，契约 195 端点 / 194 covered
 - [x] 第六十八切片（M2：保全派驻 / 爬塔 12 端点，tower 12/12）——8 状态严格守卫（非法顺序 400）、战斗 AES 解密与 pendingBattle 凭证、completeState 2/3 才算通关、招募轮次按 charRecruitTimes、结算级联（best/hardBest/unlockHard/training/canSweep/hasTowerPass/passWithGodCard/season slots/7 种赛季任务）、层奖与扫荡的持有上限 60/24 与扣费；WAL 134-145 可重放（battleFinish 记 completeState/trap/seed 不再解密）；真实存档 85 项断言（含 completeState=1 不推进、困难 _ex 层、部分结算）+ kill -9 重放（pending_records=51）逐字段一致；修复三处奖励未入账；契约 207 端点 / 206 covered
 - [x] 第六十九切片（M2：商店只读 16 端点，shop 16/34）——静态售卖表 + 存档已购合并 + CS 字段补齐；High/Classic/Extra 过期窗口整体顺移（now-60/now+90 天）、REP availCount 抬到已购、Skin 按 CharSkins 过滤并重排 slotId、Social 合并 charPurchase/costSocialPoint、GP/Furni/Low 字段补齐、purchaseState 7 桶判 1/-1、checkForbidden 两空数组；`data/shop` 12 份表随仓库提交、参数 `shop_path`；真实存档 78 项断言（含伪 skinId 过滤与 WAL 无写入）+ kill -9 重放（pending_records=6）shop 分区逐字节一致；契约 223 端点 / 222 covered
+- [x] 第七十切片（M2：商店写端点 18 个，shop 34/34）——`shop_buy.rs` 先校验后写（400/业务拒绝/成功三分支）、8 商店按静态表价格扣币、
+  HS/CLASSIC 进度商品一次一档、GP 限购与组合包票券、Furni 单件/整组精确扣 3401、皮肤写入与重复空增量、两类潜能道具按稀有度
+  转换表分解；CASH/GP 支付通道用 `shop_free_cash_purchase` 显式开关（缺省关）；WAL OP 146-163 只记成功操作可重放；
+  真实存档 57 项断言 + kill -9 重放（pending_records=41，五分区逐字节一致）；契约 241 端点 / 240 covered
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

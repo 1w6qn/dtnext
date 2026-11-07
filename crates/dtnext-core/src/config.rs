@@ -50,6 +50,9 @@ pub struct Config {
     /// 商店静态售卖表目录（`data/shop/*.json`）；缺省 `data/shop`，目录缺失时列表退化空
     #[serde(default)]
     pub shop_path: Option<String>,
+    /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false；仅本地验证用）
+    #[serde(default)]
+    pub shop_free_cash_purchase: bool,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -88,6 +91,7 @@ impl Default for Config {
             mail_seed_file: None,
             voucher_path: None,
             shop_path: None,
+            shop_free_cash_purchase: false,
             log: LogConfig::default(),
         }
     }

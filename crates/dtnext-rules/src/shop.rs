@@ -77,7 +77,7 @@ impl ShopListKind {
     }
 
     /// 商店存档键（GP 特殊：嵌套分档，读取在下方处理）。
-    fn store_key(self) -> &'static str {
+    pub(crate) fn store_key(self) -> &'static str {
         match self {
             Self::Low => "LS",
             Self::High => "HS",
@@ -130,6 +130,24 @@ impl ShopTables {
             furni: load_file(dir, FILE_FURNI)?,
             social: load_file(dir, FILE_SOCIAL)?,
         })
+    }
+
+    /// 静态售卖表视图（写端点按 goodId 查商品用；未识别种类返回空对象）。
+    pub(crate) fn table(&self, kind: ShopListKind) -> &Value {
+        match kind {
+            ShopListKind::Low => &self.low,
+            ShopListKind::High => &self.high,
+            ShopListKind::Classic => &self.classic,
+            ShopListKind::Extra => &self.extra,
+            ShopListKind::Lmtgs => &self.lmtgs,
+            ShopListKind::Epgs => &self.epgs,
+            ShopListKind::Rep => &self.rep,
+            ShopListKind::Skin | ShopListKind::VoucherSkin => &self.skin,
+            ShopListKind::Cash => &self.cash,
+            ShopListKind::Gp => &self.gp,
+            ShopListKind::Furni => &self.furni,
+            ShopListKind::Social => &self.social,
+        }
     }
 
     /// 已加载的售卖表份数（诊断用）。
@@ -420,7 +438,7 @@ fn filter_voucher_skin_goods(value: &mut Value, package: Option<&Package>) {
     });
 }
 
-fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {
+pub(crate) fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {
     match package {
         Some(package) => package
             .record(SKIN_TABLE, SKIN_CONTAINER, skin_id)
@@ -494,7 +512,7 @@ fn purchased_ids(state: &mut PlayerState, store: &str) -> Vec<String> {
 }
 
 /// 存档某商店某 goodId 的已购次数（GP 嵌套分档时取各档最大值）。
-fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) -> i64 {
+pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) -> i64 {
     let Some(node) = state.get(&["shop", store]) else {
         return 0;
     };

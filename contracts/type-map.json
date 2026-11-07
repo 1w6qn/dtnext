@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 181,
-    "request_only": 6,
+    "both": 184,
+    "request_only": 5,
     "response_only": 3,
-    "unmatched": 158,
+    "unmatched": 156,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 8
+    "manual_overrides": 13
   },
   "ground_truth": [
     {
@@ -4755,13 +4755,13 @@
       "path": "/shop/buyFurniGood",
       "request": {
         "class": "BuildingBuyFurnitureGoodRequest",
-        "confidence": "prefix-suffix",
+        "confidence": "manual-override",
         "base": "BuildingRequest",
         "fields": []
       },
       "response": {
         "class": "BuildingBuyFurnitureGoodResponse",
-        "confidence": "prefix-suffix",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -4774,19 +4774,20 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/Building/BuildingBuyFurnitureGoodRequest.cs（goodId:string/ buyCount:int / costType:CostType，后者 [StringEnumConverter] 即 wire 字符串 COIN_FURN|DIAMOND；基类 BuildingRequest 是 abstract 空类）与 BuildingBuyFurnitureGoodResponse.cs（基类 PlayerDeltaResponse + items）；调用点 ShopBuyItemHandler.cs:222 回调类型 BuildingBuyFurnitureGoodResponse 紧随 :231 字面量 \"shop/buyFurniGood\"。原映射 base=BuildingRequest 被当成字段容器导致 fields=[]。"
     },
     {
       "path": "/shop/buyFurniGroup",
       "request": {
         "class": "BuyFurnGroupRequest",
-        "confidence": "prefix-domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": []
       },
       "response": {
         "class": "BuyFurnGroupResponse",
-        "confidence": "prefix-domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -4799,7 +4800,8 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/BuyFurnGroupRequest.cs（groupId:string / goods:List<FurnItemInfo>{id,count} / costType:CostType）与 BuyFurnGroupResponse.cs（基类 PlayerDeltaResponse + items）；路径 buyFurniGroup 比类名 BuyFurnGroup 多一个 i，嵌套类干扰字段抽取导致 fields=[]；调用点 ShopBuyItemHandler.cs:829 _BuyFurnGroup。"
     },
     {
       "path": "/shop/buyGPGood",
@@ -4871,9 +4873,38 @@
     },
     {
       "path": "/shop/buyGachaSkinGood",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "BuyBlindboxRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuyBlindboxResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "skinId",
+            "ty": "string"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 ServiceCode SHOP_BUY_BLINDBOX_GOOD 的值是 shop/buyGachaSkinGood（ServiceCode.cs:506），对应类为 Torappu/BuyBlindboxRequest.cs（goodId:string）与 BuyBlindboxResponse.cs（skinId:string + items，基类 PlayerDeltaResponse）；类名语义（盲盒）与路径（皮肤抽卡）不同，启发式不可能命中，故原映射 request/response 皆 null。"
     },
     {
       "path": "/shop/buyHighGood",
@@ -5015,7 +5046,7 @@
       "path": "/shop/buySkinGood",
       "request": {
         "class": "BuySkinGoodRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -5032,8 +5063,19 @@
           }
         ]
       },
-      "response": null,
-      "envelope": "plain"
+      "response": {
+        "class": "BuySkinGoodRepsonse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/BuySkinGoodRequest.cs（goodId:string / isSpecial:bool / enterTs:long，2.7.81 实机 isSpecial 发 0）与 BuySkinGoodRepsonse.cs（类名拼写错误 Repsonse，: PlayerDeltaResponse，无自有字段 ⇒ envelope delta）；原映射因精确后缀匹配失败导致 response=null/envelope=plain；实机 round45/round47 回包只有 playerDataDelta。"
     },
     {
       "path": "/shop/buySocialGood",
@@ -5548,9 +5590,42 @@
     },
     {
       "path": "/shop/useVoucherSkin",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "VoucherSkinUseRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "skinId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "VoucherSkinUseResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 ServiceCode shop/useVoucherSkin（:533）对应 Torappu/VoucherSkinUseRequest.cs（goodId/skinId/itemId:string、instId:int）与 VoucherSkinUseResponse.cs（: PlayerDeltaResponse，无自有字段）；类名把路径词序倒装为 VoucherSkin+Use，启发式未命中，原映射 null/null。"
     },
     {
       "path": "/social/deleteFriend",
