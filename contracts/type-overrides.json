@@ -49,6 +49,36 @@
       "request": "BuildingCleanRoomRequest",
       "response": "BuildingCleanRoomResponse",
       "evidence": "客户端 Torappu/BuildingCleanRoomRequest.cs（roomSlotId:string）与 Torappu/BuildingCleanRoomResponse.cs（result:int，基类 PlayerDeltaResponse）；路径含 Slot 后缀而 CS 类名没有（服务码 BUILDING_CLEAN_ROOM_SLOT 的路径同样保留 Slot），word-boundary suffix 不命中。"
+    },
+    {
+      "path": "/shop/buyFurniGood",
+      "request": "BuildingBuyFurnitureGoodRequest",
+      "response": "BuildingBuyFurnitureGoodResponse",
+      "evidence": "客户端 Torappu/Building/BuildingBuyFurnitureGoodRequest.cs（goodId:string/ buyCount:int / costType:CostType，后者 [StringEnumConverter] 即 wire 字符串 COIN_FURN|DIAMOND；基类 BuildingRequest 是 abstract 空类）与 BuildingBuyFurnitureGoodResponse.cs（基类 PlayerDeltaResponse + items）；调用点 ShopBuyItemHandler.cs:222 回调类型 BuildingBuyFurnitureGoodResponse 紧随 :231 字面量 \"shop/buyFurniGood\"。原映射 base=BuildingRequest 被当成字段容器导致 fields=[]。"
+    },
+    {
+      "path": "/shop/buyFurniGroup",
+      "request": "BuyFurnGroupRequest",
+      "response": "BuyFurnGroupResponse",
+      "evidence": "客户端 Torappu/BuyFurnGroupRequest.cs（groupId:string / goods:List<FurnItemInfo>{id,count} / costType:CostType）与 BuyFurnGroupResponse.cs（基类 PlayerDeltaResponse + items）；路径 buyFurniGroup 比类名 BuyFurnGroup 多一个 i，嵌套类干扰字段抽取导致 fields=[]；调用点 ShopBuyItemHandler.cs:829 _BuyFurnGroup。"
+    },
+    {
+      "path": "/shop/buySkinGood",
+      "request": "BuySkinGoodRequest",
+      "response": "BuySkinGoodRepsonse",
+      "evidence": "客户端 Torappu/BuySkinGoodRequest.cs（goodId:string / isSpecial:bool / enterTs:long，2.7.81 实机 isSpecial 发 0）与 BuySkinGoodRepsonse.cs（类名拼写错误 Repsonse，: PlayerDeltaResponse，无自有字段 ⇒ envelope delta）；原映射因精确后缀匹配失败导致 response=null/envelope=plain；实机 round45/round47 回包只有 playerDataDelta。"
+    },
+    {
+      "path": "/shop/buyGachaSkinGood",
+      "request": "BuyBlindboxRequest",
+      "response": "BuyBlindboxResponse",
+      "evidence": "客户端 ServiceCode SHOP_BUY_BLINDBOX_GOOD 的值是 shop/buyGachaSkinGood（ServiceCode.cs:506），对应类为 Torappu/BuyBlindboxRequest.cs（goodId:string）与 BuyBlindboxResponse.cs（skinId:string + items，基类 PlayerDeltaResponse）；类名语义（盲盒）与路径（皮肤抽卡）不同，启发式不可能命中，故原映射 request/response 皆 null。"
+    },
+    {
+      "path": "/shop/useVoucherSkin",
+      "request": "VoucherSkinUseRequest",
+      "response": "VoucherSkinUseResponse",
+      "evidence": "客户端 ServiceCode shop/useVoucherSkin（:533）对应 Torappu/VoucherSkinUseRequest.cs（goodId/skinId/itemId:string、instId:int）与 VoucherSkinUseResponse.cs（: PlayerDeltaResponse，无自有字段）；类名把路径词序倒装为 VoucherSkin+Use，启发式未命中，原映射 null/null。"
     }
   ]
 }

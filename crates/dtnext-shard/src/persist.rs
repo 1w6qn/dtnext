@@ -1057,3 +1057,39 @@ pub const OP_TOWER_LAYER_REWARD: u16 = 143;
 pub const OP_TOWER_SEASON_MISSION_AWARD: u16 = 144;
 /// 保全派驻：扫荡（payload {tower,isHard,itemId}）。
 pub const OP_TOWER_SWEEP_GAME: u16 = 145;
+/// 商店写端点：购买低价值商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_LOW_GOOD: u16 = 146;
+/// 商店写端点：购买高价值商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_HIGH_GOOD: u16 = 147;
+/// 商店写端点：购买经典凭证商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_CLASSIC_GOOD: u16 = 148;
+/// 商店写端点：购买额外商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_EXTRA_GOOD: u16 = 149;
+/// 商店写端点：购买限定组合包商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_LMTGS_GOOD: u16 = 150;
+/// 商店写端点：购买 EPGS 商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_EPGS_GOOD: u16 = 151;
+/// 商店写端点：购买复刻商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_REP_GOOD: u16 = 152;
+/// 商店写端点：购买信用商店商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_SOCIAL_GOOD: u16 = 153;
+/// 商店写端点：购买现金商品（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_CASH_GOOD: u16 = 154;
+/// 商店写端点：购买家具（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_FURNI_GOOD: u16 = 155;
+/// 商店写端点：购买家具套装（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_FURNI_GROUP: u16 = 156;
+/// 商店写端点：购买皮肤（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_SKIN_GOOD: u16 = 157;
+/// 商店写端点：购买盲盒皮肤（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_GACHA_SKIN_GOOD: u16 = 158;
+/// 商店写端点：购买组合包（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_GP_GOOD: u16 = 159;
+/// 商店写端点：用组合包凭证兑换（payload {kind,goodId,count…}）。
+pub const OP_SHOP_BUY_GP_GOOD_WITH_TICKET: u16 = 160;
+/// 商店写端点：分解潜能道具（payload {kind,goodId,count…}）。
+pub const OP_SHOP_DECOMPOSE_POTENTIAL: u16 = 161;
+/// 商店写端点：分解经典潜能道具（payload {kind,goodId,count…}）。
+pub const OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL: u16 = 162;
+/// 商店写端点：使用皮肤凭证（payload {kind,goodId,count…}）。
+pub const OP_SHOP_USE_VOUCHER_SKIN: u16 = 163;

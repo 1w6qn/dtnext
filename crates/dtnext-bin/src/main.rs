@@ -128,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
         );
         None
     };
+    let shop_free_cash = cfg.shop_free_cash_purchase;
     let options = dtnext_shard::ShardOptions {
         log_dir,
         package,
@@ -136,6 +137,7 @@ async fn main() -> anyhow::Result<()> {
         specialization_time_zero: cfg.specialization_time_zero,
         voucher_path,
         shop_dir: shop_path,
+        shop_free_cash,
     };
     let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
         .context("spawn shard runtime")?;
