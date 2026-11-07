@@ -3847,3 +3847,56 @@ buyFurniGroup 慢在 16 件家具的 JSON 组装与 `grant_rewards` 逐件写 bu
 - **service-code 大小写**：客户端是 `/shop/buyRepGood`（小写 ep），写成 `buyREPGood` 会 404（非 JSON）——调试时先看是否路由命中。
 - **协议验收要按端点形状**：decompose 的响应没有 `result` 字段（layout 只有 items+delta），空分解是「200 + 空 items + 空增量」，
   不能拿 `result:1` 当空操作判据。
+
+
+## 第七十一切片：危机合约 V1/V2 18 端点（crisis 11/11、crisisV2 7/7）
+
+### 1. 静态表与规则层
+- `dtnext-rules/src/crisis.rs`（约 1,200 行）：`CrisisTables` 启动期从 `data/crisis/<season>.json`、`data/crisisV2/<season>.json` 各取一份；
+  V1 11 端点 + V2 7 端点；只读端点（getGoodList/getAllItems/getSnapshot）不写 WAL。
+- V1：`battleStart` 按 `stageRune[stageId][rune].points` 累加风险点把凭证写 `crisis.pendingBattle`；`battleFinish` 只落 `permanent.point`/`challenge.topPoint`
+  历史最高（凭证缺失按存档既有分回包）；领奖类只写时间戳，`buyGoods` 只记 `shop.info` 购买计数；`unlockMapRank`/`unlockRune` 写 confirmed/符文 3。
+- V2：`battleFinish` 按 `runeSlots` 纯规则计分（bag 互斥组最高分 + rewardScore；逐槽 `runeDataMap[rune].score`），写 scoreSingle 逐维 max、
+  runePack/challenge/reward 置 READY(1)；`confirmMissions` 1→2 发奖，`CRS_SHOP_COIN_V2` 直接写 `crisisV2.shop.coin`（参考实现会丢币）。
+
+### 2. 运行时验证（真实存档种子 + 真实内容包 + 冻结 1760000000）
+| 组 | 结果 |
+| --- | --- |
+| V1 全链路 | getInfo 的 ts/season/delta、sync 的 lst/nst/training.nst/current、5 符文 → totalRisks 8 → before 0 / after 8、无凭证回 8、
+| | buyGoods `rs_1_shop_9` 30→32、challengeRewardTask/Point("20")/All、unlockMapRank confirmed=1、unlockRune `char_atk_1`=3 全通过 |
+| V2 全链路 | getInfo ts/season、4 槽 node_2..5 → scoreCurrent[0]=110、runeIds 4 个、isNewRecord、runePack.pack_1=1、challenge/reward 空 |
+| | 全槽 54 节点 → 单维最高 290（dim1/dim2）、runePack 9 个指标集 READY、reward_1/2/3 READY；confirmMissions 发 150 币 + 皮肤、状态全 2 |
+| | 重复领取空 rewards；轮换图 crisis_v2_01-02 写 temporary、confirm RUNEPACK 跳过；getSnapshot 空；buyGood 记 info |
+| 协议负例 | 畸形体 400、count=0 400、缺 goodId 400、无 secret 401 |
+| WAL 重放 | kill -9 后同 WAL 重启 `pending_records=33`、stderr 0 字节；crisis/crisisV2 两分区与崩溃前 sha256 相同（25,812 B） |
+
+### 3. release 延迟（node fetch，每端点 40 次）
+| 端点 | p50 | p95 | 端点 | p50 | p95 |
+| --- | --- | --- | --- | --- | --- |
+| /crisis/getInfo | 1.79ms | 4.11ms | /crisisV2/getInfo | 5.59ms | 9.02ms |
+| /crisis/getGoodList | 0.65ms | 0.94ms | /crisisV2/battleStart | 0.58ms | 0.92ms |
+| /crisis/getAllItems | 1.34ms | 2.28ms | /crisisV2/battleFinish | 0.29ms | 0.54ms |
+| /crisis/battleStart | 1.64ms | 3.27ms | /crisisV2/getSnapshot | 0.38ms | 1.67ms |
+| /crisis/battleFinish | 1.46ms | 2.84ms | /crisisV2/getGoodList | 0.50ms | 0.86ms |
+| /crisis/challengeRewardTask | 1.91ms | 2.88ms | /crisisV2/buyGood | 0.69ms | 0.98ms |
+| /crisis/challengeRewardPoint | 2.23ms | 3.05ms | /crisisV2/confirmMissions | 0.71ms | 1.00ms |
+| /crisis/challengeRewardAll | 1.29ms | 2.50ms |  |  |  |
+| /crisis/buyGoods | 2.50ms | 3.76ms |  |  |  |
+| /crisis/unlockMapRank | 1.60ms | 2.41ms |  |  |  |
+| /crisis/unlockRune | 1.56ms | 1.83ms |  |  |  |
+
+`crisisV2/getInfo` 慢在把 800KB+ 静态 info 序列化后整段塞进响应（每请求一次）；其余端点 p95 < 4ms。
+
+### 4. 取舍与教训
+- **契约 layout `kind:"json"` 的值必须是完整 JSON 片段**：`dtnext_contract::encode::Part::Json(raw)` 原样写字节，
+  `CRISIS_BATTLE_ID.as_bytes()` / `b"abcde"` 会生成 `"battleId":abcde` 这类非法 JSON（客户端直接解析失败）。
+  字符串字段要 `serde_json::to_vec(&str)`；这轮 V1/V2 两个 battleStart 都踩到，探针第一处断言即崩。
+- **`ensure_v1_season` 返回的是 season 而不是 permanent**：V1 的 rune/challenge/task 挂在 `season.permanent` 下，
+  误用 `ensure_obj_child(season_value,"rune"/"challenge")` 会写到 `season.rune`/`season.challenge`（sync 里能看到两份，
+  客户端读 permanent 的那份永远不变）。修法：先 `ensure_obj_child(season,"permanent")` 再取子键；本轮修了 4 处调用。
+- **门槛与数据要对拍**：cc1 的 keypoint 是「任一维 ≥ 300/400/540」，但该图 54 个槽位全选时单维最高 290（dim1/dim2），
+  所以挑战节点本来就不可达；探针若按「全槽必达成」写断言会误判为服务端 bug（实际是数据约束，参考实现同样不可达）。
+- **奖励币不走 grant_rewards**：`CRS_SHOP_COIN_V2` 是 V2 商店币（`crisisV2.shop.coin`），不是 inventory 道具；
+  参考实现对该类型 no-op，会把 keypoint 的 300/500 币静默吞掉，DN 显式入账并在 rewards 里合成条目。
+- **领奖幂等靠状态迁移**：battleFinish 只把节点置 READY(1)，confirmMissions 才 1→2；重复领取必须回空 rewards 且 delta 为空，
+  用「全槽作战两次 + 重复 confirm」验证（第二次 changed=false、无 WAL 写入）。

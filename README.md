@@ -2093,6 +2093,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
   HS/CLASSIC 进度商品一次一档、GP 限购与组合包票券、Furni 单件/整组精确扣 3401、皮肤写入与重复空增量、两类潜能道具按稀有度
   转换表分解；CASH/GP 支付通道用 `shop_free_cash_purchase` 显式开关（缺省关）；WAL OP 146-163 只记成功操作可重放；
   真实存档 57 项断言 + kill -9 重放（pending_records=41，五分区逐字节一致）；契约 241 端点 / 240 covered
+- [x] 第七十一切片（M2：危机合约 V1/V2 18 端点，crisis 11/11、crisisV2 7/7）——`data/crisis`（cc0-cc12）与 `data/crisisV2`（cc1-cc4）静态表随仓库提交，参数 `crisis_v1_path`/`crisis_v2_path`/`crisis_v1_season`/`crisis_v2_season`；V1 battleStart/Finish 只按所选符文风险点落历史最高分（凭证缺失按存档既有分回包）、三个 challengeReward* 只写领取时间戳、unlockMapRank/unlockRune 写 confirmed/符文=3、buyGoods 只记购买计数；V2 battleStart 校验地图属当前赛季、battleFinish 按 6 维纯规则计分（互斥组最高分 + bag rewardScore + 逐槽 runeData）写 scoreSingle/runePack/challenge/reward、confirmMissions 三类节点 1→2 并让 CRS_SHOP_COIN_V2 直接入账（修掉参考实现丢币）、getSnapshot 恒空；WAL OP 164-181；真实存档 86 项断言 + kill -9 重放（pending_records=33）crisis/crisisV2 分区逐字节一致；契约 241→259 端点、服务码覆盖 240→258
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

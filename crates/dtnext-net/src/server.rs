@@ -3674,6 +3674,317 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+
+        Handler::CrisisGetInfo => {
+            let Some(_req) = dtnext_contract::request::CrisisV1GetInfoRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisGetInfo {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisBattleStart => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1BattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBattleStart {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                rune: req.rune,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisBattleFinish => {
+            let Some(_req) =
+                dtnext_contract::request::CrisisV1BattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBattleFinish {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisChallengeRewardTask => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1ChallengeRewardTaskRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
+                uid: uid_for_shard,
+                now,
+                season_id: req.season_id,
+                task_id: Some(req.task_id),
+                point_id: None,
+                claim_all: false,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisChallengeRewardPoint => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1ChallengeRewardPointRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
+                uid: uid_for_shard,
+                now,
+                season_id: req.season_id,
+                task_id: None,
+                point_id: Some(req.point_id),
+                claim_all: false,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisChallengeRewardAll => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1ChallengeRewardAllRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
+                uid: uid_for_shard,
+                now,
+                season_id: req.season_id,
+                task_id: None,
+                point_id: None,
+                claim_all: true,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisGetGoodList => {
+            let Some(_req) =
+                dtnext_contract::request::CrisisV1GetGoodListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisGetGoodList {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisBuyGoods => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1BuyGoodsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBuyGoods {
+                uid: uid_for_shard,
+                now,
+                good_id: req.good_id,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisGetAllItems => {
+            let Some(_req) =
+                dtnext_contract::request::CrisisV1GetAllItemsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisGetAllItems {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisUnlockMapRank => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1UnlockMapRankRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisUnlockMapRank {
+                uid: uid_for_shard,
+                now,
+                map_id: req.map_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisUnlockRune => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV1UnlockRuneRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisUnlockRune {
+                uid: uid_for_shard,
+                now,
+                season_id: req.season_id,
+                rune_id: req.rune_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2GetInfo => {
+            let Some(_req) = dtnext_contract::request::CrisisV2GetInfoRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetInfo {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2BattleStart => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV2BattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleStart {
+                uid: uid_for_shard,
+                now,
+                map_id: req.map_id,
+                rune_slots: req.rune_slots,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2BattleFinish => {
+            let Some(_req) =
+                dtnext_contract::request::CrisisV2BattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleFinish {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2GetSnapshot => {
+            let Some(_req) =
+                dtnext_contract::request::CrisisV2GetSnapshotRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetSnapshot {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2GetGoodList => {
+            let Some(_req) =
+                dtnext_contract::request::CrisisV2GetGoodListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetGoodList {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2ConfirmMissions => {
+            let Some(req) =
+                dtnext_contract::request::CrisisV2GetMissionRewardsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2ConfirmMissions {
+                uid: uid_for_shard,
+                now,
+                map_id: req.map_id,
+                missions: req.missions,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CrisisV2BuyGood => {
+            let Some(req) = dtnext_contract::request::CrisisV2BuyGoodRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BuyGood {
+                uid: uid_for_shard,
+                now,
+                good_id: req.good_id,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::GetVoucherDetail => {
             let Some(req) =
                 dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()

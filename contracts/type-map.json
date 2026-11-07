@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 184,
+    "both": 185,
     "request_only": 5,
     "response_only": 3,
-    "unmatched": 156,
+    "unmatched": 155,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 13
+    "manual_overrides": 14
   },
   "ground_truth": [
     {
@@ -2610,9 +2610,38 @@
     },
     {
       "path": "/crisisV2/confirmMissions",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CrisisV2GetMissionRewardsRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "mapId",
+            "ty": "string"
+          },
+          {
+            "name": "missions",
+            "ty": "List<CrisisV2MissionInfo>"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisV2GetMissionRewardsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:614 CRISIS_V2_GET_MISSION_REWARDS = crisisV2/confirmMissions；请求类 Torappu/CrisisV2GetMissionRewardsRequest.cs {mapId:string, missions:List<CrisisV2MissionInfo>{id,type}}，响应类 CrisisV2GetMissionRewardsResponse.cs {rewards:List<RewardItemModel>}（基类 PlayerDeltaResponse）。当前 type-map 该路径 request/response 为 null（启发式未命中）。"
     },
     {
       "path": "/crisisV2/getGoodList",

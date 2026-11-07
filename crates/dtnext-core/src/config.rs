@@ -53,6 +53,18 @@ pub struct Config {
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false；仅本地验证用）
     #[serde(default)]
     pub shop_free_cash_purchase: bool,
+    /// 危机合约 V1 静态地图目录（`data/crisis/*.json`）；缺省 `data/crisis`
+    #[serde(default)]
+    pub crisis_v1_path: Option<String>,
+    /// 危机合约 V2 静态地图目录（`data/crisisV2/*.json`）；缺省 `data/crisisV2`
+    #[serde(default)]
+    pub crisis_v2_path: Option<String>,
+    /// 危机合约 V1 赛季文件名（缺省 cc1）
+    #[serde(default)]
+    pub crisis_v1_season: Option<String>,
+    /// 危机合约 V2 赛季文件名（缺省 cc1）
+    #[serde(default)]
+    pub crisis_v2_season: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -91,6 +103,10 @@ impl Default for Config {
             mail_seed_file: None,
             voucher_path: None,
             shop_path: None,
+            crisis_v1_path: None,
+            crisis_v2_path: None,
+            crisis_v1_season: None,
+            crisis_v2_season: None,
             shop_free_cash_purchase: false,
             log: LogConfig::default(),
         }
