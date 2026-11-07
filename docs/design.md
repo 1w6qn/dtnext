@@ -1527,6 +1527,30 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `pending_records=23`，recalRune / background / 目标家具三处逐字节一致（sha `167749dd…`），重放后领取幂等 8 项全绿。
 > 契约 264 → **267** 端点、服务码覆盖 266/348。
 > 取舍：battleStart 额外做一次赛季/关卡校验（参考实现不校验，非法赛季要等 finish 才报错），fail-fast 便于定位。
+> **第七十四切片（模板商店 2 端点，templateShop 2/2）**：数据是外置表 `data/shop/templateShop.json`（34 家活动商店，526,313 B，
+> 形状取自参考仓库、数值为夹具不可信），沿用配置项 `shop_path`；规则层新建 `dtnext-rules/src/template_shop.rs`。
+> 归一：顶层是 `{shopId: shop}` 字典；`shopGroup`/`shopGood` 是字典、`progressGoods` 是
+> `{progressGoodId: [{order,price,item}]}`，数组形态同时兼容（每项包 `{progressGoodId,items}` 时取 items）。
+> getGoodList：返回归一商店 + `allPriceDict[{startTime,maxPrice}]`（maxPrice = 全店一次买完的总价：NORMAL 累加 price、
+> PROGRESS 累加全部档位价），`nextSyncTime=-1`；`tshop.{shopId}.coin` 不足 maxPrice 时**补足**（活动币镜像优先，
+> 见下），只补差、不写库存物品——与参考实现同口径，客户端商店币显示取自 tshop.coin。
+> buyGood：`count<=0`/未知店/未知商品/超 `availCount`/余额不足一律 `result:1` 且零副作用；
+> PROGRESS 按 `tiers[bought+i]` 逐档计价与发物（任一档缺失整单拒绝，避免「单档价 ×count 却只推进一档」），
+> 成功写 `tshop.{shopId}.{coin,info:[{id,count}],progressInfo}` 后 `grant_rewards`；`progressInfo.{pgid}={order,count}`
+> 中 order 存「下一次将购的档位序号」（1 起），档位全部买完后 count 累计超出次数（对齐参考实现）。
+> 活动币镜像：`shop_act1arkhub`→`activity.ARK_HUB.act1arkhub.coin`、`shop_act53side`→`activity.TYPE_ACT53SIDE.act53side.actCoin`，
+> 只在活动分区已存在时读写；有效币取两者较大值。
+> WAL：`OP_TEMPLATE_SHOP_GET=189`（只记补币 `{shopId,coin}`）、`OP_TEMPLATE_SHOP_BUY=190`
+> （`{shopId,goodId,count,price,progress,items}`）；重放不查静态表，按 payload 结论落币/记购买/发物。
+> 验证：真实存档种子（剔除 shop_act22sre 既有购买记录与相关 tkt/puzzle 余额，冻结 1760000000）63 项断言全绿
+> （PROGRESS 跨档 200/240/280/320/360、限购 3 与档位耗尽的拒绝、未知店空列表、枢纽店补币 1780、4 类协议负例）；
+> kill -9 后同 WAL 重启 `pending_records=19`，tshop/inventory/status/activity/furniture/background 六分区 sha 一致
+> （`58fb4078…`，183,979 B），重放后幂等 4 项全绿。契约 267 → **269** 端点、服务码覆盖 **268/348**。
+> 取舍：不做参考实现的跨日/跨月商店刷新与自动商品生成（静态表没有动态商品）；活动币镜像只做已知两家，
+> 其余活动币商店按 tshop.coin 记账。
+> 教训：真实存档里 `shop_act22sre` 已有购买记录（部分商品已到限购），验收种子必须先剔除；PROGRESS 5 档时第 5 次购买
+> 仍是合法档位、第 6 次才拒绝（off-by-one 复查）；`TKT_GACHA` 入账字段是 `status.gachaTicket` 而非 `tkt`。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

@@ -516,6 +516,10 @@ pub enum Handler {
     StoryreviewUnlockStoryByCoin,
     /// `survey-start-survey`
     SurveyStartSurvey,
+    /// `template-shop-buy-good`
+    TemplateShopBuyGood,
+    /// `template-shop-get-good-list`
+    TemplateShopGetGoodList,
     /// `template-trap-set-trap-squad`
     TemplateTrapSetTrapSquad,
     /// `tower-battle-finish`
@@ -590,7 +594,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 267;
+pub const ENDPOINT_COUNT: usize = 269;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -835,6 +839,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/storyreview/trailReward", path: "/storyreview/trailReward", method: Method::Post, request: Some("StoryReviewGetTrialRewardRequest"), response: "StoryReviewGetTrialRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewTrailReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/storyreview/unlockStoryByCoin", path: "/storyreview/unlockStoryByCoin", method: Method::Post, request: Some("UnlockStoryByCoinRequest"), response: "UnlockStoryByCoinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewUnlockStoryByCoin), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/survey/startSurvey", path: "/survey/startSurvey", method: Method::Post, request: Some("StartSurveyRequest"), response: "StartSurveyResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SurveyStartSurvey), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/templateShop/buyGood", path: "/templateShop/buyGood", method: Method::Post, request: Some("TemplateBuyGoodRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TemplateShopBuyGood), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/templateShop/getGoodList", path: "/templateShop/getGoodList", method: Method::Post, request: Some("TemplateGetGoodListRequest"), response: "TemplateGetGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TemplateShopGetGoodList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/templateTrap/setTrapSquad", path: "/templateTrap/setTrapSquad", method: Method::Post, request: Some("SetTemplateTrapRequest"), response: "SetTemplateTrapResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TemplateTrapSetTrapSquad), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/battleFinish", path: "/tower/battleFinish", method: Method::Post, request: Some("ClimbTowerBattleFinishRequest"), response: "ClimbTowerBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/battleStart", path: "/tower/battleStart", method: Method::Post, request: Some("ClimbTowerBattleStartRequest"), response: "ClimbTowerBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerBattleStart), auth: true, client_surface: true, client_types: false },
@@ -1222,8 +1228,8 @@ pub mod surface {
         ServiceCode { code: "STORY_REVIEW_GET_TRIAL_REWARD", path: "/storyreview/trailReward", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "STORY_REVIEW_UNLOCK", path: "/storyreview/unlockStoryByCoin", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "SURVEY_START", path: "/survey/startSurvey", kind: MatchKind::Loose, refs: 0, implemented: true },
-        ServiceCode { code: "TEMPLATE_SHOP_BUY_GOOD", path: "/templateShop/buyGood", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "TEMPLATE_SHOP_GET_GOOD_LIST", path: "/templateShop/getGoodList", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "TEMPLATE_SHOP_BUY_GOOD", path: "/templateShop/buyGood", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "TEMPLATE_SHOP_GET_GOOD_LIST", path: "/templateShop/getGoodList", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "TEMPLATE_TRAP_SET_SQUAD_LIST", path: "/templateTrap/setTrapSquad", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CLIMB_TOWER_BATTLE_FINISH", path: "/tower/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CLIMB_TOWER_BATTLE_START", path: "/tower/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
@@ -5904,6 +5910,44 @@ pub mod request {
         }
     }
 
+    /// /templateShop/buyGood 的请求体（TemplateBuyGoodRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TemplateBuyGoodRequest {
+        pub shop_id: String,
+        pub good_id: String,
+        pub count: Option<i64>,
+    }
+
+    impl TemplateBuyGoodRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                shop_id: body.required_string(&["shopId"])?,
+                good_id: body.required_string(&["goodId"])?,
+                count: body.i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /templateShop/getGoodList 的请求体（TemplateGetGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TemplateGetGoodListRequest {
+        pub shop_id: String,
+    }
+
+    impl TemplateGetGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                shop_id: body.required_string(&["shopId"])?,
+            })
+        }
+    }
+
     /// /templateTrap/setTrapSquad 的请求体（SetTemplateTrapRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetTemplateTrapRequest {
@@ -8023,6 +8067,23 @@ pub mod response {
         ])
     }
 
+    /// /templateShop/buyGood 的响应体（成功状态 200）。
+    pub fn template_shop_buy_good_body(item_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("itemList", Part::Json(item_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /templateShop/getGoodList 的响应体（成功状态 200）。
+    pub fn template_shop_get_good_list_body(data: &[u8], next_sync_time: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("data", Part::Json(data)),
+            ("nextSyncTime", Part::I64(next_sync_time)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /tower/battleFinish 的响应体（成功状态 200）。
     pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8164,5 +8225,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 229;
+    pub const RESPONSE_COUNT: usize = 231;
 }

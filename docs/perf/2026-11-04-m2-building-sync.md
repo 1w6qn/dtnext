@@ -3991,3 +3991,55 @@ buyFurniGroup 慢在 16 件家具的 JSON 组装与 `grant_rewards` 逐件写 bu
   故拆出 `battle_start_replay` / `battle_finish_replay` / `gain_season_reward_replay`（表-free，按 payload 结论落档）。
 - **参考实现的 pending 用玩家存档承载**：`recalRune.pendingBattle` 是 DN 扩展键（客户端不消费），
   这样崩溃重放可以完全复演上下文；`battle_finish` 必须先删 pending 再落 record，重复 finish 才会 400。
+
+## 第七十四切片：模板商店 2 端点（templateShop 2/2）
+
+### 1. 静态表与规则层
+- 数据源：外置 `data/shop/templateShop.json`（34 家活动商店、526,313 B、从参考仓库复制——形状可信/数值不可信），
+  沿用配置项 `shop_path`（缺省 `data/shop`）。
+- 形状：顶层 `{shopId: shop}`；`shopGroup`/`shopGood` 是字典（数组形态按 key 字段或下标归一）；
+  `progressGoods = {progressGoodId: [{order, price, item}]}`（PROGRESS 商品的 item 为 null、price 为 0，价格物品全在档位里）。
+  实测 `shop_act22sre`：3 group / 23 goods / 1 个 PROGRESS（`char_puzzle_progress` 5 档 200/240/280/320/360），
+  购全店总额 `maxPrice=2141`（NORMAL 741 + PROGRESS 1400）、`startTime=1703232000`。
+- `dtnext-rules/src/template_shop.rs`（622 行）：`TemplateShopTables::from_dir/from_value/shop_count`；
+  `get_good_list`（归一商店 + allPriceDict + 补币）、`buy_good`（限购/档位/余额校验 → 扣币 → 记购买 → grant_rewards）、
+  `get_good_list_replay` / `buy_good_replay`（表-free，只按 payload 落档）。
+- 活动币镜像：`shop_act1arkhub`→`activity.ARK_HUB.act1arkhub.coin`、`shop_act53side`→`activity.TYPE_ACT53SIDE.act53side.actCoin`，
+  只在活动分区存在时读写，有效币取 max；真实存档两家都没有该分区，故只按 tshop.coin 记账（补币不会凭空造活动分区）。
+- WAL：`OP_TEMPLATE_SHOP_GET=189`（只记补币）、`OP_TEMPLATE_SHOP_BUY=190`（`shopId/goodId/count/price/progress/items`）。
+- 契约：269 端点 / 348 服务码 / **268 covered** / 348 类型映射；生成 `TemplateGetGoodListRequest`、
+  `TemplateBuyGoodRequest`、`template_shop_get_good_list_body(data,nextSyncTime,delta)`、`template_shop_buy_good_body(itemList,delta)`。
+
+### 2. 运行时验证（真实存档种子 + 真实内容包 + 冻结 1760000000，端口 8769）
+种子处理：真实存档的 `tshop.shop_act22sre` 已有历史购买（act22sre_2 已购 2/3、act22sre_4 已售罄），
+故验收种子删除该店分区与 `status.gachaTicket`/`inventory.p_char_4017_puzzle` 余额，让限购与档位从零开始。
+
+| 组 | 结果 |
+| --- | --- |
+| 列表 | 首调 data.shopId/allPriceDict[{startTime:1703232000,maxPrice:2141}]/nextSyncTime=-1，delta 抬币 0→2141；二调空增量 |
+| NORMAL | act22sre_2×2 → itemList `[{7003,2,TKT_GACHA}]`、coin 2141→1841、info count 2、gachaTicket +2；再×2 超限购 result:1 空增量 |
+| PROGRESS 跨档 | ×1 → 200（order 2/count 0）；×2 → 240+280=520（order 4）；×3 档位不足整单拒绝；×1 → 320（order 5/count 0）；×1 → 360（count 1）；×1 耗尽 result:1 空增量 |
+| 余额 | 5 档买完 coin 441 = 2141−1400；puzzle 库存 +5 |
+| 拒绝面 | 未知商品/未知店/count 0/-5/超 availCount 均 200 + `result:1` + 空 itemList；未知店列表 data=`{"allPriceDict":[]}` |
+| 枢纽店 | shop_act1arkhub 补币 1780（`maxPrice`）、不创建 `activity.ARK_HUB` |
+| 协议负例 | 坏 JSON 400、缺 goodId 400、两请求无 secret 401 |
+| WAL 重放 | kill -9 后同 WAL 重启 `pending_records=19`、stderr 0 字节；tshop/inventory/status/activity/furniture/background 六分区 sha 一致（`58fb40789e40ae35`，183,979 B），重放后幂等 4 项全绿（档位耗尽/超限购仍拒绝、坏 JSON 400、401） |
+
+### 3. release 延迟（node fetch，每端点 40 次）
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /templateShop/getGoodList（补币后稳态） | 2.12ms | 2.98ms | 3.56ms |
+| /templateShop/buyGood（成功购买 ×40） | 2.02ms | 3.02ms | 5.26ms |
+
+两个端点都在同一规则函数里做全表线性查找（每店 20+ 商品），2ms 级可接受；后续若热起来可给 `shopGood` 建 id→group 索引。
+
+### 4. 教训
+- **验收种子要先剔除真实存档的历史进度**：真实账号早在 `shop_act22sre` 买过东西（限购/售罄），直接用原档会让「首次购买」
+  断言失败；本切片第一轮探针 13 项失败全部源于此，剔除后 63 项全绿。
+- **PROGRESS 档位的 off-by-one**：5 档商店第 1..5 次购买都是合法档位（第 5 次买最后一档），第 6 次才因 tiers[5] 缺失拒绝；
+  `progressInfo.order` 在档位买完前都等于「下次档位」，买完后不再增长、`count` 才累计。
+- **`TKT_GACHA` 的入账字段是 `status.gachaTicket`**（`item.rs::status_field`），不是 `tkt`；断言写错会误判为「没发放」。
+- **`PlayerState` 的 get/get_i64/contains 都是 `&mut self`**：规则层里所有「先读后写」的 helper 必须拿 `&mut PlayerState`，
+  否则 borrow checker 直接报 E0596（本切片 `tshop_root`/`effective_coin` 均如此）。
+- **delta 里被改的分区是整块替换**：`modified.tshop` 会带出整家商店（甚至整个 tshop 字典），断言只能取具体叶子，
+  不要比较整块 JSON，否则日志巨大且易受历史状态影响。

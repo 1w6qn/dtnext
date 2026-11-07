@@ -46,6 +46,7 @@ pub mod room_speed;
 pub mod settings;
 pub mod shop;
 pub mod shop_buy;
+pub mod template_shop;
 pub mod social_profile;
 pub mod social_ops;
 pub mod sp_char;
@@ -259,6 +260,10 @@ pub use shop_buy::{
     buy_cash_good, buy_furni_good, buy_furni_group, buy_gacha_skin_good, buy_gp_good,
     buy_gp_good_with_ticket, buy_skin_good, buy_store_good, decompose_potential_item,
     use_voucher_skin, BuyOutcome,
+};
+pub use template_shop::{
+    BuyOutcome as TemplateShopBuyOutcome, GoodListOutcome as TemplateShopGoodListOutcome,
+    TemplateShopTables,
 };
 pub use user_profile::{
     avatar_known, bind_nick_name, buy_ap, change_avatar, change_resume, change_secretary,
