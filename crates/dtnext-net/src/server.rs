@@ -4071,6 +4071,42 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::TemplateShopGetGoodList => {
+            let Some(req) =
+                dtnext_contract::request::TemplateGetGoodListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TemplateShopGetGoodList {
+                uid: uid_for_shard,
+                now,
+                shop_id: req.shop_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::TemplateShopBuyGood => {
+            let Some(req) =
+                dtnext_contract::request::TemplateBuyGoodRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TemplateShopBuyGood {
+                uid: uid_for_shard,
+                now,
+                shop_id: req.shop_id,
+                good_id: req.good_id,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RecalRuneBattleStart => {
             let Some(req) =
                 dtnext_contract::request::RecalRuneBattleStartRequest::parse(&body).ok()

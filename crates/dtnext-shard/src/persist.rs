@@ -1145,5 +1145,9 @@ pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
 pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
 /// /recalRune/gainSeasonReward（赛季奖励；payload {seasonId,senior,items}）。
 pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
+/// 模块 #23：/templateShop/getGoodList（读端点补足商店币时记一条）。
+pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
+/// 模块 #23：/templateShop/buyGood。
+pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
 
 

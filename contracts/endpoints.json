@@ -11623,6 +11623,115 @@
         ]
       },
       "type_source": "internal"
+    },
+    {
+      "service": "templateShop/getGoodList",
+      "path": "/templateShop/getGoodList",
+      "method": "POST",
+      "request": "TemplateGetGoodListRequest",
+      "response": "TemplateGetGoodListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "template-shop-get-good-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "next_sync_time",
+            "wire": "nextSyncTime",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "templateShop/buyGood",
+      "path": "/templateShop/buyGood",
+      "method": "POST",
+      "request": "TemplateBuyGoodRequest",
+      "response": "TemplateBuyGoodResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "good_id",
+            "wire": [
+              "goodId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "template-shop-buy-good",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "item_list",
+            "wire": "itemList",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

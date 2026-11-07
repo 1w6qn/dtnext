@@ -41,6 +41,7 @@ use tokio::sync::oneshot;
 
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR,
+    OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET,
     OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR, OP_DELETE_PRESET_QUEUE,
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
@@ -1686,6 +1687,23 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
+    /// 模块 #23：/templateShop/getGoodList（补币时 WAL op=189；只读不记）。
+    TemplateShopGetGoodList {
+        uid: String,
+        now: i64,
+        shop_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #23：/templateShop/buyGood（WAL op=190）。
+    TemplateShopBuyGood {
+        uid: String,
+        now: i64,
+        shop_id: String,
+        good_id: String,
+        count: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -1885,6 +1903,27 @@ impl ShardRouter {
             },
             None => None,
         };
+        let template_shop = match options.shop_dir.as_deref() {
+            Some(dir) => match dtnext_rules::TemplateShopTables::from_dir(dir) {
+                Ok(tables) => {
+                    tracing::info!(
+                        path = %dir.display(),
+                        shops = tables.shop_count(),
+                        "template shop static table loaded"
+                    );
+                    Some(Arc::new(tables))
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        path = %dir.display(),
+                        error = %err,
+                        "template shop static table missing; templateShop endpoints degraded"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
         let crisis = if options.crisis_v1_dir.is_some() || options.crisis_v2_dir.is_some() {
             let v1 = options
                 .crisis_v1_dir
@@ -1951,6 +1990,7 @@ impl ShardRouter {
             let package = options.package.clone();
             let voucher = voucher.clone();
             let shop = shop.clone();
+            let template_shop = template_shop.clone();
             let crisis = crisis.clone();
             let gacha = gacha.clone();
             let recal_rune = recal_rune.clone();
@@ -1969,6 +2009,7 @@ impl ShardRouter {
                         package,
                         voucher,
                         shop,
+                        template_shop,
                         crisis,
                         gacha,
                         recal_rune,
@@ -2065,6 +2106,7 @@ fn run_shard(
     package: Option<Arc<Package>>,
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     shop: Option<Arc<dtnext_rules::ShopTables>>,
+    template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
@@ -2078,6 +2120,7 @@ fn run_shard(
         package,
         voucher,
         shop,
+        template_shop,
         crisis,
         gacha,
         recal_rune,
@@ -3780,6 +3823,26 @@ fn run_shard(
                     worker.recal_rune_gain_season_reward(&uid, now, &season_id, reward_type);
                 let _ = reply.send(out);
             }
+            ShardRequest::TemplateShopGetGoodList {
+                uid,
+                now,
+                shop_id,
+                reply,
+            } => {
+                let out = worker.template_shop_get_good_list(&uid, now, &shop_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::TemplateShopBuyGood {
+                uid,
+                now,
+                shop_id,
+                good_id,
+                count,
+                reply,
+            } => {
+                let out = worker.template_shop_buy_good(&uid, now, &shop_id, &good_id, count);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -3805,6 +3868,8 @@ struct ShardWorker {
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     /// 商店静态售卖表（data/shop/*.json，只读）；None = 列表退化空。
     shop: Option<Arc<dtnext_rules::ShopTables>>,
+    /// 模板商店静态表（data/shop/templateShop.json，只读）；None = 商店数据退化为空。
+    template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     /// 危机合约静态地图表（data/crisis、data/crisisV2，只读）；None = 退化最小体。
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     /// 寻访静态卡池 + 详情表（data/gacha/gacha_detail_table.json，只读）；None = 寻访不可用。
@@ -3859,6 +3924,7 @@ impl ShardWorker {
         package: Option<Arc<Package>>,
         voucher: Option<Arc<dtnext_rules::VoucherTable>>,
         shop: Option<Arc<dtnext_rules::ShopTables>>,
+        template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
         crisis: Option<Arc<dtnext_rules::CrisisTables>>,
         gacha: Option<Arc<dtnext_rules::GachaTables>>,
         recal_rune: Arc<dtnext_rules::RecalRuneTables>,
@@ -3932,6 +3998,7 @@ impl ShardWorker {
             package,
             voucher,
             shop,
+            template_shop,
             crisis,
             gacha,
             recal_rune,
@@ -7445,6 +7512,121 @@ impl ShardWorker {
         ))
     }
 
+    /// 模块 #23：/templateShop/getGoodList（补币时 WAL op=189；只读不记）。
+    fn template_shop_get_good_list(&mut self, uid: &str, now: i64, shop_id: &str) -> ShardResult {
+        let tables = self.template_shop.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = match tables.as_deref() {
+                Some(tables) => tables.get_good_list(&mut player.player, shop_id),
+                None => dtnext_rules::TemplateShopTables::default()
+                    .get_good_list(&mut player.player, shop_id),
+            }
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.changed {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "shopId": shop_id,
+                "coin": outcome.coin,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TEMPLATE_SHOP_GET, &payload);
+        }
+        tracing::info!(
+            shop_id,
+            changed = outcome.changed,
+            coin = outcome.coin,
+            "templateShop getGoodList"
+        );
+        let data = serde_json::to_vec(&outcome.data)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        Self::tower_bytes(response::template_shop_get_good_list_body(
+            &data,
+            outcome.next_sync_time,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #23：/templateShop/buyGood（WAL op=190；只在成功购买时记）。
+    fn template_shop_buy_good(
+        &mut self,
+        uid: &str,
+        now: i64,
+        shop_id: &str,
+        good_id: &str,
+        count: Option<i64>,
+    ) -> ShardResult {
+        let tables = self.template_shop.clone();
+        let package = self.package.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = match tables.as_deref() {
+                Some(tables) => tables.buy_good(
+                    &mut player.player,
+                    package.as_deref(),
+                    now,
+                    shop_id,
+                    good_id,
+                    count,
+                ),
+                None => dtnext_rules::TemplateShopTables::default().buy_good(
+                    &mut player.player,
+                    package.as_deref(),
+                    now,
+                    shop_id,
+                    good_id,
+                    count,
+                ),
+            }
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if !outcome.applied {
+            let mut bytes: Vec<u8> = Vec::new();
+            bytes.extend_from_slice(b"{\"result\":1,\"itemList\":[],\"playerDataDelta\":{");
+            bytes.extend_from_slice(part.as_bytes());
+            bytes.extend_from_slice(b"}}");
+            tracing::info!(shop_id, good_id, "templateShop buyGood rejected");
+            return Ok(ShardReply {
+                bytes: Bytes::from(bytes),
+                gzip: false,
+            });
+        }
+        let progress = outcome.progress.as_ref().map(|(id, order, extra)| {
+            serde_json::json!([id, order, extra])
+        });
+        let items_json: Vec<serde_json::Value> = outcome
+            .items
+            .iter()
+            .map(|item| {
+                serde_json::json!({ "id": item.id, "count": item.count, "type": item.item_type })
+            })
+            .collect();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "shopId": shop_id,
+            "goodId": good_id,
+            "count": count.unwrap_or(1),
+            "price": outcome.price,
+            "progress": progress,
+            "items": &items_json,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_TEMPLATE_SHOP_BUY, &payload);
+        tracing::info!(
+            shop_id,
+            good_id,
+            count = count.unwrap_or(1),
+            price = outcome.price,
+            "templateShop buyGood"
+        );
+        let items = serde_json::to_vec(&items_json)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        Self::tower_bytes(response::template_shop_buy_good_body(&items, part.as_bytes()))
+    }
+
     /// 模块 #22：/recalRune/battleStart（WAL op=186）。
     fn recal_rune_battle_start(
         &mut self,
@@ -9669,6 +9851,89 @@ fn apply_record(
                 &items,
             ) {
                 tracing::warn!(error = %err, "replay recalRune gainSeasonReward failed");
+            }
+        }
+        OP_TEMPLATE_SHOP_GET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let shop_id = payload
+                .get("shopId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let coin = payload
+                .get("coin")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            if let Err(err) =
+                dtnext_rules::TemplateShopTables::get_good_list_replay(state, shop_id, coin)
+            {
+                tracing::warn!(error = %err, "replay templateShop top-up failed");
+            }
+        }
+        OP_TEMPLATE_SHOP_BUY => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let shop_id = payload
+                .get("shopId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let good_id = payload
+                .get("goodId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let count = payload
+                .get("count")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let price = payload
+                .get("price")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let progress: Option<(String, i64, i64)> = payload
+                .get("progress")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|list| {
+                    let id = list.first()?.as_str()?.to_string();
+                    let order = list.get(1)?.as_i64()?;
+                    let extra = list.get(2)?.as_i64()?;
+                    Some((id, order, extra))
+                });
+            let items: Vec<dtnext_rules::RewardBundle> = payload
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|entry| {
+                            let id = entry.get("id").and_then(serde_json::Value::as_str)?;
+                            let count = entry
+                                .get("count")
+                                .and_then(serde_json::Value::as_i64)
+                                .unwrap_or(0);
+                            let ty = entry
+                                .get("type")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("MATERIAL");
+                            Some(dtnext_rules::RewardBundle::new(id, count, ty))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let progress_ref =
+                progress.as_ref().map(|(id, order, extra)| (id.as_str(), *order, *extra));
+            if let Err(err) = dtnext_rules::TemplateShopTables::buy_good_replay(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                shop_id,
+                good_id,
+                count,
+                price,
+                progress_ref,
+                &items,
+            ) {
+                tracing::warn!(error = %err, "replay templateShop buyGood failed");
             }
         }
         OP_USE_ITEM => {
