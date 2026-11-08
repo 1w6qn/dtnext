@@ -190,6 +190,8 @@ pub enum Handler {
     GetBreakReward,
     /// `get-ex-mission-reward`
     GetExMissionReward,
+    /// `captcha-register`
+    CaptchaRegister,
     /// `change-mark-star`
     ChangeMarkStar,
     /// `char-build-addon-story-unlock`
@@ -558,28 +560,52 @@ pub enum Handler {
     TowerSettleGame,
     /// `tower-sweep-game`
     TowerSweepGame,
+    /// `user-auth`
+    UserAuth,
+    /// `user-authenticate-identity`
+    UserAuthenticateIdentity,
     /// `bind-nick-name`
     BindNickName,
     /// `buy-ap`
     BuyAp,
     /// `change-avatar`
     ChangeAvatar,
+    /// `user-change-password`
+    UserChangePassword,
+    /// `user-change-phone`
+    UserChangePhone,
+    /// `user-change-phone-check`
+    UserChangePhoneCheck,
     /// `change-resume`
     ChangeResume,
     /// `change-secretary`
     ChangeSecretary,
+    /// `user-check-id-card`
+    UserCheckIdCard,
     /// `user-check-in`
     UserCheckIn,
     /// `exchange-diamond-shard`
     ExchangeDiamondShard,
+    /// `user-login`
+    UserLogin,
+    /// `user-login-by-sms-code`
+    UserLoginBySmsCode,
     /// `user-receive-team-collection-reward`
     UserReceiveTeamCollectionReward,
+    /// `user-register`
+    UserRegister,
+    /// `user-send-sms-code`
+    UserSendSmsCode,
+    /// `user-update-agreement`
+    UserUpdateAgreement,
     /// `use-item`
     UseItem,
     /// `use-items`
     UseItems,
     /// `use-rename-card`
     UseRenameCard,
+    /// `user-guest-login`
+    UserGuestLogin,
     /// `vec-break-v2-get-season-record`
     VecBreakV2GetSeasonRecord,
 }
@@ -606,7 +632,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 275;
+pub const ENDPOINT_COUNT: usize = 288;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -688,6 +714,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/campaignV2/battleSweep", path: "/campaignV2/battleSweep", method: Method::Post, request: Some("CampaignSweepRequest"), response: "CampaignSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BattleSweep), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/campaignV2/getBreakReward", path: "/campaignV2/getBreakReward", method: Method::Post, request: Some("CampaignConfirmBreakRewardRequest"), response: "CampaignConfirmBreakRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetBreakReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/campaignV2/getExMissionReward", path: "/campaignV2/getExMissionReward", method: Method::Post, request: Some("CampaignGetCommonMissionRewardRequest"), response: "CampaignGetCommonMissionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetExMissionReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/captcha/v1/register", path: "/captcha/v1/register", method: Method::Post, request: None, response: "CaptchaRegisterResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CaptchaRegister), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/addonStory/unlock", path: "/charBuild/addonStory/unlock", method: Method::Post, request: Some("AddonStoryUnlockRequest"), response: "AddonStoryUnlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildAddonStoryUnlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/batchSetCharVoiceLan", path: "/charBuild/batchSetCharVoiceLan", method: Method::Post, request: Some("BatchSetCharVoiceLanRequest"), response: "BatchSetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchSetCharVoiceLan), auth: true, client_surface: true, client_types: false },
@@ -872,17 +899,29 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/tower/seasonMissonsAward", path: "/tower/seasonMissonsAward", method: Method::Post, request: Some("ClimbTowerSeasonMissionAwardRequest"), response: "ClimbTowerSeasonMissionAwardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSeasonMissonsAward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/settleGame", path: "/tower/settleGame", method: Method::Post, request: Some("ClimbTowerSettleGameRequest"), response: "ClimbTowerSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSettleGame), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/sweepGame", path: "/tower/sweepGame", method: Method::Post, request: Some("ClimbTowerSweepRequest"), response: "ClimbTowerSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSweepGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/user/auth", path: "/user/auth", method: Method::Post, request: Some("UserAuthRequest"), response: "UserAuthResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuth), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/authenticateUserIdentity", path: "/user/authenticateUserIdentity", method: Method::Post, request: None, response: "UserAuthenticateIdentityResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuthenticateIdentity), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/buyAp", path: "/user/buyAp", method: Method::Post, request: Some("BuyApRequest"), response: "BuyApResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyAp), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/changePassword", path: "/user/changePassword", method: Method::Post, request: Some("UserChangePasswordRequest"), response: "UserChangePasswordResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePassword), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/changePhone", path: "/user/changePhone", method: Method::Post, request: Some("UserChangePhoneRequest"), response: "UserChangePhoneResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePhone), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/changePhoneCheck", path: "/user/changePhoneCheck", method: Method::Post, request: None, response: "UserChangePhoneCheckResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePhoneCheck), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/changeResume", path: "/user/changeResume", method: Method::Post, request: Some("ChangeResumeRequest"), response: "ChangeResumeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeResume), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeSecretary", path: "/user/changeSecretary", method: Method::Post, request: Some("ChangeSecretaryRequest"), response: "ChangeSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeSecretary), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/checkIdCard", path: "/user/checkIdCard", method: Method::Post, request: None, response: "UserCheckIdCardResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserCheckIdCard), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/checkIn", path: "/user/checkIn", method: Method::Post, request: Some("CheckInRequest"), response: "CheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserCheckIn), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/exchangeDiamondShard", path: "/user/exchangeDiamondShard", method: Method::Post, request: Some("ExchangeDiamondShardRequest"), response: "ExchangeDiamondShardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ExchangeDiamondShard), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/login", path: "/user/login", method: Method::Post, request: Some("UserLoginRequest"), response: "UserLoginResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserLogin), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/loginBySmsCode", path: "/user/loginBySmsCode", method: Method::Post, request: Some("UserLoginBySmsRequest"), response: "UserLoginBySmsResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserLoginBySmsCode), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/receiveTeamCollectionReward", path: "/user/receiveTeamCollectionReward", method: Method::Post, request: Some("ReceiveTeamCollectionRewardRequest"), response: "ReceiveTeamCollectionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserReceiveTeamCollectionReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/user/register", path: "/user/register", method: Method::Post, request: Some("UserRegisterRequest"), response: "UserRegisterResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserRegister), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/sendSmsCode", path: "/user/sendSmsCode", method: Method::Post, request: None, response: "UserSendSmsCodeResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserSendSmsCode), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/updateAgreement", path: "/user/updateAgreement", method: Method::Post, request: None, response: "UserUpdateAgreementResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserUpdateAgreement), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useItems", path: "/user/useItems", method: Method::Post, request: Some("UseItemsRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItems), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useRenameCard", path: "/user/useRenameCard", method: Method::Post, request: Some("UseRenameCardRequest"), response: "UseRenameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseRenameCard), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/user/v1/guestLogin", path: "/user/v1/guestLogin", method: Method::Post, request: None, response: "UserGuestLoginResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserGuestLogin), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/vecBreakV2/getSeasonRecord", path: "/vecBreakV2/getSeasonRecord", method: Method::Post, request: Some("VecBreakV2SeasonRecordRequest"), response: "VecBreakV2SeasonRecordResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::VecBreakV2GetSeasonRecord), auth: true, client_surface: true, client_types: false },
 ];
 
@@ -1030,7 +1069,7 @@ pub mod surface {
         ServiceCode { code: "CAMP_BATTLE_SWEEP", path: "/campaignV2/battleSweep", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_CONFIRM_BREAK_REWARD", path: "/campaignV2/getBreakReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SDK_GUEST_CAPTCHA", path: "/captcha/v1/register", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_GUEST_CAPTCHA", path: "/captcha/v1/register", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "BATTLE_START_ADDON", path: "/charBuild/addonStage/battleStart", kind: MatchKind::Segment, refs: 1, implemented: false },
@@ -1263,29 +1302,29 @@ pub mod surface {
         ServiceCode { code: "CLIMB_TOWER_SWEEP", path: "/tower/sweepGame", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_TRAINING_CAMP", path: "/trainingGround/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "BATTLE_START_TRAINING_CAMP", path: "/trainingGround/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_AUTH", path: "/user/auth", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_USER_IDENTITY_AUTH", path: "/user/authenticateUserIdentity", kind: MatchKind::Loose, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_AUTH", path: "/user/auth", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_USER_IDENTITY_AUTH", path: "/user/authenticateUserIdentity", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "BIND_NICKNAME", path: "/user/bindNickName", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BUY_AP", path: "/user/buyAp", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_AVATAR", path: "/user/changeAvatar", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SDK_CHANGE_PWD", path: "/user/changePassword", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_CHANGE_PHONE", path: "/user/changePhone", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_CHANGE_PHONE_CHECK", path: "/user/changePhoneCheck", kind: MatchKind::Loose, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_CHANGE_PWD", path: "/user/changePassword", kind: MatchKind::Loose, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_CHANGE_PHONE", path: "/user/changePhone", kind: MatchKind::Loose, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_CHANGE_PHONE_CHECK", path: "/user/changePhoneCheck", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "CHANGE_RESUME", path: "/user/changeResume", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_SECRETARY", path: "/user/changeSecretary", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SDK_USER_CHECK_ID_CARD", path: "/user/checkIdCard", kind: MatchKind::Loose, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_USER_CHECK_ID_CARD", path: "/user/checkIdCard", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "CHECKIN_HOME", path: "/user/checkIn", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "DIAMOND_EXCHANGE", path: "/user/exchangeDiamondShard", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SDK_LOGIN_BY_PWD", path: "/user/login", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_LOGIN_BY_SMS", path: "/user/loginBySmsCode", kind: MatchKind::Loose, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_LOGIN_BY_PWD", path: "/user/login", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_LOGIN_BY_SMS", path: "/user/loginBySmsCode", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "RECEIVE_TEAMCOLLECTION_REWARD", path: "/user/receiveTeamCollectionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SDK_USER_REGISTER", path: "/user/register", kind: MatchKind::Segment, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_SEND_SMS_CODE", path: "/user/sendSmsCode", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_UPDATE_AGREEMENT", path: "/user/updateAgreement", kind: MatchKind::Loose, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_USER_REGISTER", path: "/user/register", kind: MatchKind::Segment, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_SEND_SMS_CODE", path: "/user/sendSmsCode", kind: MatchKind::Loose, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_UPDATE_AGREEMENT", path: "/user/updateAgreement", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "USE_ITEM", path: "/user/useItem", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "USE_ITEMS", path: "/user/useItems", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "USE_RENAME_CARD", path: "/user/useRenameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SDK_GUEST_LOGIN", path: "/user/v1/guestLogin", kind: MatchKind::Loose, refs: 1, implemented: false },
+        ServiceCode { code: "SDK_GUEST_LOGIN", path: "/user/v1/guestLogin", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "VEC_BREAK_V2_GET_SEASON_RECORD", path: "/vecBreakV2/getSeasonRecord", kind: MatchKind::Exact, refs: 0, implemented: true },
     ];
 
@@ -6296,6 +6335,23 @@ pub mod request {
         }
     }
 
+    /// /user/auth 的请求体（UserAuthRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserAuthRequest {
+        pub token: Option<String>,
+    }
+
+    impl UserAuthRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
+            })
+        }
+    }
+
     /// /user/bindNickName 的请求体（BindNickNameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BindNickNameRequest {
@@ -6328,6 +6384,48 @@ pub mod request {
             Ok(Self {
                 avatar_type: body.required_string(&["type"])?,
                 avatar_id: body.required_string(&["id"])?,
+            })
+        }
+    }
+
+    /// /user/changePassword 的请求体（UserChangePasswordRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserChangePasswordRequest {
+        pub new_password: Option<String>,
+        pub old_password: Option<String>,
+        pub token: Option<String>,
+    }
+
+    impl UserChangePasswordRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                new_password: body.string(&["newPassword"])?,
+                old_password: body.string(&["oldPassword"])?,
+                token: body.string(&["token"])?,
+            })
+        }
+    }
+
+    /// /user/changePhone 的请求体（UserChangePhoneRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserChangePhoneRequest {
+        pub new_phone: Option<String>,
+        pub password: Option<String>,
+        pub old_password: Option<String>,
+    }
+
+    impl UserChangePhoneRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                new_phone: body.string(&["newPhone"])?,
+                password: body.string(&["password"])?,
+                old_password: body.string(&["oldPassword"])?,
             })
         }
     }
@@ -6399,6 +6497,42 @@ pub mod request {
         }
     }
 
+    /// /user/login 的请求体（UserLoginRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserLoginRequest {
+        pub token: Option<String>,
+    }
+
+    impl UserLoginRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
+            })
+        }
+    }
+
+    /// /user/loginBySmsCode 的请求体（UserLoginBySmsRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserLoginBySmsRequest {
+        pub account: Option<String>,
+        pub sms_code: Option<String>,
+    }
+
+    impl UserLoginBySmsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                account: body.string(&["account"])?,
+                sms_code: body.string(&["smsCode"])?,
+            })
+        }
+    }
+
     /// /user/receiveTeamCollectionReward 的请求体（ReceiveTeamCollectionRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReceiveTeamCollectionRewardRequest {
@@ -6412,6 +6546,25 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 reward_id: body.required_string(&["rewardId"])?,
+            })
+        }
+    }
+
+    /// /user/register 的请求体（UserRegisterRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserRegisterRequest {
+        pub account: Option<String>,
+        pub password: Option<String>,
+    }
+
+    impl UserRegisterRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                account: body.string(&["account"])?,
+                password: body.string(&["password"])?,
             })
         }
     }

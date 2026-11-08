@@ -1431,17 +1431,15 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   decompose 只处理请求 `charInstIdList` 内干员的潜能道具。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
-   homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**；
+   homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**；
    campaignV2 **3/5**（剩 battleStart/battleFinish 依赖战斗内核）、activity **3/13**（余 arcade/football 等战斗类）、
-   quest **9/13**、user 域 11/23、charBuild **22/24**；
+   quest **9/13**、charBuild **22/24**；
   覆盖清单见
-  `scripts/contract.ps1 -Report`（**274/348**）。
+  `scripts/contract.ps1 -Report`（**287/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
-  （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）、user 域剩余端点（多为 SDK 会话类
-  auth/login/register/sms/phone/idcard/agreement，另有 checkIn / receiveTeamCollectionReward /
-  changePassword / changePhone / changePhoneCheck / checkIdCard / updateAgreement / v1/guestLogin）。
+  （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 
@@ -2098,6 +2096,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 第七十四切片（M2：模板商店 2 端点，templateShop **2/2**）——外置表 `data/shop/templateShop.json`（34 家活动商店、526,313 B）随仓库提交，沿用 `shop_path`（缺省 data/shop）；规则层新建 `template_shop.rs`：`TemplateShopTables::from_dir` 归一 `shopGroup`/`shopGood` 字典形态与 `progressGoods` 数组形态，`get_good_list` 回归一商店 + `allPriceDict[{startTime,maxPrice}]`（maxPrice = 全店一次买完的总价，PROGRESS 累计全部档位）并在 `tshop.{shopId}.coin` 不足时补足（与参考实现一致，客户端商店币读这里），`buy_good` 校验 `availCount` 限购与余额，PROGRESS 逐档取 `tiers[bought+i]` 的价格/物品（任一档缺失整单拒绝，跨档价格不重复计入），成功写 `tshop.{shopId}.{coin,info,progressInfo}` 后 `grant_rewards`；`shop_act1arkhub`/`shop_act53side` 的活动币镜像只在活动分区存在时读写；WAL OP 189/190 只记成功操作（GET 记 `{shopId,coin}`、BUY 记 `{shopId,goodId,count,price,progress,items}`），重放不查静态表；真实存档种子（剔除该店既有购买记录，冻结 1760000000）**63 项断言全绿**（档位 200/240/280/320/360 逐档扣币、限购/档位耗尽/余额拒绝零副作用、未知店空列表、枢纽店补币 1780 不建活动分区、4 类协议负例）；kill -9 后同 WAL 重启 `pending_records=19`、stderr 空，tshop/inventory/status/activity/furniture/background 六分区 sha 一致（`58fb4078…`，183,979 B），重放后幂等 4 项全绿；契约 267→**269** 端点、服务码覆盖 266→**268/348**
 - [x] 第七十三切片（M2：重构符文 3 端点，recalRune **3/3**）——数据全在内容包 `crisis_v2_table`.`clz_Torappu_CrisisV2SharedData`.`RecalRuneData`（2 赛季 × 4 关、逐关符文分值/奖章门槛/ItemBundle 奖励），无外置 JSON；规则层新建 `recal_rune.rs`：battleStart 校验赛季/关卡并把 `{seasonId,stageId,runes}` 写进 `recalRune.pendingBattle`（DN 文档化扩展键），battleFinish 消费上下文、逐符文取该关 `Score` 求和、可选 `data` 解密（`completeState==3` + `battleData.stats.leftHp`，解密失败/缺 data 按通关）后写 `stage[stageId]={state,record,runes}`（通关不可逆、record 单调不减、同分不算新纪录、runes 记录取得该 record 那次作战）；gainSeasonReward 按「record ≥ 该档关卡奖章分的关数 ≥ ConstData 门槛」判定，写 `reward.{junior|senior}=1` 后 `grant_rewards`（本切片补齐 `HOME_BACKGROUND` → `background.bgs[id]={unlock:now}`）；WAL OP 186-188，重放不查表不解密；真实存档 61 项断言 + kill -9 重放（pending_records=23，recalRune/background/furniture 逐字节一致）+ 重放后幂等 8 项全绿；契约 264→267 端点、服务码覆盖 263→**266/348**
 - [x] 第七十五切片（M2：支付订单 6 端点，pay **6/6**）——外置商品表 `data/shop/AllProductList.json`（386 条商品位、148,862 B）随仓库提交，订单持久化到配置项 `pay_orders_path`（缺省 data/pay/orders.json，JSON 数组，状态机 created/paid/delivered）；规则层新建 `pay.rs`：`PayTables` 按 store_id 查商品并要求在售且 goodId 与 product_id 一致，下单生成「14 位 UTC 时间 + 18 位随机数字」订单号（对已有订单去重，冻结时间跨进程不撞号）并回 extension JSON（appCode/amount/productName/extension.appStoreProductId/uid/outOrderId/ts/platform/sign），确认订单校验归属/状态/支付模式后复核商品表，按前缀发货（CS_ 复用 `shop_buy::buy_cash_good`、GP_ 复用 `buy_gp_good`，均 free_cash），GP_ 无发放项拒绝且订单保留，成功后把订单置 delivered（先记 WAL 再落盘）；getUnconfirmedOrderIdList 返回本 uid 未发货订单；Appstore 三端点固定回 {result:0}；真实存档验证 **63 项断言** + kill -9 重放 **12 项**全绿（CS_1 首充 +2 钻 / CS_2 +13 钻、GP_Once_1 礼包发货、GP_mCard_1 与 GP_gW_10_W_1 商品缺失拒绝且订单保留、重复确认拒绝、未知订单拒绝、协议负例）；契约 269→**275** 端点、服务码覆盖 **274/348**。
+- [x] 第七十六切片（M2：SDK 会话端点 13 个，user **23/23**、captcha **1/1**）——`/user/login`、`/user/auth`、`/user/register`、`/user/sendSmsCode`、`/user/loginBySmsCode`、`/user/changePassword`、`/user/changePhone`、`/user/changePhoneCheck`、`/user/authenticateUserIdentity`、`/user/checkIdCard`、`/user/updateAgreement`、`/user/v1/guestLogin`、`/captcha/v1/register`；这些端点不碰玩家状态、不写 WAL，全部在 reactor 侧按鉴权模式回参考实现同形 JSON：`/user/login` 与 `/account/login` 同语义（复用 `login_body`，空 token 回 result 3），`/user/auth` 回固定账号身份（single 固定 uid / dev token 即 uid），注册/改密/换绑是宽松空操作（口令按 8-16 位含字母数字校验、手机号纯数字 ≥6 位，格式错误分别回 result 5/1/8 + code），短信登录按账号存在即成功、游客登录恒 result 3、实名/身份证/协议端点恒 `{result:0,message:"OK",isMinor:false}`、`/captcha/v1/register` 恒 `{status:0,msg:"OK"}`；真实存档验证 **48 项断言**全绿（13 端点成功体逐字段、弱口令/无数字口令回 result 5 + errMsg、改密/换绑格式负例、空 token 回 result 3、GET 与未知路径 404、account/login + syncData 回归、SDK 端点无 secret 亦可调、探针期间不产生 WAL/快照）；kill -9 后同 WAL 重启 `pending_records=2`、stderr 空、syncData 分区 sha **d6212fff…**（1,319,882 B）逐字节一致、重放后 48 项复验全绿；release 延迟 p50 0.23–0.53ms / p95 0.31–2.06ms；契约 275→**288** 端点、服务码覆盖 274→**287/348**（user 23/23、captcha 1/1 均 100%）。
 - [x] 第六十四切片（M2：剿灭作战 campaignV2 3 端点，campaignV2 3/5）——每周合成玉额度与周界（UTC+8 周一 04:00）重置、BreakLadders 档位结算与额度封顶、委托任务惰性刷新、扫荡的代理卡 / 理智 / 额度三重前提；WAL 119-121 可重放；契约 170→173 端点、服务码覆盖 169→172；真实存档验证 39 项 + kill -9 重放 4 项 + 周重置 4 项全绿
 - [x] WAL OP_BUILDING_SYNC + OP_SETTLE_MANUFACTURE + OP_ASSIGN_CHAR + OP_BATCH_CHANGE_WORK_CHAR + OP_CHANGE_MANUFACTURE_SOLUTION +
   OP_BUILD_ROOM + OP_UPGRADE_ROOM/OP_COMPLETE_UPGRADE_ROOM/OP_DEGRADE_ROOM + OP_BATCH_REST_CHAR +

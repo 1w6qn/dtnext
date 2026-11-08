@@ -109,6 +109,22 @@ impl ServerState {
         }
     }
 
+    /// SDK 会话端点（/user/auth 等）用的 uid 解析：single 固定账号、dev 按 token 即 uid
+    /// （token 非法时退回固定账号，这些端点在客户端登录链早期、不能把流程卡住）。
+    pub fn sdk_uid(&self, token: &str) -> String {
+        match self.auth_mode {
+            AuthMode::Single => self.uid.clone(),
+            AuthMode::Dev => {
+                let token = token.trim();
+                if valid_dev_uid(token) {
+                    token.to_string()
+                } else {
+                    self.uid.clone()
+                }
+            }
+        }
+    }
+
     pub fn check_auth(&self, uid: Option<&str>, secret: Option<&str>) -> bool {
         self.authenticate(uid, secret).is_some()
     }
