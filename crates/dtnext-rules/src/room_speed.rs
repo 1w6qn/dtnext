@@ -5,7 +5,10 @@
 //!
 //! `speed = Σ(每个在岗干员的同组最高百分比) + 房间基础系数`
 //! - 同组取最高：同一干员的多个同族技能（如 `manu_prod_spd[001]` 与 `[011]`）只取最高一档；
-//! - 基础系数（官方存档房间实例一致反推）：MANUFACTURE/TRADING `+0.03`，POWER/HIRE/TRAINING `+0.05`；
+//! - 基础系数读内容包 building_data：MANUFACTURE/TRADING 每名在岗干员各加 BasicSpeedBuff（官方 0.01，
+//!   真实存档 3 人制造站 = 0.03）；POWER/HIRE/TRAINING 每间房只在有在岗时加一次 BasicSpeedBuff（官方 0.05，
+//!   真实存档训练室 2 人仍是 0.05）。探针实证：把基础系数置 0 后，贸易 slot_14 技能和 0.90、官方 0.93（3 人×0.01），
+//!   训练 slot_13 技能和 0.60、官方 0.65（一次 0.05）——「所有房间都乘在岗人数」是审计的误读。
 //! - POWER 的字段名是 `laborSpeed`（无人机充能速度），其余房间是 `speed`。
 //!
 //! **计数型技能**（描述含「每…间/条/名/个/级/点」的百分比）按族求值：
@@ -42,13 +45,38 @@ use crate::RuleError;
 /// 制造站有两族：通用生产力（`manu_prod_spd*`）与配方类型生产力（`manu_formula_spd*`，
 /// 如「贵金属类配方 +30%」）——官方下发值把后者也计入房间 speed（真实存档 slot_25 的
 /// 0.78 = 0.30 + 0.25 + 工程机器人 0.20 + 基础 0.03）。
-const ROOM_SPEEDS: [(&str, &str, &[&str], f64); 5] = [
-    ("MANUFACTURE", "speed", &["manu_prod_spd", "manu_formula_spd"], 0.03),
-    ("TRADING", "speed", &["trade_ord_spd", "trade_ord_line"], 0.03),
-    ("POWER", "laborSpeed", &["power_rec_spd"], 0.05),
-    ("HIRE", "speed", &["hire_spd"], 0.05),
-    ("TRAINING", "speed", &["train_spd"], 0.05),
+/// (房间类型, buff 字段, 速度技能族前缀, 缺省基础系数, 是否按在岗人数相乘)。
+///
+/// 基础系数从 building_data 的对应房间 bean 读 BasicSpeedBuff；缺表/缺字段时用缺省值
+/// （官方值：Manufact/Trading 0.01，Power/Hire/Training 0.05）。
+const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
+    ("MANUFACTURE", "speed", &["manu_prod_spd", "manu_formula_spd"], 0.01, true),
+    ("TRADING", "speed", &["trade_ord_spd", "trade_ord_line"], 0.01, true),
+    ("POWER", "laborSpeed", &["power_rec_spd"], 0.05, false),
+    ("HIRE", "speed", &["hire_spd"], 0.05, false),
+    ("TRAINING", "speed", &["train_spd"], 0.05, false),
 ];
+
+/// 房间类型 -> building_data 里的房间 bean 字段名。
+fn room_bean(room: &str) -> Option<&'static str> {
+    Some(match room {
+        "MANUFACTURE" => "ManufactData",
+        "TRADING" => "TradingData",
+        "POWER" => "PowerData",
+        "HIRE" => "HireData",
+        "TRAINING" => "TrainingData",
+        _ => return None,
+    })
+}
+
+/// 读内容包 building_data.<Room>Data.BasicSpeedBuff（每名/每间的基础效率）。
+fn basic_speed_buff(package: &Package, room: &str) -> Option<f64> {
+    use crate::trading::BUILDING_TABLE;
+    const BUILDING_ROOT_CLASS: &str = "clz_Torappu_BuildingData";
+    let root = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?;
+    let bean = room_bean(room)?;
+    root.table(bean)?.f32("BasicSpeedBuff").map(f64::from)
+}
 
 /// 判定「计数型/条件型」描述：百分比依赖房间数/生产线/干员数/等级/资源点。
 fn count_based(description: &str) -> bool {
@@ -495,7 +523,7 @@ pub(crate) fn write_from_active(
         .filter(|(_, room_type, _, _)| room_type == "TRADING")
         .count() as i64;
     let mut written = 0;
-    for (room, field, families, base) in ROOM_SPEEDS {
+    for (room, field, families, default_base, per_member) in ROOM_SPEEDS {
         let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
             continue;
         };
@@ -508,6 +536,15 @@ pub(crate) fn write_from_active(
             if members.is_empty() {
                 continue;
             }
+            // 基础系数：制造/贸易按在岗人数各加一次，其余房间每间只加一次（有在岗才加）。
+            let basic = package
+                .and_then(|package| basic_speed_buff(package, room))
+                .unwrap_or(default_base);
+            let base = if per_member {
+                basic * members.len() as f64
+            } else {
+                basic
+            };
             let room_gold = gold.as_ref().map(|gold| {
                 gold.base
                     + members

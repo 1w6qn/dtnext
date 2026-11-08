@@ -90,6 +90,11 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - `LinkageParam`/`DynMeta` 已解析进 `PoolInfo`（联动 120 井、经典/ATTAIN 池选人规则），保底逻辑留待下一批。
 - 验证：21 项断言（含 299→单抽→300 边界）+ 纯 WAL kill -9 重放分区 sha 一致；getFreeChar 0.49ms。
 
+## 四之五、第八十八切片已修（building DEV-1：房间基础效率）
+
+- 基础系数从硬编码改为内容包 `building_data.<Room>Data.BasicSpeedBuff`：制造/贸易按「在岗人数 × 0.01」，
+  POWER/HIRE/TRAINING「有在岗时一次 0.05」（审计原结论「全部乘人数」对训练室是误读，实测 2 人为 0.05 不是 0.10）。
+- 验证：19 项断言（1/2 人制造站 0.01/0.02，旧实现 0.03）+ 纯 WAL 重放 9 项；assignChar 0.87ms。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
