@@ -4692,3 +4692,56 @@ syncData 比 M3 第一刀的 12.45–12.84ms 更快，因为 `user_bytes` 现在
 6. 迁移计数 `keys=7` 要覆盖 4 类字段各一条；只看到 >0 就认为迁移成功，会漏掉某一类（例如 MEETING 没有旧键时悄然跳过）。
 
 
+
+## 第八十三切片：任务进度引擎（mission 语义对齐）
+
+### 1. 动机与范围
+
+第四十九切片的任务端点只做「按存档 progress 领奖」：进度不会自己推进、每日/每周不重置、领取后不推进同链下一任务。
+本切片按 `D:/develop/ref/LocalArknights` 的 `MissionHelper` 语义重写 `crates/dtnext-rules/src/mission.rs`，并接三条链路：
+战斗胜利（`battle_finish` / `battle_finish_replay`）、同步刷新（shard `syncData` / `OP_SYNC_DATA` 重放）、领取与兑换端点。
+
+### 2. 验证（真实存档种子 + 内容包 + 冻结 1760000000、端口 8797、快照关闭跑纯 WAL）
+
+| 断言组 | 结果 |
+| --- | --- |
+| 重置/归一（13） | 注入旧 `dnExt.mission.dailyDay/weeklyWeek` → 首次同步 DAILY/WEEKLY progress 变单条且 value=0、state 2/1（daily_5802 因前置未领仍 1）、点数 0、档位领取标记 0、组标记 0；DN 扩展分区不下发 |
+| 战斗推进（14） | main_02-03 三星 100 杀：ap 100→88、state 0→3、completeTimes 1；daily_5801/5806/5808 进度 1/1、1/1、100/100 |
+| 领取/幂等（22） | confirmMission → state 3、dailyPoint 1、组标记仍 0、同链 daily_5802 解锁且保留 target=2；重复领取空 items 空 delta；confirmMissionList 领 2 条；autoConfirm 空；main_2 领 4001×1000 |
+| 兑换（11） | reward_daily_682（cost 1）→ 4001×500、点数 3→2；683（cost 2）→ 2001×3、点数归 0；重复兑换回显 items 但不再发货 |
+| 任务组（9） | guide_g_1 → 组标记 1；multiGroup 领 guide_g_3；重复/未知组空 delta |
+| 负例（5） | 未满进度空 items、缺参/坏 JSON 400、无 secret 401、未知任务 200 空 |
+
+### 3. WAL 重放（`snapshot_interval_ms=0`，无快照，纯 WAL 重建）
+
+kill -9 后同目录重启：`recovered shard state ... pending_records=27`、stderr 0；mission/dungeon/status/troop/inventory 五分区
+canonical sha 前后一致（`68d45e2ce1088c8b`、`9320df0e0984aa8e`、`758dbae128be16f8`、`0442a3243e74fa0a`、`937576fa82f1ad14`），
+重放后 12 项幂等断言全绿（重复领取/兑换/组领取都不再改状态）。
+
+### 4. 延迟（release，回环 HTTP，40 次）
+
+| 端点 | p50 | p95 | max | 响应字节 |
+| --- | --- | --- | --- | --- |
+| syncData（含任务刷新） | 7.00ms | 11.10ms | 36.04ms | 1,312,537 B |
+| autoConfirmMissions | 0.82ms | 2.58ms | 3.58ms | 59 B |
+| exchangeMissionRewards | 0.72ms | 2.43ms | 3.62ms | 98 B |
+| confirmMission | 0.59ms | 0.91ms | 0.99ms | 59 B |
+| confirmMissionGroup | 0.55ms | 0.96ms | 1.02ms | 48 B |
+
+任务刷新只扫存档里的任务桶（O(存档任务数)），不扫 1208 条全表；事件推进按模板扫表（`add_progress` 三次 ×1208 元数据），
+在战斗结算里可忽略（battleFinish 本身仍是 dungeon 读改写的大头）。
+
+### 5. 教训
+
+1. 参考实现的「下一任务」是数据里没有的 `NextMissionIds`，只能按「同前缀后缀 +1」推导；推进时必须只处理 state=1 的任务，
+   否则会把同一天已经在进行中的任务进度清零。
+2. 任务组标记的语义是「组奖励已领」而不是「组内任务已完成」：若在领取单条任务时就置 1，`confirmMissionGroup` 永远拿不到奖励；
+   正确做法是组领取置 1、日/周重置清零，单条领取不动它。
+3. 历史存档里未完成任务把同一条 `{target,value}` 复制了 29 份（与桶内任务数相同），引擎必须在 refresh 时归一，
+   否则 `add_progress` 会重复计入、客户端进度条也画错。
+4. 官方存档没有 `lastDailyReset/lastWeeklyReset` 字段，重置时间戳必须落在 `dnExt`（服务端分区、不下发），
+   否则会污染 playerData 且客户端可能回写覆盖。
+5. 领取 DAILY/WEEKLY 不发直接道具，只发点数，奖励走「当期奖励组 + 点数」兑换——断言 items 非空会误判为失败；
+   要看 dailyPoint 与 `missionRewards.rewards[type][rewardId]` 标记。
+6. `exchangeMissionRewards` 契约原本只有 delta，已领取时回显 items 无处可放；本切片给响应布局加了 `items`（json），
+   生成器与 shard 响应同步改，避免「客户端重试 → 服务端静默空」的循环。

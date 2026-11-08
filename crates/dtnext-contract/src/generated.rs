@@ -8585,8 +8585,9 @@ pub mod response {
     }
 
     /// /mission/exchangeMissionRewards 的响应体（成功状态 200）。
-    pub fn exchange_mission_rewards_body(delta: &[u8]) -> Vec<u8> {
+    pub fn exchange_mission_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

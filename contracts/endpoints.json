@@ -3976,6 +3976,11 @@
       "response_layout": {
         "fields": [
           {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }

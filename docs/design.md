@@ -1812,6 +1812,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 规则：**分区内嵌套路径写的前提是该对象以槽树存在**；写大分区优先走叶子/子对象路径，整分区替换只在
 > 客户端确实需要全量时使用（`building/sync`、`syncData`）。详见 perf 文档「战斗端点 delta 粒度」章节。
 
+> 第八十三切片（任务进度引擎，语义对齐 LocalArknights `MissionHelper` 与官方 `mission_table`）：任务不再只是「按存档 progress 领奖」，
+> 而是有生命周期：state 1=未解锁 / 2=进行中 / 3=已领取；解锁由 `PreMissionIds`（全部 state=3）+ `UnlockCondition=StageCondition`
+> （`dungeon.stages[UnlockParam[1]].state >= UnlockParam[0]`）共同决定。进度有两条来源：① 事件推进（`on_stage_cleared` /
+> `add_progress`，战斗胜利后推 CompleteStageAnyType、StageWithEnemyKill、EnemyKillInAnyStage）；② 状态回算（refresh 时按模板从存档
+> 重算 CompleteMainStage/CompleteStage/CompleteAnyStage/HasChar/HasRoom，其余模板保持原值）。`set_node` 统一写官方单条
+> `progress[{target,value}]`，并把历史存档里「同一条 progress 复制 29 份」的脏数据归一。领取时：DAILY/WEEKLY 累加
+> `PeriodicalPoint`，再按「当期奖励组（DailyMissionPeriodInfo 的星期窗 / WeeklyRewards 的时间窗）+ 点数够 + 未领」自动兑换里程碑；
+> 非周期类型直接发任务 `Rewards`；领取后沿「同前缀后缀 +1」推进下一任务（只推进 state=1 的任务，避免重置已在进行中的任务）。
+> 周期重置以本地 04:00 为日界、周一 04:00 为周界，比较序号记在 `dnExt.mission.dailyDay|weeklyWeek`（官方存档没有这两个字段），
+> 重置时桶内 progress 归零、state 按解锁条件置 2/1、点数与档位/任务组标记清零。SUB 新手任务组首次同步按 `sub_g_1` 初始化，
+> 带 unlock 条件的组在条件满足后逐组解锁；GUIDE 桶不参与日/周重置（GUIDE_V3 待办）。`/mission/exchangeMissionRewards` 响应补
+> `items`（已领取时回显领取内容）。验证：真实存档 74 项断言全绿、纯 WAL 的 kill -9 重启五分区 sha 一致 + 12 项幂等全绿，
+> syncData p50 7.0ms（任务刷新含在内）。已知取舍：GUIDE_V3、周期任务集切换、商店/基建/寻访/社交事件模板留待后续。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

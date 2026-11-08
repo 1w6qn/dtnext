@@ -1473,6 +1473,34 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   0.39–1.01 / 0.46–2.26ms。契约 223→**241** 端点、服务码覆盖 222→**240/348**（shop **34/34**）。
   已知取舍：静态表没有卡池动态商品，未实现参考实现的跨日/跨月刷新与自动商品生成；free-cash 语义下不校验支付凭证；
   decompose 只处理请求 `charInstIdList` 内干员的潜能道具。
+- 第八十三切片：任务进度引擎（mission 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：第四十九切片只做了「按存档 progress 领奖」，进度不会自己推进、每日/每周不重置、领取后不推进同链下一任务、
+    与参考实现（LocalArknights `MissionHelper` + 官方 `mission_table`）差距最大，是「把现有部分做到完美」的第一个补齐点。
+  - 规则层 `crates/dtnext-rules/src/mission.rs` 重写为完整引擎：`MissionDef` 读全字段（Type/Template/TemplateType/Param/
+    PreMissionIds/UnlockCondition+UnlockParam/MissionGroup/PeriodicalPoint/HaveSubMissionToUnlock/CountEndTs/Rewards）；
+    `is_unlocked`（前置任务全部领取 + `StageCondition` 要求 `dungeon.stages[param[1]].state >= param[0]`）、`set_node`
+    （统一写官方单条 `progress[{target,value}]`，顺带把历史存档里「同一条 progress 复制 N 份」的脏数据归一）、
+    `evaluate_value`（CompleteMainStage/CompleteStage/CompleteAnyStage/HasChar/HasRoom 从存档回算）、`refresh_mission`、
+    `on_stage_cleared`、`add_progress`、`sync_sub_missions`（SUB 新手组 sub_g_1 初始化 + 带 unlock 条件的组按条件解锁）、
+    `reset_periodic`（本地 04:00 日界 / 周一 04:00 周界，比较记在 `dnExt.mission.dailyDay|weeklyWeek` 的序号；桶内 progress 归零、
+    state 按解锁条件置 2/1、点数清零、档位领取标记清零、任务组标记清零）、`repair_progress`、`refresh_active`、
+    `on_battle_win`（关卡通关 + CompleteStageAnyType / StageWithEnemyKill / EnemyKillInAnyStage）、`next_mission_id`（后缀 +1、
+    同类型、未领取、未开始才推进）与 `confirm_one`（领取后同链下一任务置进行中并立即回算一次）。
+  - 接线：战斗内核 `battle_finish` 胜利分支与 `battle_finish_replay` 都调 `on_battle_win`（WAL 重放同参、结果确定）；
+    shard 的 `syncData` 与 `OP_SYNC_DATA` 重放都调 `refresh_missions`（周期重置/修复/回算在登录与每次同步时生效）；
+    `exchangeMissionRewards` 响应按参考实现补 `items`（已领取时原样回显领取内容，避免客户端重试）。
+  - 语义对齐点：state 1/2/3；DAILY/WEEKLY 领取累加 `PeriodicalPoint` 并按「当期奖励组 + 点数够 + 未领」自动兑换里程碑；
+    非周期类型直接发任务 `Rewards`；任务组要求组内任务全部 `state>=3` 才发组奖励（组标记 = 组奖励领取标记，
+    领取单条任务不再置 1，周期重置清零）；GUIDE 桶不参与日/周重置（GUIDE_V3 见待办）。
+  - 验证：真实存档种子（注入旧 `dnExt` 日/周序号触发重置、`main_2` 置可领、`guide_g_1`/`guide_g_3` 组标记清 0、
+    `main_02-03` 清空）+ 内容包 + 冻结 1760000000、端口 8797：**74 项断言全绿**（重置/归一 13、战斗推进 14、领取/幂等 22、
+    兑换 11、任务组 9、负例 5）；`snapshot_interval_ms=0` 纯 WAL 场景 kill -9 后同日志重启 `pending_records=27`、stderr 0，
+    mission/dungeon/status/troop/inventory 五分区 sha 一致（68d45e2ce1088c8b / 9320df0e0984aa8e / 758dbae128be16f8 /
+    0442a3243e74fa0a / 937576fa82f1ad14），重放后 12 项幂等断言全绿；release 延迟（40 次 p50/p95）syncData 7.00/11.10、
+    autoConfirmMissions 0.82/2.58、exchangeMissionRewards 0.72/2.43、confirmMission 0.59/0.91、confirmMissionGroup 0.55/0.96 ms。
+  - 已知取舍：GUIDE_V3（`open_server_table.OpenServerV3Data` 的 mission/milestone/checkIn）尚未接；周期性任务组不随时间窗切换
+    （沿用存档里的任务集，只重置进度）；事件推进目前只接战斗/击杀三类模板，商店/基建/寻访/社交等触发器下一轮接；
+    `HasEquipment`/`DiyComfort`/`SquadFormation` 等模板仍不回算（保持存档原值）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
@@ -1482,8 +1510,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   `scripts/contract.ps1 -Report`（**309/348**）。
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
-  客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务进度事件
-  （任务领取端点已实现，但任务进度仍直接读存档，尚未 emit 进度推进事件）。
+  客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务事件触发点
+  （进度引擎已落地：登录/同步刷新 + 战斗胜利推进；商店、基建、寻访、社交等其余事件模板待接）、GUIDE_V3 与勋章引擎。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 

@@ -984,6 +984,10 @@ pub fn battle_finish(
             });
         }
     }
+    // 任务进度：关卡通关与击杀事件（语义对齐参考实现 onStageCleared + addProgress）。
+    if outcome.complete_times_delta > 0 {
+        crate::mission::on_battle_win(state, package, &stage.stage_id, kills)?;
+    }
     Ok(outcome)
 }
 
@@ -1052,6 +1056,11 @@ pub fn battle_finish_replay(
             ],
             addon.value.clone(),
         )?;
+    }
+    if replay.complete_times_delta > 0 {
+        if let Some(package) = package {
+            crate::mission::on_battle_win(state, package, replay.stage_id, replay.kills)?;
+        }
     }
     if replay.campaign && replay.complete_state >= 2 {
         if let Some(package) = package {

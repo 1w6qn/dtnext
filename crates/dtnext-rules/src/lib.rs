@@ -157,7 +157,10 @@ pub use reslock::{
 pub use mission::{
     auto_confirm_missions, confirm_mission, confirm_mission_group, confirm_mission_list,
     confirm_multi_group_missions, daily_reward_group, exchange_mission_rewards, load_group,
-    load_mission, load_period_reward, weekly_reward_group, GroupDef, MissionDef, MissionOutcome,
+    add_progress as mission_add_progress, load_mission, load_period_reward,
+    on_battle_win as mission_on_battle_win, on_stage_cleared as mission_on_stage_cleared,
+    refresh_missions, sync_sub_missions,
+    weekly_reward_group, GroupDef, MissionDef, MissionOutcome,
     PeriodRewardDef,
 };
 pub use furniture::{
