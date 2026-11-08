@@ -1852,6 +1852,12 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 用 `dnExt.shop.lsResetMonth`（UTC+8、04:00 边界）做幂等月重置，在 syncData（含 WAL 重放）与 `buy_store_good(Low)` 入口执行；
 > 其余凭证区无周期重置。验证 26 项断言 + 纯 WAL 重放逐值一致；getGoodList 0.96ms、buyLowGood 0.51ms。
 > 取舍：商店币暂无获取途径，模板商店实际空架（先对齐语义，待活动货币来源）。
+> 第八十七切片（寻访井参数）：`getFreeChar` 的井门槛与目标干员改读内容包卡池的 `LimitParam`——该字段是 `hg__internal__JObject`，
+> 值是 Base64 包装的自定义二进制 JSON（u32 长度 + (tag,key,value)：0x08 bool / 0x12 int64 LE / 0x02 string / 0x03 map / 0x04 list）。
+> 解出 27 个 LIMITED 池：LIMITED_14..47 为 `hasFreeChar=false/freeCount=0`（没有井），LIMITED_50 起 `freeCount=300` 且带 `limitedCharId`；
+> 因此井只在「当期确有免费六星」的池触发，目标取 `limitedCharId` 而非 UP 列表第一个，门槛取 `freeCount` 而非硬编码 300。
+> 验证 21 项断言（含 299→单抽→300 的边界）+ 纯 WAL kill -9 重放分区 sha 一致；getFreeChar 0.49ms、advancedGacha 0.56ms。
+> 取舍：`LinkageParam`/`DynMeta` 已解析但联动 120 井与经典池选人规则未接，留待下一批。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

@@ -4866,3 +4866,67 @@ canonical sha 前后一致（`68d45e2ce1088c8b`、`9320df0e0984aa8e`、`758dbae1
 2. 首充倍率必须读 `doubleCount`（官方 6 元档是 3 颗不是 2 颗），记账键要剥 `_r<版本>` 否则换版本重复首充。
 3. 周期重置的「月份」要按本地 04:00 边界算并落 dnExt，否则重放会二次清空或永远不重置。
 4. 重置入口要同时覆盖 syncData 与写端点，且两处调同一个幂等函数，WAL 重放才能逐值一致。
+
+## 第八十七切片：寻访井参数（gacha/getFreeChar 读 LimitParam）
+
+### 1. 动机与判据
+
+`docs/audit/economy.md` P0 第 4 条：`claim_free_char` 把「井」（限定池免费六星）门槛硬编码 300、目标取 UP 列表第一个。
+后果：内容包里 `hasFreeChar=false` 的老限定池也会发限定六星（多送），且目标干员可能不是当期限定。
+判据 = 内容包卡池自带 `LimitParam`（官方客户端字段），PRTS 限定池公告（300 抽领取当期限定）作为交叉验证。
+
+### 2. 动态 JSON 解码（hg__internal__JObject）
+
+卡池客户端的 `LimitParam`/`LinkageParam`/`DynMeta` 在 schema 里只有 `Base64: string`；值不是文本 JSON，而是自定义二进制：
+u32 总长 + 若干 `(tag, key\0, value)`，tag `0x08`=bool(1B)、`0x12`=int64(8B LE)、`0x02`=string(u32 长度含 NUL)、
+`0x03`=map、`0x04`=list。解码实测：
+
+| 池 | LimitParam | 含义 |
+| --- | --- | --- |
+| LIMITED_14..47 | `hasFreeChar=false, freeCount=0` | 无井 |
+| LIMITED_50_0_1 | `hasFreeChar=true, freeCount=300, limitedCharId=char_1035_wisdel` | 300 抽领当期六星 |
+| LIMITED_53_0_1 | 同上，`char_4058_pepe` | |
+| LIMITED_58_0_1 | 同上，`char_2026_yu` | |
+
+`LinkageParam`：老联动池 `guaranteeTarget6Count=120`；LIMITED_74/77 另有 `loopTarget6Count=120 + guaranteeTarget6Char`。
+`DynMeta`：CLASSIC 池 `main6RarityCharId/sub6RarityCharId/rare5CharList`；ATTAIN 池 `attainRare6Num/attainRare6CharList`；
+FESCLASSIC/SPECIAL/RETURN 池 `rarityPickCharDict`（tag 0x03 map）。
+
+### 3. 实现
+
+- `gacha.rs`：`base64_decode` / `decode_dynamic_json` / `dynamic_map` / `map_i64` / `map_bool` / `map_str`；
+  `PoolInfo` 扩 10 个字段（`has_free_char/free_count/limited_char_id/linkage_rule_id/guarantee_target_6_count/loop_target_6_count/
+  guarantee_target_6_char/main_6_rarity_char_id/sub_6_rarity_char_id/attain_rare_6_num`），`load` 时对 GachaPoolClient 逐池解码填充。
+- `claim_free_char`：仅 `LIMITED` + `hasFreeChar` + `freeCount>0` 才发井；门槛 `freeCount`；目标优先 `limitedCharId`（`char_exists` 校验），
+  缺省回退 `up_list(SIX_STAR).first()`；`recruitedFreeChar` 幂等、`LMTGS_COIN_*` 额外奖励保持原样。
+
+### 4. 验证（真实存档 + 冻结 1760000000，端口 8807）
+
+| 分组 | 断言 |
+| --- | --- |
+| 种子 | pepe / yu 均未拥有；47 池 `poolCnt=300` 但无井 |
+| 老池 47 | `getFreeChar` → result 1（不因堆到 300 就送） |
+| 新池 53 | result 0 → pepe 入队；items 含 1×4004 高级凭证 + LMTGS_COIN_5301；`recruitedFreeChar=true`；重复领 result 1 |
+| 边界 58 | 299 → result 1；`advancedGacha{poolId,useTkt:0}` 单抽 → `poolCnt=300`；领井 result 0 → char_2026_yu 入队 |
+| 负例 | 未知池 400、`{"poolId":123}` 400、无 secret 401 |
+
+共 21 项全 PASS。纯 WAL（`snapshot_interval_ms=0`）kill -9 后同日志重启：`pending_records=8`、stderr 0，
+`gacha`/`char`/`inventory` 分区 sha `e1930b8bae6459d7`/`d22386c15064d3e5`/`9baa4b19cafb6d27` 前后一致，
+两个新干员各 1 实例（重放不重复发奖），11 项幂等断言全绿。
+
+### 5. 延迟（release，node fetch ×40，回环 HTTP）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /account/syncData | 10.44ms | 13.39ms | 56.08ms |
+| /gacha/getFreeChar | 0.49ms | 2.47ms | 5.45ms |
+| /gacha/advancedGacha | 0.56ms | 1.06ms | 1.40ms |
+
+### 6. 教训
+
+1. 内容包里 `hg__internal__JObject` 是自定义二进制 JSON，不是文本；不认识和文本 JSON 一起 parse 会静默拿到空 map。
+2. 新干员入队的响应 items 里没有干员 id（只发 1×4004 高级凭证 + 额外票券），断言入队要看 `syncData.troop.chars`。
+3. `/gacha/advancedGacha` 的请求字段是 `{poolId, useTkt, itemId?}`（`useTkt=0` 为合成玉单抽 600），不是 `gachaType`。
+4. 领井边界是 `poolCnt >= freeCount`（249→250/299→300 都算），种子要恰好压在门槛下一档才能测出边界。
+5. 领井会消费 `recruitedFreeChar`，同一个种子不能重跑两组断言；每轮验证前必须 `-Clean` 重启换回种子。
+
