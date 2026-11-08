@@ -307,7 +307,7 @@ pub use shop::{ShopListKind, ShopTables};
 pub use shop_buy::{
     buy_cash_good, buy_furni_good, buy_furni_group, buy_gacha_skin_good, buy_gp_good,
     buy_gp_good_with_ticket, buy_skin_good, buy_store_good, decompose_potential_item,
-    use_voucher_skin, BuyOutcome,
+    refresh_monthly_shop, use_voucher_skin, BuyOutcome,
 };
 pub use template_shop::{
     BuyOutcome as TemplateShopBuyOutcome, GoodListOutcome as TemplateShopGoodListOutcome,
