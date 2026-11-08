@@ -21,6 +21,38 @@ pub const BUILDING_TABLE: &str = "building_data";
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
 /// 物品类型枚举名（与 item_table 相同）。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+/// building_data 的根记录类名。
+pub const BUILDING_DATA_CLASS: &str = "clz_Torappu_BuildingData";
+/// 加速单位（秒/架无人机）缺省值；官方 `building_data.ManufactReduceTimeUnit = 180`。
+pub const DEFAULT_MANUFACT_REDUCE_TIME_UNIT: i64 = 180;
+/// 制造站基础容量所在的房间 bean 与相位字段。
+pub const MANUFACT_DATA_FIELD: &str = "ManufactData";
+pub const OUTPUT_CAPACITY_FIELD: &str = "OutputCapacity";
+
+/// 读内容包 `building_data.ManufactReduceTimeUnit`（缺失/非法时用缺省 180）。
+pub fn manufact_reduce_time_unit(package: &Package) -> i64 {
+    package
+        .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)
+        .and_then(|root| root.i64("ManufactReduceTimeUnit"))
+        .filter(|unit| *unit > 0)
+        .unwrap_or(DEFAULT_MANUFACT_REDUCE_TIME_UNIT)
+}
+
+/// 制造站某一级的仓库基础容量（`building_data.ManufactData.Phases[level-1].OutputCapacity`）。
+///
+/// 官服存档把基础容量落在 `building.rooms.MANUFACTURE.<slot>.capacity`（1/2/3 级 = 24/36/54），
+/// 客户端据此显示仓库容量；缺表/缺字段返回 None（调用方不投影）。
+pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
+    if level < 1 {
+        return None;
+    }
+    package
+        .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)?
+        .table(MANUFACT_DATA_FIELD)?
+        .list("Phases")?
+        .table((level - 1) as usize)?
+        .i64(OUTPUT_CAPACITY_FIELD)
+}
 
 /// 配方的一条材料/金币成本。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -504,10 +536,11 @@ pub struct AccelerateSolutionOutcome {
 ///
 /// 对齐 DoctorateTs app/game/modules/building/logic/trading.ts:accelerateSolution（2026-08-25/09-09 口径）：
 /// - 房间不存在 / 未开工 / 无配方 / 配方未知 → no-op（202 + 空 delta）；
-/// - `cost > 0`：1 架无人机 = 180 秒制造时间 → 先扣无人机，再把进度推进
-///   `cost × 180 × (1 + buff.speed)`，按 costPoint 折算产出（受 remainSolutionCnt 限制）；
+/// - `cost > 0`：1 架无人机 = `reduce_time_unit` 秒制造时间（官方
+///   `building_data.ManufactReduceTimeUnit = 180`，由调用方从内容包读取）→ 先扣无人机，再把进度推进
+///   `cost × unit × (1 + buff.speed)`，按 costPoint 折算产出（受 remainSolutionCnt 限制）；
 /// - `cost` 缺省/非正：立即完成 1 个方案，无人机消耗
-///   `max(1, ceil(costPoint / max(1, 180 × (1 + speed))))`；
+///   `max(1, ceil(costPoint / max(1, unit × (1 + speed))))`；
 /// - 无人机不足（`building.status.labor.value < 需要量`）→ no-op，不扣不写；
 /// - 偏离：参考实现在加速前会重算房间产能（`_roomCapacity`）；本项目 buff.speed 由 /building/sync
 ///   的心情/技能投影统一维护，这里直接读已落盘值（与 accrue_manufacture 同源）。
@@ -516,6 +549,7 @@ pub fn accelerate_solution(
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
     cost: Option<i64>,
+    reduce_time_unit: i64,
     ts: i64,
 ) -> Result<AccelerateSolutionOutcome, RuleError> {
     let empty = || AccelerateSolutionOutcome {
@@ -531,7 +565,7 @@ pub fn accelerate_solution(
     let Some(formula) = formula_for(state, formulas, slot_id) else {
         return Ok(empty());
     };
-    accelerate_solution_with(state, &formula, slot_id, cost, ts)
+    accelerate_solution_with(state, &formula, slot_id, cost, reduce_time_unit, ts)
 }
 
 /// 同 accelerate_solution，但配方由调用方给出（分片层已持有配方表副本时避免整表借用冲突）。
@@ -540,6 +574,7 @@ pub fn accelerate_solution_with(
     formula: &ManufactFormula,
     slot_id: &str,
     cost: Option<i64>,
+    reduce_time_unit: i64,
     ts: i64,
 ) -> Result<AccelerateSolutionOutcome, RuleError> {
     let mut out = AccelerateSolutionOutcome {
@@ -560,7 +595,7 @@ pub fn accelerate_solution_with(
             .get(&path(slot_id, "buff"))
             .and_then(|buff| buff.get("speed").and_then(|value| value.as_f64()))
             .unwrap_or(0.0);
-    let per_drone = (180.0 * speed).max(1.0);
+    let per_drone = (reduce_time_unit.max(1) as f64 * speed).max(1.0);
     let labor_left = state
         .get_i64(&["building", "status", "labor", "value"])
         .unwrap_or(0);

@@ -102,6 +102,11 @@
 - **审计误读**：原结论「所有房间的基础效率都是 BasicSpeedBuff × 在岗人数」只对制造/贸易成立。
   把系数置 0 实测：训练 `slot_13` 技能和 0.60 + 官方 0.65 = 一次 0.05；若按 2 人乘会算成 0.70。
 - 验证：19 项断言 + 纯 WAL 重放 9 项；既有 11 房间零变化。MEETING 仍不投影（官方 buff.speed=0）。
+### DEV-2 已修（第八十九切片）
+- 实现：`build_room` 校验 `Rooms[roomId].MaxCount`（含建造中槽位，原地重建同类型排除自己）；
+  新增 `write_manufacture_capacity` 在建造/完成升级/降级三处把 `ManufactData.Phases[].OutputCapacity`（24/36/54）
+  投影到 `building.rooms.MANUFACTURE.<slot>.capacity`。
+- 验证：控制中枢 1/1、宿舍 4/4、制造站 5/5 拒绝；第 5 个制造站建造成功容量 24；L2/L3 完成容量 36/54；降级回 24；47 项断言 + WAL 重放。
 ### DEV-2 /building/buildRoom：缺 MaxCount 校验与 capacity 投影
 - 复现：对同一房型反复建超量房间（如建 6 个制造站）全部成功。
 - 现状：construction.rs:176-290 只校验槽位/解锁/成本/电力，:15-22 注释称「不校验 MaxCount 是参考 bug 兼容」。
@@ -113,6 +118,10 @@
 - 后果：低级制造站可排需要高级房间/未解锁关卡的配方，产出节奏与官服不同。
 - 修法：加载配方时保留 RequireRooms/RequireStages；changeManufactureSolution/settleManufacture 选配方时校验房间类型与等级满足 RequireRooms（RequireStages 的精确含义待证，可先按「关卡已通关」保守校验或放行并记录）；顺手把 Weight 用于默认配方选择。
 
+### DEV-4 已修（第八十九切片）
+- `manufacture::manufact_reduce_time_unit` 读 `building_data.ManufactReduceTimeUnit`（180），
+  `accelerate_solution*` 新增参数，活路径与 WAL 重放同源；贸易侧原先已读 `TradingReduceTimeUnit`，语义不变。
+- 验证：cost=1 前进 320.4 点（180×1.78），与既有公式一致。
 ### DEV-4 /building/accelerateSolution 与 /building/accelerateOrder：加速单位硬编码
 - 现状：manufacture.rs:563 per_drone=(180.0*speed)；贸易加速路径同样是 180。
 - 数据：ManufactReduceTimeUnit=180、TradingReduceTimeUnit=180（当前数值等价，属「写死恰好对」）。

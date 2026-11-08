@@ -7,10 +7,12 @@
 //!
 //! 1. 未知槽位 → 不写状态（no-op）；
 //! 2. 房间类型未知（building_data.Rooms 无该 roomId）→ no-op；
-//! 3. 解锁条件不满足（phase.UnlockCondId -> roomUnlockConds[condId].Number[*]）→ no-op；
-//! 4. 成本不足（items：GOLD 比 status.gold，其余比 inventory；labor 比劳动力）→ no-op；
-//! 5. 电力不足（当前余额 - 原房间耗电 + 新房间耗电 < 0）→ no-op；
-//! 6. 通过后扣成本、slot.state=1（建造中；completeUpgradeRoom 完成后才置 2）、
+//! 3. 房间数量已达 `building_data.Rooms[roomId].MaxCount`（官方上限：控制中枢 1、制造站 5、
+//!    贸易站 5、发电站 3、宿舍 4、私室 8、其余 1）→ no-op；
+//! 4. 解锁条件不满足（phase.UnlockCondId -> roomUnlockConds[condId].Number[*]）→ no-op；
+//! 5. 成本不足（items：GOLD 比 status.gold，其余比 inventory；labor 比劳动力）→ no-op；
+//! 6. 电力不足（当前余额 - 原房间耗电 + 新房间耗电 < 0）→ no-op；
+//! 7. 通过后扣成本、slot.state=1（建造中；completeUpgradeRoom 完成后才置 2）、
 //!    slot.roomId/slot.level=1、记录 building.maxLevelReached（曾达等级）、
 //!    slot.completeConstructTime = now + max(1, buildCost.time)，并确保
 //!    building.rooms[roomId][roomSlotId] 存在（客户端按房间类型查房间对象）。
@@ -19,8 +21,10 @@
 //! - 参考实现在末尾 emit HasRoom 任务事件；本项目没有任务系统，只把房间数记进日志；
 //! - 旧房间类型在 building.rooms[oldRoomId] 下的条目不清除（参考实现同样不清除，
 //!   保持 bug 兼容）；building.chars[].roomSlotId 也不维护（同参考）；
-//! - 不校验 building_data.Rooms[roomId].MaxCount（参考实现也没有）与 CanLevelDown
-//!   （那是降级端点的事）。
+//! - 不校验 CanLevelDown（那是降级端点的事）。
+//! - 建造/升级/降级后把制造站基础容量投影到 `building.rooms.MANUFACTURE.<slot>.capacity`
+//!   （`building_data.ManufactData.Phases[level-1].OutputCapacity` = 24/36/54）：这是客户端
+//!   显示仓库容量的官方字段，参考实现每个 tick 也会回写；这里只在等级变化时写一次。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -157,6 +161,8 @@ pub enum BuildReject {
         old_electricity: i64,
         new_electricity: i64,
     },
+    /// 同类型房间数已达内容包上限（`Rooms[roomId].MaxCount`）。
+    RoomLimit { max: i64 },
 }
 
 /// 一次建造的结果。
@@ -213,6 +219,25 @@ pub fn build_room(
             room_count: room_count_before,
         });
     };
+
+    // 房间数量上限（官方按 roomId 计数，含建造中的槽位；目标槽位原地重建同类型不重复计）。
+    if let Some(max) = room_max_count(package, room_id) {
+        let existing = count_room_id(&slots, room_id, Some(room_slot_id));
+        if existing >= max {
+            tracing::warn!(
+                slot = room_slot_id,
+                room = room_id,
+                existing,
+                max,
+                "buildRoom: room type count limit reached"
+            );
+            return Ok(BuildRoomOutcome {
+                built: false,
+                reject: Some(BuildReject::RoomLimit { max }),
+                room_count: room_count_before,
+            });
+        }
+    }
 
     if !unlock_satisfied(&slots, package, &phase.unlock_cond_id) {
         tracing::warn!(
@@ -287,6 +312,7 @@ pub fn build_room(
     )?;
     touch_max_level(state, room_id, 1)?;
     ensure_room_object(state, room_id, room_slot_id)?;
+    write_manufacture_capacity(state, package, room_id, room_slot_id, 1)?;
 
     let room_count = room_count_before + i64::from(old_room_id.is_empty());
     tracing::info!(
@@ -318,6 +344,33 @@ fn occupied_count(slots: &serde_json::Map<String, Value>) -> i64 {
             slot.get("roomId")
                 .and_then(Value::as_str)
                 .is_some_and(|room_id| !room_id.is_empty())
+        })
+        .count() as i64
+}
+
+/// 内容包里该房型的建造上限（`building_data.Rooms[roomId].MaxCount`）。
+///
+/// 电梯/走廊的 MaxCount 是 -1（不限），负数/缺失一律视为无上限（返回 None）。
+fn room_max_count(package: &Package, room_id: &str) -> Option<i64> {
+    let max = package
+        .record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)?
+        .i64("MaxCount")?;
+    (max > 0).then_some(max)
+}
+
+/// 已占用槽位里同 roomId 的数量（`exclude` 用于原地重建同类型时排除自己）。
+fn count_room_id(
+    slots: &serde_json::Map<String, Value>,
+    room_id: &str,
+    exclude: Option<&str>,
+) -> i64 {
+    slots
+        .iter()
+        .filter(|(slot_id, slot)| {
+            if exclude.is_some_and(|skip| skip == slot_id.as_str()) {
+                return false;
+            }
+            slot.get("roomId").and_then(Value::as_str) == Some(room_id)
         })
         .count() as i64
 }
@@ -490,6 +543,41 @@ fn ensure_room_object(
     }
     // 逐字段写（set_value 的 Object 会按不透明 Raw 落盘，之后就读不进子树了）。
     state.set_i64(&["building", "rooms", room_id, room_slot_id, "state"], 1)?;
+    Ok(())
+}
+
+/// 把制造站基础容量投影到官方字段 `building.rooms.MANUFACTURE.<slot>.capacity`。
+///
+/// 只有制造站有基础容量（`ManufactData.Phases[].OutputCapacity`）；其余房型客户端不读该字段，
+/// 跳过。容器不存在（旧存档/未建过制造站）时不凭空创建容器。
+fn write_manufacture_capacity(
+    state: &mut PlayerState,
+    package: &Package,
+    room_id: &str,
+    room_slot_id: &str,
+    level: i64,
+) -> Result<(), RuleError> {
+    if room_id != "MANUFACTURE" {
+        return Ok(());
+    }
+    let Some(capacity) = crate::manufacture::manufact_capacity(package, level) else {
+        return Ok(());
+    };
+    if state
+        .get(&["building", "rooms", "MANUFACTURE"])
+        .is_none()
+    {
+        return Ok(());
+    }
+    let current = state
+        .get_i64(&["building", "rooms", "MANUFACTURE", room_slot_id, "capacity"])
+        .unwrap_or(-1);
+    if current != capacity {
+        state.set_i64(
+            &["building", "rooms", "MANUFACTURE", room_slot_id, "capacity"],
+            capacity,
+        )?;
+    }
     Ok(())
 }
 
@@ -705,6 +793,7 @@ pub struct CompleteOutcome {
 /// 无论是否完成，都把 event.building 刷新到下一个 04:00/16:00 边界。
 pub fn complete_upgrade_room(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
 ) -> Result<CompleteOutcome, RuleError> {
     let slots = slots(state);
@@ -721,6 +810,17 @@ pub fn complete_upgrade_room(
     completed.sort();
     for slot_id in &completed {
         state.set_i64(&["building", "roomSlots", slot_id, "state"], 2)?;
+        // 升级完成后按新相位刷新制造站基础容量（降级/建造路径各自写）。
+        let Some(slot) = slots.get(slot_id) else {
+            continue;
+        };
+        let Some(room_id) = slot.get("roomId").and_then(Value::as_str) else {
+            continue;
+        };
+        let level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
+        if let Some(package) = package {
+            write_manufacture_capacity(state, package, room_id, slot_id, level)?;
+        }
     }
     let event_building = crate::reset::next_daily_boundary(now);
     state.set_i64(&["event", "building"], event_building)?;
@@ -846,6 +946,9 @@ pub fn degrade_room(
     let target = (level - 1).max(1);
     state.set_i64(&["building", "roomSlots", room_slot_id, "level"], target)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
+    if let Some(package) = package {
+        write_manufacture_capacity(state, package, &room_id, room_slot_id, target)?;
+    }
     tracing::info!(
         slot = room_slot_id,
         room = room_id,

@@ -4814,9 +4814,10 @@ impl ShardWorker {
     fn complete_upgrade_room(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &[]);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         player
-            .complete_upgrade_room_response(now)
+            .complete_upgrade_room_response(now, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -5192,6 +5193,11 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": slot_id, "cost": cost });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ACCELERATE_SOLUTION, &payload);
+        let reduce_time_unit = self
+            .package
+            .as_deref()
+            .map(dtnext_rules::manufact_reduce_time_unit)
+            .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
         let formula = {
             let player = self.players.get_mut(uid).expect("player entry was just ensured");
             player
@@ -5201,7 +5207,7 @@ impl ShardWorker {
                 .and_then(|formula_id| self.manufact_formulas.get(&formula_id).cloned())
         };
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.accelerate_solution_response(now, slot_id, cost, formula.as_ref())
+        player.accelerate_solution_response(now, slot_id, cost, formula.as_ref(), reduce_time_unit)
     }
 
     /// 模块 #2：/building/upgradeSpecialization（开始/即时完成专精训练；WAL op=42）。
@@ -13642,9 +13648,17 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             let cost = payload.get("cost").and_then(serde_json::Value::as_i64);
-            if let Err(err) =
-                dtnext_rules::accelerate_solution(state, formulas, slot_id, cost, record.ts)
-            {
+            let reduce_time_unit = package
+                .map(|pkg| dtnext_rules::manufact_reduce_time_unit(pkg))
+                .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
+            if let Err(err) = dtnext_rules::accelerate_solution(
+                state,
+                formulas,
+                slot_id,
+                cost,
+                reduce_time_unit,
+                record.ts,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16214,7 +16228,11 @@ fn apply_record(
             }
         }
         OP_COMPLETE_UPGRADE_ROOM => {
-            match dtnext_rules::complete_upgrade_room(state, record.ts) {
+            match dtnext_rules::complete_upgrade_room(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                record.ts,
+            ) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -18388,9 +18406,10 @@ impl PlayerWorker {
     fn complete_upgrade_room_response(
         &mut self,
         now: i64,
+        package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
 
-        let outcome = dtnext_rules::complete_upgrade_room(&mut self.player, now)?;
+        let outcome = dtnext_rules::complete_upgrade_room(&mut self.player, package, now)?;
         tracing::info!(
             completed = outcome.completed.len(),
             event_building = outcome.event_building,
@@ -18796,6 +18815,7 @@ impl PlayerWorker {
         slot_id: &str,
         cost: Option<i64>,
         formula: Option<&ManufactFormula>,
+        reduce_time_unit: i64,
     ) -> ShardResult {
         let outcome = match formula {
             Some(formula) => dtnext_rules::accelerate_solution_with(
@@ -18803,6 +18823,7 @@ impl PlayerWorker {
                 formula,
                 slot_id,
                 cost,
+                reduce_time_unit,
                 now,
             ),
             None => Ok(dtnext_rules::AccelerateSolutionOutcome {

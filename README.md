@@ -1598,7 +1598,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `assignChar` 1 人制造站 → `buff.speed=0.01`（旧实现 0.03）、2 人 → 0.02、1 人贸易站 → 0.01；1 人发电站 `laborSpeed=0.05`、1 人会客/招聘 0.05、2 人训练室仍是 0.05；
     复原 3 人排班回到 0.78；畸形体 400、无 secret 401。`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=13`、stderr 0，
     9 项重放断言全绿（排班与速度逐值保留、重放后公式仍生效）。release 延迟：building/sync p50 1.56ms（192KB）、assignChar 0.87ms。
-  - 剩余：MEETING 线索产出速率（GatheringSpeed/FriendSlotInc）与 buildRoom 的 MaxCount/capacity 投影仍是下一批 building P0（见审计）。
+  - 剩余：MEETING 线索产出速率（GatheringSpeed/FriendSlotInc）仍是下一批 building P0（见审计）。
+- 第八十九切片：建造数量上限与制造站容量投影（building 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/building.md` DEV-2——`buildRoom` 不校验 `building_data.Rooms[roomId].MaxCount`（可以建出 6 个制造站），
+    也不把 `ManufactData.Phases[level-1].OutputCapacity`（24/36/54）投影到官方字段 `building.rooms.MANUFACTURE.<slot>.capacity`；
+    DEV-4——制造业加速单位 180 秒写死在 `manufacture.rs`（官方 `building_data.ManufactReduceTimeUnit`，贸易侧早已读包）。
+  - 实现：`build_room` 新增 `RoomLimit{max}` 拒绝（按 roomId 统计已占槽位，原地重建同类型不重复计；MaxCount<0 的电梯/走廊视为不限）；
+    新增 `write_manufacture_capacity` 在建造（L1=24）、升级完成（按新等级）、降级（按目标等级）三处投影 `capacity`，
+    容器不存在时不凭空创建；`manufacture::manufact_reduce_time_unit` 读 `ManufactReduceTimeUnit`（缺省 180），
+    `accelerate_solution`/`accelerate_solution_with` 新增 `reduce_time_unit` 参数，活路径与 WAL 重放都从内容包取（贸易侧原有语义不变）。
+  - 验证：真实存档（两台宿舍降级腾电力、补 1 个 3131 建材）+ 冻结 1760000000、端口 8815、快照 0：**47 项断言全绿**——
+    控制中枢 1/1、宿舍 4/4、制造站 5/5 均被空 delta 拒绝且不扣资源；第 5 个制造站建造成功 `capacity=24`、扣 3131×1 与劳动力 10；
+    第 6 个被拒；完成建造后 `slot_2` 容量 24，升级 L2 完成后 36、降级回 24、再升 L3 完成后 54；
+    无人机加速 cost=1 消耗 1 架、`processPoint` 前进 **320.4**（=180×1.78，内容包单位 × 速度加成）；未知房型空 delta、缺参 400、无 secret 401。
+    `snapshot_interval_ms=0` kill -9 后同 WAL 重启 `pending_records=22`、stderr 0，`building` 分区 sha `9ca45945d7c22b97` 逐字节一致，
+    11 项重放断言全绿（容量/排班/劳动力/进度逐值保留、上限拒绝与满级升级仍幂等）。
+    release 延迟（40 次）：building/sync p50 1.54 / p95 3.13ms（192KB）、buildRoom 0.70/1.39、completeUpgradeRoom 0.67/1.04、accelerateSolution 0.54/0.89ms。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

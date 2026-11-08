@@ -95,6 +95,11 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 基础系数从硬编码改为内容包 `building_data.<Room>Data.BasicSpeedBuff`：制造/贸易按「在岗人数 × 0.01」，
   POWER/HIRE/TRAINING「有在岗时一次 0.05」（审计原结论「全部乘人数」对训练室是误读，实测 2 人为 0.05 不是 0.10）。
 - 验证：19 项断言（1/2 人制造站 0.01/0.02，旧实现 0.03）+ 纯 WAL 重放 9 项；assignChar 0.87ms。
+## 四之六、第八十九切片已修（building DEV-2/DEV-4）
+
+- `buildRoom` 现在校验房型上限（CONTROL 1 / POWER 3 / MANUFACTURE 5 / TRADING 5 / DORMITORY 4 / PRIVATE 8 / 其余 1），
+  不再能建出第 6 个制造站；建造/升级完成/降级三处把 `OutputCapacity`（24/36/54）投影到 `rooms.MANUFACTURE.<slot>.capacity`。
+- 制造业加速单位改为读内容包 `ManufactReduceTimeUnit`（180），活路径与 WAL 重放同源；47 项断言 + 重放 sha 一致。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
