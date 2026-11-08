@@ -386,18 +386,26 @@ pub enum Handler {
     PayGetUnconfirmedOrderIdList,
     /// `performance-story-start-story`
     PerformanceStoryStartStory,
+    /// `quest-battle-finish`
+    QuestBattleFinish,
+    /// `quest-battle-start`
+    QuestBattleStart,
     /// `quest-change-squad-name`
     QuestChangeSquadName,
     /// `quest-finish-story-stage`
     QuestFinishStoryStage,
     /// `quest-get-assist-list`
     QuestGetAssistList,
+    /// `quest-get-battle-replay`
+    QuestGetBattleReplay,
     /// `quest-get-cow-level-reward`
     QuestGetCowLevelReward,
     /// `quest-get-mainline-cache`
     QuestGetMainlineCache,
     /// `quest-get-mainline-record-rewards`
     QuestGetMainlineRecordRewards,
+    /// `quest-save-battle-replay`
+    QuestSaveBattleReplay,
     /// `quest-squad-formation`
     QuestSquadFormation,
     /// `quest-unlock-hide-stage`
@@ -640,7 +648,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 292;
+pub const ENDPOINT_COUNT: usize = 296;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -820,12 +828,16 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/pay/createOrderAppstore", path: "/pay/createOrderAppstore", method: Method::Post, request: Some("PayCreateOrderAppstoreRequest"), response: "PayCreateOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayCreateOrderAppstore), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("QuestBattleFinishRequest"), response: "QuestBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("QuestBattleStartRequest"), response: "QuestBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("ChangeSquadNameRequest"), response: "ChangeSquadNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/finishStoryStage", path: "/quest/finishStoryStage", method: Method::Post, request: Some("FinishStoryStageRequest"), response: "FinishStoryStageResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestFinishStoryStage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/getAssistList", path: "/quest/getAssistList", method: Method::Post, request: Some("GetAssistListRequest"), response: "GetAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetAssistList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/quest/getBattleReplay", path: "/quest/getBattleReplay", method: Method::Post, request: Some("GetBattleReplayRequest"), response: "GetBattleReplayResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestGetBattleReplay), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/getCowLevelReward", path: "/quest/getCowLevelReward", method: Method::Post, request: Some("GetCowLevelRewardRequest"), response: "GetCowLevelRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetCowLevelReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/getMainlineCache", path: "/quest/getMainlineCache", method: Method::Post, request: Some("GetMainlineCacheRequest"), response: "GetMainlineCacheResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetMainlineCache), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/getMainlineRecordRewards", path: "/quest/getMainlineRecordRewards", method: Method::Post, request: Some("GetMainlineRecordRewardsRequest"), response: "GetMainlineRecordRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetMainlineRecordRewards), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/quest/saveBattleReplay", path: "/quest/saveBattleReplay", method: Method::Post, request: Some("SaveBattleReplayRequest"), response: "SaveBattleReplayResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestSaveBattleReplay), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/squadFormation", path: "/quest/squadFormation", method: Method::Post, request: Some("SquadFormationRequest"), response: "SquadFormationResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestSquadFormation), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/unlockHideStage", path: "/quest/unlockHideStage", method: Method::Post, request: Some("UnlockHideStageRequest"), response: "UnlockHideStageResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestUnlockHideStage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/unlockStageFog", path: "/quest/unlockStageFog", method: Method::Post, request: Some("UnlockStageFogRequest"), response: "UnlockStageFogResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestUnlockStageFog), auth: true, client_surface: true, client_types: false },
@@ -1178,16 +1190,16 @@ pub mod surface {
         ServiceCode { code: "SDK_PAY_CREATE_ORDER_APPSTORE", path: "/pay/createOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "PAY_GET_UNCONFIRMED_ORDER_LIST", path: "/pay/getUnconfirmedOrderIdList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REFRESH_PERFORMANCE_STORY_BEFORE_START", path: "/performanceStory/startStory", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "DEFAULT_BATTLE_FINISH", path: "/quest/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "DEFAULT_BATTLE_START", path: "/quest/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "DEFAULT_BATTLE_FINISH", path: "/quest/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "DEFAULT_BATTLE_START", path: "/quest/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SQUAD_RENAME", path: "/quest/changeSquadName", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "FINISH_STORY_STAGE", path: "/quest/finishStoryStage", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SQUAD_GET_ASSIST_LIST", path: "/quest/getAssistList", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "LOAD_BATTLE_REPLAY", path: "/quest/getBattleReplay", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "LOAD_BATTLE_REPLAY", path: "/quest/getBattleReplay", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "GET_SPECIAL_STAGE_REWARD", path: "/quest/getCowLevelReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "GET_MAINLINE_CACHE", path: "/quest/getMainlineCache", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "GET_ZONE_RECORD_REWARD", path: "/quest/getMainlineRecordRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "SAVE_BATTLE_REPLAY", path: "/quest/saveBattleReplay", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "SAVE_BATTLE_REPLAY", path: "/quest/saveBattleReplay", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SQUAD_FORMATION", path: "/quest/squadFormation", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UNLOCK_HIDDEN_STAGE", path: "/quest/unlockHideStage", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "UNLOCK_STAGE_FOG", path: "/quest/unlockStageFog", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -4832,6 +4844,62 @@ pub mod request {
         }
     }
 
+    /// /quest/battleFinish 的请求体（QuestBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QuestBattleFinishRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+        pub complete_time: Option<i64>,
+        pub is_cheat: Option<String>,
+    }
+
+    impl QuestBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+                complete_time: body.i64(&["completeTime"])?,
+                is_cheat: body.string(&["isCheat"])?,
+            })
+        }
+    }
+
+    /// /quest/battleStart 的请求体（QuestBattleStartRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QuestBattleStartRequest {
+        pub stage_id: Option<String>,
+        pub use_practice_ticket: Option<bool>,
+        pub squad: serde_json::Value,
+        pub assist_friend: serde_json::Value,
+        pub is_replay: Option<i64>,
+        pub start_ts: Option<i64>,
+        pub pry: Option<i64>,
+        pub battle_type: Option<i64>,
+        pub is_retro: Option<i64>,
+    }
+
+    impl QuestBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.string(&["stageId"])?,
+                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
+                squad: body.json(&["squad"])?,
+                assist_friend: body.json(&["assistFriend"])?,
+                is_replay: body.i64(&["isReplay"])?,
+                start_ts: body.i64(&["startTs"])?,
+                pry: body.i64(&["pry"])?,
+                battle_type: body.i64(&["battleType"])?,
+                is_retro: body.i64(&["isRetro"])?,
+            })
+        }
+    }
+
     /// /quest/changeSquadName 的请求体（ChangeSquadNameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeSquadNameRequest {
@@ -4889,6 +4957,23 @@ pub mod request {
         }
     }
 
+    /// /quest/getBattleReplay 的请求体（GetBattleReplayRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GetBattleReplayRequest {
+        pub stage_id: String,
+    }
+
+    impl GetBattleReplayRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
     /// /quest/getCowLevelReward 的请求体（GetCowLevelRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetCowLevelRewardRequest {
@@ -4933,6 +5018,25 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string_list(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /quest/saveBattleReplay 的请求体（SaveBattleReplayRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SaveBattleReplayRequest {
+        pub battle_id: String,
+        pub battle_replay: String,
+    }
+
+    impl SaveBattleReplayRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                battle_id: body.required_string(&["battleId"])?,
+                battle_replay: body.required_string(&["battleReplay"])?,
             })
         }
     }
@@ -8047,6 +8151,39 @@ pub mod response {
         ])
     }
 
+    /// /quest/battleFinish 的响应体（成功状态 200）。
+    pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("expScale", Part::Json(exp_scale)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("rewards", Part::Json(rewards)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("pryResult", Part::Json(pry_result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /quest/battleStart 的响应体（成功状态 200）。
+    pub fn quest_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/changeSquadName 的响应体（成功状态 200）。
     pub fn quest_change_squad_name_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8073,6 +8210,14 @@ pub mod response {
         ])
     }
 
+    /// /quest/getBattleReplay 的响应体（成功状态 200）。
+    pub fn quest_get_battle_replay_body(battle_replay: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("battleReplay", Part::Json(battle_replay)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/getCowLevelReward 的响应体（成功状态 200）。
     pub fn quest_get_cow_level_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8093,6 +8238,13 @@ pub mod response {
     pub fn quest_get_mainline_record_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /quest/saveBattleReplay 的响应体（成功状态 200）。
+    pub fn quest_save_battle_replay_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -8699,5 +8851,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 241;
+    pub const RESPONSE_COUNT: usize = 245;
 }

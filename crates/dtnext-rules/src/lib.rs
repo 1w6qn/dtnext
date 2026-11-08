@@ -76,7 +76,12 @@ pub use business_card::{edit_name_card, NameCardKind};
 pub use battle::{
     battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
     battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
-    resolve_stage as resolve_battle_stage, FinishReplay as StandardBattleFinishReplay,
+    load_battle_replay as quest_get_battle_replay,
+    resolve_stage as resolve_battle_stage,
+    save_battle_replay as quest_save_battle_replay,
+    save_battle_replay_replay as quest_save_battle_replay_replay,
+    replay_stage_for_battle as quest_replay_stage_for_battle,
+    FinishReplay as StandardBattleFinishReplay,
     StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
     StartWrites as StandardBattleStartWrites,
 };

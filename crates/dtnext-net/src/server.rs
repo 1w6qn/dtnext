@@ -4245,6 +4245,75 @@ async fn handle(
             };
             Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
         }
+        Handler::QuestBattleStart => {
+            let Some(req) = dtnext_contract::request::QuestBattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleStart {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
+                squad: req.squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestBattleFinish => {
+            let Some(req) =
+                dtnext_contract::request::QuestBattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleFinish {
+                uid: uid_for_shard,
+                now,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestGetBattleReplay => {
+            let Some(req) = dtnext_contract::request::GetBattleReplayRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestGetBattleReplay {
+                uid: uid_for_shard,
+                stage_id: req.stage_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestSaveBattleReplay => {
+            let Some(req) =
+                dtnext_contract::request::SaveBattleReplayRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::QuestSaveBattleReplay {
+                    uid: uid_for_shard,
+                    now,
+                    battle_id: req.battle_id,
+                    battle_replay: req.battle_replay,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::CampaignV2BattleStart => {
             let Some(req) =
                 dtnext_contract::request::CampaignStartBattleRequest::parse(&body).ok()

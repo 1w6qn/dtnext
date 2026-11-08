@@ -1677,6 +1677,33 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 少一个字段重放就会丢数据；③ 解密 key 用的是 battleStart 落库的 loginTime 快照，不是进程当前 pushFlags.status，
 > 重启后必须从凭证取。
 
+> **第七十九切片（quest 战斗 4 端点，quest 13/13，标准战斗内核 + 回放存储）**：`/quest/battleStart` 与
+> `/quest/battleFinish` 直接复用第七十八切片的 `dtnext-rules/src/battle.rs`（标准战斗内核），差异只在请求
+> 字段与响应骨架：quest 的 battleStart 额外接受 assistFriend/isReplay/startTs/pry/battleType/isRetro，但本仓
+> 只消费 stageId/usePracticeTicket/squad；battleFinish 只读 data，battleData/completeTime/isCheat 为兼容字段。
+> 真正新增的是回放：参考实现把回放写进账号库 replays 表（`accountManager.saveBattleReplay(uid,stageId,replay)`），
+> 本仓没有独立账号库，改为写玩家存档 `dungeon.battleReplays[stageId]`（客户端忽略未知分区，WAL 可重放）；
+> battleId→stageId 的反查沿用 battleStart 凭证，但凭证在结算后仍以 `settled=1` 留在 `pendingBattle`，且新增
+> `dungeon.lastBattle{stageId,battleId,ts}`（不随结算删除）覆盖"下一场已开战但客户端补存上一场回放"的次序；
+> 未知 battleId 回 400「无法保存回放：未找到战斗 {battleId} 的关卡记录」，未知 stageId 的 getBattleReplay 回空串
+> （对齐参考实现缺省 null/空）。WAL：`OP_QUEST_BATTLE_START=196` / `OP_QUEST_BATTLE_FINISH=197` 与
+> campaignV2 的 194/195 共用同一段重放分支（payload 相同），`OP_QUEST_SAVE_REPLAY=198` 只记
+> `{stageId,battleReplay}`。验证：真实存档种子（清空 main_02-01/main_02-02 与 pendingBattle/lastBattle/
+> battleReplays、ap 45、练习券 1、exp 0，冻结 1760000000）62 项断言全绿；kill -9 后同 WAL 重启
+> `pending_records=20`、stderr 空，status/dungeon/dexNav/troop 四分区 canonical sha `74a3046d…`（583,562 B）
+> 前后逐字节一致，重放后 16 项幂等全绿；release 延迟 battleStart p50 15.10 / p95 20.74ms、battleFinish
+> 12.88 / 16.53ms、getBattleReplay 8.15 / 10.19ms、saveBattleReplay 9.49 / 12.44ms（×40）。契约 292 → **296**
+> 端点、服务码覆盖 291 → **295/348**。取舍：① `hasBattleReplay` 标记仍不写（参考实现也只有读与默认值，
+> 没有任何路径写 1）；② 回放只保留每个关卡最近一次，不做账号库那套 uid+stageId 多槽位/清理；③ 解密用
+> battleStart 快照的 loginTime，与 campaignV2 完全一致；④ unlockStages/概率掉落/任务事件等未实现项沿用第七十八切片。
+> 教训：① 结算后凭证不能立刻删——参考实现靠账号库的 battleInfo 长期存在，本仓若在 finish 删 `pendingBattle`，
+> 客户端随后的 saveBattleReplay 会直接 400，必须补一个"最近一次开战"记录；② 反查函数返回的应是 stageId 而不是
+> battleId（首版写成 `value.get("battleId")` 再 map 成 string，结果把回放存到了 battleId 键下，getBattleReplay
+> 恒空）；③ 探针用 AES 加密战报时，loginTime 必须从 `pendingBattle.loginTime` 读——server 的 syncData 会把
+> `pushFlags.status` 抬到冻结当前时间，用真实存档里的旧值加密会一律 400；
+> ④ 失败返理智要挑 noCostCnt==0 的关卡，真实存档里主线 1-1/1-2/1-3 都是首通免理智（noCostCnt=1），
+> apCharged 为 0 时不会有返还。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

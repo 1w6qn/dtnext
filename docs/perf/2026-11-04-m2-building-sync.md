@@ -4255,3 +4255,65 @@ status/dungeon/campaignsV2/dexNav/troop 五分区 sha `96a661fdcb855472a2afe9fc5
   否则重放时再按当前 state 重算会得到不同的首次通关判定。
 - **剿灭关不要依赖 StageType**：此数据版本里 camp_01 的 StageType 为 null，只能用 stage_id/zone_id 前缀判定；
   同理首通奖励缺省要回落到 ApCost，缺失字段一律按 0 处理并写进文档。
+
+## 第七十九切片：任务战斗 4 端点（quest 13/13）
+
+### 1. 实现
+
+- `/quest/battleStart`、`/quest/battleFinish` 复用标准战斗内核 `dtnext-rules/src/battle.rs`
+  （`battle_start`/`battle_finish` 及其 replay 版本），只换响应骨架（`quest_battle_start_body` /
+  `quest_battle_finish_body`）与 WAL op：`OP_QUEST_BATTLE_START=196`、`OP_QUEST_BATTLE_FINISH=197`
+  （apply_record 里与 campaignV2 的 194/195 共用同一段重放分支）。
+- 回放：`/quest/saveBattleReplay` 用 battleId 反查 stageId（先 `pendingBattle`，再 `dungeon.lastBattle`），
+  写 `dungeon.battleReplays[stageId]`，WAL `OP_QUEST_SAVE_REPLAY=198`（payload `{stageId,battleReplay}`）；
+  `/quest/getBattleReplay` 只读，缺失回空串。
+- `dungeon.lastBattle` 在 `apply_start` 里与 `pendingBattle` 一起写（不随结算删除），避免"结算后客户端才存回放"
+  时反查不到关卡。
+
+### 2. 运行时验证（真实存档种子 + 冻结 1760000000）
+
+| 分组 | 结果 |
+| --- | --- |
+| 基线 | ap 45 / 练习券 1 / exp 0 / gold 5,729,506 / main_02-01 与 main_02-02 已清空 / 无 pendingBattle |
+| 开战 2-1 | ap 45→36、apFailReturn=9、isApProtect=0、startTimes=1、凭证 battleId 36 位 UUID 形状 |
+| 三星首通 2-1 | cs3 → expScale/goldScale 1.2、exp +108、gold +108、favor 两名干员各 +9、firstRewards `4002×1`、state=3、completeTimes=1 |
+| 重复结算 | 同 data 再提交 → result 1、余额不变 |
+| 回放 | 初始 getBattleReplay 空串；saveBattleReplay 后 sync 见 `dungeon.battleReplays["main_02-01"]="REPLAY-PAYLOAD-abc"`，getBattleReplay 逐字回读；未知 battleId → 400；未知 stageId → 空串 |
+| 演习 2-2 | practiceTicket 1→0、ap 不变、practiceTimes=1；结算 cs3 只把 state 0→1，exp/gold 不变 |
+| 失败返理智 | main_02-03（noCostCnt=0）ap 36→24、cs1 → apFailReturn=12、ap 回 36、startTimes 8→9 |
+| 负例 | 缺 data → result 1；`data:"zz"` → 400；畸形 JSON → 400；无 secret → 401；缺 battleId 的 save → 400 |
+
+62 项断言全绿（tmp/quest-probe.mjs，未入库）。
+
+### 3. WAL 重放
+
+20 次写操作后 kill -9（Stop-Process -Force）→ 同 WAL 重启：`pending_records=20`、stderr 0 字节。
+status/dungeon/dexNav/troop 四分区 canonical JSON 的 sha `74a3046d8e6185cd…`（583,562 B）崩溃前后逐字节一致；
+16 项幂等检查全绿（ap 36 / exp 108 / gold 5,729,614 / 2-1 state 3+completeTimes 1+startTimes 1 /
+2-2 state 1+practiceTimes 1 / 2-3 startTimes 9 / 练习券 0 / 回放仍在 / 已结算凭证再 finish 回 result 1）。
+
+### 4. release 延迟（node fetch，每端点 40 次，冻结时钟）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /quest/battleStart（校验 + 扣 AP/券 + 写凭证与 lastBattle） | 15.10ms | 20.74ms | 47.96ms |
+| /quest/battleFinish（AES 解密 + 结算写 dungeon + 发奖） | 12.88ms | 16.53ms | 29.35ms |
+| /quest/getBattleReplay（只读 dungeon 子键） | 8.15ms | 10.19ms | 11.15ms |
+| /quest/saveBattleReplay（反查 + 写回放） | 9.49ms | 12.44ms | 28.29ms |
+
+读写路径都受 dungeon 大分区整块读改写影响（1919 关 + 1922 条战斗记录）。
+
+### 5. 教训
+
+- **结算后凭证不能立刻删**：参考实现靠账号库 battleInfo 长期存在，本仓把 BattleInfo 放在玩家存档的
+  `pendingBattle` 里，若 finish 时删掉，客户端随后的 saveBattleReplay 就 400。补 `dungeon.lastBattle` 后
+  既能覆盖"补存上一场回放"的次序，也不影响下一场开战覆盖。
+- **反查函数返回 stageId 不是 battleId**：首版 `replay_stage_for_battle` 把匹配到的 battleId 直接
+  `map(str::to_string)` 返回，回放被写到 battleId 键下，getBattleReplay 恒空；测试要用"保存后回读"闭环，
+  只看 delta 会误判通过（delta 里确实有 battleReplays，只是键错了）。
+- **loginTime 必须取自凭证**：syncData 会把 `pushFlags.status` 抬到冻结当前时间，用种子里的旧值加密战报一律
+  400「战斗数据解密失败」；探针应在每次开战后 sync 一次，从 `pendingBattle.loginTime` 取 key 材料。
+- **失败返理智要挑 noCostCnt==0 的关卡**：真实存档里 main_01-01/02/03 的 noCostCnt 都是 1（首通免理智），
+  apCharged=0 时返还恒 0，会让"返理智"断言假绿；改用 noCostCnt=0 的 main_02-03 才能观察到 12 点返还。
+- **回放存储也是游客数据**：参考实现写账号库、本仓写玩家分区，两者都要在 WAL 重放里能复原（本切片 payload 直接
+  带 stageId+battleReplay，不重新解密战报）。

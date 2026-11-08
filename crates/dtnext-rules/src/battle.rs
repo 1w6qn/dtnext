@@ -391,6 +391,15 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
         }
     }
     if let Some(map) = root.as_object_mut() {
+        // 最近一次开战凭证（战斗结束后仍保留），/quest/saveBattleReplay 靠它反查 stageId。
+        map.insert(
+            LAST_BATTLE.to_string(),
+            json!({
+                "stageId": writes.stage_id,
+                "battleId": writes.battle_id,
+                "ts": writes.ts,
+            }),
+        );
         map.insert(
             PENDING_BATTLE.to_string(),
             json!({
@@ -887,4 +896,83 @@ pub fn battle_finish_replay(
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 战斗回放（/quest/getBattleReplay、/quest/saveBattleReplay）
+// ---------------------------------------------------------------------------
+
+/// 回放存储键（`dungeon.battleReplays[stageId]`，DN 文档化扩展键）。
+///
+/// 参考实现把回放放账号库 replays 表（本仓没有独立账号库），这里落在玩家存档的
+/// dungeon 分区，随 WAL 一起重放；客户端忽略未知附加键。
+pub const BATTLE_REPLAYS: &str = "battleReplays";
+
+/// 最近一次开战凭证（不随结算删除）：battleId → stageId 的反查来源。
+pub const LAST_BATTLE: &str = "lastBattle";
+
+/// 用 battleStart 凭证把 battleId 映射回 stageId（优先在途凭证，其次最近一次开战记录）。
+pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Option<String> {
+    let root = partition(state);
+    for key in [PENDING_BATTLE, LAST_BATTLE] {
+        let Some(entry) = root.get(key) else {
+            continue;
+        };
+        let matched = entry.get("battleId").and_then(Value::as_str) == Some(battle_id);
+        if matched {
+            return entry
+                .get("stageId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+    }
+    None
+}
+
+/// 写入回放并返回归属关卡；未知 battleId（凭证已过期/不属于本玩家）返回 None。
+pub fn save_battle_replay(
+    state: &mut PlayerState,
+    battle_id: &str,
+    replay: &str,
+) -> Result<Option<String>, RuleError> {
+    let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
+        return Ok(None);
+    };
+    write_replay(state, &stage_id, replay)?;
+    Ok(Some(stage_id))
+}
+
+/// 读取回放（缺失/空 → 空串，与参考实现 `getBattleReplay` 缺省一致）。
+pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
+    partition(state)
+        .get(BATTLE_REPLAYS)
+        .and_then(|value| value.get(stage_id))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// WAL 重放：不查凭证，直接按已记录的 stageId 写回放。
+pub fn save_battle_replay_replay(
+    state: &mut PlayerState,
+    stage_id: &str,
+    replay: &str,
+) -> Result<(), RuleError> {
+    write_replay(state, stage_id, replay)
+}
+
+fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {
+    let mut root = partition(state);
+    if !root.is_object() {
+        root = json!({});
+    }
+    let map = root.as_object_mut().expect("dungeon object");
+    if !map.get(BATTLE_REPLAYS).map(Value::is_object).unwrap_or(false) {
+        map.insert(BATTLE_REPLAYS.to_string(), json!({}));
+    }
+    map.get_mut(BATTLE_REPLAYS)
+        .and_then(Value::as_object_mut)
+        .expect("replays object")
+        .insert(stage_id.to_string(), Value::String(replay.to_string()));
+    store(state, root)
 }

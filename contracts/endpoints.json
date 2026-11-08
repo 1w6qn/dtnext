@@ -12723,6 +12723,378 @@
           }
         ]
       }
+    },
+    {
+      "service": "quest/battleStart",
+      "path": "/quest/battleStart",
+      "method": "POST",
+      "request": "QuestBattleStartRequest",
+      "response": "QuestBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "use_practice_ticket",
+            "wire": [
+              "usePracticeTicket"
+            ],
+            "ty": "bool",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "squad",
+            "wire": [
+              "squad"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "assist_friend",
+            "wire": [
+              "assistFriend"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "is_replay",
+            "wire": [
+              "isReplay"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "start_ts",
+            "wire": [
+              "startTs"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "pry",
+            "wire": [
+              "pry"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_type",
+            "wire": [
+              "battleType"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "is_retro",
+            "wire": [
+              "isRetro"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "is_ap_protect",
+            "wire": "isApProtect",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "wire": "inApProtectPeriod",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "wire": "notifyPowerScoreNotEnoughIfFailed",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/battleFinish",
+      "path": "/quest/battleFinish",
+      "method": "POST",
+      "request": "QuestBattleFinishRequest",
+      "response": "QuestBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "complete_time",
+            "wire": [
+              "completeTime"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "is_cheat",
+            "wire": [
+              "isCheat"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "exp_scale",
+            "wire": "expScale",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "gold_scale",
+            "wire": "goldScale",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "rewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "first_rewards",
+            "wire": "firstRewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "unlock_stages",
+            "wire": "unlockStages",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "alert",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "suggest_friend",
+            "wire": "suggestFriend",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "pry_result",
+            "wire": "pryResult",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/getBattleReplay",
+      "path": "/quest/getBattleReplay",
+      "method": "POST",
+      "request": "GetBattleReplayRequest",
+      "response": "GetBattleReplayResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-get-battle-replay",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "battle_replay",
+            "wire": "battleReplay",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "quest/saveBattleReplay",
+      "path": "/quest/saveBattleReplay",
+      "method": "POST",
+      "request": "SaveBattleReplayRequest",
+      "response": "SaveBattleReplayResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "battle_id",
+            "wire": [
+              "battleId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "battle_replay",
+            "wire": [
+              "battleReplay"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-save-battle-replay",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }
