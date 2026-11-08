@@ -4374,3 +4374,47 @@ football battleStart 与 campaignV2/quest 同源：标准内核落 `dungeon.pend
    断言"没建关卡项"会误判成 bug（本次探针首轮即如此）。
 4. delta 里的数值是修改键的**绝对值**（status.exp=14936 而不是 +72），做断言要去 sync 里读相对变化。
 5. `MiniBattleStart` 的 move 语义：move 出 `outcome` 后 `wrote`（Copy 字段）仍可读，但别整体 move 后再借。
+## 第八十一切片：矢量突破 6 端点（activity 13/13）
+
+本切片补齐活动家族：`/activity/vecBreakV2/{changeBuffList,setDefend,defendBattleStart,defendBattleFinish,battleStart,battleFinish}`。wire 路径必须挂 `/activity/vecBreakV2/*`（`service-codes.json` 里 6 条 code 的 path 就是它；`/vecBreakV2/getSeasonRecord` 是第六十六切片的独立只读投影，不是同一族，混前缀会被 contract-gen 拒绝）。
+
+### 静态表与规则层
+
+- 静态数据全在内容包 `activity_table`.`clz_Torappu_ActivityTable`.`Activity`.`TypeActVecBreakV2Data`：3 个赛季（act1break 1747296000 / act2break 1771920000 / act3break 1790668800），当前赛季 = `BasicInfo.StartTime` 最大者；每季 `OffenseStageDict` 12 关、`HardStageDict` 4 关、`DefenseBasicDict` 16 关。
+- 里程碑来自 `StageRewardDict`：首通 `CompleteRewardCnt`、非首通 `NormalRewardCnt`（缺失按 0）、可选限时窗口（只有 sp01..sp06 有，冻结时钟 1760000000 全在窗口外，所以首通只拿 Complete 分）。
+- 防守：`defendBattleStart` 复用 `battle::mini_battle_start`（`usePracticeTicket` 恒 false），成功后写赛季节点`pendingDefend{stageId,squad,ts}`；`defendBattleFinish` 从标记取上下文（标记缺失回 result 0 空响应 = 幂等），首通 = `defendStages` 无该关条目（不能看 `recvNormal`，`setDefend` 预置条目会让它恒存在），首通时把真实编队覆盖预置槽位、把该关追加进 `activatedBuff`，里程碑 `point += gain`。
+- 进攻：`battleStart` 走标准内核（响应多 `msBefore/msAfter/finTs`），`battleFinish` 先跑标准结算（AES 解密、AP/经验/金币/首通/信赖），再按 `pendingOffense` 标记或**未结算**的 `dungeon.pendingBattle` 判首通（`state < 2`），非首通取 Normal 分，`milestone.point += gain`、`bestShowTs=now`；结算被拒时回退到当前点数。
+- WAL：`OP_VEC_BREAK_CHANGE_BUFF=207`、`SET_DEFEND=206`、`DEFEND_START=202`、`OFFENSE_START=203`、`DEFEND_FINISH=204`、`OFFENSE_FINISH=205`；重放不查静态表（202/203 = `standard_battle_start_replay` + 标记重放，204 = `defend_finish_replay`，205 = 标准 finish 重放 + `offense_milestone_replay`）。
+
+### 运行时验证（真实存档 + 内容包 7b477ef3…，冻结 1760000000，端口 8781）
+
+| 项目 | 结果 |
+| --- | --- |
+| 探针断言（tmp/vb2-probe.mjs） | **71 passed / 0 failed** |
+| WAL 崩溃重放 | kill -9 后同 WAL 重启 `pending_records=2`、stderr 0 字节；activity/dungeon/status/troop sha `0f5d9fc3…`（517,098 B）前后一致 |
+| 重放后幂等 | 13/13（activatedBuff、defendStages、milestone 215、stage 02 state/completeTimes、重复结算 result 1、同值 changeBuff 空增量、无上下文 defendFinish 归零） |
+| 契约 | `scripts/contract.ps1 -Check` = 308 endpoints / 348 service codes / **307 covered** / 348 type mappings |
+| 构建 | `cargo build --workspace --all-targets` exit 0、0 warning |
+
+关键数值：防守 sp01 首通 `msBefore 0 → msAfter 20`（`activatedBuff` 追加、`milestone.point 0→20`、`defendSquad` 用真实编队），sp02 非首通不加分；进攻 act3break_01 三星首通 `20 → 95`（Complete 75），重复结算 result 1 不加分，同关二战（state 已 3）非首通 `95 → 120`（Normal 25）。
+
+### release 延迟（node fetch ×40，p50/p95/max，ms）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /activity/vecBreakV2/changeBuffList | 1.64 | 2.66 | 42.31 |
+| /activity/vecBreakV2/setDefend | 1.01 | 2.23 | 6.96 |
+| /activity/vecBreakV2/defendBattleStart | 14.09 | 35.27 | 35.47 |
+| /activity/vecBreakV2/defendBattleFinish | 1.40 | 2.22 | 2.49 |
+| /activity/vecBreakV2/battleStart | 13.46 | 17.95 | 18.02 |
+| /activity/vecBreakV2/battleFinish | 11.98 | 27.99 | 38.17 |
+
+两个 `*BattleStart` 与 `battleFinish` 都和 campaignV2/quest 同源：标准内核要整块读改写 `dungeon` 分区（1919+ 关卡），是大头；纯写入端点（changeBuffList/setDefend）和标记型结算（defendBattleFinish）都在 1-2ms 量级。
+
+### 教训
+
+1. 赛季 id 和关卡 id 分属两张字典，关卡不能反推赛季；必须「当前赛季 + 关卡表」双校验，否则 `act1break` + `act3break_01` 这类   跨赛季组合会被放过，里程碑写到错的赛季节点上。
+2. 防守首通判定不能看 `recvNormal`：`setDefend` 会预置 `defendStages[id]` 条目，靠条目存在与否判首通才是对的。
+3. 里程碑在结算被拒/重复提交时必须回退到当前点数（不是 +gain），否则客户端重试会翻倍。
+4. 标记（`pendingDefend`/`pendingOffense`）与 `dungeon.pendingBattle` 是两套上下文：进攻结算先跑标准内核（它会消耗/标记 `pendingBattle`），   再读里程碑上下文；重放顺序反过来会双写或漏写。
+5. 契约前缀要照 service-code manifest 抄：内部命名习惯（`/vecBreakV2/*`）和线上 wire 路径（`/activity/vecBreakV2/*`）不是一回事。

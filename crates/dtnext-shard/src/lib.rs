@@ -94,6 +94,8 @@ use persist::{
     OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START,
     OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
     OP_FOOTBALL_BATTLE_START, OP_RUNE_BATTLE_FINISH, OP_RUNE_BATTLE_START,
+    OP_VEC_BREAK_CHANGE_BUFF, OP_VEC_BREAK_DEFEND_FINISH, OP_VEC_BREAK_DEFEND_START,
+    OP_VEC_BREAK_OFFENSE_FINISH, OP_VEC_BREAK_OFFENSE_START, OP_VEC_BREAK_SET_DEFEND,
     OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
     OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
     OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
@@ -1840,6 +1842,54 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
+    /// /activity/vecBreakV2/changeBuffList（WAL op=207；空活动号回 result 1）。
+    VecBreakChangeBuff {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        buff_list: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /activity/vecBreakV2/setDefend（WAL op=206；空活动号回 result 1）。
+    VecBreakSetDefend {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        stage_id: String,
+        squad_slots: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /activity/vecBreakV2/defendBattleStart（WAL op=202）。
+    VecBreakDefendStart {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        stage_id: String,
+        squad: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /activity/vecBreakV2/defendBattleFinish（WAL op=204）。
+    VecBreakDefendFinish {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /activity/vecBreakV2/battleStart（WAL op=203；缺省当前赛季）。
+    VecBreakOffenseStart {
+        uid: String,
+        now: i64,
+        activity_id: Option<String>,
+        stage_id: String,
+        squad: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /activity/vecBreakV2/battleFinish（WAL op=205）。
+    VecBreakOffenseFinish {
+        uid: String,
+        now: i64,
+        data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -3541,7 +3591,62 @@ fn run_shard(
                 let out = worker.rune_battle_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
-            ShardRequest::ActivityChainLogInReward {
+            ShardRequest::VecBreakChangeBuff {
+                uid,
+                now,
+                activity_id,
+                buff_list,
+                reply,
+            } => {
+                let out = worker.vec_break_change_buff(&uid, now, &activity_id, &buff_list);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakSetDefend {
+                uid,
+                now,
+                activity_id,
+                stage_id,
+                squad_slots,
+                reply,
+            } => {
+                let out = worker.vec_break_set_defend(&uid, now, &activity_id, &stage_id, &squad_slots);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakDefendStart {
+                uid,
+                now,
+                activity_id,
+                stage_id,
+                squad,
+                reply,
+            } => {
+                let out = worker.vec_break_defend_start(&uid, now, &activity_id, &stage_id, &squad);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakDefendFinish { uid, now, reply } => {
+                let out = worker.vec_break_defend_finish(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakOffenseStart {
+                uid,
+                now,
+                activity_id,
+                stage_id,
+                squad,
+                reply,
+            } => {
+                let out = worker.vec_break_offense_start(&uid, now, activity_id.as_deref(), &stage_id, &squad);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakOffenseFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
+                let out = worker.vec_break_offense_finish(&uid, now, data.as_deref());
+                let _ = reply.send(out);
+            }            ShardRequest::ActivityChainLogInReward {
                 uid,
                 now,
                 index,
@@ -8812,6 +8917,381 @@ impl ShardWorker {
         ))
     }
 
+    /// /activity/vecBreakV2/changeBuffList（WAL op=207；空活动号回 result 1）。
+    fn vec_break_change_buff(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        buff_list: &[String],
+    ) -> ShardResult {
+        let package = self.package.clone();
+        if activity_id.trim().is_empty() {
+            let part = self.tower_part(uid);
+            return tower_plain_body(false, &part);
+        }
+        let (changed, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let changed = dtnext_rules::vec_break_change_buff(
+                &mut player.player,
+                package.as_deref(),
+                activity_id,
+                buff_list,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (changed, part)
+        };
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "activityId": activity_id,
+                "buffList": buff_list,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_VEC_BREAK_CHANGE_BUFF, &payload);
+        }
+        tracing::info!(activity_id, changed, "vecBreak changeBuffList");
+        tower_plain_body(true, &part)
+    }
+
+    /// /activity/vecBreakV2/setDefend（WAL op=206；空活动号回 result 1）。
+    fn vec_break_set_defend(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        stage_id: &str,
+        squad_slots: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        if activity_id.trim().is_empty() {
+            let part = self.tower_part(uid);
+            return tower_plain_body(false, &part);
+        }
+        let (changed, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let changed = dtnext_rules::vec_break_set_defend(
+                &mut player.player,
+                package.as_deref(),
+                activity_id,
+                stage_id,
+                squad_slots,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (changed, part)
+        };
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "activityId": activity_id,
+                "stageId": stage_id,
+                "squadSlots": squad_slots,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_VEC_BREAK_SET_DEFEND, &payload);
+        }
+        tracing::info!(activity_id, stage_id, changed, "vecBreak setDefend");
+        tower_plain_body(true, &part)
+    }
+
+    /// start 的 WAL payload 追加 activityId（其余字段与通用战斗内核同形）。
+    fn vec_break_start_payload(
+        outcome: &dtnext_rules::StandardBattleStartOutcome,
+        squad: &serde_json::Value,
+        activity_id: &str,
+    ) -> Vec<u8> {
+        let base = Self::battle_start_payload(outcome, squad, false);
+        let mut payload: serde_json::Value =
+            serde_json::from_slice(&base).unwrap_or_else(|_| serde_json::json!({}));
+        if let Some(map) = payload.as_object_mut() {
+            map.insert("activityId".to_string(), serde_json::json!(activity_id));
+        }
+        serde_json::to_vec(&payload).unwrap_or_default()
+    }
+
+    /// /activity/vecBreakV2/defendBattleStart（WAL op=202；开战成功才记）。
+    fn vec_break_defend_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        stage_id: &str,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let battle_id = training_battle_id(now, uid);
+        let started = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::vec_break_defend_start(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                activity_id,
+                stage_id,
+                squad,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if started.wrote {
+            let payload =
+                Self::vec_break_start_payload(&started.outcome, squad, &started.activity_id);
+            self.log_record(now, uid, OP_VEC_BREAK_DEFEND_START, &payload);
+        }
+        let part = self.tower_part(uid);
+        let outcome = started.outcome;
+        tracing::info!(
+            activity_id = %started.activity_id,
+            stage_id,
+            result = outcome.result,
+            wrote = started.wrote,
+            "vecBreak defendBattleStart"
+        );
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::vec_break_v2_defend_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /activity/vecBreakV2/defendBattleFinish（WAL op=204；有上下文才记）。
+    fn vec_break_defend_finish(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self.package.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = dtnext_rules::vec_break_defend_finish(
+                &mut player.player,
+                package.as_deref(),
+                now,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.applied {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "activityId": &outcome.activity_id,
+                "stageId": &outcome.stage_id,
+                "firstClear": outcome.first_clear,
+                "defendSquad": &outcome.defend_squad,
+                "gain": outcome.gain,
+                "timeLimited": outcome.time_limited,
+                "msAfter": outcome.ms_after,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_VEC_BREAK_DEFEND_FINISH, &payload);
+        }
+        tracing::info!(
+            activity_id = %outcome.activity_id,
+            stage_id = %outcome.stage_id,
+            applied = outcome.applied,
+            gain = outcome.gain,
+            ms_after = outcome.ms_after,
+            "vecBreak defendBattleFinish"
+        );
+        Self::tower_bytes(response::vec_break_v2_defend_finish_body(
+            0,
+            0,
+            b"0",
+            b"0",
+            false,
+            outcome.ms_before,
+            outcome.ms_after,
+            outcome.fin_ts,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /activity/vecBreakV2/battleStart（WAL op=203；开战成功才记）。
+    fn vec_break_offense_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: Option<&str>,
+        stage_id: &str,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let battle_id = training_battle_id(now, uid);
+        let started = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::vec_break_offense_start(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                activity_id,
+                stage_id,
+                squad,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if started.wrote {
+            let payload =
+                Self::vec_break_start_payload(&started.outcome, squad, &started.activity_id);
+            self.log_record(now, uid, OP_VEC_BREAK_OFFENSE_START, &payload);
+        }
+        let part = self.tower_part(uid);
+        let outcome = started.outcome;
+        tracing::info!(
+            activity_id = %started.activity_id,
+            stage_id,
+            result = outcome.result,
+            wrote = started.wrote,
+            "vecBreak battleStart"
+        );
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::vec_break_v2_battle_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /activity/vecBreakV2/battleFinish（标准内核结算 + 里程碑；WAL op=205）。
+    fn vec_break_offense_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+        let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
+            return self.vec_break_finish_shell(uid, 1);
+        };
+        let package = self.package.clone();
+        let (outcome, milestone, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let context = dtnext_rules::vec_break_offense_context(
+                &mut player.player,
+                package.as_deref(),
+            )
+            .map_err(ShardError::from)?;
+            let outcome = dtnext_rules::standard_battle_finish(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                data,
+            )
+            .map_err(ShardError::from)?;
+            // 里程碑只在标准结算真正落档后判定（战报不匹配/重复提交不推进点数）。
+            let milestone = if outcome.applied {
+                dtnext_rules::vec_break_offense_milestone(
+                    &mut player.player,
+                    package.as_deref(),
+                    now,
+                    &context,
+                )
+                .map_err(ShardError::from)?
+            } else {
+                let empty = dtnext_rules::VecBreakOffenseContext {
+                    activity_id: context.activity_id.clone(),
+                    stage_id: String::new(),
+                    prev_state: 0,
+                };
+                dtnext_rules::vec_break_offense_milestone(
+                    &mut player.player,
+                    package.as_deref(),
+                    now,
+                    &empty,
+                )
+                .map_err(ShardError::from)?
+            };
+            let part = player.take_delta_part();
+            (outcome, milestone, part)
+        };
+        if outcome.applied || milestone.gain > 0 {
+            let first_rewards: Vec<serde_json::Value> = outcome
+                .first_rewards
+                .iter()
+                .map(|item| item.to_json())
+                .collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": outcome.stage_id.clone().unwrap_or_default(),
+                "completeState": outcome.complete_state,
+                "isPractice": outcome.is_practice,
+                "campaign": outcome.campaign,
+                "apFailReturn": outcome.ap_fail_return,
+                "expGain": outcome.exp_gain,
+                "goldGain": outcome.gold_gain,
+                "firstClear": outcome.first_clear,
+                "stateAfter": outcome.state_after,
+                "completeTimesDelta": outcome.complete_times_delta,
+                "noCostCnt": outcome.no_cost_cnt,
+                "firstRewards": first_rewards,
+                "favorGain": outcome.favor_gain,
+                "squad": &outcome.squad,
+                "kills": outcome.kills,
+                "enemies": outcome.enemies,
+                "writeDex": outcome.write_dex,
+                "applied": outcome.applied,
+                "activityId": &milestone.activity_id,
+                "vecBreakGain": milestone.gain,
+                "vecBreakMsAfter": milestone.ms_after,
+                "bestShowTs": milestone.best_show_ts,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_VEC_BREAK_OFFENSE_FINISH, &payload);
+        }
+        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        tracing::info!(
+            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+            applied = outcome.applied,
+            result = outcome.result,
+            milestone_gain = milestone.gain,
+            ms_after = milestone.ms_after,
+            "vecBreak battleFinish"
+        );
+        Self::tower_bytes(response::vec_break_v2_battle_finish_body(
+            outcome.result,
+            outcome.ap_fail_return,
+            &exp_scale,
+            &gold_scale,
+            &rewards,
+            &first_rewards,
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            milestone.ms_before,
+            milestone.ms_after,
+            now,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /activity/vecBreakV2/battleFinish 的空壳响应（缺 data）。
+    fn vec_break_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::vec_break_v2_battle_finish_body(
+            result,
+            0,
+            b"0",
+            b"0",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            0,
+            0,
+            0,
+            part.as_bytes(),
+        ))
+    }
     /// 模块 #22：/recalRune/battleStart（WAL op=186）。
     fn recal_rune_battle_start(
         &mut self,
@@ -11444,6 +11924,324 @@ fn apply_record(
                     error = %err,
                     "replay quest saveBattleReplay failed; skipping"
                 );
+            }
+        }
+        OP_VEC_BREAK_CHANGE_BUFF => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let activity_id = payload
+                .get("activityId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let buff_list: Vec<String> = payload
+                .get("buffList")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::vec_break_change_buff_replay(state, &activity_id, &buff_list)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak changeBuffList failed");
+            }
+        }
+        OP_VEC_BREAK_SET_DEFEND => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let activity_id = payload
+                .get("activityId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let squad_slots = payload
+                .get("squadSlots")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(err) = dtnext_rules::vec_break_set_defend_replay(
+                state,
+                activity_id,
+                stage_id,
+                &squad_slots,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak setDefend failed");
+            }
+        }
+        OP_VEC_BREAK_DEFEND_START | OP_VEC_BREAK_OFFENSE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let battle_id = payload
+                .get("battleId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let is_practice = payload
+                .get("isPractice")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let ap_charged = payload
+                .get("apCharged")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let ap_fail_return = payload
+                .get("apFailReturn")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let practice_cost = payload
+                .get("practiceCost")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let login_time = payload
+                .get("loginTime")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let squad = payload
+                .get("squad")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let activity_id = payload
+                .get("activityId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::standard_battle_start_replay(
+                state,
+                record.ts,
+                stage_id,
+                battle_id,
+                is_practice,
+                ap_charged,
+                ap_fail_return,
+                practice_cost,
+                login_time,
+                &squad,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak battleStart failed; skipping");
+                return;
+            }
+            let kind = if record.op == OP_VEC_BREAK_DEFEND_START {
+                "defend"
+            } else {
+                "offense"
+            };
+            let marker_squad = if kind == "defend" {
+                Some(&squad)
+            } else {
+                None
+            };
+            if let Err(err) = dtnext_rules::vec_break_start_marker_replay(
+                state,
+                activity_id,
+                kind,
+                stage_id,
+                marker_squad,
+                record.ts,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak marker failed");
+            }
+        }
+        OP_VEC_BREAK_DEFEND_FINISH => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let activity_id = payload
+                .get("activityId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let first_clear = payload
+                .get("firstClear")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let defend_squad = payload
+                .get("defendSquad")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let gain = payload
+                .get("gain")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let time_limited = payload
+                .get("timeLimited")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let ms_after = payload
+                .get("msAfter")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            if let Err(err) = dtnext_rules::vec_break_defend_finish_replay(
+                state,
+                activity_id,
+                stage_id,
+                first_clear,
+                &defend_squad,
+                gain,
+                time_limited,
+                ms_after,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak defendBattleFinish failed");
+            }
+        }
+        OP_VEC_BREAK_OFFENSE_FINISH => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let applied = payload
+                .get("applied")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if applied {
+                let stage_id = payload
+                    .get("stageId")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                let complete_state = payload
+                    .get("completeState")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let is_practice = payload
+                    .get("isPractice")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let campaign = payload
+                    .get("campaign")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let ap_fail_return = payload
+                    .get("apFailReturn")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let exp_gain = payload
+                    .get("expGain")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let gold_gain = payload
+                    .get("goldGain")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let first_clear = payload
+                    .get("firstClear")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let state_after = payload
+                    .get("stateAfter")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let complete_times_delta = payload
+                    .get("completeTimesDelta")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let no_cost_cnt = payload
+                    .get("noCostCnt")
+                    .and_then(serde_json::Value::as_i64);
+                let first_rewards: Vec<dtnext_rules::RewardBundle> = payload
+                    .get("firstRewards")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|item| {
+                                Some(dtnext_rules::RewardBundle::new(
+                                    item.get("id")?.as_str()?,
+                                    item.get("count")?.as_i64()?,
+                                    item.get("type")?.as_str()?,
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let favor_gain = payload
+                    .get("favorGain")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let squad = payload
+                    .get("squad")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let kills = payload
+                    .get("kills")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0);
+                let enemies: Vec<String> = payload
+                    .get("enemies")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let write_dex = payload
+                    .get("writeDex")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let replay = dtnext_rules::StandardBattleFinishReplay {
+                    stage_id,
+                    complete_state,
+                    is_practice,
+                    campaign,
+                    ap_fail_return,
+                    exp_gain,
+                    gold_gain,
+                    first_clear,
+                    state_after,
+                    complete_times_delta,
+                    no_cost_cnt,
+                    first_rewards: &first_rewards,
+                    favor_gain,
+                    squad: &squad,
+                    kills,
+                    enemies: &enemies,
+                    write_dex,
+                };
+                if let Err(err) = dtnext_rules::standard_battle_finish_replay(
+                    state,
+                    package.map(|value| &**value),
+                    record.ts,
+                    &replay,
+                ) {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak battleFinish failed; skipping");
+                    return;
+                }
+            }
+            let activity_id = payload
+                .get("activityId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let gain = payload
+                .get("vecBreakGain")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let ms_after = payload
+                .get("vecBreakMsAfter")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let best_show_ts = payload
+                .get("bestShowTs")
+                .and_then(serde_json::Value::as_i64);
+            if let Err(err) = dtnext_rules::vec_break_offense_milestone_replay(
+                state,
+                activity_id,
+                gain,
+                ms_after,
+                best_show_ts,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak milestone failed");
             }
         }
         OP_USE_ITEM => {

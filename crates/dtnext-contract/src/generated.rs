@@ -54,6 +54,18 @@ pub enum Handler {
     ActivityGetChainLogInReward,
     /// `activity-get-open-server-check-in-reward`
     ActivityGetOpenServerCheckInReward,
+    /// `vec-break-v2-battle-finish`
+    VecBreakV2BattleFinish,
+    /// `vec-break-v2-battle-start`
+    VecBreakV2BattleStart,
+    /// `vec-break-v2-change-buff-list`
+    VecBreakV2ChangeBuffList,
+    /// `vec-break-v2-defend-finish`
+    VecBreakV2DefendFinish,
+    /// `vec-break-v2-defend-start`
+    VecBreakV2DefendStart,
+    /// `vec-break-v2-set-defend`
+    VecBreakV2SetDefend,
     /// `admin-cheat`
     AdminCheat,
     /// `admin-get-version`
@@ -660,7 +672,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 302;
+pub const ENDPOINT_COUNT: usize = 308;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -674,6 +686,12 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/getChainLogInFinalRewards", path: "/activity/getChainLogInFinalRewards", method: Method::Post, request: Some("GetChainLogInFinalRewardsRequest"), response: "GetChainLogInFinalRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInFinalRewards), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getChainLogInReward", path: "/activity/getChainLogInReward", method: Method::Post, request: Some("GetChainLogInRewardRequest"), response: "GetChainLogInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetOpenServerCheckInReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/vecBreakV2/battleFinish", path: "/activity/vecBreakV2/battleFinish", method: Method::Post, request: Some("VecBreakV2OffenseFinishBattleRequest"), response: "VecBreakV2FinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2BattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/vecBreakV2/battleStart", path: "/activity/vecBreakV2/battleStart", method: Method::Post, request: Some("VecBreakV2OffenseStartBattleRequest"), response: "VecBreakV2StartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2BattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/vecBreakV2/changeBuffList", path: "/activity/vecBreakV2/changeBuffList", method: Method::Post, request: Some("VecBreakV2ChangeBuffRequest"), response: "VecBreakV2ChangeBuffResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2ChangeBuffList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/vecBreakV2/defendBattleFinish", path: "/activity/vecBreakV2/defendBattleFinish", method: Method::Post, request: Some("VecBreakV2DefendFinishBattleRequest"), response: "VecBreakV2DefendFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2DefendFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/vecBreakV2/defendBattleStart", path: "/activity/vecBreakV2/defendBattleStart", method: Method::Post, request: Some("VecBreakV2DefendStartBattleRequest"), response: "VecBreakV2StartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2DefendStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/vecBreakV2/setDefend", path: "/activity/vecBreakV2/setDefend", method: Method::Post, request: Some("VecBreakV2SetDefendRequest"), response: "VecBreakV2SetDefendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2SetDefend), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/cheat", path: "/admin/cheat", method: Method::Post, request: Some("CheatRequest"), response: "CheatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminCheat), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/getVersion", path: "/admin/getVersion", method: Method::Post, request: None, response: "AdminVersionResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminGetVersion), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
@@ -1031,12 +1049,12 @@ pub mod surface {
         ServiceCode { code: "ACTIVITY_CHAINFINAL", path: "/activity/getChainLogInFinalRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACTIVITY_CHAIN", path: "/activity/getChainLogInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACTIVITY_CHECKIN", path: "/activity/getOpenServerCheckInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "VEC_BREAK_V2_OFFENSE_BATTLE_FINISH", path: "/activity/vecBreakV2/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "VEC_BREAK_V2_OFFENSE_BATTLE_START", path: "/activity/vecBreakV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "VEC_BREAK_V2_CHANGE_BUFF_LIST", path: "/activity/vecBreakV2/changeBuffList", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "VEC_BREAK_V2_DEFENSE_BATTLE_FINISH", path: "/activity/vecBreakV2/defendBattleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "VEC_BREAK_V2_DEFENSE_BATTLE_START", path: "/activity/vecBreakV2/defendBattleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "VEC_BREAK_V2_SET_DEFEND", path: "/activity/vecBreakV2/setDefend", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "VEC_BREAK_V2_OFFENSE_BATTLE_FINISH", path: "/activity/vecBreakV2/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "VEC_BREAK_V2_OFFENSE_BATTLE_START", path: "/activity/vecBreakV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "VEC_BREAK_V2_CHANGE_BUFF_LIST", path: "/activity/vecBreakV2/changeBuffList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "VEC_BREAK_V2_DEFENSE_BATTLE_FINISH", path: "/activity/vecBreakV2/defendBattleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "VEC_BREAK_V2_DEFENSE_BATTLE_START", path: "/activity/vecBreakV2/defendBattleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "VEC_BREAK_V2_SET_DEFEND", path: "/activity/vecBreakV2/setDefend", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHEAT", path: "/admin/cheat", kind: MatchKind::Loose, refs: 0, implemented: true },
         ServiceCode { code: "VERSION", path: "/admin/getVersion", kind: MatchKind::Loose, refs: 0, implemented: true },
         ServiceCode { code: "SET_BACK_GROUND", path: "/background/setBackground", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1997,6 +2015,130 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.required_i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /activity/vecBreakV2/battleFinish 的请求体（VecBreakV2OffenseFinishBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2OffenseFinishBattleRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl VecBreakV2OffenseFinishBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /activity/vecBreakV2/battleStart 的请求体（VecBreakV2OffenseStartBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2OffenseStartBattleRequest {
+        pub activity_id: Option<String>,
+        pub stage_id: String,
+        pub squad: serde_json::Value,
+        pub assist_friend: serde_json::Value,
+        pub use_practice_ticket: Option<i64>,
+    }
+
+    impl VecBreakV2OffenseStartBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                squad: body.json(&["squad"])?,
+                assist_friend: body.json(&["assistFriend"])?,
+                use_practice_ticket: body.i64(&["usePracticeTicket"])?,
+            })
+        }
+    }
+
+    /// /activity/vecBreakV2/changeBuffList 的请求体（VecBreakV2ChangeBuffRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2ChangeBuffRequest {
+        pub activity_id: String,
+        pub buff_list: Vec<String>,
+    }
+
+    impl VecBreakV2ChangeBuffRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                buff_list: body.required_string_list(&["buffList"])?,
+            })
+        }
+    }
+
+    /// /activity/vecBreakV2/defendBattleFinish 的请求体（VecBreakV2DefendFinishBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2DefendFinishBattleRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl VecBreakV2DefendFinishBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /activity/vecBreakV2/defendBattleStart 的请求体（VecBreakV2DefendStartBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2DefendStartBattleRequest {
+        pub activity_id: String,
+        pub stage_id: String,
+        pub squad: serde_json::Value,
+    }
+
+    impl VecBreakV2DefendStartBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                squad: body.required_json(&["squad"])?,
+            })
+        }
+    }
+
+    /// /activity/vecBreakV2/setDefend 的请求体（VecBreakV2SetDefendRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct VecBreakV2SetDefendRequest {
+        pub activity_id: String,
+        pub stage_id: String,
+        pub squad_slots: serde_json::Value,
+    }
+
+    impl VecBreakV2SetDefendRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                squad_slots: body.required_json(&["squadSlots"])?,
             })
         }
     }
@@ -7102,6 +7244,84 @@ pub mod response {
         ])
     }
 
+    /// /activity/vecBreakV2/battleFinish 的响应体（成功状态 200）。
+    pub fn vec_break_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], ms_before: i64, ms_after: i64, fin_ts: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("expScale", Part::Json(exp_scale)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("rewards", Part::Json(rewards)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("pryResult", Part::Json(pry_result)),
+            ("msBefore", Part::I64(ms_before)),
+            ("msAfter", Part::I64(ms_after)),
+            ("finTs", Part::I64(fin_ts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/vecBreakV2/battleStart 的响应体（成功状态 200）。
+    pub fn vec_break_v2_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/vecBreakV2/changeBuffList 的响应体（成功状态 200）。
+    pub fn vec_break_v2_change_buff_list_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/vecBreakV2/defendBattleFinish 的响应体（成功状态 200）。
+    pub fn vec_break_v2_defend_finish_body(result: i64, ap_fail_return: i64, gold_scale: &[u8], exp_scale: &[u8], suggest_friend: bool, ms_before: i64, ms_after: i64, fin_ts: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("msBefore", Part::I64(ms_before)),
+            ("msAfter", Part::I64(ms_after)),
+            ("finTs", Part::I64(fin_ts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/vecBreakV2/defendBattleStart 的响应体（成功状态 200）。
+    pub fn vec_break_v2_defend_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/vecBreakV2/setDefend 的响应体（成功状态 200）。
+    pub fn vec_break_v2_set_defend_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /background/setBackground 的响应体（成功状态 200）。
     pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9095,5 +9315,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 251;
+    pub const RESPONSE_COUNT: usize = 257;
 }

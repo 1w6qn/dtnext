@@ -1168,5 +1168,17 @@ pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
 pub const OP_FOOTBALL_BATTLE_START: u16 = 199;
 pub const OP_RUNE_BATTLE_START: u16 = 200;
 pub const OP_RUNE_BATTLE_FINISH: u16 = 201;
+/// /activity/vecBreakV2/defendBattleStart（标准 start payload + activityId）。
+pub const OP_VEC_BREAK_DEFEND_START: u16 = 202;
+/// /activity/vecBreakV2/battleStart（标准 start payload + activityId）。
+pub const OP_VEC_BREAK_OFFENSE_START: u16 = 203;
+/// /activity/vecBreakV2/defendBattleFinish（payload {activityId,stageId,firstClear,defendSquad,gain,timeLimited,msAfter}）。
+pub const OP_VEC_BREAK_DEFEND_FINISH: u16 = 204;
+/// /activity/vecBreakV2/battleFinish（标准 finish payload + activityId/msAfter/bestShowTs）。
+pub const OP_VEC_BREAK_OFFENSE_FINISH: u16 = 205;
+/// /activity/vecBreakV2/setDefend（payload {activityId,stageId,squadSlots}）。
+pub const OP_VEC_BREAK_SET_DEFEND: u16 = 206;
+/// /activity/vecBreakV2/changeBuffList（payload {activityId,buffList}）。
+pub const OP_VEC_BREAK_CHANGE_BUFF: u16 = 207;
 
 
