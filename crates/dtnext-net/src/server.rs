@@ -4107,6 +4107,81 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::PayGetUnconfirmedOrderIdList => {
+            let Some(_req) =
+                dtnext_contract::request::PayGetUnconfirmedOrderIdListRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::PayGetUnconfirmedOrderIdList {
+                    uid: uid_for_shard,
+                    now: clock.server_time_seconds(),
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::PayCreateOrder => {
+            let Some(req) =
+                dtnext_contract::request::PayCreateOrderRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PayCreateOrder {
+                uid: uid_for_shard,
+                now,
+                store_id: req.store_id,
+                good_id: req.good_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::PayConfirmOrder => {
+            let Some(req) =
+                dtnext_contract::request::PayConfirmOrderRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PayConfirmOrder {
+                uid: uid_for_shard,
+                now,
+                order_id: req.order_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::PayCreateOrderAppstore => {
+            let Some(_req) =
+                dtnext_contract::request::PayCreateOrderAppstoreRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
+        }
+        Handler::PayConfirmOrderAppstore => {
+            let Some(_req) =
+                dtnext_contract::request::PayConfirmOrderAppstoreRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
+        }
+        Handler::PayConfirmOrderAppstoreNew => {
+            let Some(_req) =
+                dtnext_contract::request::PayConfirmOrderAppstoreNewRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
+        }
         Handler::RecalRuneBattleStart => {
             let Some(req) =
                 dtnext_contract::request::RecalRuneBattleStartRequest::parse(&body).ok()
@@ -5245,6 +5320,10 @@ async fn read_body(req: Request<Incoming>) -> Bytes {
         Err(_) => Bytes::new(),
     }
 }
+
+/// Appstore 支付三端点（客户端不走，参考实现同样回固定体）。
+const PAY_APPSTORE_STUB: &[u8] =
+    br#"{"result":0,"playerDataDelta":{"modified":{},"deleted":{}}}"#;
 
 fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()

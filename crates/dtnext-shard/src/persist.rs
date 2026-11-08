@@ -1149,5 +1149,7 @@ pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
 pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
 /// 模块 #23：/templateShop/buyGood。
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
+/// 模块 #24：/pay/confirmOrder（发货成功时记；payload {orderId,goodId,storeId,amount,productName}）。
+pub const OP_PAY_CONFIRM: u16 = 191;
 
 

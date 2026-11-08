@@ -178,6 +178,11 @@ async fn main() -> anyhow::Result<()> {
         );
         None
     };
+    let pay_orders_path = cfg
+        .pay_orders_path
+        .clone()
+        .unwrap_or_else(|| "data/pay/orders.json".to_string());
+    tracing::info!(path = %pay_orders_path, "pay orders file configured");
     let shop_free_cash = cfg.shop_free_cash_purchase;
     let options = dtnext_shard::ShardOptions {
         log_dir,
@@ -188,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         voucher_path,
         shop_dir: shop_path,
         shop_free_cash,
+        pay_orders_path: Some(std::path::PathBuf::from(pay_orders_path)),
         crisis_v1_dir,
         crisis_v2_dir,
         crisis_v1_season,

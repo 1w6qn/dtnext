@@ -11732,6 +11732,266 @@
           }
         ]
       }
+    },
+    {
+      "service": "pay/getUnconfirmedOrderIdList",
+      "path": "/pay/getUnconfirmedOrderIdList",
+      "method": "POST",
+      "request": "PayGetUnconfirmedOrderIdListRequest",
+      "response": "PayGetUnconfirmedOrderIdListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "pay-get-unconfirmed-order-id-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "order_id_list",
+            "wire": "orderIdList",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "pay/createOrder",
+      "path": "/pay/createOrder",
+      "method": "POST",
+      "request": "PayCreateOrderRequest",
+      "response": "PayCreateOrderResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "store_id",
+            "wire": [
+              "storeId"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "good_id",
+            "wire": [
+              "goodId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "pay-create-order",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "order_id",
+            "wire": "orderId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "extension",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "alert_minor",
+            "wire": "alertMinor",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "pay/confirmOrder",
+      "path": "/pay/confirmOrder",
+      "method": "POST",
+      "request": "PayConfirmOrderRequest",
+      "response": "PayConfirmOrderResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "order_id",
+            "wire": [
+              "orderId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "enter_ts",
+            "wire": [
+              "enterTs"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "pay-confirm-order",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "good_id",
+            "wire": "goodId",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "receive_items",
+            "wire": "receiveItems",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "pay/createOrderAppstore",
+      "path": "/pay/createOrderAppstore",
+      "method": "POST",
+      "request": "PayCreateOrderAppstoreRequest",
+      "response": "PayCreateOrderAppstoreResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": []
+      },
+      "handler": "pay-create-order-appstore",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "pay/confirmOrderAppstore",
+      "path": "/pay/confirmOrderAppstore",
+      "method": "POST",
+      "request": "PayConfirmOrderAppstoreRequest",
+      "response": "PayConfirmOrderAppstoreResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": []
+      },
+      "handler": "pay-confirm-order-appstore",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "pay/confirmOrderAppstoreNew",
+      "path": "/pay/confirmOrderAppstoreNew",
+      "method": "POST",
+      "request": "PayConfirmOrderAppstoreNewRequest",
+      "response": "PayConfirmOrderAppstoreNewResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": []
+      },
+      "handler": "pay-confirm-order-appstore-new",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

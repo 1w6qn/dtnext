@@ -4043,3 +4043,51 @@ buyFurniGroup 慢在 16 件家具的 JSON 组装与 `grant_rewards` 逐件写 bu
   否则 borrow checker 直接报 E0596（本切片 `tshop_root`/`effective_coin` 均如此）。
 - **delta 里被改的分区是整块替换**：`modified.tshop` 会带出整家商店（甚至整个 tshop 字典），断言只能取具体叶子，
   不要比较整块 JSON，否则日志巨大且易受历史状态影响。
+
+## 第七十五切片：支付订单 6 端点（pay 6/6）
+
+### 1. 验证环境
+- 真实存档拷贝为种子 `tmp/pay-seed.json`（1,319,790 B；删除 `shop.CASH.info` 让首充从零开始），
+  冻结时钟 1760000000，单分片，端口 8771（admin 8772）。
+- 配置 `tmp/pay-config.toml`：`shop_path = data/shop`（商品表 + 发货商品表）、
+  `pay_orders_path = tmp/pay-orders.json`、snapshot 0、社交/邮件指向 tmp。
+- 探针 `tmp/pay-probe.mjs`（63 项）、`tmp/pay-replay-check.mjs`（12 项）、`tmp/pay-latency.mjs`（3 端点 ×40）。
+
+### 2. 运行时验证（63 项断言全绿）
+| 组 | 结果 |
+| --- | --- |
+| 下单校验 | 未知商品位 999 → result 1 + orderId/extension 空串 + alertMinor 0；store 49 配 goodId CS_2（与 product_id 不符）→ result 1 |
+| 下单成功 | CS_1 → result 0；orderId 32 位（前 14 位 = 冻结时间的 UTC 时间串）；extension 解析出 amount 600 / productName 6元开采源石 / appStoreProductId CS_1 / outOrderId 与订单一致 / ts 1760000000 / platform 1 / appCode 16 hex / sign 32 hex / uid 13 位数字；delta 空 |
+| 未确认列表 | 初始空；下单两张后 2 条且含两单号；确认一张后剩 1 条 |
+| 确认（现金包） | CS_1 → result 0、goodId CS_1、items `[{4002,2,DIAMOND}]`、checkInItems 空、delta `status.androidDiamond=6`；重复确认 result 1（goodId 保留、items 空） |
+| 首充与二次购买 | 第二单 CS_2 首充 +13 钻 → androidDiamond 19；`shop.CASH.info` 有 CS_1/CS_2 各 count 1 |
+| 确认（组合包） | GP_Once_1 → result 0、222 条 CHAR 发放项；GP_gW_10_W_1 与 GP_mCard_1 → result 1（商品/发放配置缺失）且订单保留在未确认列表 |
+| 协议负例 | 未知订单 result 1 + goodId 空；坏 JSON/缺 storeId/缺 goodId/缺 orderId → 400；无 secret → 401；Appstore 三端点 → 200 result 0 |
+| 订单文件 | 5 条（3 delivered / 2 created），uid 均为数字 1，deliveredAt 均为冻结时间 |
+
+### 3. WAL 重放
+kill -9（Stop-Process -Force）后同 WAL 重启：`pending_records=8`、stderr 0 字节。
+重放把 `OP_PAY_CONFIRM=191` 的三条确认重新执行（现金包按状态重算首充、GP 礼包重发），
+`status + shop.CASH + troop.chars` 的 sha 与崩溃前一致（`0e85fc3f…`，230,411 B），
+订单文件仍 5 条（3 delivered / 2 created），12 项幂等检查全绿（重复确认 result 1、未确认列表不变、余额不变）。
+
+### 4. release 延迟（node fetch，每端点 40 次，冻结时钟，单分片）
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /pay/createOrder（成功，含商品表线性查找与订单文件读写） | 1.61ms | 3.97ms | 28.36ms（首次冷启动） |
+| /pay/confirmOrder（成功，含发货 + WAL + 订单文件写入） | 1.61ms | 3.37ms | 4.90ms |
+| /pay/getUnconfirmedOrderIdList（订单文件扫描） | 0.90ms | 2.11ms | 3.51ms |
+
+40 次 create 的订单号全部唯一；每次请求都整文件读-改-写订单 JSON（40 条时 ~15KB），2ms 级可接受。
+
+### 5. 教训
+- **订单号跨进程必须唯一**：冻结时钟下「14 位时间 + 进程内计数器」在重启后会与历史订单撞号；首轮延迟采样
+  （重启后 40 次 create）就撞上历史 GP_mCard_1 订单，confirm 按 orderId 命中的是旧单 → result 1。
+  修法：`create_order` 在生成候选号后按已有订单去重（循环递增计数器），无需引入墙钟随机源。
+- **礼包可能是全已拥有干员**：GP_Once_1 的 222 个 CHAR 在真实存档里全部已拥有，发货没有任何状态变化；
+  必须靠订单状态、`shop.GP.oneTime.info` 与重放分区 sha 验证，不能只断言角色入账。
+- **WAL 与订单文件的顺序决定崩溃语义**：本切片是「规则改状态 → log_record → 写订单文件」；重放不查订单状态、
+  不查商品表，无条件重放一次发货并标记 delivered，才能覆盖「订单已落盘但玩家状态未快照」的窗口。
+- **商品表 ≠ 可发货表**：`AllProductList.json` 有 386 个商品位，实际能否发货由 `CashGoodList.json` /
+  `GPGoodList.json` 决定（本仓 GP 表是夹具，仅 30/386 可解析）；其余商品能下单、confirm 按缺失拒绝且订单保留。
+- **Appstore 三端点不用接支付渠道**：参考实现就是固定体 `{result:0,playerDataDelta}`，照抄即可。
