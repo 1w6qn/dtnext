@@ -4194,3 +4194,64 @@ kill -9（Stop-Process -Force）后同 WAL 重启 → `pending_records=2`、stde
   net 层要同时收（顶层优先，缺了再退回 battleData）；结算只解 battleId，不解战报（context-only 族）。
 - **战斗号不加密级随机也可以**：UUID v4 形状 + splitmix64 混洗（now/uid/进程内序号）足够避免多场战斗撞号；
   冻结时钟下重启后可能重复，但凭证已被消费，旧 finish 仍按无凭证回空，不影响结算。
+
+## 第七十八切片：campaignV2 战斗 2 端点（campaignV2 5/5）
+
+### 1. 静态表与规则层
+
+- 关卡配置全部来自内容包 `stage_table.Stages`（3658 关）：ApCost / ApFailReturn / ExpGain / GoldGain /
+  PassFavor / CompleteFavor / PracticeTicketCost，首通奖励取 `StageDropInfo.DisplayDetailRewards` 里
+  DropType∈{1,8} 的条目（本仓 camp_01 没有掉落，main_00-01 有 7001 TKT_RECRUIT 与 4002 DIAMOND）。
+- 无外置 JSON、无新配置项；经验曲线取 `gamedata_const.PlayerExpMap`、升级后理智上限取 `PlayerApMap`。
+- 规则层新建 `crates/dtnext-rules/src/battle.rs`：`resolve_stage` / `battle_start` / `battle_start_replay` /
+  `battle_finish` / `battle_finish_replay`，战绩、首通、favor、剿灭额度都在 finish 内一次性算完。
+- 凭证落 `dungeon.pendingBattle`（单槽），WAL 重放不查静态表、不解密战报。
+
+### 2. 运行时验证（真实存档种子 + 冻结 1760000000）
+
+| 分组 | 结果 |
+| --- | --- |
+| 基线 | ap 45 / 练习券 1 / gold 5,729,506 / exp 14,864 / lv 112 / 源石 4 / 合成玉 1,570 |
+| 开战 | main_00-01 ap 45→39、startTimes=1、凭证 battleId/settled=0、apFailReturn=6、isApProtect=0 |
+| 失败结算 | cs1 + kills2 → ap 回 45、state=0→1、`dexNav.enemy.stage["main_00-01"]=["enemy_1","enemy_2"]`、settled=1 |
+| 重复结算 | 同 battleId 再提交 → result 1、delta 空 |
+| 三星首通 | cs3 + kills5 → expScale/goldScale 1.2、rewards `[{4001,72,GOLD}]`、firstRewards 7001/4002 各 1、gold 5,729,578、exp 14,936、招募券 +1、源石 5、state=3、completeTimes=1、favor 25,570→25,576 |
+| 错凭证 | 伪造 battleId → result 0 空壳、delta 空、凭证仍未结算；随后正解 cs2 → gold/exp 各 +60、state 仍 3、completeTimes=2、favor 25,582 |
+| 演习 | main_01-01 演习 → 练习券 1→0、ap 不变、practiceTimes=1；结算 cs2 只把 state 0→1；券耗尽再开战 result 1 |
+| 剿灭 | camp_01 ap 33→13、cs3 + kills400 → 合成玉 +400（1,570→1,970）、campaignCurrentFee=400、maxKills=400、state=3；ap 13 再开战被拒 |
+| 负例 | 缺 data / 未知关卡 → result 1 空壳；`data:"zz"` → 400；畸形 JSON → 400；无 secret → 401 |
+| 收尾 | ap 13、练习券 0、gold 5,729,638、exp 14,996、lv 112、源石 5、招募券 113、合成玉 1,970、favor 25,602 |
+
+115 项断言全绿（tmp/battle-probe.mjs，未入库）。
+
+### 3. WAL 重放
+
+28 次写操作后 kill -9（Stop-Process -Force）→ 同 WAL 重启：`pending_records=28`、stderr 0 字节。
+status/dungeon/campaignsV2/dexNav/troop 五分区 sha `96a661fdcb855472a2afe9fc5ae71081d8d27e1fca03155acaf28e9d8ade0bda`
+（586,113 B）崩溃前后逐字节一致；9 项幂等检查全绿（同 battleId 再结算 result 1 且余额不变、新 battleId 与历史不同）。
+
+首轮重放曾丢 `dexNav.enemy.stage["main_00-01"]`：finish 的 WAL payload 只记了结算主键，没记失败结算的副产物。
+补 `enemies`/`writeDex` 两个字段后一致。
+
+### 4. release 延迟（node fetch，每端点 40 次，冻结时钟）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /campaignV2/battleStart（校验关卡 + 扣 AP/券 + 写凭证） | 15.93ms | 22.06ms | 22.10ms |
+| /campaignV2/battleFinish（AES 解密 + 结算写 dungeon + 发奖） | 13.64ms | 27.20ms | 33.61ms |
+
+两个端点都明显高于常规端点（1–2ms），原因见教训 ①。
+
+### 5. 教训
+
+- **`dungeon` 是最大的热分区**：真实存档 1919 个关卡条目，battleStart/Finish 每次都整块读改写该分区
+  （586KB 的五分区快照里 dungeon 占大头），延迟因此到 13–16ms p50。后续若要把战斗端点压到 1–2ms，
+  需要给 PlayerState 加「分区内子键定位写」而不是整分区读改写。
+- **WAL payload 必须携带所有派生状态**：dexNav 的敌人列表是失败结算的副产物，只记主结算字段时重放会丢，
+  重启后 sha 立刻不一致。凡是 finish 里写到的分区都要能从 payload 复原。
+- **解密 key 用 battleStart 的 loginTime 快照**：不是当前 `pushFlags.status`。重启后 `pendingBattle.loginTime`
+  是唯一正确来源，否则战报解不开（400）。
+- **倍率/首通/favor 依赖 state_before**：重放结构必须带 `stateAfter`/`completeTimesDelta`/`firstClear`，
+  否则重放时再按当前 state 重算会得到不同的首次通关判定。
+- **剿灭关不要依赖 StageType**：此数据版本里 camp_01 的 StageType 为 null，只能用 stage_id/zone_id 前缀判定；
+  同理首通奖励缺省要回落到 ApCost，缺失字段一律按 0 处理并写进文档。

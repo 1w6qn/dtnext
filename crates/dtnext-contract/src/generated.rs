@@ -184,6 +184,10 @@ pub enum Handler {
     BusinessCardEditNameCard,
     /// `business-card-get-other-player-name-card`
     BusinessCardGetOtherPlayerNameCard,
+    /// `campaign-v2-battle-finish`
+    CampaignV2BattleFinish,
+    /// `campaign-v2-battle-start`
+    CampaignV2BattleStart,
     /// `battle-sweep`
     BattleSweep,
     /// `get-break-reward`
@@ -636,7 +640,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 290;
+pub const ENDPOINT_COUNT: usize = 292;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -715,6 +719,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/building/workshopSynthesis", path: "/building/workshopSynthesis", method: Method::Post, request: Some("BuildingWorkshopSynthesisRequest"), response: "BuildingWorkshopSynthesisResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::WorkshopSynthesis), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/businessCard/editNameCard", path: "/businessCard/editNameCard", method: Method::Post, request: Some("EditNameCardRequest"), response: "EditNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardEditNameCard), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/businessCard/getOtherPlayerNameCard", path: "/businessCard/getOtherPlayerNameCard", method: Method::Post, request: Some("GetOtherPlayerNameCardRequest"), response: "GetOtherPlayerNameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BusinessCardGetOtherPlayerNameCard), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/campaignV2/battleFinish", path: "/campaignV2/battleFinish", method: Method::Post, request: Some("CampaignFinishBattleRequest"), response: "CampaignFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CampaignV2BattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/campaignV2/battleStart", path: "/campaignV2/battleStart", method: Method::Post, request: Some("CampaignStartBattleRequest"), response: "CampaignStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CampaignV2BattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/campaignV2/battleSweep", path: "/campaignV2/battleSweep", method: Method::Post, request: Some("CampaignSweepRequest"), response: "CampaignSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BattleSweep), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/campaignV2/getBreakReward", path: "/campaignV2/getBreakReward", method: Method::Post, request: Some("CampaignConfirmBreakRewardRequest"), response: "CampaignConfirmBreakRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetBreakReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/campaignV2/getExMissionReward", path: "/campaignV2/getExMissionReward", method: Method::Post, request: Some("CampaignGetCommonMissionRewardRequest"), response: "CampaignGetCommonMissionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetExMissionReward), auth: true, client_surface: true, client_types: false },
@@ -1070,8 +1076,8 @@ pub mod surface {
         ServiceCode { code: "BUILDING_WORKSHOP_SYNTHESIS", path: "/building/workshopSynthesis", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "EDIT_NAME_CARD", path: "/businessCard/editNameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "GET_OTHER_PLAYER_NAME_CARD", path: "/businessCard/getOtherPlayerNameCard", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "CAMP_BATTLE_FINISH", path: "/campaignV2/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "CAMP_BATTLE_START", path: "/campaignV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "CAMP_BATTLE_FINISH", path: "/campaignV2/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CAMP_BATTLE_START", path: "/campaignV2/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CAMP_BATTLE_SWEEP", path: "/campaignV2/battleSweep", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_CONFIRM_BREAK_REWARD", path: "/campaignV2/getBreakReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -3050,6 +3056,56 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 uid: body.required_string(&["uid", "id"])?,
+            })
+        }
+    }
+
+    /// /campaignV2/battleFinish 的请求体（CampaignFinishBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CampaignFinishBattleRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+        pub complete_time: Option<i64>,
+        pub is_cheat: Option<String>,
+    }
+
+    impl CampaignFinishBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+                complete_time: body.i64(&["completeTime"])?,
+                is_cheat: body.string(&["isCheat"])?,
+            })
+        }
+    }
+
+    /// /campaignV2/battleStart 的请求体（CampaignStartBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CampaignStartBattleRequest {
+        pub stage_id: Option<String>,
+        pub use_practice_ticket: Option<bool>,
+        pub squad: serde_json::Value,
+        pub assist_friend: serde_json::Value,
+        pub is_replay: Option<i64>,
+        pub start_ts: Option<i64>,
+    }
+
+    impl CampaignStartBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.string(&["stageId"])?,
+                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
+                squad: body.json(&["squad"])?,
+                assist_friend: body.json(&["assistFriend"])?,
+                is_replay: body.i64(&["isReplay"])?,
+                start_ts: body.i64(&["startTs"])?,
             })
         }
     }
@@ -7230,6 +7286,39 @@ pub mod response {
         ])
     }
 
+    /// /campaignV2/battleFinish 的响应体（成功状态 200）。
+    pub fn campaign_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("expScale", Part::Json(exp_scale)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("rewards", Part::Json(rewards)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("pryResult", Part::Json(pry_result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /campaignV2/battleStart 的响应体（成功状态 200）。
+    pub fn campaign_v2_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /campaignV2/battleSweep 的响应体（成功状态 200）。
     pub fn battle_sweep_body(result: i64, ap_fail_return: i64, rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], diamond_material_rewards: &[u8], current_fee_before: i64, current_fee_after: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8610,5 +8699,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 239;
+    pub const RESPONSE_COUNT: usize = 241;
 }
