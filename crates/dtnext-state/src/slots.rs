@@ -48,6 +48,15 @@ impl Obj {
         }
     }
 
+    /// 由 `serde_json` 对象建槽树（键序与 Value 的 Map 一致）。
+    pub(crate) fn from_json_map(map: &serde_json::Map<String, Value>) -> Self {
+        let mut obj = Self::empty();
+        for (key, value) in map {
+            obj.push(key.clone(), encode_key_json(key), Val::from_json(value));
+        }
+        obj
+    }
+
     #[allow(dead_code)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
@@ -280,6 +289,9 @@ impl Val {
                 }
                 Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()))
             }
+            // 对象要建成槽树而不是原始字节：否则后续对它的嵌套路径写入会命中
+            // 「state path ... hits a non-object」（战斗凭证写 settled 就是这种用法）。
+            Value::Object(map) => Val::Obj(Obj::from_json_map(map)),
             _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())),
         }
     }
