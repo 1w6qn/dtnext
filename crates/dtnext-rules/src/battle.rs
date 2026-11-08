@@ -93,6 +93,9 @@ pub struct StandardBattleStage {
     pub complete_favor: i64,
     pub practice_ticket_cost: i64,
     pub first_rewards: Vec<RewardBundle>,
+    /// 关卡解锁条件（StageData.UnlockCondition：{StageId, CompleteState} 列表）：
+    /// 要求 dungeon.stages[stageId].state >= completeState 才能开战。
+    pub unlock_conditions: Vec<(String, i64)>,
 }
 
 /// 干员密录（悖论模拟）关卡的手册元数据。
@@ -315,6 +318,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             complete_favor: 0,
             practice_ticket_cost: 0,
             first_rewards: Vec::new(),
+            unlock_conditions: Vec::new(),
         });
     };
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
@@ -348,6 +352,22 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             }
         }
     }
+    let mut unlock_conditions = Vec::new();
+    if let Some(list) = record.list("UnlockCondition") {
+        for index in 0..list.len() {
+            let Some(entry) = list.table(index) else {
+                continue;
+            };
+            let Some(condition_stage) = entry.str("StageId") else {
+                continue;
+            };
+            if condition_stage.trim().is_empty() {
+                continue;
+            }
+            let need = entry.i64("CompleteState").unwrap_or(1);
+            unlock_conditions.push((condition_stage.to_string(), need));
+        }
+    }
     Some(StandardBattleStage {
         stage_id,
         zone_id,
@@ -359,6 +379,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         complete_favor,
         practice_ticket_cost,
         first_rewards,
+        unlock_conditions,
     })
 }
 
@@ -624,6 +645,18 @@ pub fn battle_start(
     let Some(stage) = resolve_stage(package, requested) else {
         return Ok(rejected);
     };
+    // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
+    for (condition_stage, need) in &stage.unlock_conditions {
+        if *need <= 0 {
+            continue;
+        }
+        let current = state
+            .get_i64(&[DUNGEON, "stages", condition_stage.as_str(), "state"])
+            .unwrap_or(0);
+        if current < *need {
+            return Ok(rejected);
+        }
+    }
     let practice_cost = stage.practice_ticket_cost.max(0);
     if use_practice_ticket && practice_cost > 0 {
         let held = state
@@ -1141,5 +1174,10 @@ fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result
         &[EXT, "battle", BATTLE_REPLAYS, stage_id],
         Value::String(replay.to_string()),
     )?;
+    // 官方字段：保存过回放的关卡在 dungeon.stages[id].hasBattleReplay 置 1（客户端据此显示「查看回放」）。
+    // 只在关卡条目已存在时写（回放必然发生在一次战斗之后）。
+    if state.get(&[DUNGEON, "stages", stage_id]).is_some() {
+        state.set_value(&[DUNGEON, "stages", stage_id, "hasBattleReplay"], json!(1))?;
+    }
     Ok(())
 }

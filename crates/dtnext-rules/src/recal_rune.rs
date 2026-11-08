@@ -422,22 +422,22 @@ pub fn battle_finish(
         .iter()
         .map(|rune_id| stage.score(rune_id).unwrap_or(0))
         .sum();
-    let (completed, hp) = match data.map(str::trim).filter(|data| !data.is_empty()) {
-        Some(payload) => match crate::tower::decrypt_battle_data(payload, login_time) {
-            Ok(value) => {
-                let complete_state = num_i64(value.get("completeState"));
-                let hp = num_i64(
-                    value
-                        .get("battleData")
-                        .and_then(|value| value.get("stats"))
-                        .and_then(|value| value.get("leftHp")),
-                );
-                (complete_state == COMPLETE_STATE_PASSED, hp)
-            }
-            Err(()) => (true, 0),
-        },
-        None => (true, 0),
-    };
+    // 官方口径：recalRune 结算必须带可解密的战报；缺 data / 解密失败一律拒收（400），
+    // 不消费战斗上下文，客户端可用正确载荷重试。通关判定只看 completeState==PASSED(3)。
+    let payload = data
+        .map(str::trim)
+        .filter(|payload| !payload.is_empty())
+        .ok_or_else(|| RuleError::bad_request("战斗数据缺失：重建符文结算需要 data"))?;
+    let value = crate::tower::decrypt_battle_data(payload, login_time)
+        .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
+    let complete_state = num_i64(value.get("completeState"));
+    let hp = num_i64(
+        value
+            .get("battleData")
+            .and_then(|value| value.get("stats"))
+            .and_then(|value| value.get("leftHp")),
+    );
+    let (completed, hp) = (complete_state == COMPLETE_STATE_PASSED, hp);
     apply_finish(state, now, &season_id, &stage_id, completed, score, &runes, hp)
 }
 

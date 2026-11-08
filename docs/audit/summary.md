@@ -68,6 +68,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 新增勋章进度引擎（11 类可回算模板族 + 集齐章），进度只增不减、按目标位夹取；`MissionCompleteSome` 目标取 `UnlockParam[1]`。
 - 验证：29 项断言全绿、纯 WAL kill -9 重启快照 sha 一致；syncData p50 10.07ms（第一版无共享快照 93.88ms）。
 
+
+## 四之二、第八十五切片已修（P0 第二批）
+
+- `battleStart` 校验 `StageData.UnlockCondition`（`{StageId, CompleteState}` 列表）：不满足回 `result:1`，不扣理智、不写凭证；
+  主线普通关多数无条件，保持不拦截。`unlockStages` 回填仍未做（需 3658 关反向索引）。
+- `saveBattleReplay` 成功后写 `dungeon.stages[id].hasBattleReplay=1`（WAL 重放同路径），客户端「查看回放」入口可用。
+- `recalRune/battleFinish` 必须有可解密战报：缺 data / 解密失败 400 且不消费上下文，通关只看 `completeState==3`。
+- 验证：17 项断言全绿、纯 WAL kill -9 重启快照 sha 一致、battleStart p50 0.72ms。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

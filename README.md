@@ -1531,6 +1531,24 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：勋章模板只回算能从存档直接推导的 11 类（战斗细节/活动/危机/肉鸽/沙盒等模板保持存档原值，不误判）；
     `GetItemBeforeTime`/`GotCharsBeforeTime` 等带时间窗模板与 `GatherCount` 类未接；勋章奖励领取沿用既有 rewardMedal 语义；
     任务事件仍只接战斗/击杀三类模板。
+- 第八十五切片：解禁链条 / 回放标记 / 重建符文战报校验（审计 P0 修复，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/` 的 battle 审计判定「battleStart 不校验 StageTable.unlockCondition」「saveBattleReplay 不置 hasBattleReplay」
+    「recalRune/battleFinish 空战报即通关」三条可直接被利用/可见错误，属于目标里「各类解锁/条件链逻辑」的核心。
+  - 解锁链：`crates/dtnext-rules/src/battle.rs` 的 `StandardBattleStage` 新增 `unlock_conditions`（内容包 `StageData.UnlockCondition` 的
+    `{StageId, CompleteState}` 列表），`resolve_stage` 解析、`battle_start` 开战前逐条校验
+    `dungeon.stages[StageId].state >= CompleteState`，不满足直接回 `result:1`（不扣理智、不写凭证）。
+    实测内容包：`camp_01` 需要 `main_01-05`、`main_0x-01` 需要上一章末关 + 剧情关 COMPLETE、`act3break_h01` 需要 `act3break_12`；
+    主线普通关多数 `UnlockCondition` 为空（顺序由客户端/zone 数据表达），保持不拦截。
+  - 回放标记：`write_replay` 在写回放的同时把官方字段 `dungeon.stages[id].hasBattleReplay` 置 1（关卡条目存在时；WAL 重放同路径）。
+  - 重建符文：`recal_rune::battle_finish` 改为**必须带可解密战报**——缺 data / 解密失败一律 400，且不消费战斗上下文；
+    通关判定只看 `completeState==PASSED(3)`（原实现解密失败默认按通关，是参考实现的简化）。
+  - 验证：真实存档 + 内容包 + 冻结 1760000000、端口 8803：**17 项断言全绿**（三条解锁门按依赖关当前 state 动态判定 0/1、
+    回放保存后 `hasBattleReplay=1` 且 `getBattleReplay` 原样取回、recalRune 空 data/坏 hex 400、合法战报 state=1/score=5、
+    缺 stageId 的 battleStart 仍回 result 1）；`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=13`、stderr 0，
+    dungeon/recalRune/status/mission 快照 sha `ca203d1c53f8e8c1`（296,194B）逐字节一致。
+    release 延迟（40 次）quest/battleStart p50 0.72 / p95 1.28ms（解锁校验可忽略），syncData 10.59/16.36ms。
+  - 已知取舍：`unlockStages`（通关后回填新解锁列表）仍为空——需要反向索引 3658 关的 UnlockCondition，留待事件总线/索引切片；
+    `apProtectZoneInfo` 时段与 `stageStartConds` 仍未接；crisisV2/battleFinish 的 battleLog 通关校验留待危机族单独处理。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

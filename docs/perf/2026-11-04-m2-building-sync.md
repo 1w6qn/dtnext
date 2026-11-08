@@ -4797,3 +4797,36 @@ canonical sha 前后一致（`68d45e2ce1088c8b`、`9320df0e0984aa8e`、`758dbae1
 4. 目标位（val[0][1]）优先沿用存档值，并按存档目标夹取进度（真实存档有 66/30 这类超目标历史值）。
 5. 勋章回算是热路径（每次 syncData）：先取一份存档快照再循环，别在每枚勋章里读 troop.chars / 扫任务桶。
 6. `MissionCompleteSome` 的 UnlockParam[1] 才是目标数量，UnlockParam[0] 的分号列表只是可选任务集合。
+
+## 第八十五切片：解锁链 / 回放标记 / 重建符文战报校验
+
+### 1. 改动
+
+- `StandardBattleStage.unlock_conditions`：解析内容包 `StageData.UnlockCondition`（`{StageId, CompleteState}` 列表），
+  `battle_start` 开战前校验 `dungeon.stages[dep].state >= CompleteState`，不满足回 `result:1`（不扣理智、不写凭证）。
+- `write_replay`：保存回放同时写官方字段 `dungeon.stages[id].hasBattleReplay=1`（WAL 重放同路径）。
+- `recal_rune::battle_finish`：必须有可解密战报，缺 data / 解密失败 400 且不消费上下文；通关只看 `completeState==3`。
+
+### 2. 验证（真实存档 + 内容包 + 冻结 1760000000，端口 8803）
+
+| 项 | 结果 |
+| --- | --- |
+| 断言 | 17 项全 PASS |
+| 解锁门 | `main_02-01`（依赖 `tr_11`）、`camp_01`（依赖 `main_01-05`）、`act3break_h01`（依赖 `act3break_12`）按依赖关当前 state 动态得到 0/1 |
+| 回放 | 保存后 `hasBattleReplay=1`，`getBattleReplay` 原样取回 `replay-test-payload` |
+| 重建符文 | 空 data 400、坏 hex 400、合法战报 state=1/score=5、上下文消费后 sync 无残留 |
+| 纯 WAL 重放 | kill -9 后 `pending_records=13`、stderr 0；dungeon/recalRune/status/mission sha `ca203d1c53f8e8c1`（296,194B）一致 |
+
+### 3. 延迟（release，40 次）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| quest/battleStart（含解锁校验） | 0.72ms | 1.28ms | 27.01ms |
+| syncData（勋章 + 任务刷新） | 10.59ms | 16.36ms | 30.73ms |
+
+### 4. 教训
+
+1. `UnlockCondition` 是**列表**不是单对象，且读法是 `record.list(...)` + `list.table(i)`；按 `table(name)` 读会一直 None。
+2. 官方主线关多数没有解锁条件（顺序由 zone/客户端表达），只按条件列表拦截不会误伤正常推图。
+3. 参考实现把「战报解密失败」当通关（简化），这是可刷分的口子；服务端必须要求合法战报。
+4. `hasBattleReplay` 是客户端显示回放入口，只存 dnExt 回放体不够。
