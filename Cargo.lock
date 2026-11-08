@@ -462,6 +462,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-state",
  "hex",
+ "serde",
  "serde_json",
  "tracing",
 ]

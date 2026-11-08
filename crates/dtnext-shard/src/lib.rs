@@ -39,9 +39,12 @@ pub use dtnext_rules::ReslockKind;
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 
+/// 全进程共享的支付订单文件（spawn 时注入；WAL 重放用）。
+static PAY_ORDERS_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR,
-    OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET,
+    OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_PAY_CONFIRM,
     OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR, OP_DELETE_PRESET_QUEUE,
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
@@ -146,6 +149,8 @@ pub struct ShardOptions {
     pub shop_dir: Option<PathBuf>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false，仅供本地验证）。
     pub shop_free_cash: bool,
+    /// 支付订单文件（data/pay/orders.json）；None = 支付订单不可用（端点回 result 1）。
+    pub pay_orders_path: Option<PathBuf>,
     /// 危机合约 V1 静态地图目录（data/crisis/*.json）；None = 退化最小体。
     pub crisis_v1_dir: Option<PathBuf>,
     /// 危机合约 V2 静态地图目录（data/crisisV2/*.json）；None = 退化最小体。
@@ -172,6 +177,7 @@ impl Default for ShardOptions {
             voucher_path: None,
             shop_dir: None,
             shop_free_cash: false,
+            pay_orders_path: None,
             crisis_v1_dir: None,
             crisis_v2_dir: None,
             crisis_v1_season: "cc1".to_string(),
@@ -1704,6 +1710,28 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
+    /// 模块 #24：/pay/getUnconfirmedOrderIdList（只读）。
+    PayGetUnconfirmedOrderIdList {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #24：/pay/createOrder（只写订单文件，不记 WAL）。
+    PayCreateOrder {
+        uid: String,
+        now: i64,
+        store_id: i64,
+        good_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #24：/pay/confirmOrder（发货成功 WAL op=191）。
+    PayConfirmOrder {
+        uid: String,
+        now: i64,
+        order_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -1924,6 +1952,32 @@ impl ShardRouter {
             },
             None => None,
         };
+        let pay = match options.shop_dir.as_deref() {
+            Some(dir) => match dtnext_rules::PayTables::from_dir(dir) {
+                Ok(tables) => {
+                    tracing::info!(
+                        path = %dir.display(),
+                        products = tables.product_count(),
+                        "pay product table loaded"
+                    );
+                    Some(Arc::new(tables))
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        path = %dir.display(),
+                        error = %err,
+                        "pay product table missing; pay endpoints degraded"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Some(path) = options.pay_orders_path.as_deref() {
+            if PAY_ORDERS_FILE.set(path.to_path_buf()).is_err() {
+                tracing::warn!(path = %path.display(), "pay orders file already registered");
+            }
+        }
         let crisis = if options.crisis_v1_dir.is_some() || options.crisis_v2_dir.is_some() {
             let v1 = options
                 .crisis_v1_dir
@@ -1993,6 +2047,8 @@ impl ShardRouter {
             let template_shop = template_shop.clone();
             let crisis = crisis.clone();
             let gacha = gacha.clone();
+            let pay = pay.clone();
+            let pay_orders_path = options.pay_orders_path.clone();
             let recal_rune = recal_rune.clone();
             let shop_free_cash = options.shop_free_cash;
             let max_players = options.max_players_per_shard.max(1);
@@ -2012,6 +2068,8 @@ impl ShardRouter {
                         template_shop,
                         crisis,
                         gacha,
+                        pay,
+                        pay_orders_path,
                         recal_rune,
                         shop_free_cash,
                         max_players,
@@ -2109,6 +2167,8 @@ fn run_shard(
     template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
+    pay: Option<Arc<dtnext_rules::PayTables>>,
+    pay_orders_path: Option<PathBuf>,
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     shop_free_cash: bool,
     max_players: usize,
@@ -2123,6 +2183,8 @@ fn run_shard(
         template_shop,
         crisis,
         gacha,
+        pay,
+        pay_orders_path,
         recal_rune,
         shop_free_cash,
         max_players,
@@ -3843,6 +3905,29 @@ fn run_shard(
                 let out = worker.template_shop_buy_good(&uid, now, &shop_id, &good_id, count);
                 let _ = reply.send(out);
             }
+            ShardRequest::PayGetUnconfirmedOrderIdList { uid, now, reply } => {
+                let out = worker.pay_get_unconfirmed_order_id_list(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::PayCreateOrder {
+                uid,
+                now,
+                store_id,
+                good_id,
+                reply,
+            } => {
+                let out = worker.pay_create_order(&uid, now, store_id, &good_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::PayConfirmOrder {
+                uid,
+                now,
+                order_id,
+                reply,
+            } => {
+                let out = worker.pay_confirm_order(&uid, now, &order_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -3874,6 +3959,10 @@ struct ShardWorker {
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     /// 寻访静态卡池 + 详情表（data/gacha/gacha_detail_table.json，只读）；None = 寻访不可用。
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
+    /// 支付商品表（data/shop/AllProductList.json，只读）；None = 支付端点退化。
+    pay: Option<Arc<dtnext_rules::PayTables>>,
+    /// 支付订单文件（data/pay/orders.json）；None = 订单不可用。
+    pay_orders_path: Option<PathBuf>,
     /// 重构符文静态表（内容包 crisis_v2_table 的 RecalRuneData）；缺包时为空表。
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     /// 是否允许现金商品直接发货（默认 false）。
@@ -3927,6 +4016,8 @@ impl ShardWorker {
         template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
         crisis: Option<Arc<dtnext_rules::CrisisTables>>,
         gacha: Option<Arc<dtnext_rules::GachaTables>>,
+        pay: Option<Arc<dtnext_rules::PayTables>>,
+        pay_orders_path: Option<PathBuf>,
         recal_rune: Arc<dtnext_rules::RecalRuneTables>,
         shop_free_cash: bool,
         max_players: usize,
@@ -4001,6 +4092,8 @@ impl ShardWorker {
             template_shop,
             crisis,
             gacha,
+            pay,
+            pay_orders_path,
             recal_rune,
             manufact_formulas,
             workshop_formulas,
@@ -7627,6 +7720,154 @@ impl ShardWorker {
         Self::tower_bytes(response::template_shop_buy_good_body(&items, part.as_bytes()))
     }
 
+    /// 模块 #24：/pay/getUnconfirmedOrderIdList（只读；不记 WAL）。
+    fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, _now: i64) -> ShardResult {
+        let uid_num = uid.parse::<i64>().unwrap_or(0);
+        let ids = match self.pay_orders_path.as_deref() {
+            Some(path) => match dtnext_rules::pay_load_orders(path) {
+                Ok(orders) => dtnext_rules::pay_unconfirmed_order_ids(&orders, uid_num),
+                Err(err) => {
+                    tracing::warn!(error = %err, "pay orders load failed");
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
+        let part = self.tower_part(uid);
+        let list = serde_json::to_vec(&ids).unwrap_or_default();
+        tracing::info!(uid = uid_num, count = ids.len(), "pay getUnconfirmedOrderIdList");
+        Self::tower_bytes(response::pay_get_unconfirmed_order_id_list_body(
+            &list,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #24：/pay/createOrder（只写订单文件，不记 WAL）。
+    fn pay_create_order(
+        &mut self,
+        uid: &str,
+        now: i64,
+        store_id: i64,
+        good_id: &str,
+    ) -> ShardResult {
+        let pay = self.pay.clone();
+        let path = self.pay_orders_path.clone();
+        let uid_num = uid.parse::<i64>().unwrap_or(0);
+        let default_pay = dtnext_rules::PayTables::default();
+        let mut orders = match path.as_deref() {
+            Some(path) => dtnext_rules::pay_load_orders(path).map_err(ShardError::from)?,
+            None => Vec::new(),
+        };
+        let outcome = dtnext_rules::pay_create_order(
+            pay.as_deref().unwrap_or(&default_pay),
+            uid_num,
+            store_id,
+            good_id,
+            now,
+            &mut orders,
+        );
+        if outcome.accepted {
+            if let Some(path) = path.as_deref() {
+                if let Err(err) = dtnext_rules::pay_save_orders(path, &orders) {
+                    tracing::warn!(error = %err, "pay orders save failed");
+                }
+            }
+        }
+        let part = self.tower_part(uid);
+        let result = if outcome.accepted { 0 } else { 1 };
+        let order_id = if outcome.accepted {
+            serde_json::to_vec(&outcome.order_id).unwrap_or_default()
+        } else {
+            b"\"\"".to_vec()
+        };
+        let extension = if outcome.accepted {
+            serde_json::to_vec(outcome.extension.as_deref().unwrap_or_default())
+                .unwrap_or_default()
+        } else {
+            b"\"\"".to_vec()
+        };
+        tracing::info!(uid = uid_num, store_id, good_id, accepted = outcome.accepted, "pay createOrder");
+        Self::tower_bytes(response::pay_create_order_body(
+            result,
+            &order_id,
+            &extension,
+            0,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #24：/pay/confirmOrder（发货成功才记 WAL op=191 并写订单文件）。
+    fn pay_confirm_order(&mut self, uid: &str, now: i64, order_id: &str) -> ShardResult {
+        let pay = self.pay.clone();
+        let shop = self.shop.clone();
+        let package = self.package.clone();
+        let path = self.pay_orders_path.clone();
+        let uid_num = uid.parse::<i64>().unwrap_or(0);
+        let default_pay = dtnext_rules::PayTables::default();
+        let default_shop = dtnext_rules::ShopTables::default();
+        let mut orders = match path.as_deref() {
+            Some(path) => dtnext_rules::pay_load_orders(path).map_err(ShardError::from)?,
+            None => Vec::new(),
+        };
+        let existing = orders
+            .iter()
+            .find(|order| order.order_id == order_id)
+            .cloned();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = dtnext_rules::pay_confirm_order(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                pay.as_deref().unwrap_or(&default_pay),
+                shop.as_deref().unwrap_or(&default_shop),
+                &mut orders,
+                uid_num,
+                order_id,
+                true,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.result == 0 {
+            if let (Some(path), Some(order)) = (path.as_deref(), existing.as_ref()) {
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "orderId": order.order_id,
+                    "goodId": order.good_id,
+                    "storeId": order.store_id,
+                    "amount": order.amount,
+                    "productName": order.product_name,
+                }))
+                .unwrap_or_default();
+                self.log_record(now, uid, OP_PAY_CONFIRM, &payload);
+                if let Err(err) = dtnext_rules::pay_save_orders(path, &orders) {
+                    tracing::warn!(error = %err, "pay orders save failed");
+                }
+            }
+        }
+        let items: Vec<serde_json::Value> =
+            outcome.items.iter().map(|item| item.to_json()).collect();
+        let receive_items = serde_json::to_vec(&serde_json::json!({
+            "items": items,
+            "checkInItems": [],
+        }))
+        .unwrap_or_default();
+        let good_id = serde_json::to_vec(&outcome.good_id).unwrap_or_default();
+        tracing::info!(
+            order_id,
+            result = outcome.result,
+            items = outcome.items.len(),
+            "pay confirmOrder"
+        );
+        Self::tower_bytes(response::pay_confirm_order_body(
+            outcome.result,
+            &good_id,
+            &receive_items,
+            part.as_bytes(),
+        ))
+    }
+
     /// 模块 #22：/recalRune/battleStart（WAL op=186）。
     fn recal_rune_battle_start(
         &mut self,
@@ -9934,6 +10175,74 @@ fn apply_record(
                 &items,
             ) {
                 tracing::warn!(error = %err, "replay templateShop buyGood failed");
+            }
+        }
+        OP_PAY_CONFIRM => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let order_id = payload
+                .get("orderId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let good_id = payload
+                .get("goodId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let store_id = payload
+                .get("storeId")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let amount = payload
+                .get("amount")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let product_name = payload
+                .get("productName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let (Some(shop), Some(path)) = (shop, PAY_ORDERS_FILE.get()) else {
+                return;
+            };
+            let mut orders = match dtnext_rules::pay_load_orders(path) {
+                Ok(orders) => orders,
+                Err(err) => {
+                    tracing::warn!(error = %err, "replay pay orders load failed");
+                    return;
+                }
+            };
+            match dtnext_rules::pay_replay_confirm(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                shop,
+                &mut orders,
+                order_id,
+                good_id,
+                store_id,
+                amount,
+                product_name,
+            ) {
+                Ok(outcome) => {
+                    if outcome.result == 0 {
+                        if let Err(err) = dtnext_rules::pay_save_orders(path, &orders) {
+                            tracing::warn!(error = %err, "replay pay orders save failed");
+                        }
+                    } else {
+                        tracing::warn!(
+                            seq = record.seq,
+                            order_id,
+                            good_id,
+                            "replay pay confirm delivery rejected"
+                        );
+                    }
+                }
+                Err(err) => tracing::warn!(
+                    seq = record.seq,
+                    order_id,
+                    error = %err,
+                    "replay pay confirm failed"
+                ),
             }
         }
         OP_USE_ITEM => {

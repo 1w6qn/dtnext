@@ -366,6 +366,18 @@ pub enum Handler {
     OnlineLoginout,
     /// `online-ping`
     OnlinePing,
+    /// `pay-confirm-order`
+    PayConfirmOrder,
+    /// `pay-confirm-order-appstore`
+    PayConfirmOrderAppstore,
+    /// `pay-confirm-order-appstore-new`
+    PayConfirmOrderAppstoreNew,
+    /// `pay-create-order`
+    PayCreateOrder,
+    /// `pay-create-order-appstore`
+    PayCreateOrderAppstore,
+    /// `pay-get-unconfirmed-order-id-list`
+    PayGetUnconfirmedOrderIdList,
     /// `performance-story-start-story`
     PerformanceStoryStartStory,
     /// `quest-change-squad-name`
@@ -594,7 +606,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 269;
+pub const ENDPOINT_COUNT: usize = 275;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -764,6 +776,12 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/npcAudio/changeLan", path: "/npcAudio/changeLan", method: Method::Post, request: Some("NpcAudioChangeLanRequest"), response: "NpcAudioChangeLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::NpcAudioChangeLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/loginout", path: "/online/v1/loginout", method: Method::Post, request: Some("OnlineLoginoutRequest"), response: "OnlineLoginoutResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlineLoginout), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/ping", path: "/online/v1/ping", method: Method::Post, request: Some("OnlinePingRequest"), response: "OnlinePingResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlinePing), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/confirmOrder", path: "/pay/confirmOrder", method: Method::Post, request: Some("PayConfirmOrderRequest"), response: "PayConfirmOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrder), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/confirmOrderAppstore", path: "/pay/confirmOrderAppstore", method: Method::Post, request: Some("PayConfirmOrderAppstoreRequest"), response: "PayConfirmOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrderAppstore), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/confirmOrderAppstoreNew", path: "/pay/confirmOrderAppstoreNew", method: Method::Post, request: Some("PayConfirmOrderAppstoreNewRequest"), response: "PayConfirmOrderAppstoreNewResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrderAppstoreNew), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/createOrder", path: "/pay/createOrder", method: Method::Post, request: Some("PayCreateOrderRequest"), response: "PayCreateOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayCreateOrder), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/createOrderAppstore", path: "/pay/createOrderAppstore", method: Method::Post, request: Some("PayCreateOrderAppstoreRequest"), response: "PayCreateOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayCreateOrderAppstore), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("ChangeSquadNameRequest"), response: "ChangeSquadNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/finishStoryStage", path: "/quest/finishStoryStage", method: Method::Post, request: Some("FinishStoryStageRequest"), response: "FinishStoryStageResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestFinishStoryStage), auth: true, client_surface: true, client_types: false },
@@ -1102,12 +1120,12 @@ pub mod surface {
         ServiceCode { code: "CHANGE_NPC_VOICE_LAN", path: "/npcAudio/changeLan", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_LOGINOUT", path: "/online/v1/loginout", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SDK_PING", path: "/online/v1/ping", kind: MatchKind::Exact, refs: 1, implemented: true },
-        ServiceCode { code: "PAY_CONFIRM_ORDER", path: "/pay/confirmOrder", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SDK_LEGACY_PAY_CONFIRM_ORDER_APPSTORE", path: "/pay/confirmOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "SDK_PAY_CONFIRM_ORDER_APPSTORE", path: "/pay/confirmOrderAppstoreNew", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "PAY_CREATE_ORDER", path: "/pay/createOrder", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "SDK_PAY_CREATE_ORDER_APPSTORE", path: "/pay/createOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: false },
-        ServiceCode { code: "PAY_GET_UNCONFIRMED_ORDER_LIST", path: "/pay/getUnconfirmedOrderIdList", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "PAY_CONFIRM_ORDER", path: "/pay/confirmOrder", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SDK_LEGACY_PAY_CONFIRM_ORDER_APPSTORE", path: "/pay/confirmOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: true },
+        ServiceCode { code: "SDK_PAY_CONFIRM_ORDER_APPSTORE", path: "/pay/confirmOrderAppstoreNew", kind: MatchKind::Loose, refs: 1, implemented: true },
+        ServiceCode { code: "PAY_CREATE_ORDER", path: "/pay/createOrder", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "SDK_PAY_CREATE_ORDER_APPSTORE", path: "/pay/createOrderAppstore", kind: MatchKind::Loose, refs: 1, implemented: true },
+        ServiceCode { code: "PAY_GET_UNCONFIRMED_ORDER_LIST", path: "/pay/getUnconfirmedOrderIdList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REFRESH_PERFORMANCE_STORY_BEFORE_START", path: "/performanceStory/startStory", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "DEFAULT_BATTLE_FINISH", path: "/quest/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "DEFAULT_BATTLE_START", path: "/quest/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
@@ -4602,6 +4620,100 @@ pub mod request {
         }
     }
 
+    /// /pay/confirmOrder 的请求体（PayConfirmOrderRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PayConfirmOrderRequest {
+        pub order_id: String,
+        pub enter_ts: Option<i64>,
+    }
+
+    impl PayConfirmOrderRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                order_id: body.required_string(&["orderId"])?,
+                enter_ts: body.i64(&["enterTs"])?,
+            })
+        }
+    }
+
+    /// /pay/confirmOrderAppstore 的请求体（PayConfirmOrderAppstoreRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PayConfirmOrderAppstoreRequest {
+    }
+
+    impl PayConfirmOrderAppstoreRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /pay/confirmOrderAppstoreNew 的请求体（PayConfirmOrderAppstoreNewRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PayConfirmOrderAppstoreNewRequest {
+    }
+
+    impl PayConfirmOrderAppstoreNewRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /pay/createOrder 的请求体（PayCreateOrderRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PayCreateOrderRequest {
+        pub store_id: i64,
+        pub good_id: String,
+    }
+
+    impl PayCreateOrderRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                store_id: body.required_i64(&["storeId"])?,
+                good_id: body.required_string(&["goodId"])?,
+            })
+        }
+    }
+
+    /// /pay/createOrderAppstore 的请求体（PayCreateOrderAppstoreRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PayCreateOrderAppstoreRequest {
+    }
+
+    impl PayCreateOrderAppstoreRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /pay/getUnconfirmedOrderIdList 的请求体（PayGetUnconfirmedOrderIdListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PayGetUnconfirmedOrderIdListRequest {
+    }
+
+    impl PayGetUnconfirmedOrderIdListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /performanceStory/startStory 的请求体（PerformanceStoryRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PerformanceStoryRequest {
@@ -7587,6 +7699,59 @@ pub mod response {
         ])
     }
 
+    /// /pay/confirmOrder 的响应体（成功状态 200）。
+    pub fn pay_confirm_order_body(result: i64, good_id: &[u8], receive_items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("goodId", Part::Json(good_id)),
+            ("receiveItems", Part::Json(receive_items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /pay/confirmOrderAppstore 的响应体（成功状态 200）。
+    pub fn pay_confirm_order_appstore_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /pay/confirmOrderAppstoreNew 的响应体（成功状态 200）。
+    pub fn pay_confirm_order_appstore_new_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /pay/createOrder 的响应体（成功状态 200）。
+    pub fn pay_create_order_body(result: i64, order_id: &[u8], extension: &[u8], alert_minor: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("orderId", Part::Json(order_id)),
+            ("extension", Part::Json(extension)),
+            ("alertMinor", Part::I64(alert_minor)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /pay/createOrderAppstore 的响应体（成功状态 200）。
+    pub fn pay_create_order_appstore_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /pay/getUnconfirmedOrderIdList 的响应体（成功状态 200）。
+    pub fn pay_get_unconfirmed_order_id_list_body(order_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("orderIdList", Part::Json(order_id_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /performanceStory/startStory 的响应体（成功状态 200）。
     pub fn performance_story_start_story_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8225,5 +8390,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 231;
+    pub const RESPONSE_COUNT: usize = 237;
 }

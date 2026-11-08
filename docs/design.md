@@ -1551,6 +1551,34 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 教训：真实存档里 `shop_act22sre` 已有购买记录（部分商品已到限购），验收种子必须先剔除；PROGRESS 5 档时第 5 次购买
 > 仍是合法档位、第 6 次才拒绝（off-by-one 复查）；`TKT_GACHA` 入账字段是 `status.gachaTicket` 而非 `tkt`。
 
+> **第七十五切片（支付订单 6 端点，pay 6/6）**：商品表是外置文件 `data/shop/AllProductList.json`（386 条商品位，
+> price 单位为分），沿用 `shop_path`；订单持久化到外部 JSON 文件（配置项 `pay_orders_path`，缺省 data/pay/orders.json）。
+> 规则层新建 `dtnext-rules/src/pay.rs`：`PayTables` 按 store_id 查商品，下单要求 found + 在售 + goodId 非空且与商品位
+> `product_id` 一致；订单号 = 14 位 UTC 时间（YYYYMMDDhhmmss）+ 18 位伪随机数字，跨进程按已有订单去重（冻结时钟下
+> 仅靠「时间 + 进程内计数器」会与历史订单撞号）；extension 是 JSON 字符串（appCode/amount/productName/
+> extension.appStoreProductId/uid/outOrderId/ts/platform/sign），字段形状对齐参考实现抓包。
+> confirmOrder 状态机：订单不存在或归属不符回 result 1（goodId 空）、已 delivered 回 result 1（goodId 保留）、
+> 非 fake 模式要求 paid；发货前复核商品表（防历史/伪造订单）；发货按 goodId 前缀：CS_ 走 `shop_buy::buy_cash_good`
+> （钻石，首充双倍按存档购买记录判定）、GP_ 走 `buy_gp_good`（组合包），两者都用 free_cash；GP_ 且无发放项
+> （月卡等）拒绝且订单保留可重试；成功才把订单置 delivered 并写 deliveredAt。
+> getUnconfirmedOrderIdList 返回本 uid 且 status != delivered 的订单号；Appstore 三个端点（create/confirm/confirmNew）
+> 客户端不走，照参考实现回固定 `{result:0,playerDataDelta}`。
+> WAL：`OP_PAY_CONFIRM=191`（payload `{orderId,goodId,storeId,amount,productName}`），顺序是「规则改状态 →
+> log_record → 写订单文件」，重放不查订单状态、不查商品表，按 payload 重新执行一次发货并标记 delivered，
+> 以覆盖「订单已落盘但玩家状态未快照」的崩溃窗口；createOrder 只写外部订单文件，不产生玩家状态变化，不记 WAL。
+> 验证：真实存档种子（剔除 `shop.CASH.info` 以便观察首充，冻结 1760000000）63 项断言全绿（CS_1 首充 +2 钻、
+> CS_2 +13 钻、GP_Once_1 222 个干员礼包、GP_mCard_1 / GP_gW_10_W_1 商品缺失 result 1 且订单保留、重复确认、
+> 未知订单、Appstore 固定体、4 类协议负例）；kill -9 后同 WAL 重启 `pending_records=8`，status/shop.CASH/chars
+> 三处 sha 一致，订单文件仍 5 条（3 delivered / 2 created），重放后 12 项幂等全绿。契约 269 → **275** 端点、
+> 服务码覆盖 **274/348**。
+> 取舍：订单只落外部文件、不进玩家存档（与参考实现一致，跨分片共享同一文件，缺省单分片）；支付厂商渠道
+> （支付宝/微信回调、real 模式验签）未实现，fake 模式直发；本仓 `GPGoodList.json` 是夹具，386 个商品位里只有
+> 30 个能解析到可发货礼包，其余订单能创建但 confirm 按商品缺失拒绝。
+> 教训：① 订单号必须在多进程/多次重启间唯一，冻结时间的验证环境下尤其要按已有订单去重；
+> ② GP 礼包可能全是已拥有干员，状态无变化时只能靠订单状态与重放分区 sha 验证，别只断言角色入账；
+> ③ 写订单文件与写 WAL 的先后顺序决定崩溃语义（本切片先 WAL 后落盘，重放无条件重放发货）；
+> ④ `serde` 需要显式加进 dtnext-rules 的依赖清单（此前只有 serde_json）。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

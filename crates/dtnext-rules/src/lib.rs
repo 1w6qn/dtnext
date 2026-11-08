@@ -32,6 +32,7 @@ pub mod meeting_board;
 pub mod mission;
 pub mod mood;
 pub mod open_server;
+pub mod pay;
 pub mod performance_story;
 pub mod preset;
 pub mod quest;
@@ -89,6 +90,12 @@ pub use depot::{
     voucher_info, voucher_seed, VoucherInfo, VoucherItem, VoucherRng, VoucherTable,
 };
 pub use performance_story::{performance_story_ids, start_story};
+pub use pay::{
+    confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,
+    items_json as pay_items_json, load_orders as pay_load_orders, replay_confirm as pay_replay_confirm,
+    save_orders as pay_save_orders, unconfirmed_order_ids as pay_unconfirmed_order_ids, PayConfirmOutcome,
+    PayCreateOutcome, PayOrder, PayProduct, PayTables,
+};
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
 pub use vec_break::season_record;
 pub use tower::{
