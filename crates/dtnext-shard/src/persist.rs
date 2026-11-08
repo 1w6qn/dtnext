@@ -1151,5 +1151,9 @@ pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
 /// 模块 #24：/pay/confirmOrder（发货成功时记；payload {orderId,goodId,storeId,amount,productName}）。
 pub const OP_PAY_CONFIRM: u16 = 191;
+/// 模块 #25：/trainingGround/battleStart（payload {stageId,battleId}）。
+pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
+/// 模块 #25：/trainingGround/battleFinish（payload {stageId,first,items}）。
+pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
 
 

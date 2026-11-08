@@ -4245,6 +4245,47 @@ async fn handle(
             };
             Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
         }
+        Handler::TrainingGroundBattleStart => {
+            let Some(req) =
+                dtnext_contract::request::TrainingCampStartBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TrainingGroundBattleStart {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::TrainingGroundBattleFinish => {
+            let Some(req) =
+                dtnext_contract::request::TrainingCampBattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            // 结算上下文兼容两种形状：新版 battleData.isCheat、旧版扁平 isCheat。
+            let is_cheat = req.is_cheat.or_else(|| {
+                req.battle_data
+                    .get("isCheat")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            });
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TrainingGroundBattleFinish {
+                uid: uid_for_shard,
+                now,
+                is_cheat,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RecalRuneBattleStart => {
             let Some(req) =
                 dtnext_contract::request::RecalRuneBattleStartRequest::parse(&body).ok()

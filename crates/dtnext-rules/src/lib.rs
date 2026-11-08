@@ -56,6 +56,7 @@ pub mod story_review;
 pub mod template_trap;
 pub mod tower;
 pub mod trading;
+pub mod training_ground;
 pub mod user_profile;
 pub mod vec_break;
 pub mod workshop;
@@ -103,6 +104,15 @@ pub use tower::{
     init_game, init_god_card, layer_reward, login_time_of, recruit, season_mission_award,
     settle_game, sweep_game, tower_seed, BattleFinishOutcome, SweepReward, TowerSettleOutcome,
     TowerSlot, TowerSweepOutcome, TrapInfo,
+};
+pub use training_ground::{
+    battle_finish as training_ground_battle_finish,
+    battle_finish_replay as training_ground_battle_finish_replay,
+    battle_start as training_ground_battle_start,
+    battle_start_replay as training_ground_battle_start_replay,
+    decrypt_is_cheat, TrainingCampStage, TrainingGroundFinish, TrainingGroundStart,
+    TrainingGroundTables, CLEARED_STATE as TRAINING_GROUND_CLEARED_STATE,
+    PARTITION as TRAINING_GROUND_PARTITION, PENDING_BATTLE as TRAINING_GROUND_PENDING_BATTLE,
 };
 pub use open_server::{
     chain_login_final_rewards, chain_login_reward, open_server_checkin_reward, CHAIN_FINAL_INDEX,

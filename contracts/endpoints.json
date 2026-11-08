@@ -12325,6 +12325,148 @@
       "type_source": "internal",
       "handler": "user-guest-login",
       "auth": false
+    },
+    {
+      "service": "trainingGround/battleStart",
+      "path": "/trainingGround/battleStart",
+      "method": "POST",
+      "request": "TrainingCampStartBattleRequest",
+      "response": "TrainingCampStartBattleResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "training-ground-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "is_ap_protect",
+            "wire": "isApProtect",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "wire": "inApProtectPeriod",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "wire": "notifyPowerScoreNotEnoughIfFailed",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "trainingGround/battleFinish",
+      "path": "/trainingGround/battleFinish",
+      "method": "POST",
+      "request": "TrainingCampBattleFinishRequest",
+      "response": "TrainingCampBattleFinishResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "is_cheat",
+            "wire": [
+              "isCheat"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "complete_time",
+            "wire": [
+              "completeTime"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "training-ground-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "first_rewards",
+            "wire": "firstRewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }
