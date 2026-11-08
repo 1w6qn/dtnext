@@ -73,6 +73,10 @@ pub struct ManufactFormula {
     /// 一份方案所需生产点数。
     pub cost_point: i64,
     pub costs: Vec<ManufactCost>,
+    /// 解锁要求（`RequireRooms`；RoomId 是 RoomType 位标志）；空 = 无要求。
+    pub require_rooms: Vec<crate::formula_unlock::RoomRequirement>,
+    /// 解锁要求（`RequireStages`；通关星数 ≥ rank）；空 = 无要求。
+    pub require_stages: Vec<crate::formula_unlock::StageRequirement>,
 }
 
 /// 读入全部制造配方；内容包缺失/损坏时返回空表（调用方退回旧行为）。
@@ -139,6 +143,8 @@ fn parse_formula(package: &Package, record: &Record<'_>) -> Option<ManufactFormu
         count: record.i64("Count").unwrap_or(1),
         cost_point: record.i64("CostPoint").unwrap_or(0),
         costs,
+        require_rooms: crate::formula_unlock::parse_room_requirements(record),
+        require_stages: crate::formula_unlock::parse_stage_requirements(record),
     })
 }
 
@@ -472,11 +478,10 @@ pub struct ChangeSolutionOutcome {
 
 /// 更换制造站配方（对应 DoctorateTs logic/manufacture.ts:242-276 changeManufactureSolution）。
 ///
-/// 语义：未知房间 → no-op；目标配方不在配方表（=未解锁）→ no-op；
-/// 否则先把当前方案推进到 ts 并结算已产出（物品进包/扣材料/金币），
-/// 再把房间切到目标配方从头累计：state=1、formulaId=target、completeWorkTime=-1、
-/// remainSolutionCnt=min(99, max(0, solutionCount))、outputSolutionCnt=0、processPoint=0。
-/// 偏离：参考实现还会校验配方解锁状态（player.labor/unlock 数据），本项目暂用配方表存在性代替。
+/// 语义：未知房间 → no-op；目标配方不在配方表、或未满足解锁条件（`RequireRooms` 房间既达等级/数量、
+/// `RequireStages` 通关星数）→ no-op（不结算已产出、不切换）；否则先把当前方案推进到 ts 并结算已产出
+/// （物品进包/扣材料/金币），再把房间切到目标配方从头累计：state=1、formulaId=target、
+/// completeWorkTime=-1、remainSolutionCnt=min(99, max(0, solutionCount))、outputSolutionCnt=0、processPoint=0。
 pub fn change_manufacture_solution(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -490,7 +495,14 @@ pub fn change_manufacture_solution(
         return Ok(out);
     }
     out.found = true;
-    if !formulas.contains_key(target_formula_id) {
+    let Some(target) = formulas.get(target_formula_id) else {
+        return Ok(out);
+    };
+    if !crate::formula_unlock::requirements_satisfied(
+        state,
+        &target.require_rooms,
+        &target.require_stages,
+    ) {
         return Ok(out);
     }
     // 先推进并结算当前方案：与参考实现 _accrueManufacture + _settleManufactureInternal 一致。

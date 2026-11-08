@@ -100,6 +100,13 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - `buildRoom` 现在校验房型上限（CONTROL 1 / POWER 3 / MANUFACTURE 5 / TRADING 5 / DORMITORY 4 / PRIVATE 8 / 其余 1），
   不再能建出第 6 个制造站；建造/升级完成/降级三处把 `OutputCapacity`（24/36/54）投影到 `rooms.MANUFACTURE.<slot>.capacity`。
 - 制造业加速单位改为读内容包 `ManufactReduceTimeUnit`（180），活路径与 WAL 重放同源；47 项断言 + 重放 sha 一致。
+## 四之七、第九十切片已修（building DEV-3）
+
+- 配方解锁条件改为内容包驱动：`RequireRooms`（RoomType 位标志 + 曾达等级 + 房间数）与 `RequireStages`（通关星数），
+  制造站与加工站共用 `formula_unlock`；曾达等级落 `dnExt.building.maxLevelReached`（降级不回退、不下发客户端）。
+- `changeManufactureSolution` 未解锁时 no-op（不结算已产出、不切换配方）；加工站合成复用同一判定，拒绝形态保持 `results:null`。
+- 验证：44 项断言（含「升满 L3 → 降回 L1 → 仍可排 L3 配方」）+ 纯 WAL 重放 6 项，sha `f9f5ed6f2fc00b3d` 一致。
+- 剩余 building 审计项：DEV-5（加工站资源点/&bd 倍率）、DEV-6（分解副产物）、DEV-7（会客室线索速率 GatheringSpeed/FriendSlotInc）。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
