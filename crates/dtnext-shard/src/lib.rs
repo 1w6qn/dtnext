@@ -4527,7 +4527,14 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        // 任务引擎的周期重置/进度回算（参考实现每次 sync 前 refreshActiveMissions）。
+        if let Some(package) = package.as_deref() {
+            if let Err(err) = dtnext_rules::refresh_missions(&mut player.player, package, ts) {
+                tracing::warn!(uid, error = %err, "refresh missions on syncData failed");
+            }
+        }
         Ok(player.sync_data_response(ts, accept_gzip))
     }
 
@@ -11129,6 +11136,16 @@ fn apply_record(
                     "replay syncData failed"
                 );
             }
+            if let Some(package) = package {
+                if let Err(err) = dtnext_rules::refresh_missions(state, package, record.ts) {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay refresh missions failed"
+                    );
+                }
+            }
         }
         OP_SHOP_BUY_LOW_GOOD
         | OP_SHOP_BUY_HIGH_GOOD
@@ -17026,9 +17043,13 @@ impl PlayerWorker {
             changed = outcome.changed,
             "exchangeMissionRewards"
         );
+        let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::exchange_mission_rewards_body(part.as_bytes())),
+            bytes: Bytes::from(response::exchange_mission_rewards_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
