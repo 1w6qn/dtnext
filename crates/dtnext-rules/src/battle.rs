@@ -1,0 +1,890 @@
+//! 通用标准战斗内核（首个落地：/campaignV2/battleStart、/campaignV2/battleFinish）。
+//!
+//! 语义对齐参考实现 app/game/modules/battle/battle.ts（`BattleManager.begin` / `_finishDecrypted`
+//! / `_settleStageState`）与 app/game/modules/campaignV2：
+//!
+//! - battleStart：`stage_table.Stages[stageId]` 取 ApCost/ApFailReturn/ExpGain/GoldGain/
+//!   PassFavor/CompleteFavor/PracticeTicketCost/StageDropInfo.DisplayDetailRewards；演习券
+//!   不足或理智不足一律按被拒（result=1 + 空 battleId）；通过后**开战即扣理智**（演习
+//!   扣演习券），已存在关卡 `dungeon.stages[stageId].startTimes += 1`，新关卡补默认条目，
+//!   并把战斗凭证写进 `dungeon.pendingBattle`（battleId/stageId/isPractice/apCharged/
+//!   apFailReturn/practiceCost/loginTime/squad/ts）。
+//! - battleFinish：用 battleStart 快照的 loginTime 解密战报（AES-128-CBC，key =
+//!   md5("pM6Umv*^hVQuB6t&" + loginTime)，hex 载荷末 32 位为 IV），按 battleId 查凭证：
+//!   缺凭证 / 战斗号不符 / 关卡不在表内 → result 0 空壳（不写档不发奖）；settled=1 →
+//!   result 1 空壳；演习 → 关卡 state 0→1；失败（completeState=1）→ state 0→1 并按
+//!   noCostCnt / ApFailReturn 返还理智（不超过 battleStart 实扣额 apCharged）；胜利
+//!   （2/3/4）→ 推进 state、completeTimes+1、首通奖励（DisplayDetailRewards 中
+//!   DropType∈{1,8} 的条目各 1 件）、经验/金币（completeState 2→×1、3→×1.2）、出战干员
+//!   信赖（3 星 CompleteFavor，否则 PassFavor）、剿灭关（camp_ / camp_zone）击杀数计入
+//!   campaignsV2 并按周上限结算 4003 合成玉。
+//!
+//! 已知取舍（同步记录在 docs/design.md）：
+//! - 战斗凭证落玩家存档 `dungeon.pendingBattle`（参考实现用账号库 battle_infos），客户端
+//!   忽略未知附加键，WAL 可确定性重放；battleFinish 保留凭证并置 settled=1，重复提交
+//!   同一 battleId 返回 result 1；
+//! - 未实现：解锁链扫描（unlockStages / unlockStagesObject 恒空）、概率掉落（dropReward
+//!   权重与区域掉落 → rewards/additionalRewards/unusualRewards/furnitureRewards 恒空，
+//!   仅下发金币）、任务与勋章事件、悖论模拟 mem_ 结算、apProtectZoneInfo 时段
+//!   （inApProtectPeriod 恒 false）、好友建议（suggestFriend 恒 false）、助战社交点、
+//!   战斗记录/回放留存；
+//! - 玩家经验按 gamedata_const.PlayerExpMap/PlayerApMap 升级并补满理智（对齐
+//!   kernel/inventory.ts 的 EXP_PLAYER 分支），但不发 upgradePlayer 相关事件；
+//! - 未知关卡直接按被拒处理（参考实现对未知关卡回 result=0 最小骨架），避免客户端
+//!   白嫖开局。
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Value};
+
+use crate::grant::{grant_rewards, RewardBundle};
+use crate::item::grant_ap;
+use crate::{GrantedItem, RuleError};
+
+/// 关卡表（StageTable.Stages）。
+pub const STAGE_TABLE: &str = "stage_table";
+pub const STAGES_CONTAINER: &str = "Stages";
+/// ItemType 枚举名（StageDropInfo 的 Type 整数 → 类型名）。
+pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+/// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
+pub const GAME_DATA_TABLE: &str = "gamedata_const";
+pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
+pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
+pub const PLAYER_AP_MAP: &str = "PlayerApMap";
+/// 玩家存档分区与战斗凭证键（凭证是存档附加键，客户端忽略）。
+pub const DUNGEON: &str = "dungeon";
+pub const PENDING_BATTLE: &str = "pendingBattle";
+/// 金币（4001 GOLD）与剿灭合成玉（4003 DIAMOND_SHD）。
+pub const GOLD_ID: &str = "4001";
+pub const GOLD_TYPE: &str = "GOLD";
+pub const CAMPAIGN_DIAMOND_ID: &str = "4003";
+pub const CAMPAIGN_DIAMOND_TYPE: &str = "DIAMOND_SHD";
+/// 关卡 state：1 = 已尝试/失败过，3 = 三星通关（真实存档实证）。
+pub const FAIL_STATE: i64 = 1;
+pub const COMPLETE_STATE: i64 = 3;
+/// 三星后再次完整通关（参考实现用它判定「state==3 且 completeState==4」的新纪录）。
+pub const COMPLETE_STATE_NEW: i64 = 4;
+/// 首通奖励的掉落类型（DisplayDetailRewards.DropType）。
+const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
+/// 新关卡默认条目的数值字段。
+const DEFAULT_STAGE_FIELDS: [(&str, i64); 5] = [
+    ("practiceTimes", 0),
+    ("completeTimes", 0),
+    ("startTimes", 0),
+    ("state", 0),
+    ("hasBattleReplay", 0),
+];
+
+/// 关卡静态配置的窄视图。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StandardBattleStage {
+    pub stage_id: String,
+    pub zone_id: String,
+    pub ap_cost: i64,
+    pub ap_fail_return: i64,
+    pub exp_gain: i64,
+    pub gold_gain: i64,
+    pub pass_favor: i64,
+    pub complete_favor: i64,
+    pub practice_ticket_cost: i64,
+    pub first_rewards: Vec<RewardBundle>,
+}
+
+impl StandardBattleStage {
+    /// 剿灭关判定：关卡 id 或区域 id 以 camp 开头（StageType 字段常为 null，不依赖它）。
+    pub fn is_campaign(&self) -> bool {
+        self.stage_id.starts_with("camp_") || self.zone_id.starts_with("camp")
+    }
+}
+
+/// battleStart 结果（battleId 由 shard 生成；被拒时为空串）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StandardBattleStartOutcome {
+    pub result: i64,
+    pub stage_id: String,
+    pub battle_id: String,
+    pub ap_charged: i64,
+    pub practice_cost: i64,
+    pub login_time: i64,
+    pub ap_fail_return: i64,
+    pub is_ap_protect: i64,
+    pub in_ap_protect_period: bool,
+    pub notify_power_score_not_enough_if_failed: bool,
+}
+
+/// battleFinish 结果（applied=false = 空壳响应，不写存档）。
+#[derive(Debug, Clone, Default)]
+pub struct StandardBattleFinishOutcome {
+    pub applied: bool,
+    pub result: i64,
+    pub stage_id: Option<String>,
+    pub complete_state: i64,
+    pub is_practice: bool,
+    pub campaign: bool,
+    pub ap_fail_return: i64,
+    pub exp_scale: f64,
+    pub gold_scale: f64,
+    pub exp_gain: i64,
+    pub gold_gain: i64,
+    pub first_clear: bool,
+    pub state_after: i64,
+    pub complete_times_delta: i64,
+    pub no_cost_cnt: Option<i64>,
+    pub first_rewards: Vec<GrantedItem>,
+    pub rewards: Vec<GrantedItem>,
+    pub favor_gain: i64,
+    pub kills: i64,
+    pub campaign_gained: i64,
+    /// 失败结算上报的遭遇敌人键（dexNav 用；WAL 重放需要）。
+    pub enemies: Vec<String>,
+    /// 失败结算是否真的推进了关卡 state（重放时决定是否写 dexNav）。
+    pub write_dex: bool,
+    /// battleStart 快照的编队（重放信赖结算用）。
+    pub squad: Value,
+    /// 是否真的写了存档（false = 空壳/无写入）。
+    pub changed: bool,
+}
+
+/// battleStart 落库参数（battleStart 与 WAL 重放共用）。
+pub struct StartWrites<'a> {
+    pub stage_id: &'a str,
+    pub battle_id: &'a str,
+    pub is_practice: bool,
+    pub ap_charged: i64,
+    pub ap_fail_return: i64,
+    pub practice_cost: i64,
+    pub login_time: i64,
+    pub squad: &'a Value,
+    pub ts: i64,
+}
+
+/// battleFinish 的 WAL 重放参数（不含静态表查询；经验曲线按 package 复算升级）。
+pub struct FinishReplay<'a> {
+    pub stage_id: &'a str,
+    pub complete_state: i64,
+    pub is_practice: bool,
+    pub campaign: bool,
+    pub ap_fail_return: i64,
+    pub exp_gain: i64,
+    pub gold_gain: i64,
+    pub first_clear: bool,
+    pub state_after: i64,
+    pub complete_times_delta: i64,
+    pub no_cost_cnt: Option<i64>,
+    pub first_rewards: &'a [RewardBundle],
+    pub favor_gain: i64,
+    pub squad: &'a Value,
+    pub kills: i64,
+    pub enemies: &'a [String],
+    pub write_dex: bool,
+}
+
+// ---------------------------------------------------------------------------
+// 存档小工具（dungeon 分区整对象读改写，与 campaign/tower 同口径）
+// ---------------------------------------------------------------------------
+
+fn enum_type(package: &Package, ty: i64) -> String {
+    package
+        .enum_name(ITEM_TYPE_ENUM, ty)
+        .unwrap_or("MATERIAL")
+        .to_string()
+}
+
+
+fn default_stage_state(stage_id: &str) -> Value {
+    json!({
+        "stageId": stage_id,
+        "practiceTimes": 0,
+        "completeTimes": 0,
+        "startTimes": 0,
+        "state": 0,
+        "hasBattleReplay": 0,
+        // 教学关（id 含 guide）首战免理智；其余关卡无免理智次数。
+        "noCostCnt": if stage_id.contains("guide") { 1 } else { 0 },
+    })
+}
+
+/// 读整个 dungeon 分区（缺失/非对象时给空对象）。
+fn partition(state: &mut PlayerState) -> Value {
+    match state.get(&[DUNGEON]) {
+        Some(value) if value.is_object() => value,
+        _ => json!({}),
+    }
+}
+
+/// 写回整个 dungeon 分区。
+fn store(state: &mut PlayerState, value: Value) -> Result<(), RuleError> {
+    state.set_value(&[DUNGEON], value)?;
+    Ok(())
+}
+
+fn set_i64_in(value: &mut Value, key: &str, next: i64) {
+    if let Some(map) = value.as_object_mut() {
+        map.insert(key.to_string(), json!(next));
+    }
+}
+
+fn get_i64_in(value: &Value, key: &str) -> i64 {
+    value.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// 取/建 stage 条目（缺失字段补默认值；教学关首次创建时补 1 次免理智）。
+fn stage_entry<'a>(root: &'a mut Value, stage_id: &str) -> &'a mut Value {
+    if !root.is_object() {
+        *root = json!({});
+    }
+    let root_map = root.as_object_mut().expect("root object");
+    if !root_map.get("stages").map(Value::is_object).unwrap_or(false) {
+        root_map.insert("stages".to_string(), json!({}));
+    }
+    let stages = root_map
+        .get_mut("stages")
+        .and_then(Value::as_object_mut)
+        .expect("stages object");
+    if !stages.get(stage_id).map(Value::is_object).unwrap_or(false) {
+        stages.insert(stage_id.to_string(), default_stage_state(stage_id));
+    }
+    let entry = stages
+        .get_mut(stage_id)
+        .and_then(Value::as_object_mut)
+        .expect("stage entry");
+    for (key, value) in DEFAULT_STAGE_FIELDS {
+        if entry.get(key).and_then(Value::as_i64).is_none() {
+            entry.insert(key.to_string(), json!(value));
+        }
+    }
+    if entry.get("noCostCnt").and_then(Value::as_i64).is_none() {
+        let no_cost = if stage_id.contains("guide") { 1 } else { 0 };
+        entry.insert("noCostCnt".to_string(), json!(no_cost));
+    }
+    stages
+        .get_mut(stage_id)
+        .expect("stage entry was just ensured")
+}
+
+/// 出战编队干员实例 id（请求 shape：`{ slots: [{ charInstId }] }`）。
+fn squad_inst_ids(squad: &Value) -> Vec<i64> {
+    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    slots
+        .iter()
+        .filter_map(|slot| slot.get("charInstId").and_then(Value::as_i64))
+        .filter(|id| *id > 0)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// 静态表读取
+// ---------------------------------------------------------------------------
+
+/// 从内容包解析一关的配置（关卡不在 StageTable → None）。
+pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
+    let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?;
+    let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
+    let zone_id = record.str("ZoneId").unwrap_or("").to_string();
+    let ap_cost = record.i64("ApCost").unwrap_or(0).max(0);
+    let ap_fail_return = record.i64("ApFailReturn").unwrap_or(ap_cost).max(0);
+    let exp_gain = record.i64("ExpGain").unwrap_or(0).max(0);
+    let gold_gain = record.i64("GoldGain").unwrap_or(0).max(0);
+    let pass_favor = record.i64("PassFavor").unwrap_or(ap_cost).max(0);
+    let complete_favor = record.i64("CompleteFavor").unwrap_or(ap_cost).max(0);
+    let practice_ticket_cost = record.i64("PracticeTicketCost").unwrap_or(1).max(0);
+    let mut first_rewards = Vec::new();
+    if let Some(drop_info) = record.table("StageDropInfo") {
+        if let Some(list) = drop_info.list("DisplayDetailRewards") {
+            for index in 0..list.len() {
+                let Some(entry) = list.table(index) else {
+                    continue;
+                };
+                let drop_type = entry.i64("DropType").unwrap_or(0);
+                if !FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
+                    continue;
+                }
+                let bundle = RewardBundle::new(
+                    entry.str("Id").unwrap_or(""),
+                    1,
+                    enum_type(package, entry.i64("Type").unwrap_or(0)),
+                );
+                if !bundle.id.is_empty() {
+                    first_rewards.push(bundle);
+                }
+            }
+        }
+    }
+    Some(StandardBattleStage {
+        stage_id,
+        zone_id,
+        ap_cost,
+        ap_fail_return,
+        exp_gain,
+        gold_gain,
+        pass_favor,
+        complete_favor,
+        practice_ticket_cost,
+        first_rewards,
+    })
+}
+
+/// 玩家等级曲线：PlayerExpMap[i] = 从 Lv(i+1) 升到 Lv(i+2) 所需经验，
+/// PlayerApMap[i] = Lv(i+1) 的 maxAp。
+fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
+    let Some(root) = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS) else {
+        return (Vec::new(), Vec::new());
+    };
+    let ints = |list: Option<dtnext_data::List<'_>>| -> Vec<i64> {
+        list.map(|list| (0..list.len()).filter_map(|index| list.i64(index)).collect())
+            .unwrap_or_default()
+    };
+    (
+        ints(root.list(PLAYER_EXP_MAP)),
+        ints(root.list(PLAYER_AP_MAP)),
+    )
+}
+
+/// 玩家经验入账（含升级与升级补满理智；对齐 kernel/inventory.ts 的 EXP_PLAYER 分支）。
+fn grant_player_exp(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    amount: i64,
+) -> Result<(), RuleError> {
+    if amount <= 0 {
+        return Ok(());
+    }
+    let (exp_map, ap_map) = package.map(level_maps).unwrap_or_default();
+    let mut level = state.get_i64(&["status", "level"]).unwrap_or(1).max(1);
+    let mut exp = state
+        .get_i64(&["status", "exp"])
+        .unwrap_or(0)
+        .saturating_add(amount);
+    while let Some(need) = exp_map.get(level.saturating_sub(1) as usize) {
+        if *need <= 0 || exp < *need {
+            break;
+        }
+        exp -= *need;
+        level += 1;
+        if let Some(max_ap) = ap_map.get(level.saturating_sub(1) as usize) {
+            state.set_i64(&["status", "maxAp"], *max_ap)?;
+            state.set_i64(&["status", "ap"], *max_ap)?;
+        }
+    }
+    state.set_i64(&["status", "level"], level)?;
+    state.set_i64(&["status", "exp"], exp)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// battleStart
+// ---------------------------------------------------------------------------
+
+/// battleStart 落库（battleStart 与 WAL 重放共用）：写关卡 startTimes/practiceTimes、
+/// 扣理智或演习券、覆盖战斗凭证。
+fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), RuleError> {
+    let mut root = partition(state);
+    {
+        let entry = stage_entry(&mut root, writes.stage_id);
+        let start_times = get_i64_in(entry, "startTimes") + 1;
+        set_i64_in(entry, "startTimes", start_times);
+        if writes.is_practice {
+            let practice_times = get_i64_in(entry, "practiceTimes") + 1;
+            set_i64_in(entry, "practiceTimes", practice_times);
+        }
+    }
+    if let Some(map) = root.as_object_mut() {
+        map.insert(
+            PENDING_BATTLE.to_string(),
+            json!({
+                "stageId": writes.stage_id,
+                "battleId": writes.battle_id,
+                "isPractice": writes.is_practice,
+                "apCharged": writes.ap_charged,
+                "apFailReturn": writes.ap_fail_return,
+                "practiceCost": writes.practice_cost,
+                "loginTime": writes.login_time,
+                "squad": writes.squad,
+                "ts": writes.ts,
+                "settled": 0,
+            }),
+        );
+    }
+    store(state, root)?;
+    if writes.is_practice {
+        if writes.practice_cost > 0 {
+            let current = state
+                .get_i64(&["status", "practiceTicket"])
+                .unwrap_or(0)
+                .max(0);
+            state.set_i64(
+                &["status", "practiceTicket"],
+                (current - writes.practice_cost).max(0),
+            )?;
+        }
+    } else if writes.ap_charged > 0 {
+        let current = state.get_i64(&["status", "ap"]).unwrap_or(0).max(0);
+        state.set_i64(
+            &["status", "ap"],
+            (current - writes.ap_charged).max(0),
+        )?;
+    }
+    Ok(())
+}
+
+/// /campaignV2/battleStart：校验关卡 / 演习券 / 理智后落战斗凭证。
+pub fn battle_start(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    stage_id: &str,
+    use_practice_ticket: bool,
+    squad: &Value,
+    battle_id: &str,
+) -> Result<StandardBattleStartOutcome, RuleError> {
+    let requested = stage_id.trim();
+    let rejected = StandardBattleStartOutcome {
+        result: 1,
+        battle_id: String::new(),
+        ..Default::default()
+    };
+    if requested.is_empty() {
+        return Ok(rejected);
+    }
+    let Some(package) = package else {
+        return Ok(rejected);
+    };
+    let Some(stage) = resolve_stage(package, requested) else {
+        return Ok(rejected);
+    };
+    let practice_cost = stage.practice_ticket_cost.max(0);
+    if use_practice_ticket && practice_cost > 0 {
+        let held = state
+            .get_i64(&["status", "practiceTicket"])
+            .unwrap_or(0);
+        if held < practice_cost {
+            return Ok(rejected);
+        }
+    }
+    let mut root = partition(state);
+    let no_cost = {
+        let entry = stage_entry(&mut root, &stage.stage_id);
+        get_i64_in(entry, "noCostCnt") == 1
+    };
+    let ap_protected = no_cost || stage.ap_cost == 0 || use_practice_ticket;
+    let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
+    if !ap_protected {
+        let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+        if ap < stage.ap_cost {
+            return Ok(rejected);
+        }
+    }
+    // apFailReturn：免理智关卡按 ApCost 记，0 理智/演习恒 0（对齐参考实现配方）。
+    let mut ap_fail_return = stage.ap_fail_return;
+    if no_cost {
+        ap_fail_return = stage.ap_cost;
+    }
+    if stage.ap_cost == 0 || use_practice_ticket {
+        ap_fail_return = 0;
+    }
+    let is_ap_protect = if no_cost { 1 } else { 0 };
+    let login_time = crate::tower::login_time_of(state);
+    drop(root);
+    apply_start(
+        state,
+        &StartWrites {
+            stage_id: &stage.stage_id,
+            battle_id,
+            is_practice: use_practice_ticket,
+            ap_charged,
+            ap_fail_return,
+            practice_cost,
+            login_time,
+            squad,
+            ts: now,
+        },
+    )?;
+    Ok(StandardBattleStartOutcome {
+        result: 0,
+        stage_id: stage.stage_id.clone(),
+        battle_id: battle_id.to_string(),
+        ap_charged,
+        practice_cost,
+        login_time,
+        ap_fail_return,
+        is_ap_protect,
+        in_ap_protect_period: false,
+        notify_power_score_not_enough_if_failed: false,
+    })
+}
+
+/// battleStart 的 WAL 重放（不查静态表：判定结果都来自 payload）。
+#[allow(clippy::too_many_arguments)]
+pub fn battle_start_replay(
+    state: &mut PlayerState,
+    now: i64,
+    stage_id: &str,
+    battle_id: &str,
+    is_practice: bool,
+    ap_charged: i64,
+    ap_fail_return: i64,
+    practice_cost: i64,
+    login_time: i64,
+    squad: &Value,
+) -> Result<(), RuleError> {
+    apply_start(
+        state,
+        &StartWrites {
+            stage_id,
+            battle_id,
+            is_practice,
+            ap_charged,
+            ap_fail_return,
+            practice_cost,
+            login_time,
+            squad,
+            ts: now,
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// battleFinish
+// ---------------------------------------------------------------------------
+
+/// 失败结算把本关敌人写进 `dexNav.enemy.stage[stageId]`（参考实现失败分支）。
+fn write_dex_enemy(state: &mut PlayerState, stage_id: &str, enemies: Vec<Value>) -> Result<(), RuleError> {
+    let mut dex = match state.get(&["dexNav"]) {
+        Some(value) if value.is_object() => value,
+        _ => json!({}),
+    };
+    let dex_map = dex.as_object_mut().expect("dex object");
+    if !dex_map.get("enemy").map(Value::is_object).unwrap_or(false) {
+        dex_map.insert("enemy".to_string(), json!({ "enemies": {}, "stage": {} }));
+    }
+    let enemy = dex_map
+        .get_mut("enemy")
+        .and_then(Value::as_object_mut)
+        .expect("enemy object");
+    if !enemy.get("stage").map(Value::is_object).unwrap_or(false) {
+        enemy.insert("stage".to_string(), json!({}));
+    }
+    let stages = enemy
+        .get_mut("stage")
+        .and_then(Value::as_object_mut)
+        .expect("enemy stage object");
+    stages.insert(stage_id.to_string(), Value::Array(enemies));
+    state.set_value(&["dexNav"], dex)?;
+    Ok(())
+}
+
+/// 从解密后的战报里读战斗号 / 结算状态 / 击杀数。
+fn report_fields(report: &Value) -> (String, i64, i64) {
+    let battle_id = report
+        .get("battleId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let complete_state = report
+        .get("completeState")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let kills = report
+        .get("battleData")
+        .and_then(|value| value.get("stats"))
+        .and_then(|value| value.get("checkKilledCnt"))
+        .and_then(Value::as_i64)
+        .or_else(|| report.get("killCnt").and_then(Value::as_i64))
+        .unwrap_or(0)
+        .max(0);
+    (battle_id, complete_state, kills)
+}
+
+/// /campaignV2/battleFinish：解密战报并按 battleStart 凭证结算。
+pub fn battle_finish(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    data: &str,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
+    let empty = StandardBattleFinishOutcome::default();
+    let root = partition(state);
+    let Some(pending) = root.get(PENDING_BATTLE).cloned() else {
+        return Ok(empty);
+    };
+    let stage_id = pending
+        .get("stageId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let pending_battle = pending
+        .get("battleId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let login_time = pending
+        .get("loginTime")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(|| crate::tower::login_time_of(state));
+    let report = crate::tower::decrypt_battle_data(data, login_time)
+        .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
+    let (battle_id, complete_state, kills) = report_fields(&report);
+    if battle_id.is_empty() || battle_id != pending_battle {
+        return Ok(empty);
+    }
+    if pending.get("settled").and_then(Value::as_i64) == Some(1) {
+        return Ok(StandardBattleFinishOutcome {
+            result: 1,
+            ..Default::default()
+        });
+    }
+    let Some(package) = package else {
+        return Ok(empty);
+    };
+    let Some(stage) = resolve_stage(package, &stage_id) else {
+        return Ok(empty);
+    };
+    let is_practice = pending
+        .get("isPractice")
+        .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
+        .unwrap_or(false);
+    let ap_charged = pending
+        .get("apCharged")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let squad = pending.get("squad").cloned().unwrap_or(json!({}));
+    let mut root = root;
+    // 标记已结算：重复提交同一 battleId 由上方 settled 分支返回 result 1。
+    if let Some(map) = root.as_object_mut() {
+        if let Some(Value::Object(pending)) = map.get_mut(PENDING_BATTLE) {
+            pending.insert("settled".to_string(), json!(1));
+        }
+    }
+    let mut outcome = StandardBattleFinishOutcome {
+        applied: true,
+        result: 0,
+        stage_id: Some(stage.stage_id.clone()),
+        complete_state,
+        is_practice,
+        campaign: stage.is_campaign(),
+        kills,
+        squad: squad.clone(),
+        ..Default::default()
+    };
+    // —— 演习：只把关卡 state 0 → 1，不发奖、不返理智 ——
+    if is_practice {
+        let entry = stage_entry(&mut root, &stage.stage_id);
+        let state_before = get_i64_in(entry, "state");
+        if state_before == 0 {
+            set_i64_in(entry, "state", FAIL_STATE);
+            outcome.state_after = FAIL_STATE;
+        } else {
+            outcome.state_after = state_before;
+        }
+        outcome.changed = true;
+        store(state, root)?;
+        return Ok(outcome);
+    }
+    // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
+    if complete_state == FAIL_STATE {
+        let mut refund = stage.ap_fail_return;
+        let mut enemy_keys: Vec<Value> = report
+            .get("battleData")
+            .and_then(|value| value.get("stats"))
+            .and_then(|value| value.get("enemyList"))
+            .and_then(Value::as_object)
+            .map(|map| map.keys().cloned().map(Value::String).collect())
+            .unwrap_or_default();
+        let mut wrote_dex = false;
+        {
+            let entry = stage_entry(&mut root, &stage.stage_id);
+            let state_before = get_i64_in(entry, "state");
+            if state_before == 0 {
+                set_i64_in(entry, "state", FAIL_STATE);
+                outcome.state_after = FAIL_STATE;
+                wrote_dex = true;
+            } else {
+                outcome.state_after = state_before;
+            }
+            let no_cost = get_i64_in(entry, "noCostCnt");
+            if no_cost > 0 {
+                refund = stage.ap_cost;
+                let next = no_cost - 1;
+                set_i64_in(entry, "noCostCnt", next);
+                outcome.no_cost_cnt = Some(next);
+            }
+        }
+        if !wrote_dex {
+            enemy_keys.clear();
+        }
+        outcome.write_dex = wrote_dex;
+        outcome.enemies = enemy_keys
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        let refund = refund.max(0).min(ap_charged);
+        outcome.ap_fail_return = refund;
+        outcome.changed = true;
+        store(state, root)?;
+        if !enemy_keys.is_empty() {
+            write_dex_enemy(state, &stage.stage_id, enemy_keys)?;
+        }
+        if refund > 0 {
+            grant_ap(state, now, refund)?;
+        }
+        return Ok(outcome);
+    }
+    // —— 胜利（completeState 2/3/4）——
+    let (exp_scale, gold_scale) = match complete_state {
+        COMPLETE_STATE | COMPLETE_STATE_NEW => (1.2, 1.2),
+        2 => (1.0, 1.0),
+        _ => (0.0, 0.0),
+    };
+    let first_reward_bundles = stage.first_rewards.clone();
+    outcome.exp_scale = exp_scale;
+    outcome.gold_scale = gold_scale;
+    outcome.exp_gain = (stage.exp_gain as f64 * exp_scale).floor() as i64;
+    outcome.gold_gain = (stage.gold_gain as f64 * gold_scale).floor() as i64;
+    {
+        let entry = stage_entry(&mut root, &stage.stage_id);
+        let state_before = get_i64_in(entry, "state");
+        let first_clear = (state_before != COMPLETE_STATE && complete_state == COMPLETE_STATE)
+            || (state_before == COMPLETE_STATE && complete_state == COMPLETE_STATE_NEW);
+        outcome.first_clear = first_clear;
+        let state_after = if state_before != COMPLETE_STATE || complete_state == COMPLETE_STATE_NEW {
+            complete_state
+        } else {
+            state_before
+        };
+        outcome.state_after = state_after;
+        set_i64_in(entry, "state", state_after);
+        if complete_state == 2 || complete_state == COMPLETE_STATE {
+            let times = get_i64_in(entry, "completeTimes") + 1;
+            set_i64_in(entry, "completeTimes", times);
+            outcome.complete_times_delta = 1;
+        }
+    }
+    outcome.changed = true;
+    store(state, root)?;
+    if outcome.gold_gain > 0 {
+        let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
+        state.set_i64(&["status", "gold"], gold.saturating_add(outcome.gold_gain))?;
+        outcome.rewards.push(GrantedItem {
+            id: GOLD_ID.to_string(),
+            count: outcome.gold_gain,
+            ty: GOLD_TYPE.to_string(),
+        });
+    }
+    grant_player_exp(state, Some(package), outcome.exp_gain)?;
+    if outcome.first_clear && !first_reward_bundles.is_empty() {
+        outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
+    }
+    // 出战干员信赖：3 星按 CompleteFavor，普通通关按 PassFavor（缺省 ApCost）。
+    outcome.favor_gain = match complete_state {
+        COMPLETE_STATE => stage.complete_favor.max(0),
+        2 => stage.pass_favor.max(0),
+        _ => 0,
+    };
+    if outcome.favor_gain > 0 {
+        for inst in squad_inst_ids(&squad) {
+            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
+        }
+    }
+    // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
+    if stage.is_campaign() && complete_state >= 2 {
+        let gained = crate::campaign::accrue_kills(state, package, now, &stage.stage_id, kills)?;
+        outcome.campaign_gained = gained;
+        if gained > 0 {
+            grant_rewards(
+                state,
+                Some(package),
+                now,
+                &[RewardBundle::new(
+                    CAMPAIGN_DIAMOND_ID,
+                    gained,
+                    CAMPAIGN_DIAMOND_TYPE,
+                )],
+            )?;
+        }
+    }
+    Ok(outcome)
+}
+
+// ---------------------------------------------------------------------------
+// battleFinish 的 WAL 重放
+// ---------------------------------------------------------------------------
+
+/// battleFinish 的 WAL 重放：按 payload 复原关卡状态、返理智、经验/金币、首通奖励、
+/// 信赖与剿灭进度（经验曲线与剿灭表来自内容包；缺包时跳过对应发奖）。
+pub fn battle_finish_replay(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    replay: &FinishReplay<'_>,
+) -> Result<(), RuleError> {
+    let mut root = partition(state);
+    if let Some(map) = root.as_object_mut() {
+        if let Some(Value::Object(pending)) = map.get_mut(PENDING_BATTLE) {
+            pending.insert("settled".to_string(), json!(1));
+        }
+    }
+    if replay.is_practice {
+        let entry = stage_entry(&mut root, replay.stage_id);
+        let state_before = get_i64_in(entry, "state");
+        if state_before == 0 {
+            set_i64_in(entry, "state", FAIL_STATE);
+        }
+        store(state, root)?;
+        return Ok(());
+    }
+    {
+        let entry = stage_entry(&mut root, replay.stage_id);
+        set_i64_in(entry, "state", replay.state_after);
+        if replay.complete_times_delta != 0 {
+            let times = get_i64_in(entry, "completeTimes") + replay.complete_times_delta;
+            set_i64_in(entry, "completeTimes", times);
+        }
+        if let Some(next) = replay.no_cost_cnt {
+            set_i64_in(entry, "noCostCnt", next);
+        }
+    }
+    store(state, root)?;
+    if replay.write_dex && !replay.enemies.is_empty() {
+        let enemies: Vec<Value> = replay.enemies.iter().cloned().map(Value::String).collect();
+        write_dex_enemy(state, replay.stage_id, enemies)?;
+    }
+    if replay.ap_fail_return > 0 {
+        grant_ap(state, now, replay.ap_fail_return)?;
+    }
+    if replay.gold_gain > 0 {
+        let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
+        state.set_i64(&["status", "gold"], gold.saturating_add(replay.gold_gain))?;
+    }
+    grant_player_exp(state, package, replay.exp_gain)?;
+    if replay.first_clear && !replay.first_rewards.is_empty() {
+        grant_rewards(state, package, now, replay.first_rewards)?;
+    }
+    if replay.favor_gain > 0 {
+        for inst in squad_inst_ids(replay.squad) {
+            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
+        }
+    }
+    if replay.campaign && replay.complete_state >= 2 {
+        if let Some(package) = package {
+            let gained =
+                crate::campaign::accrue_kills(state, package, now, replay.stage_id, replay.kills)?;
+            if gained > 0 {
+                grant_rewards(
+                    state,
+                    Some(package),
+                    now,
+                    &[RewardBundle::new(
+                        CAMPAIGN_DIAMOND_ID,
+                        gained,
+                        CAMPAIGN_DIAMOND_TYPE,
+                    )],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

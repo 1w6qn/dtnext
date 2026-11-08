@@ -284,6 +284,48 @@ fn add_fee(root: &mut Value, gain: i64) -> i64 {
     added
 }
 
+/// 剿灭战斗结算：累计单次歼灭数、刷新委托任务、把击杀计入本周合成玉进度。
+///
+/// 参考实现 app/game/modules/campaignV2/accrue.ts 的 `accrueCampaignKills`：
+/// 每周上限 campaignTotalFee（缺省 1800），跨周先重置；击杀数同时写入
+/// `instances[stageId].maxKills`（取最大值）并触发委托任务 0→1 刷新。
+/// 返回实际计入本周进度（= 应发放 4003 合成玉）的数量，发放在调用方。
+pub fn accrue_kills(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage_id: &str,
+    kills: i64,
+) -> Result<i64, RuleError> {
+    let kills = kills.max(0);
+    let mut root = root_value(state);
+    let changed = ensure_week(&mut root, now);
+    {
+        let instances = objects(&mut root, "instances");
+        instances
+            .entry(stage_id.to_string())
+            .or_insert_with(|| json!({ "maxKills": 0, "rewardStatus": [] }));
+        let inst = instances
+            .get_mut(stage_id)
+            .and_then(Value::as_object_mut)
+            .expect("ensured campaign instance");
+        let recorded = inst.get("maxKills").and_then(Value::as_i64).unwrap_or(0);
+        if kills > recorded {
+            inst.insert("maxKills".to_string(), json!(kills));
+        }
+    }
+    let refreshed = refresh_missions(&mut root, package);
+    let gained = if kills > 0 {
+        add_fee(&mut root, kills)
+    } else {
+        0
+    };
+    if changed || refreshed || kills > 0 {
+        write_root(state, &root)?;
+    }
+    Ok(gained)
+}
+
 // ---------------------------------------------------------------------------
 // 端点实现
 // ---------------------------------------------------------------------------

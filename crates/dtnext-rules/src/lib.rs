@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod battle;
 pub mod campaign;
 pub mod char_growth;
 pub mod business_card;
@@ -72,6 +73,13 @@ pub use diy::{
     SavePresetOutcome,
 };
 pub use business_card::{edit_name_card, NameCardKind};
+pub use battle::{
+    battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
+    battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
+    resolve_stage as resolve_battle_stage, FinishReplay as StandardBattleFinishReplay,
+    StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
+    StartWrites as StandardBattleStartWrites,
+};
 pub use campaign::{battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome};
 pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
 pub use invite::{process_invite, switch_invite_accept};

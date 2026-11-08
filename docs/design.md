@@ -1643,6 +1643,40 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > battleStart 的凭证，测试时必须先 start 再 finish（伪造 isCheat 只能验证负例）；③ 首通奖励用真实存档验证前
 > 必须先清空 `trainingGround.stages`，否则七关全通、永远看不到 firstRewards。
 
+> **第七十八切片（campaignV2 战斗 2 端点，campaignV2 5/5，标准战斗内核）**：`/campaignV2/battleStart` 与
+> `/campaignV2/battleFinish` 是「通用标准战斗」的第一个落地实现（训练场是 context-only 族，不解密战报），
+> 关卡静态配置来自内容包 `stage_table.Stages`（ApCost/ApFailReturn/ExpGain/GoldGain/PassFavor/CompleteFavor/
+> PracticeTicketCost + `StageDropInfo.DisplayDetailRewards` 里 DropType∈{1,8} 的首通奖励，缺省回落到 ApCost）。
+> 规则层新建 `dtnext-rules/src/battle.rs`（类型统一加 `Standard` 前缀，避免与 `tower::BattleFinishOutcome` 等
+> 同名导出冲突）：battleStart 校验关卡收录、演习券与理智，`noCostCnt==1` / ApCost==0 / 演习都视为理智保护，
+> 扣 AP（或练习券）后 startTimes+1，并把战斗凭证写进 `dungeon.pendingBattle`
+> （`{stageId,battleId,isPractice,apCharged,apFailReturn,practiceCost,loginTime,squad,ts,settled:0}`）。
+> 参考实现把 BattleInfo 放在账号库 `battle_infos`，本仓没有独立账号库，沿用 tower/crisis 的 pendingBattle 先例
+> （客户端忽略未知附加键，WAL 可确定性重放）。battleFinish 用 AES-128-CBC 解密战报：
+> key = md5("pM6Umv*^hVQuB6t&" + battleStart 时刻的 loginTime)，载荷 hex 末尾 32 hex 是 IV，解出
+> battleId/completeState/`battleData.stats.checkKilledCnt`。无凭证或 battleId 不符回空壳（不发奖不写档）、
+> settled==1 重复提交回 result 1、解密失败回 400。失败(completeState 1)：state 0→1、写
+> `dexNav.enemy.stage[stageId]`（遭遇敌人键）、按 noCostCnt/ApFailReturn 返理智并封顶 apCharged；
+> 演习只把 state 0→1（不发奖不返理智）；胜利(2/3/4)：exp/gold 倍率 3|4→1.2、2→1.0，首通
+> （state!=3&&cs==3 或 state==3&&cs==4）发首通奖励，state 推进、completeTimes+1、出战干员 favorPoint
+> （cs3 用 CompleteFavor、cs2 用 PassFavor），经验按 `gamedata_const.PlayerExpMap` 升级并回满 maxAp；
+> 剿灭关（stage_id/zone_id 以 camp 开头，StageType 字段在此数据里为 null，不能依赖）把 kills 交给
+> `campaign::accrue_kills`（instances[stageId].maxKills、周额度 1800 封顶、missions 0→1）并发 4003 合成玉。
+> WAL：`OP_CAMPAIGN_V2_BATTLE_START=194`（payload 含凭证全字段）、`OP_CAMPAIGN_V2_BATTLE_FINISH=195`
+> （payload 含结算结果 + `enemies`/`writeDex`，否则重放无法复原 dexNav）。重放不查静态表、不解密战报。
+> 验证：真实存档种子（清空 main_00-01/main_01-01/camp_01 与 pendingBattle、ap 45、练习券 1，冻结 1760000000）
+> 115 项断言全绿；kill -9 后同 WAL 重启 `pending_records=28`、stderr 空，status/dungeon/campaignsV2/dexNav/troop
+> 五分区 sha `96a661fd…`（586,113 B）前后逐字节一致，重放后 9 项幂等全绿；release 延迟 battleStart
+> p50 15.93 / p95 22.06ms、battleFinish 13.64 / 27.20ms（×40）。契约 290 → **292** 端点、服务码覆盖 289 → **291/348**。
+> 取舍：① 概率掉落、unlockStages 解锁链、任务/勋章事件、悖论模拟（mem_ 密录）、apProtectZoneInfo 时段、
+> 战斗记录（hasBattleReplay）均未实现，首通只发 `DisplayDetailRewards` 里的必掉项；② 经验只做
+> PlayerExpMap 升级并回满理智，不推任务进度；③ 凭证单槽，连续两次 battleStart 覆盖旧凭证（旧 finish 回空）；
+> ④ 参考实现对未知关卡回 result 0 最小骨架，本仓统一按被拒 result 1 + 空 battleId（文档化偏离）。
+> 教训：① `dungeon` 是存档里最大的热分区（真实存档 1919 关），battleStart/Finish 整块读改写让延迟升到
+> 13–16ms p50，是常规端点的 5–10 倍；② WAL payload 必须携带所有派生状态（dexNav 的 enemies 与 writeDex），
+> 少一个字段重放就会丢数据；③ 解密 key 用的是 battleStart 落库的 loginTime 快照，不是进程当前 pushFlags.status，
+> 重启后必须从凭证取。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

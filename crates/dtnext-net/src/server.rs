@@ -4245,6 +4245,42 @@ async fn handle(
             };
             Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
         }
+        Handler::CampaignV2BattleStart => {
+            let Some(req) =
+                dtnext_contract::request::CampaignStartBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleStart {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
+                squad: req.squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CampaignV2BattleFinish => {
+            let Some(req) =
+                dtnext_contract::request::CampaignFinishBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleFinish {
+                uid: uid_for_shard,
+                now,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::TrainingGroundBattleStart => {
             let Some(req) =
                 dtnext_contract::request::TrainingCampStartBattleRequest::parse(&body).ok()

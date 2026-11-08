@@ -1155,5 +1155,9 @@ pub const OP_PAY_CONFIRM: u16 = 191;
 pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
 /// 模块 #25：/trainingGround/battleFinish（payload {stageId,first,items}）。
 pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
+/// /campaignV2/battleStart（通用战斗内核）。
+pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
+/// /campaignV2/battleFinish（通用战斗内核）。
+pub const OP_CAMPAIGN_V2_BATTLE_FINISH: u16 = 195;
 
 
