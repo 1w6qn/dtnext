@@ -96,6 +96,7 @@ use persist::{
     OP_FOOTBALL_BATTLE_START, OP_RUNE_BATTLE_FINISH, OP_RUNE_BATTLE_START,
     OP_VEC_BREAK_CHANGE_BUFF, OP_VEC_BREAK_DEFEND_FINISH, OP_VEC_BREAK_DEFEND_START,
     OP_VEC_BREAK_OFFENSE_FINISH, OP_VEC_BREAK_OFFENSE_START, OP_VEC_BREAK_SET_DEFEND,
+    OP_CHAR_BUILD_ADDON_FINISH, OP_CHAR_BUILD_ADDON_START,
     OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
     OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
     OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
@@ -1265,6 +1266,21 @@ pub enum ShardRequest {
     },
     /// 通用战斗内核：/quest/battleFinish（WAL op=197）。
     QuestBattleFinish {
+        uid: String,
+        now: i64,
+        data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /charBuild/addonStage/battleStart（WAL op=208；悖论模拟 mem_ 关卡）。
+    CharBuildAddonBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: Option<String>,
+        squad: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /charBuild/addonStage/battleFinish（WAL op=209）。
+    CharBuildAddonBattleFinish {
         uid: String,
         now: i64,
         data: Option<String>,
@@ -3531,6 +3547,20 @@ fn run_shard(
             }
             ShardRequest::QuestBattleFinish { uid, now, data, reply } => {
                 let out = worker.quest_battle_finish(&uid, now, data.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::CharBuildAddonBattleStart {
+                uid,
+                now,
+                stage_id,
+                squad,
+                reply,
+            } => {
+                let out = worker.char_build_addon_battle_start(&uid, now, stage_id.as_deref(), &squad);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CharBuildAddonBattleFinish { uid, now, data, reply } => {
+                let out = worker.char_build_addon_battle_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::QuestGetBattleReplay { uid, stage_id, reply } => {
@@ -8526,6 +8556,160 @@ impl ShardWorker {
         ))
     }
 
+    /// /charBuild/addonStage/battleStart（WAL op=208；开战成功才记）。
+    fn char_build_addon_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: Option<&str>,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let battle_id = training_battle_id(now, uid);
+        let mini = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::mini_battle_start(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                stage_id,
+                false,
+                squad,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if mini.wrote {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": &mini.outcome.stage_id,
+                "battleId": &mini.outcome.battle_id,
+                "isPractice": false,
+                "apCharged": mini.outcome.ap_charged,
+                "apFailReturn": mini.outcome.ap_fail_return,
+                "practiceCost": mini.outcome.practice_cost,
+                "loginTime": mini.outcome.login_time,
+                "squad": squad,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_CHAR_BUILD_ADDON_START, &payload);
+        }
+        let outcome = &mini.outcome;
+        let part = self.tower_part(uid);
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        tracing::info!(
+            stage_id = stage_id.unwrap_or(""),
+            result = outcome.result,
+            wrote = mini.wrote,
+            "charBuild addonStage battleStart"
+        );
+        Self::tower_bytes(response::char_build_addon_battle_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /charBuild/addonStage/battleFinish（WAL op=209；悖论模拟进度条目同帧记录）。
+    fn char_build_addon_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+        let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
+            return self.char_build_addon_battle_finish_shell(uid, 1);
+        };
+        let package = self.package.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome =
+                dtnext_rules::standard_battle_finish(&mut player.player, package.as_deref(), now, data)
+                    .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.applied {
+            let first_rewards: Vec<serde_json::Value> =
+                outcome.first_rewards.iter().map(|item| item.to_json()).collect();
+            let addon = outcome.addon.as_ref().map(|addon| {
+                serde_json::json!({
+                    "charId": &addon.char_id,
+                    "stageId": &addon.stage_id,
+                    "value": addon.value,
+                })
+            });
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": outcome.stage_id.clone().unwrap_or_default(),
+                "completeState": outcome.complete_state,
+                "isPractice": outcome.is_practice,
+                "campaign": outcome.campaign,
+                "apFailReturn": outcome.ap_fail_return,
+                "expGain": outcome.exp_gain,
+                "goldGain": outcome.gold_gain,
+                "firstClear": outcome.first_clear,
+                "stateAfter": outcome.state_after,
+                "completeTimesDelta": outcome.complete_times_delta,
+                "noCostCnt": outcome.no_cost_cnt,
+                "firstRewards": first_rewards,
+                "favorGain": outcome.favor_gain,
+                "squad": &outcome.squad,
+                "kills": outcome.kills,
+                "enemies": outcome.enemies,
+                "writeDex": outcome.write_dex,
+                "addon": addon,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_CHAR_BUILD_ADDON_FINISH, &payload);
+        }
+        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        tracing::info!(
+            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+            applied = outcome.applied,
+            result = outcome.result,
+            complete_state = outcome.complete_state,
+            "charBuild addonStage battleFinish"
+        );
+        Self::tower_bytes(response::char_build_addon_battle_finish_body(
+            outcome.result,
+            outcome.ap_fail_return,
+            &exp_scale,
+            &gold_scale,
+            &rewards,
+            &first_rewards,
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            part.as_bytes(),
+        ))
+    }
+
+    /// /charBuild/addonStage/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
+    fn char_build_addon_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::char_build_addon_battle_finish_body(
+            result,
+            0,
+            b"0",
+            b"0",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            part.as_bytes(),
+        ))
+    }
+
     /// /quest/getBattleReplay（只读，不写 WAL；缺省回空串）。
     fn quest_get_battle_replay(&mut self, uid: &str, stage_id: &str) -> ShardResult {
         let replay = {
@@ -11728,7 +11912,7 @@ fn apply_record(
             }
         }
         OP_CAMPAIGN_V2_BATTLE_START | OP_QUEST_BATTLE_START
-        | OP_FOOTBALL_BATTLE_START | OP_RUNE_BATTLE_START => {
+        | OP_FOOTBALL_BATTLE_START | OP_RUNE_BATTLE_START | OP_CHAR_BUILD_ADDON_START => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -11784,7 +11968,10 @@ fn apply_record(
                 );
             }
         }
-        OP_CAMPAIGN_V2_BATTLE_FINISH | OP_QUEST_BATTLE_FINISH | OP_RUNE_BATTLE_FINISH => {
+        OP_CAMPAIGN_V2_BATTLE_FINISH
+        | OP_QUEST_BATTLE_FINISH
+        | OP_RUNE_BATTLE_FINISH
+        | OP_CHAR_BUILD_ADDON_FINISH => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -11872,6 +12059,16 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
+            let addon = payload.get("addon").and_then(|value| {
+                let char_id = value.get("charId").and_then(serde_json::Value::as_str)?;
+                let stage_id = value.get("stageId").and_then(serde_json::Value::as_str)?;
+                let entry = value.get("value").cloned().unwrap_or(serde_json::Value::Null);
+                Some(dtnext_rules::ParadoxAddon {
+                    char_id: char_id.to_string(),
+                    stage_id: stage_id.to_string(),
+                    value: entry,
+                })
+            });
             let package = package.map(|value| &**value);
             if let Err(err) = dtnext_rules::standard_battle_finish_replay(
                 state,
@@ -11895,6 +12092,7 @@ fn apply_record(
                     kills,
                     enemies: &enemies,
                     write_dex,
+                    addon: addon.as_ref(),
                 },
             ) {
                 tracing::warn!(
@@ -12208,6 +12406,7 @@ fn apply_record(
                     kills,
                     enemies: &enemies,
                     write_dex,
+                    addon: None,
                 };
                 if let Err(err) = dtnext_rules::standard_battle_finish_replay(
                     state,

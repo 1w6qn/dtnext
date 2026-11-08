@@ -4280,6 +4280,45 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::CharBuildAddonBattleStart => {
+            let Some(req) =
+                dtnext_contract::request::AddonStageBattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CharBuildAddonBattleStart {
+                    uid: uid_for_shard,
+                    now,
+                    stage_id: Some(req.stage_id),
+                    squad: req.squad,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CharBuildAddonBattleFinish => {
+            let Some(req) =
+                dtnext_contract::request::AddonStageBattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CharBuildAddonBattleFinish {
+                    uid: uid_for_shard,
+                    now,
+                    data: req.data,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::QuestGetBattleReplay => {
             let Some(req) = dtnext_contract::request::GetBattleReplayRequest::parse(&body).ok()
             else {
