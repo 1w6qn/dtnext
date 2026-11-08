@@ -4149,3 +4149,48 @@ kill -9（Stop-Process -Force）后同 WAL 重启 → `pending_records=2`、stde
   文档里明确写出「宽松空操作」，避免后续读者以为账号闭环已实现。
 - **探针里的 WAL 快照要避开会写 WAL 的回归调用**：syncData 本身会记一条 WAL，于是快照必须在回归调用之后取，
   否则会把既有行为误判成 SDK 端点产生写入。
+
+## 第七十七切片：训练场 2 端点（trainingGround 2/2，首个战斗内核族端点）
+
+### 1. 验证环境
+- 真实存档种子 `tmp/tg-seed.json`（1,319,429 B）：把 `trainingGround.stages` 清空（真实存档七关全通，不清空看不到首通），
+  其余照抄；冻结时钟 1760000000，单分片，端口 8777（admin 8778）。
+- 配置 `tmp/tg-config.toml`：single uid/secret=1、snapshot 0、`log_dir=tmp/tg-log`、shop_path data/shop、
+  pay_orders_path tmp/tg-orders.json、内容包 hash `7b477ef3…`。
+- 启动日志确认 `trainingGround static tables loaded stages=7 reward="4003"`。
+- 探针 `tmp/tg-probe.mjs`（33 项）、`tmp/tg-replay-check.mjs`（8 项）、`tmp/tg-latency.mjs`（2 端点 ×40）。
+
+### 2. 运行时验证（33 项断言全绿）
+| 组 | 结果 |
+| --- | --- |
+| 基线 | 种子 `trainingGround.stages={}`、`status.diamondShard=1570` |
+| battleStart 负例 | `{}` → result 1 + battleId 空串；未知关卡 `ch_999` → result 1 + 空串；畸形 JSON → 400；无 secret → 401 |
+| battleStart 成功 | `ch_1` → result 0、battleId 为 UUID v4 形状、`apFailReturn/isApProtect=0`、两个 bool false；delta 带 `trainingGround.pendingBattle{stageId,battleId,ts=1760000000}` |
+| battleFinish 无上下文 | 缺 isCheat / 坏 base64 `"!!!"` / 错 battleId → 全部 200 + `firstRewards:[]`，且凭证保留 |
+| battleFinish 首通 | 正确 isCheat（battleData.isCheat 形状）→ `firstRewards=[{id:"4003",count:200,type:"DIAMOND_SHD"}]`、delta `status.diamondShard=1770`、`stages.ch_1={stageId,state:3,rts:1760000000}`、凭证被消费 |
+| 幂等 | 同 isCheat 再结算 → `firstRewards:[]` + 空 delta，diamondShard 不变 |
+| 连续开战 | ch_2 的 battleId 与 ch_1 不同；ch_2/ch_3 首通各 +200（2170）；ch_3 同时带扁平 isCheat 与 battleData 也能结算 |
+| 战报字段 | ch_4 带 `data:"unused-report"` 照样结算（context-only 不解密战报） |
+| 路由/负例 | `GET /trainingGround/battleStart` → 404；未知路径 → 404 |
+
+### 3. WAL 重放
+32 次请求后 kill -9（Stop-Process -Force）→ 同 WAL 重启：`pending_records=16`、stderr 0 字节。
+重放后训练场 + 合成玉快照 sha 与崩溃前一致（4 关 state=3、diamondShard=2170、pendingBattle 不存在），
+8 项幂等检查全绿（含重放后重结算不回退、还能继续开战 ch_5）。
+
+### 4. release 延迟（node fetch，每端点 40 次，冻结时钟）
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /trainingGround/battleStart（校验关卡 + 写凭证 + 拼骨架） | 0.92ms | 2.00ms | 2.63ms |
+| /trainingGround/battleFinish（解密 isCheat + 比对凭证 + 首通写状态/发奖） | 0.77ms | 0.96ms | 1.14ms |
+
+### 5. 教训
+- **关卡表不在 StageTable**：训练场关卡藏在 `story_review_meta_table.TrainingCampData.StageData`（dict 的 Key/Value 项），
+  按 `stage_table` 找会得到空表，端点会退化成「所有关卡被拒」。
+- **归属只能来自 battleStart 的凭证**：训练场结算请求与战报都没有 stageId，isCheat 只能解出 battleId；
+  测试伪造 isCheat 只能覆盖负例，正例必须先 start 再 finish。
+- **首通奖励要清空存档才看得见**：真实存档七关全通，不清空 `trainingGround.stages` 时 firstRewards 永远为空。
+- **byte string 之外还有「参考实现的形状分支」**：isCheat 有 `battleData.isCheat` 与扁平 `isCheat` 两种历史形状，
+  net 层要同时收（顶层优先，缺了再退回 battleData）；结算只解 battleId，不解战报（context-only 族）。
+- **战斗号不加密级随机也可以**：UUID v4 形状 + splitmix64 混洗（now/uid/进程内序号）足够避免多场战斗撞号；
+  冻结时钟下重启后可能重复，但凭证已被消费，旧 finish 仍按无凭证回空，不影响结算。

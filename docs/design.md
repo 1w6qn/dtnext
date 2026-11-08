@@ -1610,6 +1610,39 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > Rust 的 byte string（`br#…"#` 只允许 ASCII），要写 `r#"…"#.as_bytes()`；③ SDK 端点的 result 语义与传输层 4xx 分离：
 > 一律 HTTP 200 + result 码，401 只属于需要 secret 的端。
 
+> **第七十七切片（训练场 2 端点，trainingGround 2/2，首个战斗内核族端点）**：`/trainingGround/battleStart` 与
+> `/trainingGround/battleFinish` 是「活动战斗族」里第一个落地的端点对。关卡表不在 StageTable，而在
+> `story_review_meta_table.TrainingCampData.StageData`（`ch_1..ch_7` 七关，无 unlockCondition、无理智消耗、
+> 无掉落），首通奖励是 `TrainingCampData.Consts.RewardItem`（本仓数据 4003 合成玉 ×200，DIAMOND_SHD）。
+> 规则层新建 `dtnext-rules/src/training_ground.rs`：`TrainingGroundTables::load(&Package)` 解析关卡与奖励；
+> battleStart 只做「关卡是否收录」校验并写战斗凭证 `trainingGround.pendingBattle{stageId,battleId,ts}`，
+> 未收录/缺 stageId 回被拒骨架（`result:1`、`battleId:""`），成功回规范骨架
+> （`apFailReturn`/`isApProtect` 为 0、`inApProtectPeriod`/`notifyPowerScoreNotEnoughIfFailed` 为 false）
+> 并带 `playerDataDelta`。战斗号是 UUID v4 形状（32 hex 分 8-4-4-4-12 加连字符），由 `(now, uid,
+> 进程内递增序号)` 经 splitmix64 混洗生成——本仓没有 uuid crate，也不需要加密级随机，只需多场战斗不撞号。
+> battleFinish 只认 `battleData.isCheat`（兼容旧版扁平 `isCheat`）：base64 解码后每字节 −7 还原 battleId，
+> 与凭证比对（训练场结算请求与战报都没有 stageId，归属只能来自 battleStart 落库的凭证），命中后消费凭证，
+> 首通写 `stages[stageId]={stageId,state:3,rts:now}` 并发奖，重复通关幂等（空 firstRewards、不重复发奖）；
+> **不解密战报**——参考实现训练场属于 context-only 结算族（`battleData:false`），坏 data 不影响结算。
+> 无凭证/凭证不匹配/缺奖励配置一律回空 `firstRewards` 的空增且不写状态（参考实现缺奖励配置时同样留凭证不结算）。
+> WAL：`OP_TRAINING_GROUND_BATTLE_START=192`（payload `{stageId,battleId}`）、
+> `OP_TRAINING_GROUND_BATTLE_FINISH=193`（payload `{stageId,first,items}`）；被拒的开战与空结算不记 WAL。
+> 重放不查静态表：start 复原凭证、finish 按 payload 写 state 并发 items，保证快照丢失后重放结果确定。
+> 验证：真实存档种子（把 trainingGround.stages 清空以便观察首通，冻结 1760000000）33 项断言全绿——ch_1..ch_4
+> 首通各 +200 合成玉（status.diamondShard 1570→2170）、`state=3`/`rts=1760000000`、重复结算空增、
+> 错 battleId/坏 base64/缺 isCheat 回空且保留凭证、GET 与未知路径 404、无 secret 401；kill -9 后同 WAL 重启
+> `pending_records=16`、stderr 空，训练场 + 合成玉快照 sha 前后一致，重放后 8 项幂等全绿；release 延迟
+> battleStart p50 0.92 / p95 2.00ms、battleFinish 0.77 / 0.96ms（×40）。契约 288 → **290** 端点、服务码覆盖
+> 287 → **289/348**。
+> 取舍：① 参考实现把 BattleInfo 落在账号库 `battle_infos` 表，本仓没有独立账号库，凭证写进玩家存档
+> （客户端忽略未知附加键，WAL 可确定性重放），代价是 battleStart 的 delta 会把 `pendingBattle` 透给客户端；
+> ② 凭证是「单槽」的：连续两次 battleStart 会覆盖旧凭证，旧战斗的 finish 按不匹配回空（参考实现允许多条
+> BattleInfo 并存，本仓按单分片单玩家场景简化）；③ 战斗号不做持久去重（参考实现用 randomUUID），冻结时钟下
+> 重启后可能与历史凭证号相同——但凭证已被消费，旧 finish 仍按「无凭证」回空，不影响结算。
+> 教训：① 训练场表藏在 story_review_meta_table 里，按 StageTable 找关卡会得到空表；② 结算归属只能来自
+> battleStart 的凭证，测试时必须先 start 再 finish（伪造 isCheat 只能验证负例）；③ 首通奖励用真实存档验证前
+> 必须先清空 `trainingGround.stages`，否则七关全通、永远看不到 firstRewards。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

@@ -560,6 +560,10 @@ pub enum Handler {
     TowerSettleGame,
     /// `tower-sweep-game`
     TowerSweepGame,
+    /// `training-ground-battle-finish`
+    TrainingGroundBattleFinish,
+    /// `training-ground-battle-start`
+    TrainingGroundBattleStart,
     /// `user-auth`
     UserAuth,
     /// `user-authenticate-identity`
@@ -632,7 +636,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 288;
+pub const ENDPOINT_COUNT: usize = 290;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -899,6 +903,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/tower/seasonMissonsAward", path: "/tower/seasonMissonsAward", method: Method::Post, request: Some("ClimbTowerSeasonMissionAwardRequest"), response: "ClimbTowerSeasonMissionAwardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSeasonMissonsAward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/settleGame", path: "/tower/settleGame", method: Method::Post, request: Some("ClimbTowerSettleGameRequest"), response: "ClimbTowerSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSettleGame), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/sweepGame", path: "/tower/sweepGame", method: Method::Post, request: Some("ClimbTowerSweepRequest"), response: "ClimbTowerSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSweepGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/trainingGround/battleFinish", path: "/trainingGround/battleFinish", method: Method::Post, request: Some("TrainingCampBattleFinishRequest"), response: "TrainingCampBattleFinishResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TrainingGroundBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/trainingGround/battleStart", path: "/trainingGround/battleStart", method: Method::Post, request: Some("TrainingCampStartBattleRequest"), response: "TrainingCampStartBattleResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TrainingGroundBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/auth", path: "/user/auth", method: Method::Post, request: Some("UserAuthRequest"), response: "UserAuthResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuth), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/authenticateUserIdentity", path: "/user/authenticateUserIdentity", method: Method::Post, request: None, response: "UserAuthenticateIdentityResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuthenticateIdentity), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
@@ -1300,8 +1306,8 @@ pub mod surface {
         ServiceCode { code: "CLIMB_TOWER_SEASON_MISSION_AWARD", path: "/tower/seasonMissonsAward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CLIMB_TOWER_SETTLE_GAME", path: "/tower/settleGame", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CLIMB_TOWER_SWEEP", path: "/tower/sweepGame", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "BATTLE_FINISH_TRAINING_CAMP", path: "/trainingGround/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "BATTLE_START_TRAINING_CAMP", path: "/trainingGround/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "BATTLE_FINISH_TRAINING_CAMP", path: "/trainingGround/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "BATTLE_START_TRAINING_CAMP", path: "/trainingGround/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SDK_AUTH", path: "/user/auth", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SDK_USER_IDENTITY_AUTH", path: "/user/authenticateUserIdentity", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "BIND_NICKNAME", path: "/user/bindNickName", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -6335,6 +6341,46 @@ pub mod request {
         }
     }
 
+    /// /trainingGround/battleFinish 的请求体（TrainingCampBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TrainingCampBattleFinishRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+        pub is_cheat: Option<String>,
+        pub complete_time: Option<i64>,
+    }
+
+    impl TrainingCampBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+                is_cheat: body.string(&["isCheat"])?,
+                complete_time: body.i64(&["completeTime"])?,
+            })
+        }
+    }
+
+    /// /trainingGround/battleStart 的请求体（TrainingCampStartBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TrainingCampStartBattleRequest {
+        pub stage_id: Option<String>,
+    }
+
+    impl TrainingCampStartBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.string(&["stageId"])?,
+            })
+        }
+    }
+
     /// /user/auth 的请求体（UserAuthRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserAuthRequest {
@@ -8448,6 +8494,27 @@ pub mod response {
         ])
     }
 
+    /// /trainingGround/battleFinish 的响应体（成功状态 200）。
+    pub fn training_ground_battle_finish_body(first_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("firstRewards", Part::Json(first_rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /trainingGround/battleStart 的响应体（成功状态 200）。
+    pub fn training_ground_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/bindNickName 的响应体（成功状态 200）。
     pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8543,5 +8610,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 237;
+    pub const RESPONSE_COUNT: usize = 239;
 }

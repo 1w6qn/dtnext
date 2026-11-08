@@ -42,9 +42,13 @@ use tokio::sync::oneshot;
 /// 全进程共享的支付订单文件（spawn 时注入；WAL 重放用）。
 static PAY_ORDERS_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// 训练场战斗号在同一进程内递增，保证冻结时钟下多次开战不撞号。
+static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 use persist::{
     ColdStore, Record, Snapshot, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR,
     OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_PAY_CONFIRM,
+    OP_TRAINING_GROUND_BATTLE_FINISH, OP_TRAINING_GROUND_BATTLE_START,
     OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR, OP_DELETE_PRESET_QUEUE,
     OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
     OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
@@ -1732,6 +1736,21 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
+    /// 模块 #25：/trainingGround/battleStart（校验关卡并记录战斗凭证；WAL op=192）。
+    TrainingGroundBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #25：/trainingGround/battleFinish（按凭证结算首通；WAL op=193）。
+    TrainingGroundBattleFinish {
+        uid: String,
+        now: i64,
+        is_cheat: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -2035,6 +2054,20 @@ impl ShardRouter {
                 "recalRune static tables loaded"
             );
         }
+        let training_ground = Arc::new(
+            options
+                .package
+                .as_deref()
+                .map(dtnext_rules::TrainingGroundTables::load)
+                .unwrap_or_default(),
+        );
+        if training_ground.stage_count() > 0 {
+            tracing::info!(
+                stages = training_ground.stage_count(),
+                reward = training_ground.reward().map(|item| item.id.as_str()).unwrap_or(""),
+                "trainingGround static tables loaded"
+            );
+        }
         let mut handles = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
@@ -2050,6 +2083,7 @@ impl ShardRouter {
             let pay = pay.clone();
             let pay_orders_path = options.pay_orders_path.clone();
             let recal_rune = recal_rune.clone();
+            let training_ground = training_ground.clone();
             let shop_free_cash = options.shop_free_cash;
             let max_players = options.max_players_per_shard.max(1);
             let snapshot_interval_ms = options.snapshot_interval_ms;
@@ -2071,7 +2105,8 @@ impl ShardRouter {
                         pay,
                         pay_orders_path,
                         recal_rune,
-                        shop_free_cash,
+                        shop_free_cash,                        training_ground,
+
                         max_players,
                         snapshot_interval_ms,
                         specialization_time_zero,
@@ -2170,7 +2205,8 @@ fn run_shard(
     pay: Option<Arc<dtnext_rules::PayTables>>,
     pay_orders_path: Option<PathBuf>,
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-    shop_free_cash: bool,
+    shop_free_cash: bool,    training_ground: Arc<dtnext_rules::TrainingGroundTables>,
+
     max_players: usize,
     snapshot_interval_ms: u64,
     specialization_time_zero: bool,
@@ -2186,7 +2222,8 @@ fn run_shard(
         pay,
         pay_orders_path,
         recal_rune,
-        shop_free_cash,
+        shop_free_cash,        training_ground,
+
         max_players,
         log_dir.as_deref(),
         id,
@@ -3928,6 +3965,24 @@ fn run_shard(
                 let out = worker.pay_confirm_order(&uid, now, &order_id);
                 let _ = reply.send(out);
             }
+            ShardRequest::TrainingGroundBattleStart {
+                uid,
+                now,
+                stage_id,
+                reply,
+            } => {
+                let out = worker.training_ground_battle_start(&uid, now, stage_id.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::TrainingGroundBattleFinish {
+                uid,
+                now,
+                is_cheat,
+                reply,
+            } => {
+                let out = worker.training_ground_battle_finish(&uid, now, is_cheat.as_deref());
+                let _ = reply.send(out);
+            }
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
@@ -3965,7 +4020,9 @@ struct ShardWorker {
     pay_orders_path: Option<PathBuf>,
     /// 重构符文静态表（内容包 crisis_v2_table 的 RecalRuneData）；缺包时为空表。
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-    /// 是否允许现金商品直接发货（默认 false）。
+    /// 是否允许现金商品直接发货（默认 false）。    /// 训练场静态表（内容包 story_review_meta_table 的 TrainingCampData）；缺包时为空表。
+    training_ground: Arc<dtnext_rules::TrainingGroundTables>,
+
     shop_free_cash: bool,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
@@ -4019,7 +4076,8 @@ impl ShardWorker {
         pay: Option<Arc<dtnext_rules::PayTables>>,
         pay_orders_path: Option<PathBuf>,
         recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-        shop_free_cash: bool,
+        shop_free_cash: bool,        training_ground: Arc<dtnext_rules::TrainingGroundTables>,
+
         max_players: usize,
         log_dir: Option<&std::path::Path>,
         shard_id: usize,
@@ -4095,7 +4153,8 @@ impl ShardWorker {
             pay,
             pay_orders_path,
             recal_rune,
-            manufact_formulas,
+            manufact_formulas,            training_ground,
+
             workshop_formulas,
             workshop_bonus,
             item_catalog,
@@ -7868,6 +7927,91 @@ impl ShardWorker {
         ))
     }
 
+    /// 模块 #25：/trainingGround/battleStart（WAL op=192；被拒不记）。
+    fn training_ground_battle_start(&mut self, uid: &str, now: i64, stage_id: Option<&str>) -> ShardResult {
+        let tables = self.training_ground.clone();
+        let battle_id = training_battle_id(now, uid);
+        let started = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::training_ground_battle_start(
+                &mut player.player,
+                &tables,
+                now,
+                stage_id,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if started.result == 0 {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": stage_id.unwrap_or(""),
+                "battleId": &started.battle_id,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TRAINING_GROUND_BATTLE_START, &payload);
+        }
+        let part = self.tower_part(uid);
+        tracing::info!(
+            stage_id = stage_id.unwrap_or(""),
+            result = started.result,
+            "trainingGround battleStart"
+        );
+        let battle_id = serde_json::to_vec(&started.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::training_ground_battle_start_body(
+            started.result,
+            &battle_id,
+            0,
+            0,
+            false,
+            false,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 模块 #25：/trainingGround/battleFinish（WAL op=193；只在命中凭证时记）。
+    fn training_ground_battle_finish(
+        &mut self,
+        uid: &str,
+        now: i64,
+        is_cheat: Option<&str>,
+    ) -> ShardResult {
+        let tables = self.training_ground.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = dtnext_rules::training_ground_battle_finish(
+                &mut player.player,
+                &tables,
+                is_cheat,
+                now,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.applied {
+            let items: Vec<serde_json::Value> =
+                outcome.items.iter().map(|item| item.to_json()).collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": outcome.stage_id.clone().unwrap_or_default(),
+                "first": outcome.first,
+                "items": items,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_TRAINING_GROUND_BATTLE_FINISH, &payload);
+        }
+        let items = Self::granted_items_json(&outcome.items)?;
+        tracing::info!(
+            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+            first = outcome.first,
+            applied = outcome.applied,
+            "trainingGround battleFinish"
+        );
+        Self::tower_bytes(response::training_ground_battle_finish_body(
+            &items,
+            part.as_bytes(),
+        ))
+    }
+
     /// 模块 #22：/recalRune/battleStart（WAL op=186）。
     fn recal_rune_battle_start(
         &mut self,
@@ -10243,6 +10387,64 @@ fn apply_record(
                     error = %err,
                     "replay pay confirm failed"
                 ),
+            }
+        }
+        OP_TRAINING_GROUND_BATTLE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let battle_id = payload
+                .get("battleId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::training_ground_battle_start_replay(
+                state,
+                record.ts,
+                stage_id,
+                battle_id,
+            ) {
+                tracing::warn!(error = %err, "replay trainingGround battleStart failed");
+            }
+        }
+        OP_TRAINING_GROUND_BATTLE_FINISH => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let first = payload
+                .get("first")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let items: Vec<dtnext_rules::RewardBundle> = payload
+                .get("items")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|item| {
+                            Some(dtnext_rules::RewardBundle::new(
+                                item.get("id")?.as_str()?,
+                                item.get("count")?.as_i64()?,
+                                item.get("type")?.as_str()?,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::training_ground_battle_finish_replay(
+                state,
+                record.ts,
+                stage_id,
+                first,
+                &items,
+            ) {
+                tracing::warn!(error = %err, "replay trainingGround battleFinish failed");
             }
         }
         OP_USE_ITEM => {
@@ -16808,6 +17010,35 @@ fn delta_part(json: &str) -> Option<String> {
     json.strip_prefix(PREFIX)?
         .strip_suffix("}}")
         .map(|inner| inner.to_string())
+}
+
+/// 生成 UUID v4 形状的战斗号（32 hex；无 uuid crate，now/uid/进程内序号混洗）。
+fn training_battle_id(now: i64, uid: &str) -> String {
+    use std::sync::atomic::Ordering;
+    let seq = TRAINING_BATTLE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut hasher = DefaultHasher::new();
+    (now, uid, seq).hash(&mut hasher);
+    let mut state = hasher.finish();
+    let mut digits: Vec<char> = Vec::with_capacity(32);
+    for _ in 0..32 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        digits.push(char::from_digit((z >> 60) as u32, 16).unwrap_or('0'));
+    }
+    digits[12] = '4';
+    digits[16] = '8';
+    let text: String = digits.into_iter().collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &text[0..8],
+        &text[8..12],
+        &text[12..16],
+        &text[16..20],
+        &text[20..32],
+    )
 }
 
 fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
