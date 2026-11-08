@@ -4317,3 +4317,60 @@ status/dungeon/dexNav/troop 四分区 canonical JSON 的 sha `74a3046d8e6185cd�
   apCharged=0 时返还恒 0，会让"返理智"断言假绿；改用 noCostCnt=0 的 main_02-03 才能观察到 12 点返还。
 - **回放存储也是游客数据**：参考实现写账号库、本仓写玩家分区，两者都要在 WAL 重放里能复原（本切片 payload 直接
   带 stageId+battleReplay，不重新解密战报）。
+
+## 第八十切片：活动小游戏战斗 4 端点 + 符文战斗 2 端点（activity 7/13、rune 2/2）
+
+### 环境与规模
+
+- 真实存档种子（清空 main_00-01 / main_01-01 与 dungeon.pendingBattle、lastBattle，status.ap=45）、真实内容包
+  `7b477ef3…`、冻结时钟 1760000000、单分片、端口 8779/8780，release 构建。
+- 新增 6 个端点：arcade battleStart/battleFinish、football battleStart/battleFinish、rune battleStart/battleFinish；
+  规则层只新增 `minimal_battle_start` 与 `mini_battle_start`（后者返回 `wrote` 决定是否记 WAL），其余全部复用
+  第七十八切片的 `battle_start`/`battle_finish`。WAL 新增 op=199（football start）、200（rune start）、201（rune finish）；
+  arcade 两个端点与 football finish 都不写档，因此不记 WAL。
+- 契约 296 → 302 端点、服务码覆盖 295 → 301/348、type mappings 348；`scripts/contract.ps1 -Check` 一致；
+  `cargo build --workspace --all-targets` exit 0、0 warning。
+
+### 验证结果（108 项断言 + 18 项重放后幂等）
+
+| 分组 | 观察值 |
+| --- | --- |
+| arcade 开战 | result 0、battleId UUID v4 形状、apFailReturn 0、isApProtect 0、inApProtectPeriod false、两次开战号不同；不写 pendingBattle |
+| arcade 结算 | 响应只有 `playerDataDelta` 键、modified/deleted 为空对象；AP/exp/gold 不变 |
+| football 开战 | stageId=act1football_01 命中 → result 0、apCharged 0、pendingBattle{stageId,battleId,isPractice:false,apCharged:0,loginTime}、AP 45 不变 |
+| football 结算 | 固定响应：result 0 / apFailReturn 0 / expScale 0 / goldScale 0 / rewards [] / firstRewards [] / enemyScore 0 / selfScore 99 / isNewRecord true / milestone 0 / suggestFriend false；modified/deleted 为空；重复提交仍 result 0、pendingBattle 不 settled |
+| football 未知关卡 | result 0 + 新 battleId，不覆盖已有 pendingBattle |
+| rune 未知关卡 | result 0 + UUID、AP 不变、pendingBattle 不变 |
+| rune main_00-01 | 开战 result 0、AP 45→39（apCharged 6）、pendingBattle.stageId=main_00-01；三星结算 result 0、expScale/goldScale 1.2、rewards 4001×72、首通奖励非空、delta dungeon.stages state 3 / status.exp 14936 / gold 5729578；sync 后 exp+72、gold+72、completeTimes 1 |
+| rune 重复/空数据 | 重复同一战报 result 1；缺 data result 1；坏 data `zz` → 400 |
+| rune main_01-01 二星 | result 0、expScale 1.0、state 2 |
+| 负例 | 三族 bad JSON → 400、无 secret → 401 |
+
+- kill -9（Stop-Process -Force）后同 WAL 重启：`pending_records=18`、stderr 0 字节；
+  status/dungeon/dexNav/troop 四分区 sha `c1be1a3f…`（583,607 B）前后逐字节一致；
+  重放后 18 项幂等检查全绿（关卡 state/completeTimes、pendingBattle settled、空数据 result 1、坏 data 400、
+  football 固定响应、arcade 增量、AP/exp/gold 不变）。
+
+### release 延迟（node fetch × 40，ms）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /activity/arcade/battleStart | 1.13 | 2.54 | 27.51（首次冷启动） |
+| /activity/arcade/battleFinish | 0.44 | 0.69 | 0.70 |
+| /activity/football/battleStart | 20.55 | 31.10 | 33.66 |
+| /activity/football/battleFinish | 0.52 | 1.00 | 1.13 |
+| /rune/battleStart（未知关卡，最小兜底） | 0.89 | 2.29 | 3.03 |
+| /rune/battleFinish（空壳） | 0.53 | 1.04 | 1.27 |
+
+football battleStart 与 campaignV2/quest 同源：标准内核落 `dungeon.pendingBattle` 会整块读改写 dungeon 分区
+（真实存档 1919+ 关卡），是大头；纯只读/空壳路径都在 1ms 量级。
+
+### 教训
+
+1. "复用战斗内核"不等于"全部走结算"：同一 activity 家族里 arcade 与 football 的结算都是无状态固定响应，
+   照抄 campaignV2 的 `battle_finish` 会把关卡 state/completeTimes 写脏。
+2. 最小开战响应必须带 `wrote=false`，否则 WAL 会记一条没有凭证的 start，重放时找不到 BattleInfo。
+3. football battleStart 即使 ApCost=0 也会创建 `state:0` 的关卡项（标准内核 defaultStageState），
+   断言"没建关卡项"会误判成 bug（本次探针首轮即如此）。
+4. delta 里的数值是修改键的**绝对值**（status.exp=14936 而不是 +72），做断言要去 sync 里读相对变化。
+5. `MiniBattleStart` 的 move 语义：move 出 `outcome` 后 `wrote`（Copy 字段）仍可读，但别整体 move 后再借。

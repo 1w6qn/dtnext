@@ -40,6 +40,14 @@ pub enum Handler {
     SyncPushMessage,
     /// `sync-status`
     SyncStatus,
+    /// `activity-arcade-battle-finish`
+    ActivityArcadeBattleFinish,
+    /// `activity-arcade-battle-start`
+    ActivityArcadeBattleStart,
+    /// `activity-football-battle-finish`
+    ActivityFootballBattleFinish,
+    /// `activity-football-battle-start`
+    ActivityFootballBattleStart,
     /// `activity-get-chain-log-in-final-rewards`
     ActivityGetChainLogInFinalRewards,
     /// `activity-get-chain-log-in-reward`
@@ -432,6 +440,10 @@ pub enum Handler {
     RetroTrailReward,
     /// `retro-unlock-block`
     RetroUnlockBlock,
+    /// `rune-battle-finish`
+    RuneBattleFinish,
+    /// `rune-battle-start`
+    RuneBattleStart,
     /// `set-low-power`
     SetLowPower,
     /// `shop-buy-cash-good`
@@ -648,13 +660,17 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 296;
+pub const ENDPOINT_COUNT: usize = 302;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
     Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "SyncDataResponse", envelope: EnvelopeKind::Init, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncData), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ActivityMiniBattleFinishRequest"), response: "ActivityMiniBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/arcade/battleStart", path: "/activity/arcade/battleStart", method: Method::Post, request: Some("ActivityMiniBattleStartRequest"), response: "ActivityMiniBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/football/battleFinish", path: "/activity/football/battleFinish", method: Method::Post, request: Some("FootballBattleFinishRequest"), response: "FootballBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/football/battleStart", path: "/activity/football/battleStart", method: Method::Post, request: Some("FootballBattleStartRequest"), response: "FootballBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getChainLogInFinalRewards", path: "/activity/getChainLogInFinalRewards", method: Method::Post, request: Some("GetChainLogInFinalRewardsRequest"), response: "GetChainLogInFinalRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInFinalRewards), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getChainLogInReward", path: "/activity/getChainLogInReward", method: Method::Post, request: Some("GetChainLogInRewardRequest"), response: "GetChainLogInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetOpenServerCheckInReward), auth: true, client_surface: true, client_types: false },
@@ -851,6 +867,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/retro/getRetroPassReward", path: "/retro/getRetroPassReward", method: Method::Post, request: Some("RetroGetPassRewardRequest"), response: "RetroGetPassRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroPassReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/retro/getRetroTrailReward", path: "/retro/getRetroTrailReward", method: Method::Post, request: Some("RetroTrailRewardRequest"), response: "RetroTrailRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroTrailReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/retro/unlockRetroBlock", path: "/retro/unlockRetroBlock", method: Method::Post, request: Some("RetroUnlockRetroBlockRequest"), response: "RetroUnlockRetroBlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroUnlockBlock), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/shop/buyCashGood", path: "/shop/buyCashGood", method: Method::Post, request: Some("BuyCashGoodRequest"), response: "BuyCashGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyCashGood), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/shop/buyClassicGood", path: "/shop/buyClassicGood", method: Method::Post, request: Some("BuyClassicGoodRequest"), response: "BuyClassicGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopBuyClassicGood), auth: true, client_surface: true, client_types: true },
@@ -1006,10 +1024,10 @@ pub mod surface {
         ServiceCode { code: "SYNC_DATA", path: "/account/syncData", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SYNC_PUSH_MSG", path: "/account/syncPushMessage", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SYNC_STATUS", path: "/account/syncStatus", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "ARCADE_BATTLE_FINISH", path: "/activity/arcade/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "ARCADE_BATTLE_START", path: "/activity/arcade/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
-        ServiceCode { code: "ACT_FOOTBALL_BATTLE_FINISH", path: "/activity/football/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ACT_FOOTBALL_BATTLE_START", path: "/activity/football/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "ARCADE_BATTLE_FINISH", path: "/activity/arcade/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "ARCADE_BATTLE_START", path: "/activity/arcade/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "ACT_FOOTBALL_BATTLE_FINISH", path: "/activity/football/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_FOOTBALL_BATTLE_START", path: "/activity/football/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "ACTIVITY_CHAINFINAL", path: "/activity/getChainLogInFinalRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACTIVITY_CHAIN", path: "/activity/getChainLogInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACTIVITY_CHECKIN", path: "/activity/getOpenServerCheckInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1252,8 +1270,8 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_USE_STASHED_TICKET", path: "/rlv2/useStashedTicket", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_CHOICE", path: "/roguelike/chooseInitialScene", kind: MatchKind::Missing, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_UPGRADE_CHAR", path: "/roguelike/upgradeChar", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "RUNE_BATTLE_FINISH", path: "/rune/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "RUNE_BATTLE_START", path: "/rune/battleStart", kind: MatchKind::Exact, refs: 1, implemented: false },
+        ServiceCode { code: "RUNE_BATTLE_FINISH", path: "/rune/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "RUNE_BATTLE_START", path: "/rune/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SET_LOW_POWER", path: "/setting/perf/setLowPower", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SHOP_BUY_CASH_GOOD", path: "/shop/buyCashGood", kind: MatchKind::Segment, refs: 1, implemented: true },
         ServiceCode { code: "SHOP_BUY_CLASSIC_GOOD", path: "/shop/buyClassicGood", kind: MatchKind::Segment, refs: 2, implemented: true },
@@ -1852,6 +1870,85 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
+            })
+        }
+    }
+
+    /// /activity/arcade/battleFinish 的请求体（ActivityMiniBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityMiniBattleFinishRequest {
+    }
+
+    impl ActivityMiniBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /activity/arcade/battleStart 的请求体（ActivityMiniBattleStartRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityMiniBattleStartRequest {
+        pub activity_id: Option<String>,
+        pub stage_id: Option<String>,
+        pub squad: serde_json::Value,
+    }
+
+    impl ActivityMiniBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.string(&["activityId"])?,
+                stage_id: body.string(&["stageId"])?,
+                squad: body.json(&["squad"])?,
+            })
+        }
+    }
+
+    /// /activity/football/battleFinish 的请求体（FootballBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct FootballBattleFinishRequest {
+        pub activity_id: Option<String>,
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl FootballBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.string(&["activityId"])?,
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /activity/football/battleStart 的请求体（FootballBattleStartRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct FootballBattleStartRequest {
+        pub activity_id: Option<String>,
+        pub stage_id: Option<String>,
+        pub squad: serde_json::Value,
+        pub assist_friend: serde_json::Value,
+    }
+
+    impl FootballBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.string(&["activityId"])?,
+                stage_id: body.string(&["stageId"])?,
+                squad: body.json(&["squad"])?,
+                assist_friend: body.json(&["assistFriend"])?,
             })
         }
     }
@@ -5288,6 +5385,58 @@ pub mod request {
         }
     }
 
+    /// /rune/battleFinish 的请求体（RuneFinishBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RuneFinishBattleRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+        pub battle_log: Option<String>,
+    }
+
+    impl RuneFinishBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+                battle_log: body.string(&["battleLog"])?,
+            })
+        }
+    }
+
+    /// /rune/battleStart 的请求体（RuneStartBattleRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RuneStartBattleRequest {
+        pub use_practice_ticket: Option<bool>,
+        pub stage_id: Option<String>,
+        pub squad: serde_json::Value,
+        pub assist_friend: serde_json::Value,
+        pub is_replay: Option<i64>,
+        pub start_ts: Option<i64>,
+        pub rune: Option<Vec<String>>,
+        pub is_practice: Option<i64>,
+    }
+
+    impl RuneStartBattleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                use_practice_ticket: body.bool(&["usePracticeTicket"])?,
+                stage_id: body.string(&["stageId"])?,
+                squad: body.json(&["squad"])?,
+                assist_friend: body.json(&["assistFriend"])?,
+                is_replay: body.i64(&["isReplay"])?,
+                start_ts: body.i64(&["startTs"])?,
+                rune: body.string_list(&["rune"])?,
+                is_practice: body.i64(&["isPractice"])?,
+            })
+        }
+    }
+
     /// /setting/perf/setLowPower 的请求体（SetLowPowerRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetLowPowerRequest {
@@ -6871,6 +7020,64 @@ pub mod response {
         ])
     }
 
+    /// /activity/arcade/battleFinish 的响应体（成功状态 200）。
+    pub fn activity_arcade_battle_finish_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arcade/battleStart 的响应体（成功状态 200）。
+    pub fn activity_arcade_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/football/battleFinish 的响应体（成功状态 200）。
+    pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("expScale", Part::Json(exp_scale)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("rewards", Part::Json(rewards)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("pryResult", Part::Json(pry_result)),
+            ("enemyScore", Part::I64(enemy_score)),
+            ("selfScore", Part::I64(self_score)),
+            ("isNewRecord", Part::Bool(is_new_record)),
+            ("milestoneBefore", Part::I64(milestone_before)),
+            ("milestoneAdd", Part::I64(milestone_add)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/football/battleStart 的响应体（成功状态 200）。
+    pub fn activity_football_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/getChainLogInFinalRewards 的响应体（成功状态 200）。
     pub fn activity_get_chain_log_in_final_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8354,6 +8561,43 @@ pub mod response {
         ])
     }
 
+    /// /rune/battleFinish 的响应体（成功状态 200）。
+    pub fn rune_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, from: i64, to: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("score", Part::I64(score)),
+            ("from", Part::I64(from)),
+            ("to", Part::I64(to)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rune/battleStart 的响应体（成功状态 200）。
+    pub fn rune_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /setting/perf/setLowPower 的响应体（成功状态 200）。
     pub fn set_low_power_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -8851,5 +9095,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 245;
+    pub const RESPONSE_COUNT: usize = 251;
 }
