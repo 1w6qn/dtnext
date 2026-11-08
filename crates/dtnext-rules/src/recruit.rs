@@ -735,7 +735,8 @@ pub fn refresh_normal_tags(
             let current = state
                 .get_i64(&["building", "rooms", "HIRE", room.as_str(), "refreshCount"])
                 .or_else(|| {
-                    state.get_i64(&["building", "rooms", "HIRE", room.as_str(), "refreshStock"])
+                    // 旧存档的刷新次数兼容字段（已迁进 dnExt）。
+                    crate::ext::ext_get_i64(state, &["building", "hireRefresh", room.as_str()])
                 })
                 .unwrap_or(0);
             if current <= 0 {
@@ -756,10 +757,7 @@ pub fn refresh_normal_tags(
         &["building", "rooms", "HIRE", room.as_str(), "refreshCount"],
         next_stock,
     )?;
-    state.set_i64(
-        &["building", "rooms", "HIRE", room.as_str(), "refreshStock"],
-        next_stock,
-    )?;
+
     let tags = tags_or_random(tags, package);
     write_slot_value(state, slot_id, "tags", json!(tags))?;
     Ok(RefreshOutcome {

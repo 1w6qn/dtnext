@@ -167,6 +167,46 @@ pub fn migrate(state: &mut PlayerState) -> usize {
             moved += 1;
         }
     }
+    // 会客室当日接收计次（旧版塞在 building.rooms.MEETING.<slot>.clueReceiveCount；客户端契约里没有）。
+    if let Some(Value::Object(meeting)) = state.get(&["building", "rooms", "MEETING"]) {
+        for slot in meeting.keys() {
+            let from = ["building", "rooms", "MEETING", slot.as_str(), "clueReceiveCount"];
+            let to = ["clue", "receiveCount", slot.as_str()];
+            if move_value(state, &from, &to) {
+                moved += 1;
+            }
+        }
+    }
+    // 招募刷新次数的旧兼容字段（旧版同时写 refreshCount 与 refreshStock）。
+    if let Some(Value::Object(hire)) = state.get(&["building", "rooms", "HIRE"]) {
+        for slot in hire.keys() {
+            let from = ["building", "rooms", "HIRE", slot.as_str(), "refreshStock"];
+            let to = ["building", "hireRefresh", slot.as_str()];
+            if move_value(state, &from, &to) {
+                moved += 1;
+            }
+        }
+    }
+    // 训练室时长上限（旧版塞在 building.rooms.TRAINING.<slot>.trainee.maxPoint）。
+    if let Some(Value::Object(training)) = state.get(&["building", "rooms", "TRAINING"]) {
+        for slot in training.keys() {
+            let from = ["building", "rooms", "TRAINING", slot.as_str(), "trainee", "maxPoint"];
+            let to = ["building", "trainingMaxPoint", slot.as_str()];
+            if move_value(state, &from, &to) {
+                moved += 1;
+            }
+        }
+    }
+    // 干员信赖结算基准时间（旧版塞在 building.chars.<inst>.lastFavorAddTime）。
+    if let Some(Value::Object(chars)) = state.get(&["building", "chars"]) {
+        for inst in chars.keys() {
+            let from = ["building", "chars", inst.as_str(), "lastFavorAddTime"];
+            let to = ["building", "favor", inst.as_str()];
+            if move_value(state, &from, &to) {
+                moved += 1;
+            }
+        }
+    }
     // 开放服务器每日刷新标记。
     if move_value(
         state,

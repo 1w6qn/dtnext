@@ -200,10 +200,14 @@ fn accrue_favor(
     for inst in targets {
         let inst_key = inst.to_string();
         let inst_str = inst_key.as_str();
-        // 读旧基准并刷新 lastFavorAddTime；None = 不在 building.chars。
-        let Some((last, _)) = player.favor_stamp(inst_str, ts_f) else {
+        // 读旧基准并刷新 lastFavorAddTime（存在 dnExt.building.favor.<inst>）；不在 building.chars 则跳过。
+        if !player.contains(&["building", "chars", inst_str]) {
             continue;
-        };
+        }
+        let last = crate::ext::ext_get(player, &["building", "favor", inst_str])
+            .and_then(|value| value.as_f64())
+            .unwrap_or(ts_f);
+        crate::ext::ext_set(player, &["building", "favor", inst_str], Value::from(ts_f))?;
         let elapsed = ts_f - last;
         if elapsed <= 0.0 {
             continue;
@@ -280,9 +284,9 @@ pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccr
             .and_then(number_f64)
             .unwrap_or(0.0);
         let after = before + elapsed * speed;
-        let max_point = trainee
-            .get("maxPoint")
-            .and_then(number_f64)
+        // 训练时长上限存在 dnExt（旧版写在 trainee.maxPoint，客户端契约里没有）。
+        let max_point = crate::ext::ext_get(player, &["building", "trainingMaxPoint", slot_id.as_str()])
+            .and_then(|value| value.as_f64())
             .unwrap_or(0.0);
         let completed = max_point > 0.0 && after >= max_point;
         // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。

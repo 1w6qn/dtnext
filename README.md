@@ -283,8 +283,12 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   `dtnext-rules/src/ext.rs::migrate` 在物化时把旧键搬到 `dnExt` 后删除（幂等）。实测注入 18 个旧扩展键 → 启动日志
   `migrated legacy extension keys into dnExt keys=18`，首个 syncData 深度扫描无任何旧键、无 `dnExt`；
   迁移后的 `getBattleReplay` 立即可读、覆盖写后再读一致；crisis/recalRune/vecBreak 的迁移凭证可被各自结算端点消费；
-  kill -9 重启后 `getBattleReplay` 仍返回（证明 `dnExt` 已落 state.redb 并能回读）。仍留在 playerData 的 4 个嵌套
-  building 字段（`lastFavorAddTime`/`clueReceiveCount`/`refreshStock`/`trainee.maxPoint`）留到后续切片（在 accrue 热路径上）。
+  kill -9 重启后 `getBattleReplay` 仍返回（证明 `dnExt` 已落 state.redb 并能回读）。嵌套在 building 里的 4 个扩展字段
+  （`chars[].lastFavorAddTime`→`dnExt.building.favor.<inst>`、`rooms.HIRE[].refreshStock`→`hireRefresh.<slot>`、
+  `rooms.TRAINING[].trainee.maxPoint`→`trainingMaxPoint.<slot>`、`rooms.MEETING[].clueReceiveCount`→`dnExt.clue.receiveCount.<slot>`）
+  也一并迁走：信赖结算、招募刷新、训练时长门控、线索接收计次改读写 `dnExt`。实测注入 7 个旧键 → `keys=7`，
+  25 项运行时断言（信赖 +60/2h、旧刷新次数兜底可用、训练进度钉在迁移的 maxPoint=3600 并转待领取、领取成功）
+  + 重启后 building/troop 逐字节一致、幂等不重复迁移；building/sync p50 1.99ms（192KB），syncData 8.47ms。
 - 验证（真实存档种子、冻结 1760000000、端口 8787、快照间隔 1500ms）：
   - 首写 52 分区 / 1,319,161B / 13ms；增量写 1 分区 / 53,577B / 6-13ms；库文件 2.1MB（1.32MB 状态，写入放大随快照次数升到 4.2MB，
     重新打开时 redb 自动压缩回 2.1MB，优雅关停也会 `compact()`）。

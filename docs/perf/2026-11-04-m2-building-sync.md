@@ -4640,3 +4640,55 @@ syncData 比 M3 第一刀的 12.45–12.84ms 更快，因为 `user_bytes` 现在
 6. 静态表类规则（crisis/recalRune）需要配置 `package`：漏掉时端点报「未知重构符文赛季」，但这种报错看起来像数据问题，
    实际是 `package` 没配导致静态表为空——tmp 配置要照抄正式配置的 `package` 行。
 
+## playerData 清理收官：4 个嵌套 building 扩展字段迁入 dnExt（M3 第三刀）
+
+### 1. 问题
+
+上一刀把顶层/整子树的 18 个扩展键收进 `dnExt` 后，还剩 4 个嵌在 building 房间/干员对象里的字段：
+`chars[].lastFavorAddTime`（信赖结算基准）、`rooms.MEETING[].clueReceiveCount`（会客室当日接收计次）、
+`rooms.HIRE[].refreshStock`（旧存档刷新次数兼容值）、`rooms.TRAINING[].trainee.maxPoint`（训练时长上限）。
+它们在每秒 accrue / 换班热路径上，且藏在对象内部，是"看起来已经清干净、实际还在下发"的典型漏点。
+
+### 2. 改法
+
+| 字段 | 新位置 | 读写点 |
+| --- | --- | --- |
+| `building.chars[].lastFavorAddTime` | `dnExt.building.favor.<charInstId>` | `accrue_favor` 读旧基准 + 写新基准（`favor_stamp` 快路径删除） |
+| `rooms.MEETING[].clueReceiveCount` | `dnExt.clue.receiveCount.<slotId>` | `receive_clue_to_stock`；`ROOM_FIELDS` 9→8 |
+| `rooms.HIRE[].refreshStock` | `dnExt.building.hireRefresh.<slotId>` | `refresh_tags` 只在 `refreshCount` 缺失时兜底读；写点只写 `refreshCount` |
+| `rooms.TRAINING[].trainee.maxPoint` | `dnExt.building.trainingMaxPoint.<slotId>` | 起训写 ext（trainee 字段 6→5）；`accrue_training` 与 complete 门控读 ext |
+
+迁移仍由 `ext::migrate` 完成：按房间/干员键遍历，逐条 `move_value`（先写 ext、后删旧键），幂等。
+
+### 3. 验证（真实存档种子 + 注入 7 个旧键、冻结 1760000000、端口 8795、快照间隔 1500ms）
+
+| 断言组 | 结果 |
+| --- | --- |
+| 迁移（8 项） | `keys=7`；首个 syncData 深度扫描 `lastFavorAddTime`/`clueReceiveCount`/`refreshStock` 零命中、无 `dnExt`；MEETING/HIRE/TRAINING 对应字段消失 |
+| 信赖（3 项） | 注入 4 个 `lastFavorAddTime=NOW-7200` → `/building/sync` 后 `troop.chars.*.favorPoint` **25570 → 25630（+60/2h）**；sync 无该字段 |
+| 线索（4 项） | `receiveClueToStock` 202，receiveStock 23→22；计次写 `dnExt`，playerData 无 `clueReceiveCount` |
+| 招募（3 项） | 删掉 `refreshCount`、留 `refreshStock=2` → `refreshTags` 200 且 `refreshCount=1`（证明 ext 兜底生效）；无 `refreshStock` 下发 |
+| 训练（3 项） | 注入 `trainee.state=1,maxPoint=3600,lastUpdateTime=NOW-10000` → 一次 tick 后 `state=2` 且 `processPoint=3600`（钉在迁移的 maxPoint，而非 elapsed×speed=16500）；`completeUpgradeSpecialization` 202 成功消费 |
+| 重启（7 项） | kill -9 后同目录重启：building 分区与 troop.chars **逐字节一致**（基线 359,991B 的 JSON 子集）、refreshCount/trainee 状态保留、`state.redb` 含 `trainingMaxPoint`、**无第二次迁移日志**（幂等） |
+| 泄漏（2 项） | 全程任何响应不含 `dnExt`；旧 3 个字段名零命中 |
+
+### 4. 延迟（release，回环 HTTP，40 次，重启后）
+
+| 端点 | p50 | p95 | max | 响应字节 |
+| --- | --- | --- | --- | --- |
+| syncData | 8.47ms | 16.54ms | 58.84ms | 1,321,020 B |
+| building/sync | 1.99ms | 4.00ms | 7.60ms | 192,077 B |
+
+与迁移前同量级（上一刀 syncData 8.63ms）；信赖基准写入从 building 分区挪到 `dnExt` 后，这些写不再弄脏 building 分区。
+
+### 5. 教训
+
+1. 嵌套字段迁移要同时改「写点、读点、迁移点」三处；漏读点会静默退回默认值（maxPoint 读不到 0 → 训练永不完成，且不报错）。
+2. `favor_stamp` 这类 state 层私有快路径在字段搬进 `dnExt` 后不再适用：改为 rules 层 `ext_get/ext_set`（仍然免整分区克隆），
+   building/sync 延迟无回归，且顺带消除"每 tick 弄脏 building 分区"的副作用。
+3. 验证「迁移后行为」比验证「字段消失」更有价值：maxPoint 的判据是「进度钉在 3600 且转 state=2」，只看字段没了会把读点漏掉的 bug 放过去。
+4. 兼容字段只在主字段缺失时才读：`refreshCount` 存在且为 0 时 `or_else` 不会触发，验证兜底分支必须先删掉主字段。
+5. complete 类端点会消费训练状态，重启对比的基线要取「操作完成之后」的快照，而不是按操作前的假设断言。
+6. 迁移计数 `keys=7` 要覆盖 4 类字段各一条；只看到 >0 就认为迁移成功，会漏掉某一类（例如 MEETING 没有旧键时悄然跳过）。
+
+
