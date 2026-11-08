@@ -1837,6 +1837,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 拉到 94ms（优化后 10ms）。勋章不新增存档字段，只写官方 `medal.medals[id].val/fts`；日/周序号等扩展继续走 `dnExt`。
 > 验证：真实存档 29 项断言全绿（含「旧键不写、当前组键被新建」与「已达成勋章进度不下降」），纯 WAL kill -9 重启快照 sha 一致 + 10 项幂等。
 > 已知取舍：勋章只回算可从存档直接推导的模板；时间窗类模板（GotCharsBeforeTime 等）与战斗/活动/危机/肉鸽/沙盒模板留待事件总线。
+> 第八十五切片（解锁链 / 回放标记 / 重建符文战报校验）：官方 `StageData.UnlockCondition` 是 `[{StageId, CompleteState}]` 列表，
+> 语义是「该关 state 达到 CompleteState 才能开战」；本仓 `resolve_stage` 现在把它解析进 `StandardBattleStage.unlock_conditions`，
+> `battle_start` 在扣理智/写凭证之前逐条校验（不满足回 result:1，无副作用）。主线普通关多数没有显式条件（顺序由 zone/客户端表达），
+> 保持不拦截；活动关（如 `act3break_h01` 需 `act3break_12` COMPLETE）与章节首关（需上一章末关 + 剧情关）会被拦。
+> 回放保存时补写官方字段 `dungeon.stages[id].hasBattleReplay=1`（之前只存 dnExt 回放体，客户端不会显示「查看回放」）。
+> 重建符文结算把「战报缺失/解密失败默认通关」的参考简化去掉：缺 data 或解密失败一律 400 且不消费上下文，通关只看 completeState==3。
+> 验证：17 项断言（解锁门按依赖关 state 动态判定）、纯 WAL kill -9 重启快照 sha 一致；battleStart p50 0.72ms。
+> 已知取舍：unlockStages 回填（需要 3658 关的反向索引）与 crisisV2 battleLog 校验留待后续。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
