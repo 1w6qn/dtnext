@@ -377,6 +377,49 @@ fn skin_is_buy_skin(package: Option<&Package>, skin_id: &str) -> bool {
 ///
 /// `kind` 必须是 [`ShopListKind::Low`] / `High` / `Classic` / `Extra` / `Lmtgs` / `Epgs` /
 /// `Rep` / `Social` 之一；其余种类返回 400（路由层不该走到这里）。
+/// 本地时区（UTC+8）04:00 为每周/每月重置锚点：把时间平移到「重置后当天 0 点」再取日期。
+const RESET_OFFSET_SECS: i64 = 4 * 3600;
+
+/// 公历 (年, 月, 日) ← 1970-01-01 起的天数（Howard Hinnant 算法）。
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    (year, month, (doy - (153 * mp + 2) / 5 + 1))
+}
+
+/// 月序号（年 * 100 + 月），按本地时区 04:00 重置边界计算。
+fn month_index(now: i64) -> i64 {
+    let days = (now + RESET_OFFSET_SECS).div_euclid(86_400);
+    let (year, month, _) = civil_from_days(days);
+    year * 100 + month
+}
+
+/// 资质凭证区（`shop.LS`）每月 1 日 04:00（本地时区）清空购买记录并重置库存。
+///
+/// 官方语义（PRTS 采购中心 / 凭证交易所）：除公告的特殊情况外，资质凭证区每月 1 日
+/// 04:00 清空一次购买记录，并重置所有物品的库存——即把 `shop.LS.info` 的已购计数清零。
+/// 其余凭证区没有周期性重置。重置月份记在 dnExt（服务端专用，不下发客户端），
+/// 因此同一时刻重复调用幂等，WAL 重放按记录时间戳重算也一致。
+pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
+    let month = month_index(now);
+    let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]).unwrap_or(0);
+    if stored == month {
+        return Ok(false);
+    }
+    state.set_value(&["shop", "LS", "info"], json!([]))?;
+    crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
+    Ok(true)
+}
+
 pub fn buy_store_good(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -387,6 +430,10 @@ pub fn buy_store_good(
     count: i64,
 ) -> Result<BuyOutcome, RuleError> {
     let count = positive_count(count)?;
+    if kind == ShopListKind::Low {
+        // 资质凭证区：先做每月重置，再校验限购（否则上月买满后永久不可买）。
+        refresh_monthly_shop(state, now)?;
+    }
     let table = tables.table(kind);
     if kind == ShopListKind::High || kind == ShopListKind::Classic {
         let Some(good) = find_good_list_good(table, "goodList", good_id) else {
@@ -637,8 +684,11 @@ pub fn buy_cash_good(
     let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
     let plus = field_i64(good, "plusNum").unwrap_or(0);
     let double_count = field_i64(good, "doubleCount").unwrap_or(0);
+    // 官方口径（PRTS 源石交易所）：首充总量由内容包 `doubleCount` 给出
+    // （6 元档 1+2=3、30 元档 6+6=12……），非首充为 `diamondNum + plusNum`。
+    // 参考实现按 `diamondNum * 2 + plusNum` 算是简化，会在 CS_1 少发、CS_6 超发。
     let amount = if first_purchase && double_count > 0 {
-        diamonds.saturating_mul(2).saturating_add(plus)
+        double_count
     } else {
         diamonds.saturating_add(plus)
     };

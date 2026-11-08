@@ -4529,6 +4529,10 @@ impl ShardWorker {
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        // 资质凭证区每月 1 日 04:00 清空购买记录（官方周期重置）。
+        if let Err(err) = dtnext_rules::refresh_monthly_shop(&mut player.player, ts) {
+            tracing::warn!(uid, error = %err, "refresh monthly shop on syncData failed");
+        }
         // 任务引擎的周期重置/进度回算（参考实现每次 sync 前 refreshActiveMissions）。
         if let Some(package) = package.as_deref() {
             if let Err(err) = dtnext_rules::refresh_missions(&mut player.player, package, ts) {
@@ -11137,6 +11141,14 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay syncData failed"
+                );
+            }
+            if let Err(err) = dtnext_rules::refresh_monthly_shop(state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay refresh monthly shop failed"
                 );
             }
             if let Some(package) = package {

@@ -69,7 +69,11 @@ impl TemplateShopTables {
         self.shops.len()
     }
 
-    /// 商品列表：归一配置 + allPriceDict + nextSyncTime，必要时补足商店币。
+    /// 商品列表：归一配置 + allPriceDict + nextSyncTime。
+    ///
+    /// 官方语义：读端点只返回静态配置与购全店价格字典，**不发放也不补足商店币**
+    /// （参考实现里的「补足到购全店总额」是私服便利，会造成免费货币漏洞，已去掉）。
+    /// 商店币来源是活动（tshop.coin / activity 分区），没有来源时保持客户端余额。
     pub fn get_good_list(
         &self,
         state: &mut PlayerState,
@@ -81,24 +85,15 @@ impl TemplateShopTables {
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()));
         let total = shop_purchase_power(&shop);
-        let mut root = tshop_root(state);
-        let mut changed = false;
-        let mut coin = {
-            let entry = shop_entry(&mut root, shop_id);
-            let shop_coin = entry.get("coin").and_then(Value::as_i64).unwrap_or(0);
+        let coin = {
+            let root = tshop_root(state);
+            let shop_coin = root
+                .get(shop_id)
+                .and_then(|entry| entry.get("coin"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
             effective_coin(state, shop_id, shop_coin)
         };
-        let has_price = shop
-            .get("price")
-            .and_then(|price| price.get("id"))
-            .and_then(Value::as_str)
-            .map(|id| !id.is_empty())
-            .unwrap_or(false);
-        if has_price && coin < total {
-            coin = total;
-            write_coin(state, &mut root, shop_id, coin);
-            changed = true;
-        }
         let all_price_dict = if shop.get("startTime").is_some() {
             json!([{
                 "startTime": shop.get("startTime").cloned().unwrap_or(Value::Null),
@@ -111,13 +106,10 @@ impl TemplateShopTables {
         if let Value::Object(map) = &mut data {
             map.insert("allPriceDict".to_string(), all_price_dict);
         }
-        if changed {
-            state.set_value(&[ROOT], root)?;
-        }
         Ok(GoodListOutcome {
             data,
             next_sync_time: NEXT_SYNC_TIME,
-            changed,
+            changed: false,
             coin,
         })
     }

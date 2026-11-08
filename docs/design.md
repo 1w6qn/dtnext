@@ -1845,6 +1845,13 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 重建符文结算把「战报缺失/解密失败默认通关」的参考简化去掉：缺 data 或解密失败一律 400 且不消费上下文，通关只看 completeState==3。
 > 验证：17 项断言（解锁门按依赖关 state 动态判定）、纯 WAL kill -9 重启快照 sha 一致；battleStart p50 0.72ms。
 > 已知取舍：unlockStages 回填（需要 3658 关的反向索引）与 crisisV2 battleLog 校验留待后续。
+> 第八十六切片（经济 P0 三处）：`templateShop/getGoodList` 恢复为只读——返回归一配置与 `allPriceDict`，不再把商店币补到购全店总额
+> （参考实现注明那是私服便利，会造成免费货币）。现金商店首充改发内容包 `doubleCount`：官方源石交易所首充/非首充为
+> 6 元 1+2 / 30 元 6+6 / 98 元 20+20 / 198 元 40+40 / 328 元 66+66，即首充总量是 `doubleCount`、非首充是 `diamondNum+plusNum`；
+> 记账键去 `_r<版本>` 后缀，换版本号不会重复触发首充。资质凭证区（`shop.LS`）按 PRTS 采购中心「每月 1 日 4:00 清空购买记录并重置库存」，
+> 用 `dnExt.shop.lsResetMonth`（UTC+8、04:00 边界）做幂等月重置，在 syncData（含 WAL 重放）与 `buy_store_good(Low)` 入口执行；
+> 其余凭证区无周期重置。验证 26 项断言 + 纯 WAL 重放逐值一致；getGoodList 0.96ms、buyLowGood 0.51ms。
+> 取舍：商店币暂无获取途径，模板商店实际空架（先对齐语义，待活动货币来源）。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

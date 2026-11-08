@@ -1549,6 +1549,23 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     release 延迟（40 次）quest/battleStart p50 0.72 / p95 1.28ms（解锁校验可忽略），syncData 10.59/16.36ms。
   - 已知取舍：`unlockStages`（通关后回填新解锁列表）仍为空——需要反向索引 3658 关的 UnlockCondition，留待事件总线/索引切片；
     `apProtectZoneInfo` 时段与 `stageStartConds` 仍未接；crisisV2/battleFinish 的 battleLog 通关校验留待危机族单独处理。
+- 第八十六切片：经济三处 P0 语义修复（模板商店免费补币 / 首充倍率 / 资质凭证区月重置）：
+  - 动机：`docs/audit/economy.md` 的三条 P0——模板商店读端点凭空补币写档、首充按 `diamondNum×2` 而非内容包 `doubleCount`、
+    凭证区限购永不重置。判据是内容包 + PRTS：`采购中心/凭证交易所`（"资质凭证区每月 1 日 4:00 清空一次购买记录，并重置所有物品的库存"）
+    与 `源石交易所` 首充/非首充价格表（6 元 1+2、30 元 6+6、98 元 20+20、198 元 40+40、328 元 66+66）。
+  - 模板商店：`template_shop::get_good_list` 不再「货币不足购全店时补到 `maxPrice`」——参考实现自己注明这是私服便利；
+    现在只返回归一配置 + `allPriceDict`，`changed` 恒 false、不写档、不发增量（商店币只来自活动（`tshop.coin` 或活动币）。
+  - 首充：`buy_cash_good` 首次购买改发内容包 `doubleCount`（6 元档 3 颗、30 元档 12 颗……），非首充才是 `diamondNum + plusNum`；
+    记账键仍用去掉 `_r<版本>` 的规范 id，避免同一产品换版本号重复触发首充。
+  - 资质凭证区：新增 `shop_buy::refresh_monthly_shop`，按本地时区（UTC+8）04:00 边界算月序号，跨月时清空 `shop.LS.info` 并把月份写 `dnExt.shop.lsResetMonth`；
+    在 `/account/syncData`（活路径与 WAL 重放）和 `buy_store_good(Low)` 入口调用，幂等且重放一致。其余凭证区官方没有周期重置，保持不动。
+  - 验证：真实存档 + 冻结 1760000000、端口 8805：**26 项断言全绿**（列表不写 `tshop`、`coin` 保持 100、`allPriceDict.maxPrice=2141`；
+    CS_1 首充 4→7（+3）、再买 +1→8；`shop.LS.info` 开局被清空、买 1+2 次后 count=3、`lggShard 1733→1709`、重复 sync 不再重置；
+    未知商店/畸形体/无 secret 负例）。`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=3`、stderr 0，
+    重启后 `androidDiamond=7 / lggShard=1725 / LS.info count=1 / tshop coin=100` 逐值重现（月重置没有二次触发）。
+    release 延迟：syncData 15.59/22.54ms、getGoodList 0.96/1.84ms、buyLowGood 0.51/0.67ms、confirmOrder 0.90/1.05ms。
+  - 已知取舍：模板商店的商店币目前没有获取途径（活动代币经济未接），修完后商店实际是空架；这是「先对齐官服语义」的代价，
+    待活动/货币来源对齐后再放开。抽卡井参数（`getFreeChar` 硬编码 300）与联动 120 井是下一批 P0。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

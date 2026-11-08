@@ -4830,3 +4830,39 @@ canonical sha 前后一致（`68d45e2ce1088c8b`、`9320df0e0984aa8e`、`758dbae1
 2. 官方主线关多数没有解锁条件（顺序由 zone/客户端表达），只按条件列表拦截不会误伤正常推图。
 3. 参考实现把「战报解密失败」当通关（简化），这是可刷分的口子；服务端必须要求合法战报。
 4. `hasBattleReplay` 是客户端显示回放入口，只存 dnExt 回放体不够。
+
+## 第八十六切片：经济三处 P0 语义修复
+
+### 1. 改动
+
+| 问题 | 修复 |
+| --- | --- |
+| `templateShop/getGoodList` 把商店币补到购全店总额并写档（免费货币） | 改回只读：返回配置 + `allPriceDict`，`changed=false`、不写档、不发增量 |
+| 首充按 `diamondNum×2+plusNum` 发（CS_1 少 1、CS_6 超发） | 首次购买发内容包 `doubleCount`，非首充 `diamondNum+plusNum` |
+| 资质凭证区限购永不重置 | 新增 `refresh_monthly_shop`：UTC+8 每月 1 日 04:00 清空 `shop.LS.info`，月份存 `dnExt.shop.lsResetMonth`；syncData 活/重放与买入口都调用 |
+
+### 2. 验证（真实存档 + 冻结 1760000000，端口 8805）
+
+| 项 | 结果 |
+| --- | --- |
+| 断言 | 26 项全 PASS |
+| 模板商店 | `getGoodList` 不写 `tshop`、`coin` 保持 100、`allPriceDict.maxPrice=2141`、`nextSyncTime=-1` |
+| 首充 | CS_1 首购 4→7（+3=`doubleCount`）、再购 +1（`diamondNum`）→8 |
+| 月重置 | 开局 `shop.LS.info` 清空；买 1+2 次后 count=3、`lggShard 1733→1709`；重复 sync 不再清空 |
+| 纯 WAL | `snapshot_interval_ms=0`，kill -9 后 `pending_records=3`、stderr 0；重启 `androidDiamond=7 / lggShard=1725 / LS.info count=1 / coin=100` |
+
+### 3. 延迟（release）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| syncData（含月重置检查） | 15.59ms | 22.54ms | 46.29ms |
+| templateShop/getGoodList | 0.96ms | 1.84ms | 2.81ms |
+| shop/buyLowGood | 0.51ms | 0.67ms | 0.70ms |
+| pay/confirmOrder | 0.90ms | 1.05ms | 1.09ms |
+
+### 4. 教训
+
+1. 参考实现里带「私服便利」注释的补币/白送逻辑要当 bug 处理，官方读端点不写档。
+2. 首充倍率必须读 `doubleCount`（官方 6 元档是 3 颗不是 2 颗），记账键要剥 `_r<版本>` 否则换版本重复首充。
+3. 周期重置的「月份」要按本地 04:00 边界算并落 dnExt，否则重放会二次清空或永远不重置。
+4. 重置入口要同时覆盖 syncData 与写端点，且两处调同一个幂等函数，WAL 重放才能逐值一致。
