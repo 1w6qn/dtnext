@@ -757,4 +757,3 @@ const MINIMAL_SAVE: &str = r#"{
   "homeTheme": { "selected": "default", "themes": {} },
   "background": { "selected": "bg_black", "bgs": {} }
 }"#;
-

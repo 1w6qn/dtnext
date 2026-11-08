@@ -235,17 +235,40 @@ fn default_stage_state(stage_id: &str) -> Value {
     })
 }
 
-/// 读整个 dungeon 分区（缺失/非对象时给空对象）。
-fn partition(state: &mut PlayerState) -> Value {
-    match state.get(&[DUNGEON]) {
+/// 读一次战斗涉及的关卡条目（只读这一条，不拉整个 260KB 的 dungeon 分区）。
+/// 条目缺失时按默认值构造；缺失字段补默认值（教学关补 1 次免理智）。
+fn read_stage_entry(state: &mut PlayerState, stage_id: &str) -> Value {
+    let mut entry = match state.get(&[DUNGEON, "stages", stage_id]) {
         Some(value) if value.is_object() => value,
-        _ => json!({}),
+        _ => default_stage_state(stage_id),
+    };
+    if let Some(map) = entry.as_object_mut() {
+        for (key, value) in DEFAULT_STAGE_FIELDS {
+            if map.get(key).and_then(Value::as_i64).is_none() {
+                map.insert(key.to_string(), json!(value));
+            }
+        }
+        if map.get("noCostCnt").and_then(Value::as_i64).is_none() {
+            let no_cost = if stage_id.contains("guide") { 1 } else { 0 };
+            map.insert("noCostCnt".to_string(), json!(no_cost));
+        }
     }
+    entry
 }
 
-/// 写回整个 dungeon 分区。
-fn store(state: &mut PlayerState, value: Value) -> Result<(), RuleError> {
-    state.set_value(&[DUNGEON], value)?;
+/// 写回一条关卡条目（只写这一条；delta 投影也只是 `stages.<id>` 这棵小子树）。
+fn write_stage_entry(
+    state: &mut PlayerState,
+    stage_id: &str,
+    entry: &Value,
+) -> Result<(), RuleError> {
+    state.set_value(&[DUNGEON, "stages", stage_id], entry.clone())?;
+    Ok(())
+}
+
+/// 写一次战斗凭证（`dungeon.pendingBattle`，只更新这个小子对象）。
+fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), RuleError> {
+    state.set_value(&[DUNGEON, PENDING_BATTLE], pending.clone())?;
     Ok(())
 }
 
@@ -258,41 +281,6 @@ fn set_i64_in(value: &mut Value, key: &str, next: i64) {
 fn get_i64_in(value: &Value, key: &str) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
-
-/// 取/建 stage 条目（缺失字段补默认值；教学关首次创建时补 1 次免理智）。
-fn stage_entry<'a>(root: &'a mut Value, stage_id: &str) -> &'a mut Value {
-    if !root.is_object() {
-        *root = json!({});
-    }
-    let root_map = root.as_object_mut().expect("root object");
-    if !root_map.get("stages").map(Value::is_object).unwrap_or(false) {
-        root_map.insert("stages".to_string(), json!({}));
-    }
-    let stages = root_map
-        .get_mut("stages")
-        .and_then(Value::as_object_mut)
-        .expect("stages object");
-    if !stages.get(stage_id).map(Value::is_object).unwrap_or(false) {
-        stages.insert(stage_id.to_string(), default_stage_state(stage_id));
-    }
-    let entry = stages
-        .get_mut(stage_id)
-        .and_then(Value::as_object_mut)
-        .expect("stage entry");
-    for (key, value) in DEFAULT_STAGE_FIELDS {
-        if entry.get(key).and_then(Value::as_i64).is_none() {
-            entry.insert(key.to_string(), json!(value));
-        }
-    }
-    if entry.get("noCostCnt").and_then(Value::as_i64).is_none() {
-        let no_cost = if stage_id.contains("guide") { 1 } else { 0 };
-        entry.insert("noCostCnt".to_string(), json!(no_cost));
-    }
-    stages
-        .get_mut(stage_id)
-        .expect("stage entry was just ensured")
-}
-
 /// 出战编队干员实例 id（请求 shape：`{ slots: [{ charInstId }] }`）。
 fn squad_inst_ids(squad: &Value) -> Vec<i64> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
@@ -506,43 +494,38 @@ fn grant_player_exp(
 /// battleStart 落库（battleStart 与 WAL 重放共用）：写关卡 startTimes/practiceTimes、
 /// 扣理智或演习券、覆盖战斗凭证。
 fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), RuleError> {
-    let mut root = partition(state);
-    {
-        let entry = stage_entry(&mut root, writes.stage_id);
-        let start_times = get_i64_in(entry, "startTimes") + 1;
-        set_i64_in(entry, "startTimes", start_times);
-        if writes.is_practice {
-            let practice_times = get_i64_in(entry, "practiceTimes") + 1;
-            set_i64_in(entry, "practiceTimes", practice_times);
-        }
+    let mut entry = read_stage_entry(state, writes.stage_id);
+    let start_times = get_i64_in(&entry, "startTimes") + 1;
+    set_i64_in(&mut entry, "startTimes", start_times);
+    if writes.is_practice {
+        let practice_times = get_i64_in(&entry, "practiceTimes") + 1;
+        set_i64_in(&mut entry, "practiceTimes", practice_times);
     }
-    if let Some(map) = root.as_object_mut() {
-        // 最近一次开战凭证（战斗结束后仍保留），/quest/saveBattleReplay 靠它反查 stageId。
-        map.insert(
-            LAST_BATTLE.to_string(),
-            json!({
-                "stageId": writes.stage_id,
-                "battleId": writes.battle_id,
-                "ts": writes.ts,
-            }),
-        );
-        map.insert(
-            PENDING_BATTLE.to_string(),
-            json!({
-                "stageId": writes.stage_id,
-                "battleId": writes.battle_id,
-                "isPractice": writes.is_practice,
-                "apCharged": writes.ap_charged,
-                "apFailReturn": writes.ap_fail_return,
-                "practiceCost": writes.practice_cost,
-                "loginTime": writes.login_time,
-                "squad": writes.squad,
-                "ts": writes.ts,
-                "settled": 0,
-            }),
-        );
-    }
-    store(state, root)?;
+    write_stage_entry(state, writes.stage_id, &entry)?;
+    // 最近一次开战凭证（战斗结束后仍保留），/quest/saveBattleReplay 靠它反查 stageId。
+    state.set_value(
+        &[DUNGEON, LAST_BATTLE],
+        json!({
+            "stageId": writes.stage_id,
+            "battleId": writes.battle_id,
+            "ts": writes.ts,
+        }),
+    )?;
+    write_pending_battle(
+        state,
+        &json!({
+            "stageId": writes.stage_id,
+            "battleId": writes.battle_id,
+            "isPractice": writes.is_practice,
+            "apCharged": writes.ap_charged,
+            "apFailReturn": writes.ap_fail_return,
+            "practiceCost": writes.practice_cost,
+            "loginTime": writes.login_time,
+            "squad": writes.squad,
+            "ts": writes.ts,
+            "settled": 0,
+        }),
+    )?;
     if writes.is_practice {
         if writes.practice_cost > 0 {
             let current = state
@@ -648,10 +631,9 @@ pub fn battle_start(
             return Ok(rejected);
         }
     }
-    let mut root = partition(state);
     let no_cost = {
-        let entry = stage_entry(&mut root, &stage.stage_id);
-        get_i64_in(entry, "noCostCnt") == 1
+        let entry = read_stage_entry(state, &stage.stage_id);
+        get_i64_in(&entry, "noCostCnt") == 1
     };
     let ap_protected = no_cost || stage.ap_cost == 0 || use_practice_ticket;
     let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
@@ -671,7 +653,6 @@ pub fn battle_start(
     }
     let is_ap_protect = if no_cost { 1 } else { 0 };
     let login_time = crate::tower::login_time_of(state);
-    drop(root);
     apply_start(
         state,
         &StartWrites {
@@ -790,8 +771,7 @@ pub fn battle_finish(
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let empty = StandardBattleFinishOutcome::default();
-    let root = partition(state);
-    let Some(pending) = root.get(PENDING_BATTLE).cloned() else {
+    let Some(pending) = state.get(&[DUNGEON, PENDING_BATTLE]) else {
         return Ok(empty);
     };
     let stage_id = pending
@@ -836,13 +816,8 @@ pub fn battle_finish(
         .unwrap_or(0)
         .max(0);
     let squad = pending.get("squad").cloned().unwrap_or(json!({}));
-    let mut root = root;
     // 标记已结算：重复提交同一 battleId 由上方 settled 分支返回 result 1。
-    if let Some(map) = root.as_object_mut() {
-        if let Some(Value::Object(pending)) = map.get_mut(PENDING_BATTLE) {
-            pending.insert("settled".to_string(), json!(1));
-        }
-    }
+    state.set_value(&[DUNGEON, PENDING_BATTLE, "settled"], json!(1))?;
     let mut outcome = StandardBattleFinishOutcome {
         applied: true,
         result: 0,
@@ -856,16 +831,16 @@ pub fn battle_finish(
     };
     // —— 演习：只把关卡 state 0 → 1，不发奖、不返理智 ——
     if is_practice {
-        let entry = stage_entry(&mut root, &stage.stage_id);
-        let state_before = get_i64_in(entry, "state");
+        let mut entry = read_stage_entry(state, &stage.stage_id);
+        let state_before = get_i64_in(&entry, "state");
         if state_before == 0 {
-            set_i64_in(entry, "state", FAIL_STATE);
+            set_i64_in(&mut entry, "state", FAIL_STATE);
             outcome.state_after = FAIL_STATE;
         } else {
             outcome.state_after = state_before;
         }
         outcome.changed = true;
-        store(state, root)?;
+        write_stage_entry(state, &stage.stage_id, &entry)?;
         return Ok(outcome);
     }
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
@@ -880,22 +855,23 @@ pub fn battle_finish(
             .unwrap_or_default();
         let mut wrote_dex = false;
         {
-            let entry = stage_entry(&mut root, &stage.stage_id);
-            let state_before = get_i64_in(entry, "state");
+            let mut entry = read_stage_entry(state, &stage.stage_id);
+            let state_before = get_i64_in(&entry, "state");
             if state_before == 0 {
-                set_i64_in(entry, "state", FAIL_STATE);
+                set_i64_in(&mut entry, "state", FAIL_STATE);
                 outcome.state_after = FAIL_STATE;
                 wrote_dex = true;
             } else {
                 outcome.state_after = state_before;
             }
-            let no_cost = get_i64_in(entry, "noCostCnt");
+            let no_cost = get_i64_in(&entry, "noCostCnt");
             if no_cost > 0 {
                 refund = stage.ap_cost;
                 let next = no_cost - 1;
-                set_i64_in(entry, "noCostCnt", next);
+                set_i64_in(&mut entry, "noCostCnt", next);
                 outcome.no_cost_cnt = Some(next);
             }
+            write_stage_entry(state, &stage.stage_id, &entry)?;
         }
         if !wrote_dex {
             enemy_keys.clear();
@@ -909,7 +885,6 @@ pub fn battle_finish(
         let refund = refund.max(0).min(ap_charged);
         outcome.ap_fail_return = refund;
         outcome.changed = true;
-        store(state, root)?;
         if !enemy_keys.is_empty() {
             write_dex_enemy(state, &stage.stage_id, enemy_keys)?;
         }
@@ -930,8 +905,8 @@ pub fn battle_finish(
     outcome.exp_gain = (stage.exp_gain as f64 * exp_scale).floor() as i64;
     outcome.gold_gain = (stage.gold_gain as f64 * gold_scale).floor() as i64;
     {
-        let entry = stage_entry(&mut root, &stage.stage_id);
-        let state_before = get_i64_in(entry, "state");
+        let mut entry = read_stage_entry(state, &stage.stage_id);
+        let state_before = get_i64_in(&entry, "state");
         let first_clear = (state_before != COMPLETE_STATE && complete_state == COMPLETE_STATE)
             || (state_before == COMPLETE_STATE && complete_state == COMPLETE_STATE_NEW);
         outcome.first_clear = first_clear;
@@ -941,15 +916,15 @@ pub fn battle_finish(
             state_before
         };
         outcome.state_after = state_after;
-        set_i64_in(entry, "state", state_after);
+        set_i64_in(&mut entry, "state", state_after);
         if complete_state == 2 || complete_state == COMPLETE_STATE {
-            let times = get_i64_in(entry, "completeTimes") + 1;
-            set_i64_in(entry, "completeTimes", times);
+            let times = get_i64_in(&entry, "completeTimes") + 1;
+            set_i64_in(&mut entry, "completeTimes", times);
             outcome.complete_times_delta = 1;
         }
+        write_stage_entry(state, &stage.stage_id, &entry)?;
     }
     outcome.changed = true;
-    store(state, root)?;
     if outcome.gold_gain > 0 {
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
         state.set_i64(&["status", "gold"], gold.saturating_add(outcome.gold_gain))?;
@@ -1022,33 +997,28 @@ pub fn battle_finish_replay(
     now: i64,
     replay: &FinishReplay<'_>,
 ) -> Result<(), RuleError> {
-    let mut root = partition(state);
-    if let Some(map) = root.as_object_mut() {
-        if let Some(Value::Object(pending)) = map.get_mut(PENDING_BATTLE) {
-            pending.insert("settled".to_string(), json!(1));
-        }
-    }
+    state.set_value(&[DUNGEON, PENDING_BATTLE, "settled"], json!(1))?;
     if replay.is_practice {
-        let entry = stage_entry(&mut root, replay.stage_id);
-        let state_before = get_i64_in(entry, "state");
+        let mut entry = read_stage_entry(state, replay.stage_id);
+        let state_before = get_i64_in(&entry, "state");
         if state_before == 0 {
-            set_i64_in(entry, "state", FAIL_STATE);
+            set_i64_in(&mut entry, "state", FAIL_STATE);
         }
-        store(state, root)?;
+        write_stage_entry(state, replay.stage_id, &entry)?;
         return Ok(());
     }
     {
-        let entry = stage_entry(&mut root, replay.stage_id);
-        set_i64_in(entry, "state", replay.state_after);
+        let mut entry = read_stage_entry(state, replay.stage_id);
+        set_i64_in(&mut entry, "state", replay.state_after);
         if replay.complete_times_delta != 0 {
-            let times = get_i64_in(entry, "completeTimes") + replay.complete_times_delta;
-            set_i64_in(entry, "completeTimes", times);
+            let times = get_i64_in(&entry, "completeTimes") + replay.complete_times_delta;
+            set_i64_in(&mut entry, "completeTimes", times);
         }
         if let Some(next) = replay.no_cost_cnt {
-            set_i64_in(entry, "noCostCnt", next);
+            set_i64_in(&mut entry, "noCostCnt", next);
         }
+        write_stage_entry(state, replay.stage_id, &entry)?;
     }
-    store(state, root)?;
     if replay.write_dex && !replay.enemies.is_empty() {
         let enemies: Vec<Value> = replay.enemies.iter().cloned().map(Value::String).collect();
         write_dex_enemy(state, replay.stage_id, enemies)?;
@@ -1117,18 +1087,11 @@ pub const LAST_BATTLE: &str = "lastBattle";
 
 /// 用 battleStart 凭证把 battleId 映射回 stageId（优先在途凭证，其次最近一次开战记录）。
 pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Option<String> {
-    let root = partition(state);
     for key in [PENDING_BATTLE, LAST_BATTLE] {
-        let Some(entry) = root.get(key) else {
+        if state.get_str(&[DUNGEON, key, "battleId"]).as_deref() != Some(battle_id) {
             continue;
-        };
-        let matched = entry.get("battleId").and_then(Value::as_str) == Some(battle_id);
-        if matched {
-            return entry
-                .get("stageId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
         }
+        return state.get_str(&[DUNGEON, key, "stageId"]);
     }
     None
 }
@@ -1148,12 +1111,9 @@ pub fn save_battle_replay(
 
 /// 读取回放（缺失/空 → 空串，与参考实现 `getBattleReplay` 缺省一致）。
 pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
-    partition(state)
-        .get(BATTLE_REPLAYS)
-        .and_then(|value| value.get(stage_id))
-        .and_then(Value::as_str)
+    state
+        .get_str(&[DUNGEON, BATTLE_REPLAYS, stage_id])
         .unwrap_or_default()
-        .to_string()
 }
 
 /// WAL 重放：不查凭证，直接按已记录的 stageId 写回放。
@@ -1166,17 +1126,9 @@ pub fn save_battle_replay_replay(
 }
 
 fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {
-    let mut root = partition(state);
-    if !root.is_object() {
-        root = json!({});
-    }
-    let map = root.as_object_mut().expect("dungeon object");
-    if !map.get(BATTLE_REPLAYS).map(Value::is_object).unwrap_or(false) {
-        map.insert(BATTLE_REPLAYS.to_string(), json!({}));
-    }
-    map.get_mut(BATTLE_REPLAYS)
-        .and_then(Value::as_object_mut)
-        .expect("replays object")
-        .insert(stage_id.to_string(), Value::String(replay.to_string()));
-    store(state, root)
+    state.set_value(
+        &[DUNGEON, BATTLE_REPLAYS, stage_id],
+        Value::String(replay.to_string()),
+    )?;
+    Ok(())
 }

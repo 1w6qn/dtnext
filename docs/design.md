@@ -1751,6 +1751,15 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 教训：① mem_ 关卡必须走 handbook 回退；② startTimes 只在结算 +1；③ fts 是首次通关时间不可覆盖；④ 奖励在结算发、
 > 重复结算必须挡在 `settled` 分支之前。
 
+> **性能优化切片（战斗端点 delta 粒度）**：`dungeon` 分区 263KB，此前战斗类端点（campaignV2/quest/rune/football/
+> vecBreak 进攻/悖论模拟）每个响应都整块下发它（264KB、p50 20–25ms）。现在规则层只按路径读写：
+> `read_stage_entry`/`write_stage_entry` 只碰 `dungeon.stages.<id>` 一条，`pendingBattle`/`lastBattle`/`battleReplays`
+> 各自单独 `set_value`，`settled` 也是子路径写；delta 投影因此只带变化的那几棵子树（736/632 B）。
+> 状态层配套修正：`Val::from_json` 以前把 `Value::Object` 存成 `Val::Raw`，导致「整体写凭证后再写它的子字段」
+> 报 `state path ... hits a non-object`；现在对象统一建槽树（`Obj::from_json_map`，编码字节不变）。
+> 规则：**分区内嵌套路径写的前提是该对象以槽树存在**；写大分区优先走叶子/子对象路径，整分区替换只在
+> 客户端确实需要全量时使用（`building/sync`、`syncData`）。详见 perf 文档「战斗端点 delta 粒度」章节。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

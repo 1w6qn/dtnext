@@ -4467,3 +4467,63 @@ football battleStart 与 campaignV2/quest 同源：标准内核落 `dungeon.pend
 3. `fts` 是「首次通关时间」，既有条目必须保留（实测 myrtle 存档里是 -1）；写成 now 会把老玩家的首次通关时间改掉。
 4. 奖励在结算阶段发，重复结算由 `settled` 分支挡在前面；顺序反了会重复发 200 合成玉。
 5. 给 `FinishReplay` 加字段会让所有既有构造点编译失败——本切片额外修了 vecBreak 进攻结算里的一处 `addon: None`。
+
+---
+
+## 战斗端点 delta 粒度：dungeon 263KB → 0.7KB（性能优化切片）
+
+### 问题
+
+第七十八/七十九/八十一/八十二切片的战斗类端点（campaignV2/quest/rune/football/vecBreak 进攻/悖论模拟）
+每次请求都返回 264KB 的 `playerDataDelta`，p50 20–25ms。根因不是战斗逻辑，而是规则层访问 `dungeon` 分区的方式：
+
+1. `partition(state)` = `state.get(&["dungeon"])`，把 263,408 B 的整个分区 `to_value()` 成 `serde_json::Value`（≈1.6ms）；
+2. 改完再 `store(state, root)` = `set_value(&["dungeon"], value)`，整分区编码（≈1.2ms）且被标成 `whole`；
+3. delta 投影时 `whole` 分区整块下发 → 每个战斗响应 264KB（编码 + gzip + 传输）。
+
+### 改法
+
+**状态层（crates/dtnext-state/src/slots.rs）**：`Val::from_json` 以前把 `serde_json::Value::Object` 一律转成 `Val::Raw`
+（原始字节），于是 `set_value(&["dungeon","pendingBattle"], json!({...}))` 写进去的对象无法再按子路径修改，
+报 `state path ["pendingBattle","settled"] hits a non-object`。改为 `Value::Object(map) => Val::Obj(Obj::from_json_map(map))`，
+对象写成槽树（键序与 `serde_json` 的 Map 一致，编码字节不变）——顺带修掉「写对象后再写它子路径」这类隐患。
+
+**规则层（crates/dtnext-rules/src/battle.rs）**：删除 `partition()` / `store()` / `stage_entry()` 三个整分区助手，改成：
+
+- `read_stage_entry(state, stage_id)`：只读 `dungeon.stages.<id>` 一条，缺失时按默认值补齐；
+- `write_stage_entry(state, stage_id, &entry)`：只写这一条（delta 投影为 `dungeon.stages.<id>` 子树）；
+- `write_pending_battle(state, &pending)`：单独写 `dungeon.pendingBattle`；`lastBattle` 同样单独写；
+- `battle_finish` 的 settled 标记改 `set_value(&["dungeon","pendingBattle","settled"], 1)`；
+- 回放（`saveBattleReplay`/`getBattleReplay`）改 `dungeon.battleReplays.<stageId>` 路径级读写；
+- `replay_stage_for_battle` 用 `get_str(&["dungeon","pendingBattle","battleId"])` 逐键查，不再拉整个分区。
+
+### 结果（真实存档 1.json、冻结 1760000000、release、端口 8785）
+
+| 指标 | 优化前 | 优化后 |
+| --- | --- | --- |
+| /quest/battleStart 响应字节 | 263,999 B | **736 B** |
+| /quest/battleFinish 响应字节 | 264,215 B | **632 B** |
+| /quest/battleStart p50 / p95 | 24.66 / — ms | **1.45 / 3.22 ms**（冷启动首轮 9.29ms） |
+| /quest/battleFinish p50 / p95 | 20.62 / — ms | **3.25 / 4.41 ms**（冷启动首轮 11.91ms） |
+| syncData（全量，不变） | 1,319,750 B / ~50ms | 1,319,750 B / ~34ms |
+
+### 验证
+
+- 干净种子首同步：`dungeon` / `building` / `status` 与 seed 逐字节一致（`from_json` 改动没有改变同步字节）。
+- 战斗语义：`main_00-01` 三星通关 exp +72 / gold +72 / 出战干员 favorPoint 增长；重复结算 result 1 且不再发奖；
+  失败关卡 state 0→1、返还理智；演习券 −1 且不扣 AP；`saveBattleReplay` → `getBattleReplay` 逐字回读；
+  `pendingBattle.settled` 落库、`dungeon.stages.<id>` 的 startTimes/completeTimes/state 正确。
+- kill -9 后同 WAL 重启：`pending_records=28`、stderr 0 字节，status/dungeon/troop canonical sha
+  `f1c0a546…`（514,784 B）逐字节一致；重放后重复结算仍 result 1、回放仍在。
+- 其他族冒烟（`from_json` 改动面）：`/building/sync`（197KB building 分区整块 delta 正常）、`/building/buyLabor`、
+  `/templateShop/getGoodList`、`/crisis/getInfo`、`/activity/arcade/battleStart` 全部 200，`syncData` 仍 1.32MB。
+
+### 教训
+
+1. 先砍 payload 再砍 CPU：264KB 的 delta 编码与传输占了 20ms 里的大部分，单纯换算法优化读写只值 2–3ms。
+2. 「写对象」必须落成槽树：`Val::from_json` 把对象存 Raw 时，任何「先整体写凭证、再改凭证子字段」的写法都会炸，
+   而且只有在特定端点顺序下才暴露（战斗结算先写凭证、再写 settled）。
+3. 整分区替换的调用点要一次清干净：只要还剩一处 `set_value(&["dungeon"], ...)`，whole 标记就会让 delta 回到 264KB。
+4. 战斗凭证（pendingBattle）与关卡条目是两类写入，分开写更安全：结算先后顺序不再影响 delta 形状。
+5. 现在仍在整块下发的大分区只剩 `building`（197KB，客户端每秒要全量倒计时）与 `syncData`，
+   它们是「按分区缓存编码结果」的下一个候选。

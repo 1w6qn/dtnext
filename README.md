@@ -2112,7 +2112,7 @@ M2 的房间类端点（派驻/换班/休息/预设队列）都要求「换班�
 - [x] 测试策略：自动化测试（单元/集成/契约/冒烟脚本）已按用户要求全量移除，仓库不再包含任何测试；改动验证靠真实存档、真实内容包与手工 HTTP/真机核验（历史切片的测试记录仅存于本文档叙述中）。
 - [x] 500 玩家混合负载（冻结时钟）：59,558 rps、buildingSync p99 2.51ms、syncData p99 2.88ms、失败 0
 - [x] 实时时钟口径（`-RealTime -Rate`）：每玩家每秒 building/sync 成本 ≈1.0-1.4ms（tick ~0.6ms + delta ~0.35ms + body/gzip）；500 玩家 1 次/秒 buildingSync p50 1.35ms / p99 15.02ms；1000 req/s 混合 500 玩家 failed 0
-- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务进度事件（quest 13 个端点已实现，任务进度推进事件尚未 emit；战斗内核已接训练场 2 个（第七十七切片）、campaignV2 2 个（第七十八切片）、quest 4 个（第七十九切片）、activity 小游戏 4 个与 rune 2 个（第八十切片），activity 6 个（第八十一切片）、charBuild 悖论模拟 2 个（第八十二切片）已补齐，剩余 rlv2 37、roguelike 2 共 39 个端点）
+- [ ] M2 后续：事件驱动缓存失效 + 按分区缓存编码结果（tick 深拷贝与 delta 单遍装配已完成；下一步只在结算/生产完成时标脏并缓存 197KB building 分区编码）；战斗类端点的大分区读写已消除（`dungeon` 263KB 从「整分区读改写 + 整分区 delta」改为「按关卡条目路径读写」，单次响应 264KB→0.7KB、p50 24.66→1.4ms，见 perf 文档「战斗端点 delta 粒度」章节）→ 社交扩展（好友上限/名片缓存/红点推送面）→ 任务进度事件（quest 13 个端点已实现，任务进度推进事件尚未 emit；战斗内核已接训练场 2 个（第七十七切片）、campaignV2 2 个（第七十八切片）、quest 4 个（第七十九切片）、activity 小游戏 4 个与 rune 2 个（第八十切片），activity 6 个（第八十一切片）、charBuild 悖论模拟 2 个（第八十二切片）已补齐，剩余 rlv2 37、roguelike 2 共 39 个端点）
 - [ ] 规则引擎后续：任务事件、
   `control_mp_*` 资源点家族与阈值类条件技能、中枢 `point` / `roomCnt` 子字段；中枢 `hire.spUp{base,up}` 与
   中枢 `sSpeed`/`roomSpeed` **判定不做**——客户端反编译树全树搜 spUp/roomSpeed/speedUp 零命中（客户端不消费），
