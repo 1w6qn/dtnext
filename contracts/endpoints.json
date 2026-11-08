@@ -14288,6 +14288,226 @@
           }
         ]
       }
+    },
+    {
+      "service": "charBuild/addonStage/battleStart",
+      "path": "/charBuild/addonStage/battleStart",
+      "method": "POST",
+      "request": "AddonStageBattleStartRequest",
+      "response": "AddonStageBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "squad",
+            "wire": [
+              "squad"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "stage_type",
+            "wire": [
+              "stageType"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "char-build-addon-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "is_ap_protect",
+            "wire": "isApProtect",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "wire": "inApProtectPeriod",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "wire": "notifyPowerScoreNotEnoughIfFailed",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "charBuild/addonStage/battleFinish",
+      "path": "/charBuild/addonStage/battleFinish",
+      "method": "POST",
+      "request": "AddonStageBattleFinishRequest",
+      "response": "AddonStageBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "char-build-addon-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "exp_scale",
+            "wire": "expScale",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "gold_scale",
+            "wire": "goldScale",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "rewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "first_rewards",
+            "wire": "firstRewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "unlock_stages",
+            "wire": "unlockStages",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "alert",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "suggest_friend",
+            "wire": "suggestFriend",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "pry_result",
+            "wire": "pryResult",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

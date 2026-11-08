@@ -4418,3 +4418,52 @@ football battleStart 与 campaignV2/quest 同源：标准内核落 `dungeon.pend
 3. 里程碑在结算被拒/重复提交时必须回退到当前点数（不是 +gain），否则客户端重试会翻倍。
 4. 标记（`pendingDefend`/`pendingOffense`）与 `dungeon.pendingBattle` 是两套上下文：进攻结算先跑标准内核（它会消耗/标记 `pendingBattle`），   再读里程碑上下文；重放顺序反过来会双写或漏写。
 5. 契约前缀要照 service-code manifest 抄：内部命名习惯（`/vecBreakV2/*`）和线上 wire 路径（`/activity/vecBreakV2/*`）不是一回事。
+
+---
+
+## 第八十二切片：悖论模拟 2 端点（charBuild 24/24）
+
+### 静态表与规则层
+
+- 干员密录的 `mem_` 关卡不在 `stage_table.Stages`，而在 `handbook_info_table.HandbookStageData`
+  （vec<{Key,Value}>，Key=charId，316 条；`RewardItem` 实测每关 4003×200 合成玉）。
+- `battle.rs` 新增 `paradox_meta(package, stage_id)`（线性扫描该容器）与 `write_paradox_addon`
+  （写 `troop.addon.<charId>.stage.<stageId>`）；`resolve_stage` 在 StageTable 未命中时回退构造最小关卡
+  （apCost/exp/gold/favor/practiceTicketCost 全 0），这条回退是开战与结算能跑通的前提。
+- `StandardBattleFinishOutcome` 增 `addon: Option<ParadoxAddon>`，`FinishReplay` 增同名引用字段，
+  这样 WAL 重放能复原进度条目；`battle_finish` 的写入条件是「胜利 completeState 2/3 且关卡属于 handbook 表」，
+  失败（completeState 1）不写 addon。
+- WAL：`OP_CHAR_BUILD_ADDON_START=208`、`OP_CHAR_BUILD_ADDON_FINISH=209`，分别并入标准 start/finish 重放臂。
+
+### 运行时验证（真实存档种子、冻结 1760000000、端口 8783）
+
+| 场景 | 结果 |
+| --- | --- |
+| mem_rope_1 三星首通 | diamondShard 1570→1770；addon {fts/rts=NOW, startTimes 1, completeTimes 1, state 3, startTime 2} |
+| 错 battleId 结算 | result 0 空壳、凭证仍保留、addon 不写 |
+| 重复结算同 battleId | result 1 |
+| mem_myrtle_1 既有进度 | fts=-1 保留、rts=NOW、startTimes 2→3、completeTimes 1、state 3 |
+| mem_yuki_1 失败 | 不写 addon、ap 不变 |
+| 未知关卡开战 | result 0 + battleId（36 字符），不落档 |
+| 坏 hex / 缺 data / 无 secret | 400 / result 1 / 401 |
+
+- 探针 45 项断言全绿。
+- kill -9 后同 WAL 重启：`pending_records=17`、stderr 0 字节；status/dungeon/troop.addon 三处 canonical sha
+  `d7e1693467427994…`（318,091 B）逐字节一致；重放后 4 项幂等检查全绿（重复结算仍 result 1、状态不变）。
+- release 延迟（node fetch ×40，每次循环附一次 syncData 取 loginTime）：
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /charBuild/addonStage/battleStart | 22.67ms | 44.61ms | 51.59ms |
+| /charBuild/addonStage/battleFinish | 19.53ms | 28.82ms | 31.08ms |
+
+开战/结算同样要整块读改写 `dungeon` 分区（1900+ 关卡），量级与 campaignV2/quest 一致。
+
+### 教训
+
+1. `mem_` 关卡必须走 handbook 回退；`resolve_stage` 返回 `None` 时开战与结算都会静默空转（result 0 但什么都不写），
+   排查时先看有没有落到最小关卡分支。
+2. `startTimes` 只在结算 +1，开战不计次（参考实现如此，客户端按它解锁密录成就）。
+3. `fts` 是「首次通关时间」，既有条目必须保留（实测 myrtle 存档里是 -1）；写成 now 会把老玩家的首次通关时间改掉。
+4. 奖励在结算阶段发，重复结算由 `settled` 分支挡在前面；顺序反了会重复发 200 合成玉。
+5. 给 `FinishReplay` 加字段会让所有既有构造点编译失败——本切片额外修了 vecBreak 进攻结算里的一处 `addon: None`。

@@ -51,6 +51,10 @@ pub const GAME_DATA_TABLE: &str = "gamedata_const";
 pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
 pub const PLAYER_EXP_MAP: &str = "PlayerExpMap";
 pub const PLAYER_AP_MAP: &str = "PlayerApMap";
+/// 干员密录表（悖论模拟 mem_ 关卡不在 stage_table，只在这里收录）。
+pub const HANDBOOK_TABLE: &str = "handbook_info_table";
+pub const HANDBOOK_CLASS: &str = "clz_Torappu_HandbookInfoTable";
+pub const HANDBOOK_STAGE_CONTAINER: &str = "HandbookStageData";
 /// 玩家存档分区与战斗凭证键（凭证是存档附加键，客户端忽略）。
 pub const DUNGEON: &str = "dungeon";
 pub const PENDING_BATTLE: &str = "pendingBattle";
@@ -88,6 +92,29 @@ pub struct StandardBattleStage {
     pub complete_favor: i64,
     pub practice_ticket_cost: i64,
     pub first_rewards: Vec<RewardBundle>,
+}
+
+/// 干员密录（悖论模拟）关卡的手册元数据。
+///
+/// `mem_` 前缀关卡不在 `stage_table.Stages`，只在
+/// `handbook_info_table.HandbookStageData` 里收录；结算时手册还提供首通奖励
+/// （`RewardItem`，如 4003 合成玉 200）与进度落点（`troop.addon.<charId>.stage`）。
+#[derive(Debug, Clone, Default)]
+pub struct ParadoxMeta {
+    pub char_id: String,
+    pub stage_id: String,
+    pub zone_id: String,
+    pub level_id: String,
+    pub rewards: Vec<RewardBundle>,
+}
+
+/// 干员密录关卡通关后写入 `troop.addon.<charId>.stage.<stageId>` 的进度条目
+/// （同时作为 WAL 重放载荷，重放不查静态表）。
+#[derive(Debug, Clone, Default)]
+pub struct ParadoxAddon {
+    pub char_id: String,
+    pub stage_id: String,
+    pub value: Value,
 }
 
 impl StandardBattleStage {
@@ -141,6 +168,8 @@ pub struct StandardBattleFinishOutcome {
     pub write_dex: bool,
     /// battleStart 快照的编队（重放信赖结算用）。
     pub squad: Value,
+    /// 悖论模拟（干员密录）关卡通关后写入的 troop.addon 进度条目；非手册关卡为 None。
+    pub addon: Option<ParadoxAddon>,
     /// 是否真的写了存档（false = 空壳/无写入）。
     pub changed: bool,
 }
@@ -177,6 +206,8 @@ pub struct FinishReplay<'a> {
     pub kills: i64,
     pub enemies: &'a [String],
     pub write_dex: bool,
+    /// 悖论模拟进度（重放直接写回 payload 原值，不再查静态表）。
+    pub addon: Option<&'a ParadoxAddon>,
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +311,23 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
 
 /// 从内容包解析一关的配置（关卡不在 StageTable → None）。
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
-    let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?;
+    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
+        // 悖论模拟（干员密录 mem_ 关卡）：不进 StageTable，按 handbook 元数据构造
+        // 零理智/零经验/零金币、无前置、无掉落的可结算关卡片段。
+        let meta = paradox_meta(package, stage_id)?;
+        return Some(StandardBattleStage {
+            stage_id: meta.stage_id,
+            zone_id: meta.zone_id,
+            ap_cost: 0,
+            ap_fail_return: 0,
+            exp_gain: 0,
+            gold_gain: 0,
+            pass_favor: 0,
+            complete_favor: 0,
+            practice_ticket_cost: 0,
+            first_rewards: Vec::new(),
+        });
+    };
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
     let zone_id = record.str("ZoneId").unwrap_or("").to_string();
     let ap_cost = record.i64("ApCost").unwrap_or(0).max(0);
@@ -326,6 +373,85 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
     })
 }
 
+/// 在 handbook_info_table.HandbookStageData 里按 StageId 反查悖论模拟关卡元数据。
+///
+/// 容器是 `vec<{Key,Value}>` 字典（Key=charId），316 条；按 StageId 线性扫描即可。
+pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
+    let wanted = stage_id.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    let keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)?;
+    for key in keys {
+        let Some(record) = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &key) else {
+            continue;
+        };
+        if record.str("StageId") != Some(wanted) {
+            continue;
+        }
+        let mut rewards = Vec::new();
+        if let Some(list) = record.list("RewardItem") {
+            for index in 0..list.len() {
+                let Some(entry) = list.table(index) else {
+                    continue;
+                };
+                let bundle = RewardBundle::new(
+                    entry.str("Id").unwrap_or(""),
+                    entry.i64("Count").unwrap_or(0),
+                    enum_type(package, entry.i64("Type").unwrap_or(0)),
+                );
+                if !bundle.id.is_empty() && bundle.count > 0 {
+                    rewards.push(bundle);
+                }
+            }
+        }
+        return Some(ParadoxMeta {
+            char_id: record.str("CharId").unwrap_or(&key).to_string(),
+            stage_id: wanted.to_string(),
+            zone_id: record.str("ZoneId").unwrap_or("").to_string(),
+            level_id: record.str("LevelId").unwrap_or("").to_string(),
+            rewards,
+        });
+    }
+    None
+}
+
+/// 写悖论模拟进度：`troop.addon.<charId>.stage.<stageId>`。
+///
+/// 字段口径对齐参考实现 settleParadoxStage：首次记录 fts=now，既有条目保留原 fts
+/// （真实存档里有 -1 占位值，不能覆盖）；startTimes/completeTimes 各 +1；state 写
+/// 本次 completeState；startTime 是官服的「手书解锁标记」，缺省 2。
+fn write_paradox_addon(
+    state: &mut PlayerState,
+    now: i64,
+    meta: &ParadoxMeta,
+    complete_state: i64,
+) -> Result<(Value, bool), RuleError> {
+    let path = [
+        "troop",
+        "addon",
+        meta.char_id.as_str(),
+        "stage",
+        meta.stage_id.as_str(),
+    ];
+    let prev = state.get(&path);
+    let prev = prev.as_ref().and_then(Value::as_object);
+    let prev_i64 = |field: &str| prev.and_then(|object| object.get(field)).and_then(Value::as_i64);
+    let fts = prev_i64("fts").unwrap_or(now);
+    let start_times = prev_i64("startTimes").unwrap_or(0) + 1;
+    let complete_times = prev_i64("completeTimes").unwrap_or(0) + 1;
+    let start_time = prev_i64("startTime").unwrap_or(2);
+    let value = json!({
+        "fts": fts,
+        "rts": now,
+        "startTimes": start_times,
+        "completeTimes": complete_times,
+        "state": complete_state,
+        "startTime": start_time,
+    });
+    state.set_value(&path, value.clone())?;
+    Ok((value, true))
+}
 /// 玩家等级曲线：PlayerExpMap[i] = 从 Lv(i+1) 升到 Lv(i+2) 所需经验，
 /// PlayerApMap[i] = Lv(i+1) 的 maxAp。
 fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
@@ -865,6 +991,22 @@ pub fn battle_finish(
             )?;
         }
     }
+    // 干员密录（悖论模拟）关卡：胜利时发放手册首通奖励并写 troop.addon 进度。
+    // 手册关卡不在 StageTable，上面按最小关卡片段结算（零理智/经验/金币/信赖）。
+    if complete_state == 2 || complete_state == COMPLETE_STATE {
+        if let Some(meta) = paradox_meta(package, &stage.stage_id) {
+            if outcome.first_clear && !meta.rewards.is_empty() {
+                let granted = grant_rewards(state, Some(package), now, &meta.rewards)?;
+                outcome.first_rewards.extend(granted);
+            }
+            let (value, _) = write_paradox_addon(state, now, &meta, complete_state)?;
+            outcome.addon = Some(ParadoxAddon {
+                char_id: meta.char_id,
+                stage_id: meta.stage_id,
+                value,
+            });
+        }
+    }
     Ok(outcome)
 }
 
@@ -926,6 +1068,18 @@ pub fn battle_finish_replay(
         for inst in squad_inst_ids(replay.squad) {
             state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
         }
+    }
+    if let Some(addon) = replay.addon {
+        state.set_value(
+            &[
+                "troop",
+                "addon",
+                addon.char_id.as_str(),
+                "stage",
+                addon.stage_id.as_str(),
+            ],
+            addon.value.clone(),
+        )?;
     }
     if replay.campaign && replay.complete_state >= 2 {
         if let Some(package) = package {

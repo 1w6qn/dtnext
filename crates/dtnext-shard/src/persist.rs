@@ -1181,4 +1181,9 @@ pub const OP_VEC_BREAK_SET_DEFEND: u16 = 206;
 /// /activity/vecBreakV2/changeBuffList（payload {activityId,buffList}）。
 pub const OP_VEC_BREAK_CHANGE_BUFF: u16 = 207;
 
+/// /charBuild/addonStage/battleStart（标准 start payload；悖论模拟 mem_ 关卡）。
+pub const OP_CHAR_BUILD_ADDON_START: u16 = 208;
+/// /charBuild/addonStage/battleFinish（标准 finish payload + addon 进度条目）。
+pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
+
 

@@ -1733,6 +1733,24 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 
 > **第八十一切片（矢量突破 6 端点，activity 13/13）**：这一族把 activity 家族补满，`changeBuffList`/`setDefend` 是纯写入，`defendBattleStart`+`defendBattleFinish` 与 `battleStart`+`battleFinish` 是两套战斗（防守/进攻）但共用第七十八切片的标准战斗内核。注意 wire 路径必须挂在 `/activity/vecBreakV2/*` 下——`service-codes.json` 里这 6 条 code 的 path 就是它，而 `/vecBreakV2/getSeasonRecord`（第六十六切片）是独立路径的只读投影，两者不是同一族，契约里混用前缀会直接被 contract-gen 拒绝。静态表来自内容包 `activity_table`.`clz_Torappu_ActivityTable`.`Activity`.`TypeActVecBreakV2Data`：按 `BasicInfo.StartTime` 升序取当前赛季（最大者），`OffenseStageDict`/`HardStageDict`/`DefenseBasicDict` 是可打关卡，`StageRewardDict` 给每关首通/非首通里程碑与可选限时窗口（只有 sp01..sp06 有窗口，冻结时钟 1760000000 在所有窗口之外，所以首通只拿 Complete 分）。防守侧：`defendBattleStart` 复用 `battle::mini_battle_start`（`usePracticeTicket` 恒 false，stage 命中才落 `dungeon.pendingBattle`），成功后在赛季节点写 `pendingDefend{stageId,squad,ts}`；`defendBattleFinish` 只从标记取上下文（标记缺失就回 result 0 空响应，幂等），首通判定 = `defendStages` 里没有该 stage 条目（不能看 `recvNormal`，`setDefend` 预置条目会让它一直存在），加分按首通 `CompleteRewardCnt`/非首通 `NormalRewardCnt`（缺失按 0），限时窗口内再加一次 `RewardCnt` 并置 `recvTimeLimited=1`；首通时把该关卡追加进 `activatedBuff`（去重）、并把真实防守编队覆盖掉 `setDefend` 预置的槽位。进攻侧：`battleStart` 直接走标准内核（响应多 `msBefore/msAfter/finTs`），`battleFinish` 先跑标准结算（AES 解密、AP/经验/金币/首通/信赖），再用 `offense_context` 判里程碑：标记 `pendingOffense` 优先，否则只认**未结算**的 `dungeon.pendingBattle`（不用 `lastBattle`，否则重复提交会反复加分）；首通 = `dungeon.stages[stage].state < 2`，非首通取 Normal 分，`milestone.point += gain`、`bestShowTs=now`；结算被拒（result 1）时必须回退到当前点数而不是加分，否则客户端重试会翻倍。WAL：`OP_VEC_BREAK_CHANGE_BUFF=207`、`SET_DEFEND=206`、`DEFEND_START=202`、`OFFENSE_START=203`、`DEFEND_FINISH=204`、`OFFENSE_FINISH=205`；重放一律不查静态表——202/203 = `standard_battle_start_replay` + 标记重放，204 = `defend_finish_replay`，205 = 标准 finish 重放 + `offense_milestone_replay`。验证：真实存档种子（无 VEC_BREAK_V2、无 pendingBattle，ap 853，冻结 1760000000，端口 8781）**71 项断言全绿**——防守 sp01 首通 0→20、sp02 非首通不加分、进攻 act3break_01 三星首通 20→95、重复结算 result 1、同关二战非首通 95→120、错 battleId 不加分、坏战报 400；kill -9 后同 WAL 重启 `pending_records=2`、stderr 空，activity/dungeon/status/troop 四分区 sha `0f5d9fc3…`（517,098 B）逐字节一致 + 13 项幂等；release 延迟 changeBuffList 1.64/2.66ms、setDefend 1.01/2.23ms、defendBattleStart 14.09/35.27ms、defendBattleFinish 1.40/2.22ms、battleStart 13.46/17.95ms、battleFinish 11.98/27.99ms（p50/p95，战斗两侧仍被 dungeon 大分区整块读改写拖累）。契约 302→**308** 端点、覆盖 301→**307/348**。取舍：不做无限/限时外奖励、不做勋章事件、`stageInfo` 仍只投影 `dungeon.stages`；`setDefend` 预置编队只在首通结算时被覆盖，（非首通保留预置值）。教训：① 赛季 id 与关卡 id 分属两张字典，关卡的 activityId 不能反推赛季，必须用当前赛季 + 关卡表双校验；② 首通判定看「条目是否由结算创建」，不能看 `recvNormal`；③ 标记（pendingDefend/pendingOffense）与 `dungeon.pendingBattle` 是两套上下文，重放顺序决定是否双写；④ 里程碑在结算被拒/重复提交时必须回退到当前点数。
 
+> **第八十二切片（悖论模拟 2 端点，charBuild 24/24）**：干员密录的 `mem_` 关卡不在 `stage_table.Stages`，而在
+> `handbook_info_table.HandbookStageData`（vec<{Key,Value}>，Key=charId，316 条；带 `UnlockParam`/`RewardItem`）。
+> 规则层 `battle.rs` 因此做了两处扩展：① `resolve_stage` 回退——StageTable 未收录时用 `paradox_meta` 造最小关卡
+> （apCost/exp/gold/favor/practiceTicketCost 全 0），否则开战与结算都会因 `None` 静默空转；② `battle_finish` 胜利
+> （completeState 2/3）时写 `troop.addon.<charId>.stage.<stageId> = {fts,rts,startTimes,completeTimes,state,startTime}`，
+> 其中 `fts` 是首次通关时间（既有条目必须保留，实测 myrtle 存档里是 -1）、`startTimes` **在结算 +1 而不是开战 +1**、
+> `startTime` 缺省 2；首通同步发 `RewardItem`（实测每关 4003 合成玉 ×200）。`battle_finish_replay` 增 `addon` 字段，
+> 重放才能复原该进度条目（否则重放后会丢进度但 sha 仍可能一致，因为 compare 只比对现存键）。
+> WAL：`OP_CHAR_BUILD_ADDON_START=208` 并入标准 start 重放臂（payload 同形），
+> `OP_CHAR_BUILD_ADDON_FINISH=209` 并入标准 finish 重放臂并额外带 `addon:{charId,stageId,value}`。
+> 验证：真实存档种子（无 mem_ 关卡、myrtle 已有进度、diamondShard 1570）45 项断言全绿，
+> mem_rope_1 三星首通 diamondShard 1570→1770 且 addon 六字段逐值正确、myrtle 边界 fts=-1 保留且 startTimes 2→3、
+> mem_yuki_1 失败不写 addon；kill -9 后同 WAL 重启 pending_records=17、stderr 空、三处 canonical sha 一致；
+> 契约 308→310 端点 / 覆盖 309/348。
+> 取舍：不做密录解锁门禁（参考实现同样不校验 `UnlockParam`，首通条件由客户端把关）；不改 token/皮肤，只记录进度；
+> 教训：① mem_ 关卡必须走 handbook 回退；② startTimes 只在结算 +1；③ fts 是首次通关时间不可覆盖；④ 奖励在结算发、
+> 重复结算必须挡在 `settled` 分支之前。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

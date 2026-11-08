@@ -218,6 +218,10 @@ pub enum Handler {
     CaptchaRegister,
     /// `change-mark-star`
     ChangeMarkStar,
+    /// `char-build-addon-battle-finish`
+    CharBuildAddonBattleFinish,
+    /// `char-build-addon-battle-start`
+    CharBuildAddonBattleStart,
     /// `char-build-addon-story-unlock`
     CharBuildAddonStoryUnlock,
     /// `batch-set-char-voice-lan`
@@ -672,7 +676,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 308;
+pub const ENDPOINT_COUNT: usize = 310;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -768,6 +772,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/campaignV2/getExMissionReward", path: "/campaignV2/getExMissionReward", method: Method::Post, request: Some("CampaignGetCommonMissionRewardRequest"), response: "CampaignGetCommonMissionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetExMissionReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/captcha/v1/register", path: "/captcha/v1/register", method: Method::Post, request: None, response: "CaptchaRegisterResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CaptchaRegister), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/addonStage/battleFinish", path: "/charBuild/addonStage/battleFinish", method: Method::Post, request: Some("AddonStageBattleFinishRequest"), response: "AddonStageBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CharBuildAddonBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/charBuild/addonStage/battleStart", path: "/charBuild/addonStage/battleStart", method: Method::Post, request: Some("AddonStageBattleStartRequest"), response: "AddonStageBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CharBuildAddonBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/addonStory/unlock", path: "/charBuild/addonStory/unlock", method: Method::Post, request: Some("AddonStoryUnlockRequest"), response: "AddonStoryUnlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CharBuildAddonStoryUnlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/batchSetCharVoiceLan", path: "/charBuild/batchSetCharVoiceLan", method: Method::Post, request: Some("BatchSetCharVoiceLanRequest"), response: "BatchSetCharVoiceLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BatchSetCharVoiceLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/boostPotential", path: "/charBuild/boostPotential", method: Method::Post, request: Some("BoostPotentialRequest"), response: "BoostPotentialResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BoostPotential), auth: true, client_surface: true, client_types: false },
@@ -1131,8 +1137,8 @@ pub mod surface {
         ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_GUEST_CAPTCHA", path: "/captcha/v1/register", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: false },
-        ServiceCode { code: "BATTLE_START_ADDON", path: "/charBuild/addonStage/battleStart", kind: MatchKind::Segment, refs: 1, implemented: false },
+        ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "BATTLE_START_ADDON", path: "/charBuild/addonStage/battleStart", kind: MatchKind::Segment, refs: 1, implemented: true },
         ServiceCode { code: "UNLOCK_CHAR_WORD_STORY", path: "/charBuild/addonStory/unlock", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATCH_SET_CHAR_VOICE_LAN", path: "/charBuild/batchSetCharVoiceLan", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOOST_POTENTIAL", path: "/charBuild/boostPotential", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -3431,6 +3437,48 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 set: body.json(&["set", "chrIdDict"])?,
+            })
+        }
+    }
+
+    /// /charBuild/addonStage/battleFinish 的请求体（AddonStageBattleFinishRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AddonStageBattleFinishRequest {
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl AddonStageBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /charBuild/addonStage/battleStart 的请求体（AddonStageBattleStartRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AddonStageBattleStartRequest {
+        pub char_id: String,
+        pub stage_id: String,
+        pub squad: serde_json::Value,
+        pub stage_type: Option<String>,
+    }
+
+    impl AddonStageBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                char_id: body.required_string(&["charId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                squad: body.required_json(&["squad"])?,
+                stage_type: body.string(&["stageType"])?,
             })
         }
     }
@@ -7891,6 +7939,39 @@ pub mod response {
         ])
     }
 
+    /// /charBuild/addonStage/battleFinish 的响应体（成功状态 200）。
+    pub fn char_build_addon_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("expScale", Part::Json(exp_scale)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("rewards", Part::Json(rewards)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("pryResult", Part::Json(pry_result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /charBuild/addonStage/battleStart 的响应体（成功状态 200）。
+    pub fn char_build_addon_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /charBuild/addonStory/unlock 的响应体（成功状态 200）。
     pub fn char_build_addon_story_unlock_body(rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9315,5 +9396,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 257;
+    pub const RESPONSE_COUNT: usize = 259;
 }
