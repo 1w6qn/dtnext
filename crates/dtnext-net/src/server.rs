@@ -4491,7 +4491,112 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::RecalRuneBattleStart => {
+        Handler::VecBreakV2ChangeBuffList => {
+            let Some(req) =
+                dtnext_contract::request::VecBreakV2ChangeBuffRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakChangeBuff {
+                uid: uid_for_shard,
+                now,
+                activity_id: req.activity_id,
+                buff_list: req.buff_list,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakV2SetDefend => {
+            let Some(req) =
+                dtnext_contract::request::VecBreakV2SetDefendRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakSetDefend {
+                uid: uid_for_shard,
+                now,
+                activity_id: req.activity_id,
+                stage_id: req.stage_id,
+                squad_slots: req.squad_slots,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakV2DefendStart => {
+            let Some(req) =
+                dtnext_contract::request::VecBreakV2DefendStartBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakDefendStart {
+                uid: uid_for_shard,
+                now,
+                activity_id: req.activity_id,
+                stage_id: req.stage_id,
+                squad: req.squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakV2DefendFinish => {
+            if dtnext_contract::request::VecBreakV2DefendFinishBattleRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakDefendFinish {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakV2BattleStart => {
+            let Some(req) =
+                dtnext_contract::request::VecBreakV2OffenseStartBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakOffenseStart {
+                uid: uid_for_shard,
+                now,
+                activity_id: req.activity_id,
+                stage_id: req.stage_id,
+                squad: req.squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakV2BattleFinish => {
+            let Some(req) =
+                dtnext_contract::request::VecBreakV2OffenseFinishBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakOffenseFinish {
+                uid: uid_for_shard,
+                now,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }        Handler::RecalRuneBattleStart => {
             let Some(req) =
                 dtnext_contract::request::RecalRuneBattleStartRequest::parse(&body).ok()
             else {

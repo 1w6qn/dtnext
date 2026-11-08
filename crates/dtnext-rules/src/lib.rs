@@ -112,7 +112,16 @@ pub use pay::{
     PayCreateOutcome, PayOrder, PayProduct, PayTables,
 };
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
-pub use vec_break::season_record;
+pub use vec_break::{
+    change_buff as vec_break_change_buff, change_buff_replay as vec_break_change_buff_replay,
+    current_season as vec_break_current_season, defend_finish as vec_break_defend_finish,
+    defend_finish_replay as vec_break_defend_finish_replay, defend_start as vec_break_defend_start,
+    offense_context as vec_break_offense_context, offense_milestone as vec_break_offense_milestone,
+    offense_milestone_replay as vec_break_offense_milestone_replay, offense_start as vec_break_offense_start,
+    season_record, set_defend as vec_break_set_defend, set_defend_replay as vec_break_set_defend_replay,
+    start_marker_replay as vec_break_start_marker_replay, DefendFinishOutcome as VecBreakDefendFinish,
+    OffenseContext as VecBreakOffenseContext, OffenseMilestone as VecBreakOffenseMilestone, VecBreakStart,
+};
 pub use tower::{
     battle_finish, battle_finish_replay, battle_start, choose_sub_god_card, create_game, init_card,
     init_game, init_god_card, layer_reward, login_time_of, recruit, season_mission_award,
