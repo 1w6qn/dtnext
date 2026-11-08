@@ -1501,6 +1501,36 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：GUIDE_V3（`open_server_table.OpenServerV3Data` 的 mission/milestone/checkIn）尚未接；周期性任务组不随时间窗切换
     （沿用存档里的任务集，只重置进度）；事件推进目前只接战斗/击杀三类模板，商店/基建/寻访/社交等触发器下一轮接；
     `HasEquipment`/`DiyComfort`/`SquadFormation` 等模板仍不回算（保持存档原值）。
+- 第八十四切片：任务自动兑换修正 + 勋章进度引擎（medal 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：语义审计（docs/audit/）发现两处由「参考实现简化」继承来的偏差：① DAILY/WEEKLY 自动兑换按**存档里已有的档位键**遍历，
+    而真实存档的键属于旧奖励组（g_70/…），当前奖励组（g_66，内容包 DailyMissionPeriodInfo 命中当前时间的窗口）的档位永远不会被领取；
+    ② 勋章端点只做「领取」，进度从不推进（内容包 1679 枚勋章、11 种可由存档回算的模板族全部停在存档旧值）。
+  - 任务兑换修正（`crates/dtnext-rules/src/mission.rs`）：新增 `period_rewards_for_group`（按内容包 PeriodicalRewards/WeeklyRewards
+    过滤出当前组全部档位、SortIndex 升序；周常空组时按时间窗过滤），`confirm_one` 改为**表驱动逐层兑换**（已领跳过、点数不足 break）；
+    `weekly_reward_group` 在重叠时间窗里取 BeginTime 最大的一组（原按字典序取最小会选错）；`daily_reward_group` 的星期几按本地时区
+    （+8h）计算（原按 UTC，本地 00:00–08:00 会用到前一天奖励组）；`PeriodRewardDef` 增加 `id` 保留档位键。
+  - 勋章引擎（新建 `crates/dtnext-rules/src/medal_progress.rs`，约 490 行）：登录/同步时按存档回算 11 类模板族——
+    PlayerLevel、JoinGameDays、CharNum、GotChars（列表/星级两形态）、CharEvolveCount、CharPotential（潜能 rank+1 折算）、
+    CharSkillSpecCount、CharFavorCount（favor_table FavorFrames 折算 0–200 百分比）、MissionCompleteSome（目标取 UnlockParam[1]，
+    列表长度只是可选任务总数）；无 Template 的集齐章按 `PreMedalIdList` 全部达成点亮 fts；进度**只增不减**（回算值低于存档值时保留存档，
+    并按 val[0][1] 目标位夹取，避免把客户端显示的历史进度改小）；达标且 fts<=0 时写 fts=now。一轮内共享一份存档快照
+    （干员列表 / 已完成任务集合 / 信赖百分比缓存），避免每枚勋章都重扫 troop.chars 与 552 条任务。
+  - 接线：`crates/dtnext-shard/src/lib.rs` 的 `syncData` 与 `OP_SYNC_DATA` 重放都在 mission 刷新之后调 `refresh_medals`
+    （WAL 重放同参、结果确定；失败只 warn，不影响同步）。
+  - 验证：真实存档种子（daily_5801/5803 置可领、清空 rewards.DAILY、写 dnExt 日/周序号避免触发重置）+ 内容包 + 冻结 1760000000、端口 8801：
+    **29 项断言全绿**；关键口径：confirm 5801 → 发 g_66 第一档 `reward_daily_636`（4001×500）、写 `rewards.DAILY.reward_daily_636=1`
+    （不是存档旧键 682）、点数归 0；confirm 5803（2 点）→ 逐层跳过已领 636、领 637（2001×3）；重复领取空增量；
+    1190 枚勋章中仅 11 枚变化（medal_player_joingame_06 新达成 fts=NOW、charnum_01/02 夹到 30/60、activity 族进度原样保留、
+    已达成勋章进度不下降）。`snapshot_interval_ms=0` 纯 WAL 场景 kill -9 后同日志重启 `pending_records=10`、stderr 0，
+    medal/mission/status 快照 sha `f3b26402500015cb`（142,559B）逐字节一致 + 重放后 10 项幂等断言全绿。
+    release 延迟（40 次 p50/p95/max）syncData 10.07/13.78/40.01ms（含 1190 枚勋章回算；优化前共享快照缺失时 93.88/111.74ms）、
+    confirmMission 0.58/1.50/2.48ms。
+  - 语义审计同时落地：`docs/audit/README.md`（审计方法/判据优先级：内容包 > prts.wiki > 参考实现）、`docs/audit/roster.md`（310 条
+    implemented 路由按 44 个家族分组）、`docs/audit/battle.md`（76 条：OK 33/WEAK 25/DEV 9/BUG 1/MISSING 8）与
+    `docs/audit/economy.md`（66 条：OK 25/WEAK 16/DEV 13/BUG 9/MISSING 3）；building/session 两族由队友并行审计中。
+  - 已知取舍：勋章模板只回算能从存档直接推导的 11 类（战斗细节/活动/危机/肉鸽/沙盒等模板保持存档原值，不误判）；
+    `GetItemBeforeTime`/`GotCharsBeforeTime` 等带时间窗模板与 `GatherCount` 类未接；勋章奖励领取沿用既有 rewardMedal 语义；
+    任务事件仍只接战斗/击杀三类模板。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

@@ -4745,3 +4745,55 @@ canonical sha 前后一致（`68d45e2ce1088c8b`、`9320df0e0984aa8e`、`758dbae1
    要看 dailyPoint 与 `missionRewards.rewards[type][rewardId]` 标记。
 6. `exchangeMissionRewards` 契约原本只有 delta，已领取时回显 items 无处可放；本切片给响应布局加了 `items`（json），
    生成器与 shard 响应同步改，避免「客户端重试 → 服务端静默空」的循环。
+
+## 第八十四切片：任务自动兑换修正 + 勋章进度引擎（medal 语义对齐）
+
+### 1. 动机与问题
+
+语义审计（`docs/audit/`，判据：内容包 > prts.wiki > 参考实现）发现两处「参考实现简化」带来的偏差：
+
+1. **DAILY/WEEKLY 自动兑换按存档键遍历**，而真实存档的档位键属于旧奖励组（`reward_daily_682..691`）。
+   当前时间（1760000000，周四）命中 `DailyMissionPeriodInfo` period[9] 的工作日组 `reward_daily_g_66`，
+   10 档成本合计 22 点。旧实现过滤后找不到任何「当前组」键 → 当前周期奖励永远不可领。
+2. **勋章只有领取、没有进度**：内容包 `medal_table.MedalList` 1679 枚、存档 1190 枚，增长类勋章（入职天数/干员数/等级/信赖…）
+   全部停在历史值，永不点亮。
+
+### 2. 改动
+
+- `mission.rs`：`period_rewards_for_group`（当前组全档位、SortIndex 升序）+ `confirm_one` 表驱动逐层兑换（已领跳过、点数不足 break）；
+  `weekly_reward_group` 重叠窗口取 BeginTime 最大；`daily_reward_group` 星期按本地时区（+8h）；`PeriodRewardDef.id` 保留档位键。
+- 新建 `medal_progress.rs`：11 类模板族回算 + 无模板集齐章按 `PreMedalIdList` 点亮；进度只增不减、按目标位夹取；
+  一轮共享存档快照（干员列表 / 已完成任务集合 / 信赖百分比缓存）。
+- `dtnext-shard`：`syncData` 与 `OP_SYNC_DATA` 重放在 mission 刷新后调 `refresh_medals`（失败只 warn）。
+
+### 3. 验证（真实存档种子 + 内容包 7b477ef3… + 冻结 1760000000，端口 8801）
+
+| 项 | 结果 |
+| --- | --- |
+| 断言 | 29 项全 PASS |
+| confirm daily_5801 | items 4001×500；`rewards.DAILY.reward_daily_636=1`（非旧键 682）；dailyPoint 0；gold +500 |
+| confirm daily_5803（2 点） | 跳过已领 636，领 637（2001×3）；dailyPoint 0 |
+| 重复领取 | 200 + 空 items、gold 不变 |
+| 勋章变化 | 1190 枚中 11 枚：joingame_06 新达成 fts=NOW；charnum_01/02 夹到 30/60；activity 族进度原样；已达成进度不下降 |
+| 纯 WAL 重放 | kill -9 后 `pending_records=10`、stderr 0；medal/mission/status sha `f3b26402500015cb`（142,559B）逐字节一致 |
+| 重放后幂等 | 10 项全 PASS（gold、两个档位标记、任务 state、勋章 fts/夹取、二次同步无变化、重复领取空） |
+
+### 4. 延迟（release，回环 HTTP，40 次）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| syncData（含 1190 勋章回算，优化后） | 10.07ms | 13.78ms | 40.01ms |
+| syncData（共享快照缺失的第一版） | 93.88ms | 111.74ms | 117.30ms |
+| confirmMission | 0.58ms | 1.50ms | 2.48ms |
+
+第一版每枚勋章都重扫 `troop.chars`（317 条）与 552 条任务（`MissionCompleteSome` 查 claimed 集合），
+1190 枚 × O(干员/任务) 把 syncData 从 7ms 拉到 94ms；改成一轮一份快照后回到 10ms。
+
+### 5. 教训
+
+1. **自动兑换必须按内容包当前组遍历**，不能按存档已有键——旧组的键会让新周期永久无法领奖，而且不报错。
+2. 重叠时间窗（周常 WeeklyRewards）要取 BeginTime 最大的一组，按字典序取最小会命中历史组。
+3. 可回算的进度必须**只增不减**：我们只覆盖部分模板，回算值低于存档时若直接覆盖，客户端会看到历史进度倒扣。
+4. 目标位（val[0][1]）优先沿用存档值，并按存档目标夹取进度（真实存档有 66/30 这类超目标历史值）。
+5. 勋章回算是热路径（每次 syncData）：先取一份存档快照再循环，别在每枚勋章里读 troop.chars / 扫任务桶。
+6. `MissionCompleteSome` 的 UnlockParam[1] 才是目标数量，UnlockParam[0] 的分号列表只是可选任务集合。

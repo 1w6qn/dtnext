@@ -1,0 +1,173 @@
+# session 族审计（58 路由）
+
+- 范围：`roster.md` 家族 session（user 23、social 13、mail 5+1、invite 4、businessCard 2、auth/account/online/setting/story/captcha 各 1-4），共 58 条。
+- 方法：路由判定表 100% 覆盖 → 逐条对 `contracts/endpoints.json` + `crates/dtnext-net/src/server.rs` handler + rules/shard 实现 + 2.7.71 客户端反编译 wire 类 + 内容包实测数据（探针临时文件已删）。判据优先级：内容包数据 > 客户端 wire > 参考实现。
+- 档位：OK=可直接用；WEAK=可用但语义/校验不足，单账号开发可接受；DEV=与官方或客户端契约不符，会功能缺失/错乱；BUG=崩溃/必然错误；MISSING=无实际实现。未跑真机=标"未验证"。
+
+## 结论先行
+
+| 族 | 路由数 | OK | WEAK | DEV | MISSING | 一句话结论 |
+|---|---|---|---|---|---|---|
+| user | 23 | 7 | 15 | 1 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡 result 恒 0（DEV） |
+| auth+account | 5 | 3 | 2 | 0 | 0 | server_time 双路由、login/syncData 对齐；syncStatus/PushMessage 待细验 |
+| social | 13 | 5 | 7 | 1 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire 字段名错（DEV）；无好友上限 115 |
+| mail+mailCollection | 6 | 5 | 0 | 1 | 0 | 邮件增删领链路数据驱动且 wire 对；邮件收藏=全量 92 全解锁（DEV） |
+| invite | 4 | 0 | 2 | 0 | 2 | send/process 无跨玩家投递语义（MISSING），列表永不出现 |
+| businessCard/setting/story/captcha/online | 7 | 4 | 3 | 0 | 0 | 名片编辑、低功耗、剧情完成可用；名片查询缺字段、验证码/在线心跳为固定值 |
+| **合计** | **58** | **24** | **29** | **3** | **2** | 无 BUG 级崩溃；问题集中在"宽松桩 + 未落存档 + 少量 wire 不匹配" |
+
+TOP10 修复优先级（路径 + 一句修法）：
+
+1. `/invite/sendInvite`、`/invite/processInvite`（MISSING）：把邀请写入目标账号 `invite[type][id].inviteList` 并推 delta；process 需校验 fromUid/fromIdx 后回写发起方。
+2. `/social/getFriendAndRequestSendList`（DEV）：响应改为 `{friendsList:[{uid,friendAlias}],requestSendIdList:[uid]}`（现为 `friends/friendAlias/resultIdList` 且塞完整 profile）。
+3. `/mailCollection/getList`（DEV）：按 `mail.collectionId` 领取记录生成 collections，而非固定全量 92。
+4. `/user/checkIn` 月卡订阅奖励恒空（DEV）：`crates/dtnext-rules/src/checkin.rs:140` 的 `entry.list("Value")` 改为 `entry.list("Items")`（内容包 `MonthlySubItem` 条目类 `clz_Torappu_MonthlyDailyBonusGroup` 只有 `Items` 无 `Value`）。
+5. `/user/useRenameCard`（DEV）：返回真实 `evaluate_nick_name` 结果，非 0 时不消耗改名卡（现不管昵称如何都返回 0）。
+6. `/social/getFriendList`（WEAK）：`friendAlias` 必须与 `friends` 同序同子集（按请求 idList 顺序），现返回全部好友 alias。
+7. `/user/buyAp`（WEAK）：每日 10 次与 `BuyApTimeNoLimitFlag=true`/`ApBuyThreshold=999` 的关系待 prts 核实并数据驱动；初值 `buyApRemainTimes` 未落存档时也不同。
+8. `/social/receiveSocialPoint`（WEAK）：`reward` 恒空 `[]`（`dtnext-shard/src/lib.rs:18958`），且 `social.yesterdayReward` 无计算来源，信用经济闭环缺失。
+9. `/social/setAssistCharList`（WEAK）：补 `MaxSquadAssistDisplayNum=9` 槽位与助战稀有度/数量校验。
+10. `/user/checkIn` 时间窗（风险）：内容包签到组只到 2026-12（signin100 覆盖 2026-12-01 04:00 ~ 2027-01-01 04:00），2027 起 `current_group` 返回 None → 签到静默不发奖。
+
+## 路由判定表（58/58）
+
+| # | 路由 | 档位 | 事实与证据 |
+|---|---|---|---|
+| 1 | /user/auth | OK | `server.rs:112` 回 `{uid,isAuthenticate,isMinor,needAuthenticate,isLatestUserAgreement,...}`；客户端 HGSDK `AuthResponse` 为其子集，多余字段忽略 |
+| 2 | /user/authenticateUserIdentity | WEAK | `server.rs:126` 固定 `{result:0,message:"OK",isMinor:false}`，不校验实名信息 |
+| 3 | /user/bindNickName | WEAK | `user_profile.rs:50-66` 自造规则（长度>16→1、特殊字符→2、5 个敏感词→3），与官方 evaluateNickName 同码位但词表/SNS 规则不全 |
+| 4 | /user/buyAp | WEAK | `user_profile.rs:172-207`：日限 10 硬编码（:37/:182），扣 `ApBuyCost=1` 源石发 `OneDiamondAp=135`；内容包有 `BuyApTimeNoLimitFlag=true`、`ApBuyThreshold=999` 未消费 |
+| 5 | /user/changeAvatar | OK | `user_profile.rs:84-117` 用 `display_meta_table.PlayerAvatarData.AvatarList`（实测 201 条，含 `avatar_ass_01`/AvatarType=1）校验 AvatarId；客户端只发 `ASSISTANT+NONE` 且 id 均来自该表 → 不误杀；初始 `status.avatar` 的 `{secretary}#1` 不参与校验 |
+| 6 | /user/changePassword | WEAK | `server.rs:137` 先格式校验（`state.rs:5723 user_password_ok`：8-16 位、字母+数字、仅字母数字与 `!@#$%^&*`）后固定回 token；不校验旧密码 |
+| 7 | /user/changePhone | WEAK | `server.rs:148` 只校验新手机格式（≥6 位数字，state.rs:5740），不校验旧手机/密码/验证码 |
+| 8 | /user/changePhoneCheck | WEAK | `server.rs:159` 固定 `{result:0}`，任意验证码通过 |
+| 9 | /user/changeResume | WEAK | `user_profile.rs:120-123` 直接写 `status.resume`，无长度/字符校验 |
+| 10 | /user/changeSecretary | WEAK | `user_profile.rs:69-81` 只查 `troop.chars[inst].charId` 存在，写 `status.secretary/secretarySkinId`；不校验皮肤归属/是否拥有 |
+| 11 | /user/checkIdCard | WEAK | `server.rs:126` 固定 result0/isMinor=false，不校验 18 位身份证 |
+| 12 | /user/checkIn | WEAK | 签到发奖可用（`checkin.rs:162+`，4h 日界 :182，组切换重置 :171-178）；月卡订阅奖励恒空（DEV，见下「内容包实测」）；2027 起无活跃组 |
+| 13 | /user/exchangeDiamondShard | OK | `user_profile.rs:219-239`：count≤0→400、余额不足→result、`DiamondToShdRate=180`（实测内容包一致） |
+| 14 | /user/login | OK | `server.rs:119` → `login_body(state.rs:66)`：`{result,uid,secret,serviceLicenseVersion:0,majorVersion}` 与客户端 `Torappu/LoginResponse` 完全同形 |
+| 15 | /user/loginBySmsCode | WEAK | `server.rs:130` 不校验 smsCode；account 空→result1，否则 result0+uid/token/...（字段与 HGSDK 类兼容） |
+| 16 | /user/receiveTeamCollectionReward | OK | `checkin.rs` team_collection_reward：`handbook_info_table.TeamMissionList`（实测 13 条，reward10_1 glasgow/FavorPoint=200/furni...）校验信赖合计后发奖；响应 items+delta |
+| 17 | /user/register | WEAK | `server.rs:160` 密码规则 OK（错→result5+中文 errMsg）；单账号模式全部注册归一到同一 uid（AuthMode::Single），多账号不可用（dev 预期） |
+| 18 | /user/sendSmsCode | WEAK | `server.rs:129` 固定 `{result:0,msg:"OK"}`；客户端 `UserSendSmsCodeResponse{result,code,captcha}` 的 code/captcha 缺省 |
+| 19 | /user/updateAgreement | WEAK | `server.rs:126` 固定 result0，不落存档（客户端下一次仍会提示协议） |
+| 20 | /user/useItem | OK | `item.rs:132-191`：类型/余额校验、礼包 `ItemPackInfos.Content` 展开、AP_SUPPLY→`ApSupplies.ap`、消耗走 consumable/inventory；响应 items（GrantedItem {type,id,count}）+delta，客户端 `UseItemResponse.items` 为 `List<ItemGet>` 兼容 |
+| 21 | /user/useItems | OK | `item.rs:281+` 先 `check_use_item` 全量预检再逐项执行（state.rs:1840 起 handler）；请求 Item{instId:int,itemId,cnt} 解析兼容 int/string |
+| 22 | /user/useRenameCard | DEV | `user_profile.rs:142-160`：先 `use_item` 扣卡再 `bind_nick_name`，但忽略返回值并令 `RenameOutcome.result=0`；昵称非法/绑定失败仍回成功且卡已扣 |
+| 23 | /user/v1/guestLogin | WEAK | `server.rs:171` 固定 `{result:3}`；`UserGuestLoginResponse` 其余字段缺省，result=3 语义未验证 |
+| 24 | /auth/general/v1/server_time | OK | `server.rs:66` → `dtnext-core/src/respond.rs:15-21`：`{"status":0,"type":"A","msg":"OK","data":{"serverTime":n,"isHoliday":false}}`；/general/v1/server_time 同体不带 type（respond.rs:7-13） |
+| 25 | /account/login | OK | `server.rs:101` 与 /user/login 共用 login_body，客户端两处共用 `Torappu/LoginResponse` |
+| 26 | /account/syncData | OK | `dtnext-shard/src/lib.rs:16300`：`{result:0,ts,user:<全量存档>,playerDataDelta:{modified/{},deleted/{}}}`，支持 accept_gzip 缓存与 `set_push_flags_status` |
+| 27 | /account/syncPushMessage | WEAK | `lib.rs:16482` 实现未细读（本次时限）；客户端 pushMessage 语义为玩家消息列表，需确认是否恒空且兼容 |
+| 28 | /account/syncStatus | WEAK | `lib.rs:16473` 走增量 delta（取 `take_delta_part`）；官方 syncStatus 还带 pushMessage/active 状态，待细验 |
+| 29 | /social/deleteFriend | OK | dtnext-social `delete_friend` 双向删；响应 delta only 与契约一致 |
+| 30 | /social/getFriendAndRequestSendList | DEV | `server.rs:1228` 返回 `friends/friendAlias/resultIdList`；客户端 `GetFriendAndRequestSendListResponse` 实为 `friendsList:List<FriendSimpleInfo{uid,friendAlias}>` + `requestSendIdList:List<string>`（用于 AutoChess/EnemyDuel 好友选择），字段名与语义双错 |
+| 31 | /social/getFriendList | WEAK | `server.rs:1204`：aliases=全部好友，profiles=请求 idList → `CommonInviteDialog.cs:850` 按 friends 下标取 alias，分页/子集时错位；且 FriendData 缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team |
+| 32 | /social/getFriendRequestList | WEAK | `server.rs:1254` 回 requestList+resultIdList；2.7.71 无同名 Response 类（仅 Request+ServiceCode），wire 无法证伪，待真机 |
+| 33 | /social/getSortListInfo | WEAK | `server.rs:1412`：type0 在 `social.players`（只在 social 写操作时懒创建，见 dtnext-social/src/lib.rs:97）里精确匹配昵称，只回 {uid,level}；好友/申请两型回全 profile 按 sortKeyList 裁剪，可能缺 lastOnlineTime |
+| 34 | /social/processFriendRequest | OK | 删收件箱条目、action==1 双向加好友、返回 friendNum，与契约 friendNum+delta 一致 |
+| 35 | /social/receiveSocialPoint | WEAK | `social_ops.rs` 读 `social.yesterdayReward{canReceive,assistAmount,comfortAmount}` 累加 `status.socialPoint`；但昨日奖励无任何计算通道（无跨玩家助战/会客室产出），`reward` 恒 `[]`（`lib.rs:18958`），客户端无奖励展示 |
+| 36 | /social/searchPlayer | WEAK | 仅 exact `nickName+nickNumber`、池=SocialStore 出现过的账号（`server.rs:1434`/`2530`），无模糊/分页；friendStatusList 语义未验证 |
+| 37 | /social/sendFriendRequest | WEAK | 冷却 `RequestSameFriendCd=14400` 与内容包一致；但无 `FriendAddUidLimit=100` 每日申请上限、不校验目标存在/拉黑、无好友上限 |
+| 38 | /social/setAssistCharList | WEAK | `social_ops.rs` 只校验 troop.chars 存在，整段写入；不校验 `MaxSquadAssistDisplayNum=9` 槽位与助战稀有度 |
+| 39 | /social/setCardShowMedal | OK | `social_ops.rs`：type∈EMPTY/CUSTOM/TEMPLATE，TEMPLATE 用 `medal_table` 展开并过滤已有；delta only |
+| 40 | /social/setFriendAlias | OK | 非好友静默不写；delta only |
+| 41 | /social/setStarFriendList | OK | 覆盖式/仅好友/去重/截断 5（`MaxStarFriendNum=5` 一致）；result+newIdList+delta |
+| 42 | /mail/getMetaInfoList | OK | `server.rs:2310` ensure_mail_user→meta_list：返回全部邮件的 `{mailId,surveyMailId,state,createTime,hasItem,type}`；hasItem 0/1 由客户端全局 BoolToInt 兼容；时间戳 int64 秒 |
+| 43 | /mail/listMailBox | OK | `server.rs:2323`：三 id 列表任一命中即返 mailList+delta；MailItem 字段名/枚举名与客户端 `ListMailBoxResponse.MailItem` 对齐（receiveAt=-1 会渲染 1969，但客户端用 state 判定，风险低） |
+| 44 | /mail/receiveAllMail | OK | `server.rs:2390` 跳过已领/过期，标记 receive_at/state，grant items；响应 items+delta |
+| 45 | /mail/receiveMail | OK | `server.rs:2344` claim→shard MailGrantItems，失败 revert_claim；items+result+delta 对契约 |
+| 46 | /mail/removeAllReceivedMail | OK | `server.rs:2440` 保留「未领取且有附件」邮件，删除已领/无附件；delta only |
+| 47 | /mailCollection/getList | DEV | `lib.rs:10002` 固定返回 `{"collections":[MailArchiveInfoDict 全部 92 个 Key],"extra":[]}`，不读玩家领取历史 → 收藏室开局 100% 全解锁、无 extra 收藏数据 |
+| 48 | /invite/processInvite | MISSING | `lib.rs:6409` 只从自己的 inviteList 删除 (fromUid,fromIdx) 条目；无跨玩家邀请、无 item/奖励结算（契约 delta only） |
+| 49 | /invite/refreshInviteList | WEAK | `server.rs:3065` 只回 delta；客户端 `CommonInvitedRefreshHandler` 响应类型正是 `PlayerEmptyDeltaResponse`（wire OK），但邀请列表须由某处 playerDataDelta 写入，本项目从不写 → 列表永远空 |
+| 50 | /invite/sendInvite | MISSING | `server.rs:3076` 固定 `invite_send_body(0,delta)`，不投递目标、不写目标 inviteList，跨玩家邀请功能不存在 |
+| 51 | /invite/switchInviteAccept | WEAK | `lib.rs:6374` 写 `invite[type][id].closeAccept=(operate==0)`，但入口列表不存在，实际不可达 |
+| 52 | /businessCard/editNameCard | OK | `dtnext-rules/src/business_card.rs`：flag1 component 校验 `NameCardV2Data.RemovableModuleData(5)+FixedModuleData(5)` 的 Key、flag2 skin 校验 SkinData(36)、flag4 misc 整写；delta only |
+| 53 | /businessCard/getOtherPlayerNameCard | WEAK | `server.rs:2845` nameCard=social_profile；缺 FriendData 字段；不存在的 uid 由 shard 造空 profile 回 200 空卡（官方应报错） |
+| 54 | /setting/perf/setLowPower | OK | `home.rs:116-123` 校验 0..1 后写 `setting.perf.lowPower`；越界 400，delta only |
+| 55 | /story/finishStory | OK | `story_review.rs:360-385`：校验 `story_table` 存在后置 `status.flags[storyId]=1`；响应 `items([])+delta` 与客户端 `FinishStoryResponse{items:ItemBundle[],...}` 兼容（无奖励） |
+| 56 | /captcha/v1/register | WEAK | `server.rs:111` 固定 `{"status":0,"msg":"OK"}`；客户端 HGSDK captcha 流程期望字段未在类名中定位到（未验证） |
+| 57 | /online/v1/loginout | OK | `server.rs:2309` 固定 `{"result":0}`，客户端 `LoginoutResponse{result}` 一致 |
+| 58 | /online/v1/ping | WEAK | `server.rs:2306` 固定 `{alertTime:600,interval:120,message:"OK",result:0,timeLeft:-1}`；客户端 `PingResponse{result,interval,message}` 子集兼容，但契约 auth=true，若 SDK 登录前 ping 会 401（风险） |
+
+## 关键证据汇总
+
+### 内容包实测（探针，2026-11-09 跑，数据版本 79.0.0）
+
+- `gamedata_const`：`BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`MaxSquadAssistDisplayNum=9`、`CreditLimit=300`、`UseAssistSocialPt=30`、`ApBuyCost=1`、`ApBuyThreshold=999`、`BuyApTimeNoLimitFlag=true`、`OneDiamondAp=135`、`DiamondToShdRate=180`、`MaxPlayerLevel=120`。
+  → 代码只消费了 `MaxStarFriendNum`(硬编码同值)/`RequestSameFriendCd`(硬编码同值)/`ApBuyCost`/`OneDiamondAp`/`DiamondToShdRate`；**好友上限 115、每日申请 100、信用上限 300、助战 9 槽均未实现**。
+- `checkin_table`：Groups 48 个（signin53..signin100，2023-01~2026-12），每组 `Items` 28-31 条（例 signin100 十二月 start=1796068800 end=1798747199 items=31，item0 `{4001,type4,count2000}`）；`CurrentMonthlySubId="mCard_1"`；`MonthlySubItem[mCard_1]` 类 `clz_Torappu_MonthlyDailyBonusGroup`，字段只有 `{GroupId,StartTime,EndTime,Items,ImgId,BackId}`，**没有 `Value` 字段** → `checkin.rs:140` 恒 None，月卡订阅奖励永远为空（DEV）。签到组只到 2026-12，2027 起 `current_group` 静默返回 None（风险）。
+- `display_meta_table`：`NameCardV2Data.SkinData=36 / Removable=5 / Fixed=5`（business_card 数据源齐全）；`MailArchiveInfoDict=92`；`PlayerAvatarData.AvatarList=201`（首条 `avatar_ass_01` AvatarType=1=ASSISTANT，DefaultAvatarId=`avatar_def_01`）。
+- `handbook_info_table.TeamMissionList=13`，例 `reward10_1 {PowerId:"glasgow",FavorPoint:200,Item:(furni_team001_victoria_graffiti_01,15,1)}`。
+
+### 客户端 wire 事实（2.7.71 反编译）
+
+- 全局序列化：`Torappu/PlayerDataRequestHandler.cs` 静态构造注册 `BoolToIntJsonConverter`/`DateTimeJsonConverter` 等 → bool 收 0/1、DateTime 收 int64 时间戳（我们的 hasItem 0/1、createAt/expireAt/receiveAt 秒级兼容；receiveAt=-1 → 1969 但 UI 用 state 判定）。
+- 邮件：`MailMetaInfo{mailId long,surveyMailId,state MailState(NotRecieve=0/Recieved=1),createTime DateTime,hasItem bool,type MailFromInfo}`；`GetMetaInfoListResponse{result}`（无 delta）；`ListMailBoxResponse.MailItem.state` 是 **int**（不是枚举）。
+- 社交：`FriendDataWithNameCard : FriendData : FriendCommonData`（字段见 `Torappu/FriendDataWithNameCard.cs` 等）；`GetFriendAndRequestSendListResponse{friendsList,requestSendIdList}`；`GetSortListInfoResponse{result:List<FriendSortViewModel{uid,level,infoShare,infoShareVisited,recentVisited,lastOnlineTime,activity}>,starFriendList}`。
+- 邀请：`CommonInvitedRefreshHandler` 的响应类型是 `PlayerEmptyDeltaResponse`（refresh 只发 delta 正确）；`InviteResponse/InvitedSettingResponse/ProcessInviteResponse` 均为 `PlayerDeltaResponse+result:int`（send/switch/process 我们分别回 result0/0/0+delta，对齐）。
+- 签到：`CheckInResponse : PlayerDeltaResponse {signInRewards:ItemModel[], subscriptionRewards:ItemModel[]}`，`ItemModel{type,id,charGet,count}`；我们 granted item 只有 type/id/count（charGet=null，非干员奖励可接受）。
+- 信用：`ReceiveSocialPointResponse : PlayerDeltaResponse {reward:List<RewardItemModel>}`；`BuildingFloatMeetingState.cs` 结算回调只做特效清理，reward 恒空可玩但无奖励展示。
+- 头像：`PlayerAvatarSelectState.cs:216-222` 发 `{type: ASSISTANT|NONE, id: 条目 avatarId}`，助手头像 id 也是 `AvatarList` 内的 `avatar_ass_01` → 我们"所有 type 都查表"不会误杀。
+
+### 代码语义要点
+
+- `crates/dtnext-social/src/lib.rs`（291 行）：好友关系/申请/冷却/星标/别名/徽章状态均在 `SocialState.players`，但无好友数上限、无 `FriendAddUidLimit`、`friend_status` 未区分"对方已申请我"（只有 2=好友/1=我已申请/0=其它）。
+- `crates/dtnext-mail/src/lib.rs`（396 行）：`ensure_user` 首次访问按配置 `mail_seed_file` 生成种子邮件（默认 None → 空邮箱）；`next_mail_id≥1000000`；`meta_list` 含已领/过期，`receive/receive_all` 跳过已领(`receive_at!=-1`)与过期，`remove_all_received` 保留未领且有附件——与官方行为一致。
+- `crates/dtnext-shard/src/lib.rs`：`sync_data_response:16300` 全量 user+空 delta+缓存；`check_in_response:17714`/`team_collection_reward_response:17738`/`finish_story_response:17841` 均 items+delta；`invite_switch_accept:6374`/`invite_process:6409` 回 result0+delta；`receive_social_point_response:18952` reward 固定 `[]`。
+- `crates/dtnext-rules/src/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。
+
+
+## 族内补充证据（写文档时逐条核对过）
+
+### user / auth / account
+
+- 登录链路：`/account/login` 与 `/user/login` 都走 `login_body`（state.rs:66），Single 模式"任意非空 token → 固定 uid"，响应 `{result:0,uid,secret,serviceLicenseVersion:0,majorVersion}`；失败用 `LOGIN_INVALID_TOKEN=result 3`（contract results 表）。
+- `/user/auth` 响应为 `user_auth_body`（state.rs:5690），比客户端 `AuthResponse` 多 `isGuest/isLatestUserAgreement` 等字段，Newtonsoft 忽略未知字段 → 兼容。
+- SMS 注册/登录：`user_sms_login_body`（state.rs:5699）在 account 为空时回 `{result:1}`，否则 result0 + uid/token/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement；不校验 code（dev 预期）。
+- 改密/改绑：`user_change_token_body`（state.rs:5718）回 `{result:0,token:secret}`，客户端 `ChangePwdResponse/ChangePhoneResponse` 只读 result/errMsg，多出的 token 被忽略。
+- 昵称：`evaluate_nick_name`（user_profile.rs:50-66）空或 >16→1、特殊字符 `~!@#$%^&*()_+{}|:"<>?[]\;',./`→2、5 个敏感词→3；改名卡流程先扣卡再绑名（:142-160），绑名失败不回收。
+- 理智：`grant_ap`（item.rs:298-310）先按 `lastApAddTime` 每 360s 恢复 1 点且不超 `maxAp`，再叠加购买/补给量（可超上限）；`buy_ap` 只扣 `androidDiamond`，不校验 `ApBuyThreshold`。
+- 头像：`avatar_known`（user_profile.rs:102-117）读 `display_meta_table.PlayerAvatarData.AvatarList[].AvatarId`；实测 201 条，第一条 `avatar_ass_01`（AvatarType=1 助理干员），其余 `avatar_special_*`/`avatar_def_*`；客户端 `PlayerAvatarSelectState.OnClickSendNewAvatar` 里 `query` 来自条目数据，`isAssistant=query.type==ASSISTANT`，id=条目的 avatarId → 合法请求必命中表，不会误杀。
+- 签到：`check_in`（checkin.rs:162-）用 `checkInRefreshDay` 记日、首次只记不推进、`+4h` 日界；`canCheckIn` 与 `checkInRewardIndex` 由月组切换重置（:171-178）。
+
+### mail / mailCollection
+
+- `MailItem` JSON 形状（dtnext-mail/src/lib.rs）：`{mailId,type,uid,items[{type,id,count}],from,subject,content,createAt,expireAt,receiveAt,state,style{route,banner},collectionId}`；`MailMetaInfo{mailId,surveyMailId,state,createTime,hasItem,type}`。客户端 `MailMetaInfo.createTime` 是 DateTime、`state` 是 MailState 枚举（0/1），`ListMailBoxResponse.MailItem.state` 是 int，我们统一整数兼容。
+- 种子：`MailStore::open(path, mail_seed_file)`（dtnext-net/src/mail.rs:22-38）；`mail_seed_file` 为 None 时邮箱空（`configs/` 在当前 checkout 不存在，配置由运行侧注入）——dev 可接受，正式需配欢迎邮件模板。
+- 过期：`DEFAULT_EXPIRE_SECS=30 天`；`expireAt` 优先于 `expireDays`；`meta_list` 仍返回过期邮件（客户端按 expireAt 过滤），`receive` 拒绝领取。
+- 收藏：`mail_collection_snapshot`（lib.rs:10002）不读 `mail.collectionId` 历史，固定把 `MailArchiveInfoDict` 的 92 个 Key 全给客户端；`extra` 恒空 → 收藏进度永远满。
+
+### invite / businessCard / social 流
+
+- 邀请 UI：`CommonInvitedRefreshHandler : SortInfoHandler<InvitedRefreshRequest, PlayerEmptyDeltaResponse>`，`GenerateFriendIdList` 从 `PlayerData.instance` 的 `PlayerInviteData` 读 `PlayerInviteInfo{uid,idx,ts,msg[]}`。也就是说刷新只回 delta，列表来自 playerDataDelta——因此服务端必须在 sendInvite/processInvite 时把数据写进双方存档并推 delta，否则 UI 永远空。
+- 名片：`editNameCard` 客户端只认 delta；`getOtherPlayerNameCard` 客户端读 `nameCard:FriendDataWithNameCard`，我们直接塞 social_profile（缺 skinCnt 以外的 FriendData 专有字段），不存在的 uid 由 shard 建空 profile → 200 空卡（官方对不存在玩家一般报错，待真机验证）。
+- 好友申请：`sendFriendRequest` 冷却与 `RequestSameFriendCd=14400` 一致；但官方每日添加受 `FriendAddUidLimit=100`、好友数受 `BaseMaxFriendNum=115` 限制，代码均未实现；`processFriendRequest` 返回 friendNum（好友数）与契约一致。
+- 助战：`setAssistCharList` 只校验实例存在，不校验 9 槽（`MaxSquadAssistDisplayNum`）和稀有度/等级限制；`Format` 允许重复干员。
+
+### 判定口径
+
+- 单账号 dev 模式下的"宽松桩"（register/sms/changePassword/changePhone/checkIdCard/updateAgreement/checkPhoneCheck/authenticateUserIdentity）判 WEAK：客户端主流程可走通，但安全语义缺失；多账号/正式服需补齐。
+- 固定值响应（guestLogin result3、sendSmsCode 少 code/captcha、captcha status/msg）判 WEAK/待证：缺字段多为客户端缺省接受，但未真机验证前不敢判 OK。
+- 与客户端类字段名不符、或写入永不生效的功能判 DEV（getFriendAndRequestSendList、mailCollection、useRenameCard、月卡订阅）；完全没有跨玩家语义的判 MISSING（sendInvite/processInvite）。
+
+## 对 Rust 高性能设计的启示
+
+1. **无状态网关 + 每账号 actor 的分工是对的**：server.rs 只做鉴权/契约/分发，规则与存档在 shard（单写者）；本次 58 路由中绝大多数（约 50 条）可完全走该模型。只需为"跨玩家"类（friend/invite/mail 投递、社交点）引入明确的多 actor 事务边界。
+2. **跨玩家写要显式建模**：invite 的 MISSING 本质是"两台 actor 的联合写"没有事务抽象。建议 `SocialCommand::Invite{from,to,...}` 由协调者（房间/邮箱 actor 或全局 social actor）串行执行，再向双方推 delta；不要在 net 层直接改目标存档（现在 sendInvite 就是不敢写 → stub）。
+3. **wire 契约应生成而非手拼**：getFriendAndRequestSendList DEV 与 mail/social 的字段顺序问题都源于手工拼 JSON。contract 已生成 body builder（`dtnext-contract/src/generated.rs`），后续新增路由应强制走 builder + 客户端类字段对拍。
+4. **内容包驱动的校验值集中一处**：115/100/9/300/14400 这些值现在要么硬编码、要么未实现。建议启动时从 `gamedata_const` 装载 `GameConstants` 结构（room actor 共享 Arc），规则校验统一读取，避免"代码与数据各说各话"（月卡 `Value` 字段错配正是反例：应做启动期 schema 断言，字段缺失即 fail-fast）。
+5. **时间窗是长期运行的最大风险**：签到组只到 2026-12、月卡奖励空、各种"每日刷新"用惰性 4h 偏移；私服会长期跑，必须在数据加载期校验"内容包数据覆盖未来 N 天"，否则 2027 起签到静默不奖励。可加 `/__debug/tables` 自检。
+6. **缓存/背压**：syncData 的 gzip+版本缓存（lib.rs:16300-16355）、delta 脏分区机制是性能关键路径；审计中未见锁竞争热点（net 层无共享锁，shard 单写），保持该结构即可，不要为这些社交查询引入全局 Mutex。
+
+## 未验证 / 风险
+
+- 未跑真机/客户端：所有 wire 结论来自 2.7.71 反编译类与内容包数据；#27/#28（syncPushMessage/syncStatus）、#32（getFriendRequestList 响应类缺失）、#36（friendStatusList 语义）、#56（captcha 客户端期望）仍需端到端验证。
+- `/online/v1/ping` 契约 auth=true 与 SDK 登录前 ping 的时序未验证（可能 401 导致 SDK 判定会话失效）。
+- `buyAp` 每日 10 次与 `BuyApTimeNoLimitFlag=true`/`ApBuyThreshold=999` 的官方语义待 prts.wiki 核实（可能是"不限次数"或阈值触发，非纯次数限制）。
+- `changeSecretary` 不校验皮肤归属：客户端正常只发已拥有皮肤，但恶意包可设任意 skinId（展示层可能资源缺失）。
+- 社交点/信用经济（#35）无产出通道，若后续做助战/会客室需一并设计。
+- 多账号：`AuthMode::Single` 下所有注册归一到同一 uid（#17），好友/邮件/邀请天然无法多账号联调，属 dev 单账号限制而非缺陷。
+- 探针文件 `crates/dtnext-data/examples/tmp_session_probe.rs` 已在本审计结束时删除；本文数据可由 `dtnext-data` 重新探针复现。

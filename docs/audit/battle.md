@@ -1,0 +1,208 @@
+# battle / quest / 活动结算族 语义对齐审计（battle.md）
+
+> 审计人：arkbattle-research（task-32）；范围：76 条 implemented 路由（quest 13 / campaignV2 5 / activity 13 / rune 2 / trainingGround 2 / tower 12 / crisis 11 / crisisV2 7 / recalRune 3 / vecBreakV2 1 / templateTrap / performanceStory / survey / general+auth server_time / admin 2）。
+> 判据优先级：内容包 data/pkg/7b477e… 表值 > PRTS Wiki > 参考实现（D:/develop/DoctorateTs，只作线索）。判定档：OK / WEAK / DEV / BUG / MISSING。
+> 实现路径缩写：NET=`crates/dtnext-net/src/server.rs`，SHARD=`crates/dtnext-shard/src/lib.rs`，RULES=`crates/dtnext-rules/src/`。
+
+## 一、结论先行
+
+统计：**OK 33 / WEAK 25 / DEV 9 / BUG 1 / MISSING 8**（表见 §二）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+
+1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
+2. **解锁链完全缺失**：battleStart 只查关卡是否在 stage_table，不校验 `unlockCondition` / `stageStartConds` / 主线章节进度；battleFinish 的 unlockStages 恒空。参考实现已修复该缺陷（battle.ts:421-457），会拒绝开战未解锁关。DEV（高）。内容包证据：stage_table.Stages 每关有 unlockCondition（探针见 §四）。
+3. **任务/勋章"事件总线"不存在**：只有 battleFinish 直接调用 `mission::on_battle_win`（RULES/battle.rs:989）；无 CompleteStage/CompleteStageAnyType 等事件派发，勋章除 sp_char 干员密录外无任何发放来源（RULES/medal.rs 只有领奖）。参考实现 emit 十余种战斗事件（battle.ts:1009-1027、crisis-v1.ts:265-274、crisis-v2.ts:264-284）。MISSING（全族通病）。
+4. **首通奖励只在 3 星（completeState=3）或 4 星（=4）发放**；2 星首次通关 first_clear=false → 无首通奖励（RULES/battle.rs:817 附近 first_clear 判定）。官服口径待证（Wiki 待查），参考实现亦只按 completeState>=2 结算但不发首通；需与「首次通关」定义核对。DEV 待证。
+5. **战斗回放写档缺 hasBattleReplay 标记**：saveBattleReplay 只写 `dnExt.battle.replays[stageId]`（RULES/battle.rs:1110-1145），从不置 `dungeon.stages[stageId].hasBattleReplay=1`（全仓 grep 无写入），客户端"回放"入口可能不显示。BUG（候选，需客户端验证）。
+6. **故事关结算可被任意关卡刷奖励**：finishStoryStage 仅查 stage 存在于 stage_table，随后 state=3 并发放 `SixStarDisplayRewardList`（RULES/quest.rs），不校验是否 st_ 剧情关；unlockStages 恒空。DEV。
+7. **unlockStageFog 是空操作**：解析请求后直接返回空 delta（NET:2632-2640），stage_id 被丢弃，迷雾解锁状态不落档。MISSING。
+8. **危机合约 V1 兑奖三端点不发奖**：challengeRewardTask/Point/All 只把 rts/-1 改 now，items 恒空（RULES/crisis.rs:446-539）；商店 getGoodList 恒空、buyGoods 只记购买不扣币不发货（crisis.rs:407-428）。MISSING（进度与奖励缺失，无经济风险）。
+9. **危机合约 V2 battleFinish 忽略战报**：请求体 `battleLog:string` 被丢弃（NET:3968-3982 解析后不取字段），不校验通关/completeState，score 仅由 battleStart 存的 runeSlots + data/crisisV2/cc1.json 静态 map 计算；响应 runeCount 回 `[0,0]`、commentNew/commentOld 恒空（SHARD:7674-7686）。DEV。
+10. **小游戏计分缺整块**：football battleFinish 固定回 0 分（result=0, enemyScore/selfScore 传 0，SHARD:9001-9024），不写 activity 分数、不发里程碑奖励；且内容包 activity_table 的 Activity 容器中 **TypeActFootballData 不存在**（探针），足球活动静态数据缺失 → 无法按数据结算。MISSING（需先补数据源）。arcade battleFinish 仅空 delta（契约也只有 playerDataDelta，WEAK）。
+11. **重构符文可空提交通关**：recalRune battleFinish 在 data 为空/解密失败时按 completeState=3 处理（RULES/recal_rune.rs:13 文档与 460-496 实现），不校验实际战果。DEV（可刷 record/奖章分）。
+12. **剿灭周上限 1800 为硬编码默认值**（RULES/campaign.rs:39），内容包无该字段（探针 campaign_table 只有 Campaigns/BreakLadders/CampaignMissions）；需以官服存档/参考实现常量核对。
+
+## 二、全族 76 路由快速判定表
+
+> "权威依据"列：数据表=内容包字段；契约=contracts/endpoints.json response_layout；参考=DoctorateTs 文件。实现位置只给主入口。
+
+### quest（13）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /quest/battleStart | stage_table.Stages；yaml unlockCondition | NET:4248；RULES/battle.rs:603-684 | DEV | 不校验解锁链/开局条件；apProtectZoneInfo 恒 false；未知关卡直接 result=1（参考容错回 0） |
+| /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs:769-992 | DEV | 掉落四表恒空、unlockStages 恒空、alert/pryResult 恒空、无量表事件；其余核心正确 |
+| /quest/getAssistList | 契约 assistList | NET:2511-2630 | WEAK | powerScore 硬编码 200；自己作为候选 isFriend=true；上限 6 条 |
+| /quest/unlockStageFog | 契约仅 delta | NET:2632-2640 | MISSING | 空操作，不写任何状态 |
+| /quest/unlockHideStage | stage_table 存在性 | RULES/quest.rs | OK | 写 dungeon.hideStages[id].unlock=1 |
+| /quest/finishStoryStage | 契约 rewards/unlockStages | RULES/quest.rs | DEV | 不校验剧情关身份；unlockStages 恒空 |
+| /quest/getCowLevelReward | StageTable.S_extraInfo[0] | RULES/quest.rs | WEAK | 固定取第 0 组，多期数据可能错组；幂等 OK |
+| /quest/getMainlineRecordRewards | zone_table.ZoneRecordGroupedData | RULES/quest.rs | WEAK | 条件为 BindStageId 全部 state>=1，官服口径待证 |
+| /quest/getMainlineCache | 契约 items | RULES/quest.rs | OK | 发完清空；脏条目静默跳过 |
+| /quest/saveBattleReplay | 契约仅 delta；参考同样只存 | RULES/battle.rs:1110-1121 | BUG | 未置 hasBattleReplay=1（候选） |
+| /quest/getBattleReplay | 契约 battleReplay | RULES/battle.rs:1124 | OK | 缺省空串 |
+| /quest/squadFormation | 契约 slots | RULES/quest.rs | OK | 校验 squad/干员实例存在并归一化 |
+| /quest/changeSquadName | 契约 name | RULES/quest.rs | OK | 幂等写 |
+
+### campaignV2（5）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /campaignV2/battleStart | stage_table；campaign_table.Campaigns | NET:4456；RULES/battle.rs | WEAK | 复用标准内核；未校验"本周上限/委托归属" |
+| /campaignV2/battleFinish | campaign_table；battle.ts | NET:4475；RULES/battle.rs:769+ | DEV | 承接战斗内核全部缺口；剿灭 kills/合成玉（4003）已计 |
+| /campaignV2/battleSweep | campaign_table.BreakLadders；EXTERMINATION_AGENT | RULES/campaign.rs:520-609 | WEAK | 卡+AP 均校验后消耗（优于参考），gained=min(maxKills,周剩余)；卡类型判定依赖 item_table |
+| /campaignV2/getBreakReward | Campaigns.BreakLadders | RULES/campaign.rs | OK | rewardStatus 幂等、一键领全部、feeAdd 计入周进度 |
+| /campaignV2/getExMissionReward | CampaignMissions.Param[0] | RULES/campaign.rs | OK | missions 0/1/2 状态机 + 惰性刷新 |
+
+### tower（12）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /tower/createGame | climb_tower_table.Towers | RULES/tower.rs:580 | OK | 状态机 + 校验 |
+| /tower/initGodCard | Towers | RULES/tower.rs:619 | OK | 神卡合法性校验 |
+| /tower/initGame | Towers/DetailConst | RULES/tower.rs:636 | OK | — |
+| /tower/initCard | Cards/Equip | RULES/tower.rs:669 | OK | 编队卡校验 |
+| /tower/battleStart | 对局层数据 | RULES/tower.rs:758 | OK | 校验 STANDBY/层坐标，写 pending |
+| /tower/battleFinish | 契约 drop/isNewRecord/trap | RULES/tower.rs:777-871 | DEV | drop 恒空、isNewRecord 恒 false（trap 已解析） |
+| /tower/recruit | DetailConst.charRecruitTimes=2 | RULES/tower.rs:1009 | OK | 显式轮次，修参考实现只增不减 |
+| /tower/chooseSubGodCard | detailConst | RULES/tower.rs:1059 | OK | 幂等 |
+| /tower/settleGame | 契约 ts | RULES/tower.rs:1095-1207 | WEAK | 结算时合并领层奖（幂等），失败也清空对局（参考语义） |
+| /tower/layerReward | 契约 items | RULES/tower.rs:1210-1282 | OK | 只允许已通关层或 best 内层 |
+| /tower/seasonMissonsAward | MissionData/MissionGroup | RULES/tower.rs:1285-1319 | OK | 达标才发、hasRecv 幂等 |
+| /tower/sweepGame | canSweep/canSweepHard；SweepCostCount | RULES/tower.rs:1322-1393 | DEV | itemId 缺省时不扣扫荡费免费扫；DetailConst 字段名（SweepCostCount/LowerItemId…）探针未验证 |
+
+### crisis（11）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /crisis/getInfo | data/crisis/cc*.json + crisis_table | RULES/crisis.rs:283 | OK | 每次克隆只读数据，不污染缓存 |
+| /crisis/battleStart | stageRune points | RULES/crisis.rs:312-347 | WEAK | battleId/sign/signStr 硬编码常量（SHARD:7379,7414-7416） |
+| /crisis/battleFinish | 契约 result/score/updateInfo | RULES/crisis.rs:350-400 | WEAK | 请求体无字段（契约 body={}），score 来自 start；updateInfo 只回 point before/after |
+| /crisis/getGoodList | 契约三空列表 | RULES/crisis.rs:407-409 | WEAK | 无商品定义表，恒空商店 |
+| /crisis/buyGoods | 契约 items | RULES/crisis.rs:412-428 | MISSING | 只记购买计数，不扣币不发奖 |
+| /crisis/challengeRewardTask | 契约 items | RULES/crisis.rs:446-473 | MISSING | 只写 rts，不发奖励 |
+| /crisis/challengeRewardPoint | 契约 items | RULES/crisis.rs:476-506 | MISSING | 只写 pointList，不发奖励 |
+| /crisis/challengeRewardAll | 契约 items | RULES/crisis.rs:509-539 | MISSING | 只写时间戳，不发奖励 |
+| /crisis/getAllItems | 契约 shop/box | RULES/crisis.rs:542 | OK | 只读投影 |
+| /crisis/unlockMapRank | 契约 delta | RULES/crisis.rs:551 | OK | 写 confirmed=1 |
+| /crisis/unlockRune | 契约 delta | RULES/crisis.rs:574 | OK | rune=3 幂等 |
+
+### crisisV2（7）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /crisisV2/getInfo | crisis_v2_table + data/crisisV2/cc*.json | RULES/crisis.rs:862 | OK | 补齐赛季记录，脏才落 WAL |
+| /crisisV2/battleStart | mapDetailDataMap | RULES/crisis.rs:882 | OK | 校验地图/赛季并落 pending |
+| /crisisV2/battleFinish | 契约 12 字段；battleLog | RULES/crisis.rs:916-1067 | DEV | 忽略 battleLog、不校验通关；runeCount=[0,0]、commentNew/Old=[]；勋章事件缺失 |
+| /crisisV2/getSnapshot | 契约 simple/detail | RULES/crisis.rs:1072 | WEAK | 恒空对象（参考同） |
+| /crisisV2/getGoodList | 契约三列表 | RULES/crisis.rs:1077 | MISSING | 恒空商店 |
+| /crisisV2/confirmMissions | mapDetailDataMap 奖励节点 | RULES/crisis.rs:1158-1316 | OK | 挑战/RUNE包/TREASURE 状态机 + 发奖 + V2 商店币入 shop.coin |
+| /crisisV2/buyGood | 契约 items | RULES/crisis.rs:1082 | MISSING | 只记购买 |
+
+### recalRune（3）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /recalRune/battleStart | crisis_v2_table.RecalRuneData | RULES/recal_rune.rs:353 | OK | 校验季/关并落 pending |
+| /recalRune/battleFinish | 契约 9 字段 | RULES/recal_rune.rs:407-496 | DEV | data 空/解密失败按通关；hp 恒 0；record 单调 OK |
+| /recalRune/gainSeasonReward | RecalRuneData 奖励 | RULES/recal_rune.rs:498-573 | OK | 奖章门槛 + 幂等 + grant_rewards |
+
+### rune（2，符文活动）
+| /rune/battleStart | stage_table；契约开战字段 | SHARD:8947-8992 | WEAK | 走通用 battle_start（关卡命中才写档） |
+| /rune/battleFinish | 契约 score/from/to | SHARD:9027-9098 | DEV | score/from/to 恒传 0（响应恒 0），未读取符文计分 |
+
+### trainingGround（2）
+| /trainingGround/battleStart | story_review_meta_table.TrainingCampData.StageData | RULES/training_ground.rs:207 | OK | ch_1..ch_7 收录校验；奖励 4003×200 已探针确认 |
+| /trainingGround/battleFinish | Consts.RewardItem | RULES/training_ground.rs:239 | WEAK | 只认凭证不解析战报（context-only，对齐参考）；首通幂等 |
+
+### activity（13）
+| 路由 | 权威依据 | 实现 | 判定 | 说明 |
+|---|---|---|---|---|
+| /activity/getChainLogInReward | open_server_table.Schedule/DataMap | RULES/open_server.rs:292 | OK | 惰性日刷新，reward 回单条对象（契约） |
+| /activity/getChainLogInFinalRewards | 同上 | RULES/open_server.rs:323 | OK | 终奖数组 |
+| /activity/getOpenServerCheckInReward | 同上 | RULES/open_server.rs:350 | OK | 累计签到 14 档 |
+| /activity/arcade/battleStart | 契约开战 7 字段 | SHARD:8882-8897 | WEAK | 最小开战骨架，不落档；无计分上下文 |
+| /activity/arcade/battleFinish | 契约仅 playerDataDelta | SHARD:8995-8998 | WEAK | 空 delta（契约无字段，合规但无小游戏结算） |
+| /activity/football/battleStart | 契约开战 7 字段 | SHARD:8900-8944 | WEAK | 走 mini_battle_start，关卡不在 stage_table 时仅最小骨架 |
+| /activity/football/battleFinish | 契约 enemyScore/selfScore/isNewRecord/milestone* | SHARD:9001-9024 | MISSING | 固定 0 分、不写档不发奖；activity_table 无 TypeActFootballData |
+| /activity/vecBreakV2/changeBuffList | TypeActVecBreakV2Data | RULES/vec_break.rs:448 | WEAK | 写激活 buff（未深挖） |
+| /activity/vecBreakV2/setDefend | 同上 | RULES/vec_break.rs:467 | WEAK | 写防守编队 |
+| /activity/vecBreakV2/defendBattleStart | 同上 | RULES/vec_break.rs:486 | WEAK | marker 机制防并局 |
+| /activity/vecBreakV2/defendBattleFinish | 契约 msBefore/msAfter/finTs | RULES/vec_break.rs:578 | WEAK | 未验证毫秒分/里程碑发放（时间不足） |
+| /activity/vecBreakV2/battleStart | 同上 | RULES/vec_break.rs:521 | WEAK | 同上 |
+| /activity/vecBreakV2/battleFinish | 契约 scores/ms* | RULES/vec_break.rs:675+ | WEAK | 里程碑写点逻辑未端到端验证 |
+
+### vecBreakV2 / 模板 / 其它（10）
+| /vecBreakV2/getSeasonRecord | activity_table.TypeActVecBreakV2Data | RULES/vec_break.rs:109 | WEAK | 只读投影；bestRecord 取 state>=3 最高核心层 |
+| /templateTrap/setTrapSquad | 契约同形 | RULES/template_trap.rs:34 | OK | 缺失/未建模领域 fail-closed，成功回显 |
+| /performanceStory/startStory | DisplayMetaTable.storyVariantData | RULES/performance_story.rs:61 | OK | 未登记 id 400，成功写 unlock |
+| /survey/startSurvey | 契约 null | NET:3157-3162 | WEAK | 恒 `{}`，不记问卷状态 |
+| /general/v1/server_time | 契约 null | NET:65 | OK | ts 正常回包 |
+| /auth/general/v1/server_time | 同上 | NET:66 | OK | 同上 |
+| /admin/cheat | 契约 null | NET:3164-3168 | WEAK | 恒 status/result 0，不执行任何作弊命令（开发用可接受） |
+| /admin/getVersion | 契约 null | NET:3170 | WEAK | 恒 0（无版本语义） |
+
+> 合计核对：OK 33 / WEAK 25 / DEV 9 / BUG 1 / MISSING 8 = 76。
+
+## 三、DEV / BUG / MISSING 细节与修法
+
+### BUG-1 /quest/saveBattleReplay 不置 hasBattleReplay
+复现：任意关卡通关后调用 saveBattleReplay → dnExt.battle.replays[stageId] 有数据，但 dungeon.stages[stageId] 无 hasBattleReplay。客户端 PlayerStage 的 hasBattleReplay 决定回放入口显隐（CS 字段；参考实现同样写该标记，待对照）。
+修法：save_battle_replay 成功后 `state.set_i64(&["dungeon","stages",stage_id,"hasBattleReplay"],1)`；WAL 重放路径同写。
+
+### DEV-1 解锁链 / 开局条件缺失（quest|campaignV2|rune 共用 battle_start）
+证据：RULES/battle.rs:603-684 仅 resolve_stage 存在性；参考实现 battle.ts:421-457 用 `StageTable.stages[].unlockCondition` 的 completeState→state 映射校验（PASS=>1/COMPLETE=>2/数字 n），并有 stageStartConds（battle.ts:550-556）。
+修法：resolve_stage 增加 unlock_conditions（stageId+completeState→下限），battle_start 拒绝未达标；实现 stageStartConds（requireChars/evolvePhase）与 apProtectZoneInfo（StageTable.apProtectZoneInfo 的 timeRanges 判 now）下发 isApProtect/inApProtectPeriod。
+
+### DEV-2 掉落体系缺失（battle_finish 四类奖励恒空）
+证据：SHARD:8542-8556 传 `b"[]"` 四个奖励数组；RULES/battle.rs 模块注释自述未实现 dropReward。内容包 stage_table.Stages[].StageDropInfo.DisplayDetailRewards 含 DropType 1/8（首通）与 2/3/4（概率/固定），探针 main_01-07 共 11 条。
+修法：实现 StageDropInfo 掉落：DropType 4（固定）→rewards，2/3（概率/额外）→additionalRewards/unusualRewards（按 OccurPercent 与 OccurCount），8（首通源石）已归 first_rewards；家具掉落读 stage 的 furniture 表；同时补响应 unlockStages（见 DEV-1）与 alert 空但结构完整。
+
+### DEV-3 首通奖励条件（2 星首通无奖励）
+证据：RULES/battle.rs first_clear=(state_before!=3 && cs==3)||(state_before==3 && cs==4)。内容包无"通关星数→首通"字段；PRTS 待证。
+修法：以 PRTS/官服存档反推（参考实现按 completeState>=2 结算，但不发首通奖）。若官方 2 星即算首次通关，应改为 (state_before==0||1) && cs>=2；同时 completeTimes 计数应覆盖 cs==2/3/4。
+
+### DEV-4 任务/勋章事件总线缺失
+证据：全仓无 `emit("CompleteStage"|"CompleteStageAnyType"|"CrisisStageScoreSome"…)`；RULES/medal.rs 只有 rewardMedal/setCustomData；sp_char.rs:344-351 是唯一写 medal.medals 的路径。参考实现 battle.ts:1009-1027 与 crisis-v1.ts:265-274。
+修法：在结算层加事件派发点（battle_finish → CompleteStage/CompleteStageAnyType；危机/重构符文 → Crisis*/RecalRune*；小游戏 → 对应事件），由 mission/medal 订阅；先补 mission.rs 的模板覆盖，再补 medal_table.Template→unlockParam 匹配的发放器。
+
+### DEV-5 危机合约 V1/V2 结算与兑奖
+- V2 battleFinish 忽略 battleLog（NET:3968-3982），不校验 completeState；契约 response 的 runeCount/commentNew/commentOld 恒空。
+- V1 三兑奖端点不发奖（crisis.rs:446-539）；V1/V2 商店恒空、buyGood(s) 只记录（crisis.rs:407-428/1077-1104）。
+修法：V2 解析 battleLog 中 stats（kills/completeState）校验通关再计分；补 runeCount（runeSlots 中非空 runeId 数）；comment 字段留空但注释；V1 奖励从 data/crisis JSON 的 reward 字段读（该 JSON 为参考仓库外置数据，需补入内容包或 data/ 正式目录），或按官方存档表补 rewardList；商店需要商品表（内容包缺失，标记为数据缺口）。
+
+### MISSING-1 危机合约 V2 商店
+内容包无商品定义；参考实现同缺。修法：短期保持空店（客户端不崩），长期从 PRTS/官服存档提取 shop good 表入 data/，buyGood 扣 CRISIS_SHOP_COIN 后发货。
+
+### MISSING-2 /quest/unlockStageFog 空操作
+修法：按 dungeon.stages[stageId] 的前置与是否通关写 fog 状态（若客户端本地维护，则至少回 result=0 且注释说明）；对接 PRTS 语义前先找客户端字段名。
+
+### DEV-6 重构符文空战报通关
+证据：RULES/recal_rune.rs:13 注释与 apply_finish（460-496）在 data 空/解密失败时直接 completeState=3。修法：与 quest 一致——解密失败回 400/空增量，仅 completeState>=3 才通关；hp 从战报读。
+
+### DEV-7 tower battleFinish drop/isNewRecord 恒空
+证据：SHARD:6704-6709 传 `b"[]"`, false。修法：按 tower 数据层奖励表（TowerLevel 的 drop 字段）与 best 比较生成 isNewRecord；trap 已 OK。
+
+### DEV-8 tower sweepGame 免扣费
+证据：RULES/tower.rs:1355-1364 仅当 itemId 提供才 deduct；DetailConst 字段名待核（探针 SweepCostCount/LowerItemId 未打印，可能读不到→sweep_cost 默认 2 兜底，仍能扣）。修法：itemId 缺省时用默认代理卡 id 扣费；找不到消耗品则拒绝扫荡。
+
+### DEV-9 rune battleFinish 无计分
+证据：SHARD:9079-9098 score/from/to 传 0。修法：从解密 battleData 读符文分（或 activity 表契约字段），写 activity 分数并映射响应 score/from/to。
+
+### MISSING-3 football 小游戏结算
+证据：SHARD:9001-9024 固定 0 分；探针 activity_table.Activity 无 TypeActFootballData（只有 TypeActArcadeData: act1museum/act1arcade、TypeActVecBreakV2Data: act3break/act2break/act1break）。修法：先确认足球活动数据表名（可能为 TypeActFootballData 的变体或活动外置 JSON），再从 battleData 读 selfScore/enemyScore，按 milestone 表发奖励并写 activity 存档；无数据时保持空壳但返回 result=0 并注释。
+
+### MISSING-4 var 助战结算
+契约 assistList 已实现；战斗内助战（assistFriend）不消耗/不发助战奖励。参考实现有 `_accumulateAssistReward`（battle.ts:1653）。修法：battleStart 存 assistFriend，finish 时按活动/每日上限计入社交点。
+
+## 四、数据表数值核对（探针实际输出）
+
+探针：`crates/dtnext-data/examples/tmp_battle_probe.rs`（已按纪律删除；输出摘录如下，可复跑同款）。
+- stage_table.Stages["main_01-07"]：ApCost=6、ApFailReturn=6、ExpGain=60、GoldGain=60、PassFavor=6、CompleteFavor=6、PracticeTicketCost=1；StageDropInfo.DisplayDetailRewards 11 条：DropType=1（char_278_orchid）、2/4（材料 30012/30011/…）、8（type=11 id=4002 源石）→ 与 FIRST_CLEAR_DROP_TYPES=[1,8] 一致；main_04-10：AP21/exp210/gold210/favor21；main_08-17(JT8-3)：AP18/180/180/18。**所有样本 ApFailReturn=ApCost、PassFavor=CompleteFavor=ApCost**（兜底读法无害）。
+- gamedata_const（clz_Torappu_GameDataConsts）：PlayerExpMap 长度 120（首 5 项 500/800/1240/1320/1400，末 100000），PlayerApMap 长度 120（首 82/84/86/88/90，末 135）→ battle.rs 的 level_maps/满级 AP 逻辑与数据吻合。
+- campaign_table：Campaigns=37、CampaignMissions=4；camp_01 BreakLadders 8 档（KillCnt=100/200/250…，Rewards=3 项，BreakFeeAdd 前几档省略=0）；委托 exterminateActivity_1 Param=["200","100"]、BreakFeeAdd=25。
+- activity_table（clz_Torappu_ActivityTable.Activity）：TypeActVecBreakV2Data 3 季（act3break/act2break/act1break）；TypeActArcadeData 2 个（act1museum、act1arcade）；**TypeActFootballData 缺失**。
+- story_review_meta_table.TrainingCampData：StageData=7（ch_1..ch_7）、Consts.RewardItem=4003×200 → training_ground.rs 文档与实现一致。
+- climb_tower_table.DetailConst：CharRecruitTimes=2（与 tower.rs 一致）；LowerItemId/HigherItemId/SweepCostCount/LowerItemLimit 等在探针字段名下未取到（需按真实 schema 名复核，tower.rs 有官方常量兜底 60/24/2）。
+- crisis_v2_table.RecalRuneData：ConstData 有（Junior/SeniorRewardMedalCount=3）、Seasons=2 → recal_rune.rs 读法成立。
+
+## 五、未验证 / 风险
+
+- **未完成深挖**：vecBreakV2 四个结算端点（offense/defend finish 的 msBefore/msAfter/finIn 与里程碑发奖）、arcade/football 计分数据源、crisis V2 站点地图节点语义。均标 WEAK 待端到端验证。
+- **外置数据依赖**：危机 V1/V2 的场景/地图/节点/奖励来自 D:/develop/DoctorateNext/data/crisis（14 个 cc*.json）与 data/crisisV2（4 个）——不在内容包内，违反"内容包第一权威"；需在文档中登记数据来源与版本，且 config 缺省赛季 cc1。
+- **契约 envelope 待验**：trainingGround 两端点契约 envelope=plain 但布局含 playerDataDelta；需实机抓包确认 body 是否包 delta（SHARD 用 tower_bytes 拼接）。
+- **官服口径待证**：2 星是否算首通（影响首通奖）；unlockCondition→state 映射；危机 V1 是否应校验通关。已标"待证"，未臆造。
+- 临时探针已删除；本轮未修改任何代码/契约/其他文档。
