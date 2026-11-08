@@ -1,0 +1,406 @@
+//! 勋章进度引擎（服务端权威）。
+//!
+//! 参考实现（D:/develop/DoctorateTs/app/game/modules/medal）是事件驱动的：每种 Template 订阅
+//! 一个游戏事件，事件里把进度累加进 `medal.medals[id].val[0][0]`。本仓没有事件总线，改为在
+//! 登录/同步与战斗结算后按存档状态**回算**进度（幂等，且 WAL 重放可复现）：
+//!   - 可由存档直接回算的模板族（玩家等级/入职天数/干员数量/获取干员/精英化/潜能/专精/
+//!     信赖/任务完成数）每轮重算 `val = [[进度, 目标]]`，达标时点 `fts`；
+//!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts）；
+//!   - 其余模板（战斗细节、活动、危机、肉鸽、沙盒等）保持存档原值不动，避免误判。
+//!
+//! 目标位（val[0][1]）优先沿用存档里已有的合法目标值（客户端按 Int32 读取，不能写
+//! 哨兵/NaN），存档缺目标时按 unlockParam 推导。
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::{json, Value};
+
+use crate::RuleError;
+
+const MEDAL_TABLE: &str = "medal_table";
+const MEDAL_CONTAINER: &str = "MedalList";
+const CHARACTER_TABLE: &str = "character_table";
+const CHARACTER_CONTAINER: &str = "Characters";
+const FAVOR_TABLE: &str = "favor_table";
+const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
+const DEFAULT_MAX_FAVOR: i64 = 25570;
+
+/// 一轮刷新结果。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MedalRefresh {
+    /// 进度被改写（或首次点 fts）的勋章数。
+    pub updated: usize,
+    /// 本轮新达成的勋章数。
+    pub finished: usize,
+}
+
+fn str_list(rec: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
+    let Some(list) = rec.list(name) else {
+        return Vec::new();
+    };
+    (0..list.len())
+        .filter_map(|i| list.str(i))
+        .map(str::to_string)
+        .collect()
+}
+
+fn param_num(param: &[String], index: usize, default: i64) -> i64 {
+    param
+        .get(index)
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .unwrap_or(default)
+}
+
+/// 干员稀有度（"TIER_6" → 6）；缺数据返回 0。
+fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
+    let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
+        return 0;
+    };
+    rec.str("Rarity")
+        .and_then(|raw| raw.trim_start_matches("TIER_").parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+fn char_entries(state: &mut PlayerState) -> Vec<Value> {
+    match state.get(&["troop", "chars"]) {
+        Some(Value::Object(map)) => map.into_values().collect(),
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    }
+}
+
+/// 信赖点 → 显示百分比（favor_table.FavorFrames；到 MaxFavor 为 200）。
+fn favor_percent(pkg: &Package, favor_point: i64) -> i64 {
+    let Some(root) = pkg.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
+        return 0;
+    };
+    let max_favor = root.i64("MaxFavor").unwrap_or(DEFAULT_MAX_FAVOR);
+    if favor_point >= max_favor {
+        return 200;
+    }
+    let Some(frames) = root.list("FavorFrames") else {
+        return 0;
+    };
+    let mut percent = 0;
+    for index in 0..frames.len() {
+        let Some(frame) = frames.table(index) else {
+            continue;
+        };
+        let Some(data) = frame.table("Data") else {
+            continue;
+        };
+        let need = data.i64("FavorPoint").unwrap_or(i64::MAX);
+        if favor_point >= need {
+            percent = data.i64("Percent").unwrap_or(percent);
+        }
+    }
+    percent
+}
+
+/// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
+struct Ctx {
+    /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
+    chars: Vec<Value>,
+    /// 已完成（state=3）的任务 id 集合。
+    claimed: std::collections::HashSet<String>,
+    /// favorPoint → 信赖百分比缓存（同一信赖点的干员很多）。
+    favor: std::collections::HashMap<i64, i64>,
+}
+
+fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
+        return out;
+    };
+    for bucket in buckets {
+        let Some(ids) = state.object_keys(&["mission", "missions", bucket.as_str()]) else {
+            continue;
+        };
+        for id in ids {
+            if state
+                .get_i64(&["mission", "missions", bucket.as_str(), id.as_str(), "state"])
+                .unwrap_or(0)
+                == 3
+            {
+                out.insert(id);
+            }
+        }
+    }
+    out
+}
+
+/// 单个模板 → (当前进度, 目标)。返回 None 表示该模板本轮不处理。
+fn evaluate(
+    pkg: &Package,
+    ctx: &mut Ctx,
+    state: &mut PlayerState,
+    template: &str,
+    param: &[String],
+    now: i64,
+) -> Option<(i64, i64)> {
+    match template {
+        "PlayerLevel" => {
+            let level = state.get_i64(&["status", "level"]).unwrap_or(0);
+            Some((level, param_num(param, 0, 0)))
+        }
+        "JoinGameDays" => {
+            let register = state.get_i64(&["status", "registerTs"]).unwrap_or(0);
+            if register <= 0 {
+                return None;
+            }
+            Some(((now - register).max(0) / 86400, param_num(param, 0, 0)))
+        }
+        "CharNum" => {
+            let count = ctx.chars.len() as i64;
+            Some((count, param_num(param, 0, 0)))
+        }
+        "GotChars" => {
+            let raw = param.first().map(String::as_str).unwrap_or("");
+            let chars = &ctx.chars;
+            if raw.contains(';') {
+                let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
+                let hits = chars
+                    .iter()
+                    .filter(|entry| {
+                        entry
+                            .get("charId")
+                            .and_then(Value::as_str)
+                            .map(|id| wanted.contains(&id))
+                            .unwrap_or(false)
+                    })
+                    .count() as i64;
+                Some((hits, wanted.len() as i64))
+            } else {
+                let need = param_num(param, 1, 5);
+                let hits = chars
+                    .iter()
+                    .filter(|entry| {
+                        entry
+                            .get("charId")
+                            .and_then(Value::as_str)
+                            .map(|id| char_rarity(pkg, id) >= need)
+                            .unwrap_or(false)
+                    })
+                    .count() as i64;
+                Some((hits, param_num(param, 0, 0)))
+            }
+        }
+        "CharEvolveCount" => {
+            let need = param_num(param, 1, 2);
+            let hits = ctx
+                .chars
+                .iter()
+                .filter(|entry| entry.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0) >= need)
+                .count() as i64;
+            Some((hits, param_num(param, 0, 0)))
+        }
+        "CharPotential" => {
+            // 潜能 1..6 与存档 potentialRank 0..5 的换算：rank + 1。
+            // unlockParam[0] 可能是「分号分隔的干员列表」（medal_growth_potential_*），
+            // 此时目标 = 列表长度、进度 = 列表里潜力达标的干员数。
+            let need = param_num(param, 1, 6);
+            let raw = param.first().map(String::as_str).unwrap_or("");
+            let chars = &ctx.chars;
+            let reached = |entry: &Value| {
+                entry.get("potentialRank").and_then(Value::as_i64).unwrap_or(0) + 1 >= need
+            };
+            if raw.contains(';') {
+                let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
+                let hits = chars
+                    .iter()
+                    .filter(|entry| {
+                        entry
+                            .get("charId")
+                            .and_then(Value::as_str)
+                            .map(|id| wanted.contains(&id))
+                            .unwrap_or(false)
+                            && reached(entry)
+                    })
+                    .count() as i64;
+                Some((hits, wanted.len() as i64))
+            } else {
+                let hits = chars.iter().filter(|entry| reached(entry)).count() as i64;
+                Some((hits, param_num(param, 0, 0)))
+            }
+        }
+        "CharSkillSpecCount" => {
+            let need = param_num(param, 1, 3);
+            let hits = ctx
+                .chars
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .get("skills")
+                        .and_then(Value::as_array)
+                        .map(|skills| {
+                            skills.iter().any(|skill| {
+                                skill
+                                    .get("specializeLevel")
+                                    .and_then(Value::as_i64)
+                                    .unwrap_or(0)
+                                    >= need
+                            })
+                        })
+                        .unwrap_or(false)
+                })
+                .count() as i64;
+            Some((hits, param_num(param, 0, 0)))
+        }
+        "CharFavorCount" => {
+            let need = param_num(param, 1, 200);
+            let mut hits = 0;
+            for entry in &ctx.chars {
+                let point = entry.get("favorPoint").and_then(Value::as_i64).unwrap_or(0);
+                let percent = match ctx.favor.get(&point) {
+                    Some(value) => *value,
+                    None => {
+                        let value = favor_percent(pkg, point);
+                        ctx.favor.insert(point, value);
+                        value
+                    }
+                };
+                if percent >= need {
+                    hits += 1;
+                }
+            }
+            Some((hits, param_num(param, 0, 0)))
+        }
+        "MissionCompleteSome" => {
+            // param = [分号分隔的任务列表, 需要数量]；目标取 param[1]（列表长度只是可选任务总数）。
+            let raw = param.first().map(String::as_str).unwrap_or("");
+            if raw.contains(';') {
+                let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
+                let hits = wanted
+                    .iter()
+                    .filter(|id| ctx.claimed.contains(**id))
+                    .count() as i64;
+                let target = param_num(param, 1, wanted.len() as i64);
+                Some((hits, target))
+            } else {
+                Some((ctx.claimed.len() as i64, param_num(param, 0, 0)))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
+    let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
+        return false;
+    };
+    if entry.get("fts").and_then(Value::as_i64).unwrap_or(-1) > 0 {
+        return true;
+    }
+    let Some(Value::Array(val)) = entry.get("val") else {
+        return false;
+    };
+    let Some(Value::Array(first)) = val.first() else {
+        return false;
+    };
+    match (
+        first.first().and_then(Value::as_i64),
+        first.get(1).and_then(Value::as_i64),
+    ) {
+        (Some(progress), Some(target)) => target > 0 && progress >= target,
+        _ => false,
+    }
+}
+
+/// 登录/同步时刷新全部勋章进度；返回本轮变更统计。
+pub fn refresh_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<MedalRefresh, RuleError> {
+    let mut out = MedalRefresh::default();
+    let Some(ids) = state.object_keys(&["medal", "medals"]) else {
+        return Ok(out);
+    };
+
+    // 共享快照只读一次（干员列表与已完成任务集合）。
+    let mut ctx = Ctx {
+        chars: char_entries(state),
+        claimed: claimed_missions(state),
+        favor: std::collections::HashMap::new(),
+    };
+
+    // 第一轮：有模板的勋章按存档回算进度。
+    for medal_id in &ids {
+        let Some(rec) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id) else {
+            continue;
+        };
+        let template = rec.str("Template").unwrap_or("");
+        if template.is_empty() {
+            continue;
+        }
+        let param = str_list(&rec, "UnlockParam");
+        let Some((progress, derived_target)) = evaluate(pkg, &mut ctx, state, template, &param, now) else {
+            continue;
+        };
+        if derived_target <= 0 {
+            continue;
+        }
+        let current = state.get(&["medal", "medals", medal_id.as_str()]);
+        let existing_target = current
+            .as_ref()
+            .and_then(|value| value.get("val"))
+            .and_then(Value::as_array)
+            .and_then(|val| val.first())
+            .and_then(Value::as_array)
+            .and_then(|first| first.get(1))
+            .and_then(Value::as_i64);
+        let target = match existing_target {
+            Some(value) if value > 0 => value,
+            _ => derived_target,
+        };
+        let computed = progress.max(0).min(target);
+        let current_progress = current
+            .as_ref()
+            .and_then(|value| value.get("val"))
+            .and_then(Value::as_array)
+            .and_then(|val| val.first())
+            .and_then(Value::as_array)
+            .and_then(|first| first.first())
+            .and_then(Value::as_i64);
+        // 进度只增不减：只回算了部分模板，回算值低于存档值时保留存档（官方勋章进度也是单调的）。
+        let saved_progress = current_progress.unwrap_or(0).max(0).min(target);
+        let progress = computed.max(saved_progress);
+        if current_progress != Some(progress) {
+            state.set_value(
+                &["medal", "medals", medal_id.as_str(), "val"],
+                json!([[progress, target]]),
+            )?;
+            out.updated += 1;
+        }
+        let fts = current
+            .as_ref()
+            .and_then(|value| value.get("fts"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if fts <= 0 && progress >= target {
+            state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+            out.updated += 1;
+            out.finished += 1;
+        }
+    }
+
+    // 第二轮：无模板的集齐章（PreMedalIdList 全部达成 → 点亮）。
+    for medal_id in &ids {
+        let Some(rec) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id) else {
+            continue;
+        };
+        if !rec.str("Template").unwrap_or("").is_empty() {
+            continue;
+        }
+        let pre = str_list(&rec, "PreMedalIdList");
+        if pre.is_empty() || entry_done(state, medal_id) {
+            continue;
+        }
+        if pre.iter().all(|id| entry_done(state, id)) {
+            state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+            out.updated += 1;
+            out.finished += 1;
+        }
+    }
+    Ok(out)
+}

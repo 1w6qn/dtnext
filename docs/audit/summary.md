@@ -1,0 +1,80 @@
+# 已实现路由语义对齐审计：总览
+
+> 范围：310 条 `implemented` 路由的语义比对（不新增端点、不改契约形状，只对齐行为）。
+> 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
+> 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md`，路由清单见 `roster.md`。
+
+## 一、总体结论
+
+| 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
+| --- | --- | --- | --- | --- | --- | --- |
+| battle（战斗/关卡/危机/活动） | 76 | 33 | 25 | 9 | 1 | 8 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 25 | 16 | 13 | 9 | 3 |
+| building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
+| session（账号/社交/邮件/邀请/名片） | 58 | 24 | 29 | 3 | 0 | 2 |
+| **合计** | **267** | **129** | **80** | **33** | **10** | **15** |
+
+（267 含 4 条跨模块重复判定；未覆盖的 43 条见第五节。）
+
+判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
+BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
+
+## 二、跨族根因（比单点 bug 更重要）
+
+1. **商店族 0 引用内容包 `shop_client_table`**：全部 34 条 shop 路由读 `data/shop/*.json` 静态夹具（2021 年数据），
+   于是限定商店 / 信用商店 / 礼包目录 / 限购轮转全部失真。修法不是逐条打补丁，而是先补「内容包商店数据源 + 惰性周期轮转」。
+2. **战斗结算没有「事件总线」**：任务（mission）与勋章（medal）的进度只能靠登录时按存档回算，
+   战斗/掉落/解谜类事件无法推进。修法是结算层统一 emit（CompleteStage/Kill/…）+ mission/medal 订阅。
+3. **掉落实为固定金币，`StageDropInfo` 未结算**：battleFinish 的 rewards/unusual/additional/furniture 四表恒空，
+   首通奖励只看 3/4 星。修法是按 DropType（1=固定 / 2=额外 / 3=罕见 / 4=家具）+ ZoneDrop 权重结算。
+4. **参考实现的「简化」被原样继承**：首充按 diamondNum×2 而非 doubleCount、勋章模板目标位取列表长度、
+   自动兑换按存档键而非当前奖励组、限购记录不轮转。审计要求每条语义都回到内容包/公告核对。
+5. **跨玩家语义缺失**：邀请（inviteList 不写）、好友上限/信用上限、线索投递、助战报告都只有本玩家空壳。
+
+## 三、修复优先级
+
+### P0：可见错误 / 可被利用（下一轮优先）
+
+1. `templateShop/getGoodList` 读端点把商店币抬到「购全店总额」并写档（`template_shop.rs:97-101`）——免费货币漏洞。
+2. 首充倍率改用 `doubleCount`（`shop_buy.rs:636-644`），并剔除夹具里的测试礼包 `CS_6`（diamondNum=99999）。
+3. 商店 7 个 buy 端点的限购/购买记录按官方「每月 1 日 4:00」惰性轮转（清 info/progressInfo + 记 WAL 轮转事件）。
+4. `saveBattleReplay` 成功后写 `hasBattleReplay=1`（`battle.rs:1110`）；`unlockStageFog` 不再空操作。
+5. `recalRune/battleFinish` 空战报即通关（`recal_rune.rs:460-496`）——解密失败拒收，只有 completeState>=3 计分。
+6. `crisisV2/battleFinish` 忽略 battleLog 且不校验通关，需解析 stats 后计分。
+
+### P1：数据源缺失（成块补，别逐条补）
+
+7. shop 改读内容包 `shop_client_table`（LimitedShopSchedule 27 / ShopGPDataDict 880 / ShopUnlockDict 880 / TabDisplayData 183），
+   信用商店按日期种子从 credit-shop-rows 取 10 件，限购轮转与活动时间窗一起做。
+8. `StageDropInfo` 概率掉落 + 家具掉落 + 首通奖励口径（2 星首通是否给奖按 PRTS 复核）。
+9. 战斗事件总线：CompleteStage/击杀/演习等事件 → mission `on_*` 与 medal 模板订阅（含 CampaignsComplete/PassStageSome 等 396+ 模板族）。
+10. 基建效率公式读内容包 `BasicSpeedBuff`（Manufact/Trading=0.01，Hire/Meeting/Training/Power=0.05）替代硬编码 +0.03/+0.05；
+    `buildRoom` 校验 `Rooms[].MaxCount` 并回写相位 OutputCapacity；`workshopDecomposition` 按 ProcessedByProductPercentage 出副产物。
+
+### P2：边界与校验
+
+11. gacha：`getFreeChar` 读 `LimitParam{hasFreeChar,freeCount,limitedCharId}`（井 300 硬编码）、限定十连券 `LimitTenGachaItem`、
+    联动 120 井 + `attain6Count`；`buyRecruitSlot` 按办公室等级校验招募位上限。
+12. 邀请族：sendInvite 写目标 `inviteList` + 双方 delta，processInvite 结算；`getFriendAndRequestSendList` 改成客户端 wire
+    `{friendsList:[{uid,friendAlias}], requestSendIdList}`；好友上限 115 / 添加上限 100 / 信用上限 300。
+13. 月卡订阅：`checkin.rs:140` 读的 `MonthlySubItem.Value` 不存在（类只有 Items），改读 `Items`；签到组只到 2026-12，补兜底。
+14. battleStart 校验 `StageTable.unlockCondition`（state 门槛）与 `stageStartConds`；`unlockStages` 回填。
+15. 危机 V1 三兑奖端点按 `data/crisis` 的 reward 字段真正发奖（现在只写时间戳）。
+
+## 四、已在本轮修复（第八十四切片）
+
+- DAILY/WEEKLY 自动兑换改为**按内容包当前奖励组逐层消耗点数**（旧实现按存档旧组键，当前周期奖励永久不可领）；
+  周常重叠窗口取 BeginTime 最大；星期按本地时区判定。
+- 新增勋章进度引擎（11 类可回算模板族 + 集齐章），进度只增不减、按目标位夹取；`MissionCompleteSome` 目标取 `UnlockParam[1]`。
+- 验证：29 项断言全绿、纯 WAL kill -9 重启快照 sha 一致；syncData p50 10.07ms（第一版无共享快照 93.88ms）。
+
+## 五、未覆盖路由（43 条，下一轮审计）
+
+`charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
+`templateTrap` 1、`performanceStory` 1、`survey` 1。共计 44 条，扣除 1 条已在 battle 表覆盖（`/quest/*` 与 charBuild 无重叠，待下一轮核对差集）。
+
+## 六、审计纪律与已知局限
+
+- 只读：审计不改代码/契约/数据；内容包探针跑完即删（见各文件末尾）。
+- 官服 wire 细节以客户端 2.7.71 反编译类 + 内容包实测为准；**未在真机跑过的判定已标「未验证」**。
+- 参考实现自身带历史 bug 修复注释，审计中多处发现「参考实现写错、我们照抄」——后续实现一律以内容包/公告为准。

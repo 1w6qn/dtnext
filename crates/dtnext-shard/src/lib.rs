@@ -4534,6 +4534,9 @@ impl ShardWorker {
             if let Err(err) = dtnext_rules::refresh_missions(&mut player.player, package, ts) {
                 tracing::warn!(uid, error = %err, "refresh missions on syncData failed");
             }
+            if let Err(err) = dtnext_rules::refresh_medals(&mut player.player, package, ts) {
+                tracing::warn!(uid, error = %err, "refresh medals on syncData failed");
+            }
         }
         Ok(player.sync_data_response(ts, accept_gzip))
     }
@@ -11143,6 +11146,14 @@ fn apply_record(
                         uid = %record.uid,
                         error = %err,
                         "replay refresh missions failed"
+                    );
+                }
+                if let Err(err) = dtnext_rules::refresh_medals(state, package, record.ts) {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay refresh medals failed"
                     );
                 }
             }

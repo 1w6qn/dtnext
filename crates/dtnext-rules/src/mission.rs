@@ -73,6 +73,7 @@ pub struct GroupDef {
 #[derive(Debug, Clone, Default)]
 pub struct PeriodRewardDef {
     pub is_weekly: bool,
+    pub id: String,
     pub cost: i64,
     pub group_id: String,
     pub begin: i64,
@@ -167,6 +168,7 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
     if let Some(rec) = pkg.record(MISSION_TABLE, "PeriodicalRewards", reward_id) {
         return Some(PeriodRewardDef {
             is_weekly: false,
+            id: reward_id.to_string(),
             cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
             group_id: rec.str("GroupId").unwrap_or("").to_string(),
             begin: 0,
@@ -177,6 +179,7 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
     let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", reward_id)?;
     Some(PeriodRewardDef {
         is_weekly: true,
+        id: reward_id.to_string(),
         cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
         group_id: rec.str("GroupId").unwrap_or("").to_string(),
         begin: rec.i64("BeginTime").unwrap_or(0),
@@ -193,8 +196,10 @@ pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
     let Some(list) = root.list("DailyMissionPeriodInfo") else {
         return String::new();
     };
-    // 1970-01-01 是周四；1=周一 .. 7=周日。
-    let weekday = (now.div_euclid(86400) + 3).rem_euclid(7) + 1;
+    // 1970-01-01 是周四；1=周一 .. 7=周日。星期几必须按服务器本地时区（UTC+8）算，
+    // 否则本地 00:00-08:00 期间会用到前一天的奖励组。
+    let local_day = (now + 8 * 3600).div_euclid(86400);
+    let weekday = (local_day + 3).rem_euclid(7) + 1;
     for i in 0..list.len() {
         let Some(period) = list.table(i) else { continue };
         let start = period.i64("StartTime").unwrap_or(0);
@@ -217,28 +222,71 @@ pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
     String::new()
 }
 
-/// 当前生效的每周奖励组 id（时间窗覆盖 now 的组里取字典序最小；查不到返回空串）。
+/// 当前生效的每周奖励组 id：在时间窗覆盖 now 的配置里取 BeginTime 最大的一组
+///（同一组的多档配置共享同一窗口；历史窗口可能重叠，不能按字典序取）。
 pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
     let Some(keys) = pkg.keys(MISSION_TABLE, "WeeklyRewards") else {
         return String::new();
     };
-    let mut groups: Vec<String> = Vec::new();
+    let mut best: Option<(i64, String)> = None;
     for key in keys {
         let Some(rec) = pkg.record(MISSION_TABLE, "WeeklyRewards", &key) else {
             continue;
         };
         let begin = rec.i64("BeginTime").unwrap_or(0);
         let end = rec.i64("EndTime").unwrap_or(0);
-        if begin <= now && now <= end {
-            if let Some(group) = rec.str("GroupId") {
-                if !groups.iter().any(|existing| existing == group) {
-                    groups.push(group.to_string());
-                }
-            }
+        if now < begin || now > end {
+            continue;
+        }
+        let Some(group) = rec.str("GroupId") else { continue };
+        if best.as_ref().map(|(b, _)| begin > *b).unwrap_or(true) {
+            best = Some((begin, group.to_string()));
         }
     }
-    groups.sort();
-    groups.first().cloned().unwrap_or_default()
+    best.map(|(_, group)| group).unwrap_or_default()
+}
+
+/// 当前奖励组的全部档位（按 SortIndex 升序）。自动兑换必须按表里的档位走，
+/// 不能只遍历存档里已有的键：新周期首次领取时存档还没有当前组的键。
+fn period_rewards_for_group(
+    pkg: &Package,
+    is_weekly: bool,
+    group: &str,
+    now: i64,
+) -> Vec<(i64, PeriodRewardDef)> {
+    let container = if is_weekly {
+        "WeeklyRewards"
+    } else {
+        "PeriodicalRewards"
+    };
+    let Some(keys) = pkg.keys(MISSION_TABLE, container) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in keys {
+        let Some(rec) = pkg.record(MISSION_TABLE, container, &key) else {
+            continue;
+        };
+        let def = PeriodRewardDef {
+            is_weekly,
+            id: key.clone(),
+            cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
+            group_id: rec.str("GroupId").unwrap_or("").to_string(),
+            begin: rec.i64("BeginTime").unwrap_or(0),
+            end: rec.i64("EndTime").unwrap_or(0),
+            rewards: rewards_of(pkg, &rec),
+        };
+        if !group.is_empty() && def.group_id != group {
+            continue;
+        }
+        if group.is_empty() && is_weekly && (now < def.begin || now > def.end) {
+            continue;
+        }
+        let sort = rec.i64("SortIndex").unwrap_or(0);
+        out.push((sort, def));
+    }
+    out.sort_by_key(|(sort, _)| *sort);
+    out
 }
 
 // —— 状态路径与读写 ——
@@ -901,29 +949,35 @@ fn confirm_one(
                 .unwrap_or(0)
                 .saturating_add(meta.periodical_point);
             state.set_i64(&["mission", "missionRewards", point_field], points)?;
-            let keys = state
-                .object_keys(&["mission", "missionRewards", "rewards", type_key])
-                .unwrap_or_default();
-            for key in keys {
-                let claimed = state
-                    .get_i64(&["mission", "missionRewards", "rewards", type_key, key.as_str()])
+            // 逐层达成：按表里「当前组」的 SortIndex 顺序消耗点数，点数不足即停止。
+            // 不能只遍历存档里已有的键：新周期第一次领奖时存档还没有当前组的档位。
+            let tiers = period_rewards_for_group(pkg, is_weekly, &group, now);
+            for (_, reward_def) in tiers {
+                let already = state
+                    .get_i64(&[
+                        "mission",
+                        "missionRewards",
+                        "rewards",
+                        type_key,
+                        reward_def.id.as_str(),
+                    ])
                     .unwrap_or(0);
-                if claimed != 0 {
-                    continue;
-                }
-                let Some(reward_def) = load_period_reward(pkg, &key) else {
-                    continue;
-                };
-                if !group.is_empty() && reward_def.group_id != group {
+                if already != 0 {
                     continue;
                 }
                 if points < reward_def.cost {
-                    continue;
+                    break;
                 }
                 points -= reward_def.cost;
                 state.set_i64(&["mission", "missionRewards", point_field], points)?;
                 state.set_i64(
-                    &["mission", "missionRewards", "rewards", type_key, key.as_str()],
+                    &[
+                        "mission",
+                        "missionRewards",
+                        "rewards",
+                        type_key,
+                        reward_def.id.as_str(),
+                    ],
                     1,
                 )?;
                 rewards.extend(reward_def.rewards);

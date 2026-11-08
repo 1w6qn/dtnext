@@ -30,6 +30,7 @@ pub mod item;
 pub mod labor;
 pub mod manufacture;
 pub mod medal;
+pub mod medal_progress;
 pub mod meeting_board;
 pub mod mission;
 pub mod mood;
@@ -150,6 +151,7 @@ pub use gacha::{
 };
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data};
+pub use medal_progress::{refresh_medals, MedalRefresh};
 pub use reslock::{
     apply_reslock, assert_reslockable, lock_consumable, lock_inventory, unlock_consumable,
     unlock_inventory, ReslockKind,

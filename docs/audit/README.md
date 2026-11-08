@@ -1,0 +1,61 @@
+# 已实现路由语义对齐审计（310 条）
+
+## 目的
+
+把仓库里**已经实现**的全部路由（310 条，见 [roster.md](roster.md)）逐族核对语义，找出
+「与官服行为不一致 / 参考实现简化后照抄 / 数值或条件和游戏数据不符」的地方，产出可执行的修复清单。
+
+## 判据优先级（重要）
+
+1. **内容包数据**（第一权威）：\`data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793/\` 里的表与数值。
+   机制类行为先看数据字段（如 \`stage_table.Stages[].ApCost\`、\`building_data\`、\`gacha_table\`、\`mission_table\`）。
+2. **PRTS Wiki**（https://prts.wiki）：玩家可验证的机制说明（阈值、重置时间、概率、上限、材料/价格表）。
+3. **参考实现**（\`D:/develop/ref/\`、\`D:/develop/DoctorateTs/\`）：**只作线索**。参考实现明确是简化版，
+   很多地方（掉落、解锁链、事件、概率、周期切换）被砍掉或写死，不能当作权威；与 1/2 冲突时以 1/2 为准，
+   并在结论里写清「参考实现如何简化」。
+
+## 判定档
+
+| 档 | 含义 | 处理 |
+| --- | --- | --- |
+| OK | 与数据/机制一致 | 无需行动 |
+| WEAK | 简化但影响小（如省略统计、缺非关键字段） | 记录，低优先级 |
+| DEV | 行为偏差（数值/条件/响应字段不对） | 需修，给修法 |
+| BUG | 明确错误（会破坏存档/经济/进度/崩溃） | 高优先级 |
+| MISSING | 该路由应有但完全缺一块语义 | 需评估是否本轮修 |
+
+## 每族输出格式
+
+\`\`\`markdown
+# <族名> 审计
+
+## 摘要
+- 结论：OK n / WEAK n / DEV n / BUG n / MISSING n
+- TOP 5 需要修的问题（一行一条，含 path）
+
+## 逐路由表
+
+| 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
+| --- | --- | --- | --- | --- |
+| /building/getAsset | ... | crates/...:123 | DEV | ... |
+
+## 细节（只写 DEV/BUG/MISSING 的复现与修法）
+\`\`\`
+
+## 审计结果
+
+| 面 | 文件 | 覆盖 | OK/WEAK/DEV/BUG/MISSING |
+| --- | --- | --- | --- |
+| battle | [battle.md](battle.md) | 76 | 33/25/9/1/8 |
+| economy | [economy.md](economy.md) | 66 | 25/16/13/9/3 |
+| building | [building.md](building.md) | 67 | 47/10/8/0/2 |
+| session | [session.md](session.md) | 58 | 24/29/3/0/2 |
+
+跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
+
+## 纪律
+
+- 审计阶段**只读**：不改 \`crates/\`、\`contracts/\`、\`README.md\`、\`docs/design.md\` 等任何文件；只写本族自己的 \`docs/audit/<族>.md\`。
+- 需要跑内容包探针时，用 \`crates/dtnext-data/examples/tmp_<族>_probe.rs\` 形式，跑完**删除**（临时文件不入库）。
+- 构建/运行命令：\`. D:/develop/DoctorateNext/scripts/env.ps1\` 之后 \`cargo ...\`；长命令放后台作业。
+- 结论必须带证据：数据字段路径+实际值，或 wiki URL，或 \`文件:行号\`。没有证据的判断标「待证」。
