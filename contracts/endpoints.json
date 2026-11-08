@@ -11992,6 +11992,339 @@
           }
         ]
       }
+    },
+    {
+      "service": "captcha/v1/register",
+      "path": "/captcha/v1/register",
+      "method": "POST",
+      "request": null,
+      "response": "CaptchaRegisterResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "captcha-register",
+      "auth": false
+    },
+    {
+      "service": "user/auth",
+      "path": "/user/auth",
+      "method": "POST",
+      "request": "UserAuthRequest",
+      "response": "UserAuthResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-auth",
+      "auth": false
+    },
+    {
+      "service": "user/authenticateUserIdentity",
+      "path": "/user/authenticateUserIdentity",
+      "method": "POST",
+      "request": null,
+      "response": "UserAuthenticateIdentityResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "user-authenticate-identity",
+      "auth": false
+    },
+    {
+      "service": "user/changePassword",
+      "path": "/user/changePassword",
+      "method": "POST",
+      "request": "UserChangePasswordRequest",
+      "response": "UserChangePasswordResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "new_password",
+            "wire": [
+              "newPassword"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "old_password",
+            "wire": [
+              "oldPassword"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-change-password",
+      "auth": false
+    },
+    {
+      "service": "user/changePhone",
+      "path": "/user/changePhone",
+      "method": "POST",
+      "request": "UserChangePhoneRequest",
+      "response": "UserChangePhoneResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "new_phone",
+            "wire": [
+              "newPhone"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "password",
+            "wire": [
+              "password"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "old_password",
+            "wire": [
+              "oldPassword"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-change-phone",
+      "auth": false
+    },
+    {
+      "service": "user/changePhoneCheck",
+      "path": "/user/changePhoneCheck",
+      "method": "POST",
+      "request": null,
+      "response": "UserChangePhoneCheckResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "user-change-phone-check",
+      "auth": false
+    },
+    {
+      "service": "user/checkIdCard",
+      "path": "/user/checkIdCard",
+      "method": "POST",
+      "request": null,
+      "response": "UserCheckIdCardResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "user-check-id-card",
+      "auth": false
+    },
+    {
+      "service": "user/login",
+      "path": "/user/login",
+      "method": "POST",
+      "request": "UserLoginRequest",
+      "response": "UserLoginResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-login",
+      "auth": false
+    },
+    {
+      "service": "user/loginBySmsCode",
+      "path": "/user/loginBySmsCode",
+      "method": "POST",
+      "request": "UserLoginBySmsRequest",
+      "response": "UserLoginBySmsResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "account",
+            "wire": [
+              "account"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "sms_code",
+            "wire": [
+              "smsCode"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-login-by-sms-code",
+      "auth": false
+    },
+    {
+      "service": "user/register",
+      "path": "/user/register",
+      "method": "POST",
+      "request": "UserRegisterRequest",
+      "response": "UserRegisterResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "account",
+            "wire": [
+              "account"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "password",
+            "wire": [
+              "password"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-register",
+      "auth": false
+    },
+    {
+      "service": "user/sendSmsCode",
+      "path": "/user/sendSmsCode",
+      "method": "POST",
+      "request": null,
+      "response": "UserSendSmsCodeResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "user-send-sms-code",
+      "auth": false
+    },
+    {
+      "service": "user/updateAgreement",
+      "path": "/user/updateAgreement",
+      "method": "POST",
+      "request": null,
+      "response": "UserUpdateAgreementResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "user-update-agreement",
+      "auth": false
+    },
+    {
+      "service": "user/v1/guestLogin",
+      "path": "/user/v1/guestLogin",
+      "method": "POST",
+      "request": null,
+      "response": "UserGuestLoginResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "user-guest-login",
+      "auth": false
     }
   ]
 }

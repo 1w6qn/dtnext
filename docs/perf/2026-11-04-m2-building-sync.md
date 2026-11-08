@@ -4091,3 +4091,61 @@ kill -9（Stop-Process -Force）后同 WAL 重启：`pending_records=8`、stderr
 - **商品表 ≠ 可发货表**：`AllProductList.json` 有 386 个商品位，实际能否发货由 `CashGoodList.json` /
   `GPGoodList.json` 决定（本仓 GP 表是夹具，仅 30/386 可解析）；其余商品能下单、confirm 按缺失拒绝且订单保留。
 - **Appstore 三端点不用接支付渠道**：参考实现就是固定体 `{result:0,playerDataDelta}`，照抄即可。
+
+## 第七十六切片：SDK 会话端点 13 个（user 23/23、captcha 1/1）
+
+### 1. 验证环境
+- 真实存档拷贝为种子 `tmp/sdk-seed.json`（1,319,667 B），冻结时钟 1760000000，单分片，端口 8773（admin 8774）。
+- 配置 `tmp/sdk-config.toml`：`auth_mode = "single"`、`server_uid = "1"`、`dev_secret = "1"`、snapshot 0、
+  社交/邮件/订单文件指向 tmp、内容包 hash `7b477ef3…`。
+- 探针 `tmp/sdk-probe.mjs`（48 项）、`tmp/sdk-latency.mjs`（13 端点 ×40）、`tmp/sdk-capture.mjs`（syncData 指纹）。
+
+### 2. 运行时验证（48 项断言全绿）
+| 组 | 结果 |
+| --- | --- |
+| /user/login | 非空 token → result 0 + uid 1 + secret 1 + serviceLicenseVersion 0 + majorVersion 446；`{}` 与畸形 JSON → result 3 |
+| /user/auth | 返回 uid/isMinor/isAuthenticate/isGuest/needAuthenticate/isLatestUserAgreement 六字段；空 token 仍回固定账号 |
+| 固定成功体 | `/user/authenticateUserIdentity`、`/user/checkIdCard`、`/user/updateAgreement` → `{result:0,message:"OK",isMinor:false}`；`/captcha/v1/register` → `{status:0,msg:"OK"}`；`/user/sendSmsCode` → `{result:0,msg:"OK"}` |
+| 短信登录 | 账号非空 → result 0 + uid/token/flags；`{}` → result 1 |
+| 注册 | `password:"123"` 与 `"abcdefgh"` → result 5 + 中文 errMsg；`"abc12345"` → result 0 + uid/token + `isAuthenticate:false`/`needAuthenticate:true` |
+| 改密 | `abc12345` → result 0 + token 1；`short` → result 1 + `PASSWORD_FORMAT_INVALID` |
+| 换绑 | `changePhoneCheck` → result 0；`newPhone:"13900000000"` → result 0 + token；`"abc12"` → result 8 + `PHONE_FORMAT_INVALID` |
+| 游客登录 | result 3 |
+| 回归/负例 | `/account/login` 仍 result 0 uid/secret；`/account/syncData` 200 且 user.status 在；SDK 端点不带 secret 也 200；`GET /user/login` → 404 HTML；未知路径 → 404；探针期间 log 目录未新增 WAL/快照文件 |
+
+### 3. WAL 重放
+SDK 端点不写 WAL，因此重放测试只验证「重启后既有状态与端点行为不变」：探针的 syncData 回归调用留下 2 条 WAL，
+kill -9（Stop-Process -Force）后同 WAL 重启 → `pending_records=2`、stderr 0 字节，syncData 响应 sha
+`d6212fff752605d95a5370889725ddac882b1435d458ad7e90ac01ced8fdafb9`（1,319,882 B）前后一致，48 项复验全绿。
+
+### 4. release 延迟（node fetch，每端点 40 次，冻结时钟）
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /captcha/v1/register | 0.53ms | 2.06ms | 32.56ms（首次冷启动） |
+| /user/auth | 0.44ms | 0.68ms | 0.96ms |
+| /user/authenticateUserIdentity | 0.38ms | 0.54ms | 0.82ms |
+| /user/changePassword | 0.41ms | 0.57ms | 0.80ms |
+| /user/changePhone | 0.39ms | 1.02ms | 1.65ms |
+| /user/changePhoneCheck | 0.36ms | 0.59ms | 0.65ms |
+| /user/checkIdCard | 0.39ms | 0.89ms | 1.54ms |
+| /user/login | 0.30ms | 0.43ms | 0.46ms |
+| /user/loginBySmsCode | 0.30ms | 0.60ms | 1.31ms |
+| /user/register | 0.23ms | 0.31ms | 0.33ms |
+| /user/sendSmsCode | 0.28ms | 0.87ms | 1.22ms |
+| /user/updateAgreement | 0.25ms | 0.37ms | 0.42ms |
+| /user/v1/guestLogin | 0.28ms | 1.27ms | 3.24ms |
+
+这些端点没有分片往返，全部是 reactor 内拼 JSON，p50 都在亚毫秒级；唯一明显毛刺是第一个请求的 32.56ms
+（进程冷启动 / 首次连接建链），与端点本身无关。
+
+### 5. 教训
+- **请求体形状不可信**：SDK 会带 uid/token/networkVersion/设备字段等任意组合，契约统一用 `lenient` 只取需要的字段，
+  畸形 JSON 也按缺省值继续——登录链早期不能让一个坏 body 变成 400 卡死后续请求。
+- **byte string 不能放非 ASCII**：注册失败的 errMsg 含中文，`br#"…"#` 会报 `non-ASCII character in raw byte string`，
+  要改用 `r#"…"#.as_bytes().to_vec()`。
+- **result 码与传输层错误分离**：SDK 端点一律 HTTP 200 + result 码（3/5/1/8/0），401 只属于需要 secret 的端点；
+  这些路径在契约里必须 `auth: false`，否则客户端登录前调用会直接 401。
+- **没有账号体系就不要假装有**：注册/改密/换绑只做格式校验 + 固定形状返回，不落库、不轮换 secret；
+  文档里明确写出「宽松空操作」，避免后续读者以为账号闭环已实现。
+- **探针里的 WAL 快照要避开会写 WAL 的回归调用**：syncData 本身会记一条 WAL，于是快照必须在回归调用之后取，
+  否则会把既有行为误判成 SDK 端点产生写入。

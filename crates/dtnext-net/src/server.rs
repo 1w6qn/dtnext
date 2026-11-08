@@ -106,6 +106,69 @@ async fn handle(
                 .unwrap_or_default();
             Ok(json_ok(state.login_body(&token)))
         }
+        // SDK 会话端点（第七十六切片）：不涉及玩家状态，也不写 WAL；只在 reactor 侧
+        // 按配置的鉴权模式回参考实现同形的 JSON。语义与取舍见 docs/design.md §12.1。
+        Handler::CaptchaRegister => Ok(json_ok(br#"{"status":0,"msg":"OK"}"#.to_vec())),
+        Handler::UserAuth => {
+            let token = dtnext_contract::request::UserAuthRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.token)
+                .unwrap_or_default();
+            Ok(json_ok(user_auth_body(&state, &token)))
+        }
+        Handler::UserLogin => {
+            let token = dtnext_contract::request::UserLoginRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.token)
+                .unwrap_or_default();
+            Ok(json_ok(state.login_body(&token)))
+        }
+        Handler::UserAuthenticateIdentity | Handler::UserCheckIdCard | Handler::UserUpdateAgreement => {
+            Ok(json_ok(br#"{"result":0,"message":"OK","isMinor":false}"#.to_vec()))
+        }
+        Handler::UserSendSmsCode => Ok(json_ok(br#"{"result":0,"msg":"OK"}"#.to_vec())),
+        Handler::UserLoginBySmsCode => {
+            let account = dtnext_contract::request::UserLoginBySmsRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.account)
+                .unwrap_or_default();
+            Ok(json_ok(user_sms_login_body(&state, &account)))
+        }
+        Handler::UserChangePassword => {
+            let new_password = dtnext_contract::request::UserChangePasswordRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.new_password)
+                .unwrap_or_default();
+            if user_password_ok(&new_password) {
+                Ok(json_ok(user_change_token_body(&state)))
+            } else {
+                Ok(json_ok(br#"{"result":1,"code":"PASSWORD_FORMAT_INVALID"}"#.to_vec()))
+            }
+        }
+        Handler::UserChangePhone => {
+            let new_phone = dtnext_contract::request::UserChangePhoneRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.new_phone)
+                .unwrap_or_default();
+            if user_phone_ok(&new_phone) {
+                Ok(json_ok(user_change_token_body(&state)))
+            } else {
+                Ok(json_ok(br#"{"result":8,"code":"PHONE_FORMAT_INVALID"}"#.to_vec()))
+            }
+        }
+        Handler::UserChangePhoneCheck => Ok(json_ok(br#"{"result":0}"#.to_vec())),
+        Handler::UserRegister => {
+            let password = dtnext_contract::request::UserRegisterRequest::parse(&body)
+                .ok()
+                .and_then(|req| req.password)
+                .unwrap_or_default();
+            if user_password_ok(&password) {
+                Ok(json_ok(user_register_body(&state)))
+            } else {
+                Ok(json_ok(r#"{"result":5,"errMsg":"<color=red>密码格式错误</color>\n密码应为8-16位大小写字母和数字的组合\n其中可以选择包含一些常用字符"}"#.as_bytes().to_vec()))
+            }
+        }
+        Handler::UserGuestLogin => Ok(json_ok(br#"{"result":3}"#.to_vec())),
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
@@ -5229,6 +5292,65 @@ fn service_unavailable() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::SHARD_UNAVAILABLE)
 }
 
+/// SDK 会话端点（第七十六切片）的响应装配辅助。
+///
+/// 本仓只有固定账号（single）或 token 即 uid（dev）两种鉴权模式，没有账号库/密码库，
+/// 因此这些端点只回参考实现同形的 JSON：/user/auth 回固定账号身份、/user/login 与
+/// /account/login 同语义（复用 login_body）、短信/注册/改密/换绑是宽松空操作。
+fn user_auth_body(state: &ServerState, token: &str) -> Vec<u8> {
+    let uid = state.sdk_uid(token);
+    format!(
+        r#"{{"uid":"{}","isMinor":false,"isAuthenticate":true,"isGuest":false,"needAuthenticate":false,"isLatestUserAgreement":true}}"#,
+        uid
+    )
+    .into_bytes()
+}
+
+fn user_sms_login_body(state: &ServerState, account: &str) -> Vec<u8> {
+    if account.trim().is_empty() {
+        return br#"{"result":1}"#.to_vec();
+    }
+    format!(
+        r#"{{"result":0,"uid":"{}","token":"{}","isAuthenticate":true,"isMinor":false,"needAuthenticate":false,"isLatestUserAgreement":true}}"#,
+        state.uid, state.secret
+    )
+    .into_bytes()
+}
+
+fn user_register_body(state: &ServerState) -> Vec<u8> {
+    format!(
+        r#"{{"result":0,"uid":"{}","token":"{}","isAuthenticate":false,"isMinor":false,"needAuthenticate":true,"isLatestUserAgreement":true}}"#,
+        state.uid, state.secret
+    )
+    .into_bytes()
+}
+
+fn user_change_token_body(state: &ServerState) -> Vec<u8> {
+    format!(r#"{{"result":0,"token":"{}"}}"#, state.secret).into_bytes()
+}
+
+/// 与参考实现一致的口令格式：8-16 位，至少一个字母与一个数字，仅字母数字与 !@#$%^&*。
+fn user_password_ok(password: &str) -> bool {
+    let bytes = password.as_bytes();
+    if bytes.len() < 8 || bytes.len() > 16 {
+        return false;
+    }
+    let has_alpha = bytes.iter().any(|b| b.is_ascii_alphabetic());
+    let has_digit = bytes.iter().any(|b| b.is_ascii_digit());
+    let allowed = bytes
+        .iter()
+        .all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(*b, b'!' | b'@' | b'#' | b'$' | b'%' | b'^' | b'&' | b'*')
+        });
+    has_alpha && has_digit && allowed
+}
+
+/// 手机号宽松校验：纯数字且至少 6 位（参考实现 /^\d{6,}$/）。
+fn user_phone_ok(phone: &str) -> bool {
+    phone.len() >= 6 && phone.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn unauthorized() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::MISSING_SECRET)
 }
@@ -5256,6 +5378,7 @@ fn parse_exp_mats(value: &serde_json::Value) -> Option<Vec<(String, i64)>> {
     }
     Some(out)
 }
+
 /// 把分片结果写成 HTTP 响应（成功状态码取自契约表：200 普通 / 202 building 批量端点）。
 fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
     let success = if status == 202 {

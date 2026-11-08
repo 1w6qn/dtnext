@@ -1579,6 +1579,37 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > ③ 写订单文件与写 WAL 的先后顺序决定崩溃语义（本切片先 WAL 后落盘，重放无条件重放发货）；
 > ④ `serde` 需要显式加进 dtnext-rules 的依赖清单（此前只有 serde_json）。
 
+> **第七十六切片（SDK 会话端点 13 个，user 23/23、captcha 1/1）**：`/user/login`、`/user/auth`、
+> `/user/register`、`/user/sendSmsCode`、`/user/loginBySmsCode`、`/user/changePassword`、`/user/changePhone`、
+> `/user/changePhoneCheck`、`/user/authenticateUserIdentity`、`/user/checkIdCard`、`/user/updateAgreement`、
+> `/user/v1/guestLogin`、`/captcha/v1/register` 是客户端 SDK 登录链的会话端点，全部在 reactor（dtnext-net）里
+> 无状态实现：不投递分片、不碰玩家存档、不写 WAL，契约里 `auth: false`（登录链早期还没有 secret header）。
+> `/user/login` 与 `/account/login` 同语义——直接复用 `ServerState::login_body`（single 模式任意非空 token
+> 落到固定 uid，dev 模式 token 即 uid），空/非法 token 回 results 表的 `{"result":3}`；`/user/auth` 用
+> `ServerState::sdk_uid` 解析身份（single 固定账号、dev 按合法 token，否则退回固定账号），回
+> `{uid,isMinor,isAuthenticate,isGuest,needAuthenticate,isLatestUserAgreement}`；其余端点按参考实现
+> `app/core/auth/auth.ts` 的响应形状固定回包。
+> 本仓没有账号库/密码库/短信通道（鉴权只有 single 固定账号与 dev token 两种模式），因此注册、改密、换绑都是
+> **宽松空操作**：`/user/register` 校验口令格式（8-16 位、至少一个字母与一个数字、仅字母数字与 `!@#$%^&*`），
+> 格式错误回 `{"result":5,"errMsg":"<color=red>密码格式错误</color>…"}`，格式正确回固定账号 + `isAuthenticate:false`
+> `needAuthenticate:true`（不真正建号、不轮换 secret）；`/user/changePassword` 同样只校验新口令格式（result 1 +
+> `PASSWORD_FORMAT_INVALID` / result 0 + 当前 secret）；`/user/changePhone` 要求纯数字 ≥6 位（否则 result 8 +
+> `PHONE_FORMAT_INVALID`），成功回当前 secret、不落库。短信登录按「账号非空即成功」回固定账号，游客登录恒
+> result 3（参考实现的未激活语义），实名/身份证/协议/验证码注册分别回固定成功体。
+> 取舍与差异：① 参考实现有 account-port（多账号/口令哈希/secret 轮换/短信服务商），本仓 deliberately 不做账号体系，
+> 这些端点只保证客户端登录链不被卡住、响应字段同形；② 参考实现 `/user/register` 对已存在账号回 result 5、
+> `/user/changePassword` 需要会话 + 旧密码校验，本仓无账号状态可校验，全部降级为宽松路径；③ U8 渠道
+> `/u8/user/v1/getToken`、OAuth2 grant 等不在本仓服务码清单内，不实现。
+> 验证：真实存档 + 冻结 1760000000，13 端点 **48 项断言**全绿（含 13 端点成功体逐字段、弱口令/无数字口令 result 5 +
+> errMsg、改密/换绑格式负例、空 token result 3、GET 与未知路径 404、account/login + syncData 回归、不带 secret
+> 可调用、探针期间 log 目录不新增 WAL/快照）；kill -9 后同 WAL 重启 `pending_records=2`、stderr 空，syncData sha
+> `d6212fff…` 前后一致，重放后 48 项复验全绿；release 延迟 p50 0.23–0.53ms / p95 0.31–2.06ms（13 端点 ×40）。
+> 契约 275 → **288** 端点、服务码覆盖 274 → **287/348**（user 23/23、captcha 1/1）。
+> 教训：① 这些路径的请求体形状多变（SDK 传 uid/token/networkVersion/设备字段），契约统一用 `lenient` 只取
+> 自己需要的字段，畸形 JSON 也按缺省值继续（不能因为一个坏 body 卡住登录）；② 响应体里有中文 errMsg 时不能用
+> Rust 的 byte string（`br#…"#` 只允许 ASCII），要写 `r#"…"#.as_bytes()`；③ SDK 端点的 result 语义与传输层 4xx 分离：
+> 一律 HTTP 200 + result 码，401 只属于需要 secret 的端。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
