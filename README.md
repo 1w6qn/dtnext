@@ -1566,6 +1566,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     release 延迟：syncData 15.59/22.54ms、getGoodList 0.96/1.84ms、buyLowGood 0.51/0.67ms、confirmOrder 0.90/1.05ms。
   - 已知取舍：模板商店的商店币目前没有获取途径（活动代币经济未接），修完后商店实际是空架；这是「先对齐官服语义」的代价，
     待活动/货币来源对齐后再放开。抽卡井参数（`getFreeChar` 硬编码 300）与联动 120 井是下一批 P0。
+- 第八十七切片：寻访井参数对齐（`getFreeChar` 读内容包 LimitParam，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/economy.md` P0 第 4 条——`claim_free_char` 把井门槛硬编码 300、目标取 UP 列表第一个，
+    导致内容包里 `hasFreeChar=false` 的老限定池（LIMITED_14..47）也能领限定六星（多送），而目标干员也可能不是当期限定。
+  - 数据：卡池客户端的 `LimitParam`/`LinkageParam`/`DynMeta` 是 `hg__internal__JObject`（schema 里只有一个 `Base64` 字符串），
+    其值不是文本 JSON 而是自定义二进制：u32 总长 + 若干 `(tag, key\0, value)`，tag `0x08`=bool、`0x12`=int64(LE)、`0x02`=string、
+    `0x03`=map、`0x04`=list。解码后实测 27 个 LIMITED 池：`LIMITED_14..47` 全部 `hasFreeChar=false / freeCount=0`；
+    **`LIMITED_50_0_1` 起 `hasFreeChar=true / freeCount=300`**，`limitedCharId` 为当期限定六星（LIMITED_53→char_4058_pepe、LIMITED_58→char_2026_yu）。
+  - 规则层（`gacha.rs`）：新增 `base64_decode` / `decode_dynamic_json` / `dynamic_map` 与 `map_i64/map_bool/map_str`；
+    `PoolInfo` 增 `has_free_char/free_count/limited_char_id/linkage_rule_id/guarantee_target_6_count/loop_target_6_count/guarantee_target_6_char/main_6_rarity_char_id/sub_6_rarity_char_id/attain_rare_6_num`；
+    `claim_free_char` 改为「`rule_type==LIMITED` 且 `hasFreeChar` 且 `freeCount>0`」才发井，门槛用 `freeCount`，目标优先 `limitedCharId`（校验干员存在），
+    缺省才回退 UP 第一个六星；`recruitedFreeChar` 幂等与 `LMTGS_COIN_*` 额外奖励不变。
+  - 验证：真实存档 + 冻结 1760000000、端口 8807（种子预置 53=300/pepe 未拥有、47=300 但 `hasFreeChar=false`、58=299）：
+    **21 项断言全绿**（老池 result 1；53 领井 result 0 → pepe 入队 + items 含 1×4004 高级凭证与 LMTGS_COIN_5301；重复领 result 1；
+    58 在 299 时 result 1 → `advancedGacha{poolId,useTkt:0}` 单抽 → `poolCnt=300` → 边界领井成功发 char_2026_yu；未知池/畸形体 400、无 secret 401）。
+    `snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启：`pending_records=8`、stderr 0，`gacha`/`char`/`inventory` 分区 sha
+    `e1930b8bae6459d7` / `d22386c15064d3e5` / `9baa4b19cafb6d27` 逐字节一致，两个新干员各 1 实例、`recruitedFreeChar` 保持、重复领仍 result 1（11 项）。
+    release 延迟（40 次）：syncData 10.44/13.39ms、getFreeChar 0.49/2.47ms、advancedGacha 0.56/1.06ms。
+  - 已知取舍：`LinkageParam`（联动 120 井 / `loopTarget6Count` / `guaranteeTarget6Char`）与 `DynMeta`（CLASSIC/ATTAIN/FESCLASSIC 选人规则）
+    已解析进 `PoolInfo` 但十连/联动保底逻辑尚未接，留待下一批 P0。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

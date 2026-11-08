@@ -84,6 +84,112 @@ pub mod gacha_type {
     pub const COMBINE_TEN: i64 = 9;
 }
 
+/// 内容包 `hg__internal__JObject` 字段是「Base64(动态 JSON 二进制)」：
+/// 结构为 u32 总长 + 若干 (tag, key\0, value) 条目，tag：0x08 bool / 0x12 int64 /
+/// 0x02 string（u32 长度，含结尾 NUL）/ 0x03 map / 0x04 list。这里只解码标量与字符串，
+/// 遇到容器就停止（够 LinkageParam/LimitParam/DynMeta 的标量字段用）。
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    fn value(ch: u8) -> Option<u8> {
+        Some(match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        })
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    for ch in input.bytes() {
+        if ch == b'=' || ch.is_ascii_whitespace() {
+            continue;
+        }
+        let v = value(ch)?;
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// 解码动态 JSON 二进制的标量字段。
+fn decode_dynamic_json(bytes: &[u8]) -> Option<Map<String, Value>> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let total = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
+    let end = total.min(bytes.len());
+    let mut out = Map::new();
+    let mut at = 4usize;
+    while at < end {
+        let tag = *bytes.get(at)?;
+        at += 1;
+        if tag == 0 {
+            break;
+        }
+        let start = at;
+        while at < end && bytes.get(at).copied() != Some(0) {
+            at += 1;
+        }
+        let key = std::str::from_utf8(bytes.get(start..at)?).ok()?.to_string();
+        at += 1;
+        match tag {
+            0x08 => {
+                let flag = *bytes.get(at)? != 0;
+                at += 1;
+                out.insert(key, Value::Bool(flag));
+            }
+            0x12 => {
+                let raw = u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+                at += 8;
+                out.insert(key, json!(raw as i64));
+            }
+            0x02 => {
+                let len = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+                at += 4;
+                let slice = bytes.get(at..at + len)?;
+                at += len;
+                let text = slice
+                    .iter()
+                    .copied()
+                    .take_while(|byte| *byte != 0)
+                    .map(char::from)
+                    .collect::<String>();
+                out.insert(key, Value::String(text));
+            }
+            // 容器（map/list）：本函数只取标量，遇到容器即停止。
+            _ => break,
+        }
+    }
+    Some(out)
+}
+
+fn dynamic_map(rec: &dtnext_data::Record<'_>, field: &str) -> Option<Map<String, Value>> {
+    let node = rec.table(field)?;
+    let bytes = base64_decode(node.str("Base64")?)?;
+    decode_dynamic_json(&bytes)
+}
+
+fn map_i64(map: Option<&Map<String, Value>>, key: &str) -> i64 {
+    map.and_then(|map| map.get(key).and_then(Value::as_i64))
+        .unwrap_or(0)
+}
+
+fn map_bool(map: Option<&Map<String, Value>>, key: &str) -> bool {
+    map.and_then(|map| map.get(key).and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn map_str(map: Option<&Map<String, Value>>, key: &str) -> String {
+    map.and_then(|map| map.get(key).and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// 一个卡池的静态配置。
 #[derive(Debug, Clone)]
 pub struct PoolInfo {
@@ -98,6 +204,26 @@ pub struct PoolInfo {
     pub price: i64,
     /// 新手池总次数；非新手池为 0。
     pub times: i64,
+    /// 限定池保底（LimitParam.hasFreeChar）：是否有「N 抽赠送限定六星」。
+    pub has_free_char: bool,
+    /// 赠送门槛（LimitParam.freeCount，官方新限定池 300；老池为 0）。
+    pub free_count: i64,
+    /// 赠送目标干员（LimitParam.limitedCharId，官方就是当期限定六星）。
+    pub limited_char_id: String,
+    /// 联动规则 id（LinkageRuleId，联动池专用）。
+    pub linkage_rule_id: String,
+    /// 联动目标六星计数门槛（LinkageParam.guaranteeTarget6Count，官方 120）。
+    pub guarantee_target_6_count: i64,
+    /// 联动循环计数（LinkageParam.loopTarget6Count）。
+    pub loop_target_6_count: i64,
+    /// 联动目标六星（LinkageParam.guaranteeTarget6Char）。
+    pub guarantee_target_6_char: String,
+    /// 中坚/自选池主六星（DynMeta.main6RarityCharId）。
+    pub main_6_rarity_char_id: String,
+    /// 中坚/自选池副六星（DynMeta.sub6RarityCharId）。
+    pub sub_6_rarity_char_id: String,
+    /// ATTAIN 池六星数量（DynMeta.attainRare6Num）。
+    pub attain_rare_6_num: i64,
 }
 
 /// freeGacha 表的一行（限定池每日免费次数）。
@@ -143,6 +269,9 @@ impl GachaTables {
                         .unwrap_or("NORMAL")
                         .to_string(),
                 };
+                let limit = dynamic_map(&rec, "LimitParam");
+                let linkage = dynamic_map(&rec, "LinkageParam");
+                let dyn_meta = dynamic_map(&rec, "DynMeta");
                 pools.insert(
                     pool_id.clone(),
                     PoolInfo {
@@ -153,6 +282,16 @@ impl GachaTables {
                         lmtgsid: rec.str("LMTGSID").unwrap_or("").to_string(),
                         price: 0,
                         times: 0,
+                        has_free_char: map_bool(limit.as_ref(), "hasFreeChar"),
+                        free_count: map_i64(limit.as_ref(), "freeCount"),
+                        limited_char_id: map_str(limit.as_ref(), "limitedCharId"),
+                        linkage_rule_id: rec.str("LinkageRuleId").unwrap_or("").to_string(),
+                        guarantee_target_6_count: map_i64(linkage.as_ref(), "guaranteeTarget6Count"),
+                        loop_target_6_count: map_i64(linkage.as_ref(), "loopTarget6Count"),
+                        guarantee_target_6_char: map_str(linkage.as_ref(), "guaranteeTarget6Char"),
+                        main_6_rarity_char_id: map_str(dyn_meta.as_ref(), "main6RarityCharId"),
+                        sub_6_rarity_char_id: map_str(dyn_meta.as_ref(), "sub6RarityCharId"),
+                        attain_rare_6_num: map_i64(dyn_meta.as_ref(), "attainRare6Num"),
                     },
                 );
             }
@@ -173,6 +312,16 @@ impl GachaTables {
                         lmtgsid: String::new(),
                         price: rec.i64("GachaPrice").unwrap_or(380),
                         times: rec.i64("GachaTimes").unwrap_or(21),
+                        has_free_char: false,
+                        free_count: 0,
+                        limited_char_id: String::new(),
+                        linkage_rule_id: String::new(),
+                        guarantee_target_6_count: 0,
+                        loop_target_6_count: 0,
+                        guarantee_target_6_char: String::new(),
+                        main_6_rarity_char_id: String::new(),
+                        sub_6_rarity_char_id: String::new(),
+                        attain_rare_6_num: 0,
                     },
                 );
             }
@@ -1268,7 +1417,12 @@ pub fn choose_pool_up(
     Ok(true)
 }
 
-/// 领取限定池 300 抽赠送的当期 UP 六星（/gacha/getFreeChar）；不可领返回 None。
+/// 领取限定池井（/gacha/getFreeChar）：是否可领完全由内容包 LimitParam 决定。
+///
+/// 官方语义：只有 `hasFreeChar=true` 的限定池才有该井（2024-05 起的池子；更早的老限定池
+/// `hasFreeChar=false`、`freeCount=0`，没有赠送——旧实现一律 300 抽就会多送限定六星）；
+/// 门槛是 `freeCount`（官方 300），目标是 `limitedCharId`（当期限定六星，不是 UP 列表第一个）。
+/// 领取后写 `gacha.limit[poolId].recruitedFreeChar=true`，只发一次。
 pub fn claim_free_char(
     state: &mut PlayerState,
     package: &Package,
@@ -1281,12 +1435,22 @@ pub fn claim_free_char(
         .pool(pool_id)
         .cloned()
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
-    if pool.rule_type != "LIMITED" {
+    if pool.rule_type != "LIMITED" || !pool.has_free_char || pool.free_count <= 0 {
         return Ok(None);
     }
-    let up_six = tables.up_list(state, "LIMITED", pool_id, SIX_STAR);
-    let Some(target) = up_six.first().cloned() else {
-        return Ok(None);
+    let target = if !pool.limited_char_id.is_empty() && char_exists(package, &pool.limited_char_id)
+    {
+        pool.limited_char_id.clone()
+    } else {
+        // 数据缺 `limitedCharId` 时才退回 UP 列表第一个六星。
+        match tables
+            .up_list(state, "LIMITED", pool_id, SIX_STAR)
+            .first()
+            .cloned()
+        {
+            Some(char_id) => char_id,
+            None => return Ok(None),
+        }
     };
     let pool_cnt = state
         .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
@@ -1295,7 +1459,7 @@ pub fn claim_free_char(
         .get(&["gacha", "limit", pool_id, "recruitedFreeChar"])
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    if pool_cnt < LIMIT_FREE_THRESHOLD || recruited {
+    if pool_cnt < pool.free_count || recruited {
         return Ok(None);
     }
     state.set_value(

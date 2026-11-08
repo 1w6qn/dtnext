@@ -83,6 +83,13 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 现金商店首充改发内容包 `doubleCount`（PRTS 源石交易所：6 元 1+2=3、30 元 6+6=12……），非首充 `diamondNum+plusNum`；记账键剥 `_r<版本>`。
 - 资质凭证区（`shop.LS`）按 PRTS「每月 1 日 4:00 清空购买记录并重置库存」实现月重置（`dnExt.shop.lsResetMonth`，syncData + 买入口幂等）。
 - 验证：26 项断言 + 纯 WAL 重放逐值一致；getGoodList 0.96ms / buyLowGood 0.51ms。
+## 四之四、第八十七切片已修（经济 P0 第四处：寻访井参数）
+
+- `getFreeChar` 的井门槛与目标干员改读内容包卡池 `LimitParam`（`hg__internal__JObject` 自定义二进制 JSON 解码）：
+  `LIMITED_14..47` 为 `hasFreeChar=false/freeCount=0`（不再发限定六星），`LIMITED_50` 起 `freeCount=300` 且目标取 `limitedCharId`。
+- `LinkageParam`/`DynMeta` 已解析进 `PoolInfo`（联动 120 井、经典/ATTAIN 池选人规则），保底逻辑留待下一批。
+- 验证：21 项断言（含 299→单抽→300 边界）+ 纯 WAL kill -9 重放分区 sha 一致；getFreeChar 0.49ms。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
