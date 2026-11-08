@@ -26,6 +26,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
+use crate::ext::{ext_get, ext_set_i64};
 use crate::RuleError;
 
 /// 房间与解锁条件的所在表（内容包 manifest 的字段名）。
@@ -461,14 +462,13 @@ fn apply_cost(state: &mut PlayerState, cost: &BuildCost) -> Result<(), RuleError
     Ok(())
 }
 
-/// 维护 building.maxLevelReached[roomId]（曾达等级，降级不回退；旧存档惰性创建）。
+/// 维护 `dnExt.building.maxLevelReached[roomId]`（曾达等级，降级不回退；旧存档惰性创建）。
 fn touch_max_level(state: &mut PlayerState, room_id: &str, level: i64) -> Result<(), RuleError> {
-    let current = state
-        .get(&["building", "maxLevelReached", room_id])
+    let current = ext_get(state, &["building", "maxLevelReached", room_id])
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
     if current < level {
-        state.set_i64(&["building", "maxLevelReached", room_id], level)?;
+        ext_set_i64(state, &["building", "maxLevelReached", room_id], level)?;
     }
     Ok(())
 }

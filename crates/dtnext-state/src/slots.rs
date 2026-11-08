@@ -417,6 +417,28 @@ impl Obj {
         cur.as_f64()
     }
 
+    /// 删除嵌套路径上的键（不存在返回 false）。
+    pub(crate) fn remove_at(&mut self, segments: &[&str]) -> bool {
+        let Some((head, rest)) = segments.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            let Some(pos) = self.index.get(*head).copied() else {
+                return false;
+            };
+            self.entries.remove(pos);
+            self.index.clear();
+            for (n, entry) in self.entries.iter().enumerate() {
+                self.index.insert(entry.key.clone(), n);
+            }
+            return true;
+        }
+        match self.get_mut(head) {
+            Some(Val::Obj(inner)) => inner.remove_at(rest),
+            _ => false,
+        }
+    }
+
     /// 设置嵌套路径（中间缺失的键按空对象补齐）；返回是否真的改变。
     pub(crate) fn set_at(&mut self, segments: &[&str], val: Val) -> Result<bool> {
         let Some((head, rest)) = segments.split_first() else {

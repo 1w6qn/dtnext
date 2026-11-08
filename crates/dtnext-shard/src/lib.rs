@@ -10899,6 +10899,17 @@ impl ShardStore {
                 )
             }
         };
+        // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
+        // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
+        let migrated = dtnext_rules::migrate_extensions(&mut state);
+        if migrated > 0 {
+            tracing::info!(
+                shard = self.shard_id,
+                uid,
+                keys = migrated,
+                "migrated legacy extension keys into dnExt"
+            );
+        }
         if let Some(records) = self.pending.remove(uid) {
             for record in records {
                 if record.seq >= base_seq {

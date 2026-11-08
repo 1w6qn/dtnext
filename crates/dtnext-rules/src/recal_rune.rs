@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::ITEM_TYPE_ENUM;
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
 /// 重构符文数据所在表（与 crisis V2 共享表同根）。
@@ -35,7 +36,7 @@ pub const RECAL_RUNE_FIELD: &str = "RecalRuneData";
 /// 玩家存档分区。
 pub const ROOT: &str = "recalRune";
 /// 战斗上下文键（存档内附加键，客户端忽略）。
-pub const PENDING_BATTLE: &str = "pendingBattle";
+pub const PENDING_BATTLE: &str = "pending";
 /// 客户端 completeState 的成功值（CS State.PASSED）。
 const COMPLETE_STATE_PASSED: i64 = 3;
 
@@ -277,10 +278,12 @@ fn reward_claimed(root: &Value, season_id: &str, key: &str) -> bool {
         == Some(1)
 }
 
-/// 战斗上下文（battleStart 写入的 seasonId/stageId/runes）。
-fn pending_context(root: &Value) -> Result<(String, String, Vec<String>), RuleError> {
+/// 战斗上下文（battleStart 写入的 seasonId/stageId/runes，落在 `dnExt.recalRune.pending`）。
+fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<String>), RuleError> {
     let missing = || RuleError::bad_request("重构符文战斗上下文缺失或赛季/关卡不在数据表中");
-    let Some(pending) = root.get(PENDING_BATTLE).filter(|value| value.is_object()) else {
+    let Some(pending) = ext_get(state, &["recalRune", PENDING_BATTLE])
+        .filter(|value| value.is_object())
+    else {
         return Err(missing());
     };
     let season_id = pending.get("seasonId").and_then(Value::as_str).unwrap_or("").to_string();
@@ -387,22 +390,16 @@ fn write_pending(
     runes: &[String],
     now: i64,
 ) -> Result<(), RuleError> {
-    let mut root = read_root(state);
-    if !root.is_object() {
-        root = json!({});
-    }
-    root.as_object_mut()
-        .expect("recalRune root is an object")
-        .insert(
-            PENDING_BATTLE.to_string(),
-            json!({
-                "seasonId": season_id,
-                "stageId": stage_id,
-                "runes": runes,
-                "ts": now,
-            }),
-        );
-    store_root(state, &root)?;
+    ext_set(
+        state,
+        &["recalRune", PENDING_BATTLE],
+        json!({
+            "seasonId": season_id,
+            "stageId": stage_id,
+            "runes": runes,
+            "ts": now,
+        }),
+    )?;
     Ok(())
 }
 
@@ -414,8 +411,7 @@ pub fn battle_finish(
     data: Option<&str>,
     now: i64,
 ) -> Result<RecalBattleFinish, RuleError> {
-    let root = read_root(state);
-    let (season_id, stage_id, runes) = pending_context(&root)?;
+    let (season_id, stage_id, runes) = pending_context(state)?;
     let season = tables
         .season(&season_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知重构符文赛季：{season_id}")))?;
@@ -472,9 +468,7 @@ fn apply_finish(
     hp: i64,
 ) -> Result<RecalBattleFinish, RuleError> {
     let mut root = read_root(state);
-    if let Some(map) = root.as_object_mut() {
-        map.remove(PENDING_BATTLE);
-    }
+    let _ = ext_remove(state, &["recalRune", PENDING_BATTLE]);
     let state_value = if completed { 1 } else { 0 };
     let mut new_record = false;
     let entry = ensure_stage_entry(&mut root, season_id, stage_id);

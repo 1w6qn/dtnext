@@ -37,6 +37,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::grant_ap;
 use crate::{GrantedItem, RuleError};
@@ -55,7 +56,7 @@ pub const PLAYER_AP_MAP: &str = "PlayerApMap";
 pub const HANDBOOK_TABLE: &str = "handbook_info_table";
 pub const HANDBOOK_CLASS: &str = "clz_Torappu_HandbookInfoTable";
 pub const HANDBOOK_STAGE_CONTAINER: &str = "HandbookStageData";
-/// 玩家存档分区与战斗凭证键（凭证是存档附加键，客户端忽略）。
+/// 玩家存档分区；战斗凭证/回放等附加键落在服务端专用分区 `dnExt`（见 crate::ext）。
 pub const DUNGEON: &str = "dungeon";
 pub const PENDING_BATTLE: &str = "pendingBattle";
 /// 金币（4001 GOLD）与剿灭合成玉（4003 DIAMOND_SHD）。
@@ -266,9 +267,9 @@ fn write_stage_entry(
     Ok(())
 }
 
-/// 写一次战斗凭证（`dungeon.pendingBattle`，只更新这个小子对象）。
+/// 写一次战斗凭证（`dnExt.battle.pendingBattle`，只更新这个小子对象）。
 fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), RuleError> {
-    state.set_value(&[DUNGEON, PENDING_BATTLE], pending.clone())?;
+    ext_set(state, &["battle", PENDING_BATTLE], pending.clone())?;
     Ok(())
 }
 
@@ -503,8 +504,9 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
     }
     write_stage_entry(state, writes.stage_id, &entry)?;
     // 最近一次开战凭证（战斗结束后仍保留），/quest/saveBattleReplay 靠它反查 stageId。
-    state.set_value(
-        &[DUNGEON, LAST_BATTLE],
+    ext_set(
+        state,
+        &["battle", LAST_BATTLE],
         json!({
             "stageId": writes.stage_id,
             "battleId": writes.battle_id,
@@ -771,7 +773,7 @@ pub fn battle_finish(
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let empty = StandardBattleFinishOutcome::default();
-    let Some(pending) = state.get(&[DUNGEON, PENDING_BATTLE]) else {
+    let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
         return Ok(empty);
     };
     let stage_id = pending
@@ -817,7 +819,7 @@ pub fn battle_finish(
         .max(0);
     let squad = pending.get("squad").cloned().unwrap_or(json!({}));
     // 标记已结算：重复提交同一 battleId 由上方 settled 分支返回 result 1。
-    state.set_value(&[DUNGEON, PENDING_BATTLE, "settled"], json!(1))?;
+    ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     let mut outcome = StandardBattleFinishOutcome {
         applied: true,
         result: 0,
@@ -997,7 +999,7 @@ pub fn battle_finish_replay(
     now: i64,
     replay: &FinishReplay<'_>,
 ) -> Result<(), RuleError> {
-    state.set_value(&[DUNGEON, PENDING_BATTLE, "settled"], json!(1))?;
+    ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     if replay.is_practice {
         let mut entry = read_stage_entry(state, replay.stage_id);
         let state_before = get_i64_in(&entry, "state");
@@ -1076,11 +1078,11 @@ pub fn battle_finish_replay(
 // 战斗回放（/quest/getBattleReplay、/quest/saveBattleReplay）
 // ---------------------------------------------------------------------------
 
-/// 回放存储键（`dungeon.battleReplays[stageId]`，DN 文档化扩展键）。
+/// 回放存储键（`dnExt.battle.replays[stageId]`）。
 ///
-/// 参考实现把回放放账号库 replays 表（本仓没有独立账号库），这里落在玩家存档的
-/// dungeon 分区，随 WAL 一起重放；客户端忽略未知附加键。
-pub const BATTLE_REPLAYS: &str = "battleReplays";
+/// 参考实现把回放放账号库 replays 表（本仓没有独立账号库），这里落在服务端专用分区
+/// `dnExt`（不下发客户端），随 WAL 一起重放。
+pub const BATTLE_REPLAYS: &str = "replays";
 
 /// 最近一次开战凭证（不随结算删除）：battleId → stageId 的反查来源。
 pub const LAST_BATTLE: &str = "lastBattle";
@@ -1088,10 +1090,10 @@ pub const LAST_BATTLE: &str = "lastBattle";
 /// 用 battleStart 凭证把 battleId 映射回 stageId（优先在途凭证，其次最近一次开战记录）。
 pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Option<String> {
     for key in [PENDING_BATTLE, LAST_BATTLE] {
-        if state.get_str(&[DUNGEON, key, "battleId"]).as_deref() != Some(battle_id) {
+        if state.get_str(&[EXT, "battle", key, "battleId"]).as_deref() != Some(battle_id) {
             continue;
         }
-        return state.get_str(&[DUNGEON, key, "stageId"]);
+        return state.get_str(&[EXT, "battle", key, "stageId"]);
     }
     None
 }
@@ -1112,7 +1114,7 @@ pub fn save_battle_replay(
 /// 读取回放（缺失/空 → 空串，与参考实现 `getBattleReplay` 缺省一致）。
 pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
     state
-        .get_str(&[DUNGEON, BATTLE_REPLAYS, stage_id])
+        .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage_id])
         .unwrap_or_default()
 }
 
@@ -1127,7 +1129,7 @@ pub fn save_battle_replay_replay(
 
 fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {
     state.set_value(
-        &[DUNGEON, BATTLE_REPLAYS, stage_id],
+        &[EXT, "battle", BATTLE_REPLAYS, stage_id],
         Value::String(replay.to_string()),
     )?;
     Ok(())

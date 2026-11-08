@@ -48,6 +48,10 @@ impl Raw {
     }
 }
 
+/// 服务端专用分区：既不下发给客户端（不在 user_bytes / delta 里），
+/// 也不参与客户端可见字段；只随状态库落盘与 WAL 重放存在。
+pub const EXT_PARTITION: &str = "dnExt";
+
 /// 一个顶层分区（= 存档顶层键）。
 struct Partition {
     key: String,
@@ -199,10 +203,15 @@ impl PlayerState {
             }
             let mut out = Vec::with_capacity(cap);
             out.push(b'{');
-            for (n, part) in self.parts.iter().enumerate() {
-                if n > 0 {
+            let mut first = true;
+            for part in self.parts.iter() {
+                if part.key == EXT_PARTITION {
+                    continue;
+                }
+                if !first {
                     out.push(b',');
                 }
+                first = false;
                 out.extend_from_slice(&part.key_json);
                 out.push(b':');
                 part.write_into(&mut out);
@@ -243,7 +252,7 @@ impl PlayerState {
         }
         let mut node = DeltaNode::default();
         for i in 0..self.parts.len() {
-            if !self.parts[i].dirty {
+            if !self.parts[i].dirty || self.parts[i].key == EXT_PARTITION {
                 continue;
             }
             let part = &mut self.parts[i];
@@ -368,6 +377,28 @@ impl PlayerState {
             part.persist_dirty = false;
         }
         out
+    }
+
+    /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
+    pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
+        let Some((head, rest)) = path.split_first() else {
+            return Err(anyhow!("empty state path"));
+        };
+        let Some(&idx) = self.index.get(*head) else {
+            return Ok(false);
+        };
+        let part = &mut self.parts[idx];
+        if rest.is_empty() {
+            return Ok(false);
+        }
+        let tree = part.tree_mut()?;
+        if !tree.remove_at(rest) {
+            return Ok(false);
+        }
+        part.persist_dirty = true;
+        self.full = None;
+        self.version += 1;
+        Ok(true)
     }
 
     /// 全量内部字节（含仅服务端字段；落库/迁移用，不发客户端）。
@@ -775,8 +806,12 @@ impl PlayerState {
             return false;
         };
         let part = &mut self.parts[idx];
-        part.dirty = true;
         part.persist_dirty = true;
+        if part.key == EXT_PARTITION {
+            // 服务端扩展分区从不下发：只标持久化脏位，不产生 delta。
+            return false;
+        }
+        part.dirty = true;
         part.whole = true;
         self.full = None;
         true
@@ -787,8 +822,13 @@ impl PlayerState {
     /// 整分区已被标记 whole 时不记录路径（也避免每个标量写入分配一份路径字符串）。
     fn mark_dirty(&mut self, idx: usize, segments: &[&str]) {
         let part = &mut self.parts[idx];
-        part.dirty = true;
         part.persist_dirty = true;
+        if part.key == EXT_PARTITION {
+            // 服务端扩展分区不进 delta：只维护持久化脏位与版本号。
+            self.version += 1;
+            return;
+        }
+        part.dirty = true;
         if segments.is_empty() {
             part.whole = true;
         } else if !part.whole {

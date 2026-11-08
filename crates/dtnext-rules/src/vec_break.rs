@@ -15,6 +15,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
 const ACTIVITY_TABLE: &str = "activity_table";
@@ -287,13 +288,6 @@ fn milestone_gain(
     }
 }
 
-fn activity_map(state: &mut PlayerState) -> Map<String, Value> {
-    state
-        .get(&["activity", PLAYER_ACTIVITY_ROOT])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
-}
-
 fn season_default() -> Value {
     json!({
         ACTIVATED_BUFF: [],
@@ -406,9 +400,8 @@ fn put_marker(
     key: &str,
     marker: Value,
 ) -> Result<(), RuleError> {
-    let mut node = read_season(state, activity_id);
-    node[key] = marker;
-    write_season(state, activity_id, node)?;
+    // 战斗上下文是服务端私有状态：落 dnExt.vecBreak.<season>.<key>，不下发客户端。
+    ext_set(state, &["vecBreak", activity_id, key], marker)?;
     Ok(())
 }
 
@@ -417,9 +410,12 @@ fn marker_ts(marker: &Value) -> i64 {
 }
 
 fn peek_marker(state: &mut PlayerState, key: &str) -> Option<(String, Value)> {
-    let map = activity_map(state);
+    let seasons = match ext_get(state, &["vecBreak"]) {
+        Some(Value::Object(map)) => map,
+        _ => return None,
+    };
     let mut best: Option<(i64, String, Value)> = None;
-    for (activity_id, node) in map {
+    for (activity_id, node) in seasons {
         let Some(marker) = node.get(key).filter(|value| value.is_object()) else {
             continue;
         };
@@ -436,11 +432,7 @@ fn take_marker(state: &mut PlayerState, key: &str) -> Result<Option<(String, Val
     let Some((activity_id, marker)) = peek_marker(state, key) else {
         return Ok(None);
     };
-    let mut node = read_season(state, &activity_id);
-    if let Some(object) = node.as_object_mut() {
-        object.remove(key);
-    }
-    write_season(state, &activity_id, node)?;
+    ext_remove(state, &["vecBreak", &activity_id, key])?;
     Ok(Some((activity_id, marker)))
 }
 
@@ -697,7 +689,7 @@ pub fn offense_context(
             // 只认**未结算**的 pendingBattle 凭证：已结算凭证留档用于回放归属，
             // 不能作为再次结算的上下文（否则重复提交会反复累加里程碑）。
             let mut stage_id = String::new();
-            if let Some(entry) = state.get(&["dungeon", "pendingBattle"]) {
+            if let Some(entry) = ext_get(state, &["battle", "pendingBattle"]) {
                 let settled = entry
                     .get("settled")
                     .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))

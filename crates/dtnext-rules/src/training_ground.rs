@@ -27,6 +27,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
@@ -39,8 +40,8 @@ pub const REWARD_ITEM: &str = "RewardItem";
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// 玩家存档里的训练场分区。
 pub const PARTITION: &str = "trainingGround";
-/// battleStart 写入、battleFinish 消费的战斗凭证键（存档附加键，客户端忽略）。
-pub const PENDING_BATTLE: &str = "pendingBattle";
+/// battleStart 写入、battleFinish 消费的战斗凭证键（落在 `dnExt.trainingGround.pending`）。
+pub const PENDING_BATTLE: &str = "pending";
 /// 已通关的 stage.state（四份真实存档实证：通关 = 3）。
 pub const CLEARED_STATE: i64 = 3;
 
@@ -194,14 +195,11 @@ fn write_pending(
     stage_id: &str,
     battle_id: &str,
 ) -> Result<(), RuleError> {
-    let mut root = partition(state);
-    if let Some(map) = root.as_object_mut() {
-        map.insert(
-            PENDING_BATTLE.to_string(),
-            json!({ "stageId": stage_id, "battleId": battle_id, "ts": now }),
-        );
-    }
-    store(state, root)?;
+    ext_set(
+        state,
+        &["trainingGround", PENDING_BATTLE],
+        json!({ "stageId": stage_id, "battleId": battle_id, "ts": now }),
+    )?;
     Ok(())
 }
 
@@ -248,7 +246,7 @@ pub fn battle_finish(
         return Ok(TrainingGroundFinish::default());
     };
     let mut root = partition(state);
-    let pending = root.get(PENDING_BATTLE).cloned();
+    let pending = ext_get(state, &["trainingGround", PENDING_BATTLE]);
     let stage_id = pending
         .as_ref()
         .and_then(|value| value.get("stageId"))
@@ -269,9 +267,7 @@ pub fn battle_finish(
     let Some(reward) = tables.reward().cloned() else {
         return Ok(TrainingGroundFinish::default());
     };
-    if let Some(map) = root.as_object_mut() {
-        map.remove(PENDING_BATTLE);
-    }
+    let _ = ext_remove(state, &["trainingGround", PENDING_BATTLE]);
     let first = {
         let stages = ensure_object_child(&mut root, "stages");
         let previous = stages
@@ -314,9 +310,7 @@ pub fn battle_finish_replay(
     items: &[RewardBundle],
 ) -> Result<(), RuleError> {
     let mut root = partition(state);
-    if let Some(map) = root.as_object_mut() {
-        map.remove(PENDING_BATTLE);
-    }
+    let _ = ext_remove(state, &["trainingGround", PENDING_BATTLE]);
     if first {
         let stages = ensure_object_child(&mut root, "stages");
         if let Some(map) = stages.as_object_mut() {
