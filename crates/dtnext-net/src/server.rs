@@ -4314,6 +4314,106 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ActivityArcadeBattleStart => {
+            let Some(_req) =
+                dtnext_contract::request::ActivityMiniBattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ArcadeBattleStart {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityArcadeBattleFinish => {
+            let Some(_req) =
+                dtnext_contract::request::ActivityMiniBattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::ArcadeBattleFinish {
+                    uid: uid_for_shard,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityFootballBattleStart => {
+            let Some(req) =
+                dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::FootballBattleStart {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                squad: req.squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityFootballBattleFinish => {
+            let Some(_req) =
+                dtnext_contract::request::FootballBattleFinishRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::FootballBattleFinish {
+                    uid: uid_for_shard,
+                    reply,
+                }
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RuneBattleStart => {
+            let Some(req) = dtnext_contract::request::RuneStartBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RuneBattleStart {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
+                squad: req.squad,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RuneBattleFinish => {
+            let Some(req) = dtnext_contract::request::RuneFinishBattleRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RuneBattleFinish {
+                uid: uid_for_shard,
+                now,
+                data: req.data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::CampaignV2BattleStart => {
             let Some(req) =
                 dtnext_contract::request::CampaignStartBattleRequest::parse(&body).ok()

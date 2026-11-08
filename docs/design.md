@@ -1704,6 +1704,33 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > ④ 失败返理智要挑 noCostCnt==0 的关卡，真实存档里主线 1-1/1-2/1-3 都是首通免理智（noCostCnt=1），
 > apCharged 为 0 时不会有返还。
 
+> **第八十切片（活动小游戏战斗 4 端点 + 符文战斗 2 端点，activity 7/13、rune 2/2）**：这一族是第七十八切片标准战斗内核的
+> 最小复用面，六端点分三类语义。① arcade：开战恒回参考实现的 `minimalBattleStartResponse`（result 0 + 随机 UUID
+> 战斗号，其余 0/false），不落档、不记 WAL——参考实现在这里也不读 body、不建 BattleInfo；结算只把玩家增量
+> （`playerDataDelta`）回给客户端，参考实现的 `emitArcadeCollectBadge` 是勋章事件，本仓无事件总线，等价空操作。
+> ② football：开战按参考 `startFootballBattle` 语义做"关卡命中才走标准内核"——stageId 在 `stage_table.Stages` 里
+> 命中就复用 `battle_start`（落 `dungeon.pendingBattle`、WAL op=199），否则回最小开战响应；结算按参考实现是
+> **固定响应**（result 0 / apFailReturn 0 / expScale 0 / goldScale 0 / 空奖励数组 / suggestFriend false /
+> enemyScore 0 / selfScore 99 / isNewRecord true / milestone 0），既不调 `battle_finish` 也不写档，因此不记 WAL
+> ——这点容易写错：若按 campaignV2 的做法去结算，会把 football 关卡的 state/completeTimes 推进，与参考实现口径不符。
+> ③ rune：开战是 `CommonStartBattleRequest` + `rune/isPractice` 透传，走同一个 `mini_battle_start`（命中才落凭证，
+> WAL op=200）；结算走标准内核（AES 解密、AP/经验/金币/首通/信赖），WAL op=201，响应在标准骨架外补
+> `score/from/to` 恒 0——真实存档没有符文分数字段，不虚构数值；缺 data 回 result 1 空壳（参考实现同）。
+> 规则层新增 `battle::minimal_battle_start(battle_id)` 与 `battle::mini_battle_start(state, package, now, stage_id,
+> use_practice_ticket, squad, battle_id) -> MiniBattleStart{outcome, wrote}`：`wrote` 决定是否记 WAL（最小响应不落档、
+> 不能重放），是全切片唯一的新内核语义。
+> 验证：真实存档种子（清空 main_00-01/main_01-01 与 pendingBattle、ap 45，冻结 1760000000，端口 8779）108 项断言
+> 全绿；kill -9 后同 WAL 重启 `pending_records=18`、stderr 空，status/dungeon/dexNav/troop 四分区 sha `c1be1a3f…`
+> （583,607 B）逐字节一致 + 18 项幂等；release 延迟 football battleStart 20.55/31.10ms（dungeon 大分区整块读改写，
+> 与 campaignV2 同源），其余 0.44–1.13 / 0.69–2.54ms。契约 296 → **302** 端点、服务码覆盖 295 → **301/348**。
+> 取舍：arcade 徽章/足球比分/里程碑/符文计分都按参考实现现状或空操作处理；football 关卡表命中但 ApCost/ExpGain/
+> GoldGain 为 null（实测 act1football_01 全为 null，按 0 处理）时不会扣理智也不发奖，只推进关卡 state。
+> 教训：① "复用战斗内核"不等于"全部走结算"——同一个 activity 家族里 arcade/football 结算都是无状态固定响应，
+> 照抄 campaignV2 会写坏存档；② 最小开战响应必须显式标注不落档，否则 WAL 会记一条没有状态的 start 并在重放时
+> 找不到凭证；③ football battleStart 即使 ApCost 0 也会创建 `state:0` 的关卡项（标准内核的 defaultStageState），
+> 断言"没建关卡项"会误判；④ `mini_battle_start` 的 `wrote` 是 bool 字段，move 出 `outcome` 后仍可读（Copy 字段），
+> 但别把整个结构体 move 掉。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

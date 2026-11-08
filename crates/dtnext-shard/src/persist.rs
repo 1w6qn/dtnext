@@ -1165,5 +1165,8 @@ pub const OP_QUEST_BATTLE_START: u16 = 196;
 pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
 /// /quest/saveBattleReplay（payload {stageId,battleReplay}）。
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
+pub const OP_FOOTBALL_BATTLE_START: u16 = 199;
+pub const OP_RUNE_BATTLE_START: u16 = 200;
+pub const OP_RUNE_BATTLE_FINISH: u16 = 201;
 
 

@@ -93,6 +93,7 @@ use persist::{
     OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD, OP_CAMPAIGN_BATTLE_SWEEP,
     OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START,
     OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
+    OP_FOOTBALL_BATTLE_START, OP_RUNE_BATTLE_FINISH, OP_RUNE_BATTLE_START,
     OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
     OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
     OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
@@ -1279,6 +1280,46 @@ pub enum ShardRequest {
         now: i64,
         battle_id: String,
         battle_replay: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 活动小游戏：/activity/arcade/battleStart（最小开战响应，不落档、不写 WAL）。
+    ArcadeBattleStart {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
+    FootballBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: Option<String>,
+        squad: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rune/battleStart（关卡命中才走标准内核；WAL op=200）。
+    RuneBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: Option<String>,
+        use_practice_ticket: bool,
+        squad: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 活动小游戏：/activity/arcade/battleFinish（只回增量）。
+    ArcadeBattleFinish {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档、不写 WAL）。
+    FootballBattleFinish {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rune/battleFinish（WAL op=201；命中凭证且结算成功才记）。
+    RuneBattleFinish {
+        uid: String,
+        now: i64,
+        data: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #15：/activity/getChainLogInReward（WAL op=122）。
@@ -3455,6 +3496,49 @@ fn run_shard(
             } => {
                 let out =
                     worker.quest_save_battle_replay(&uid, now, &battle_id, &battle_replay);
+                let _ = reply.send(out);
+            }
+            ShardRequest::ArcadeBattleStart { uid, now, reply } => {
+                let out = worker.arcade_battle_start(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::FootballBattleStart {
+                uid,
+                now,
+                stage_id,
+                squad,
+                reply,
+            } => {
+                let out = worker.football_battle_start(&uid, now, stage_id.as_deref(), &squad);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RuneBattleStart {
+                uid,
+                now,
+                stage_id,
+                use_practice_ticket,
+                squad,
+                reply,
+            } => {
+                let out = worker.rune_battle_start(
+                    &uid,
+                    now,
+                    stage_id.as_deref(),
+                    use_practice_ticket,
+                    &squad,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::ArcadeBattleFinish { uid, reply } => {
+                let out = worker.arcade_battle_finish(&uid);
+                let _ = reply.send(out);
+            }
+            ShardRequest::FootballBattleFinish { uid, reply } => {
+                let out = worker.football_battle_finish(&uid);
+                let _ = reply.send(out);
+            }
+            ShardRequest::RuneBattleFinish { uid, now, data, reply } => {
+                let out = worker.rune_battle_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::ActivityChainLogInReward {
@@ -8464,6 +8548,270 @@ impl ShardWorker {
         ))
     }
 
+    /// battleStart 的 WAL payload（活动小游戏/符文复用通用战斗内核字段）。
+    fn battle_start_payload(
+        outcome: &dtnext_rules::StandardBattleStartOutcome,
+        squad: &serde_json::Value,
+        is_practice: bool,
+    ) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "stageId": &outcome.stage_id,
+            "battleId": &outcome.battle_id,
+            "isPractice": is_practice,
+            "apCharged": outcome.ap_charged,
+            "apFailReturn": outcome.ap_fail_return,
+            "practiceCost": outcome.practice_cost,
+            "loginTime": outcome.login_time,
+            "squad": squad,
+        }))
+        .unwrap_or_default()
+    }
+
+    /// 活动小游戏：/activity/arcade/battleStart（最小开战响应，不落档、不写 WAL）。
+    fn arcade_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
+        let battle_id = training_battle_id(now, uid);
+        let outcome = dtnext_rules::minimal_battle_start(&battle_id);
+        let part = self.tower_part(uid);
+        tracing::info!(battle_id = %outcome.battle_id, "arcade battleStart");
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::activity_arcade_battle_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
+    fn football_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: Option<&str>,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let battle_id = training_battle_id(now, uid);
+        let mini = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::mini_battle_start(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                stage_id,
+                false,
+                squad,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if mini.wrote {
+            let payload = Self::battle_start_payload(&mini.outcome, squad, false);
+            self.log_record(now, uid, OP_FOOTBALL_BATTLE_START, &payload);
+        }
+        let part = self.tower_part(uid);
+        let outcome = mini.outcome;
+        tracing::info!(
+            stage_id = stage_id.unwrap_or(""),
+            result = outcome.result,
+            wrote = mini.wrote,
+            "football battleStart"
+        );
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::activity_football_battle_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /rune/battleStart（关卡命中才走标准内核；WAL op=200）。
+    fn rune_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: Option<&str>,
+        use_practice_ticket: bool,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let battle_id = training_battle_id(now, uid);
+        let mini = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::mini_battle_start(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                stage_id,
+                use_practice_ticket,
+                squad,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if mini.wrote {
+            let payload = Self::battle_start_payload(&mini.outcome, squad, use_practice_ticket);
+            self.log_record(now, uid, OP_RUNE_BATTLE_START, &payload);
+        }
+        let part = self.tower_part(uid);
+        let outcome = mini.outcome;
+        tracing::info!(
+            stage_id = stage_id.unwrap_or(""),
+            result = outcome.result,
+            wrote = mini.wrote,
+            "rune battleStart"
+        );
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::rune_battle_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 活动小游戏：/activity/arcade/battleFinish（只回增量，不写档）。
+    fn arcade_battle_finish(&mut self, uid: &str) -> ShardResult {
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::activity_arcade_battle_finish_body(part.as_bytes()))
+    }
+
+    /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档）。
+    fn football_battle_finish(&mut self, uid: &str) -> ShardResult {
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::activity_football_battle_finish_body(
+            0,
+            0,
+            b"0",
+            b"0",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            0,
+            99,
+            true,
+            0,
+            0,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /rune/battleFinish（WAL op=201；命中凭证且结算成功才记）。
+    fn rune_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+        let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
+            return self.rune_battle_finish_shell(uid, 1);
+        };
+        let package = self.package.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome = dtnext_rules::standard_battle_finish(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                data,
+            )
+            .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.applied {
+            let first_rewards: Vec<serde_json::Value> =
+                outcome.first_rewards.iter().map(|item| item.to_json()).collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": outcome.stage_id.clone().unwrap_or_default(),
+                "completeState": outcome.complete_state,
+                "isPractice": outcome.is_practice,
+                "campaign": outcome.campaign,
+                "apFailReturn": outcome.ap_fail_return,
+                "expGain": outcome.exp_gain,
+                "goldGain": outcome.gold_gain,
+                "firstClear": outcome.first_clear,
+                "stateAfter": outcome.state_after,
+                "completeTimesDelta": outcome.complete_times_delta,
+                "noCostCnt": outcome.no_cost_cnt,
+                "firstRewards": first_rewards,
+                "favorGain": outcome.favor_gain,
+                "squad": &outcome.squad,
+                "kills": outcome.kills,
+                "enemies": outcome.enemies,
+                "writeDex": outcome.write_dex,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_RUNE_BATTLE_FINISH, &payload);
+        }
+        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        tracing::info!(
+            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+            applied = outcome.applied,
+            result = outcome.result,
+            "rune battleFinish"
+        );
+        Self::tower_bytes(response::rune_battle_finish_body(
+            outcome.result,
+            outcome.ap_fail_return,
+            b"[]",
+            &rewards,
+            b"[]",
+            b"[]",
+            b"[]",
+            &gold_scale,
+            &exp_scale,
+            &first_rewards,
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            0,
+            0,
+            0,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /rune/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
+    fn rune_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::rune_battle_finish_body(
+            result,
+            0,
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"0",
+            b"0",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            0,
+            0,
+            0,
+            part.as_bytes(),
+        ))
+    }
+
     /// 模块 #22：/recalRune/battleStart（WAL op=186）。
     fn recal_rune_battle_start(
         &mut self,
@@ -10899,7 +11247,8 @@ fn apply_record(
                 tracing::warn!(error = %err, "replay trainingGround battleFinish failed");
             }
         }
-        OP_CAMPAIGN_V2_BATTLE_START | OP_QUEST_BATTLE_START => {
+        OP_CAMPAIGN_V2_BATTLE_START | OP_QUEST_BATTLE_START
+        | OP_FOOTBALL_BATTLE_START | OP_RUNE_BATTLE_START => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -10955,7 +11304,7 @@ fn apply_record(
                 );
             }
         }
-        OP_CAMPAIGN_V2_BATTLE_FINISH | OP_QUEST_BATTLE_FINISH => {
+        OP_CAMPAIGN_V2_BATTLE_FINISH | OP_QUEST_BATTLE_FINISH | OP_RUNE_BATTLE_FINISH => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
