@@ -634,44 +634,6 @@ impl PlayerState {
         (advanced, recovered)
     }
 
-    /// 基建信赖结算：读旧 lastFavorAddTime 并刷新为 ts（None = 实例不在 building.chars）。
-    ///
-    /// 返回 (旧值, 是否变化)。直接走 building.chars 条目（1 次哈希），避免 5 层路径解析。
-    pub fn favor_stamp(&mut self, inst: &str, ts: f64) -> Option<(f64, bool)> {
-        let idx = *self.index.get("building")?;
-        let whole;
-        let changed;
-        let last;
-        {
-            let part = &mut self.parts[idx];
-            whole = part.whole;
-            let tree = part.tree_mut().ok()?;
-            let Some(Val::Obj(chars)) = tree.get_mut("chars") else {
-                return None;
-            };
-            let Some(Val::Obj(ch)) = chars.get_mut(inst) else {
-                return None;
-            };
-            last = ch.leaf_f64("lastFavorAddTime").unwrap_or(ts);
-            changed = ch.set_leaf_f64("lastFavorAddTime", ts);
-        }
-        if changed {
-            let part = &mut self.parts[idx];
-            part.dirty = true;
-            part.persist_dirty = true;
-            if !whole {
-                part.paths.push(vec![
-                    String::from("chars"),
-                    String::from(inst),
-                    String::from("lastFavorAddTime"),
-                ]);
-            }
-            self.full = None;
-            self.version += 1;
-        }
-        Some((last, changed))
-    }
-
     /// 基建信赖结算：给一个在岗/助战干员累加信赖（troop.chars 与 troop.charGroup 同步）。
     ///
     /// 返回 false 表示该实例不在 troop.chars（调用方跳过，与参考实现一致）。

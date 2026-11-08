@@ -600,19 +600,24 @@ fn write_training_start(
     ];
     let mut trainee = base.clone();
     trainee.push("trainee".to_string());
-    let fields: [(&str, Value); 6] = [
+    let fields: [(&str, Value); 5] = [
         ("charInstId", Value::from(char_inst_id)),
         ("state", Value::from(1)),
         ("targetSkill", Value::from(target_skill)),
         ("processPoint", Value::from(0.0)),
         ("speed", Value::from(1.0)),
-        ("maxPoint", Value::from(training_seconds)),
     ];
     for (field, value) in fields {
         let mut path = trainee.clone();
         path.push(field.to_string());
         set_scalar(state, &path, value)?;
     }
+    // 训练时长上限属于服务端扩展（旧版写 trainee.maxPoint，客户端契约里没有）。
+    crate::ext::ext_set_i64(
+        state,
+        &["building", "trainingMaxPoint", slot_id],
+        training_seconds,
+    )?;
     // trainer：缺失时按参考实现建 {charInstId:-1,state:1}（只写标量，保持对象可继续写）。
     let has_trainer = state
         .get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "trainer"])
@@ -865,11 +870,12 @@ pub fn complete_upgrade_specialization(
             return Ok(out);
         }
     };
-    // 时长门控：带 maxPoint 的 trainee 必须训练完成（state=2 待领取）。
-    let max_point = room_trainee(&room)
-        .and_then(|trainee| trainee.get("maxPoint"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    // 时长门控：带训练时长上限（dnExt.building.trainingMaxPoint）的 trainee 必须训练完成（state=2 待领取）。
+    let max_point = crate::ext::ext_get_i64(
+        state,
+        &["building", "trainingMaxPoint", slot_id.as_str()],
+    )
+    .unwrap_or(0);
     if max_point > 0 && trainee_state(&room) != 2 {
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);

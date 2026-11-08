@@ -128,13 +128,12 @@ pub fn load_clue_constants(package: &Package) -> ClueConstants {
 }
 
 /// 会客室库存字段（比较后只写真正变化的字段，delta 保持叶子级）。
-const ROOM_FIELDS: [&str; 9] = [
+const ROOM_FIELDS: [&str; 8] = [
     "ownStock",
     "receiveStock",
     "board",
     "dailyReward",
     "socialReward",
-    "clueReceiveCount",
     "infoShare",
     "expiredReward",
     "received",
@@ -473,10 +472,9 @@ pub fn receive_clue_to_stock(
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
     let mut receive = array_of(&room, "receiveStock");
-    let mut receive_count = room
-        .get("clueReceiveCount")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    // 当日接收计次属于服务端扩展（旧版写 room.clueReceiveCount，客户端契约里没有）。
+    let mut receive_count =
+        crate::ext::ext_get_i64(state, &["clue", "receiveCount", slot_id.as_str()]).unwrap_or(0);
     let mut credits = 0i64;
     for id in clue_ids {
         let Some(index) = find_clue(&receive, id) else {
@@ -497,7 +495,7 @@ pub fn receive_clue_to_stock(
     room["ownStock"] = Value::Array(own);
     room["receiveStock"] = Value::Array(receive);
     if receive_count > 0 {
-        room["clueReceiveCount"] = json!(receive_count);
+        crate::ext::ext_set_i64(state, &["clue", "receiveCount", slot_id.as_str()], receive_count)?;
     }
     commit_room(state, &slot_id, &old, &room)?;
     let social_point = add_social_point(state, credits)?;

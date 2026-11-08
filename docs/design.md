@@ -571,6 +571,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 | openServer | `refreshDay` | `openServer.openServerRefreshDay` |
 | gacha | `normal.<pool>.nonHit` / `limit.<pool>.freeDay` | `gacha.normal.<pool>.nonHit` / `gacha.limit.<pool>.freeDay` |
 | building | `presetQueues` / `maxLevelReached` | `building.presetQueues` / `building.maxLevelReached` |
+| building | `favor.<charInstId>`（信赖结算基准时间） | `building.chars[].lastFavorAddTime` |
+| building | `hireRefresh.<slotId>`（旧存档刷新次数兼容值） | `building.rooms.HIRE[].refreshStock` |
+| building | `trainingMaxPoint.<slotId>`（训练时长上限） | `building.rooms.TRAINING[].trainee.maxPoint` |
+| clue | `receiveCount.<slotId>`（会客室当日接收计次） | `building.rooms.MEETING[].clueReceiveCount` |
 | meetingBoard | `visitCreditDay` / `visitCreditCount` / `visitCreditIds` | `status.visitCreditDay` / `…Count` / `…Ids` |
 
 - 可见性：`mark_dirty` / `mark_partition_whole` 对 `dnExt` 只置持久化脏位；`user_bytes()` 与
@@ -578,8 +582,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 - 迁移：`dtnext-rules/src/ext.rs::migrate` 在 `ShardStore::materialize` 里调用一次，按上表把旧键搬到 `dnExt` 再
   `remove_value`；旧存档（含已上线服务器的存档）启动即自动清理，幂等（搬迁条数为 0 时不写日志、不产生 delta）。
 - WAL 重放：相关规则函数全部改为读写 `dnExt`，重放路径与在线路径共用同一份规则代码；WAL payload 不含 `dnExt`（它是状态不是请求参数）。
-- 仍留在 playerData 的 4 个嵌套 building 扩展字段（`chars[].lastFavorAddTime`、`rooms.MEETING[].clueReceiveCount`、
-  `rooms.HIRE[].refreshStock`、`rooms.TRAINING[].trainee.maxPoint`）在 accrue/换班热路径上，留待后续切片迁移并做延迟对拍。
+- 嵌套字段（`building.chars[].lastFavorAddTime`、`rooms.HIRE[].refreshStock`、`rooms.TRAINING[].trainee.maxPoint`、
+  `rooms.MEETING[].clueReceiveCount`）也在同一套迁移里搬进 `dnExt`：它们的读改写走 `ext_get/ext_set`，accrue 热路径
+  （信赖基准、训练进度上限）改为读写 `dnExt.building.favor|trainingMaxPoint.<id>`；实测 building/sync p50 1.99ms，
+  与迁移前同量级，且这些写不再弄脏 building 分区。
 - 取舍：不做"服务端字段名单 + 序列化时过滤"的通用机制（要遍历整棵树、容易漏键），用独立分区换来 O(1) 过滤与清晰键空间。
 
 ---
