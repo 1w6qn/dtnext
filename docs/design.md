@@ -1858,6 +1858,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 因此井只在「当期确有免费六星」的池触发，目标取 `limitedCharId` 而非 UP 列表第一个，门槛取 `freeCount` 而非硬编码 300。
 > 验证 21 项断言（含 299→单抽→300 的边界）+ 纯 WAL kill -9 重放分区 sha 一致；getFreeChar 0.49ms、advancedGacha 0.56ms。
 > 取舍：`LinkageParam`/`DynMeta` 已解析但联动 120 井与经典池选人规则未接，留待下一批。
+> 第八十八切片（房间基础效率）：`room.buff.speed` 的基础系数改读内容包 `building_data.<Room>Data.BasicSpeedBuff`。
+> 口径经真实存档对拍修正：制造/贸易按「在岗人数 × 0.01」，POWER/HIRE/TRAINING 是「有在岗时加一次 0.05」
+> （训练室 2 人官方仍 0.65，若按人数乘会变 0.70）；MEETING 仍不投影（官方 buff.speed 为 0）。
+> 验证 19 项断言 + 纯 WAL 重放 9 项；既有 11 个房间重算零变化，1/2 人制造站 0.01/0.02（旧实现固定 0.03）。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

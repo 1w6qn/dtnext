@@ -4930,3 +4930,66 @@ FESCLASSIC/SPECIAL/RETURN 池 `rarityPickCharDict`（tag 0x03 map）。
 4. 领井边界是 `poolCnt >= freeCount`（249→250/299→300 都算），种子要恰好压在门槛下一档才能测出边界。
 5. 领井会消费 `recruitedFreeChar`，同一个种子不能重跑两组断言；每轮验证前必须 `-Clean` 重启换回种子。
 
+## 第八十八切片：房间基础效率读内容包 BasicSpeedBuff
+
+### 1. 动机与判据
+
+`docs/audit/building.md` DEV-1：`room_speed.rs` 把房间基础效率硬编码为 MANUFACTURE/TRADING `+0.03`、
+POWER/HIRE/TRAINING `+0.05`。官方的系数在内容包 `building_data` 的房间 bean 上：
+`ManufactData/BasicSpeedBuff=0.01`、`TradingData=0.01`、`PowerData/HireData/TrainingData/MeetingData=0.05`。
+
+### 2. 语义：哪些房间按人数乘
+
+把基础系数临时置 0 后跑真实存档（技能和 = 投影结果），再与官方下发值对比：
+
+| 房间 | 在岗 | 技能和（base=0 实测） | 官方 buff | 差值 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| TRADING slot_14 | 3 | 0.90 | 0.93 | 0.03 | 3 × 0.01（按人数） |
+| TRADING slot_24 | 3 | 0.75 | 0.78 | 0.03 | 3 × 0.01 |
+| MANUFACTURE slot_25 | 3 | 0.75 | 0.78 | 0.03 | 3 × 0.01 |
+| POWER slot_26 | 1 | 0.20 | 0.25 | 0.05 | 一次 0.05 |
+| HIRE slot_23 | 1 | 0.40 | 0.45 | 0.05 | 一次 0.05 |
+| TRAINING slot_13 | 2 | 0.60 | 0.65 | 0.05 | **一次** 0.05（不是 2 × 0.05） |
+
+所以「基础效率 = BasicSpeedBuff × 在岗人数」只对制造/贸易成立；POWER/HIRE/TRAINING 是每间房有在岗时加一次。
+审计原文把训练室也按人数乘，会多算 0.05（2 人时 0.70 > 官方 0.65）。参考实现（LocalArknights `powerLaborSpeed`）
+也是 `0.05 + Σ技能` 一次。
+
+### 3. 实现
+
+- `ROOM_SPEEDS` 从四元组改为五元组 `(房间, buff 字段, 技能族前缀, 缺省基础, 按人数乘)`：制造/贸易 `0.01, true`，
+  POWER/HIRE/TRAINING `0.05, false`。
+- 新增 `room_bean(room)` 与 `basic_speed_buff(package, room)`：从 `building_data` 根记录取 `ManufactData`/`TradingData`/...，
+  读 `BasicSpeedBuff`；缺表/缺字段回退缺省值。
+- 计算：`base = if 按人数乘 { basic * members.len() } else { basic }`，`speed = round4(base + 技能和)`；
+  原有设施数量类 `sSpeed` 与归零语义不变。
+
+### 4. 验证（真实存档 + 冻结 1760000000，端口 8811）
+
+| 分组 | 断言 |
+| --- | --- |
+| 既有排班 | 11 个产出房间（制造 3 / 贸易 3 / 发电 3 / 招聘 1 / 训练 1）重算后 speed 不变（0.78/0.93/0.48/0.25/0.20/0.15/0.45/0.65） |
+| 制造 1 人 | `assignChar slot_25 [1]` → `buff.speed = 0.01`（旧实现 0.03） |
+| 制造 2 人 | `[1,10]` → `0.02` |
+| 贸易 1 人 | `slot_24 [1]` → `0.01` |
+| 其余房间 | 发电 1 人 `laborSpeed=0.05`、招聘 1 人 `0.05`、训练 2 人 `0.05`（不是 0.10） |
+| 复原 | 3 人排班回 0.78 |
+| 负例 | 畸形体 400、无 secret 401 |
+
+19 项全 PASS。`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=13`、stderr 0，
+排班与速度逐值保留 + 重放后公式仍生效（1 人 0.01 / 3 人 0.78），9 项断言全绿。
+
+### 5. 延迟（release，node fetch ×40）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /building/sync | 1.56ms | 2.76ms | 29.87ms |
+| /building/assignChar | 0.87ms | 1.42ms | 1.77ms |
+
+### 6. 教训
+
+1. 审计结论也要对拍：官方公式在不同房间类型上不同（制造/贸易按人数，其余一次），不能一句「乘在岗人数」通吃。
+2. 判断「基础系数是否按人数」的干净做法是把系数置 0 跑投影得到技能和，再和官方值作差，差 0.03 还是 0.05 一目了然。
+3. 真实存档是回归基线：改公式后既有 11 个房间必须零变化，否则说明技能侧求值也偏了。
+4. `/building/sync` 的 delta 是房间对象粒度（整块 buff 下发），断言「速度没变」要比较值而不是「路径不存在」。
+5. `assignChar` 换人立即重算速度（0.87ms），不需要等 tick；WAL 只需记录排班载荷，重放走同一投影函数即可逐值一致。

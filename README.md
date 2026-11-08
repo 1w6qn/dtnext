@@ -1585,6 +1585,20 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     release 延迟（40 次）：syncData 10.44/13.39ms、getFreeChar 0.49/2.47ms、advancedGacha 0.56/1.06ms。
   - 已知取舍：`LinkageParam`（联动 120 井 / `loopTarget6Count` / `guaranteeTarget6Char`）与 `DynMeta`（CLASSIC/ATTAIN/FESCLASSIC 选人规则）
     已解析进 `PoolInfo` 但十连/联动保底逻辑尚未接，留待下一批 P0。
+- 第八十八切片：房间基础效率读内容包 BasicSpeedBuff（building 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/building.md` DEV-1——`room_speed.rs` 把房间基础效率硬编码成 MANUFACTURE/TRADING `+0.03`、POWER/HIRE/TRAINING `+0.05`，
+    而官方该系数来自 `building_data.<Room>Data.BasicSpeedBuff`（Manufact/Trading 0.01、Power/Hire/Training 0.05）。
+  - 语义修正（含审计误读的纠正）：把基础系数置 0 后实测真实存档技能和——贸易 `slot_14` 0.90 / 官方 0.93（3 人×0.01）、
+    训练 `slot_13` 0.60 / 官方 0.65（**一次** 0.05）——所以只有**制造/贸易**按「在岗人数 × BasicSpeedBuff」，
+    POWER/HIRE/TRAINING 是「每间房有在岗时加一次 0.05」；审计原文「所有房间都乘在岗人数」会让训练室 2 人算成 0.70。
+  - 实现：`ROOM_SPEEDS` 改为 `(房间, 字段, 技能族, 缺省基础, 是否按人数乘)` 五元组；新增 `room_bean`/`basic_speed_buff`
+    从内容包 `building_data` 根记录读对应房间 bean 的 `BasicSpeedBuff`（缺表回退 0.01/0.05）；`speed = 技能和 + base`，
+    其中制造/贸易 `base = 在岗人数 × BasicSpeedBuff`、其余房间 `base = BasicSpeedBuff`（无在岗不加）。MEETING 仍 fail-safe 不投影（会客室 buff.speed 官方为 0，线索速度走另一套公式）。
+  - 验证：真实存档 + 冻结 1760000000、端口 8811：**19 项断言全绿**——既有 11 个产出房间重算零变化（0.78/0.93/0.48/0.25/0.20/0.15/0.45/0.65 全保留）；
+    `assignChar` 1 人制造站 → `buff.speed=0.01`（旧实现 0.03）、2 人 → 0.02、1 人贸易站 → 0.01；1 人发电站 `laborSpeed=0.05`、1 人会客/招聘 0.05、2 人训练室仍是 0.05；
+    复原 3 人排班回到 0.78；畸形体 400、无 secret 401。`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=13`、stderr 0，
+    9 项重放断言全绿（排班与速度逐值保留、重放后公式仍生效）。release 延迟：building/sync p50 1.56ms（192KB）、assignChar 0.87ms。
+  - 剩余：MEETING 线索产出速率（GatheringSpeed/FriendSlotInc）与 buildRoom 的 MaxCount/capacity 投影仍是下一批 building P0（见审计）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

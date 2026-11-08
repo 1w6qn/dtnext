@@ -96,6 +96,12 @@
 - 结论：固定 +0.03 只在 3 人站时与 0.01×3 巧合一致，1/2 人时偏高、换房型后（会客室/训练室/发电站）偏差更大；制造站产出与客户端显示速度都会不同。
 - 修法：把 ROOM_SPEEDS 的 base 字段改成 room_type→BasicSpeedBuff 数据值（或加载 building_data 时缓存），计算改为 skill_sum + stationed_num × basic_buff；MEETING 需要补一条（当前 room_speed.rs:28 直接 fail-safe 不投影），用 MeetingData.BasicSpeedBuff=0.05。
 
+### DEV-1 修正（第八十八切片已修，含对审计结论的校正）
+- 实现：基础系数改读内容包 `building_data.<Room>Data.BasicSpeedBuff`；制造/贸易 `base = 在岗人数 × 0.01`，
+  POWER/HIRE/TRAINING `base = 0.05`（有在岗时一次）。
+- **审计误读**：原结论「所有房间的基础效率都是 BasicSpeedBuff × 在岗人数」只对制造/贸易成立。
+  把系数置 0 实测：训练 `slot_13` 技能和 0.60 + 官方 0.65 = 一次 0.05；若按 2 人乘会算成 0.70。
+- 验证：19 项断言 + 纯 WAL 重放 9 项；既有 11 房间零变化。MEETING 仍不投影（官方 buff.speed=0）。
 ### DEV-2 /building/buildRoom：缺 MaxCount 校验与 capacity 投影
 - 复现：对同一房型反复建超量房间（如建 6 个制造站）全部成功。
 - 现状：construction.rs:176-290 只校验槽位/解锁/成本/电力，:15-22 注释称「不校验 MaxCount 是参考 bug 兼容」。
