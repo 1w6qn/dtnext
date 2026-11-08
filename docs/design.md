@@ -473,12 +473,12 @@ CommandCtx 提供：玩家状态访问（带 dirty 标记）、时钟、RNG、�
 
 ### 8.1 数据结构
 
-状态是缓存，事实是日志。每个分片一条日志（log/shard-N.log）：
+状态是缓存，事实是日志。每个分片一个目录 `log/shard-N/`，里面是一条当前 WAL（`wal-<first_seq>.log`，只含 seq >= 文件名的记录）：
 
-    [ u32 len ][ u32 crc32 ][ u64 seq ][ u64 unix_ms ][ u32 uid ][ u16 op ][ payload ]
+    record = "DTL2"(4B) | seq:u64 | ts:i64 | uid_len:u16 | uid | op:u16 | payload_len:u32 | crc32:u32 | payload
 
 - op 是生成的操作 ID（对应 handler）；payload 是命令的规范化参数（不是原始请求：不含 secret、不含无意义字段）。
-- 日志是追加写、顺序 IO；定期 fsync（group commit）。
+- 日志是追加写、顺序 IO；每条记录写完只 flush 不 fsync（kill -9 依赖页缓存，见 §8.3 的落库顺序），快照完成后整条 WAL 退役。
 - 定时推进写成 TimeAdvance 记录（{from_ms, to_ms}），重放时由分片重新派发定时事件，保证与在线执行同一顺序。
 
 ### 8.2 持久性等级
@@ -491,11 +491,22 @@ CommandCtx 提供：玩家状态访问（带 dirty 标记）、时钟、RNG、�
 
 group commit 由分片内的日志写入器完成：多个命令合并一次 fsync，延迟主要取决于 fsync 周期，不随并发恶化。
 
-### 8.3 快照
+### 8.3 快照：redb 状态库
 
-- 每分片定期（如 60s 或 N 条日志）写快照：snap/shard-N-<seq>.bin = 头 + (offset, len, player_blob) 索引 + 每玩家序列化状态（rkyv 归档格式，可零拷贝读）。
-- 玩家 blob 懒加载：启动只读索引，玩家第一次被访问时从快照反序列化（目标 <2ms）。
-- 快照完成后截断该 seq 之前的日志（日志压缩）。
+快照不再是"每玩家一大块 blob 写进 snap 文件"，而是 redb 嵌入式 KV（M3 已落地）：
+
+- 每分片一个 `state.redb`，4 张表：`parts`（key = `uid + 0x1f + 顶层分区名`，value = 该分区的紧凑 JSON 字节）、
+  `player_meta`（uid → 8B LE base_seq）、`shard_meta`（`snapshot_seq`）、`aux`（非玩家数据的预留位）。
+- 只写被改过的分区（dungeon 263KB；普通写只碰 status 53KB），而不是整玩家 1.32MB；玩家第一次从种子构造时还没有基线，
+  首写落全量分区镜像，之后退化为增量（实测首写 52 分区 / 1,319,161B / 13ms，之后 1 分区 / 53,577B / 6-13ms）。
+- 玩家按分区懒加载：启动不读状态，玩家第一次被访问时 `load_player` 前缀扫 `parts` 行，未命中回退种子。
+- 落库顺序（kill -9 安全的关键）：事务用 `Durability::None`（原子、不 fsync，与 WAL 同语义）→ 快照收尾一次
+  `flush_durable`（Immediate 提交并写 `snapshot_seq`）真正落盘 → 之后才删除旧 WAL。顺序颠倒会同时丢掉未 fsync 的提交与被删的 WAL。
+- 快照边界以库里的 `snapshot_seq` 为准：启动时 `base = max(WAL 恢复出的旧快照序号, state.redb.snapshot_seq)`，
+  只把 `seq >= base` 的记录放进 pending，并按 base 起新 WAL（否则新记录序号会小于 base_seq 被当成"已覆盖"丢弃）。
+- 触发：收到请求后检查间隔，同时分片循环用 `recv_timeout(snapshot_interval_ms/2)` 轮询，空闲分片也按周期落库。
+- 磁盘：redb 大值写有 ~2x 写放大（实测 1.32MB 状态连写后 4.2MB），重新打开与优雅关停时 `compact()` 回收（回到 2.1MB）。
+- 旧格式迁移：启动时若发现 `snapshot.bin` / `cold.log`，逐玩家拆成顶层分区行导入 `state.redb` 并 `flush_durable` 后才删除旧文件。
 
 ### 8.4 恢复与状态 hash
 
@@ -514,11 +525,14 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 - 一旦日志写入并 fsync，命令视为已提交；响应丢失（连接断开）由客户端重试 + request id 幂等（分片保留最近 N 个 request id 的回执）处理。
 - 外部副作用（发邮件、推送、跨分片消息）走 outbox，提交后异步派发，失败重试，不阻塞响应。
 
-### 8.7 为什么不是 SQLite/关系库
+### 8.7 为什么是 redb 而不是 SQLite/关系库
 
-- 玩家状态是"大文档 + 顺序访问"，关系库的价值（查询、事务）在热路径用不上；每玩家一行的 BLOB 读写在并发下会变成写放大与锁竞争。
-- 日志 + 快照是单写者顺序 IO，天然匹配分片模型；需要 SQL 分析时把日志/快照导出到离线库。
-- 管理面（账号、好友、邮件索引）如果需要事务查询，可保留一个只写控制面的 SQLite（非热路径），与玩家日志解耦。
+- 玩家状态仍是"大文档 + 顺序访问"，关系库的价值（查询、联表、事务隔离）在热路径用不上，所以不用 SQL 库，只用一个嵌入式 KV 放快照。
+- 选型基准（Windows 本机、每事务 1 行、redb `Durability::None` / sqlite WAL+`synchronous=OFF`）：
+  redb 2KB 写 17.8µs、64KB 512µs、1.3MB 4.7ms、读 1.3MB 0.75ms；sqlite 55.8µs / 479µs / 12.4ms、读 1.3MB 10ms。
+  redb 纯 Rust、单文件、无 C 工具链、读快，所以选它；代价是大值写有 ~2x 空间放大 → 按顶层分区分行，只写改过的分区。
+- 日志仍是唯一事实源；状态库只是"最后一个快照"的可恢复载体，删库最多回到种子 + WAL 重放，不会成为第二事实源。
+- 管理面（账号、好友、邮件索引）如果将来需要事务查询，再单独引控制面库，与玩家状态库解耦。
 
 ### 8.8 存档导入/导出
 
@@ -1854,6 +1868,6 @@ p50 1.35ms / p99 15.02ms，失败 0）。后续：事件驱动失效 + 按分区
 | 协议 | 手写/移植 988 个端点 | 从客户端契约生成类型/校验/编码，手写只剩规则 |
 | 数据 | 消费旧 excel JSON 管线 | 官方 FBO 直接 mmap 零拷贝 + 构建期索引 |
 | 状态表示 | 结构体 + 通用补丁库 + 分区片段缓存 | 类型化状态 + PathId dirty 位 + 生成编码器 |
-| 持久化 | SQLite/嵌入式 KV 的文档快照 | 追加日志即事实 + 每玩家快照 + 确定性重放 |
+| 持久化 | SQLite/嵌入式 KV 的文档快照 | 追加日志即事实 + redb 按分区状态库 + 确定性重放 |
 | 验收 | 复用旧 HTTP 套件/bench | 契约回放 + 规则差分 + 日志重放 + 合成负载 |
 | 实施 | 按流量迁移旧模块 | 从 M0 起按"契约→数据→状态→规则"新建 |

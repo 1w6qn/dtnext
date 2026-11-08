@@ -8,6 +8,7 @@ members = [
     "crates/dtnext-data",
     "crates/dtnext-contract",
     "crates/dtnext-state",
+    "crates/dtnext-store",
     "crates/dtnext-shard",
     "crates/dtnext-rules",
     "crates/dtnext-social",
@@ -42,6 +43,7 @@ clap = { version = "4", features = ["derive"] }
 hdrhistogram = "7"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 lz4_flex = "0.11"
+redb = "4"
 sha2 = "0.10"
 memmap2 = "0.9"
 flate2 = { version = "1", features = ["zlib-rs"] }

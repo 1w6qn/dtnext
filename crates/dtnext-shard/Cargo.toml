@@ -12,6 +12,7 @@ dtnext-contract = { path = "../dtnext-contract" }
 dtnext-data = { path = "../dtnext-data" }
 dtnext-rules = { path = "../dtnext-rules" }
 dtnext-state = { path = "../dtnext-state" }
+dtnext-store = { path = "../dtnext-store" }
 flate2 = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
