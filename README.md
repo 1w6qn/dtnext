@@ -1614,6 +1614,21 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `snapshot_interval_ms=0` kill -9 后同 WAL 重启 `pending_records=22`、stderr 0，`building` 分区 sha `9ca45945d7c22b97` 逐字节一致，
     11 项重放断言全绿（容量/排班/劳动力/进度逐值保留、上限拒绝与满级升级仍幂等）。
     release 延迟（40 次）：building/sync p50 1.54 / p95 3.13ms（192KB）、buildRoom 0.70/1.39、completeUpgradeRoom 0.67/1.04、accelerateSolution 0.54/0.89ms。
+- 第九十切片：制造/加工配方解锁条件（building 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/building.md` DEV-3——`changeManufactureSolution` 只按「配方表里存在」放行，丢失内容包的
+    `RequireRooms`/`RequireStages`；参考实现 `building/unlocks.ts#isFormulaUnlocked` 的真实语义是
+    「房间类型的**曾达最高等级** ≥ RoomLevel 且当前该类型房间数 ≥ RoomCount」「关卡通关星数 ≥ Rank」（降级不回退）。
+  - 实现：新增 `crates/dtnext-rules/src/formula_unlock.rs`（`RoomRequirement`/`StageRequirement`、`room_unlock_snapshot`、
+    `requirements_satisfied`、两个解析函数），制造站与加工站共用；曾达等级 = max(当前槽位等级, `dnExt.building.maxLevelReached`)。
+    `ManufactFormula` 增加两张要求表，`change_manufacture_solution` 解锁不满足时 no-op（不结算已产出、不切换）；
+    `workshop_synth::formula_unlocked` 改走共享实现，合成行为不变。`Weight` 只影响客户端默认配方的加权抽取，服务端不消费。
+  - 验证：真实存档（3 台制造站 + 加工站降到 L1、无 dnExt）+ 冻结 1760000000、端口 8819、快照 0：**44 项断言全绿**——
+    全体 L1 时 L3 配方被拒（空 delta、`outputSolutionCnt=1` 不结算、`3263` 不入账）；切到 L1 配方成功并**先结算**产出（`3003` 2140→2141）；
+    升 L2 完成后 L3 配方仍被拒；升 L3 完成后接受；**再降回 L1 后仍接受**（dnExt 曾达等级 = 3）；
+    加工站 L1 时 L3 配方 `results:null` + 空 delta，L1 配方成功（`3131` +1、`3112` 1948→1946、龙门币 -800）；缺参 400、未知槽位/未知配方空 delta、无 secret 401。
+    `snapshot_interval_ms=0` kill -9 后同 WAL 重启 `pending_records=148`、stderr 0，building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致，
+    重放后 L1 仍是「曾达 L3」→ L3 配方继续接受。
+    release 延迟（40 次）：changeManufactureSolution 成功 1.30 / 3.46ms、拒绝 0.91 / 1.18ms、workshopSynthesis 1.07 / 1.42ms。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

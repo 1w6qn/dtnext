@@ -5051,3 +5051,65 @@ POWER/HIRE/TRAINING `+0.05`。官方的系数在内容包 `building_data` 的房
 4. 测试种子要检查电力账：真实存档电力余额恰好为 0，直接塞两个制造站会让后续升级全部 PowerShortage；
    腾电力（降级宿舍）比放宽校验更接近官服约束。
 5. 建造材料（3131）与劳动力是官方成本，验证必须同时断言「扣了」与「扣多少」，否则空 delta 的拒绝路径会被误判成功。
+
+## 第九十切片：制造/加工配方解锁条件
+
+### 1. 动机
+
+`docs/audit/building.md` DEV-3：`changeManufactureSolution` 用「配方表里存在」代替解锁校验，
+内容包的 `RequireRooms`/`RequireStages` 被解析器直接丢弃；加工站虽然早有同类判定，但逻辑私有在
+`workshop_synth` 里，两个配方族各写一套迟早会走偏。参考实现 `building/unlocks.ts#isFormulaUnlocked` 给出真实语义：
+房间类型的**曾达最高等级** ≥ RoomLevel 且当前该类型房间数 ≥ RoomCount；关卡通关星数 ≥ Rank；降级不回退曾达等级。
+
+### 2. 数据来源（内容包实测）
+
+| 配方族 | 条数 | RequireRooms | RequireStages | 等级分档 |
+| --- | --- | --- | --- | --- |
+| `ManufactFormulas` | 14 | 每条 1 项，RoomId=4（MANUFACTURE 位标志），RoomCount=1 | 0 | 1 / 2 / 3 |
+| `WorkshopFormulas` | 68 | 每条 1 项，RoomId=1024（WORKSHOP 位标志），RoomCount=1 | 0 | 1 / 2 / 3 |
+
+`Weight`（制造 2/3/5）只用于客户端默认配方的加权抽取，服务端不消费；`RequireStages` 在当前内容包里为空集，
+但仍按 schema 实现（关卡 `dungeon.stages.<id>.state` ≥ Rank），换包即可生效。
+
+### 3. 实现要点
+
+- 新模块 `crates/dtnext-rules/src/formula_unlock.rs`：`RoomRequirement`/`StageRequirement` 数据结构、
+  `room_unlock_snapshot`（一次遍历 roomSlots 聚合 counts/max_levels，并并入 `dnExt.building.maxLevelReached`）、
+  `requirements_satisfied`/`requirements_satisfied_with`、两个 `parse_*` 解析函数。
+- `ManufactFormula` 增加 `require_rooms`/`require_stages`；`change_manufacture_solution` 在
+  「配方存在」之后、「accrue + settle」之前判解锁，失败直接返回（`accepted=false`、空 delta、不结算不切换）。
+- `workshop_synth::formula_unlocked` 改调共享实现，删除本地 `room_snapshot`；对外的
+  `UnlockRoom`/`UnlockStage` 变成共享类型的别名，签名不变。
+
+### 4. 验证（真实存档 + 冻结 1760000000，端口 8819，快照 0）
+
+| 分组 | 断言 |
+| --- | --- |
+| 拒绝（L1） | 全体 L1 时切到需 L3 的配方：200 + 空 delta、`formulaId` 仍为 4、`outputSolutionCnt=1` 不结算、`3263` 不入账 |
+| 接受并结算 | 切到需 L1 的配方：delta 非空、`formulaId="1"`、已产出结算为 `3003` 2140→2141、remain 3 / process 0 |
+| 曾达等级阶梯 | 升 L2 完成后仍拒绝 L3 配方；升 L3 完成后接受；**降回 L1 后仍接受**（dnExt 曾达 3） |
+| 加工站 | L1 时 L3 配方 `results:null` + 空 delta；L1 配方成功：`3131` +1、`3112` 1948→1946、龙门币 -800 |
+| 负例 | 缺 roomSlotId 400、未知槽位/未知配方空 delta、无 secret 401 |
+
+44 项全 PASS。`snapshot_interval_ms=0` kill -9 后同 WAL 重启 `pending_records=148`、stderr 0，
+building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致；重放后 L1 下 L3 配方继续接受，
+证明曾达等级（dnExt）也随 WAL 重放。
+
+### 5. 延迟（release，node fetch ×40）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /building/changeManufactureSolution（成功） | 1.30ms | 3.46ms | 35.81ms |
+| /building/changeManufactureSolution（解锁拒绝） | 0.91ms | 1.18ms | 2.26ms |
+| /building/workshopSynthesis | 1.07ms | 1.42ms | 1.44ms |
+
+### 6. 教训
+
+1. 「曾达等级」必须用服务端扩展字段承载：只读当前等级会让「升到 L3 再降级」的老玩家突然失去高级配方，
+   而客户端仍按已解锁显示，两边永久打架。该字段放 dnExt，随 redb/WAL 持久化但永不下发。
+2. 解锁校验要放在结算之前：参考实现先判后动，否则一次被拒的换配方请求会把已产出结算掉，
+   等于用非法请求白拿一轮产物。
+3. 两族配方共用一份判定：加工站原本已实现，直接抽公共模块既能复用又能在审计时一眼对照，避免两套语义漂移。
+4. 测试种子必须降满级房间才能覆盖拒绝路径：真实存档三台制造站都是 L3，直接跑只会全绿通过，
+   拒绝分支永远测不到。
+5. 验证「曾达等级」要设计「升满再降回」的序列 + 重启重放两步：只看升到 L3 后的接受无法区分是读当前等级还是读历史等级。

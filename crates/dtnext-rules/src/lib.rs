@@ -18,6 +18,7 @@ pub mod crisis;
 pub mod diy;
 pub mod equip;
 pub mod ext;
+pub mod formula_unlock;
 pub mod furniture;
 pub mod gacha;
 pub mod grant;

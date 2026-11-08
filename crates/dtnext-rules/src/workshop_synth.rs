@@ -40,10 +40,9 @@ use std::collections::{HashMap, HashSet};
 use dtnext_data::{record::Record, Package};
 use dtnext_state::PlayerState;
 
-use crate::construction::{room_type_flag, ITEM_TYPE_GOLD};
+use crate::construction::ITEM_TYPE_GOLD;
 use crate::mood::{active_buffs, buff_group_key, parse_percent_values, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop::to_buff_type;
-use crate::ext::{ext_get_i64, ext_object_keys};
 use crate::{ActiveBuff, RuleError};
 
 const BUILDING_TABLE: &str = "building_data";
@@ -59,20 +58,10 @@ pub struct FormulaCost {
     pub count: i64,
 }
 
-/// 配方解锁的房间要求（RoomId 是 RoomType 位标志）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnlockRoom {
-    pub room_flag: i64,
-    pub room_level: i64,
-    pub room_count: i64,
-}
-
-/// 配方解锁的关卡要求（通关星数 >= rank）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnlockStage {
-    pub stage_id: String,
-    pub rank: i64,
-}
+/// 配方解锁的房间/关卡要求（实现见 [`crate::formula_unlock`]；这里保留旧名别名）。
+pub use crate::formula_unlock::{
+    RoomRequirement as UnlockRoom, StageRequirement as UnlockStage,
+};
 
 /// 副产物池的一项（`WorkshopExtraWeightItem`：Weight 缺省 1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,34 +147,8 @@ fn parse_formula(record: &Record<'_>) -> Option<WorkshopFormula> {
             });
         }
     }
-    let mut require_rooms = Vec::new();
-    if let Some(list) = record.list("RequireRooms") {
-        for i in 0..list.len() {
-            let Some(item) = list.table(i) else {
-                continue;
-            };
-            require_rooms.push(UnlockRoom {
-                room_flag: item.i64("RoomId").unwrap_or(0),
-                room_level: item.i64("RoomLevel").unwrap_or(1),
-                room_count: item.i64("RoomCount").unwrap_or(1),
-            });
-        }
-    }
-    let mut require_stages = Vec::new();
-    if let Some(list) = record.list("RequireStages") {
-        for i in 0..list.len() {
-            let Some(item) = list.table(i) else {
-                continue;
-            };
-            let Some(stage_id) = item.str("StageId") else {
-                continue;
-            };
-            require_stages.push(UnlockStage {
-                stage_id: stage_id.to_string(),
-                rank: item.i64("Rank").unwrap_or(2),
-            });
-        }
-    }
+    let require_rooms = crate::formula_unlock::parse_room_requirements(record);
+    let require_stages = crate::formula_unlock::parse_stage_requirements(record);
     let mut extra_outcome_group = Vec::new();
     if let Some(list) = record.list("ExtraOutcomeGroup") {
         for i in 0..list.len() {
@@ -217,73 +180,13 @@ fn parse_formula(record: &Record<'_>) -> Option<WorkshopFormula> {
     })
 }
 
-/// 房间类型的「当前数量 / 曾达最高等级」快照（配方解锁判定用）。
-#[derive(Debug, Clone, Default)]
-struct RoomSnapshot {
-    counts: HashMap<i64, i64>,
-    max_levels: HashMap<i64, i64>,
-}
-
-fn room_snapshot(state: &mut PlayerState) -> RoomSnapshot {
-    let mut snapshot = RoomSnapshot::default();
-    if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
-        for slot_id in slot_ids {
-            let Some(room_id) = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]) else {
-                continue;
-            };
-            let Some(flag) = room_type_flag(&room_id) else {
-                continue;
-            };
-            *snapshot.counts.entry(flag).or_insert(0) += 1;
-            let level = state
-                .get_i64(&["building", "roomSlots", &slot_id, "level"])
-                .unwrap_or(0);
-            let best = snapshot.max_levels.entry(flag).or_insert(0);
-            if level > *best {
-                *best = level;
-            }
-        }
-    }
-    // 本端扩展字段：建造/升级时写入的「曾达最高等级」（降级不回退）。
-    {
-        let room_ids = ext_object_keys(state, &["building", "maxLevelReached"]);
-        for room_id in room_ids {
-            let Some(flag) = room_type_flag(&room_id) else {
-                continue;
-            };
-            let reached =
-                ext_get_i64(state, &["building", "maxLevelReached", &room_id]).unwrap_or(0);
-            let best = snapshot.max_levels.entry(flag).or_insert(0);
-            if reached > *best {
-                *best = reached;
-            }
-        }
-    }
-    snapshot
-}
-
 /// 配方解锁：房间类型曾达等级 / 房间数 + 关卡通关星数（`unlocks.ts#isFormulaUnlocked`）。
 pub fn formula_unlocked(state: &mut PlayerState, formula: &WorkshopFormula) -> bool {
-    let snapshot = room_snapshot(state);
-    for req in &formula.require_rooms {
-        let reached = snapshot.max_levels.get(&req.room_flag).copied().unwrap_or(0);
-        if reached < req.room_level {
-            return false;
-        }
-        let count = snapshot.counts.get(&req.room_flag).copied().unwrap_or(0);
-        if count < req.room_count {
-            return false;
-        }
-    }
-    for req in &formula.require_stages {
-        let stars = state
-            .get_i64(&["dungeon", "stages", &req.stage_id, "state"])
-            .unwrap_or(0);
-        if stars < req.rank {
-            return false;
-        }
-    }
-    true
+    crate::formula_unlock::requirements_satisfied(
+        state,
+        &formula.require_rooms,
+        &formula.require_stages,
+    )
 }
 
 /// 1 点心情 = 360000 raw AP（`manpowerDisplayFactor`）。

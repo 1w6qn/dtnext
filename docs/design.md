@@ -1872,6 +1872,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > - 加速单位数据化：`manufacture::manufact_reduce_time_unit` 读 `building_data.ManufactReduceTimeUnit`（180），
 >   活路径与 WAL 重放同源，避免换包后静默偏差。
 >
+> **第九十切片：制造/加工配方解锁条件**
+> - 内容包只有 `RequireRooms`（14 条制造配方全带、68 条加工配方全带）而无 `RequireStages`：RoomId 是 RoomType 位标志
+>   （制造 4、加工 1024），RoomCount 全为 1，等级 1/2/3 分档；`Weight` 是客户端默认配方加权抽取用，服务端不消费。
+> - 共用判定 `formula_unlock`：房间快照一次遍历 `building.roomSlots` 聚合 counts/max_levels，并把
+>   `dnExt.building.maxLevelReached` 的曾达等级并入取较大者（该扩展字段只在服务端、永不进 syncData delta）。
+> - 解锁校验放在「配方存在」之后、「accrue + settle」之前：被拒时既不结算已产出也不切换配方，
+>   与参考实现「先判解锁再动房间」一致；加工站合成复用同一判定，拒绝时沿用既有 `results:null` + 空 delta 形态。
+>
 > ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

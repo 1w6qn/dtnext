@@ -113,6 +113,12 @@
 - 数据：Rooms[].MaxCount：CONTROL 1、MANUFACTURE 5、DORMITORY 4、PRIVATE 8、TRADING 5、POWER 3、HIRE/MEETING/TRAINING/WORKSHOP/RECYCLE 1；Phases[].OutputCapacity=24/36/54（制造站）；参考 construction.ts:47 会把 outputCapacity 写进 room.capacity。
 - 修法：build/prefab 校验时统计同 roomId 已占槽位（含建造中），>=MaxCount 返回 no-op 空 delta；buildRoom/upgradeRoom 成功后把 phase.OutputCapacity 写到 room.capacity，upgrade 时按新相位刷新。
 
+### DEV-3 已修（第九十切片）
+- 新增共享判定 `crates/dtnext-rules/src/formula_unlock.rs`：RequireRooms 按「房间类型曾达等级 ≥ RoomLevel 且当前房间数 ≥ RoomCount」，
+  RequireStages 按「`dungeon.stages[id].state` ≥ Rank」；曾达等级取 max(当前等级, `dnExt.building.maxLevelReached`)，降级不回退。
+- `ManufactFormula` 与 `WorkshopFormula` 共用该判定；`change_manufacture_solution` 在结算前校验，未解锁时 no-op。
+- 验证：44 项断言（L1 拒 L3 配方、升 L2 仍拒、升 L3 接受、降回 L1 仍接受、加工站 L1 拒 L3 配方）；纯 WAL kill -9 重放 sha 一致。
+- Weight 只用于客户端默认配方加权抽取（参考实现 `manufacture.ts:501-508`），服务端不消费，审计原建议「顺手用于默认配方选择」不采纳。
 ### DEV-3 /building/changeManufactureSolution：配方解锁字段被丢弃
 - 现状：manufacture.rs:34-44 只保留 FormulaId/ItemId/Count/CostPoint/Costs，schema 中的 RequireRooms/RequireStages/Weight 未解析（数据 14 条 ManufactFormulas 全带这些字段）。
 - 后果：低级制造站可排需要高级房间/未解锁关卡的配方，产出节奏与官服不同。
