@@ -17,6 +17,7 @@ pub mod clue;
 pub mod crisis;
 pub mod diy;
 pub mod equip;
+pub mod ext;
 pub mod furniture;
 pub mod gacha;
 pub mod grant;
@@ -194,6 +195,7 @@ pub use char_growth::{
     upgrade_specialized_skill_use_item, GrowthOutcome,
 };
 pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
+pub use ext::{ext_get, ext_remove, ext_set, migrate as migrate_extensions, EXT};
 pub use clue::{
     delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,
     load_clue_constants, put_clue_to_the_board, put_clue_to_the_board_auto, receive_clue_to_stock,

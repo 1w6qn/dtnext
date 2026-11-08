@@ -231,6 +231,9 @@ alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 �
 - 崩溃语义：通道关闭/进程被杀只 flush 并关 WAL、不写快照，靠 WAL 重放 + 上次快照恢复；优雅关停才写最终状态。
 - `snapshot_interval_ms=0` 关闭周期快照（仍靠 WAL 重放，只在优雅关停时落库）。
 - `snapshot.bin` 的旧解析器仍保留在 `persist.rs`（仅供迁移与兼容旧文件），新写入路径不再产生它。
+- 服务端扩展字段集中在隐藏分区 `dnExt`：`mark_dirty`/`mark_partition_whole` 对它只置持久化脏位、不置 delta 脏位，
+  `user_bytes()` 与 delta 投影都跳过它——所以它随 redb 落库/WAL 重放存在，但永不出现在 syncData 响应里
+  （旧存档里的 `dungeon.pendingBattle` 等键在物化时一次性搬进来并删掉，见 M3 段）。
 - 重放 = 用记录里的"请求意图"重新执行规则：当前规则无随机发放，所以可确定重放；将来若引入随机（掉落/抽卡），
   必须改成记录"结果 delta"或把随机源写进 payload，否则回放会分叉。
 
@@ -275,6 +278,13 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   3. 快照边界要从 `state.redb` 的 `snapshot_seq` 读，不能只看旧 snapshot.bin（迁移后已不存在）；
      否则新 WAL 从 0 编号，`seq < base_seq` 的记录在下次启动被当成已覆盖而丢弃。
   4. 空闲分片不会收到请求，`maybe_snapshot` 永不触发 → 分片循环改 `recv_timeout(interval/2)` 轮询。
+- playerData 清理（第二刀）：我们为服务端逻辑加进客户端 user 对象的字段统一收进隐藏分区 `dnExt`（battle / crisis /
+  recalRune / trainingGround / tower / vecBreak / openServer / gacha / building / meetingBoard 十组），
+  `dtnext-rules/src/ext.rs::migrate` 在物化时把旧键搬到 `dnExt` 后删除（幂等）。实测注入 18 个旧扩展键 → 启动日志
+  `migrated legacy extension keys into dnExt keys=18`，首个 syncData 深度扫描无任何旧键、无 `dnExt`；
+  迁移后的 `getBattleReplay` 立即可读、覆盖写后再读一致；crisis/recalRune/vecBreak 的迁移凭证可被各自结算端点消费；
+  kill -9 重启后 `getBattleReplay` 仍返回（证明 `dnExt` 已落 state.redb 并能回读）。仍留在 playerData 的 4 个嵌套
+  building 字段（`lastFavorAddTime`/`clueReceiveCount`/`refreshStock`/`trainee.maxPoint`）留到后续切片（在 accrue 热路径上）。
 - 验证（真实存档种子、冻结 1760000000、端口 8787、快照间隔 1500ms）：
   - 首写 52 分区 / 1,319,161B / 13ms；增量写 1 分区 / 53,577B / 6-13ms；库文件 2.1MB（1.32MB 状态，写入放大随快照次数升到 4.2MB，
     重新打开时 redb 自动压缩回 2.1MB，优雅关停也会 `compact()`）。

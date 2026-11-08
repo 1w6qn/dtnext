@@ -22,6 +22,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::clue::{CLUE_TABLE};
+use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::RuleError;
 
 /// building_data 表与根记录类名。
@@ -422,8 +423,8 @@ pub struct VisitOutcome {
 /// 访问好友基建：访问方获得 visitorBonus 信用，每日上限 10 次、同一好友每日只计 1 次。
 ///
 /// 对齐参考实现 visitBuilding（logic/misc.ts:631）：dayKey = floor(now/86400)，计数与
-/// 已计次好友列表按自然日重置；status.visitCreditDay/visitCreditCount/visitCreditIds
-/// 为服务端扩展字段（客户端忽略）。好友关系由调用方（net）校验，规则层只做限次判定。
+/// 已计次好友列表按自然日重置；每日计数落服务端专用分区
+/// `dnExt.meetingBoard.visitCredit*`（不下发客户端）。好友关系由调用方（net）校验，规则层只做限次判定。
 pub fn visit_building(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -442,17 +443,16 @@ pub fn visit_building(
         });
     }
     let day_key = now.div_euclid(86_400);
-    let same_day = state.get_i64(&["status", "visitCreditDay"]) == Some(day_key);
+    let same_day = ext_get_i64(state, &["meetingBoard", "visitCreditDay"]) == Some(day_key);
     let used = if same_day {
-        state
-            .get_i64(&["status", "visitCreditCount"])
+        ext_get_i64(state, &["meetingBoard", "visitCreditCount"])
             .unwrap_or(0)
             .max(0)
     } else {
         0
     };
     let credited: Vec<String> = if same_day {
-        match state.get(&["status", "visitCreditIds"]) {
+        match ext_get(state, &["meetingBoard", "visitCreditIds"]) {
             Some(Value::Array(items)) => items
                 .iter()
                 .filter_map(|item| match item {
@@ -475,12 +475,13 @@ pub fn visit_building(
     let bonus = constants.visitor_bonus.max(0);
     let next_point = social_point.saturating_add(bonus);
     state.set_i64(&["status", "socialPoint"], next_point)?;
-    state.set_i64(&["status", "visitCreditDay"], day_key)?;
-    state.set_i64(&["status", "visitCreditCount"], used.saturating_add(1))?;
+    ext_set_i64(state, &["meetingBoard", "visitCreditDay"], day_key)?;
+    ext_set_i64(state, &["meetingBoard", "visitCreditCount"], used.saturating_add(1))?;
     let mut ids = credited;
     ids.push(friend_id.to_string());
-    state.set_value(
-        &["status", "visitCreditIds"],
+    ext_set(
+        state,
+        &["meetingBoard", "visitCreditIds"],
         Value::Array(ids.into_iter().map(Value::String).collect()),
     )?;
     Ok(VisitOutcome {

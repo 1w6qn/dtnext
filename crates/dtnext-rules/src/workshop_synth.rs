@@ -43,6 +43,7 @@ use dtnext_state::PlayerState;
 use crate::construction::{room_type_flag, ITEM_TYPE_GOLD};
 use crate::mood::{active_buffs, buff_group_key, parse_percent_values, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop::to_buff_type;
+use crate::ext::{ext_get_i64, ext_object_keys};
 use crate::{ActiveBuff, RuleError};
 
 const BUILDING_TABLE: &str = "building_data";
@@ -244,14 +245,14 @@ fn room_snapshot(state: &mut PlayerState) -> RoomSnapshot {
         }
     }
     // 本端扩展字段：建造/升级时写入的「曾达最高等级」（降级不回退）。
-    if let Some(room_ids) = state.object_keys(&["building", "maxLevelReached"]) {
+    {
+        let room_ids = ext_object_keys(state, &["building", "maxLevelReached"]);
         for room_id in room_ids {
             let Some(flag) = room_type_flag(&room_id) else {
                 continue;
             };
-            let reached = state
-                .get_i64(&["building", "maxLevelReached", &room_id])
-                .unwrap_or(0);
+            let reached =
+                ext_get_i64(state, &["building", "maxLevelReached", &room_id]).unwrap_or(0);
             let best = snapshot.max_levels.entry(flag).or_insert(0);
             if reached > *best {
                 *best = reached;

@@ -236,6 +236,11 @@
 > 编码与 delta 都直接写字节。dirty 粒度从 PathId bitset 退化为"分区 + 字符串路径"，热写路径（useItem/AP/货币）已全部走整型槽。
 > 取舍：先用小改动拿到主要收益（加载快 5.4×、delta 亚微秒、未碰过的分区零成本），
 > 生成式 52 分区结构体与 PathId bitset 留到需要压 600KB/活跃玩家预算时再做；字节保真由真实存档逐字节测试兜底。
+>
+> **服务端自用状态：`dnExt` 隐藏分区**。规则层为跨请求上下文（战斗凭证、战斗回放、抽卡保底、预设队列锁、会客室信用日等）
+> 需要写状态，但这些键不属于客户端 user 契约。它们统一放在顶层分区 `dnExt` 下（`dtnext-rules/src/ext.rs` 的
+> `ext_get/ext_set/ext_remove` 封装）；state 层对该分区只置持久化脏位、不置 delta 脏位，`user_bytes()` 与 delta 投影
+> 都跳过它 → 随 redb/WAL 持久化、永不下发客户端。旧存档里的同类键由 `ext::migrate` 在物化时搬到 `dnExt` 并删除（§8.10）。
 
 ### 5.3 响应编码与片段缓存
 
@@ -507,6 +512,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 - 触发：收到请求后检查间隔，同时分片循环用 `recv_timeout(snapshot_interval_ms/2)` 轮询，空闲分片也按周期落库。
 - 磁盘：redb 大值写有 ~2x 写放大（实测 1.32MB 状态连写后 4.2MB），重新打开与优雅关停时 `compact()` 回收（回到 2.1MB）。
 - 旧格式迁移：启动时若发现 `snapshot.bin` / `cold.log`，逐玩家拆成顶层分区行导入 `state.redb` 并 `flush_durable` 后才删除旧文件。
+- 服务端自用状态放隐藏分区 `dnExt`（战斗凭证/回放/保底计数等），随 redb 落库但不参与 `user_bytes` 与 delta（§8.10）。
 
 ### 8.4 恢复与状态 hash
 
@@ -549,6 +555,32 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 单进程单写者、社交写频率低，秒级规模足够；文件损坏 fail-fast 拒绝启动而不是静默清空）。
 好友关系本身不写分片 WAL；只有「红点」这类玩家状态字段通过 `SetPushFlag` 落到玩家分片（OP_SET_PUSH_FLAG=44）。
 后续要做跨分片社交时，按 §3.5 的副本索引 + 命令消息改造，这份 JSON 快照保留为管理面导入口。
+
+### 8.10 服务端扩展分区 dnExt（不下发客户端）
+
+规则层需要跨请求保留、但客户端契约里没有的键，统一放顶层分区 `dnExt`，不再塞进客户端 user 对象：
+
+| 组 | 新键 | 旧位置 |
+| --- | --- | --- |
+| battle | `pendingBattle` / `lastBattle` / `replays.<stageId>` | `dungeon.pendingBattle` / `dungeon.lastBattle` / `dungeon.battleReplays` |
+| crisis | `v1Pending` / `v2Pending` | `crisis.pendingBattle` / `crisisV2.pendingBattle` |
+| tower | `pending` | `tower.current.pendingBattle` |
+| recalRune | `pending` | `recalRune.pendingBattle` |
+| trainingGround | `pending` | `trainingGround.pendingBattle` |
+| vecBreak | `<season>.pendingDefend` / `pendingOffense` | `activity.VEC_BREAK_V2.<season>.pendingDefend` / `pendingOffense` |
+| openServer | `refreshDay` | `openServer.openServerRefreshDay` |
+| gacha | `normal.<pool>.nonHit` / `limit.<pool>.freeDay` | `gacha.normal.<pool>.nonHit` / `gacha.limit.<pool>.freeDay` |
+| building | `presetQueues` / `maxLevelReached` | `building.presetQueues` / `building.maxLevelReached` |
+| meetingBoard | `visitCreditDay` / `visitCreditCount` / `visitCreditIds` | `status.visitCreditDay` / `…Count` / `…Ids` |
+
+- 可见性：`mark_dirty` / `mark_partition_whole` 对 `dnExt` 只置持久化脏位；`user_bytes()` 与
+  `take_delta_json_with_forced()` 跳过该分区。它不占响应字节、不出现在 syncData/delta 里，但随快照与 WAL 重放持久化。
+- 迁移：`dtnext-rules/src/ext.rs::migrate` 在 `ShardStore::materialize` 里调用一次，按上表把旧键搬到 `dnExt` 再
+  `remove_value`；旧存档（含已上线服务器的存档）启动即自动清理，幂等（搬迁条数为 0 时不写日志、不产生 delta）。
+- WAL 重放：相关规则函数全部改为读写 `dnExt`，重放路径与在线路径共用同一份规则代码；WAL payload 不含 `dnExt`（它是状态不是请求参数）。
+- 仍留在 playerData 的 4 个嵌套 building 扩展字段（`chars[].lastFavorAddTime`、`rooms.MEETING[].clueReceiveCount`、
+  `rooms.HIRE[].refreshStock`、`rooms.TRAINING[].trainee.maxPoint`）在 accrue/换班热路径上，留待后续切片迁移并做延迟对拍。
+- 取舍：不做"服务端字段名单 + 序列化时过滤"的通用机制（要遍历整棵树、容易漏键），用独立分区换来 O(1) 过滤与清晰键空间。
 
 ---
 

@@ -26,6 +26,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::grant::{grant_rewards, RewardBundle};
+use crate::ext::{ext_get, ext_set};
 use crate::{GrantedItem, RuleError};
 
 /// open_server_table 根类（FlatBuffers 根记录）。
@@ -181,7 +182,12 @@ fn advance_checkin(check_in: &mut Map<String, Value>) {
 }
 
 /// 兜底初始化 + 惰性每日推进；返回活动是否生效（状态一律由调用方写回）。
-fn ensure_daily(map: &mut Map<String, Value>, package: &Package, now: i64) -> bool {
+fn ensure_daily(
+    state: &mut PlayerState,
+    map: &mut Map<String, Value>,
+    package: &Package,
+    now: i64,
+) -> bool {
     let schedule_id = active_schedule_id(package, now);
     let active = schedule_id.is_some();
 
@@ -225,15 +231,16 @@ fn ensure_daily(map: &mut Map<String, Value>, package: &Package, now: i64) -> bo
     }
 
     let day = day_key(now);
-    let stored = map.get("openServerRefreshDay").and_then(Value::as_i64);
+    // 每日刷新标记是服务端私有状态：落 dnExt.openServer.refreshDay（不下发客户端）。
+    let stored = ext_get(state, &["openServer", "refreshDay"]).and_then(|value| value.as_i64());
     match stored {
         None => {
-            map.insert("openServerRefreshDay".to_string(), Value::from(day));
+            let _ = ext_set(state, &["openServer", "refreshDay"], Value::from(day));
             advance_chain_login(object_mut(map, "chainLogin"), 0);
             advance_checkin(object_mut(map, "checkIn"));
         }
         Some(previous) if day > previous => {
-            map.insert("openServerRefreshDay".to_string(), Value::from(day));
+            let _ = ext_set(state, &["openServer", "refreshDay"], Value::from(day));
             advance_chain_login(object_mut(map, "chainLogin"), day - previous);
             advance_checkin(object_mut(map, "checkIn"));
         }
@@ -270,7 +277,7 @@ fn prepare(
     index: usize,
 ) -> (Map<String, Value>, bool, Option<GrantedItem>) {
     let mut map = read_partition(state);
-    let active = ensure_daily(&mut map, package, now);
+    let active = ensure_daily(state, &mut map, package, now);
     let reward = if active {
         active_schedule_id(package, now)
             .and_then(|id| data_record(package, &id))

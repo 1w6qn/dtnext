@@ -693,10 +693,9 @@ pub fn batch_rest_char(
     Ok(outcome)
 }
 
-/// 宿舍是否被锁定（building.presetQueues[slotId].locked == true，私服扩展字段）。
+/// 宿舍是否被锁定（`dnExt.building.presetQueues[slotId].locked`，私服扩展字段）。
 fn preset_queue_locked(state: &mut PlayerState, room_slot_id: &str) -> bool {
-    state
-        .get(&["building", "presetQueues", room_slot_id, "locked"])
+    crate::ext::ext_get(state, &["building", "presetQueues", room_slot_id, "locked"])
         .and_then(|value| value.as_bool())
         .unwrap_or(false)
 }

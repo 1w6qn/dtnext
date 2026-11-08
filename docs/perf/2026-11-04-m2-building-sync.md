@@ -4585,3 +4585,58 @@ LRU 淘汰则把整个玩家写进 `cold.log`。对 1.32MB 的玩家状态来说
 4. 种子玩家首写必须全量镜像：只写脏分区会让下次 `load_player` 只拿到 1 个分区，其余 51 个分区静默消失。
 5. 空闲分片永不快照：`maybe_snapshot` 原来只在收到请求后调用；分片循环要 `recv_timeout(interval/2)` 轮询，否则静默分片延迟落库。
 6. 验证时先杀干净旧进程：用 `dtnext-legacy.exe` 起的进程名不是 `dtnext`，残留进程占着端口和 log_dir 句柄会让每一轮结果都是假象。
+
+## playerData 清理：服务端扩展字段收进 dnExt 隐藏分区（M3 第二刀）
+
+### 1. 问题
+
+M2 的各个切片为了跨请求保存上下文，往客户端 user 对象里加了 18 个不在官方契约里的键：战斗/危机/重构符文/训练场/塔的
+`pendingBattle`、`dungeon.lastBattle`/`battleReplays`、矢量突破的 `pendingDefend`/`pendingOffense`、`openServerRefreshDay`、
+抽卡保底 `nonHit`/`freeDay`、基建 `presetQueues`/`maxLevelReached`、会客室 `visitCredit*`。客户端会忽略未知键，
+但这些键会跟着 1.32MB 的 user 全量响应一起下发（白占字节），也有和官方字段撞名的风险。
+
+### 2. 改法
+
+- state 层新增隐藏分区 `dnExt`：`mark_dirty`/`mark_partition_whole` 对它只置持久化脏位、不置 delta 脏位；
+  `user_bytes()` 与 `take_delta_json_with_forced()` 都跳过它。因此它随 redb 落库、随 WAL 重放，但永不进响应。
+- 规则层新增 `crates/dtnext-rules/src/ext.rs`（`ext_get`/`ext_set`/`ext_remove`/`ext_get_i64`/`ext_set_i64`/`ext_object_keys`），
+  所有相关模块（battle/crisis/recal_rune/training_ground/tower/vec_break/open_server/gacha/preset/construction/workshop_synth/room/meeting_board）
+  改读写 `dnExt`。
+- `ext::migrate` 在 `ShardStore::materialize` 里调用：按固定映射把旧键搬进 `dnExt` 再 `remove_value`（先写新键、后删旧键，幂等）。
+
+### 3. 验证（真实存档种子 + 注入 18 个旧扩展键、冻结 1760000000、端口 8791、快照间隔 1500ms）
+
+| 断言组 | 结果 |
+| --- | --- |
+| 迁移清理（9 项） | 启动日志 `migrated legacy extension keys into dnExt keys=18`；首个 syncData 深度扫描 12 个旧键名（含 `pendingBattle`/`lastBattle`/`battleReplays`/`visitCredit*`/`presetQueues` 等）**零命中**、无顶层 `dnExt`；`gacha.normal.legacy_pool` 只剩 `cnt`、`gacha.limit.legacy_limit` 只剩 `leastFree` |
+| 回放（5 项） | 迁移后 `getBattleReplay("main_00-01")` 立即返回注入的 `legacy-replay-bytes`；`saveBattleReplay` 覆盖后再读为 `new-replay`；playerData 仍无 `battleReplays` |
+| crisis（3 项） | 迁移的 v1 凭证不参与 battleStart（新开战 200）→ finish 200；sync 无 `pendingBattle` |
+| vecBreak（2 项） | 迁移的 `pendingDefend` 被 `defendBattleFinish` 消费（200）；赛季节点无标记键 |
+| recalRune（3 项） | battleStart 200（`recalRune_season_1`/`level_recalrune_01-01`）→ finish 200；sync 无 `pendingBattle` |
+| trainingGround / preset（5 项） | battleStart 200；`changePresetName` 200；sync 无 `pendingBattle`/`presetQueues`；**任何响应都不含 `dnExt`** |
+| 崩溃重启（6 项） | kill -9 后同目录重启（WAL + redb）：sync 仍无旧键/无 `dnExt`；`getBattleReplay` 仍返回 `new-replay`（`dnExt` 从 redb 回读成功）；`changePresetName` 仍 200 |
+| 库内落盘（2 项） | 停服后 `state.redb` 字节包含 `dnExt` 与 `new-replay`；首快照变成 `partitions=54 bytes=1320562`（52 + dnExt + 新分区） |
+
+### 4. 延迟（release，回环 HTTP，40 次）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| syncData（1,320,305 B） | 8.63ms | 15.28ms | 60.09ms |
+| getBattleReplay | 0.79ms | 3.47ms | 4.46ms |
+| changePresetName | 1.04ms | 2.07ms | 2.15ms |
+| getMeetingroomReward | 1.61ms | 2.65ms | 2.88ms |
+
+syncData 比 M3 第一刀的 12.45–12.84ms 更快，因为 `user_bytes` 现在少拼一个分区（`dnExt`）且脏分区更少；
+迁移只在物化时跑一次（本切片 18 键，单次 <1ms，日志可见）。
+
+### 5. 教训
+
+1. `dnExt` 必须同时从 `user_bytes` 与 delta 两条投影路径跳过；只改一条会在某个端点泄漏（delta 路径独立于全量路径）。
+2. redb 是追加写页：被覆盖的旧值字节仍留在库文件里（搜 `legacy-replay-bytes` 还能在旧页找到）。"旧字段已消失"只能靠
+   客户端投影与逻辑行为证明，不能靠 grep 库文件；库内验证只适合证明"新值写进去了"。
+3. 迁移必须「先写新键、后删旧键」且幂等；顺序反过来中途崩溃会丢上下文，非幂等会每次启动产生 delta。
+4. 验证种子必须**注入旧格式键**：真实存档本来没有这些键，直接拿真实存档跑会全绿但什么都没验证。
+5. 重启验证要覆盖「读 `dnExt`」路径（`getBattleReplay`）：只验证「不再泄漏」不足以证明隐藏分区真的落了库。
+6. 静态表类规则（crisis/recalRune）需要配置 `package`：漏掉时端点报「未知重构符文赛季」，但这种报错看起来像数据问题，
+   实际是 `package` 没配导致静态表为空——tmp 配置要照抄正式配置的 `package` 行。
+

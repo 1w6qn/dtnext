@@ -26,6 +26,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::item::{deduct, grant, GrantedItem};
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
 const TOWER_TABLE: &str = "climb_tower_table";
@@ -48,8 +49,9 @@ const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
 /// 战斗数据解密的固定前缀（客户端 AES-128-CBC：key = md5(prefix + loginTime)）。
 const BATTLE_KEY_PREFIX: &str = "pM6Umv*^hVQuB6t&";
 
-/// 当前对局里 `battleStart` 记录、`battleFinish` 消费的战斗凭证键（存档内附加键，客户端忽略）。
-const PENDING_BATTLE: &str = "pendingBattle";
+/// 当前对局里 `battleStart` 记录、`battleFinish` 消费的战斗凭证键
+/// （落在服务端专用分区 `dnExt.tower.pending`，不下发客户端）。
+const PENDING_BATTLE: &str = "pending";
 
 /// 战术配置的 8 个职业键（顺序固定，与客户端 TowerTactical 同名）。
 const TACTICAL_KEYS: [&str; 8] = [
@@ -766,7 +768,7 @@ pub fn battle_start(state: &mut PlayerState, stage_id: &str) -> Result<(), RuleE
         .ok_or_else(|| RuleError::bad_request(format!("未知保全派驻关卡：{stage_id}")))?;
     root["current"]["status"]["coord"] = json!(coord);
     root["current"]["layer"][coord]["try"] = json!(at_i64(&layer[coord], "try") + 1);
-    root["current"][PENDING_BATTLE] = json!({ "stageId": stage_id });
+    ext_set(state, &["tower", PENDING_BATTLE], json!({ "stageId": stage_id }))?;
     store_tower(state, root)?;
     Ok(())
 }
@@ -831,9 +833,8 @@ fn apply_battle_result(
         return Err(RuleError::bad_request("当前没有可结算的保全派驻层"));
     };
     let stage_id = at_str(entry, "id").to_string();
-    let pending = root["current"]
-        .get(PENDING_BATTLE)
-        .map(|value| at_str(value, "stageId").to_string())
+    let pending = ext_get(state, &["tower", PENDING_BATTLE])
+        .map(|value| at_str(&value, "stageId").to_string())
         .unwrap_or_default();
     if pending != stage_id {
         return Err(RuleError::bad_request(
@@ -863,9 +864,7 @@ fn apply_battle_result(
         let candidate = build_recruit_candidate(state, package, &root["current"]["cards"], seed);
         root["current"]["halftime"]["candidate"] = candidate;
     }
-    if let Some(object) = root["current"].as_object_mut() {
-        object.remove(PENDING_BATTLE);
-    }
+    let _ = ext_remove(state, &["tower", PENDING_BATTLE]);
     out.trap = trap;
     store_tower(state, root)?;
     Ok(out)

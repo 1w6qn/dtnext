@@ -8,6 +8,8 @@
 //! - 旧形态 `{slotId, locked}` 写 `presetQueues[slotId].locked`，且只对真实存在的宿舍槽位建档（fail-closed）。
 
 use anyhow::Result;
+
+use crate::ext::{ext_get, ext_set};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -34,7 +36,7 @@ pub fn change_preset_name(
     let mut entry = slot_entry(&queues, slot_id);
     entry.insert("name".to_string(), Value::String(name.clone()));
     queues.insert(slot_id.to_string(), Value::Object(entry));
-    state.set_value(&["building", "presetQueues"], Value::Object(queues))?;
+    ext_set(state, &["building", "presetQueues"], Value::Object(queues))?;
     out.applied = true;
     out.slot_id = slot_id.to_string();
     out.name = name;
@@ -101,7 +103,7 @@ pub fn edit_lock_queue(
     let mut entry = slot_entry(&queues, slot_id);
     entry.insert("locked".to_string(), Value::Bool(locked.unwrap_or(false)));
     queues.insert(slot_id.to_string(), Value::Object(entry));
-    state.set_value(&["building", "presetQueues"], Value::Object(queues))?;
+    ext_set(state, &["building", "presetQueues"], Value::Object(queues))?;
     out.applied = true;
     out.updated = 1;
     Ok(out)
@@ -112,7 +114,7 @@ pub fn edit_lock_queue(
 /// 注意：`PlayerState::set_value` 会把非整数 JSON 落成 Raw 字节叶子，
 /// 所以这里必须整体读改写，不能先建空对象再往子路径写（会命中 non-object）。
 fn preset_queues(state: &mut PlayerState) -> serde_json::Map<String, Value> {
-    match state.get(&["building", "presetQueues"]) {
+    match ext_get(state, &["building", "presetQueues"]) {
         Some(Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     }

@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 
 use crate::grant::{grant_rewards, merge_item, RewardBundle};
 use crate::GrantedItem;
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
 /// 外置静态数据目录（相对工作目录）。
@@ -37,8 +38,6 @@ pub const DEFAULT_SEASON_FILE: &str = "cc1";
 pub const CRISIS_V2_STATE_READY: i64 = 1;
 pub const CRISIS_V2_STATE_CLAIMED: i64 = 2;
 
-/// 战斗凭证键（存档内附加键，客户端反序列化忽略未知键）。
-const PENDING_BATTLE: &str = "pendingBattle";
 /// V1 战斗凭证 kind；V2 用 "v2"（同一键值形状不同）。
 const PENDING_V1: &str = "v1";
 const PENDING_V2: &str = "v2";
@@ -333,15 +332,17 @@ pub fn v1_battle_start(
             }
         }
     }
-    let mut root = read_crisis(state);
-    root[PENDING_BATTLE] = json!({
-        "kind": PENDING_V1,
-        "stageId": stage_id,
-        "rune": runes,
-        "totalRisks": total,
-        "ts": now,
-    });
-    let _ = store_crisis(state, &root);
+    let _ = ext_set(
+        state,
+        &["crisis", "v1Pending"],
+        json!({
+            "kind": PENDING_V1,
+            "stageId": stage_id,
+            "rune": runes,
+            "totalRisks": total,
+            "ts": now,
+        }),
+    );
     CrisisBattleStart { total_risks: total }
 }
 
@@ -352,19 +353,15 @@ pub fn v1_battle_finish(
     _now: i64,
 ) -> CrisisV1Finish {
     let mut root = read_crisis(state);
-    let pending = root
-        .get(PENDING_BATTLE)
-        .filter(|value| json_str(value, "kind") == PENDING_V1)
-        .cloned();
+    let pending = ext_get(state, &["crisis", "v1Pending"])
+        .filter(|value| json_str(value, "kind") == PENDING_V1);
     let score = pending
         .as_ref()
         .and_then(|value| value.get("totalRisks"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
     if pending.is_some() {
-        if let Some(map) = root.as_object_mut() {
-            map.remove(PENDING_BATTLE);
-        }
+        let _ = ext_remove(state, &["crisis", "v1Pending"]);
     }
     let season_id = tables.v1_season_id();
     let season = if season_id.is_empty() {
@@ -900,13 +897,17 @@ pub fn v2_battle_start(
     {
         let _ = ensure_v2_season(&mut root, &season_id);
     }
-    root[PENDING_BATTLE] = json!({
-        "kind": PENDING_V2,
-        "mapId": map_id,
-        "seasonId": season_id,
-        "runeSlots": rune_slots,
-        "ts": now,
-    });
+    let _ = ext_set(
+        state,
+        &["crisis", "v2Pending"],
+        json!({
+            "kind": PENDING_V2,
+            "mapId": map_id,
+            "seasonId": season_id,
+            "runeSlots": rune_slots,
+            "ts": now,
+        }),
+    );
     let _ = store_crisis_v2(state, &root);
     Ok(())
 }
@@ -922,10 +923,8 @@ pub fn v2_battle_finish(
         .ok_or_else(|| RuleError::bad_request("危机合约V2赛季数据缺失"))?;
     let season_id = tables.v2_season_id();
     let mut root = read_crisis_v2(state);
-    let pending = root
-        .get(PENDING_BATTLE)
+    let pending = ext_get(state, &["crisis", "v2Pending"])
         .filter(|value| json_str(value, "kind") == PENDING_V2)
-        .cloned()
         .ok_or_else(|| RuleError::bad_request("危机合约V2战斗上下文与当前赛季不匹配"))?;
     let map_id = json_str(&pending, "mapId").to_string();
     let pending_season = json_str(&pending, "seasonId").to_string();
@@ -946,9 +945,7 @@ pub fn v2_battle_finish(
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(map) = root.as_object_mut() {
-        map.remove(PENDING_BATTLE);
-    }
+    let _ = ext_remove(state, &["crisis", "v2Pending"]);
     let detail = child(info, "mapDetailDataMap")
         .and_then(|map| map.get(&map_id))
         .cloned()

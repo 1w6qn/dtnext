@@ -38,6 +38,7 @@ use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::{deduct, item_type_name, status_field};
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
 
 /// 内容包内的寻访表名与根类名。
@@ -482,9 +483,7 @@ fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
             .get(&["gacha", "normal", pool_id, "avail"])
             .and_then(|value| value.as_bool())
             .unwrap_or(true),
-        non_hit: state
-            .get_i64(&["gacha", "normal", pool_id, "nonHit"])
-            .unwrap_or(0),
+        non_hit: ext_get_i64(state, &["gacha", "normal", pool_id, "nonHit"]).unwrap_or(0),
     }
 }
 
@@ -500,10 +499,9 @@ fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Resul
             &["gacha", "normal", pool_id, "avail"],
             Value::Bool(pity.avail),
         )?;
-        state.set_i64(&["gacha", "normal", pool_id, "nonHit"], pity.non_hit)?;
     }
     state.set_i64(&["gacha", "normal", pool_id, "cnt"], pity.cnt)?;
-    state.set_i64(&["gacha", "normal", pool_id, "nonHit"], pity.non_hit)?;
+    ext_set_i64(state, &["gacha", "normal", pool_id, "nonHit"], pity.non_hit)?;
     state.set_value(
         &["gacha", "normal", pool_id, "avail"],
         Value::Bool(pity.avail),
@@ -641,7 +639,7 @@ fn refresh_limit_free(
         return Ok(false);
     };
     let day = now.div_euclid(86_400);
-    if state.get_i64(&["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
+    if ext_get_i64(state, &["gacha", "limit", pool_id, "freeDay"]) == Some(day) {
         return Ok(false);
     }
     let count = if free.count > 0 && now >= free.open_time && now <= free.end_time {
@@ -649,7 +647,7 @@ fn refresh_limit_free(
     } else {
         0
     };
-    state.set_i64(&["gacha", "limit", pool_id, "freeDay"], day)?;
+    ext_set_i64(state, &["gacha", "limit", pool_id, "freeDay"], day)?;
     state.set_i64(&["gacha", "limit", pool_id, "leastFree"], count)?;
     Ok(true)
 }
