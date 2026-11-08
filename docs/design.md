@@ -1862,7 +1862,17 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 口径经真实存档对拍修正：制造/贸易按「在岗人数 × 0.01」，POWER/HIRE/TRAINING 是「有在岗时加一次 0.05」
 > （训练室 2 人官方仍 0.65，若按人数乘会变 0.70）；MEETING 仍不投影（官方 buff.speed 为 0）。
 > 验证 19 项断言 + 纯 WAL 重放 9 项；既有 11 个房间重算零变化，1/2 人制造站 0.01/0.02（旧实现固定 0.03）。
-### 12.2 容量推算
+> **第八十九切片：建造数量上限与制造站容量投影**
+> - `buildRoom` 增加 `building_data.Rooms[roomId].MaxCount` 校验（CONTROL 1 / POWER 3 / MANUFACTURE 5 / TRADING 5 /
+>   DORMITORY 4 / PRIVATE 8 / 其余 1；电梯与走廊为 -1 不限）。计数按 roomId 扫 roomSlots（含建造中），
+>   目标槽位原地重建同类型时排除自己，避免把「换建同类型」误判成第 N+1 间。
+> - 制造站容量投影：`building.rooms.MANUFACTURE.<slot>.capacity = ManufactData.Phases[level-1].OutputCapacity`
+>   （1/2/3 级 = 24/36/54）。写点在建造、完成升级、降级三处；升级中保持旧容量，完成时才按新等级刷新。
+>   该字段是客户端显示仓库容量的官方字段，参考实现每个 tick 回写，这里只在等级变化时写一次以省 delta。
+> - 加速单位数据化：`manufacture::manufact_reduce_time_unit` 读 `building_data.ManufactReduceTimeUnit`（180），
+>   活路径与 WAL 重放同源，避免换包后静默偏差。
+>
+> ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
     每分片活跃 ≈ min(

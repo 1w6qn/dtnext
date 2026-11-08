@@ -265,8 +265,8 @@ pub use resource_points::{
 pub use room_speed::apply_room_speed_projection;
 pub use manufacture::{
     accrue_manufacture, accrue_manufacture_with, accelerate_solution, accelerate_solution_with,
-    change_manufacture_solution, load_manufact_formulas,
-    settle_manufacture, AccelerateSolutionOutcome,
+    change_manufacture_solution, load_manufact_formulas, manufact_capacity, manufact_reduce_time_unit,
+    settle_manufacture, AccelerateSolutionOutcome, DEFAULT_MANUFACT_REDUCE_TIME_UNIT,
     ChangeSolutionOutcome, ManufactCost, ManufactFormula, ManufactureAccrual, SettleOutcome,
     MANUFACT_INPUT_CAPACITY,
 };

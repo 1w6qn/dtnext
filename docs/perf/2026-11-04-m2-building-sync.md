@@ -4993,3 +4993,61 @@ POWER/HIRE/TRAINING `+0.05`。官方的系数在内容包 `building_data` 的房
 3. 真实存档是回归基线：改公式后既有 11 个房间必须零变化，否则说明技能侧求值也偏了。
 4. `/building/sync` 的 delta 是房间对象粒度（整块 buff 下发），断言「速度没变」要比较值而不是「路径不存在」。
 5. `assignChar` 换人立即重算速度（0.87ms），不需要等 tick；WAL 只需记录排班载荷，重放走同一投影函数即可逐值一致。
+
+## 第八十九切片：建造上限与制造站容量投影
+
+### 1. 动机
+
+`docs/audit/building.md` DEV-2/DEV-4：`buildRoom` 不校验房型数量上限，`buildRoom`/`upgradeRoom` 不维护
+制造站官方字段 `room.capacity`，制造业加速单位 180 秒写死。三者都是「语义对但没接线」的典型。
+
+### 2. 数据来源（内容包实测）
+
+| 字段 | 位置 | 值 |
+| --- | --- | --- |
+| 房型上限 | `building_data.Rooms[roomId].MaxCount` | CONTROL 1 / POWER 3 / MANUFACTURE 5 / TRADING 5 / DORMITORY 4 / PRIVATE 8 / 其余 1；ELEVATOR/CORRIDOR -1 |
+| 制造站容量 | `building_data.ManufactData.Phases[level-1].OutputCapacity` | 24 / 36 / 54 |
+| 加速单位 | `building_data.ManufactReduceTimeUnit` | 180 秒/架 |
+| 会客室速率 | `MeetingData.Phases[].GatheringSpeed/FriendSlotInc` | 100 / 10,20,35（下一批） |
+
+### 3. 实现要点
+
+- `build_room`：在「未知房型」之后、「解锁条件」之前校验上限；`count_room_id(slots, room_id, Some(当前槽位))`
+  排除目标槽位，允许同一槽位原地换建同类型。MaxCount <= 0（电梯/走廊）视为不限。
+- `write_manufacture_capacity`：仅对 MANUFACTURE 写 `building.rooms.MANUFACTURE.<slot>.capacity`；
+  容器不存在时跳过（不为老存档凭空创建房间容器）。建造写 1 级容量，完成升级写新等级容量，降级写目标等级容量。
+- `manufact_reduce_time_unit(package)`：读根记录 `ManufactReduceTimeUnit`，缺失/非正回退 180；
+  `accelerate_solution*` 增加参数，分片活路径与 `apply_record` 重放都从同一内容包取值。
+
+### 4. 验证（真实存档 + 冻结 1760000000，端口 8815，快照 0）
+
+| 分组 | 断言 |
+| --- | --- |
+| 上限拒绝 | 第 2 个控制中枢、第 5 个宿舍、第 6 个制造站均 200 + 空 delta，不扣金币/劳动力，槽位不变 |
+| 建造成功 | 第 5 个制造站：`roomId=MANUFACTURE`、`level=1`、`state=1`、delta 内 `capacity=24`；劳动力 225→215、3131 建材 10→9 |
+| 容量投影 | 完成建造后 slot_2 容量 24；升级 L2 完成后 36；降级回 24；再升 L3 完成后 54；既有 L3 房间容量 54 不变 |
+| 升级中 | 升级 pending 时容量保持 24，完成才刷新（客户端只认完成态） |
+| 加速单位 | cost=1 消耗 1 架无人机，`processPoint` +320.4（180×1.78），remain 不变（未满一方案） |
+| 负例 | 缺 roomId 400、未知房型空 delta、缺 slotId 400、无 secret 401 |
+
+47 项全 PASS。`snapshot_interval_ms=0` kill -9 后同 WAL 重启 `pending_records=22`、stderr 0，
+`building` 分区 sha `9ca45945d7c22b97` 逐字节一致，11 项重放断言全绿。
+
+### 5. 延迟（release，node fetch ×40）
+
+| 端点 | p50 | p95 | max | 响应字节 |
+| --- | --- | --- | --- | --- |
+| /building/sync | 1.54ms | 3.13ms | 30.24ms | 192,171 |
+| /building/buildRoom（上限拒绝） | 0.70ms | 1.39ms | 1.93ms | 48 |
+| /building/completeUpgradeRoom | 0.67ms | 1.04ms | 1.14ms | 79 |
+| /building/accelerateSolution | 0.54ms | 0.89ms | 0.95ms | 224 |
+
+### 6. 教训
+
+1. 上限校验要用「其他槽位的同类型数」，否则原地换建同类型会被误判成第 N+1 间而拒绝。
+2. 容量投影要区分「升级中」与「已完成」：客户端在升级中仍按旧容量显示，完成时才接受新值；
+   因此升级路径只在 `completeUpgradeRoom` 写，而不是 `upgradeRoom`。
+3. 数据驱动常量要连 WAL 重放一起改：只改活路径会让重放算出不同进度，杀进程后就对不上。
+4. 测试种子要检查电力账：真实存档电力余额恰好为 0，直接塞两个制造站会让后续升级全部 PowerShortage；
+   腾电力（降级宿舍）比放宽校验更接近官服约束。
+5. 建造材料（3131）与劳动力是官方成本，验证必须同时断言「扣了」与「扣多少」，否则空 delta 的拒绝路径会被误判成功。
