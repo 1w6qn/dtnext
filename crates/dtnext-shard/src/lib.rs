@@ -92,6 +92,7 @@ use persist::{
     OP_RETRO_UNLOCK_BLOCK, OP_RETRO_TRAIL_REWARD,
     OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD, OP_CAMPAIGN_BATTLE_SWEEP,
     OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START,
+    OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
     OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
     OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
     OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
@@ -1248,6 +1249,36 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 通用战斗内核：/quest/battleStart（WAL op=196）。
+    QuestBattleStart {
+        uid: String,
+        now: i64,
+        stage_id: Option<String>,
+        use_practice_ticket: bool,
+        squad: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 通用战斗内核：/quest/battleFinish（WAL op=197）。
+    QuestBattleFinish {
+        uid: String,
+        now: i64,
+        data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /quest/getBattleReplay（只读，不写 WAL）。
+    QuestGetBattleReplay {
+        uid: String,
+        stage_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /quest/saveBattleReplay（WAL op=198）。
+    QuestSaveBattleReplay {
+        uid: String,
+        now: i64,
+        battle_id: String,
+        battle_replay: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #15：/activity/getChainLogInReward（WAL op=122）。
@@ -3388,6 +3419,42 @@ fn run_shard(
             }
             ShardRequest::CampaignV2BattleFinish { uid, now, data, reply } => {
                 let out = worker.campaign_v2_battle_finish(&uid, now, data.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::QuestBattleStart {
+                uid,
+                now,
+                stage_id,
+                use_practice_ticket,
+                squad,
+                reply,
+            } => {
+                let out = worker.quest_battle_start(
+                    &uid,
+                    now,
+                    stage_id.as_deref(),
+                    use_practice_ticket,
+                    &squad,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::QuestBattleFinish { uid, now, data, reply } => {
+                let out = worker.quest_battle_finish(&uid, now, data.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::QuestGetBattleReplay { uid, stage_id, reply } => {
+                let out = worker.quest_get_battle_replay(&uid, &stage_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::QuestSaveBattleReplay {
+                uid,
+                now,
+                battle_id,
+                battle_replay,
+                reply,
+            } => {
+                let out =
+                    worker.quest_save_battle_replay(&uid, now, &battle_id, &battle_replay);
                 let _ = reply.send(out);
             }
             ShardRequest::ActivityChainLogInReward {
@@ -8122,6 +8189,196 @@ impl ShardWorker {
         ))
     }
 
+    /// 通用战斗内核：/quest/battleStart（WAL op=196；开战成功才记）。
+    fn quest_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: Option<&str>,
+        use_practice_ticket: bool,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let battle_id = training_battle_id(now, uid);
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::standard_battle_start(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                stage_id.unwrap_or(""),
+                use_practice_ticket,
+                squad,
+                &battle_id,
+            )
+            .map_err(ShardError::from)?
+        };
+        if outcome.result == 0 {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": &outcome.stage_id,
+                "battleId": &outcome.battle_id,
+                "isPractice": use_practice_ticket,
+                "apCharged": outcome.ap_charged,
+                "apFailReturn": outcome.ap_fail_return,
+                "practiceCost": outcome.practice_cost,
+                "loginTime": outcome.login_time,
+                "squad": squad,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_QUEST_BATTLE_START, &payload);
+        }
+        let part = self.tower_part(uid);
+        tracing::info!(
+            stage_id = stage_id.unwrap_or(""),
+            result = outcome.result,
+            "quest battleStart"
+        );
+        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        Self::tower_bytes(response::quest_battle_start_body(
+            outcome.result,
+            &battle_id,
+            outcome.ap_fail_return,
+            outcome.is_ap_protect,
+            outcome.in_ap_protect_period,
+            outcome.notify_power_score_not_enough_if_failed,
+            part.as_bytes(),
+        ))
+    }
+
+    /// 通用战斗内核：/quest/battleFinish（WAL op=197；命中凭证且结算成功才记）。
+    fn quest_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+        let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
+            return self.quest_battle_finish_shell(uid, 1);
+        };
+        let package = self.package.clone();
+        let (outcome, part) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let outcome =
+                dtnext_rules::standard_battle_finish(&mut player.player, package.as_deref(), now, data)
+                    .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            (outcome, part)
+        };
+        if outcome.applied {
+            let first_rewards: Vec<serde_json::Value> = outcome
+                .first_rewards
+                .iter()
+                .map(|item| item.to_json())
+                .collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "stageId": outcome.stage_id.clone().unwrap_or_default(),
+                "completeState": outcome.complete_state,
+                "isPractice": outcome.is_practice,
+                "campaign": outcome.campaign,
+                "apFailReturn": outcome.ap_fail_return,
+                "expGain": outcome.exp_gain,
+                "goldGain": outcome.gold_gain,
+                "firstClear": outcome.first_clear,
+                "stateAfter": outcome.state_after,
+                "completeTimesDelta": outcome.complete_times_delta,
+                "noCostCnt": outcome.no_cost_cnt,
+                "firstRewards": first_rewards,
+                "favorGain": outcome.favor_gain,
+                "squad": &outcome.squad,
+                "kills": outcome.kills,
+                "enemies": outcome.enemies,
+                "writeDex": outcome.write_dex,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_QUEST_BATTLE_FINISH, &payload);
+        }
+        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        tracing::info!(
+            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+            applied = outcome.applied,
+            result = outcome.result,
+            complete_state = outcome.complete_state,
+            "quest battleFinish"
+        );
+        Self::tower_bytes(response::quest_battle_finish_body(
+            outcome.result,
+            outcome.ap_fail_return,
+            &exp_scale,
+            &gold_scale,
+            &rewards,
+            &first_rewards,
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            part.as_bytes(),
+        ))
+    }
+
+    /// /quest/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
+    fn quest_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::quest_battle_finish_body(
+            result,
+            0,
+            b"0",
+            b"0",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            false,
+            b"[]",
+            part.as_bytes(),
+        ))
+    }
+
+    /// /quest/getBattleReplay（只读，不写 WAL；缺省回空串）。
+    fn quest_get_battle_replay(&mut self, uid: &str, stage_id: &str) -> ShardResult {
+        let replay = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::quest_get_battle_replay(&mut player.player, stage_id)
+        };
+        let part = self.tower_part(uid);
+        let replay = serde_json::to_vec(&replay).unwrap_or_default();
+        Self::tower_bytes(response::quest_get_battle_replay_body(
+            &replay,
+            part.as_bytes(),
+        ))
+    }
+
+    /// /quest/saveBattleReplay（WAL op=198；未知 battleId → 400）。
+    fn quest_save_battle_replay(
+        &mut self,
+        uid: &str,
+        now: i64,
+        battle_id: &str,
+        battle_replay: &str,
+    ) -> ShardResult {
+        let stage_id = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::quest_save_battle_replay(&mut player.player, battle_id, battle_replay)
+                .map_err(ShardError::from)?
+        };
+        let Some(stage_id) = stage_id else {
+            return Err(ShardError::from(dtnext_rules::RuleError::bad_request(
+                format!("无法保存回放：未找到战斗 {battle_id} 的关卡记录"),
+            )));
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "stageId": stage_id,
+            "battleReplay": battle_replay,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_QUEST_SAVE_REPLAY, &payload);
+        let part = self.tower_part(uid);
+        Self::tower_bytes(response::quest_save_battle_replay_body(part.as_bytes()))
+    }
+
     /// 模块 #25：/trainingGround/battleStart（WAL op=192；被拒不记）。
     fn training_ground_battle_start(&mut self, uid: &str, now: i64, stage_id: Option<&str>) -> ShardResult {
         let tables = self.training_ground.clone();
@@ -10642,7 +10899,7 @@ fn apply_record(
                 tracing::warn!(error = %err, "replay trainingGround battleFinish failed");
             }
         }
-        OP_CAMPAIGN_V2_BATTLE_START => {
+        OP_CAMPAIGN_V2_BATTLE_START | OP_QUEST_BATTLE_START => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -10698,7 +10955,7 @@ fn apply_record(
                 );
             }
         }
-        OP_CAMPAIGN_V2_BATTLE_FINISH => {
+        OP_CAMPAIGN_V2_BATTLE_FINISH | OP_QUEST_BATTLE_FINISH => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -10816,6 +11073,27 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay campaignV2 battleFinish failed; skipping"
+                );
+            }
+        }
+        OP_QUEST_SAVE_REPLAY => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let replay = payload
+                .get("battleReplay")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::quest_save_battle_replay_replay(state, stage_id, replay) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay quest saveBattleReplay failed; skipping"
                 );
             }
         }

@@ -1159,5 +1159,11 @@ pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
 pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
 /// /campaignV2/battleFinish（通用战斗内核）。
 pub const OP_CAMPAIGN_V2_BATTLE_FINISH: u16 = 195;
+/// /quest/battleStart（通用战斗内核）。
+pub const OP_QUEST_BATTLE_START: u16 = 196;
+/// /quest/battleFinish（通用战斗内核）。
+pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
+/// /quest/saveBattleReplay（payload {stageId,battleReplay}）。
+pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
 
 
