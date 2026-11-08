@@ -1,0 +1,10 @@
+[package]
+name = "dtnext-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+redb = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }

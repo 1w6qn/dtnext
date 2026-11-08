@@ -4527,3 +4527,61 @@ football battleStart 与 campaignV2/quest 同源：标准内核落 `dungeon.pend
 4. 战斗凭证（pendingBattle）与关卡条目是两类写入，分开写更安全：结算先后顺序不再影响 delta 形状。
 5. 现在仍在整块下发的大分区只剩 `building`（197KB，客户端每秒要全量倒计时）与 `syncData`，
    它们是「按分区缓存编码结果」的下一个候选。
+
+---
+
+## 持久化迁移：snapshot.bin + cold.log → redb 状态库（M3 第一刀）
+
+### 问题
+
+旧持久化每次快照把每个玩家的整个状态（实测 1,319,161 B / 52 个顶层分区）序列化成一块 blob 写进 `snapshot.bin`；
+LRU 淘汰则把整个玩家写进 `cold.log`。对 1.32MB 的玩家状态来说，一次普通写入（改 `status.ap` 这种 53KB 分区）也要重写 1.32MB，
+快照耗时 13ms 且磁盘写放大明显；两个独立文件（snapshot/cold）也让"基线序号"有两个来源。
+
+### 选型基准（Windows 本机、每事务 1 行）
+
+| 引擎 | 2KB 写 | 64KB 写 | 1.3MB 写 | 读 1.3MB | 库文件 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- |
+| redb 4.5（Durability::None） | 17.8µs | 512µs | 4.7ms | **0.75ms** | 539MB（260MB 数据） | 纯 Rust、单文件、无 C 工具链；大值 ~2x 空间放大 |
+| sqlite 0.37（WAL+synchronous=OFF） | 55.8µs | 479µs | 12.4ms | 10ms | 310MB | 需要 C 工具链；大值读慢 |
+
+结论：选 **redb**，并且按"顶层分区分行 + 只写脏分区"来用，避免 1.3MB 大值写。
+
+### 改法
+
+- 新 crate `crates/dtnext-store`：`parts`（`uid + 0x1f + 分区名` → 分区紧凑 JSON 字节）、`player_meta`（uid → 8B LE base_seq）、
+  `shard_meta`（`snapshot_seq`）、`aux`。WAL 与重放语义完全不变，只替换"快照载体"。
+- `dtnext-state` 增加持久化脏位（`persist_dirty`，与 delta 脏位分离）与 `take_persist_partitions` / `take_full_partitions` /
+  `storage_bytes` / `from_parts`；`dtnext-shard` 的 `ShardStore` 去掉 snapshot/cold，换 `db: PlayerDb` + `dirty: HashSet<String>` + `full_save`。
+
+### 结果
+
+| 指标 | 旧（snapshot.bin） | 新（state.redb） |
+| --- | --- | --- |
+| 首写 | 1 玩家 / 1,319,846 B blob | 52 分区行 / 1,319,161 B / **13ms** |
+| 增量写（只改 status） | 整玩家 blob 1.32MB | **1 分区 / 53,577 B / 6-13ms** |
+| 淘汰 | 写 cold.log 整玩家 | 脏分区 fsync 进库（Immediate） |
+| 库/文件大小 | snapshot.bin 1.32MB + cold.log | state.redb 2.1MB（1.32MB 状态，写放大到 4.2MB 后重开压回 2.1MB） |
+| syncData p50/p95/max | 12.84 / 42.87 / 64.08 ms | 12.45 / 25.06 / 51.23 ms（快照间隔 0 时） |
+| buyLabor p50/p95/max | 2.09 / 6.95 / 8.22 ms | 2.43 / 4.28 / 11.20 ms（快照间隔 0 时） |
+
+### 验证（真实存档种子、冻结 1760000000、端口 8787、快照间隔 1500ms）
+
+- 干净种子首同步 ap=853 / labor=225 / chars=317 / stages=1922；buyLabor → ap 843；changeSecretary → char_500_noirc。
+- 首个周期快照 `seq=2 players=1 partitions=52 bytes=1319161 elapsed_ms=13`，紧接第二次 `seq=4 players=1 partitions=1 bytes=53577 elapsed_ms=7`。
+- kill -9 后 dump：`tables=["aux","parts","player_meta","shard_meta"]`、`part_rows=52`、`player_meta base_seq=4`、`shard_meta snapshot_seq=4`。
+- 从库重启：ap/secretary/chars/stages 全对；再买 → 立刻 kill -9（未到快照）→ 重启 ap=833（WAL 重放生效）；
+  等一次增量快照后 kill -9 → 重启仍 833，dump base_seq=9 / snapshot_seq=9（快照边界推进正确）。
+- 旧格式迁移：旧二进制生成 snapshot.bin + cold.log → 新二进制启动 `imported legacy snapshot/cold into state store ... players=1`，
+  旧文件删除、状态一致（ap=843）。
+
+### 教训
+
+1. **redb 的 `Durability::None` 不会自己落盘**：文档写明"unless followed by a commit with Durability::Immediate"。
+   全用 None 时机器上没有持久根，重启后连建表都丢（表现为"库文件 1-2MB 但 tables=[]"）。快照收尾必须一次 Immediate 提交。
+2. 落盘顺序 = 先 `flush_durable` 再删旧 WAL；反过来会同时丢掉未 fsync 的提交与被删的 WAL（静默丢档，且日志全绿）。
+3. 快照边界要读库里的 `snapshot_seq`：迁移后旧 snapshot.bin 不存在，base 若只看旧恢复结果是 0，新 WAL 从 0 编号，
+   重启时 `seq < base_seq` 的新记录被当"已覆盖"丢弃，且偶发（取决于是否刚好先触发过一次快照）。
+4. 种子玩家首写必须全量镜像：只写脏分区会让下次 `load_player` 只拿到 1 个分区，其余 51 个分区静默消失。
+5. 空闲分片永不快照：`maybe_snapshot` 原来只在收到请求后调用；分片循环要 `recv_timeout(interval/2)` 轮询，否则静默分片延迟落库。
+6. 验证时先杀干净旧进程：用 `dtnext-legacy.exe` 起的进程名不是 `dtnext`，残留进程占着端口和 log_dir 句柄会让每一轮结果都是假象。

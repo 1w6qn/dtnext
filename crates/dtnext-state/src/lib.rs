@@ -62,6 +62,8 @@ struct Partition {
     whole: bool,
     /// 脏路径（分区内的键路径，如 ["3003"] 或 ["itempack_mod_6", "", "count"]）。
     paths: Vec<Vec<String>>,
+    /// 自上次落库以来被修改（与 delta 脏位分离：delta 每次响应后清空）。
+    persist_dirty: bool,
 }
 
 impl Partition {
@@ -74,6 +76,7 @@ impl Partition {
             dirty: false,
             whole: false,
             paths: Vec::new(),
+            persist_dirty: false,
         }
     }
 
@@ -145,6 +148,22 @@ impl PlayerState {
         }
         Ok(Self {
             parts,
+            index,
+            version: 0,
+            full: None,
+        })
+    }
+
+    /// 从分区行（状态库读出的 (分区名, 分区字节)）重建状态。
+    pub fn from_parts(parts: Vec<(String, Vec<u8>)>) -> Result<Self> {
+        let mut list = Vec::with_capacity(parts.len());
+        let mut index = HashMap::with_capacity(parts.len());
+        for (key, bytes) in parts {
+            index.insert(key.clone(), list.len());
+            list.push(Partition::new(key, Some(Raw::Owned(bytes))));
+        }
+        Ok(Self {
+            parts: list,
             index,
             version: 0,
             full: None,
@@ -313,6 +332,58 @@ impl PlayerState {
             .filter(|part| part.dirty)
             .map(|part| part.key.as_str())
             .collect()
+    }
+
+    /// 自上次落库以来被修改的分区（编码后的紧凑 JSON 字节）；读取即清持久化脏位。
+    ///
+    /// 与 delta 脏位相互独立：delta 每次响应后清空，快照/淘汰仍要知道哪些分区需要写库。
+    pub fn take_persist_partitions(&mut self) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        for part in &mut self.parts {
+            if part.persist_dirty {
+                out.push((part.key.clone(), part.encoded()));
+                part.persist_dirty = false;
+            }
+        }
+        out
+    }
+
+    /// 仍有未落库分区的分区名（诊断/日志用）。
+    pub fn persist_dirty_partitions(&self) -> Vec<&str> {
+        self.parts
+            .iter()
+            .filter(|part| part.persist_dirty)
+            .map(|part| part.key.as_str())
+            .collect()
+    }
+
+    /// 全部分区的编码字节（落库首写/迁移用）；读取即清所有持久化脏位。
+    ///
+    /// 玩家第一次从种子构造时状态库里还没有基线，只写「改过的分区」会丢失其余分区，
+    /// 因此首写要走全量镜像；之后再退化为增量写。
+    pub fn take_full_partitions(&mut self) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::with_capacity(self.parts.len());
+        for part in &mut self.parts {
+            out.push((part.key.clone(), part.encoded()));
+            part.persist_dirty = false;
+        }
+        out
+    }
+
+    /// 全量内部字节（含仅服务端字段；落库/迁移用，不发客户端）。
+    pub fn storage_bytes(&mut self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64);
+        out.push(b'{');
+        for (n, part) in self.parts.iter().enumerate() {
+            if n > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(&part.key_json);
+            out.push(b':');
+            part.write_into(&mut out);
+        }
+        out.push(b'}');
+        out
     }
 
     /// 旧实现行为：syncData 前把 pushFlags.status 置为响应 ts（客户端战斗加密 key）。
@@ -524,6 +595,7 @@ impl PlayerState {
         if advanced > 0 || recovered > 0 {
             let part = &mut self.parts[idx];
             part.dirty = true;
+            part.persist_dirty = true;
             part.paths.append(&mut dirty);
             self.full = None;
             self.version += 1;
@@ -555,6 +627,7 @@ impl PlayerState {
         if changed {
             let part = &mut self.parts[idx];
             part.dirty = true;
+            part.persist_dirty = true;
             if !whole {
                 part.paths.push(vec![
                     String::from("chars"),
@@ -606,6 +679,7 @@ impl PlayerState {
         if changed {
             let part = &mut self.parts[idx];
             part.dirty = true;
+            part.persist_dirty = true;
             if !whole {
                 part.paths.push(vec![
                     String::from("chars"),
@@ -702,6 +776,7 @@ impl PlayerState {
         };
         let part = &mut self.parts[idx];
         part.dirty = true;
+        part.persist_dirty = true;
         part.whole = true;
         self.full = None;
         true
@@ -713,6 +788,7 @@ impl PlayerState {
     fn mark_dirty(&mut self, idx: usize, segments: &[&str]) {
         let part = &mut self.parts[idx];
         part.dirty = true;
+        part.persist_dirty = true;
         if segments.is_empty() {
             part.whole = true;
         } else if !part.whole {
@@ -757,3 +833,17 @@ const MINIMAL_SAVE: &str = r#"{
   "homeTheme": { "selected": "default", "themes": {} },
   "background": { "selected": "bg_black", "bgs": {} }
 }"#;
+
+/// 把一份完整 user JSON（种子/旧快照/cold blob）拆成 (分区名, 分区字节)。
+pub fn split_save_parts(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    let split = split_top_object(bytes).map_err(|err| anyhow!("split save json: {err}"))?;
+    let mut out = Vec::with_capacity(split.len());
+    for part in split {
+        let data = match part.data {
+            SplitData::Slice(range) => bytes[range].to_vec(),
+            SplitData::Owned(data) => data,
+        };
+        out.push((part.key, data));
+    }
+    Ok(out)
+}

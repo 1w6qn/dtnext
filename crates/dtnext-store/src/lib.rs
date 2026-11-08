@@ -1,0 +1,281 @@
+//! 玩家状态存储（M3）：redb 嵌入式数据库。
+//!
+//! 设计目标（对应 docs/design.md §12 存储层）：
+//! - 单文件、无服务进程、纯 Rust（不引入 C 工具链与额外二进制）；
+//! - 一个分片一个库（`<log_dir>/shard-<id>/state.redb`），进程内单写者；
+//! - 玩家状态按**顶层分区**分行存储：key = `uid\x1f<分区名>`，value = 分区紧凑 JSON 字节；
+//!   快照/淘汰只写被改过的分区（dungeon 263KB 而非整玩家 1.3MB）；
+//! - 每玩家一行 meta（base_seq）：记录该玩家状态已覆盖到的 WAL 序号，物化时只重放
+//!   seq >= base_seq 的尾记录（与旧 cold.log 的 base_seq 语义一致）；
+//! - `aux` 表承载非玩家状态（订单/社交/邮件等由文件迁移来的数据）；
+//! - `meta` 表承载分片级元数据（last snapshot seq 等）。
+//!
+//! 一致性与旧实现对齐：写入事务用 `Durability::None`（只保证事务原子性，不 fsync），
+//! 与 `persist::WalWriter` 的「append 只 flush 不 fsync、kill -9 依赖页缓存」同一语义。
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
+
+/// 每个分片目录下的数据库文件名。
+pub const PLAYER_DB_FILE: &str = "state.redb";
+
+/// 分区行：key = "<uid>\x1f<分区名>"。
+const PARTS: TableDefinition<&str, &[u8]> = TableDefinition::new("parts");
+/// 玩家元数据行：value = 8 字节 LE base_seq。
+const PLAYER_META: TableDefinition<&str, &[u8]> = TableDefinition::new("player_meta");
+/// 分片级元数据（"snapshot_seq" 等）。
+const SHARD_META: TableDefinition<&str, &[u8]> = TableDefinition::new("shard_meta");
+/// 非玩家数据（订单/社交/邮件…）。
+const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
+
+const SEP: u8 = 0x1f;
+
+fn part_key(uid: &str, partition: &str) -> String {
+    let mut key = String::with_capacity(uid.len() + 1 + partition.len());
+    key.push_str(uid);
+    key.push(SEP as char);
+    key.push_str(partition);
+    key
+}
+
+fn uid_prefix(uid: &str) -> String {
+    let mut key = String::with_capacity(uid.len() + 1);
+    key.push_str(uid);
+    key.push(SEP as char);
+    key
+}
+
+fn seq_bytes(seq: u64) -> [u8; 8] {
+    seq.to_le_bytes()
+}
+
+/// 一个分片的嵌入式状态库。
+pub struct Store {
+    db: Database,
+}
+
+impl Store {
+    /// 打开（不存在则创建）一个分片库；`cache_bytes` 是 redb 页缓存上限。
+    pub fn open(path: &Path, cache_bytes: usize) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create store dir {}", parent.display()))?;
+        }
+        let mut builder = redb::Builder::new();
+        builder.set_cache_size(cache_bytes.max(1024 * 1024));
+        let db = builder
+            .create(path)
+            .with_context(|| format!("open player database {}", path.display()))?;
+        // 建表（redb 首次写事务里 open_table 即创建）。
+        let mut txn = db.begin_write()?;
+        txn.set_durability(Durability::None)?;
+        {
+            let _ = txn.open_table(PARTS)?;
+            let _ = txn.open_table(PLAYER_META)?;
+            let _ = txn.open_table(SHARD_META)?;
+            let _ = txn.open_table(AUX)?;
+        }
+        txn.commit()?;
+        Ok(Self { db })
+    }
+
+    /// 读一个玩家的全部分区行；返回 (base_seq, [(分区名, 分区字节)])。
+    /// 该玩家不在库中时返回 None（调用方回退到种子）。
+    pub fn load_player(&self, uid: &str) -> Result<Option<(u64, Vec<(String, Vec<u8>)>)>> {
+        let txn = self.db.begin_read()?;
+        let meta = txn.open_table(PLAYER_META)?;
+        let base_seq = match meta.get(uid)? {
+            Some(guard) => {
+                let bytes = guard.value();
+                if bytes.len() < 8 {
+                    return Ok(None);
+                }
+                u64::from_le_bytes(bytes[..8].try_into().expect("8-byte seq"))
+            }
+            None => return Ok(None),
+        };
+        drop(meta);
+        let parts = txn.open_table(PARTS)?;
+        let prefix = uid_prefix(uid);
+        let mut out = Vec::new();
+        for item in parts.range::<&str>(prefix.as_str()..)? {
+            let (key, value) = item?;
+            let key = key.value();
+            let Some(rest) = key.strip_prefix(prefix.as_str()) else {
+                break;
+            };
+            out.push((rest.to_string(), value.value().to_vec()));
+        }
+        Ok(Some((base_seq, out)))
+    }
+
+    /// 写一个玩家的若干分区行并更新 base_seq（单事务、Durability::None）。
+    pub fn save_player(
+        &self,
+        uid: &str,
+        base_seq: u64,
+        parts: &[(String, Vec<u8>)],
+        removed: &[String],
+    ) -> Result<()> {
+        self.save_player_with(uid, base_seq, parts, removed, Durability::None)
+    }
+
+    /// 同 [`Self::save_player`]，但提交后立即 fsync（淘汰玩家时用，避免 WAL 回收后丢状态）。
+    pub fn save_player_durable(
+        &self,
+        uid: &str,
+        base_seq: u64,
+        parts: &[(String, Vec<u8>)],
+        removed: &[String],
+    ) -> Result<()> {
+        self.save_player_with(uid, base_seq, parts, removed, Durability::Immediate)
+    }
+
+    fn save_player_with(
+        &self,
+        uid: &str,
+        base_seq: u64,
+        parts: &[(String, Vec<u8>)],
+        removed: &[String],
+        durability: Durability,
+    ) -> Result<()> {
+        if parts.is_empty() && removed.is_empty() {
+            return Ok(());
+        }
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(durability)?;
+        {
+            let mut table = txn.open_table(PARTS)?;
+            for (name, bytes) in parts {
+                table.insert(part_key(uid, name).as_str(), bytes.as_slice())?;
+            }
+            for name in removed {
+                table.remove(part_key(uid, name).as_str())?;
+            }
+        }
+        {
+            let mut meta = txn.open_table(PLAYER_META)?;
+            meta.insert(uid, seq_bytes(base_seq).as_slice())?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 提交一个事务并强制持久化（Durability::Immediate）。
+    ///
+    /// redb 的 `Durability::None` 提交只在后续出现 Immediate 提交时才会真正落盘，
+    /// 因此快照流程必须在对齐 WAL 之前调用本方法；它会顺带把 `snapshot_seq` 写进
+    /// 分片元数据表。
+    pub fn flush_durable(&self, snapshot_seq: u64) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::Immediate)?;
+        {
+            let mut table = txn.open_table(SHARD_META)?;
+            table.insert("snapshot_seq", seq_bytes(snapshot_seq).as_slice())?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 尝试压缩库文件（回收空闲页；只会缩小文件，不改数据）。
+    pub fn compact(&mut self) -> Result<bool> {
+        Ok(self.db.compact()?)
+    }
+
+    /// 删除一个玩家的全部行。
+    pub fn remove_player(&self, uid: &str) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::None)?;
+        {
+            let mut parts = txn.open_table(PARTS)?;
+            let prefix = uid_prefix(uid);
+            let keys: Vec<String> = parts
+                .range::<&str>(prefix.as_str()..)?
+                .map(|item| item.map(|(key, _)| key.value().to_string()))
+                .collect::<std::result::Result<_, _>>()?;
+            for key in keys {
+                parts.remove(key.as_str())?;
+            }
+        }
+        {
+            let mut meta = txn.open_table(PLAYER_META)?;
+            meta.remove(uid)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 分片级元数据读取。
+    pub fn meta_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(SHARD_META)?;
+        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
+    }
+
+    /// 分片级元数据写入。
+    pub fn meta_set(&self, key: &str, value: &[u8]) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::None)?;
+        {
+            let mut table = txn.open_table(SHARD_META)?;
+            table.insert(key, value)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 非玩家数据读取。
+    pub fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(AUX)?;
+        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
+    }
+
+    /// 非玩家数据写入。
+    pub fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::None)?;
+        {
+            let mut table = txn.open_table(AUX)?;
+            table.insert(key, value)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 非玩家数据删除。
+    pub fn aux_remove(&self, key: &str) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::None)?;
+        {
+            let mut table = txn.open_table(AUX)?;
+            table.remove(key)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 按前缀枚举非玩家数据（如 "pay:"、"social:"）。
+    pub fn aux_scan(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(AUX)?;
+        let mut out = Vec::new();
+        for item in table.range::<&str>(prefix..)? {
+            let (key, value) = item?;
+            let key = key.value();
+            if !key.starts_with(prefix) {
+                break;
+            }
+            out.push((key.to_string(), value.value().to_vec()));
+        }
+        Ok(out)
+    }
+}
+
+/// 从序列化字节读 8 字节 LE 序号（供调用方读 meta 行时复用）。
+pub fn decode_seq(bytes: &[u8]) -> Option<u64> {
+    let raw: [u8; 8] = bytes.get(..8)?.try_into().ok()?;
+    Some(u64::from_le_bytes(raw))
+}

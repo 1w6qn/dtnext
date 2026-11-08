@@ -219,9 +219,12 @@ const WAL_HEADER_LEN: usize = 4 + 8 + 8 + 2;
 const WAL_TAIL_LEN: usize = 2 + 4 + 4;
 const COLD_HEADER_LEN: u64 = 4 + 8 + 2;
 
+#[allow(dead_code)]
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+#[allow(dead_code)]
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
+#[allow(dead_code)]
 fn fnv1a_add(mut hash: u64, bytes: &[u8]) -> u64 {
     for &byte in bytes {
         hash ^= u64::from(byte);
@@ -430,6 +433,8 @@ pub struct Snapshot {
     file: File,
     pub seq: u64,
     pub shard_id: u32,
+    /// 旧快照写入器使用的玩家集合 hash（保留字段以兼容旧文件解析）。
+    #[allow(dead_code)]
     pub hash: u64,
     pub created_ts: i64,
     pub players: HashMap<String, SnapshotEntry>,
@@ -524,6 +529,10 @@ impl Snapshot {
 }
 
 /// 流式快照写入器：先写 blob 区，再写索引与 footer，最后 tmp + rename。
+///
+/// M3 起玩家状态改由 `dtnext_store`（redb）保存；本写入器只保留给旧快照格式的
+/// 兼容/迁移代码，不再参与运行时写路径。
+#[allow(dead_code)]
 pub struct SnapshotWriter {
     shard_id: u32,
     seq: u64,
@@ -535,6 +544,7 @@ pub struct SnapshotWriter {
     hash: u64,
 }
 
+#[allow(dead_code)]
 impl SnapshotWriter {
     pub fn create(dir: &Path, shard_id: u32, seq: u64) -> Result<Self> {
         fs::create_dir_all(dir)?;
@@ -714,6 +724,9 @@ impl ColdStore {
     }
 
     /// 追加一个被淘汰玩家的状态；base_seq = 淘汰时 WAL 的下一个序号。
+    ///
+    /// M3 起淘汰走状态库分区行；本方法只保留给旧 cold.log 的兼容代码。
+    #[allow(dead_code)]
     pub fn append(&mut self, uid: &str, base_seq: u64, blob: &[u8]) -> Result<()> {
         let uid_bytes = uid.as_bytes();
         let mut frame = Vec::with_capacity((COLD_HEADER_LEN as usize) + uid_bytes.len() + 8 + blob.len());
@@ -866,6 +879,7 @@ pub fn recover(dir: &Path, shard_id: u32) -> Result<Recovery> {
 }
 
 /// 排序后的玩家 uid 集合（快照写入顺序 = hash 计算顺序）。
+#[allow(dead_code)]
 pub fn snapshot_uids(
     players: impl Iterator<Item = String>,
     pending: impl Iterator<Item = String>,

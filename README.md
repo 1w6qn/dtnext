@@ -22,8 +22,9 @@ share-nothing 分片（每核独占玩家状态、热路径无锁）+ 客户端�
     crates/
       dtnext-core/              # 配置、时钟、错误、server_time 响应构造
       dtnext-net/               # HTTP/1.1 reactor + 鉴权 + 路由（契约表驱动）
-      dtnext-shard/             # 分片运行时（每分片线程、请求/回执、WAL/快照、building tick/制造结算）
-      dtnext-state/             # 分区原始字节 + 惰性类型化槽（slots）+ 脏路径 delta + 全量缓存
+      dtnext-shard/             # 分片运行时（每分片线程、请求/回执、WAL/redb 状态快照、building tick/制造结算）
+      dtnext-state/             # 分区原始字节 + 惰性类型化槽（slots）+ 脏路径 delta + 全量缓存（含持久化脏位）
+      dtnext-store/             # redb 状态库（按顶层分区分行 + 快照边界 + 旧格式迁移）
       dtnext-data/              # mmap 内容包 + 索引 + FlatBuffers 记录解码（schema 驱动）
       dtnext-rules/             # 业务规则（纯函数：表 + 状态 → 变更/错误；useItem、制造配方累计/结算）
       dtnext-contract/          # 端点契约表（contract-gen 生成）
@@ -177,12 +178,12 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
 
 分片从"每片一个玩家"升级为"每片多个玩家"：分片线程内是 `HashMap<uid, PlayerWorker>`，按 uid 哈希路由，
 首次访问按需从种子模板加载（种子存档字节对每个玩家独立解析，状态互不共享），超过 `max_players_per_shard`
-按 LRU 淘汰并打 `evict player state` 警告；淘汰前状态会先追加进 `cold.log`，下次访问原样回读（不丢改动）。
+按 LRU 淘汰并打 `evict player state` 警告；淘汰前把脏分区 fsync 进 `state.redb`，下次访问原样回读（不丢改动）。
 崩溃恢复由 WAL 重放 + 周期快照完成（见下节）。
 
     # config/dtnext.toml
     auth_mode = "dev"                # single（默认，旧行为）| dev（token 即 uid，便于多账号压测）
-    max_players_per_shard = 512      # 每分片内存中玩家上限（淘汰状态进 cold.log，可恢复）
+    max_players_per_shard = 512      # 每分片内存中玩家上限（淘汰状态进 state.redb，可恢复）
     snapshot_interval_ms = 60000     # 周期快照间隔；0 = 只在优雅关停时写快照
     dev_secret = "1"
 
@@ -192,16 +193,15 @@ Explorer 用 ShellExecute 启动低完整性 exe 时就会弹这个“无法验�
     # => {"result":0,"uid":"alice","secret":"1",...}；非法 token => {"result":3}
 
 alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 个 uid 触发分片内 LRU 淘汰、
-`shard-<id>/wal-*.log` 含 alice/bob 与 DTL2 magic、`cold.log` 非空、server 输出含 eviction 警告。
+`shard-<id>/wal-*.log` 含 alice/bob 与 DTL2 magic、`state.redb` 含两个 uid 的分区行、server 输出含 eviction 警告。
 
-### 持久化：WAL 重放 + 周期快照 + 冷存储
+### 持久化：WAL 重放 + redb 状态库（M3）
 
-每分片一个目录（旧的扁平 `log_dir/shard-<id>.log` 已废弃）：
+每分片一个目录：
 
     shard-<id>/
-      wal-<first_seq>.log   # DTL2 追加帧，记录 seq >= 文件名里的 first_seq
-      snapshot.bin          # DTSF 快照；seq=S 表示覆盖所有 seq<S 的记录
-      cold.log              # LRU 淘汰玩家的 DTC1 帧（base_seq + 状态 blob）
+      wal-<first_seq>.log   # DTL2 追加帧，记录 seq >= 文件名里的 first_seq（意图日志）
+      state.redb            # redb 4 嵌入式库：玩家状态按顶层分区分行
 
 **DTL2（每请求先写 WAL 再改内存状态）**
 
@@ -211,22 +211,26 @@ alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 �
   `op=3 building/sync`：时间线 tick（payload 空，重放幂等）；`op=4 settleManufacture`：执行前写 `{"roomSlotIdList","supplement"}` JSON。
 - 重放时把记录交给同一份规则代码执行；错误按"该请求原本未生效"告警跳过（规则先校验后扣减）。
 
-**DTSF（快照）**：blob 区 + 索引 + 48B footer；启动只读 footer 与索引、玩家 blob 懒加载，所以恢复不会解析全部存档。
+**redb 状态库（state.redb）**
 
-    footer = "DTSF"(4B) | index_offset:u64 | player_count:u32 | shard_id:u32 | seq:u64 | created_ts:i64 | hash:u64 | index_crc:u32
-    entry  = uid_len:u16 | uid | offset:u64 | len:u32 | crc:u32
-    hash   = FNV-1a64(按 uid 排序的 uid_len|uid|blob_len|blob)
-
-写序：`snapshot.bin.tmp` → `sync_all` → rename；写完后删除完全被覆盖的旧 wal，并从快照序号开新 wal。
-恢复顺序：读快照索引与 cold.log 帧头 → 扫描全部 wal 只保留 `seq >= 快照序号` 的记录、按 uid 分组进内存 pending →
-玩家首次访问时按 `cold.log > 快照 > 种子` 物化，再按 seq 重放自己的 pending，最后清 delta。
-
-- 崩溃语义：通道关闭/进程被杀只 flush 并关 WAL、不写快照，靠上面的重放恢复（`drop(router)` 模拟 kill -9）；
-  优雅关停才写最终快照。覆盖场景见 `crates/dtnext-shard/tests/recovery.rs`（纯 WAL、快照+尾部、LRU 冷存储、优雅关停）。
-- 目前 WAL 每请求 flush 但不 fsync：进程崩溃不丢，机器断电可能丢最后若干条（后续按需加 group commit / fsync 策略）。
-- `snapshot_interval_ms=0` 关闭周期快照，只在优雅关停时写。
-- 快照 footer 的 `created_ts` / 启动日志里的时间戳是 wall clock（诊断用），不参与业务时间；`frozen_time` 只影响玩家可见逻辑。
-- `snapshot.bin` 若存在但校验失败（magic/crc/footer 不对），启动直接报错而不是忽略——旧 WAL 在写快照时已删，忽略等于静默丢状态。
+- 一个分片一个库；4 张表：`parts`（key = `uid + 0x1f + 分区名`，value = 分区紧凑 JSON 字节）、`player_meta`（uid → 8B LE base_seq）、
+  `shard_meta`（`snapshot_seq`）、`aux`（非玩家数据的预留位）。`redb = "4"`（纯 Rust、单文件、无 C 工具链）。
+- 快照/淘汰只写**被改过的分区**（dungeon 263KB 而非整玩家 1.32MB）；玩家第一次从种子构造时还没有基线，首写落全量分区镜像，
+  之后退化为增量。实测：首写 52 分区 / 1,319,161B / 13ms，之后写 1 个 status 分区 / 53,577B / 6-13ms。
+- 一致性：
+  - `save_player` 用 `Durability::None`（只保证事务原子性、不 fsync，和旧 WAL 同一语义）；快照收尾用一次
+    `flush_durable`（Immediate 提交 + 写 `snapshot_seq`）把整批提交真正落盘，然后才删旧 WAL——否则 kill -9 会
+    同时丢掉未 fsync 的提交和已删除的 WAL。
+  - **快照边界以库里的 `snapshot_seq` 为准**：启动时 `base = max(WAL 恢复出的旧快照序号, state.redb 的 snapshot_seq)`，
+    只把 `seq >= base` 的记录放进 pending，并按 `base` 起新 WAL。否则重启后新记录序号会小于 base_seq 而被当成"已覆盖"丢掉。
+  - 物化顺序：`state.redb 分区行 > 种子`，再按 seq 重放该玩家 `seq >= base_seq` 的尾部记录，最后清 delta 脏位（保留持久化脏位）。
+  - 快照按请求/空闲轮询触发：`recv_timeout(snapshot_interval_ms/2)`，空闲分片也会按周期落库（否则静默分片永不快照）。
+  - 优雅关停写最终快照后调用 `compact()` 回收空闲页；kill -9 后再打开时 redb 自己会做恢复/压缩（实测 4.2MB → 2.1MB）。
+- 旧格式迁移：启动时若发现 `snapshot.bin` / `cold.log`，把每个玩家拆成顶层分区行导入 `state.redb`（快照玩家 base_seq = 快照 seq，
+  cold 玩家保留自己的 base_seq），`flush_durable` 落盘后才删除旧文件。日志 `imported legacy snapshot/cold into state store`。
+- 崩溃语义：通道关闭/进程被杀只 flush 并关 WAL、不写快照，靠 WAL 重放 + 上次快照恢复；优雅关停才写最终状态。
+- `snapshot_interval_ms=0` 关闭周期快照（仍靠 WAL 重放，只在优雅关停时落库）。
+- `snapshot.bin` 的旧解析器仍保留在 `persist.rs`（仅供迁移与兼容旧文件），新写入路径不再产生它。
 - 重放 = 用记录里的"请求意图"重新执行规则：当前规则无随机发放，所以可确定重放；将来若引入随机（掉落/抽卡），
   必须改成记录"结果 delta"或把随机源写进 payload，否则回放会分叉。
 
@@ -254,6 +258,32 @@ alice/bob 状态隔离（useItem 只扣自己）、双人空 delta、401、40 �
 hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatus/syncPushMessage 不读 body，
 复用连接的客户端会偶发 "connection closed"。现在所有 POST 先统一读完 body 再分发（401 分支也一样），
 并有 `crates/dtnext-net/tests/keep_alive.rs` 回归（头体分两段发送 + 同一连接连续 6 个请求）。
+
+## M3：状态库迁移（redb）
+
+把玩家状态持久化从"snapshot.bin 全量快照 + cold.log 冷存"迁到 redb 嵌入式库（详见上面「持久化」小节）：
+
+- 选型对比（Windows 本机、每事务 1 行、Durability::None / sqlite WAL+synchronous=OFF）：
+  redb 2KB 写 17.8µs、64KB 512µs、1.3MB 4.7ms、读 1.3MB 0.75ms；sqlite 55.8µs / 479µs / 12.4ms、读 1.3MB 10ms。
+  redb 纯 Rust、单文件、读快，代价是大值写有 ~2x 空间放大 → 设计成"按顶层分区分行、只写改过的分区"。
+- 收益：一次快照从"每玩家 1.32MB 全量 blob"降到"每个脏分区一行"（dungeon 263KB；普通写只碰 status 53KB），
+  且不再需要独立的 cold.log 文件（淘汰直接落库）。
+- 关键修复（运行时验证中暴露）：
+  1. `Durability::None` 提交在 redb 里**不会自己落盘**，必须靠后续 Immediate 提交触发 → 快照收尾加 `flush_durable`，
+     且必须排在"删旧 WAL"之前；否则 kill -9 后库回到旧状态而 WAL 已被删 = 静默丢档。
+  2. 首次落库要写**全量分区镜像**：种子玩家只写脏分区会把其余 51 个分区丢掉。
+  3. 快照边界要从 `state.redb` 的 `snapshot_seq` 读，不能只看旧 snapshot.bin（迁移后已不存在）；
+     否则新 WAL 从 0 编号，`seq < base_seq` 的记录在下次启动被当成已覆盖而丢弃。
+  4. 空闲分片不会收到请求，`maybe_snapshot` 永不触发 → 分片循环改 `recv_timeout(interval/2)` 轮询。
+- 验证（真实存档种子、冻结 1760000000、端口 8787、快照间隔 1500ms）：
+  - 首写 52 分区 / 1,319,161B / 13ms；增量写 1 分区 / 53,577B / 6-13ms；库文件 2.1MB（1.32MB 状态，写入放大随快照次数升到 4.2MB，
+    重新打开时 redb 自动压缩回 2.1MB，优雅关停也会 `compact()`）。
+  - kill -9 后直接从 `state.redb` 重启：status.ap=843、secretary、317 干员、1922 关卡全部一致；
+    再买一次理智并**立刻** kill -9（未到快照）→ 重启后 ap=833（走 WAL 重放）；再等一次增量快照后 kill -9 → 重启仍 ap=833。
+  - 旧格式迁移：用旧持久化二进制生成 snapshot.bin(1,319,846B)+cold.log → 新二进制启动日志
+    `imported legacy snapshot/cold into state store ... players=1`、旧文件被删、状态一致。
+  - 延迟（release，回环 HTTP）：快照间隔 1500ms 时 syncData p50 12.84 / p95 42.87ms、buyLabor 2.09 / 6.95ms；
+    关闭周期快照时 12.45 / 25.06ms、2.43 / 4.28ms（差异在噪声带内，单次快照 6-13ms 落在低频后台路径）。
 
 ## M2：building 模块（第一 … 第十三切片：sync + 生产累计 + 制造结算 + 被动结算 + 干员派驻 + 批量换班 + 换配方 + 建造房间 + 房间生命周期 + 批量休息 + 预设队列使用 + 预设队列增删改 + 基建设置）
 
