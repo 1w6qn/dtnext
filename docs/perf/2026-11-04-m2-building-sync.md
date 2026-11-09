@@ -5113,3 +5113,67 @@ building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致；重放后 L1 
 4. 测试种子必须降满级房间才能覆盖拒绝路径：真实存档三台制造站都是 L3，直接跑只会全绿通过，
    拒绝分支永远测不到。
 5. 验证「曾达等级」要设计「升满再降回」的序列 + 重启重放两步：只看升到 L3 后的接受无法区分是读当前等级还是读历史等级。
+
+
+## 第九十一切片：会客室线索搜集速度与定时产出
+
+### 1. 动机
+
+`docs/audit/building.md` DEV-7：会客室线索固定每日 1 条，等级/干员/宿舍氛围/后勤技能都不参与；
+`getDailyClue` 写入的 `room.dailyReward` 也永不清空。真实存档 `dailyReward=null` 且有 8 张自有线索，
+是「官方每日边界会重置」的直接证据。
+
+### 2. 口径与数据
+
+| 项 | 来源 | 值 |
+| --- | --- | --- |
+| 单份耗时 | `CLUE_BASE_SECONDS`（PRTS/参考实现） | 72000 秒（20 小时） |
+| 进度刻度 | `building_data.MeetingData.Phases[0].GatheringSpeed` | 100 |
+| 等级基础效率 | `MEETING_PHASE_EFFICIENCY`（PRTS） | 107% / 109% / 111%（Lv1/2/3） |
+| 宿舍氛围 | PRTS | 总氛围 ≥2000/≥3000/≥4000 → +5/10/15% |
+| 在岗干员 | PRTS | 4/5/6★ +2/4/5%；精一/精二 +8/16%；非涣散 +5% |
+| 后勤技能 | 内容包 buff 描述 | 线索搜集速度提升 X%，同族取最高、按干员加算 |
+| 库存上限/产出信用 | `clue_data` | 10 张 / `OutputBasicBonus=20`；回收 `RecycleBonus=5` |
+
+真实存档会客室 `slot_36`：Lv3、在岗 213（6★ 精一）/160（6★ 精二）、宿舍总氛围 20000，
+两人各带 25% 会客室技能 → 效率 1.11+0.15+0.18+0.26+0.50 = **2.20**，速度 **220**，阈值 **7,200,000** 点。
+
+### 3. 实现
+
+- `clue.rs` 新增 `meeting_speed` / `accrue_meeting` / `MeetingSpeed` / `MeetingAccrual`；
+  基建 tick 调用 `accrue_meeting`（在 `accrue_training` 之后），活路径与 WAL 重放同源。
+- 满库滞留：`while process >= threshold` 时若库存已满则 `process = threshold` 并停止，腾位后下一 tick 立即入库。
+- 每日边界：`dnExt.clue.day` 记录 UTC+8 本地日序号，跨日把 `dailyReward` 置 null；`getDailyClue` 先落边界再判已领/空房/满库。
+- 确定性产出：`make_clue` 的阵营/编号/序列均由 `(uid, now, salt=库存数)` 派生，重放逐字一致。
+- 勋章：`medal_progress::char_rarity` 改读整数枚举 `Rarity`（TIER_1=0…TIER_6=5），与 `UnlockParam` 阈值同为 0 基。
+
+### 4. 验证（真实存档种子 + 冻结 1760000000 + 端口 8821 + snapshot 0）
+
+| 段 | 断言 | 结果 |
+| --- | --- | --- |
+| A 首次 tick | 陈旧 speed 0 → 220；满库进度 6,408,000+3600×220 → 夹到 7,200,000；不产第 11 份；赃 dailyReward 清空；信用 58 不变 | 15/15 |
+| B 重启后操作 | 删 1 张（回收 +5）→ tick 立即产出、进度归零、+20 信用、`hasClues=1`；满库领取被拒；腾位后领取成功 +20、`dailyReward` 变对象；重复领取空增量 | 23/23 |
+| C 再重启 | 纯 WAL 重建后 speed/进度/库存/信用/每日线索逐值一致；空闲 tick 不产出；重复领取仍空增量；dnExt 不下发 | 11/11 |
+
+- kill -9 三次同日志重启（`snapshot_interval_ms=0`）：`pending_records` 3 → 15，stderr 0，恢复后状态逐值一致。
+- `cargo build --workspace --all-targets` 0 warning；`scripts/contract.ps1 -Check` = 310 端点 / 309 覆盖。
+
+### 5. 延迟（release，node fetch ×40）
+
+| 端点 | p50 | p95 | max | 响应 |
+| --- | --- | --- | --- | --- |
+| /account/syncData | 16.66ms | 24.10ms | 24.26ms | 1,312,931B |
+| /building/sync | 2.72ms | 5.21ms | 6.56ms | 191,838B |
+| /building/getDailyClue | 0.96ms | 1.73ms | 2.29ms | 48B |
+
+### 6. 教训
+
+1. 「每日重置」要有独立边界标记：只靠存档字段无法判断今天是否已领，旧实现把 `dailyReward` 当永久标记，
+   玩家第一次领完后再也拿不到每日线索；真实存档的 `null` 就是反证。
+2. `building_ticked_ts` 按秒去重会让同一秒内的第二次 `/building/sync` 不 tick：验证「腾位后立即入库」必须重启进程
+   （新 Worker 的 tick 时间戳归零），或用不同秒的时钟；官服按真实时间推进不受影响。
+3. 产出必须可复现：线索 id/阵营用 `(uid, now, 库存数)` 派生而不是随机数，否则 WAL 重放会生成不同线索、delta 对不上。
+4. 进度单位先对齐再实现：阈值 = 72000 × 100（GatheringSpeed），速度 = 100 × 效率（2.20 → 220）；
+   若把效率当小数直接乘，会差 100 倍。
+5. 先看内容包再信审计：`MeetingData.Phases` 的 `GatheringSpeed` 全是 100，等级效率 107/109/111% 不在内容包里，
+   来自 PRTS/参考实现；把两者混为一谈会算不出真实速率。

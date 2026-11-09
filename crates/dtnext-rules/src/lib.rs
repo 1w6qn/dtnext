@@ -203,11 +203,12 @@ pub use char_growth::{
 pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
 pub use ext::{ext_get, ext_remove, ext_set, migrate as migrate_extensions, EXT};
 pub use clue::{
-    delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue, get_meetingroom_reward,
-    load_clue_constants, put_clue_to_the_board, put_clue_to_the_board_auto, receive_clue_to_stock,
-    send_clue, send_clue_auto, take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants,
-    DailyClueOutcome, DeleteClueOutcome, MeetingRewardOutcome, ReceiveClueOutcome, SendClueOutcome,
-    CLUE_TABLE,
+    accrue_meeting, delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue,
+    get_meetingroom_reward, load_clue_constants, meeting_speed, put_clue_to_the_board,
+    put_clue_to_the_board_auto, receive_clue_to_stock, send_clue, send_clue_auto,
+    take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants, DailyClueOutcome,
+    DeleteClueOutcome, MeetingAccrual, MeetingRewardOutcome, MeetingSpeed, ReceiveClueOutcome,
+    SendClueOutcome, CLUE_BASE_SECONDS, CLUE_TABLE, MEETING_PHASE_EFFICIENCY,
 };
 pub use char_grant::{grant_char, CharGetOutcome, CharPotent};
 pub use recruit::{

@@ -143,11 +143,16 @@
 - 数据：FurnitureData 有 ProcessedByProductPercentage、ProcessedByProductGroup、ProcessedByProductCount（CustomData.Furnitures 2918 条，缺省 30012×2）。
 - 修法：分解时按百分比 roll 副产物；副产物 group 到道具的映射表在包内未直接给出（ProcessedByProductGroup 为枚举/ID），需再查 schema 或在参考实现/Dump 中找映射，映射缺失时先跳过副产物并记「待证」。
 
-### DEV-7 /building/getDailyClue：会客室搜集速度与好友位未参与
-- 现状：clue.rs 每日线索按固定 1 条产出；room_speed.rs:28 对 MEETING 直接 fail-safe 不投影。
-- 数据：MeetingData.BasicSpeedBuff=0.05、Phases[].GatheringSpeed=100、FriendSlotInc=10/20/35（会客室等级 1/2/3）、clue_data.CommunicationDuration=86400。
-- 后果：会客室等级/干员配置对线索产出无影响，社交玩法节奏与官服不同。
-- 修法：getDailyClue 的产出概率/间隔按 GatheringSpeed×会客室效率计算；FriendSlotInc 影响可收线索的好友位上限（当前好友系统缺失，先记录）；精确公式待 prts.wiki 核对（见未验证）。
+### DEV-7 已修（第九十一切片）：会客室搜集速度与定时产出
+- 原问题：clue.rs 每日线索按固定 1 条产出；room.dailyReward 一旦写入永不清；room_speed.rs 对 MEETING 不投影。
+- 修正口径（PRTS《罗德岛基建/会客室》+ 参考实现 clue-speed.ts）：每份 20 小时，进度点 = 秒数 × 速度，
+  阈值 = CLUE_BASE_SECONDS(72000) × GatheringSpeed(100)；速度 = 100 × 效率，效率 = 等级 107/109/111%
+  + 宿舍总氛围档（2000/3000/4000 → 5/10/15%）+ 干员稀有度/精英/非涣散 + 后勤技能（同族取最高、加算）。
+- 实现：accrue_meeting 接入基建 tick（满库第 11 份滞留、腾位后自动入库、每张 +20 信用）；dailyReward 按 UTC+8 4:00
+  日界清空（日序号 dnExt.clue.day）；getDailyClue 先落边界再判已领/空房/满库；产出 id 由 (uid, now, 库存数) 派生以保 WAL 一致。
+- 审计校正：MeetingData.Phases[].GatheringSpeed 实测全为 100（只是刻度），107/109/111 的等级效率不在内容包里，来自 PRTS；
+  训练/招聘类「每间房加一次」的结论不受影响。真实存档 213/160 两人的 25% 技能 → 效率 2.20、速度 220。
+- 剩余（未修）：FriendSlotInc（好友位 10/20/35）需好友/社交图，先记录；hasClues 仍是库存粗粒度推送位。
 
 ### DEV-8 /building/changeDiySolution：不校验家具真实拥有与限制
 - 现状：diy.rs:42-120 直接写 building.diySolution，按家具 Excel Comfort 求和，slot_36 会客室不重算。

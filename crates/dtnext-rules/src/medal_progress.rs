@@ -51,13 +51,13 @@ fn param_num(param: &[String], index: usize, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
-/// 干员稀有度（"TIER_6" → 6）；缺数据返回 0。
+/// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
+///
+/// 注意 Rarity 在内容包里是 **整数枚举**（不是 "TIER_N" 字符串）；勋章
+/// GotChars 模板的 UnlockParam[1] 也是同一 0 基索引（参考实现 rarityToIndex 口径）。
 fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
-    let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
-        return 0;
-    };
-    rec.str("Rarity")
-        .and_then(|raw| raw.trim_start_matches("TIER_").parse::<i64>().ok())
+    pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)
+        .and_then(|rec| rec.i64("Rarity"))
         .unwrap_or(0)
 }
 

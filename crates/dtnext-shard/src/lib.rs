@@ -4567,7 +4567,7 @@ impl ShardWorker {
         let constants = &self.building_constants;
         let trading = &self.trading;
         player
-            .building_sync_response(ts, accept_gzip, formulas, constants, trading)
+            .building_sync_response(ts, accept_gzip, formulas, constants, trading, &self.clue)
             .map_err(anyhow_to_shard)
     }
 
@@ -12687,7 +12687,15 @@ fn apply_record(
         }
         OP_BUILDING_SYNC => {
             // tick 只依赖 (状态, ts)，重放幂等。
-            if let Err(err) = building::tick(state, formulas, constants, trading, record.ts) {
+            if let Err(err) = building::tick(
+                state,
+                formulas,
+                constants,
+                trading,
+                clue,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16452,10 +16460,19 @@ impl PlayerWorker {
         formulas: &HashMap<String, ManufactFormula>,
         constants: &BuildingConstants,
         trading: &TradingConstants,
+        clue: &ClueConstants,
     ) -> Result<ShardReply> {
-
         if self.building_ticked_ts != Some(ts) {
-            building::tick(&mut self.player, formulas, constants, trading, ts)?;
+            let package = self.package.clone();
+            building::tick(
+                &mut self.player,
+                formulas,
+                constants,
+                trading,
+                clue,
+                package.as_deref(),
+                ts,
+            )?;
             self.building_ticked_ts = Some(ts);
         }
         let version = self.player.version();
