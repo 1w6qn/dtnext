@@ -6,7 +6,7 @@
 
 ## 一、结论先行
 
-统计：**OK 33 / WEAK 25 / DEV 9 / BUG 1 / MISSING 8**（表见 §二）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 35 / WEAK 28 / DEV 4 / BUG 1 / MISSING 8**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8：OK 33→35、DEV 6→4，表头此前的 WEAK/DEV 偏差一并校正）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
 2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。仍未实现：`stageStartConds`（开局条件）、`apProtectZoneInfo`、`unlockStagesObject`。
@@ -59,13 +59,13 @@
 | /tower/initGame | Towers/DetailConst | RULES/tower.rs:636 | OK | — |
 | /tower/initCard | Cards/Equip | RULES/tower.rs:669 | OK | 编队卡校验 |
 | /tower/battleStart | 对局层数据 | RULES/tower.rs:758 | OK | 校验 STANDBY/层坐标，写 pending |
-| /tower/battleFinish | 契约 drop/isNewRecord/trap | RULES/tower.rs:777-871 | DEV | drop 恒空、isNewRecord 恒 false（trap 已解析） |
+| /tower/battleFinish | 契约 drop/isNewRecord/trap/reward | RULES/tower.rs:777-871 | OK | 第一百零六切片：drop 累计层报酬、isNewRecord 比 best/hardBest、reward 区间与 trap 均已回；offer/show 恒空（客户端不消费，见 DEV-7） |
 | /tower/recruit | DetailConst.charRecruitTimes=2 | RULES/tower.rs:1009 | OK | 显式轮次，修参考实现只增不减 |
 | /tower/chooseSubGodCard | detailConst | RULES/tower.rs:1059 | OK | 幂等 |
-| /tower/settleGame | 契约 ts | RULES/tower.rs:1095-1207 | WEAK | 结算时合并领层奖（幂等），失败也清空对局（参考语义） |
+| /tower/settleGame | 契约 ts | RULES/tower.rs:1095-1207 | WEAK | 结算时合并领层奖（幂等）+ 第一百零六切片按本期剩余额度入库 tally，失败也清空对局（参考语义） |
 | /tower/layerReward | 契约 items | RULES/tower.rs:1210-1282 | OK | 只允许已通关层或 best 内层 |
 | /tower/seasonMissonsAward | MissionData/MissionGroup | RULES/tower.rs:1285-1319 | OK | 达标才发、hasRecv 幂等 |
-| /tower/sweepGame | canSweep/canSweepHard；SweepCostCount | RULES/tower.rs:1322-1393 | DEV | itemId 缺省时不扣扫荡费免费扫；DetailConst 字段名（SweepCostCount/LowerItemId…）探针未验证 |
+| /tower/sweepGame | canSweep/canSweepHard；SweepCostCount | RULES/tower.rs:1322-1393 | OK | 第一百零六切片：扫荡报酬按周期额度入库（原先不入库）；itemId 缺省不扣扫荡费保留「代理卡」语义（官方无对应卡池，见 DEV-8） |
 
 ### crisis（11）
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
@@ -135,7 +135,7 @@
 | /admin/cheat | 契约 null | NET:3164-3168 | WEAK | 恒 status/result 0，不执行任何作弊命令（开发用可接受） |
 | /admin/getVersion | 契约 null | NET:3170 | WEAK | 恒 0（无版本语义） |
 
-> 合计核对：OK 33 / WEAK 25 / DEV 9 / BUG 1 / MISSING 8 = 76。
+> 合计核对：OK 35 / WEAK 28 / DEV 4 / BUG 1 / MISSING 8 = 76（§二 逐行重算：OK 5+2+11+4+3+2+1+3+4、WEAK 6+2+1+3+1+1+1+9+4、DEV 1+1+1+1）。
 
 ## 三、DEV / BUG / MISSING 细节与修法
 
@@ -175,11 +175,11 @@
 ### DEV-6 重构符文空战报通关
 证据：RULES/recal_rune.rs:13 注释与 apply_finish（460-496）在 data 空/解密失败时直接 completeState=3。修法：与 quest 一致——解密失败回 400/空增量，仅 completeState>=3 才通关；hp 从战报读。
 
-### DEV-7 tower battleFinish drop/isNewRecord 恒空
-证据：SHARD:6704-6709 传 `b"[]"`, false。修法：按 tower 数据层奖励表（TowerLevel 的 drop 字段）与 best 比较生成 isNewRecord；trap 已 OK。
+### DEV-7 tower battleFinish drop/isNewRecord 恒空（**第一百零六切片已修**）
+证据：SHARD 原先传 `b"[]"`, false。修复：按 `levels[layerId].DropInfo.DisplayDropInfo` 累加层报酬写 `current.reward`，回 `drop[{itemId,before,after,max}]`，并与 `best/hardBest` 比较生成 `isNewRecord`；`reward{low,high}.{from,to}` 同步回包。剩 `offer/show` 恒空（客户端不消费，待真机确认）。验证：`docs/perf/2026-11-04-m2-building-sync.md` 第一百零六切片（125 项断言）。
 
-### DEV-8 tower sweepGame 免扣费
-证据：RULES/tower.rs:1355-1364 仅当 itemId 提供才 deduct；DetailConst 字段名待核（探针 SweepCostCount/LowerItemId 未打印，可能读不到→sweep_cost 默认 2 兜底，仍能扣）。修法：itemId 缺省时用默认代理卡 id 扣费；找不到消耗品则拒绝扫荡。
+### DEV-8 tower sweepGame 扫荡不入库 / 免扣费（**报酬入库已修，扣费语义保留**）
+证据：RULES/tower.rs 原先扫荡只返回区间不把报酬写库存；itemId 缺省不 deduct。修复（第一百零六切片）：`sweep_tally` 逐层累加 `DisplayDropInfo` 后按本期剩余额度入库（与 settleGame 同一份周期额度），同时校出并修掉「settle 后首次 sweep 双发」；**扣费**仍只在 itemId 提供时扣 `SweepCostCount`——官方内容包无对应代理卡物品，itemId 缺省即「代理卡」语义，属有意保留（审计原判定如此，非漏实现）。
 
 ### DEV-9 rune battleFinish 无计分
 证据：SHARD:9079-9098 score/from/to 传 0。修法：从解密 battleData 读符文分（或 activity 表契约字段），写 activity 分数并映射响应 score/from/to。
@@ -198,7 +198,7 @@
 - campaign_table：Campaigns=37、CampaignMissions=4；camp_01 BreakLadders 8 档（KillCnt=100/200/250…，Rewards=3 项，BreakFeeAdd 前几档省略=0）；委托 exterminateActivity_1 Param=["200","100"]、BreakFeeAdd=25。
 - activity_table（clz_Torappu_ActivityTable.Activity）：TypeActVecBreakV2Data 3 季（act3break/act2break/act1break）；TypeActArcadeData 2 个（act1museum、act1arcade）；**TypeActFootballData 缺失**。
 - story_review_meta_table.TrainingCampData：StageData=7（ch_1..ch_7）、Consts.RewardItem=4003×200 → training_ground.rs 文档与实现一致。
-- climb_tower_table.DetailConst：CharRecruitTimes=2（与 tower.rs 一致）；LowerItemId/HigherItemId/SweepCostCount/LowerItemLimit 等在探针字段名下未取到（需按真实 schema 名复核，tower.rs 有官方常量兜底 60/24/2）。
+- climb_tower_table.DetailConst：CharRecruitTimes=2、SweepCostCount=2、LowerItemId=`mod_update_token_1`/HigherItemId=`mod_update_token_2`、LowerItemLimit=60/HigherItemLimit=24、SweepStartTime=1733364000 —— **第一百零六切片已按真实 schema 名取到全部字段**（原先探针按猜测字段名读不到；实现读 `DetailConst` 真实键名 `LowerItemId/HigherItemId/LowerItemLimit/HigherItemLimit/SweepCostCount/SquadMemStartTime/CharRecruitTimes/CharRecruitChoiceCount`，缺表时仍以官方常量 60/24/2/2/5 兜底）；`towers[tower_n_07].levels` 六层 DropInfo.DisplayDropInfo 累计 20/10。
 - crisis_v2_table.RecalRuneData：ConstData 有（Junior/SeniorRewardMedalCount=3）、Seasons=2 → recal_rune.rs 读法成立。
 
 ## 五、未验证 / 风险

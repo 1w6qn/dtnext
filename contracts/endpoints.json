@@ -8730,6 +8730,21 @@
             "wire": "trap"
           },
           {
+            "name": "reward",
+            "kind": "json",
+            "wire": "reward"
+          },
+          {
+            "name": "offer",
+            "kind": "json",
+            "wire": "offer"
+          },
+          {
+            "name": "show",
+            "kind": "json",
+            "wire": "show"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }

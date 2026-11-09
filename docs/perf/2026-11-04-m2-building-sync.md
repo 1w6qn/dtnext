@@ -5846,3 +5846,52 @@ getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
    改名卡与 `bindNickName` 必须同源判定（同一 `evaluate_nick_name`），且被拒时 delta 必须为空。
 4. **物品 id≠类型名**：存档里的改名卡 item id 是 `renamingCard`，类型是 `RENAMING_CARD`；类型白名单要查 `item_table.Items[].ItemType`，
    不能拿请求里的字符串当类型判断。
+## 第一百零六切片：保全派驻报酬周期 / 报酬 tally / 扫荡入库（battle DEV #7/#8）
+
+### 动机与数据
+
+- 审计 battle DEV #7：`/tower/battleFinish` 的 `drop` 恒 `[]`、`isNewRecord` 恒 false、`reward` 不回；DEV #8：`/tower/sweepGame`
+  只回持有数区间、不把扫荡报酬写库存。参考实现同样未实现（tower-spec R9/R14/R17），语义只能按内容包 + 客户端契约重建。
+- `climb_tower_table.DetailConst`（真实 schema 名）：`LowerItemId=mod_update_token_1`、`HigherItemId=mod_update_token_2`、
+  `LowerItemLimit=60`、`HigherItemLimit=24`、`SweepCostCount=2`、`SquadMemStartTime`、`CharRecruitTimes=2`；
+  赛季 `season_9` 窗口 1755288000..1765828799，周期 = 本月 16 日 04:00（+8）起共 4 期。
+- 层报酬在 `climb_tower_table.levels[layerId].DropInfo.DisplayDropInfo`（dict entry：`ItemId`/`Type`/`MinCount`/`MaxCount`，
+  `itemId` 可由 `Key` 回退）；`tower_n_07` 六层累计 `mod_update_token_1`=20、`mod_update_token_2`=10，且每层 `MinCount==MaxCount`。
+- 冻结 1760000000 落在 season_9 第 2 期：`period_start=1757966400`、`termTs=1760558399`、`cur=2/len=4`、`items 60/24`。
+
+### 实现
+
+| 文件 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/tower.rs` | 周期：`PERIOD_CYCLE_LEN=4`/`PERIOD_REFRESH_DAY=16`/`PERIOD_REFRESH_HOUR=4`/`LOCAL_TZ_OFFSET=8h`、`period_start/period_end/cycles_since`（Hinnant 日期换算）、`ensure_period`（补齐 termTs/items/cur/len，`cur` 4→1 回绕时清 `outer.towers[*].reward`） |
+| 同上 | 报酬：`LevelDrop`/`level_drops` 读 `DropInfo.DisplayDropInfo`、`accumulate_level_drops` 累加 `current.reward` 并产出 `TallyDrop{itemId,before,after,max}`、`current_tally` |
+| 同上 | 发放：`settle_tally`（内部 `grant`，按本期 `items` 剩余额度截断）、`sweep_tally`（**纯计算**，调用方与周期清理记录一起 `grant`）、`claim_layer_rewards` 去掉 60/24 库存封顶 |
+| 同上 | 接线：`create_game/settle_game/layer_reward/season_mission_award/sweep_game` 先 `ensure_period`；新增 `pub fn refresh_period`；`apply_battle_result` 填 `drop/is_new_record/reward` |
+| `crates/dtnext-rules/src/lib.rs` | 导出 `refresh_period as tower_refresh_period`、`TallyDrop` |
+| `contracts/endpoints.json` | `tower/battleFinish` 响应布局补 `reward`/`offer`/`show`（重新生成契约，签名变 `tower_battle_finish_body(drop,is_new_record,trap,reward,offer,show,delta)`） |
+| `crates/dtnext-shard/src/lib.rs` | `tower_battle_finish` 组装 `drop`/`reward` JSON，WAL payload 的 `trap` 改存 `[[id,alias],...]`（原先存对象、重放解析恒空）；`syncData` 与 WAL 重放挂 `tower_refresh_period` |
+
+### 验证
+
+| 组 | 断言数 | 结果 | 关键值 |
+| --- | --- | --- | --- |
+| A（新档全流程 + WAL 重放） | 111 | 全 PASS | 周期 `termTs=1760558399/items 60/24/cur 2`；六层 drop 累计 `2/0→5/1→8/3→12/5→16/7→20/10`、`isNewRecord` 全 true；settle 库存 389/182→429/202、`period.items` 40/14、`reward[1..6]`、`best=6`、`canSweep`、`hasTowerPass=1`；三次 sweep +20/+10、+20/+4、+0/+0；kill -9 重启 stderr 0、库存/周期/记录保持 |
+| B（额度截断） | 8 | 全 PASS | 种子 `items 5/3 + current.reward 20/10` → settle 只发 5/3、items 0/0、tally 清零；二次 settle 无变化 |
+| C（周期刷新） | 6 | 全 PASS | 旧 `termTs 1700000000/cur 4` → 重置为 `1760558399/cur 2` 且 `reward[]` 清空（`cur` 不再增大即跨派驻周期，含 4→2 跳期；`best` 保留）；frozen 1755291600（首期）→ `cur=1/termTs 1757966399`、`reward[]` 清空、`best=4` 保留 |
+
+延迟（release，回环 HTTP，40 次，p50/p95）：syncData **22.69 / 25.85**（含周期刷新）、sweepGame **0.54 / 1.14**。  
+质量门：`cargo build --workspace --all-targets` 0 warning；`contract.ps1 -Check` 310 endpoints / 348 service codes / 309 covered / 348 type mappings。
+
+### 教训
+
+1. **周期终点用「起点 + 32 天回算」而不是月末算**：`period_end(start)=period_start(start+32d)-1` 自动处理大小月/闰年，
+   比手写「下月 16 日 04:00 减 1 秒」少一堆边界分支；`termTs` 存的是秒级时间戳，比较必须用「同一天界」而不是字符串。
+2. **tally 的 before/after 是层内累计值，不是库存**：`drop` 三元组描述的是「本局把报酬攒到多少」，
+   库存只在 settle/sweep 入库时变；把两者混用会让客户端进度条跳变（客户端按 `drop` 画本局进度）。
+3. **发放函数只能有一个 grant 出口**：`sweep_tally` 原先内部 `grant` 又被 `sweep_game` 二次 `grant`，
+   表现为「settle 后首次 sweep 库存 +40/+20 但周期只扣 20/10」；修法是把 `sweep_tally` 改成纯计算、与周期清理记录一起由调用方发放。
+4. **周期清理记录不占本期额度**：`outer.towers[*].reward[]`（层首通奖幂等标记）与 `items 60/24` 是两套账，
+   层首通奖不该被当期 tally 额度封顶，否则「先扫荡后领层奖」会静默少发。
+5. **相似函数不能用整段字符串替换**：`settle_tally`/`sweep_tally` 块文本 95% 相同，replace 命中了错误目标（删了 settle 的 grant、sweep 没改）；
+   改用函数边界锚点（注释行 + 下一个 `fn`）切片重写才可靠。
+

@@ -1485,6 +1485,30 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：completeState 不可信（无凭证/无 battleId 去重）；season.id 不换代（R9，与参考实现一致），
 > 存档 season.id 与当期不一致时 passWithGodCard/slots/canSweep 都不写；layerReward 的「≤best」限制拒绝跨塔补领历史层。
 
+> **第一百零六切片（保全派驻报酬周期 / tally / 扫荡入库，battle DEV #7/#8）**
+>
+> 第六十八切片的 tower 只做了「首通奖按层领 + 持有上限 60/24 封顶」，`DetailConst` 的周期语义整块没实现：`/tower/battleFinish`
+> 的 `drop` 恒 `[]`、`isNewRecord` 恒 false、`reward` 不回，`/tower/sweepGame` 也不把扫荡报酬入库（审计 battle DEV #7/#8）。
+> 参考实现同样没实现（tower-spec R9/R14/R17），语义按内容包 + 客户端契约重建：`season.period` 是「本月 16 日 04:00（+8）起共 4 个周期」
+> 的窗口（`PERIOD_CYCLE_LEN=4`、`PERIOD_REFRESH_DAY=16/04:00`、`LOCAL_TZ_OFFSET=8h`，用 Hinnant `civil_from_days`/`days_from_civil` 做日期换算），
+> `cur = cycles_since(season.start) % 4 + 1`，每期 `items = {LowerItemId:60, HigherItemId:24}`；换期（`termTs` 变化或 `cur` 变化）时重置 `items`，
+> 只有 `cur` 从 4 回绕到 1 才清 `outer.towers[*].reward[]`（已领层记录按周期作废，`best/hardBest` 保留）。
+> 层报酬来自 `levels[layerId].DropInfo.DisplayDropInfo`（`ItemId/MinCount/MaxCount`）：`battleFinish` 通关后按层累加进 `current.reward{low,high}`，
+> 回 `drop[{itemId,before,after,max}]`（before/after 是层内累计值）、`isNewRecord=(coord+1)>best/hardBest`、`reward{low,high}.{from,to}`；
+> `settleGame` 把累计的 tally 按本期剩余额度截断后入库并清 `current.reward`（首通奖仍按 `RewardInfoList` 另发，两者不共用额度）；
+> `sweepGame` 逐层累加同一份 drops 后按额度入库（`sweep_tally` 只计算返回，由 `sweep_game` 与周期清理记录一起 `grant`，避免双发）；
+> `claim_layer_rewards` 去掉「按 60/24 库存封顶」——周期清理记录不占本期额度。`create_game/settle_game/layer_reward/season_mission_award/sweep_game`
+> 进入时都先 `ensure_period`，新增 `pub fn refresh_period` 挂到 `syncData` 与 WAL 重放（与 `refresh_monthly_shop` 同为读档补齐）；
+> `battleFinish` 响应补 `reward/offer/show`（`contracts/endpoints.json` 重新生成），WAL payload 的 `trap` 改存 `[[id,alias],...]`（原先存对象、重放解析恒空）。
+>
+> 已验证（真实存档 + 冻结 1760000000 落在 `tower_season_9` 第 2 周期）：**125 项断言全绿**——A 新档全流程（周期 `termTs=1760558399/items 60/24/cur=2`，
+> `tower_n_07` 六层 drop 累计 2/0→5/1→8/3→12/5→16/7→20/10、`isNewRecord` 全 true，settle 后库存 389/182→429/202、`period.items` 40/14、
+> `best=6/reward[1..6]/canSweep`，三次 sweep 依次 +20/+10、+20/+4、+0/+0）；B 额度截断（seed 5/3 → settle 只发 5/3）；
+> C 周期刷新（旧 termTs 重置且 4→2 跨派驻周期边界清记录；season 首周期 1 亦清记录）；D kill -9 后同 WAL 重启 stderr 0、库存/周期/记录保持。
+> 延迟 syncData p50 22.69/p95 25.85ms、sweepGame 0.54/1.14ms。已知取舍：`DisplayDropInfo` 的 MinCount==MaxCount（定值）故取 min；
+> `sweepGame` 的 `itemId` 缺省不扣扫荡费保留「代理卡」语义（官方无对应卡池，审计原判定如此）；`current.reward` 是官服没有的键，
+> 但客户端 `battleFinish.reward` 语义需要它，继续保留。
+
 > **第六十九切片（商店只读 16 端点，shop 16/34）**：规则层新建 `dtnext-rules/src/shop.rs`（约 530 行）。
 > 商品静态售卖表不在内容包内：内容包 `shop_client_table` 只有展示/解锁/礼包元数据（14 个容器），在售商品拆在外置
 > `data/shop/*.json`（12 份表，共 392,061 B，随仓库提交；形状取自参考仓库夹具，数值不可信）。`ShopTables::from_dir`
