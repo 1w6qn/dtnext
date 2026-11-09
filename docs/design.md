@@ -1954,7 +1954,28 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 分支 1 按次。验证用真实存档 + 冻结时钟：升级/精英化/技能/社交点/战斗信赖五条链路全部命中对应日常任务（A 段 30 项、
 > B 段 13 项断言），kill -9 后同日志重放 `pending_records=13` 逐值一致。已知取舍：`UpgradeChar` 分支 2（按累计经验）、
 > `BoostPotential`、`CharIntimacy`、`HasEquipment`、编队/名片/助战/改队名等模板仍未接事件；进度是事件累加、不追溯历史。
->### 12.2 容量推算
+>> **第九十八切片：任务模板二期（CharIntimacy + 八个状态事件模板）**。第九十六/九十七切片把十族事件模板接到任务引擎后，任务表里
+> 仍有「干员信赖人数」「升级潜能」「编队/改名/名片/助战/基建副手/送线索/访问基建/心情恢复」等模板从不推进：状态都满足但永远 0 进度。
+> 本切片补两类来源：① **状态回算**（`CharIntimacy`）——`evaluate_value` 新增分支，按 `favor_table` 的 `FavorFrames` 把每名干员的
+> `favorPoint` 换算成 0-200 的百分比，统计达到 `Param[2]` 的人数与 `Param[1]` 比较，因此首同步即可补出真实存档里的已完成状态；
+> ② **状态事件**——mission.rs 新增 9 个入口（`on_boost_potential` / `on_squad_formation` / `on_change_squad_name` /
+> `on_edit_business_card` / `on_set_assist_char_list` / `on_set_building_assist` / `on_send_clue` / `on_visit_building` /
+> `on_recover_char_base_ap`），挂在规则层写点之后（`char_ops::boost_potential`、`quest::{squad_formation,change_squad_name}`、
+> `business_card::edit_name_card`、`social_ops::set_assist_char_list`、`settings::set_building_assist`、`clue::send_clue`、
+> `meeting_board::visit_building`、`building::tick` 的心情恢复量），WAL 重放走同一批规则函数因此天然确定。
+>
+> 口径细节：`sendClueAuto` 不计 `SendClue`（对齐参考实现的「自动发送不算」）；`editNameCard` 只在内容真的变化时计（参考实现每次成功都计，
+> 我们避免刷同一份名片刷任务）；`visitBuilding` 在规则入口无条件计（参考实现不看是否计入访客信用，所以这天任务在信用上限后仍能完成）；
+> `SetAssistCharList` 用分支 1。相关规则函数签名新增 `package: Option<&Package>`，shard 的 live 与 WAL 重放两处调用点同步传包。
+>
+> 验证（真实存档种子 + 冻结 1760000000 + 端口 8869，snapshot_interval_ms=0 纯 WAL）：A 段 36 项 + B 段 17 项全绿；
+> 八次动作分别点亮 guide_3/10/11/12/15/22/30/42，daily_4829（访问基建）与 daily_4826（心情恢复）各 1/1；
+> kill -9 后同日志重启 pending_records=19、stderr 0，全部进度与状态逐值一致。
+>
+> 已知缺口：`StageWithAssistChar`（25 条）需先把 `assistFriend` 接进 `battle_start` 的凭证；`DiyComfort`、`CompleteStage` 分支 2-4、
+> `CostAp`、`StartInfoShare`、`TakeOverReplay`、`StageWithReplay`、`CompleteBreakReward`、`WorkshopExBonus`、`AccelerateOrder`、
+> `GainTeamChar`、`HasEquipment`、`UpgradeSpecialization`、`Rlv2*` 仍未接；事件只对之后的动作生效，不追溯历史。
+### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
     每分片活跃 ≈ min(

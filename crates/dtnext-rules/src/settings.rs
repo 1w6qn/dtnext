@@ -109,6 +109,7 @@ pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
 /// /building/setBuildingAssist：把干员放到助战位 type（-1 清空），同一干员只能占一个位。
 pub fn set_building_assist(
     state: &mut PlayerState,
+    package: Option<&Package>,
     slot_type: i64,
     char_inst_id: i64,
 ) -> Result<SetAssistOutcome, RuleError> {
@@ -159,6 +160,10 @@ pub fn set_building_assist(
             &["building", "assist"],
             Value::Array(assist.iter().map(|value| Value::from(*value)).collect()),
         )?;
+        // 任务事件：设置基建助战位（SetBuildingAssist）。
+        if let Some(package) = package {
+            crate::mission::on_set_building_assist(state, package)?;
+        }
     }
     Ok(SetAssistOutcome {
         changed,

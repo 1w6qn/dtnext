@@ -41,13 +41,25 @@ pub fn tick(
     // （每 tick 约 800 次写入，省掉这些路径字符串分配与哈希）。
     player.mark_partition_whole("building");
     let accrual = accrue_passive(player, constants, ts)?;
+    // 任务事件：干员心情恢复（RecoverCharBaseAp）——参考实现在 _accrueCharAp 里按「本次恢复的干员数」累加。
+    let mut mission_touched = 0usize;
+    if accrual.ap_recovered > 0 {
+        if let Some(package) = package {
+            mission_touched += dtnext_rules::mission::on_recover_char_base_ap(
+                player,
+                package,
+                accrual.ap_recovered as i64,
+            )?;
+        }
+    }
     // 贸易站订单按时间模型逐笔生成（与 _accrueTrading 同序：被动项之后、房间倒计时之前）。
     let trading_accrual = accrue_trading(player, trading, ts)?;
     // 训练室专精进度（与领取请求前的按需结算同语义）。
     let training_accrual = accrue_training(player, ts)?;
     // 会客室线索搜集进度（官方 20 小时/份，含等级/氛围/干员/后勤技能加成与满库滞留）。
     let meeting_accrual = accrue_meeting(player, package, clue, ts)?;
-    let mut changed = accrual.changed()
+    let mut changed = mission_touched > 0
+        || accrual.changed()
         || trading_accrual.changed()
         || training_accrual.changed()
         || meeting_accrual.changed;

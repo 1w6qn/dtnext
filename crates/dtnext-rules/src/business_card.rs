@@ -96,6 +96,12 @@ pub fn edit_name_card(
                 &["nameCardStyle", "componentOrder"],
                 Value::Array(ids.into_iter().map(Value::String).collect()),
             )?;
+            // 任务事件：编辑名片（EditBusinessCard）。
+            if changed {
+                if let Some(package) = package {
+                    crate::mission::on_edit_business_card(state, package)?;
+                }
+            }
             Ok(changed)
         }
         2 => {
@@ -108,11 +114,23 @@ pub fn edit_name_card(
             validate(package, NameCardKind::Skin, skin)?;
             let changed =
                 state.set_value(&["nameCardStyle", "skin", "selected"], Value::String(skin.to_string()))?;
+            // 任务事件：编辑名片（EditBusinessCard）。
+            if changed {
+                if let Some(package) = package {
+                    crate::mission::on_edit_business_card(state, package)?;
+                }
+            }
             Ok(changed)
         }
         4 => match content.get("misc") {
             Some(misc) if misc.is_object() => {
                 let changed = state.set_value(&["nameCardStyle", "misc"], misc.clone())?;
+                // 任务事件：编辑名片（EditBusinessCard）。
+                if changed {
+                    if let Some(package) = package {
+                        crate::mission::on_edit_business_card(state, package)?;
+                    }
+                }
                 Ok(changed)
             }
             _ => Ok(false),
