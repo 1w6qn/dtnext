@@ -5234,3 +5234,48 @@ building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致；重放后 L1 
    若把 unlockStages 只写进响应而不落库，delta 与重放会分叉。
 6. `StageData.StageType` 在本内容包里全为 null（含 main_*），依赖它的 `mainStageProgress` 推进分支在本仓数据上
    恒不触发；实现前先探针确认字段可用性，避免写死分支。
+
+## 第九十三切片：勋章模板扩展（PassStageSome / CampaignsComplete / CharStoryUnlock / UnlockStoryGroup）
+
+### 动机
+
+`medal_progress.rs` 自第八十四切片起只有 9 个「计数型」模板（等级、登录天数、干员数、潜能、技能专精、信赖、任务、集齐章），
+而内容包勋章表 1679 枚、模板约 150 种，最大的四族完全没有推进逻辑。本轮补齐这四族，并顺手修掉两处进度语义错误。
+
+### 方法与语义（先对拍、后写码）
+
+把 `medal_data.MedalList` 整表导出成 JSON，再用 Node 与真实存档 1190 枚勋章（694 枚 `fts>0`）逐枚对拍，用存档当 oracle：
+
+| 模板 | 枚数 | 参数 | 进度来源 | 对拍 |
+| --- | --- | --- | --- | --- |
+| `PassStageSome` | 205 | `[要求 state, 分号列表/id, 目标数]` | `dungeon.stages[id].state >= state` 计数 | 112/143 一致 |
+| `CampaignsComplete` | 37 | `[剿灭图 id]` | `campaignsV2.instances[id].maxKills >= 400` | 37/37 一致 |
+| `CharStoryUnlock` | 396 | `[干员 id, 密录组 id]` | `troop.addon.<char>.story.<story>.fts > 0` | 310/310 一致 |
+| `UnlockStoryGroup` | 21 | `[剧情组 id]` | `storyreview.groups[g].stories` 条数 | 17/17 一致 |
+
+三个容易踩的点：① `main_00-01#f#` 这类带 `#f#` 的字符串是 stage_table 里**真实存在的独立关卡 id**，不能当后缀剥掉；
+② 官方 `val` 允许超过目标位（存档里有 `[[66,30]]`），旧实现的 `.min(target)` 会把它压成 `30/30`；
+③ 已达成（`fts>0`）的勋章 `val` 是冻结的，任何回算都不该覆盖它。因此主循环改成「`fts>0` 先跳过」+「进度只增不减且不夹」，
+`Flag` 模板只写 `fts`（`val` 保持官方形态 `[]`）。
+
+### 验证
+
+真实存档 + 冻结 1760000000、`snapshot_interval_ms=0`、release 二进制：
+
+| 断言组 | 结果 |
+| --- | --- |
+| 种子 A（纯真实存档）：变化 15 处、新达成 12 枚、推进 3 枚；已达成勋章零改动、进度不下降、二次同步无 medal 增量 | PASS |
+| 种子 B（回退 5 枚勋章）：`camp_permanent_01`/`story_kroos_1` 只点 `fts` 且 `val` 保持 `[]`；`activity_7mini_01` `[[6,6]]`；`stage_normal_12` `[[1,1]]`；`hidden_13mini_01` 组内 0/6 不误判 | PASS |
+| WAL：kill -9 后同日志重启 `pending_records=3`、stderr 0 字节，`medal` 分区 canonical sha `298e5567111153d5…`（110,124B）逐字节一致，重放后二次同步无 medal 增量 | PASS |
+
+延迟（release、回环 HTTP、40 次）：`/account/syncData` p50 24.25 / p95 32.70 / max 35.57ms（响应 1,312,151B）；
+第八十一切片同口径是 16.66/24.10ms，多出的约 8ms 就是勋章回算（四个新模板 + 惰性索引）的固定成本，已记入取舍。
+
+### 教训
+
+- **真实存档是最好的语义 oracle**：内容包只给参数和模板名，语义（比如「`CampaignsComplete` 官方 `val` 是空的」）只能靠对拍反推。
+- **对拍要先看「无法回算」的那部分**：11 枚活动章官方有 `fts` 但存档没有活动关卡记录，20 枚 `PassStageSome` 因此对不上——这不是语义错，是数据缺失。
+- **进度语义有两处官方约定容易写错**：可以超过目标位、达成后冻结；两者都会让「回算」变成「改动历史」。
+- **`storyreview.groups[g].stories` 只存已解锁条目**，所以目标数只能沿用存档 `val[0][1]`，用列表长度当目标会永远 0/0 达成。
+- **冷热路径取舍**：勋章回算在 `syncData` 上，四个模板各建一个惰性索引（关卡 1922 条、干员密录 317 人、剧情组 21 个），摊到单次约 8ms；
+  相比「每次战斗/任务事件都去推」的实现，回算更简单、也不会漏事件，代价是可观测的固定延迟。

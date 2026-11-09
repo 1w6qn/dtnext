@@ -1685,6 +1685,28 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     release 延迟（40 次）：`/quest/battleStart` p50 0.82 / p95 1.87ms、`/quest/battleFinish` 4.11 / 6.08ms（含解锁链扫描）。
   - 已知取舍：`unlockStagesObject`（有前置分支的状态对象）仍为空（客户端只用于提示动画）；`stageStartConds`（开局条件，
     如 8-16 需阿米娅精二）与 `apProtectZoneInfo` 时段仍未接；不播种「无条件关卡」是有意为之（见上）。
+- 第九十三切片：勋章模板扩展（关卡通关 / 剿灭 / 干员密录 / 剧情组）：
+  - 动机：`medal_progress.rs` 原先只覆盖 9 个「计数型」模板（等级、天数、干员数、潜能、技能专精、信赖、任务、集齐章），
+    勋章表实际约 150 种模板、1679 枚勋章，其中最大的四族 `CharStoryUnlock` 396 / `PassStageSome` 205 /
+    `CampaignsComplete` 37 / `UnlockStoryGroup` 21 完全没有推进逻辑。
+  - 方法：把内容包勋章表整表导出，与真实存档 1190 枚勋章（694 枚已达成）逐枚对拍，先定语义再写代码；
+    四个模板的字段来源与目标位都以「对拍零违约」为准（`docs/audit/summary.md` 四之十）。
+  - 语义：`PassStageSome` 参数 [要求 state, 分号分隔关卡列表, 目标数]，进度 = 列表内 `dungeon.stages[id].state >= state` 的关卡数，
+    `#f#` 后缀是**独立关卡 id**（stage_table 里真有 `main_00-01#f#`）；
+    `CampaignsComplete` 参数 [剿灭图 id]，条件 `campaignsV2.instances[id].maxKills >= 400`（PRTS 剿灭满击杀 400），官方 `val=[]` 只点 `fts`；
+    `CharStoryUnlock` 参数 [干员 id, 密录组 id]，数据在 `troop.addon.<charId>.story.<storyId>.fts > 0`（不是 storyreview）；
+    `UnlockStoryGroup` 参数 [剧情组 id]，进度 = `storyreview.groups[g].stories` 条数，目标沿用存档 `val[0][1]`（组内只存已解锁条目，导不出目标就不回算）。
+  - 同时修掉第八十四切片的两处遗留：进度不再被夹到目标位（官方会保留超出目标的真实计数，如 `66/30`）、
+    已达成（`fts>0`）的勋章不再改写 `val`（官方达成后冻结该值）。
+  - 验证：真实存档 + 冻结 1760000000、`snapshot_interval_ms=0`，端口 8831/8833：**种子 A 15 处变化**（12 枚新达成 =
+    11 枚活动 `PassStageSome` 补发 + `joingame_06`，3 枚推进），断言「已达成勋章零改动、进度不下降、二次同步无 medal 增量」全绿；
+    **种子 B（回退 5 枚勋章）19 处变化**逐项命中：`camp_permanent_01`/`story_kroos_1` 只点 `fts` 且 `val` 保持 `[]`、
+    `activity_7mini_01` `[[6,6]]`、`stage_normal_12` `[[1,1]]`、`hidden_13mini_01`（组内 0/6）不误判。
+    kill -9 后同 WAL 重启 `pending_records=3`、stderr 0，`medal` 分区 canonical sha `298e5567111153d5…`（110,124B）逐字节一致，
+    重放后二次同步仍无 medal 增量。release 延迟（40 次）：syncData p50 24.25 / p95 32.70ms（比第八十一切片 16.66/24.10 多约 8ms，是勋章回算的固定成本）。
+  - 已知取舍：11 枚活动 `PassStageSome` 勋章会在首次同步被「按状态补发」（我们从事件驱动改为状态回算，活动重开窗口的进度会被一次性补齐）；
+    20 枚官方已达成但存档没有活动关卡记录（39side/38side/act3break 等）无法回算、保持存档原值；
+    `PassTower`/`Building*`/`RecruitCount`/`Activity*`/`Crisis*` 等模板仍缺数据源，留待后续。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
