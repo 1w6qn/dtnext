@@ -111,6 +111,7 @@ pub struct ShopTables {
     gp: Value,
     furni: Value,
     social: Value,
+    rows: crate::credit_shop::CreditRows,
 }
 
 impl ShopTables {
@@ -129,6 +130,7 @@ impl ShopTables {
             gp: load_file(dir, FILE_GP)?,
             furni: load_file(dir, FILE_FURNI)?,
             social: load_file(dir, FILE_SOCIAL)?,
+            rows: crate::credit_shop::CreditRows::from_dir(dir)?,
         })
     }
 
@@ -169,6 +171,23 @@ impl ShopTables {
         .iter()
         .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
         .count()
+    }
+
+    /// 信用商店列表：候选池存在时按当天日期种子动态生成（每日轮换），
+    /// 否则退回静态基座（data/shop/SocialGoodList.json）+ 存档合并。
+    pub fn social_list(
+        &self,
+        package: Option<&Package>,
+        state: &mut PlayerState,
+        now: i64,
+    ) -> Value {
+        if self.rows.is_empty() {
+            let mut out = self.social.clone();
+            ensure_array(&mut out, "goodList");
+            merge_social_state(&mut out, state);
+            return out;
+        }
+        crate::credit_shop::social_good_list(state, package, &self.rows, now)
     }
 
     /// 列表响应体（不含 playerDataDelta，由调用方合并）。
@@ -262,12 +281,7 @@ impl ShopTables {
                 add_furni_image_lists(&mut out);
                 out
             }
-            ShopListKind::Social => {
-                let mut out = self.social.clone();
-                ensure_array(&mut out, "goodList");
-                merge_social_state(&mut out, state);
-                out
-            }
+            ShopListKind::Social => self.social_list(package, state, now),
             ShopListKind::VoucherSkin => {
                 let mut out = self.skin.clone();
                 filter_voucher_skin_goods(&mut out, package);

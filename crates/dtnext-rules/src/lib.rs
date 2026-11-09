@@ -14,6 +14,7 @@ pub mod checkin;
 pub mod depot;
 pub mod char_rotation;
 pub mod clue;
+pub mod credit_shop;
 pub mod crisis;
 pub mod diy;
 pub mod equip;
@@ -330,6 +331,10 @@ pub use trading::{
     DeleteOrderOutcome, DeliveryOutcome, SaleSolutionOutcome, SettleSaleOutcome, StrategyOutcome,
     TradingAccrual, TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
     DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
+};
+pub use credit_shop::{
+    refresh_daily as credit_shop_refresh_daily, social_good_list as credit_shop_social_good_list,
+    CreditRows, FILE_ROWS as CREDIT_SHOP_ROWS_FILE,
 };
 pub use shop::{ShopListKind, ShopTables};
 pub use shop_buy::{

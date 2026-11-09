@@ -5706,3 +5706,56 @@ getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
    否则同步一次就会把事件推进的 value 又改回另一个值。
 5. **邮件库要先用 `getMetaInfoList` 拿 id**：`listMailBox` 的三个 id 列表都为空时返回空数组（客户端也是先取 meta 再拉详情），
    探针直接空 body 会误判「没有邮件」。
+
+## 第一百零三切片：信用商店每日轮换（信用交易所）
+
+### 动机与语义
+
+- 审计 economy D1：`/shop/getSocialGoodList` 之前直接 clone `data/shop/SocialGoodList.json`，10 件商品的 goodId 前缀是
+  `SOCIAL20211106_`（2021-11-06 生成）——当日买完不补、跨日不换，与官方「信用交易所每日 4:00 刷新」不符。
+- 官方/参考语义：每日 10 件 = 1 件干员合同（换满 6 信物后为 10 件物资）+ 9 件随机物资；每件当日限购 1 次；
+  折扣 -50%/-75% 为主，仅允许特价的物资可出 -95%/-99%；合同价格随**累计信用消费**升档。
+- 数据：内容包 `shop_client_table` 只有干员解锁组（`CreditUnlockGroup` 两组，`creditGroup1` 12 条 / `creditGroup2` 6 条，
+  字段 `SortId/UnlockNum/CharId`）与展示元数据；商品池在 `data/shop/credit-shop-rows.json`（7 行 × 3..4 个物资）。
+
+### 实现
+
+- 新增 `crates/dtnext-rules/src/credit_shop.rs`：`CreditRows::from_dir`（候选池）、日期种子 `Rng`（字符串哈希 + 线性同余）、
+  `social_prefix`/`day_index`（本地时区 04:00 边界）、`refresh_daily`（清 `shop.SOCIAL.info` + 写 `curShopId` + `dnExt.shop.socialDay`）、
+  `current_contract`（组序第一个未满 6 信物干员，价格取 `contract_price(累计消费)`）、`normal_goods`（抽选/折扣/排序）、
+  `social_good_list`（合同 + 物资 + `charPurchase`/`costSocialPoint`/`creditGroup`）。
+- `ShopTables` 增加 `rows` 字段并让 `list_body(Social)` 走动态生成（候选池缺失时退回静态基座）；
+  `buySocialGood` 先 `refresh_daily` 再按当天商品校验；干员合同总限购改由 `charPurchase` 判定（`avail = -1` 跳过 info 计数）。
+- `syncData` 与 `OP_SYNC_DATA` 重放各加一次 `credit_shop_refresh_daily`。
+
+### 验证（真实存档种子、冻结 1760000000、纯 WAL）
+
+| 阶段 | 断言 | 关键结果 |
+| --- | --- | --- |
+| A（day 1，端口 8905） | 42 | curShopId=`SOCIAL20251009`、info 清空；10 件 = 1 合同（char_198_blackd/100 信用/剩余 6）+ 9 物资；两次列表逐字节一致；
+| | | 折扣与价格自洽且降序；买 1 次 → charPurchase=1、累计消费 100、当日记录 1；再买价格升到 120；普通商品买 2 次第二次 result 1；
+| | | 未知商品 result 1、count 0 → 400、无 secret 401；买满 6 个后合同换成 char_187_ccheal（价格按累计消费档位）。 |
+| B（kill -9 重启同日） | 9 | `pending_records=11`、stderr 0；余额/信物/累计消费/当日记录逐值保持；同日商品逐 id 与重启前相同；合同剩余 5；当日已买再买 result 1。 |
+| C（次日配置重启） | 13 | curShopId=`SOCIAL20251010`、info 清空；信物 6/1 与累计消费保留；10 件 goodId 全部换新且与前一天零重复；跨日再买成功并累加。 |
+
+### 延迟（release，回环 HTTP）
+
+| 端点 | p50 | p95 | max | 响应 |
+| --- | --- | --- | --- | --- |
+| /account/syncData | 33.76 ms | 45.30 ms | 87.59 ms | 1,311,972 B |
+| /shop/getSocialGoodList | 1.05 ms | 2.26 ms | 4.54 ms | 2,196 B |
+| /shop/buySocialGood | 1.19 ms | 6.58 ms | 6.72 ms | 322 B |
+
+### 教训
+
+1. **价格依据是累计消费，不是已购个数**：参考实现用「已购信物档位」推导 `unlockNum` 再查 PRTS 价格表，
+   会在一买完就把价格顶到下一档（100→140）；官方口径是累计信用消费（0/200/500… → 100/120/140…），
+   本仓以存档 `costSocialPoint` 为准，只在缺字段时退回推导——否则种子存档会被推导值污染（实测被推到 4000 → 价格 200）。
+2. **限购口径要分清「总量」与「当日」**：合同的总量是 6 个信物（`charPurchase`），`info` 只记当日购买用于展示；
+   若用 `info + count > availCount(6-已购)` 校验，同一日第二次购买就会自行把剩余量算小而误拒（实测 count 4 被拒）。
+3. **同日确定性必须来自日期种子**：用 `SOCIAL<YYYYMMDD>` 做字符串哈希 + LCG，两次请求/重启后逐字节一致；
+   跨日种子变化自然轮换，且不需要存商品快照。用进程内计数器或随机数会导致重启后商品变化、客户端缓存错乱。
+4. **读端点不写档，重置挂写入口**：与 LS 月度重置同口径，日序号写 `dnExt.shop.socialDay`，`syncData`/购买入口各跑一次；
+   WAL 重放按记录时间戳重算，一致且幂等；列表本身不依赖是否已重置（goodId 带日期前缀，旧记录天然不命中）。
+5. **内容包缺商品池时把池放外置文件**：`shop_client_table` 只有解锁组/展示元数据，价格与限购由服务端下发；
+   本仓沿用 `data/shop/*.json` 外置表，候选池文件缺失时静默退回静态基座，避免商店整块 500。

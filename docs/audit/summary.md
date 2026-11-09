@@ -242,6 +242,19 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 被否掉的候选（同轮调研结论，避免后人重复踩坑）：`GUIDE_V3` 在 contracts 里没有任何端点、参考实现也无实现；
   战斗掉落四表在本内容包里 `PassRewards/CompleteRewards` 全为 null、`DisplayDetailRewards` 无 `Count`，
   三个参考实现都靠硬编码掉落表猜数量 —— 数据不足以做到「还原官服」，暂不做。
+## 四之二十、第一百零三切片已修（信用商店每日轮换，economy D1）
+
+- 审计 economy D1：`/shop/getSocialGoodList` 之前下发 2021-11-06 的静态 10 件（`SOCIAL20211106_`），当日买完不补、跨日不换。
+- 语义：官方信用交易所每日 4:00 刷新 10 件 = 1 件干员合同（换满 6 信物后为 10 件物资）+ 9 件随机物资；每件当日限购 1 次；
+  折扣 -50%/-75% 为主，仅允许特价的物资可出 -95%/-99%；合同价格按**累计信用消费**升档。
+- 实现：新增 `credit_shop.rs`（7 行候选池按日期种子抽选、LCG 确定性、折扣分配、干员合同取 `CreditUnlockGroup` 组序第一个未满 6 信物干员、
+  `dnExt.shop.socialDay` 每日重置）；`ShopTables` 加载 `credit-shop-rows.json`；`buySocialGood` 先重置再按当日商品校验，
+  合同总限购按 `charPurchase`（`info` 只作当日展示）；`syncData` 与重放都跑 `refresh_daily`。
+- 纠错：参考实现用「已购信物档位」推导合同价格（买入即顶到下一档），但官方依据是累计信用消费；本仓以存档 `costSocialPoint` 为准，
+  推导只在缺字段时兜底。合同限购若用 `info + count > 剩余量` 会把同日第二次合法购买误拒。
+- 验证：64 项断言全绿（A42 live / B9 kill -9 同 WAL 重启 `pending_records=11`、stderr 0 / C13 次日配置重启后 10 件全部换新且零重复）；
+  getSocialGoodList p50 1.05 / p95 2.26ms、buySocialGood 1.19 / 6.58ms、syncData 33.76 / 45.30ms（1.31MB）。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
