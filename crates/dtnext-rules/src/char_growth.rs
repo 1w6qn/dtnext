@@ -471,6 +471,8 @@ pub fn upgrade_char(
         set_char_value(state, char_inst_id, "exp", json!(exp))?;
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
+    // 任务事件：干员升级（UpgradeChar）。
+    crate::mission::on_char_upgrade(state, package, char_inst_id)?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -560,6 +562,8 @@ pub fn evolve_char(
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, package, char_inst_id, &char_id)?;
+    // 任务事件：干员精英化（EvolveChar）。
+    crate::mission::on_evolve_char(state, package, dest_evolve_phase)?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 

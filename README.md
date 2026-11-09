@@ -1768,6 +1768,33 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：进度增量是「事件驱动」而非状态回算，所以只对本切片之后发生的动作生效（历史日常任务不追溯）；
     `RecoverCharBaseAp`、`VisitBuilding`、`ReceiveSocialPoint`、`GainIntimacy`、`UpgradeChar` 等模板仍未接线（下一刀）；
     `deliveryBatchOrder` 按「成功交付的房间数」累计（响应按房间聚合，拿不到逐单数量），批量交付的日常进度会略低于按单计。
+- 第九十七切片：任务进度事件总线（干员养成 / 社交 / 信赖类日常任务）：
+  - 动机：第九十六切片接了经建类五族模板后，日常任务里「升级干员 / 精英化 / 技能升级 / 领取社交点 / 获得信赖」
+    这五族仍然从不推进（真实存档里对应的 daily_58xx 在参考实现中已完成、本仓永远停在 0）。
+  - 语义（参考实现 mission/templates/char.ts 分支口径 + 内容包参数）：
+    UpgradeChar 分支 0 = 任意干员升级事件 +1；分支 1 = 升级后 evolvePhase >= Param[2] 且 level >= Param[3] 各计 1；
+    EvolveChar 分支 1 = 目标 evolvePhase >= Param[2] 计 1（Param[0] 恒为 1）；
+    UpgradeSkill 分支 0 = 每次技能升级 +1、分支 1 = 按目标等级累加；
+    ReceiveSocialPoint 分支 0 = 按领取点数累加、分支 1 = 每次领取 +1；
+    GainIntimacy 分支 0 = 按获得信赖点数累加（Param[1] 是目标总量，如 daily_4819 = [0,5]）。
+  - 实现：mission.rs 新增 5 个事件入口 on_char_upgrade / on_evolve_char / on_upgrade_skill /
+    on_receive_social_point / on_gain_intimacy（复用第九十六切片的 add_progress_where / add_progress_branch，
+    只推进进行中 + 已解锁 + 未满的任务）。接线点：char_growth::upgrade_char（升级成功后按新等级/阶段复判分支 1）、
+    char_growth::evolve_char、char_ops::upgrade_skill、social_ops::receive_social_point（签名加
+    package: Option<&Package>，shard 的 live 与 WAL 重放两处调用点同步传包）、
+    battle.rs 战斗胜利与重放的出战干员信赖循环（按 favor_gain × 出战人数 累加）。
+  - 验证（真实存档种子 + 冻结 1760000000 + 端口 8865，snapshot_interval_ms=0 纯 WAL，**A 段 30 项 + B 段 13 项全绿**）：
+    首次同步触发 DAILY 重置后 5814（UpgradeChar 目标 1）/5815（ReceiveSocialPoint）/5819（GainIntimacy 目标 5）为进行中；
+    对 1 级干员用经验卡升级 → 5814 = 1/1、干员 level 2；对满级 3★ 干员精英化 → guide_28（EvolveChar）= 1/1、phase 1；
+    技能 1→2 → guide_2（UpgradeSkill）= 1/1；领取昨日社交点（2+3=5）→ 社交点 58→63、5815 = 1/1；
+    main_00-01 出战 1 人三星 → 5819 = 5/5（信赖 6 点封顶目标）、关卡 state 3、干员信赖上升；坏 JSON 400、无 secret 401。
+  - WAL：kill -9 后同日志重启 pending_records=13、stderr 0，五条任务进度 + 干员等级/阶段 + 社交点 + 理智 +
+    关卡状态 + 信赖逐值一致；重复领取社交点空增量（幂等）。
+  - 延迟（release，回环 HTTP ×40）：syncData p50 15.05 / p95 19.82ms、upgradeChar 2.56 / 4.64ms、
+    upgradeSkill 0.56 / 1.06ms、evolveChar 0.53 / 0.73ms、receiveSocialPoint 0.54 / 0.79ms。
+  - 已知取舍：UpgradeChar 分支 2（按累计经验累加）未实现；BoostPotential / CharIntimacy / HasEquipment /
+    SquadFormation / EditBusinessCard / SetAssistCharList / ChangeSquadName 等模板仍未接事件；
+    进度是事件累加，不追溯历史动作。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
@@ -1778,7 +1805,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务事件触发点
-  （进度引擎已落地：登录/同步刷新 + 战斗胜利推进 + 经商/公开招募/制造产出/交付订单/加工站合成五类事件（第九十六切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
+  （进度引擎已落地：登录/同步刷新 + 战斗胜利推进 + 经商/公开招募/制造产出/交付订单/加工站合成五类事件（第九十六切片）
+  + 干员升级/精英化/技能升级/领取社交点/获得信赖五类事件（第九十七切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 

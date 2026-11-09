@@ -5407,3 +5407,42 @@ settleManufacture（无产出早退）0.46 / 0.70ms，syncData 22.46 / 56.50ms�
 3. **信用商店买「招聘许可」会同时加 `status.recruitLicense`**：先买后招募时许可净变化为 0，断言要按净变化写，否则会误判扣费失败。
 4. **`deliveryBatchOrder` 拿不到逐单数量**（响应按房间聚合成 map），只能按成功房间数近似累计，已在文档标记。
 5. 任务进度是事件累加，不追溯历史动作；真实存档的日常任务状态只能作为语义 oracle（参考实现已推进），不能作为回算来源。
+## 第九十七切片：任务进度事件总线（干员养成 / 社交 / 信赖）
+
+第九十六切片只接了经建类五族模板；日常任务里 `UpgradeChar` / `EvolveChar` / `UpgradeSkill` /
+`ReceiveSocialPoint` / `GainIntimacy` 仍永远停在 0。本切片把这五族也挂到事件总线上，
+接线全部落在 live 与 WAL 重放共用的规则函数，因此重放无需额外录制。
+
+### 语义与接线
+
+| 模板 | 分支口径 | 接线点 |
+| --- | --- | --- |
+| `UpgradeChar` | 0 = 任意升级 +1；1 = 升级后 `evolvePhase>=Param[2]` 且 `level>=Param[3]` +1 | `char_growth::upgrade_char`（写回等级后复判） |
+| `EvolveChar` | 1 = 目标 `evolvePhase>=Param[2]` +1 | `char_growth::evolve_char` |
+| `UpgradeSkill` | 0 = 每次 +1；1 = 按目标等级累加 | `char_ops::upgrade_skill` |
+| `ReceiveSocialPoint` | 0 = 按点数累加；1 = 每次领取 +1 | `social_ops::receive_social_point`（新增 package 参数） |
+| `GainIntimacy` | 0 = 按信赖点数累加 | `battle.rs` 胜利结算 + WAL 重放的出战干员信赖循环 |
+
+### 验证（真实存档 + 冻结 1760000000，`snapshot_interval_ms=0` 纯 WAL，端口 8865）
+
+| 段 | 断言 |
+| --- | --- |
+| 初始 | DAILY 重置后 5814/5815/5819 进行中（目标 1/1/5），guide_2/guide_28 进行中 |
+| 升级 | 1 级干员 + 经验卡 → 5814 = 1/1、干员 level 2 |
+| 精英化 | 满级 3★ 精英化 → `guide_28` = 1/1、phase 1 |
+| 技能 | 技能 1→2 → `guide_2` = 1/1 |
+| 社交 | receiveSocialPoint（2+3）→ 社交点 58→63、5815 = 1/1 |
+| 信赖 | `main_00-01` 单人三星 → 5819 = 5/5、关卡 state 3、信赖上升 |
+| WAL | kill -9 后同日志重启 `pending_records=13`、stderr 0，五条进度 + 等级/阶段 + 社交点 + 理智逐值一致 |
+
+延迟（release，回环 HTTP ×40）：syncData p50 15.05 / p95 19.82ms、upgradeChar 2.56 / 4.64ms、
+upgradeSkill 0.56 / 1.06ms、evolveChar 0.53 / 0.73ms、receiveSocialPoint 0.54 / 0.79ms。
+
+### 教训
+
+1. **`UpgradeChar` 分支 1 必须读升级后的状态**：事件若在写回等级前触发，`level>=Param[3]` 永远差一级。
+2. **`GainIntimacy` 的进度单位是信赖点数，不是人数**：按 `favor_gain × 出战人数` 累加才对得上「获得 5 点信赖」的任务。
+3. **升阶/升技规则函数的 `package` 是 `Option<&Package>`**：函数内 `let-else` 之后是 `&Package`，事件入口直接收 `&Package` 即可，
+   但 `receive_social_point` 原本没有包参数，需改签名并在 shard 的 live/replay 两处同步传包。
+4. **事件入口只推进 state=2 的任务**：测试种子要把目标任务置 state=2 且给单条 `progress`（真实存档里日常任务有 29 条重复 progress，会先被归一）。
+5. **真实存档只当语义 oracle**：参考实现里这些日常任务已完成，但进度值不可回算，验证必须现造事件。

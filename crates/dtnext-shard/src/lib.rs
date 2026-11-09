@@ -15937,7 +15937,9 @@ fn apply_record(
             }
         }
         OP_RECEIVE_SOCIAL_POINT => {
-            if let Err(err) = dtnext_rules::receive_social_point(state) {
+            if let Err(err) =
+                dtnext_rules::receive_social_point(state, package.map(|value| &**value))
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19078,7 +19080,8 @@ impl PlayerWorker {
 
     /// 社交：领取昨日信用并回传 delta 信封（receiveSocialPoint；reward 与参考实现一致留空数组）。
     fn receive_social_point_response(&mut self) -> ShardResult {
-        let outcome = dtnext_rules::receive_social_point(&mut self.player)
+        let package = self.package.clone();
+        let outcome = dtnext_rules::receive_social_point(&mut self.player, package.as_deref())
             .map_err(ShardError::from)?;
         tracing::info!(point = outcome.point, "receiveSocialPoint");
         let part = self.take_delta_part();

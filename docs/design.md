@@ -1944,7 +1944,17 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：进度是事件累加而非状态回算，只对本切片之后发生的动作生效；`deliveryBatchOrder` 只能按「成功交付的房间数」
 > 累计（响应按房间聚合）；`RecoverCharBaseAp` / `VisitBuilding` / `ReceiveSocialPoint` / `GainIntimacy` / `UpgradeChar`
 > 等模板仍未接线。
-### 12.2 容量推算
+> **第九十七切片：任务进度事件总线（干员养成 / 社交 / 信赖）**。第九十六切片把经商/招募/制造/交付/合成五族接到事件总线后，
+> 日常任务里还有五族模板从不推进：干员升级（`UpgradeChar`）、精英化（`EvolveChar`）、技能升级（`UpgradeSkill`）、
+> 领取社交点（`ReceiveSocialPoint`）、获得信赖（`GainIntimacy`）。本切片在规则层新增 5 个事件入口，
+> 接线点都落在 live 与 WAL 重放共用的规则函数上（`char_growth::upgrade_char` / `evolve_char`、`char_ops::upgrade_skill`、
+> `social_ops::receive_social_point`、`battle` 胜负结算与重放的出战干员信赖循环），因此进度增量随同一条 WAL 记录确定性复演。
+> `UpgradeChar` 分支 1 需要「升级后的」精英阶段与等级，所以在写回等级后再按 `Param[2]/Param[3]` 复判；
+> `GainIntimacy` 的进度是信赖点数（不是干员数），按 `favor_gain × 出战人数` 累加；`ReceiveSocialPoint` 分支 0 按点数、
+> 分支 1 按次。验证用真实存档 + 冻结时钟：升级/精英化/技能/社交点/战斗信赖五条链路全部命中对应日常任务（A 段 30 项、
+> B 段 13 项断言），kill -9 后同日志重放 `pending_records=13` 逐值一致。已知取舍：`UpgradeChar` 分支 2（按累计经验）、
+> `BoostPotential`、`CharIntimacy`、`HasEquipment`、编队/名片/助战/改队名等模板仍未接事件；进度是事件累加、不追溯历史。
+>### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
     每分片活跃 ≈ min(

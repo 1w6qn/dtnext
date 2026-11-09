@@ -172,6 +172,21 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 仍未接线：`RecoverCharBaseAp`、`VisitBuilding`、`ReceiveSocialPoint`、`GainIntimacy`、`UpgradeChar`、`CharIntimacy`、
   `UpgradeSkill`、`EvolveChar`、`DiyComfort`、`HasRoom`（建造事件）、`StageWithAssistChar`（战斗助战）等模板。
 
+## 四之十四、第九十七切片已修（任务事件：干员养成 / 社交 / 信赖）
+
+第九十六切片接了经建类五族后，日常任务还有五族模板从不推进。本切片按参考实现 `mission/templates/char.ts` 口径接线：
+
+- `UpgradeChar` 分支 0/1（分支 1 读升级后的 `evolvePhase`/`level`）、`EvolveChar` 分支 1、`UpgradeSkill` 分支 0/1；
+  接线 `char_growth::upgrade_char` / `evolve_char` 与 `char_ops::upgrade_skill`。
+- `ReceiveSocialPoint` 分支 0/1：`social_ops::receive_social_point` 新增 `package` 参数，shard 的 live 与 WAL 重放两处同步传包。
+- `GainIntimacy` 分支 0：`battle.rs` 胜利结算与重放的出战干员信赖循环，按 `favor_gain × 出战人数` 累加。
+
+验证：真实存档 + 冻结时钟，A 段 30 项 / B 段 13 项断言全绿（升级 → 5814、精英化 → guide_28、技能 → guide_2、
+社交点 → 5815、战斗信赖 → 5819），kill -9 后同日志重放 `pending_records=13`、stderr 0 逐值一致。
+
+仍未接线：`UpgradeChar` 分支 2（累计经验）、`BoostPotential`、`CharIntimacy`、`HasEquipment`、`SquadFormation`、
+`EditBusinessCard`、`SetAssistCharList`、`ChangeSquadName`、`RecoverCharBaseAp`、`VisitBuilding`、`DiyComfort`、
+建造事件、`StageWithAssistChar`。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
