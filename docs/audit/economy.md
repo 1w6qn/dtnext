@@ -66,7 +66,7 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/buyLowGood | prts：资质凭证区每月 1 日 4:00 清空购买记录并重置库存 | shop_buy.rs:380-605 | BUG | 同上（细节 B1） |
 | /shop/buyRepGood | 官服：采购凭证区周期库存 | shop_buy.rs:380-605 | BUG | 同上 |
 | /shop/buySkinGood | 夹具 159 皮肤；价格 18（源石） | shop_buy.rs:788-836 | WEAK | 价格/折扣来自夹具未核；已拥有检查在实现内（参考实现无） |
-| /shop/buySocialGood | 官方信用商店每日刷新（未验证细节） | shop_buy.rs:380-479,510-544 | DEV | 商品是 2021-11-06 静态 10 件，不轮换 → 买完即永久不可买（细节 D1） |
+| /shop/buySocialGood | 官方信用商店每日刷新 | shop_buy.rs:380-479,510-544 | OK | 第一百零三切片：按日期种子生成当日商品 + 每日重置 + 合同总量按信物数（D1 已修） |
 | /shop/checkForbidden | CS PlayerCheckForbiddenResult | shop.rs:310-320 | OK | 回 {gacha:[],shop:[]} |
 | /shop/decomposeClassicPotentialItem | 参考实现 troop.ts | shop_buy.rs:921-1000 | OK | 按潜能道具全部库存转凭证，不扣货币 |
 | /shop/decomposePotentialItem | 参考实现 troop.ts | shop_buy.rs:921-980 | OK | 同上 |
@@ -83,7 +83,7 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/getLowGoodList | prts 凭证交易所 | shop.rs:183-192 | DEV | 静态 28 条，无每月重置投影（D3） |
 | /shop/getRepGoodList | 采购凭证区周期库存 | shop.rs:234-240 | DEV | 静态 20 条；availCount 抬升不解决刷新 |
 | /shop/getSkinGoodList | skin_table.CharSkins 存在性 | shop.rs:241-246 | WEAK | 过滤不存在皮肤+slotId 重排（好）；数值夹具 |
-| /shop/getSocialGoodList | 官方信用商店每日刷新 | shop.rs:265-270 | DEV | 静态 10 件 2021-11-06（D1） |
+| /shop/getSocialGoodList | 官方信用商店每日刷新 | shop.rs:265-270 | OK | 第一百零三切片：7 行候选池按当日种子抽 10 件（1 合同 + 9 物资）、折扣/价格自洽（D1 已修） |
 | /shop/getVoucherSkinGoodList | 夹具无 isRedeem 商品 | shop.rs:271-275,425-439 | WEAK | 恒空列表（数据缺失，非逻辑错） |
 | /shop/useVoucherSkin | 参考实现 R3 免费兑换漏洞 | shop_buy.rs:1000-1015 | WEAK | 要求 isRedeem + 凭证足额 + 未拥有（未移植漏洞）；夹具无商品 → 恒拒绝 |
 
@@ -135,6 +135,7 @@ TOP 10 需要修的问题（按严重度）：
 
 ### B1（BUG）：商店购买记录/限购永不重置（涉及 buyLow/buyHigh/buyClassic/buyRep/buyEPGS/buyExtra 7 条 + Social）
 - 官方依据：prts「采购中心/凭证交易所」→ 资质凭证区「每月 1 日 4:00 清空一次购买记录，并重置所有物品的库存」。
+  进度：资质凭证区（Low）月度重置已在第八十六切片实现，信用商店（Social）每日重置已在第一百零三切片实现；其余凭证区（HS/Classic/Rep/EPGS/Extra）的周期仍待补。
 - 我们：\`shop.rs:1-11\` 自述"读端点不写存档（参考实现跨日/跨月刷新会写档，本层不做，刷新留给写端点/后台任务）"；
   \`grep -n "refresh|reset|轮转" crates/dtnext-rules/src/shop*.rs\` 无任何周期轮转实现；\`record_purchase\`（\`shop_buy.rs:196-234\`）只累加 \`shop.<store>.info[].count\`。
 - 复现：\`buyLowGood\` 买满某商品后，跨月再买仍被判超限（\`exceeds_avail\` \`shop_buy.rs:188-193\`）。
@@ -156,12 +157,16 @@ TOP 10 需要修的问题（按严重度）：
   并在加载期断言 \`doubleCount ∈ {0, diamondNum*2}\`、剔除"测试礼包"（CS_6 这类 \`diamondNum>1000\` 的条目）。
   参考实现 \`misc.ts:269-274\` 同样只把 doubleCount 当布尔，属参考实现简化，不能作为口径。
 
-### D1（DEV）：信用商店不每日轮换
+### D1（DEV，第一百零三切片已修）：信用商店不每日轮换
 - 证据：\`shop.rs:265-270\` 直接 clone \`SocialGoodList.json\`；文件内 10 条 goodId 前缀 \`SOCIAL20211106_\`（2021-11-06 生成），
   \`credit-shop-rows.json\`（7 行物资池）与 \`creditGroup\` 只作为展示字段合并，无"按日种子抽 10 件"逻辑。
 - 官方：信用商店每日 4:00 刷新 10 件（具体刷新时刻与商品池规则待证；参考实现 \`social.ts:92-171\` 动态生成亦可作线索）。
 - 修法：按（日期 + uid/全局）种子从 \`credit-shop-rows\` 抽 10 件（含干员合同槽），goodId 用日期派生；把"当日至"写进 \`shop.SOCIAL\` 并惰性刷新；
   list/buy 共用同一派生函数，WAL 只记派生结果。
+- 已实现（第一百零三切片）：`credit_shop.rs` 日期种子 RNG（字符串哈希 + 线性同余）、7 行候选池抽 9/10 件、-50%/-75% 主档 + 允许特价物资 -95%/-99%、
+  干员合同取 `CreditUnlockGroup` 组序第一个未满 6 信物干员、`dnExt.shop.socialDay` 控制每日重置；64 项断言全绿（42 live + 9 WAL 重启 + 13 次日轮换）。
+- 对参考实现的修正：合同价格依据是「累计信用消费」（存档 `costSocialPoint`），参考实现按「已购信物档位」推导会在买入后把价格顶到更高档，
+  只在存档缺字段时作兜底；合同总限购也必须按 `charPurchase` 而不是当日 `info`，否则剩余量与当日计数叠加会误拒。
 
 ### D2（DEV）：限定商店（LMTGS）与当前卡池脱节
 - 证据：\`data/shop/LMTGSGoodList.json\` 5 条：\`goodId:LIMITED_23_0_1_1\`、\`startTime:1635739200\`、\`price:{id:"LMTGS_COIN_2301",count:300}\`（2021-11）；

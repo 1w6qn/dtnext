@@ -434,7 +434,17 @@ pub fn buy_store_good(
         // 资质凭证区：先做每月重置，再校验限购（否则上月买满后永久不可买）。
         refresh_monthly_shop(state, now)?;
     }
-    let table = tables.table(kind);
+    if kind == ShopListKind::Social {
+        // 信用商店：先做每日重置（跨日清空购买记录），再按当天商品校验限购。
+        crate::credit_shop::refresh_daily(state, now)?;
+    }
+    let generated;
+    let table = if kind == ShopListKind::Social {
+        generated = tables.social_list(package, state, now);
+        &generated
+    } else {
+        tables.table(kind)
+    };
     if kind == ShopListKind::High || kind == ShopListKind::Classic {
         let Some(good) = find_good_list_good(table, "goodList", good_id) else {
             return Ok(BuyOutcome::rejected());
@@ -507,6 +517,16 @@ pub fn buy_store_good(
             return Err(RuleError::bad_request(format!("商店种类不支持购买：{kind:?}")));
         }
     };
+    let mut avail = avail;
+    if kind == ShopListKind::Social && item_ty == crate::credit_shop::CHAR_TYPE {
+        // 干员合同总量由信物数（charPurchase）控制：已达 6 个再买一律拒绝。
+        // 当日 info 只用于展示/幂等，不参与合同限购（否则剩余量会与当日计数叠加误拒）。
+        let bought = crate::credit_shop::purchased_count(state, &item_id);
+        if bought.saturating_add(count) > crate::credit_shop::CONTRACT_MAX {
+            return Ok(BuyOutcome::rejected());
+        }
+        avail = -1;
+    }
     let Some(items) = settle_flat_good(
         state,
         package,
@@ -523,7 +543,15 @@ pub fn buy_store_good(
         return Ok(BuyOutcome::rejected());
     };
     if kind == ShopListKind::Social {
-        apply_social_extras(state, &good, &item_id, &item_ty, count, price.saturating_mul(count))?;
+        apply_social_extras(
+            state,
+            &good,
+            &item_id,
+            &item_ty,
+            count,
+            price.saturating_mul(count),
+            now,
+        )?;
     }
     // 任务事件：商店购买（BuyShopItem，LS/HS/ES 计次；SOCIAL 计次与社交点消耗）。
     if let Some(pkg) = package {
@@ -576,6 +604,7 @@ fn apply_social_extras(
     item_ty: &str,
     count: i64,
     price: i64,
+    now: i64,
 ) -> Result<(), RuleError> {
     // 只写 SOCIAL 下的叶子字段：整节点写回会让 `shop.SOCIAL` 变成 Raw，之后
     // `shop.SOCIAL.charPurchase` 等更深路径读不到（旧实现曾因此报 INTERNAL_ERROR）。
@@ -596,11 +625,12 @@ fn apply_social_extras(
         purchases.insert(item_id.to_string(), json!(cur.saturating_add(count)));
         state.set_value(&["shop", "SOCIAL", "charPurchase"], Value::Object(purchases))?;
     }
-    if !map.contains_key("curShopId") {
-        if let Some(shop_id) = field_str(good, "curShopId") {
-            state.set_value(&["shop", "SOCIAL", "curShopId"], json!(shop_id))?;
-        }
-    }
+    // curShopId 恒指向当天信用商店（客户端据此判断是否已跨日）。
+    let shop_id = match field_str(good, "curShopId").filter(|value| !value.is_empty()) {
+        Some(value) => value.to_string(),
+        None => crate::credit_shop::social_prefix(now),
+    };
+    state.set_value(&["shop", "SOCIAL", "curShopId"], json!(shop_id))?;
     Ok(())
 }
 /// 高级/通用凭证区的进度商品：一次推进一档（count 固定 1 档）。

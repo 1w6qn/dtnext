@@ -1914,6 +1914,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
   - 取舍：势力归属只按 `mainPower/nation/group/team` 判定（沙盒/联动等特例势力不单独处理）；进度不追溯历史获得动作
     （回算只统计「当前已全员收集」的势力数）；`GainTeamChar` 的 value 允许超过官方 target 是本模板的既有形状，不视为异常。
+- 第一百零三切片：信用商店每日轮换（信用交易所动态商品）
+  - 动机：审计 economy D1 —— `/shop/getSocialGoodList` 直接下发 2021-11-06 的静态 10 件（goodId 前缀 `SOCIAL20211106_`），
+    当日买完不再补、跨日也不换；官方信用交易所每日 04:00 刷新 10 件（1 件干员合同 + 9 件随机物资，合同换满 6 信物后为 10 件物资）。
+  - 数据与语义：商品不在内容包里（`shop_client_table` 只有干员解锁组与展示元数据），常规物资池取 `data/shop/credit-shop-rows.json`
+    的 7 行「并列随机抽取项」；按当天日期种子（`SOCIAL<YYYYMMDD>` 字符串哈希 → 线性同余）抽 10/9 件，Fisher-Yates 选 3..7 件打折，
+    折扣以 -50%/-75% 为主，仅「允许特价」的物资（龙门币×1800/3600、基础/初级作战记录）约 3%/6% 概率出 -95%/-99%，多特价只留 1 个，
+    折扣高者排前；每件当日限购 1 次。干员合同取 `shop_client_table.CreditUnlockGroup` 两组按序第一个未满 6 信物的干员，
+    价格按**累计信用消费**档位（PRTS 价格表 100/120/140/160/…/300），占第 1 栏位、剩余数 = 6 - 已购信物。
+  - 实现：新增 `crates/dtnext-rules/src/credit_shop.rs`（候选池加载 + 日期种子 RNG + 合同/物资生成 + 每日重置）；
+    `ShopTables` 加载 `credit-shop-rows.json`，社交列表改走动态生成（候选池缺失时退回静态基座）；
+    `buySocialGood` 先做每日重置再按当天商品校验，干员合同总量由 `shop.SOCIAL.charPurchase` 控制（`info` 只作当日展示，
+    避免「剩余量」与「当日计数」叠加误拒）；`syncData` 与其 WAL 重放都跑 `refresh_daily`，日序号记 `dnExt.shop.socialDay`。
+  - 验证（真实存档种子：socialPoint 5000、清空 charPurchase、保留陈旧 curShopId/info；冻结 1760000000；纯 WAL）：**64 项断言全绿**。
+    A 42：curShopId/info 重置；首屏 10 件 = 1 合同 + 9 物资且两次列表逐字节一致；折扣与价格自洽且降序；合同 100 信用 → charPurchase/累计消费/当日记录；
+    重复购买价格随累计消费升档；普通商品当日限购 1 次；未知商品 result 1、count 0 → 400、无 secret 401；买满 6 个后合同换成下一位干员（char_187_ccheal）。
+    B 9：kill -9 后同 WAL 重启 `pending_records=11`、stderr 0，余额/信物/累计消费/当日记录逐值保持，同一天商品与重启前逐 id 相同、合同剩余 5、当日已买再买 result 1。
+    C 13：换到次日配置重启，curShopId 换新、info 清空、信物与累计消费保留、10 件 goodId 全部换新且与前一天零重复、跨日再买成功并累加。
+  - 延迟（release，回环 HTTP）：syncData p50 33.76 / p95 45.30ms（1.31MB）、getSocialGoodList 1.05 / 2.26ms（2,196B）、buySocialGood 1.19 / 6.58ms。
+  - 取舍：合同价格用「存档累计信用消费」（官方口径），参考实现按「已购信物档位推导」只作缺字段兜底；每日重置挂在 syncData 与购买入口（读端点不写档）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

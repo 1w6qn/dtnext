@@ -4545,6 +4545,10 @@ impl ShardWorker {
         if let Err(err) = dtnext_rules::refresh_monthly_shop(&mut player.player, ts) {
             tracing::warn!(uid, error = %err, "refresh monthly shop on syncData failed");
         }
+        // 信用商店每日 04:00 重置购买记录并把 curShopId 指向当天。
+        if let Err(err) = dtnext_rules::credit_shop_refresh_daily(&mut player.player, ts) {
+            tracing::warn!(uid, error = %err, "refresh credit shop on syncData failed");
+        }
         // 任务引擎的周期重置/进度回算（参考实现每次 sync 前 refreshActiveMissions）。
         if let Some(package) = package.as_deref() {
             if let Err(err) = dtnext_rules::refresh_missions(&mut player.player, package, ts) {
@@ -11232,6 +11236,14 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay refresh monthly shop failed"
+                );
+            }
+            if let Err(err) = dtnext_rules::credit_shop_refresh_daily(state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay refresh credit shop failed"
                 );
             }
             if let Some(package) = package {
