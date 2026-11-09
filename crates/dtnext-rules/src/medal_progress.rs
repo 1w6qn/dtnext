@@ -4,13 +4,20 @@
 //! 一个游戏事件，事件里把进度累加进 `medal.medals[id].val[0][0]`。本仓没有事件总线，改为在
 //! 登录/同步与战斗结算后按存档状态**回算**进度（幂等，且 WAL 重放可复现）：
 //!   - 可由存档直接回算的模板族（玩家等级/入职天数/干员数量/获取干员/精英化/潜能/专精/
-//!     信赖/任务完成数/通关关卡集合/剿灭完成/干员密录/剧情组/保全派驻）每轮重算：有进度条的写
+//!     信赖/任务完成数/通关关卡集合/剿灭完成/干员密录/剧情组/保全派驻/限时获得/危机合约评价）
+//!     每轮重算：有进度条的写
 //!     `val = [[进度, 目标]]`，只有达成标记的（Flag）只点 `fts`；
 //!   - 回算口径是「按状态补发」：官方在事件发生时即时发章，本仓没有事件总线，所以历史已
 //!     满足条件的账号会被补发（含活动复刻章）；活动关卡若存档没有留存记录（真实官服存档会
 //!     清理活动关卡进度）则无法回算，保持存档原值不动；
 //!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts）；
-//!   - 其余模板（战斗细节、活动、危机、肉鸽、沙盒等）保持存档原值不动，避免误判。
+//!   - 其余模板（战斗细节、活动代币消耗、招募次数、基建生产统计、肉鸽、沙盒等）保持存档原值不动，
+//!     避免误判（这些模板要么需要事件累加计数器、要么需要活动分区，见文档取舍）。
+//!
+//! 限时获得类模板（`GotCharsBeforeTime` / `GotItemBeforeTime`）比对「获得时间 ≤ 参数里的截止时间」：
+//! 干员取 `troop.chars[].gainTime`，物品取 `skin.skinTs` / `background.bgs[].unlock` /
+//! `avatar.avatar_icon[].ts`（家具等没有时间戳的品类不回算）；`CrisisStageScoreSome` 用
+//! `crisis.season.<season>.{permanent,temporary}.point` 比评价门槛（轮换地点用 temporary）。
 //!
 //! 保全派驻（`PassTower`）的隐藏章要求「整局保全工作没有出现失误」，官方存档没有这项记录，
 //! 因此由塔的结算路径把「无失误通关」写进服务端专用分区 `dnExt.tower.noMistake.<towerId>`，
@@ -20,6 +27,7 @@
 //! 哨兵/NaN），存档缺目标时按 unlockParam 推导。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -134,6 +142,10 @@ struct Ctx {
     tower_best: Option<HashMap<String, (i64, i64)>>,
     /// 已完成「无失误通关」的塔 id 集合（dnExt.tower.noMistake；PassTower 隐藏章用）。
     no_mistake: Option<HashSet<String>>,
+    /// 物品 id → 获得时间戳（skin.skinTs / background.bgs[].unlock / avatar.avatar_icon[].ts）。
+    item_times: Option<HashMap<String, i64>>,
+    /// 危机合约赛季 id → (常驻行动地点分数, 轮换行动地点分数)。
+    crisis_points: Option<HashMap<String, (i64, i64)>>,
 }
 
 fn load_stages(state: &mut PlayerState) -> HashMap<String, i64> {
@@ -192,6 +204,55 @@ fn load_story_groups(state: &mut PlayerState) -> HashMap<String, i64> {
             .and_then(|value| value.as_array().map(|items| items.len() as i64))
             .unwrap_or(0);
         out.insert(group, count);
+    }
+    out
+}
+
+/// 物品 id → 获得时间：时装（skin.skinTs）、背景（background.bgs[].unlock）、头像（avatar.avatar_icon[].ts）。
+fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    if let Some(Value::Object(map)) = state.get(&["skin", "skinTs"]) {
+        for (id, value) in map {
+            if let Some(ts) = value.as_i64() {
+                out.insert(id, ts);
+            }
+        }
+    }
+    if let Some(Value::Object(map)) = state.get(&["background", "bgs"]) {
+        for (id, entry) in map {
+            if let Some(ts) = entry.get("unlock").and_then(Value::as_i64) {
+                out.insert(id, ts);
+            }
+        }
+    }
+    if let Some(Value::Object(map)) = state.get(&["avatar", "avatar_icon"]) {
+        for (id, entry) in map {
+            if let Some(ts) = entry.get("ts").and_then(Value::as_i64) {
+                out.insert(id, ts);
+            }
+        }
+    }
+    out
+}
+
+/// 危机合约各赛季的分数：`crisis.season.<season>.{permanent,temporary}.point`。
+fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(map)) = state.get(&["crisis", "season"]) else {
+        return out;
+    };
+    for (season_id, entry) in map {
+        let permanent = entry
+            .get("permanent")
+            .and_then(|value| value.get("point"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        let temporary = entry
+            .get("temporary")
+            .and_then(|value| value.get("point"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        out.insert(season_id, (permanent, temporary));
     }
     out
 }
@@ -389,6 +450,68 @@ fn evaluate(
             let have = if hard { hard_best } else { best };
             Some(Derived::Progress { progress: i64::from(have >= need), target: 1 })
         }
+        "GotCharsBeforeTime" => {
+            // param = [干员 id, 截止时间戳]：在截止时间之前获得该干员（活动赠送干员章）。
+            let char_id = param.first().map(String::as_str).unwrap_or("");
+            let deadline = param.get(1).and_then(|raw| raw.trim().parse::<i64>().ok());
+            if char_id.is_empty() {
+                return None;
+            }
+            let Some(deadline) = deadline else {
+                return None;
+            };
+            let mut gained = i64::MAX;
+            for entry in &ctx.chars {
+                if entry.get("charId").and_then(Value::as_str) != Some(char_id) {
+                    continue;
+                }
+                if let Some(ts) = entry.get("gainTime").and_then(Value::as_i64) {
+                    gained = gained.min(ts);
+                }
+            }
+            Some(Derived::Progress { progress: i64::from(gained <= deadline), target: 1 })
+        }
+        "GotItemBeforeTime" => {
+            // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
+            // 数量目前恒为 1（活动赠品/时装/家具/头像），>1 的语义无法还原，交给存档原值。
+            let need = param_num(param, 0, 1);
+            let item_id = param.get(1).map(String::as_str).unwrap_or("");
+            let deadline = param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok());
+            if item_id.is_empty() || need > 1 {
+                return None;
+            }
+            let Some(deadline) = deadline else {
+                return None;
+            };
+            if ctx.item_times.is_none() {
+                ctx.item_times = Some(load_item_times(state));
+            }
+            let ts = ctx.item_times.as_ref().and_then(|map| map.get(item_id).copied());
+            Some(Derived::Progress { progress: i64::from(ts.is_some_and(|ts| ts <= deadline)), target: 1 })
+        }
+        "CrisisStageScoreSome" => {
+            // param = [赛季 id, 关卡 id（轮换地点是分号列表）, 评价类型, 分数门槛]：
+            // 常驻地点比对 `crisis.season.<season>.permanent.point`，轮换地点比对 `temporary.point`。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let stages = param.get(1).map(String::as_str).unwrap_or("");
+            let threshold = param.get(3).and_then(|raw| raw.trim().parse::<i64>().ok());
+            if season_id.is_empty() || stages.is_empty() {
+                return None;
+            }
+            let Some(threshold) = threshold else {
+                return None;
+            };
+            if ctx.crisis_points.is_none() {
+                ctx.crisis_points = Some(load_crisis_points(state));
+            }
+            let Some((permanent, temporary)) =
+                ctx.crisis_points.as_ref().and_then(|map| map.get(season_id).copied())
+            else {
+                return None;
+            };
+            let score = if stages.contains(';') { temporary } else { permanent };
+            Some(Derived::Progress { progress: i64::from(score >= threshold), target: 1 })
+        }
         _ => evaluate_progress(pkg, ctx, state, template, param, now)
             .map(|(progress, target)| Derived::Progress { progress, target }),
     }
@@ -571,15 +694,68 @@ fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
 }
 
 /// 登录/同步时刷新全部勋章进度；返回本轮变更统计。
+/// 勋章静态定义（内容包里每条勋章参与的模板/参数/前置章）。
+struct MedalDef {
+    id: String,
+    template: String,
+    params: Vec<String>,
+    pre: Vec<String>,
+}
+
+static MEDAL_DEFS: Mutex<Option<(usize, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
+
+/// 取（或构建）勋章表快照：每次 syncData 要遍历 1679 枚勋章，缓存可省掉逐条解析。
+fn medal_defs(package: &Package) -> Arc<Vec<MedalDef>> {
+    let key = package as *const Package as usize;
+    if let Ok(guard) = MEDAL_DEFS.lock() {
+        if let Some((cached, defs)) = guard.as_ref() {
+            if *cached == key {
+                return Arc::clone(defs);
+            }
+        }
+    }
+    let mut defs = Vec::new();
+    if let Some(keys) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) {
+        for id in keys {
+            let Some(rec) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id) else {
+                continue;
+            };
+            defs.push(MedalDef {
+                id,
+                template: rec.str("Template").unwrap_or("").to_string(),
+                params: str_list(&rec, "UnlockParam"),
+                pre: str_list(&rec, "PreMedalIdList"),
+            });
+        }
+    }
+    let defs = Arc::new(defs);
+    if let Ok(mut guard) = MEDAL_DEFS.lock() {
+        *guard = Some((key, Arc::clone(&defs)));
+    }
+    defs
+}
+
+/// 存档里还没有这条勋章时，按官方条目形状建一条空条目（val 空、未达成）。
+fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> Result<(), RuleError> {
+    if state.get(&["medal", "medals", medal_id]).is_some() {
+        return Ok(());
+    }
+    state.set_value(
+        &["medal", "medals", medal_id],
+        json!({ "id": medal_id, "val": [], "fts": -1, "rts": -1 }),
+    )?;
+    Ok(())
+}
+
 pub fn refresh_medals(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
 ) -> Result<MedalRefresh, RuleError> {
     let mut out = MedalRefresh::default();
-    let Some(ids) = state.object_keys(&["medal", "medals"]) else {
-        return Ok(out);
-    };
+    // 遍历内容包里的全部勋章（含存档尚未写过的）：官方在进度推进/达成时才写存档条目，
+    // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
+    let defs = medal_defs(pkg);
 
     // 共享快照只读一次（干员列表与已完成任务集合）。
     let mut ctx = Ctx {
@@ -593,19 +769,16 @@ pub fn refresh_medals(
         tower_levels: None,
         tower_best: None,
         no_mistake: None,
+        item_times: None,
+        crisis_points: None,
     };
 
     // 第一轮：有模板的勋章按存档回算进度。
-    for medal_id in &ids {
-        let Some(rec) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id) else {
-            continue;
-        };
-        let template = rec.str("Template").unwrap_or("");
-        if template.is_empty() {
-            continue;
-        }
-        let param = str_list(&rec, "UnlockParam");
-        let Some(derived) = evaluate(pkg, &mut ctx, state, template, &param, now) else {
+    for def in defs.iter().filter(|def| !def.template.is_empty()) {
+        let medal_id = &def.id;
+        let template = def.template.as_str();
+        let param = def.params.as_slice();
+        let Some(derived) = evaluate(pkg, &mut ctx, state, template, param, now) else {
             continue;
         };
         let current = state.get(&["medal", "medals", medal_id.as_str()]);
@@ -621,6 +794,7 @@ pub fn refresh_medals(
         match derived {
             Derived::Flag(done) => {
                 if done {
+                    ensure_medal_entry(state, medal_id)?;
                     state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
                     out.updated += 1;
                     out.finished += 1;
@@ -653,6 +827,12 @@ pub fn refresh_medals(
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
                 let progress = progress.max(0).max(saved_progress);
+                // 存档里还没有这条勋章时，只在达成（进度到目标）才建条目：不认识的「半程进度」
+                // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
+                if current.is_none() && progress < target {
+                    continue;
+                }
+                ensure_medal_entry(state, medal_id)?;
                 if current_progress != Some(progress) {
                     state.set_value(
                         &["medal", "medals", medal_id.as_str(), "val"],
@@ -670,18 +850,14 @@ pub fn refresh_medals(
     }
 
     // 第二轮：无模板的集齐章（PreMedalIdList 全部达成 → 点亮）。
-    for medal_id in &ids {
-        let Some(rec) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id) else {
-            continue;
-        };
-        if !rec.str("Template").unwrap_or("").is_empty() {
-            continue;
-        }
-        let pre = str_list(&rec, "PreMedalIdList");
+    for def in defs.iter().filter(|def| def.template.is_empty()) {
+        let medal_id = &def.id;
+        let pre = def.pre.as_slice();
         if pre.is_empty() || entry_done(state, medal_id) {
             continue;
         }
         if pre.iter().all(|id| entry_done(state, id)) {
+            ensure_medal_entry(state, medal_id)?;
             state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
             out.updated += 1;
             out.finished += 1;

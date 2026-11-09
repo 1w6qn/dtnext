@@ -152,6 +152,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 隐藏条件在官方存档没有持久位：由塔结算路径维护 `dnExt.tower.runFailures` / `dnExt.tower.noMistake`（服务端分区，不下发）。
 - 顺手修正 `settleGame`：应急模式通关只写 `hardBest`，不再抬高普通 `best`。
 - 验证：两条完整 6 层对局（干净 vs 先失败一层）+ kill -9 同 WAL 重启；干净局普通章与隐藏章都发、失败局只发普通章；syncData 24.37/34.98ms。
+## 四之十二、第九十五切片已修（勋章模板二期 + 全量回算）
+
+- 新增三个模板族并逐枚对拍：`GotCharsBeforeTime`（57 枚，`troop.chars[].gainTime` ≤ 截止时间，57/57 一致）、
+  `GotItemBeforeTime`（51 枚，`skin.skinTs` / `background.bgs[].unlock` / `avatar.avatar_icon[].ts`，21/21 一致，家具类无时间戳不回算）、
+  `CrisisStageScoreSome`（36 枚，常驻 `permanent.point` 24/24 一致、轮换 `temporary.point` 12 枚里 8 枚历史分数已清空）。
+- 引擎改为遍历内容包全部 1679 枚勋章（不再只遍历存档已有条目），只在达成时补建官方形状条目；勋章表解析按内容包指针缓存。
+- 验证：真实存档种子首次同步 16 处变化（15 既有补发 + 1 集齐章补建）；构造种子四类章全发放、两类反例不入账；
+  kill -9 重放 medal sha 一致；syncData 13.97/18.87ms。
+- 仍缺数据源：`RecruitCount`（12，缺累计招募计数）、`Building*`（18，缺生产计数器）、`ActivityCoinCost`（45，缺活动代币消耗记录）。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

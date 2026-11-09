@@ -1919,6 +1919,13 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `dnExt.tower.noMistake.<towerId>`（`createGame` 清零本局失败计数、`battleFinish` 失败 +1、通关最后一层且计数为 0 时置 1），
 > 勋章引擎只读该标记；同时把 `settleGame` 的应急通关改成只写 `hardBest`、不抬高普通 `best`。运行时验证覆盖两条完整 6 层对局
 > （干净 vs 先失败一层），确认隐藏章只在零失误局发放，kill -9 后同 WAL 复演一致。
+> **第九十五切片（勋章模板二期 + 全量回算）**：新增 `GotCharsBeforeTime`（57 枚，干员 `gainTime` ≤ 参数截止时间）、
+> `GotItemBeforeTime`（51 枚，物品获得时间取 `skin.skinTs` / `background.bgs[].unlock` / `avatar.avatar_icon[].ts`）、
+> `CrisisStageScoreSome`（36 枚，常驻比 `crisis.season.<season>.permanent.point`、轮换比 `temporary.point`）三个模板族；
+> 语义全部用真实存档逐枚对拍（57/57、21/21、24/24 一致）。引擎同时改为遍历内容包**全部** 1679 枚勋章（不再只看存档已写条目），
+> 但只在「达成」时补建条目并按官方形状写 `{id,val:[],fts,rts:-1}`，半程进度不凭空创建；勋章表解析结果按内容包指针缓存，
+> syncData 回算成本从 ~24ms 降到 ~14ms。已知缺口：`RecruitCount`/`Building*`/`ActivityCoinCost` 缺计数器或活动分区，
+> 家具类 `GotItemBeforeTime` 无时间戳，轮换地点的当前分数本仓危机内核尚未维护。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
