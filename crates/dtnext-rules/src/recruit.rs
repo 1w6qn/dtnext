@@ -677,6 +677,8 @@ pub fn finish_normal_gacha(
     write_slot_value(state, slot_id, "selectTags", Value::Array(updated))?;
     write_empty_slot(state, slot_id, &record.tags)?;
     let char_get = grant_char(state, package, now, &record.char_id, "NORMAL")?;
+    // 勋章 RecruitCount：公开招募完成次数（实时/重放共用本函数）。
+    crate::medal_progress::record_recruit(state);
     Ok(FinishOutcome { char_get, record })
 }
 

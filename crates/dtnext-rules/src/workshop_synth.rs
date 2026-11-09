@@ -47,6 +47,8 @@ use crate::{ActiveBuff, RuleError};
 
 const BUILDING_TABLE: &str = "building_data";
 const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
+/// Excel FormulaType 枚举类（`F_EVOLVE` / `F_ASC` / …；勋章按组计数用）。
+const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 
 /// 配方的一条材料成本（ItemBundle）。
@@ -85,6 +87,8 @@ pub struct WorkshopFormula {
     pub ap_cost: i64,
     /// W_* 配方类型（W_BUILDING / W_EVOLVE / W_ASC / W_SKILL）。
     pub buff_type: String,
+    /// Excel FormulaType 枚举名（F_EVOLVE / F_ASC / ...；勋章 BuildingWorkshopSynthesisGroupByID 用）。
+    pub formula_type: String,
     pub costs: Vec<FormulaCost>,
     pub require_rooms: Vec<UnlockRoom>,
     pub require_stages: Vec<UnlockStage>,
@@ -119,7 +123,7 @@ pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopForm
         let Some(record) = Record::new(fbo, offset as usize, class, &package.schema) else {
             continue;
         };
-        if let Some(formula) = parse_formula(&record) {
+        if let Some(formula) = parse_formula(&record, package) {
             out.insert(formula.formula_id.clone(), formula);
         } else if let Ok(key) = std::str::from_utf8(key) {
             tracing::warn!(formula_id = key, "skip malformed workshop formula");
@@ -128,7 +132,7 @@ pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopForm
     out
 }
 
-fn parse_formula(record: &Record<'_>) -> Option<WorkshopFormula> {
+fn parse_formula(record: &Record<'_>, package: &Package) -> Option<WorkshopFormula> {
     let formula_id = record.str("FormulaId")?.to_string();
     let item_id = record.str("ItemId")?.to_string();
     let mut costs = Vec::new();
@@ -172,6 +176,11 @@ fn parse_formula(record: &Record<'_>) -> Option<WorkshopFormula> {
         gold_cost: record.i64("GoldCost").unwrap_or(0),
         ap_cost: record.i64("ApCost").unwrap_or(0),
         buff_type: record.str("BuffType").unwrap_or("W_BUILDING").to_string(),
+        formula_type: record
+            .i64("FormulaType")
+            .and_then(|value| package.enum_name(FORMULA_TYPE_ENUM, value))
+            .unwrap_or("")
+            .to_string(),
         costs,
         require_rooms,
         require_stages,
@@ -1004,6 +1013,8 @@ fn workshop_recovery_pace(buffs: &[ActiveBuff], formula_type: &str) -> Option<i6
 pub struct SynthesisPlan {
     pub formula_id: String,
     pub item_id: String,
+    /// 配方族（Excel FormulaType 枚举名，如 F_EVOLVE）。
+    pub formula_type: String,
     /// 每次合成的产物数量。
     pub item_count: i64,
     /// 实际合成次数。
@@ -1278,6 +1289,7 @@ pub fn plan_workshop_synthesis(
     Ok(Some(SynthesisPlan {
         formula_id: formula.formula_id.clone(),
         item_id: formula.item_id.clone(),
+        formula_type: formula.formula_type.clone(),
         item_count: formula.count.max(0),
         applied: affordable,
         ap_cost_per,
@@ -1381,6 +1393,10 @@ pub fn apply_workshop_synthesis(
             &["building", "rooms", WORKSHOP_ROOM, slot_id, "statistic", "noAddition"],
             after,
         )?;
+    }
+    // 勋章 BuildingWorkshopSynthesisGroupByID：按配方族累计合成次数（实时/重放共用本函数）。
+    if plan.applied > 0 {
+        crate::medal_progress::record_workshop_group(state, &plan.formula_type);
     }
     Ok(SynthesisOutcome {
         applied: plan.applied,

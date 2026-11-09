@@ -340,6 +340,10 @@ pub fn settle_manufacture(
         settle_room_internal(state, formulas, slot_id, harvested, &mut out)?;
         reset_room_after_settle(state, formulas, slot_id, supplement, harvested, ts)?;
     }
+    // 勋章 BuildingManufactureProductTimes：累计制造产出的方案数（实时/重放共用本函数）。
+    if out.produced_total > 0 {
+        crate::medal_progress::record_manufacture(state, out.produced_total);
+    }
     Ok(out)
 }
 

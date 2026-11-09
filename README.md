@@ -1867,6 +1867,32 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     completeUpgradeSpecialization 0.55/0.89/3.64。
   - 取舍：GainTeamChar（需要势力全员收集判定与 team power 表）与 Rlv2*（rlv2 尚未实现）不做；HasEquipment 的
     任务链只验证链头（目标 1），2..5 目标由客户端任务链接管，链激活后的目标语义不在本切片范围。
+- 第一百零一切片：勋章事件计数器（公开招募 / 制造产出 / 加工配方族 / 家具主题 / 活动代币）
+  - 动机：勋章侧最后三族模板从不推进 —— `RecruitCount` 12 枚（公开招募奖章）、基建 `BuildingGotFurnitureThemeCount` 5 枚 /
+    `BuildingManufactureProductTimes` 5 枚 / `BuildingWorkshopSynthesisGroupByID` 4 枚 / `BuildingRecycleProductCount` 4 枚、
+    以及 `ActivityCoinCost` 45 枚。它们都需要「事件累计」，而存档里没有累计字段（真实官服存档只在勋章 val 里留下最近一次写入的进度，
+    例如 `medal_player_recruitcount_09` = `[[4752,3000]]`、`medal_build_manunum_04` = `[[517,500]]`）。
+  - 实现（服务端专用分区记录累计量，随 redb/WAL 持久化且不下发客户端）：
+    - `dnExt.medal.counters.<key>`：事件计数器。钩子全部放在实时与 WAL 重放共用的规则函数里 ——
+      `manufacture::settle_manufacture`（按本轮产出方案数）、`workshop_synth::apply_workshop_synthesis`（按 Excel `FormulaType` 族，
+      首次把 `ManufactFormula/WorkshopFormula.formula_type` 读进结构）、`recruit::finish_normal_gacha`（公开招募领取 +1）、
+      `template_shop::buy_good` 与 `buy_good_replay`（活动商店代币消耗，两条路径同口径）；
+    - `dnExt.medal.baseline.<key>`：**冻结基线**。首次见到某计数器键时把存档里的官方累计进度（同族勋章 val 的最高值）写进 dnExt，
+      之后一律用该值 —— 否则本引擎回算写回的「基线+计数」会在重启重放时再被当成官方历史加一次（实测活动代币 150 变 300）；
+    - 家具主题数按「已拥有家具去重 `ThemeId` 数」回算（`furniture::FurnitureIndex` 新增 `theme_id`，2918 件家具中 2529 件有主题，
+      真实存档 1424 件家具去重后 74 个主题）。
+  - 验证（真实存档改造种子 + 冻结 1760000000 + 端口 8901，snapshot_interval_ms=0 纯 WAL，**42 项断言全绿**：A 25 / B 9 / C 5 / D 3）：
+    A 段 —— 首批同步：招募章基线回算 4752/30（并冻结 fts）、家具主题 74/1、制造/加工/代币保持 0 不动、无回收章；公开招募领取后基线保持冻结（已达成章不改写）；
+    制造 `slot_25` 结算产出 **99** 份方案 → `manunum_01` 99/1 达成并新补 `manunum_02` 99/25；加工 `formulaId=22`（F_EVOLVE）→ `workevolve_01` 1/1 达成；
+    模板商店买 `act22sre_2`（150 币）→ `activity_22side_03` 150/2400、tshop 币 500→350；负例：重复领取 400、无 secret 401。
+    B 段 —— kill -9 后同 WAL 重启（pending_records=9、stderr 0 字节）：招募/制造/加工/代币/家具主题逐值保持，二次同步幂等（基线冻结修复后不再翻倍）。
+    C 段 —— 换种子（招募章清零、删除 02..12）验证计数器从 0 起：领取一次公开招募 → `recruitcount_01` 1/30、fts 仍 -1、重复同步不重复计数。
+    D 段 —— 再 kill -9 重放：仍为 1/30（不会因重放翻倍）、无 dnExt 泄漏。
+  - 延迟（release，回环 HTTP）：syncData 17.16/22.45ms（1,263,022B）、settleManufacture 0.56/3.01、workshopSynthesis 2.06/3.12、
+    templateShop/buyGood 0.87/2.07（p50/p95；勋章回算含 74 主题遍历与计数器读取，落在历史噪声带内）。
+  - 已知取舍：`BuildingRecycleProductCount` 的计数器与回算已就绪，但本仓尚未实现回收站（RECYCLE 房间）的生产结算，故真实进度无法推进；
+    `ActivityCoinCost` 仅覆盖 `data/shop/templateShop.json` 里 13/45 个活动（其余活动的商店端点未实现）；
+    家具主题按「拥有该主题任意一件」计数（官方「收集一套」更严格，参考实现同本口径）；已达成勋章的 val 保持官方冻结值不改写。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

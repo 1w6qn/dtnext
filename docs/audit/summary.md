@@ -220,6 +220,16 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 仍未做：GainTeamChar（缺势力全员收集/team power 数据）、Rlv2SettleGame*（rlv2 未实现）。
 - 验证：A 20 项 + WAL 重启 B 6 项（pending_records=64、stderr 0）+ 专精二次结算 C 3 项全绿；契约 310/309；全仓 build 0 warning。
 
+## 四之十八、第一百零一切片已修（勋章事件计数器：招募 / 制造 / 加工族 / 家具主题 / 活动代币）
+
+- 勋章侧最后 34 枚「事件累计」类模板（`RecruitCount` 12、`BuildingManufactureProductTimes` 5、`BuildingRecycleProductCount` 4、
+  `BuildingGotFurnitureThemeCount` 5、`BuildingWorkshopSynthesisGroupByID` 4、`ActivityCoinCost` 45 中的模板实现）改为服务端计数器驱动：
+  `dnExt.medal.counters.<key>` 累计、`dnExt.medal.baseline.<key>` 冻结基线（避免重放翻倍）。
+- 钩子：settleManufacture、applyWorkshopSynthesis（新增 `formula_type`，区分 F_EVOLVE 等族）、finishNormalGacha、templateShop buyGood/buyGoodReplay；
+  家具主题改为按 `ThemeId` 回算。
+- 覆盖缺口：`BuildingRecycleProductCount` 依赖尚未实现的回收站生产；`ActivityCoinCost` 仅 13/45 个活动有对应模板商店（其余活动商店端点未实现）。
+- 验证：42 项断言（A25/B9/C5/D3）全绿，含 kill -9 重放不翻倍、换种子从零计数；syncData 17.16/22.45ms。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
