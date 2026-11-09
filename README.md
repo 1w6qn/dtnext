@@ -1598,7 +1598,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `assignChar` 1 人制造站 → `buff.speed=0.01`（旧实现 0.03）、2 人 → 0.02、1 人贸易站 → 0.01；1 人发电站 `laborSpeed=0.05`、1 人会客/招聘 0.05、2 人训练室仍是 0.05；
     复原 3 人排班回到 0.78；畸形体 400、无 secret 401。`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=13`、stderr 0，
     9 项重放断言全绿（排班与速度逐值保留、重放后公式仍生效）。release 延迟：building/sync p50 1.56ms（192KB）、assignChar 0.87ms。
-  - 剩余：MEETING 线索产出速率（GatheringSpeed/FriendSlotInc）仍是下一批 building P0（见审计）。
+  - 剩余：MEETING 线索产出速率的**搜集速率部分**已在第九十一切片接入（好友位 FriendSlotInc 仍缺社交图，见审计）。
 - 第八十九切片：建造数量上限与制造站容量投影（building 语义对齐，契约保持 310 端点 / 309 覆盖）：
   - 动机：`docs/audit/building.md` DEV-2——`buildRoom` 不校验 `building_data.Rooms[roomId].MaxCount`（可以建出 6 个制造站），
     也不把 `ManufactData.Phases[level-1].OutputCapacity`（24/36/54）投影到官方字段 `building.rooms.MANUFACTURE.<slot>.capacity`；
@@ -1629,6 +1629,30 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     `snapshot_interval_ms=0` kill -9 后同 WAL 重启 `pending_records=148`、stderr 0，building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致，
     重放后 L1 仍是「曾达 L3」→ L3 配方继续接受。
     release 延迟（40 次）：changeManufactureSolution 成功 1.30 / 3.46ms、拒绝 0.91 / 1.18ms、workshopSynthesis 1.07 / 1.42ms。
+- 第九十一切片：会客室线索搜集速度与定时产出（building 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/building.md` DEV-7——`/building/getDailyClue` 固定每日 1 条，会客室等级、在岗干员、宿舍氛围与后勤技能完全不参与；
+    且 `room.dailyReward` 一旦写入永不清（真实存档 `dailyReward=null` 且自有库存 8 张，说明官方每日边界会重置）。
+  - 口径（PRTS《罗德岛基建/会客室》+ 参考实现 `clue-speed.ts` + 内容包实测）：每份线索基础 20 小时（`CLUE_BASE_SECONDS=72000` 秒）；
+    进度点 = 经过秒数 × 速度，速度为 `GatheringSpeed(100) × 效率`；效率 = 会客室等级基础 **107/109/111%**（`MeetingData.Phases` 只有 100 的刻度，
+    三档效率来自 `MEETING_PHASE_EFFICIENCY`）＋ 宿舍总氛围 ≥2000/3000/4000 的 +5/10/15% ＋ 每名在岗干员（4/5/6★ +2/4/5%，
+    精一/精二 +8/16%，非涣散 +5%）＋ 会客室后勤技能百分数（同技能族取最高、按干员加算；`meet_spd&exchange` 仅线索交流中生效，
+    「只有自身处于工作状态」「与其他干员一起工作」按在岗人数门控）。
+  - 实现：`clue.rs` 新增 `meeting_speed`/`accrue_meeting`/`MeetingSpeed`/`MeetingAccrual` 与 `CLUE_BASE_SECONDS`/`MEETING_PHASE_EFFICIENCY`；
+    基建 tick 对每个会客室槽位先落每日边界，再按 `processPoint += elapsed × speed` 推进，满库时进度夹在阈值（第 11 份滞留、腾位后自动入库），
+    每产 1 张 +20 信用并刷新 `pushFlags.hasClues`；产出用 `(uid, now, 库存数)` 派生的确定性伪随机，WAL 重放逐字一致。
+    `dailyReward` 按 UTC+8 的 4:00 日界清理（日序号放 `dnExt.clue.day`），`getDailyClue` 先落边界再判「已领/空会客室/满库」。
+  - 勋章稀有度修正：`character_table.Rarity` 是整数枚举（TIER_1=0 … TIER_6=5），`medal_progress` 原先按 `"TIER_N"` 解析恒失败；
+    改为 `rec.i64("Rarity")` 0 基读取（与 `UnlockParam` 阈值同口径）。本包 `GotChars` 全是分号列表形态，该数值分支暂无勋章命中，
+    但修正后换包/新数值形态不会静默失效。
+  - 验证：真实存档（MEETING `slot_36` 补到 10 张、`speed=0`、`processPoint=6,408,000`、`lastUpdateTime=NOW-3600`、`dailyReward` 赃对象、
+    `dnExt.clue.day` 为前一日；角色 213/160 各带 25% 会客室技能、宿舍总氛围 20000）+ 冻结 1760000000、端口 8821、`snapshot_interval_ms=0`：
+    **49 项断言全绿**（A 15 / B 23 / C 11）。speed 由陈旧 0 重算为 **220**（=1.11+0.15+0.18+0.26+0.50）；满库时进度夹到阈值 **7,200,000**、
+    不产第 11 份、信用不变、赃 `dailyReward` 被清空；删 1 张后下一次 tick 立即产出、进度归零、+20 信用、`hasClues=1`；
+    满库时 `getDailyClue` 空增量，腾位后领取成功（`dailyReward` 变对象、+20 信用），重复领取空增量；`dnExt` 从不出现在 syncData。
+    kill -9 三次同日志重启（纯 WAL）：`pending_records` 3 → 15，重建后 `speed`/`processPoint`/库存/social/每日线索逐值一致，两轮领取仍幂等。
+    release 延迟（40 次）：syncData p50 16.66 / p95 24.10ms、`/building/sync` 2.72/5.21ms（191,838B）、`getDailyClue` 0.96/1.73ms（48B）。
+  - 已知取舍：`FriendSlotInc`（好友位 10/20/35）未接（好友/社交图缺失，先记录）；`hasClues` 仍是「库存里有未使用线索」的粗粒度推送位，
+    官方在 8 张线索时为 0（真实存档），偏差仅影响红点；「每个招募位」类技能依赖人力办公室招募位数，当前不计。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

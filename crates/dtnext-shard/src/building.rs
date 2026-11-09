@@ -12,9 +12,10 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use dtnext_data::Package;
 use dtnext_rules::{
-    accrue_manufacture, accrue_passive, accrue_training, accrue_trading, next_daily_boundary,
-    BuildingConstants, ManufactFormula, TradingConstants,
+    accrue_manufacture, accrue_meeting, accrue_passive, accrue_training, accrue_trading,
+    next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormula, TradingConstants,
 };
 use dtnext_state::PlayerState;
 
@@ -32,6 +33,8 @@ pub fn tick(
     formulas: &HashMap<String, ManufactFormula>,
     constants: &BuildingConstants,
     trading: &TradingConstants,
+    clue: &ClueConstants,
+    package: Option<&Package>,
     ts: i64,
 ) -> Result<bool> {
     // 本端点恒下发完整 building：先标 whole，tick 内的逐标量写入就不再记录脏路径
@@ -42,8 +45,12 @@ pub fn tick(
     let trading_accrual = accrue_trading(player, trading, ts)?;
     // 训练室专精进度（与领取请求前的按需结算同语义）。
     let training_accrual = accrue_training(player, ts)?;
-    let mut changed =
-        accrual.changed() || trading_accrual.changed() || training_accrual.changed();
+    // 会客室线索搜集进度（官方 20 小时/份，含等级/氛围/干员/后勤技能加成与满库滞留）。
+    let meeting_accrual = accrue_meeting(player, package, clue, ts)?;
+    let mut changed = accrual.changed()
+        || trading_accrual.changed()
+        || training_accrual.changed()
+        || meeting_accrual.changed;
     // 只遍历键，再按标量叶子逐个读房间字段：不克隆 building.rooms（真实存档 32 KB，
     // 每次 tick 克隆一次约占 0.3-0.5 ms）。
     let Some(room_types) = player.object_keys(&["building", "rooms"]) else {

@@ -22,6 +22,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::mood::active_buffs;
 use crate::RuleError;
 
 /// clue_data 表名与根记录类名。
@@ -128,7 +130,7 @@ pub fn load_clue_constants(package: &Package) -> ClueConstants {
 }
 
 /// 会客室库存字段（比较后只写真正变化的字段，delta 保持叶子级）。
-const ROOM_FIELDS: [&str; 8] = [
+const ROOM_FIELDS: [&str; 11] = [
     "ownStock",
     "receiveStock",
     "board",
@@ -137,6 +139,9 @@ const ROOM_FIELDS: [&str; 8] = [
     "infoShare",
     "expiredReward",
     "received",
+    "speed",
+    "processPoint",
+    "lastUpdateTime",
 ];
 
 /// 读取会客室首个槽位：(slotId, room 对象克隆)。
@@ -260,6 +265,385 @@ fn pick_faction(constants: &ClueConstants, uid: &str, now: i64, salt: u64) -> St
     factions[index].clone()
 }
 
+/// 会客室线索搜集速度（官服口径，PRTS 罗德岛基建/会客室）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeetingSpeed {
+    /// 有效搜集速度（point/秒；100% 基准 = 100）。
+    pub speed: i64,
+    /// 总倍率 = 设施等级基础效率 + 宿舍氛围档 + Σ在岗干员 + 后勤技能 + 交流加成。
+    pub multiplier: f64,
+    /// 后勤技能（含线索交流）百分比加成合计。
+    pub skill_bonus: f64,
+}
+
+/// 每份线索的基准时长（秒）：20 小时 @100% 速度（PRTS 会客室页）。
+pub const CLUE_BASE_SECONDS: i64 = 72_000;
+
+/// 会客室等级基础效率（107% / 109% / 111%，PRTS 会客室页）。
+pub const MEETING_PHASE_EFFICIENCY: [f64; 3] = [1.07, 1.09, 1.11];
+
+/// 每日线索边界标记（dnExt.clue.day，UTC+8 本地日序号）。
+const DAILY_CLUE_DAY: [&str; 2] = ["clue", "day"];
+
+/// 每日线索产出结果（供基建 tick 统计）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeetingAccrual {
+    /// 本轮真实入库的线索数。
+    pub clues: usize,
+    /// 本轮发放的信用合计。
+    pub social_point: i64,
+    /// 当前有效搜集速度。
+    pub speed: i64,
+    /// 是否写入了状态（进度/线索/信用/日边界）。
+    pub changed: bool,
+}
+
+/// UTC+8 本地日序号。
+fn local_day(now: i64) -> i64 {
+    now.saturating_add(crate::reset::GAME_RESET_UTC_OFFSET_SECONDS)
+        .div_euclid(86_400)
+}
+
+/// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
+fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
+    package
+        .record("character_table", "Characters", char_id)
+        .and_then(|record| record.i64("Rarity"))
+        .unwrap_or(0)
+}
+
+/// 宿舍总氛围 → 线索速度档（≥2000 +5%、≥3000 +10%、≥4000 +15%）。
+fn comfort_clue_bonus(total_comfort: i64) -> f64 {
+    if total_comfort >= 4_000 {
+        0.15
+    } else if total_comfort >= 3_000 {
+        0.10
+    } else if total_comfort >= 2_000 {
+        0.05
+    } else {
+        0.0
+    }
+}
+
+/// 单个在岗干员的线索速度加成（稀有度 2/4/5% + 精英阶段 8/16% + 非涣散 5%）。
+fn char_clue_bonus(rarity_index: i64, evolve_phase: i64, dispersed: bool) -> f64 {
+    let mut bonus = if rarity_index >= 5 {
+        0.05
+    } else if rarity_index == 4 {
+        0.04
+    } else if rarity_index == 3 {
+        0.02
+    } else {
+        0.0
+    };
+    if evolve_phase >= 2 {
+        bonus += 0.16;
+    } else if evolve_phase == 1 {
+        bonus += 0.08;
+    }
+    if !dispersed {
+        bonus += 0.05;
+    }
+    bonus
+}
+
+/// 描述里的百分比数值（线索搜集速度提升<@cc.vup>25%</> → 0.25 列表）。
+fn percent_values(text: &str) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut buffer = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || (ch == '.' && !buffer.is_empty()) {
+            buffer.push(ch);
+        } else if ch == '%' {
+            if let Ok(value) = buffer.parse::<f64>() {
+                out.push(value / 100.0);
+            }
+            buffer.clear();
+        } else {
+            buffer.clear();
+        }
+    }
+    out
+}
+
+/// 技能族键（去掉尾部的 [NNN] 档位后缀，同种效果取最高时按族分组）。
+fn buff_family(buff_id: &str) -> &str {
+    match buff_id.find('[') {
+        Some(index) => &buff_id[..index],
+        None => buff_id,
+    }
+}
+
+/// 会客室后勤技能的线索搜集速度加成（同族取最高后求和）。
+///
+/// - meet_spd&exchange 族：仅在「处于线索交流」（交流板有线索）时生效；
+/// - 描述含「只有自身处于工作状态」：房间只有 1 名干员时才生效；
+/// - 描述含「与其他干员进驻会客室一起工作时」：房间至少 2 名干员时才生效；
+/// - 「当与 X 一起工作时额外提升」的追加项不单独计入（只取基础提升值，参考实现同口径）。
+fn skill_speed_bonus(buffs: &[crate::mood::ActiveBuff], members: i64, in_exchange: bool) -> f64 {
+    let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
+    for buff in buffs {
+        let description = buff.description.as_str();
+        if !description.contains("线索搜集速度") {
+            continue;
+        }
+        if buff.buff_id.contains("exchange") && !in_exchange {
+            continue;
+        }
+        if description.contains("只有自身处于工作状态") && members != 1 {
+            continue;
+        }
+        if description.contains("与其他干员进驻会客室一起工作时") && members < 2 {
+            continue;
+        }
+        if description.contains("每个招募位") {
+            // 依赖人力办公室招募位数量，当前没有该口径的稳定输入 → 不计。
+            continue;
+        }
+        let Some(anchor) = description.find("线索搜集速度提升") else {
+            continue;
+        };
+        let Some(value) = percent_values(&description[anchor..]).into_iter().next() else {
+            continue;
+        };
+        let family = buff_family(&buff.buff_id);
+        let entry = best.entry(family).or_insert(0.0);
+        if value > *entry {
+            *entry = value;
+        }
+    }
+    best.values().sum()
+}
+
+/// 会客室等级基础效率（越界夹到 1..=3）。
+fn phase_efficiency(level: i64) -> f64 {
+    let index = (level.clamp(1, 3) - 1) as usize;
+    MEETING_PHASE_EFFICIENCY[index]
+}
+
+/// 会客室线索搜集速度（取首个 MEETING 槽位；无干员/无内容包返回 None）。
+pub fn meeting_speed(state: &mut PlayerState, package: Option<&Package>) -> Option<MeetingSpeed> {
+    let package = package?;
+    let slot_keys = state.object_keys(&["building", "rooms", "MEETING"])?;
+    let slot_id = slot_keys.first()?.clone();
+    let room = state.get(&["building", "rooms", "MEETING", slot_id.as_str()])?;
+    meeting_speed_at(state, package, &slot_id, &room)
+}
+
+/// 会客室基础搜集速度（building_data.MeetingData.Phases[0].GatheringSpeed，缺省 100）。
+fn gathering_speed(package: &Package) -> i64 {
+    package
+        .root_record(
+            crate::construction::BUILDING_TABLE,
+            crate::manufacture::BUILDING_DATA_CLASS,
+        )
+        .and_then(|root| root.table("MeetingData"))
+        .and_then(|meeting| meeting.list("Phases"))
+        .and_then(|phases| phases.table(0))
+        .and_then(|phase| phase.i64("GatheringSpeed"))
+        .filter(|value| *value > 0)
+        .unwrap_or(100)
+}
+
+/// 每日线索边界：跨日时清掉上一日的 dailyReward（官方 4:00 重置），返回是否改动。
+fn refresh_daily_boundary(
+    state: &mut PlayerState,
+    room: &mut Value,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let today = local_day(now);
+    if ext_get_i64(state, &DAILY_CLUE_DAY) == Some(today) {
+        return Ok(false);
+    }
+    let had_reward = room
+        .get("dailyReward")
+        .map(|value| !value.is_null())
+        .unwrap_or(false);
+    if had_reward {
+        room["dailyReward"] = Value::Null;
+    }
+    ext_set_i64(state, &DAILY_CLUE_DAY, today)?;
+    Ok(had_reward)
+}
+
+/// 生产一张会客室线索（确定性伪随机；WAL 重放按 uid/now/salt 复现）。
+fn make_clue(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    now: i64,
+    salt: u64,
+) -> Result<(Value, String), RuleError> {
+    let uid = state
+        .get_str(&["status", "uid"])
+        .unwrap_or_else(|| "0".to_string());
+    let nick_name = state.get_str(&["status", "nickName"]).unwrap_or_default();
+    let nick_number = state.get_str(&["status", "nickNumber"]).unwrap_or_default();
+    let faction = pick_faction(constants, &uid, now, salt);
+    let number = 1 + (roll(&uid, now, salt ^ 0xF0) * 3.0) as i64;
+    let serial = 1000 + (roll(&uid, now, salt ^ 0x0F) * 9000.0) as i64;
+    let clue_id = format!("{uid}#{serial}#{now}");
+    let clue = json!({
+        "id": clue_id,
+        "type": faction,
+        "number": number,
+        "uid": uid,
+        "name": nick_name,
+        "nickNum": nick_number,
+        "chars": [],
+        "inUse": 0,
+        "ts": now.saturating_add(constants.expiry_seconds()),
+    });
+    Ok((clue, clue_id))
+}
+
+/// 会客室按时间推进线索搜集（基建 tick 调用；官方 20 小时/份、满库滞留第 11 份）。
+pub fn accrue_meeting(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    constants: &ClueConstants,
+    now: i64,
+) -> Result<MeetingAccrual, RuleError> {
+    let mut outcome = MeetingAccrual::default();
+    let Some(package) = package else {
+        return Ok(outcome);
+    };
+    let Some(slot_keys) = state.object_keys(&["building", "rooms", "MEETING"]) else {
+        return Ok(outcome);
+    };
+    let base = gathering_speed(package);
+    let threshold = CLUE_BASE_SECONDS.saturating_mul(base.max(1));
+    for slot_id in slot_keys {
+        let Some(old) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
+            continue;
+        };
+        let mut room = old.clone();
+        if refresh_daily_boundary(state, &mut room, now)? {
+            outcome.changed = true;
+        }
+        let speed = match meeting_speed_at(state, package, &slot_id, &room) {
+            Some(speed) => speed,
+            None => {
+                // 无干员：不搜集（官方「进驻干员后开始线索收集」），只落日边界。
+                if room != old {
+                    commit_room(state, &slot_id, &old, &room)?;
+                    refresh_clue_flag(state, &room)?;
+                }
+                continue;
+            }
+        };
+        outcome.speed = speed.speed;
+        let last = room
+            .get("lastUpdateTime")
+            .and_then(Value::as_i64)
+            .unwrap_or(now);
+        let elapsed = (now - last).max(0);
+        let mut process = room
+            .get("processPoint")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .saturating_add(elapsed.saturating_mul(speed.speed));
+        let mut own = array_of(&room, "ownStock");
+        let mut produced = 0usize;
+        while process >= threshold {
+            if own.len() as i64 >= constants.inventory_limit {
+                // 满库滞留：第 11 份完成后停工，进度停在阈值（腾出空位后自动入库）。
+                process = threshold;
+                break;
+            }
+            process -= threshold;
+            let salt = 1 + (own.len() as u64);
+            let (clue, _) = make_clue(state, constants, now, salt)?;
+            own.push(clue);
+            produced += 1;
+        }
+        room["ownStock"] = Value::Array(own);
+        room["processPoint"] = json!(process);
+        room["lastUpdateTime"] = json!(now);
+        room["speed"] = json!(speed.speed);
+        if produced > 0 {
+            let credit = constants.output_basic_bonus.saturating_mul(produced as i64);
+            add_social_point(state, credit)?;
+            outcome.clues += produced;
+            outcome.changed = true;
+        }
+        if room != old {
+            commit_room(state, &slot_id, &old, &room)?;
+            refresh_clue_flag(state, &room)?;
+            outcome.changed = true;
+        }
+    }
+    Ok(outcome)
+}
+
+/// 指定会客室槽位的搜集速度（accrue_meeting 内部复用，避免重复读房间）。
+fn meeting_speed_at(
+    state: &mut PlayerState,
+    package: &Package,
+    slot_id: &str,
+    room: &Value,
+) -> Option<MeetingSpeed> {
+    let level = state
+        .get_i64(&["building", "roomSlots", slot_id, "level"])
+        .unwrap_or(1);
+    let members: Vec<i64> = state
+        .get(&["building", "roomSlots", slot_id, "charInstIds"])
+        .and_then(|value| value.as_array().cloned())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_i64)
+                .filter(|id| *id > 0)
+                .collect()
+        })
+        .unwrap_or_default();
+    if members.is_empty() {
+        return None;
+    }
+    let in_exchange = room
+        .get("board")
+        .and_then(Value::as_object)
+        .map(|board| !board.is_empty())
+        .unwrap_or(false);
+    let mut deficit = 0.0;
+    let mut skill_bonus = 0.0;
+    let count = members.len() as i64;
+    for inst in members {
+        let key = inst.to_string();
+        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+            continue;
+        };
+        let char_level = state
+            .get_i64(&["troop", "chars", key.as_str(), "level"])
+            .unwrap_or(1);
+        let phase = state
+            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+            .unwrap_or(0);
+        let ap = state
+            .get_i64(&["building", "chars", key.as_str(), "ap"])
+            .unwrap_or(1);
+        let dispersed = ap <= 0;
+        deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
+        let buffs = active_buffs(package, &char_id, char_level, phase, "MEETING", dispersed);
+        skill_bonus += skill_speed_bonus(&buffs, count, in_exchange);
+    }
+    let total_comfort: i64 = state
+        .get(&["building", "rooms", "DORMITORY"])
+        .and_then(|value| value.as_object().cloned())
+        .map(|rooms| {
+            rooms
+                .values()
+                .map(|room| room.get("comfort").and_then(Value::as_i64).unwrap_or(0))
+                .sum()
+        })
+        .unwrap_or(0);
+    let multiplier =
+        phase_efficiency(level) + comfort_clue_bonus(total_comfort) + deficit + skill_bonus;
+    let speed = (gathering_speed(package) as f64 * multiplier).round() as i64;
+    Some(MeetingSpeed {
+        speed,
+        multiplier,
+        skill_bonus,
+    })
+}
 fn array_of<'a>(room: &'a Value, key: &str) -> Vec<Value> {
     room.get(key)
         .and_then(Value::as_array)
@@ -323,16 +707,34 @@ pub fn get_daily_clue(
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
     };
+    let mut room = old.clone();
+    // 跨日：清掉上一日已领的 dailyReward（官方每日 4:00 重置），当日可再次领取。
+    let boundary_changed = refresh_daily_boundary(state, &mut room, now)?;
     // 当日已有 dailyReward（官方存档为对象；历史存档可能是 null）→ 已领
-    if old.get("dailyReward").map(|v| !v.is_null()).unwrap_or(false) {
+    if room
+        .get("dailyReward")
+        .map(|value| !value.is_null())
+        .unwrap_or(false)
+    {
+        if boundary_changed {
+            commit_room(state, &slot_id, &old, &room)?;
+            refresh_clue_flag(state, &room)?;
+        }
         return Ok(outcome);
     }
     if !meeting_staffed(state) {
+        if boundary_changed {
+            commit_room(state, &slot_id, &old, &room)?;
+            refresh_clue_flag(state, &room)?;
+        }
         return Ok(outcome);
     }
-    let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
     if own.len() as i64 >= constants.inventory_limit {
+        if boundary_changed {
+            commit_room(state, &slot_id, &old, &room)?;
+            refresh_clue_flag(state, &room)?;
+        }
         return Ok(outcome);
     }
     let uid = state

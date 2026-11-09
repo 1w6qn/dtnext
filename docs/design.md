@@ -1880,6 +1880,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > - 解锁校验放在「配方存在」之后、「accrue + settle」之前：被拒时既不结算已产出也不切换配方，
 >   与参考实现「先判解锁再动房间」一致；加工站合成复用同一判定，拒绝时沿用既有 `results:null` + 空 delta 形态。
 >
+> **第九十一切片：会客室线索搜集速度与定时产出**
+> - 会客室每份线索基础 20 小时：进度点 = 经过秒数 × 速度，阈值为 `CLUE_BASE_SECONDS(72000) × GatheringSpeed(100)`；
+>   速度 = 100 × 效率，效率 = 等级基础 107/109/111% + 宿舍总氛围档（2000/3000/4000 → 5/10/15%）
+>   + 每名在岗干员的稀有度/精英阶段/非涣散加成 + 会客室后勤技能百分数（同族取最高、按干员加算）。
+> - 基建 tick 新增 `accrue_meeting`：满库时进度夹在阈值（第 11 份滞留、腾位后下一 tick 立即入库），产出每张 +20 信用；
+>   产出 id 由 `(uid, now, 库存数)` 派生，WAL 重放逐字一致。
+> - 每日线索边界：`dailyReward` 按 UTC+8 4:00 日界清空，日序号写 `dnExt.clue.day`；`getDailyClue` 先落边界再判已领/空会客室/满库，
+>   修掉「dailyReward 一旦写入永不清」的旧问题（真实存档 `dailyReward=null` 即官方证据）。
+> - 同时修正勋章稀有度读取：`character_table.Rarity` 是整数枚举（TIER_1=0…TIER_6=5），原按字符串解析恒失败。
+> - 验证 49 项断言（三段含 3 次 kill -9 纯 WAL 重启）+ 延迟（syncData 16.66ms、building/sync 2.72ms、getDailyClue 0.96ms）。
+>   取舍：FriendSlotInc 未接（缺好友图）；`hasClues` 仍是库存粗粒度推送位。
+>
 > ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

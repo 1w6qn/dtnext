@@ -106,7 +106,18 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   制造站与加工站共用 `formula_unlock`；曾达等级落 `dnExt.building.maxLevelReached`（降级不回退、不下发客户端）。
 - `changeManufactureSolution` 未解锁时 no-op（不结算已产出、不切换配方）；加工站合成复用同一判定，拒绝形态保持 `results:null`。
 - 验证：44 项断言（含「升满 L3 → 降回 L1 → 仍可排 L3 配方」）+ 纯 WAL 重放 6 项，sha `f9f5ed6f2fc00b3d` 一致。
-- 剩余 building 审计项：DEV-5（加工站资源点/&bd 倍率）、DEV-6（分解副产物）、DEV-7（会客室线索速率 GatheringSpeed/FriendSlotInc）。
+- 剩余 building 审计项：DEV-5（加工站资源点/&bd 倍率）、DEV-6（分解副产物）。
+## 四之八、第九十一切片已修（building DEV-7）
+
+- 会客室线索不再是「每日固定 1 条」：新增 accrue_meeting，按 20 小时/份推进 processPoint，
+  效率 = 等级 107/109/111% + 宿舍氛围档 + 每名在岗干员（稀有度/精英/非涣散）+ 后勤技能；
+  满库时第 11 份滞留、腾位后下一 tick 自动入库，每张线索 +20 信用。
+- 每日线索边界修正：dailyReward 按 UTC+8 4:00 重置（dnExt.clue.day），真实存档 dailyReward=null 为证；
+  getDailyClue 先落边界再判已领/空房/满库。
+- 勋章稀有度读取修正：character_table.Rarity 为整数枚举，medal_progress 原按 "TIER_N" 解析恒失败，改 0 基 i64。
+- 验证：49 项断言（3 次 kill -9 纯 WAL 重启逐值一致）；syncData 16.66ms / building/sync 2.72ms / getDailyClue 0.96ms。
+- 未修：FriendSlotInc（需好友图）、hasClues 粗粒度。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
