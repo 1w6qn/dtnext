@@ -376,6 +376,32 @@ impl GachaTables {
         }
     }
 
+    /// 全部 LIMITED 池（按开放时间升序；限定商店按当期/最近一期选池）。
+    pub fn limited_pools(&self) -> Vec<&PoolInfo> {
+        let mut pools: Vec<&PoolInfo> = self
+            .pools
+            .values()
+            .filter(|pool| pool.rule_type == "LIMITED")
+            .collect();
+        pools.sort_by_key(|pool| pool.open_time);
+        pools
+    }
+
+    /// 当前限定池：优先开放窗口内的池；窗口空档期回退到「最近已开放」的一期
+    /// （数据版本落后/卡池空窗期限定商店仍有内容），都没有则取最早一期。
+    pub fn current_limited_pool(&self, now: i64) -> Option<&PoolInfo> {
+        let pools = self.limited_pools();
+        if let Some(active) = pools.iter().find(|pool| pool.open_time <= now && now <= pool.end_time) {
+            return Some(active);
+        }
+        pools
+            .iter()
+            .rev()
+            .find(|pool| pool.open_time <= now)
+            .copied()
+            .or_else(|| pools.first().copied())
+    }
+
     pub fn pool(&self, pool_id: &str) -> Option<&PoolInfo> {
         self.pools.get(pool_id)
     }

@@ -16,6 +16,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::gacha::GachaTables;
 use crate::RuleError;
 
 /// 默认静态售卖表目录（内容包外置数据）。
@@ -197,6 +198,7 @@ impl ShopTables {
         package: Option<&Package>,
         state: &mut PlayerState,
         now: i64,
+        gacha: Option<&GachaTables>,
     ) -> Value {
         match kind {
             ShopListKind::Low => {
@@ -239,7 +241,9 @@ impl ShopTables {
                 out
             }
             ShopListKind::Lmtgs => {
-                let mut out = self.lmtgs.clone();
+                // 限定商店：按当期 LIMITED 池动态生成商品 + 静态表当期池商品合并
+                // （参考 buildLMTGSGoodList/getLMTGSGoodListView）。
+                let mut out = crate::limited_shop::limit_list(&self.lmtgs, gacha, now);
                 ensure_array(&mut out, "goodList");
                 set_field(&mut out, "newFlag", json!([]));
                 out
