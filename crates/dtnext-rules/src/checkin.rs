@@ -130,17 +130,24 @@ fn subscription_rewards(
     let Some(current_id) = root.str("CurrentMonthlySubId") else {
         return Vec::new();
     };
-    let keys = package.keys(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB).unwrap_or_default();
-    let Some(entry_id) = keys.into_iter().find(|key| key == current_id) else {
+    // MonthlySubItem 是 dict<string, list<MonthlyDailyBonusGroup>>：索引指向值向量起点，
+    // 用 record_list 读；每个档位有 StartTime/EndTime，取覆盖 now 的档（老数据分两档，
+    // 都不覆盖时回退最后一档，避免 2020 年档位永不生效）。
+    let Some(groups) = package.record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id) else {
         return Vec::new();
     };
-    let Some(entry) = package.record(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, &entry_id) else {
-        return Vec::new();
-    };
-    let Some(groups) = entry.list("Value") else {
-        return Vec::new();
-    };
-    let pick = if groups.len() > 1 { 1 } else { 0 };
+    let mut pick = groups.len().saturating_sub(1);
+    for idx in 0..groups.len() {
+        let Some(group) = groups.table(idx) else {
+            continue;
+        };
+        let start = group.i64("StartTime").unwrap_or(0);
+        let end = group.i64("EndTime").unwrap_or(0);
+        if start <= now && now <= end {
+            pick = idx;
+            break;
+        }
+    }
     let Some(group) = groups.table(pick) else {
         return Vec::new();
     };

@@ -5799,3 +5799,50 @@ getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
 4. **窗口空档要有兜底**：卡池数据版本落后/空窗期不能让商店变空（与参考实现一致取「最近已开放」一期），但这是兜底不是官服语义，文档中注明。
 5. **WAL 重放要能重建当期池**：购买重放同样经过 `buy_store_good`，重放时传入 `gacha` 静态表即可，无需在 payload 里固化商品清单（池窗口由 `record.ts` 决定）。
 
+
+## 第一百零五切片：签到月卡订阅奖励 + 改名卡昵称校验（session DEV #4/#5）
+
+### 动机与数据
+
+- 审计 session TOP10 #4：`/user/checkIn` 的 `subscriptionRewards` 恒空（月卡玩家每天少 200 合成玉 + 1 瓶理智顶液）。
+  内容包 `checkin_table.MonthlySubItem["mCard_1"]` 的值类型是 `dict<string, list<MonthlyDailyBonusGroup>>`；
+  容器类 `clz_Torappu_MonthlyDailyBonusGroup`，字段 `{GroupId,StartTime,EndTime,Items,ImgId,BackId}`（**没有 `Value`**）。
+  `mCard_1` 两档：`mCard_1_1`（start 631137600 / end 1651348799，4003×200 + `ap_supply_lt_60`×1）、
+  `mCard_1_2`（start 1651348800 / end 4081262400，4003×200 + `ap_supply_lt_80`×1）。
+- 审计 session TOP10 #5：`/user/useRenameCard` 先扣卡再绑名、忽略昵称结果码、`result` 恒 0 → 昵称非法也会扣卡并回成功。
+- 冻结 1762500000 落在活跃月卡窗口（种子把 `status.monthlySubscriptionStartTime/EndTime` 设为 1762000000/1763000000）；
+  真实存档 `consumable.renamingCard` 的实例 `89` 有 1 张卡，无需注入物品。
+
+### 实现
+
+| 文件 | 改动 |
+| --- | --- |
+| `crates/dtnext-data/src/record.rs` | `List::from_vector(buf, vec_pos, class, schema)`：索引 offset 指向值向量的**长度字段位置**，按 class schema 解元素 |
+| `crates/dtnext-data/src/lib.rs` | `Package::record_list(table, field, key)`：containers meta 取 class + indexes.find offset + `List::from_vector` |
+| `crates/dtnext-rules/src/checkin.rs` | `subscription_rewards` 改用 `record_list`，遍历档位取 `StartTime<=now<=EndTime`（都不覆盖回退最后一档），`list("Items")` 转 `RewardBundle` |
+| `crates/dtnext-rules/src/user_profile.rs` | `use_rename_card`：物品类型白名单（`RENAMING_CARD`/`_2`）→ `evaluate_nick_name`，非 0 直接回 `result` 不写状态；通过后 `use_item` 扣 1 张 + 写 `status.nickName` |
+| `crates/dtnext-rules/src/item.rs` | `item_meta` 提升为 `pub(crate)` 供改名卡类型校验复用 |
+| `crates/dtnext-shard/src/lib.rs` | 仅注释同步（昵称被拒时 result 非 0 且不消耗改名卡） |
+
+### 验证
+
+| 组 | 断言数 | 结果 | 关键值 |
+| --- | --- | --- | --- |
+| A（活跃月卡签到） | 9 | 全 PASS | `subscriptionRewards` 2 条（4003×200 + `ap_supply_lt_80`×1，命中 `mCard_1_2` 档）、delta `status.diamondShard`=1570→1770、`consumable.ap_supply_lt_80[""].count=1`、`checkIn.canCheckIn=0`、同日二次两数组空 |
+| B（改名卡） | 10 | 全 PASS | 特殊字符→2、超长(17)→1、敏感词 `admin`→3，三者均 delta 无 `nickName` 且卡仍 1；非改名卡物品→400；合法 `result 0` + 卡 0；无卡→400 |
+| C（WAL 重放） | 6 | 全 PASS | kill -9 重启 stderr 0；昵称保持、卡仍 0、合成玉与 `ap_supply_lt_80` 未翻倍 |
+| D（对照组） | 3 | 全 PASS | 月卡窗口过期（2020 年档）→ `subscriptionRewards` 空、`signInRewards` 仍非空 |
+
+延迟（release，回环 HTTP，40 次，p50/p95）：checkIn **0.54 / 2.61**（92B，同日重复路径）、useRenameCard(非法昵称) **0.46 / 0.61**（59B）。
+
+### 教训
+
+1. **主键索引 offset 指向的是值向量起点，不是记录/字段**：`dict<string, list<T>>` 的 offset 落在向量长度字段位置，
+   拿它当 `package.record()` 的 soffset 解会得到垃圾记录（`has("Value")/has("Items")` 全 false），必须新开 `List::from_vector` 路径；
+   参考实现 `entry.list("Value")` 是基于错误的 excel 装载假设，不能照抄。
+2. **多档数据要按时间窗选档，不能硬编码下标**：`mCard_1` 的「当前档」是 `StartTime<=now<=EndTime` 命中的那一档；
+   参考实现固定 `[1]` 在当前数据下碰巧对，换数据版本（新档追加）就会错。
+3. **校验失败必须先于任何状态写入**：「先扣卡再校验昵称」这类顺序错误，即使 `result` 回对了，卡也已经扣了；
+   改名卡与 `bindNickName` 必须同源判定（同一 `evaluate_nick_name`），且被拒时 delta 必须为空。
+4. **物品 id≠类型名**：存档里的改名卡 item id 是 `renamingCard`，类型是 `RENAMING_CARD`；类型白名单要查 `item_table.Items[].ItemType`，
+   不能拿请求里的字符串当类型判断。

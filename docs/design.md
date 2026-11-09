@@ -1296,6 +1296,25 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `MonthlySubItem` 只取 index 1（长度不足取 0），未实现多档叠加；团队收集不处理「势力未开放」。
 > 契约 140 → **150** 端点（`RESPONSE_COUNT` 133 → 143），WAL 新增 
 > `OP_RESLOCK=96` … `OP_TEAM_COLLECTION_REWARD=101` 六个可重放 op。
+>
+> **第一百零五切片（签到月卡订阅奖励 + 改名卡昵称校验，session DEV #4/#5）**
+>
+> 签到响应里的 `subscriptionRewards` 原先恒空：本仓把内容包的 `MonthlySubItem` 当成「记录表 + Value 字段」用
+> `package.record(...)` 读，而它实际是 `dict<string, list<MonthlyDailyBonusGroup>>`——容器类
+> `clz_Torappu_MonthlyDailyBonusGroup`、值类型 `dict__string__list_clz_Torappu_MonthlyDailyBonusGroup`，主键索引的 offset 指向
+> **值向量的长度字段位置**，不是记录表也不是字段 soffset，所以 `has("Value")/has("Items")` 全 false。
+> 数据层因此新增 `List::from_vector(buf, vec_pos, class, schema)` + `Package::record_list(table, field, key)`（读 containers meta 的 class、
+> 索引 offset、再按类 schema 解一组结构体）；`checkin.rs` 用它取 `CurrentMonthlySubId`（`mCard_1`）的档位列表，按
+> `StartTime<=now<=EndTime` 选当前档（`mCard_1_2`：4003×200 + `ap_supply_lt_80`×1），都不覆盖则回退最后一档，再 `list("Items")` 发奖。
+>
+> 改名卡语义按客户端 wire 与参考实现的 `CheckNickName` 修：先校验物品类型（`RENAMING_CARD`/`RENAMING_CARD_2` 白名单，复用
+> `item::item_meta`），再 `evaluate_nick_name`；结果码非 0 时直接回 `{result}` 且**不写任何状态**（不扣卡、不改昵称），
+> 通过后才 `use_item` 扣 1 张并写 `status.nickName`——与 `bindNickName` 判定同源，避免「昵称非法但卡被扣、还回成功」。
+>
+> 已验证（真实存档种子 + 冻结 1762500000）：40 项断言全绿——A 9（档位/奖励/delta/同日二次空）、B 10（三类非法昵称码 2/1/3 且不动卡、
+> 非改名卡 400、合法昵称 result0 + 卡 0、无卡 400）、C 6（kill -9 重启不重复消耗/不发钱）、D 3（月卡过期对照组订阅奖励为空）。
+> 延迟 checkIn 0.54/2.61ms、useRenameCard(非法) 0.46/0.61ms。取舍：一次只取覆盖 now 的单档；昵称判定顺序与参考实现一致
+> （后者覆盖前者：超长且含特殊字符 → 2）。
 
 > 第五十九切片补剧情回顾（storyreview **5/5**）与剧情推进（story **1/1**）。组 key 推导沿用参考实现 `_groupKeyOf`：
 > storyId 本身是组 key → 最长 `groupKey_` 前缀 → 首段兜底（含 `min` 不含 `mini` 时补成 `mini`）。

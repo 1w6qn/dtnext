@@ -8,7 +8,8 @@
 //!   否则 400「未知头像」；通过后整体写 status.avatar = {type,id}（type 不校验，与参考实现一致）；
 //! - changeResume：非字符串归一化为空串后写 status.resume（不再有 @ 开头后门）；
 //! - bindNickName：evaluateNickName 的结果码 0 才落库，1/2/3 直接回给客户端；
-//! - useRenameCard：先消耗改名卡（RENAMING_CARD 实例），再写 status.nickName；
+//! - useRenameCard：先按昵称规则校验，通过后消耗改名卡（RENAMING_CARD/_2）并写 status.nickName；
+//!   昵称被拒时只回 result 码，卡片与昵称都不动（与 bindNickName 判定同源）；
 //! - buyAp：每日额度（默认 10，跨天惰性重置）扣减 → 扣 ApBuyCost 颗至纯源石 → 发放
 //!   OneDiamondAp 点理智（AP_GAMEPLAY，可超过 maxAp，与参考实现同口径）；
 //! - exchangeDiamondShard：余额不足回业务 result（不写存档），否则扣源石并按
@@ -134,11 +135,13 @@ pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, R
 /// useRenameCard 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenameOutcome {
-    /// evaluateNickName 结果码（参考实现对改名卡不做昵称校验，恒 0）。
+    /// evaluateNickName 结果码（非 0 表示昵称被拒，此时不消耗改名卡）。
     pub result: i64,
 }
 
-/// 使用改名卡：先消耗卡片本体（实例必须足量），再写 status.nickName。
+/// 使用改名卡：先按 evaluateNickName 校验昵称，通过后才消耗卡片本体并写
+/// status.nickName；昵称被拒时原样回结果码、卡片与昵称都不动（与 bindNickName 判定
+/// 同源，客户端据 result 展示失败原因）。
 pub fn use_rename_card(
     package: &Package,
     state: &mut PlayerState,
@@ -147,13 +150,22 @@ pub fn use_rename_card(
     inst_id: Option<&str>,
     nick_name: &str,
 ) -> Result<RenameOutcome, RuleError> {
+    // 只接受改名卡本体（参考实现 RENAME_CARD 白名单）：拿别的物品来改名直接拒绝。
+    let (item_type, _) = crate::item::item_meta(package, item_id)?;
+    if item_type != "RENAMING_CARD" && item_type != "RENAMING_CARD_2" {
+        return Err(RuleError::bad_request(format!("该物品不是改名卡：{item_id}")));
+    }
+    let result = evaluate_nick_name(nick_name);
+    if result != NICKNAME_ACCEPTED {
+        return Ok(RenameOutcome { result });
+    }
     let request = UseItemRequest {
         item_id: item_id.to_string(),
         inst_id: inst_id.map(str::to_string),
         count: 1,
     };
     use_item(package, state, now, &request)?;
-    bind_nick_name(state, nick_name)?;
+    state.set_value(&["status", "nickName"], Value::String(nick_name.to_string()))?;
     Ok(RenameOutcome {
         result: NICKNAME_ACCEPTED,
     })

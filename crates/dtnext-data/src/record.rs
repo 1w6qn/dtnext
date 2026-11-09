@@ -200,6 +200,31 @@ impl<'a> List<'a> {
         })
     }
 
+    /// 由「向量起点」（长度字段所在位置）直接构造表向量视图。
+    ///
+    /// 字典容器的值是 list<表> 时，索引记录的是该 list 的向量起点（不是字段槽位，
+    /// 也不是首元素表），因此需要这条入口读 dict→list 的嵌套记录。
+    pub(crate) fn from_vector(
+        buf: &'a [u8],
+        vec_pos: usize,
+        class: &'a ClassDef,
+        schema: &'a Schema,
+    ) -> Option<Self> {
+        let len = u32le(buf, vec_pos)? as usize;
+        let start = vec_pos.checked_add(4)?;
+        if start.checked_add(len.checked_mul(4)?)? > buf.len() {
+            return None;
+        }
+        Some(Self {
+            buf,
+            start,
+            len,
+            kind: Kind::VecTable,
+            class: Some(class),
+            schema,
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

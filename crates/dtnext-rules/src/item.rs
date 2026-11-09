@@ -220,7 +220,7 @@ pub fn check_use_item(pkg: &Package, state: &mut PlayerState, req: &UseItemReque
 }
 
 /// 物品类型名 + 显示名（item_table.Items 缺失 → 400）。
-fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String), RuleError> {
+pub(crate) fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String), RuleError> {
     let rec = pkg
         .record("item_table", "Items", item_id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
