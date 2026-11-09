@@ -5364,3 +5364,46 @@ building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致；重放后 L1 
 - **物品获得时间要按品类找字段**：时装在 `skinTs`、背景在 `bgs[].unlock`、头像在 `avatar_icon[].ts`，混在一起会漏掉一半。
 - **全表遍历必须配缓存**：1679 条记录逐次解析就是 10ms 级开销；按内容包指针缓存后回算比上一片还快。
 - **补建条目只在达成时做**：半程进度凭空创建会污染真实存档（首次同步一次冒出几十个 0 进度勋章）。
+
+## 第九十六切片：任务进度事件总线（经济/基建类日常任务）
+
+### 动机
+
+任务引擎（第八十三切片）只有两个推进来源：`/account/syncData` 的刷新与战斗胜利。日常任务里 24 组
+「购买商品 / 公开招募 / 制造产出 / 交付订单 / 加工站合成」模板因此永远停在 0 进度 —— 真实存档里 `daily_5816..5825`
+（状态 3 = 参考实现已领）正是这些任务，说明参考实现会按事件推进。
+
+### 实现
+
+| 模板 | 分支口径（参考实现 `mission/templates/`） | 接线点 |
+| --- | --- | --- |
+| `BuyShopItem` | 0 = LS/HS/ES 计 1；1 = SOCIAL 计 1；3 = SOCIAL 按社交点累计 | `shop_buy::buy_store_good`（普通档位 + PROGRESS 档位） |
+| `NormalGacha` / `BoostNormalGacha` | 0 = 公开招募开始 +1 | `recruit::normal_gacha` |
+| `ManufactureItem` | 1 = 任意产出按数量；0/2 = 指定物品/物品集合按数量 | shard `settle_manufacture` live + replay |
+| `DeliveryOrder` | 0/1 = 交付单数累加 | shard `delivery_order` / `delivery_batch` live + replay |
+| `WorkshopSynthesis` | 0 = 指定产物按数量 | `workshop_synth::workshop_synthesis` |
+
+规则层新增 `add_progress_where`（模板 + 谓词过滤，其它条件与 `add_progress` 一致：只推进进行中、已解锁、未满的任务）与
+`add_progress_branch`；规则函数是 live 与 WAL 重放共用的，所以进度增量随同一条 WAL 记录确定性复演，无需额外录制。
+
+### 验证（真实存档 + 冻结 1760000000，`snapshot_interval_ms=0` 纯 WAL）
+
+| 段 | 断言 |
+| --- | --- |
+| 初始 | DAILY 重置后 5816/5817/5821/5822 进行中；5818/5823 因前置未领而锁定 |
+| 商店 | `buySocialGood` 碳素 → 5816 = 1/1、社交点 58→8 |
+| 招募 | `normalGacha` → 5817 = 1/1、招聘许可 112→111；领 5817 后 5818 解锁，再抽 → 5818 = 1/3 |
+| 交付 | `deliveryOrder` → 5822 = 1/1；领 5822 后 5823 解锁；累计 5 单 → 5823 = 5/5 封顶 |
+| 制造 | `settleManufacture(["slot_25"])` → 5821 = 1/1 |
+| WAL | kill -9 后同日志重启 `pending_records=23`、stderr 0；6 条进度 + 社交点/招聘许可逐值一致，重放后交付不再增长 |
+
+延迟（release，回环 HTTP）：normalGacha p50 2.70 / p95 3.84ms，deliveryOrder 2.76 / 3.57ms，
+settleManufacture（无产出早退）0.46 / 0.70ms，syncData 22.46 / 56.50ms。
+
+### 教训
+
+1. **事件型任务必须挂在 live/replay 共用的规则函数上**，否则 WAL 重放会丢掉进度；基建两族不在规则层入口时，要同时改 live 与 replay 两处。
+2. **任务链是「领取后解锁」而不是同时开放**：`daily_5818`/`daily_5823` 初始 state=1，直接给它们加进度是无效的（`add_progress` 只推进 state=2）。
+3. **信用商店买「招聘许可」会同时加 `status.recruitLicense`**：先买后招募时许可净变化为 0，断言要按净变化写，否则会误判扣费失败。
+4. **`deliveryBatchOrder` 拿不到逐单数量**（响应按房间聚合成 map），只能按成功房间数近似累计，已在文档标记。
+5. 任务进度是事件累加，不追溯历史动作；真实存档的日常任务状态只能作为语义 oracle（参考实现已推进），不能作为回算来源。

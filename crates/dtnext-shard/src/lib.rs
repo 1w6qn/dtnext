@@ -12735,15 +12735,31 @@ fn apply_record(
                 .get("supplement")
                 .and_then(|value| value.as_i64())
                 .unwrap_or(0);
-            if let Err(err) =
-                dtnext_rules::settle_manufacture(state, formulas, &room_slot_ids, supplement, record.ts)
+            match dtnext_rules::settle_manufacture(state, formulas, &room_slot_ids, supplement, record.ts)
             {
-                tracing::warn!(
+                Ok(outcome) => {
+                    if let Some(pkg) = package.map(|value| &**value) {
+                        if let Err(err) = dtnext_rules::mission_on_manufacture_settle(
+                            state,
+                            pkg,
+                            &outcome.gained,
+                            outcome.produced_total,
+                        ) {
+                            tracing::warn!(
+                                seq = record.seq,
+                                uid = %record.uid,
+                                error = %err,
+                                "replay mission manufacture progress failed"
+                            );
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay settleManufacture failed; skipping (original request did not apply)"
-                );
+                ),
             }
         }
         OP_WORKSHOP_SYNTHESIS => {
@@ -13259,7 +13275,22 @@ fn apply_record(
                 );
             }
             match dtnext_rules::delivery_order(state, slot_id, order_id) {
-                Ok(_) => {}
+                Ok(outcome) => {
+                    if outcome.delivered {
+                        if let Some(pkg) = package.map(|value| &**value) {
+                            if let Err(err) =
+                                dtnext_rules::mission_on_delivery_order(state, pkg, 1)
+                            {
+                                tracing::warn!(
+                                    seq = record.seq,
+                                    uid = %record.uid,
+                                    error = %err,
+                                    "replay mission delivery progress failed"
+                                );
+                            }
+                        }
+                    }
+                }
                 Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -13299,7 +13330,24 @@ fn apply_record(
                 );
             }
             match dtnext_rules::delivery_batch(state, &slot_list) {
-                Ok(_) => {}
+                Ok(delivered) => {
+                    if !delivered.is_empty() {
+                        if let Some(pkg) = package.map(|value| &**value) {
+                            if let Err(err) = dtnext_rules::mission_on_delivery_order(
+                                state,
+                                pkg,
+                                delivered.len() as i64,
+                            ) {
+                                tracing::warn!(
+                                    seq = record.seq,
+                                    uid = %record.uid,
+                                    error = %err,
+                                    "replay mission delivery batch progress failed"
+                                );
+                            }
+                        }
+                    }
+                }
                 Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16553,6 +16601,15 @@ impl PlayerWorker {
 
         let outcome =
             dtnext_rules::settle_manufacture(&mut self.player, formulas, room_slot_ids, supplement, ts)?;
+        if let Some(pkg) = self.package.clone() {
+            // 任务事件：制造站生产（ManufactureItem）。
+            dtnext_rules::mission_on_manufacture_settle(
+                &mut self.player,
+                pkg.as_ref(),
+                &outcome.gained,
+                outcome.produced_total,
+            )?;
+        }
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::settle_manufacture_body(outcome.rooms as i64, part.as_bytes())),
@@ -16884,6 +16941,12 @@ impl PlayerWorker {
         dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
         let outcome =
             dtnext_rules::delivery_order(&mut self.player, slot_id, order_id).map_err(ShardError::from)?;
+        if outcome.delivered {
+            if let Some(pkg) = self.package.clone() {
+                // 任务事件：贸易站交付订单（DeliveryOrder）。
+                dtnext_rules::mission_on_delivery_order(&mut self.player, pkg.as_ref(), 1)?;
+            }
+        }
         tracing::info!(
             slot = slot_id,
             order_id = order_id,
@@ -16908,6 +16971,16 @@ impl PlayerWorker {
         dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
         let delivered =
             dtnext_rules::delivery_batch(&mut self.player, slot_list).map_err(ShardError::from)?;
+        if !delivered.is_empty() {
+            if let Some(pkg) = self.package.clone() {
+                // 任务事件：批量交付（按成功交付的房间数累计；响应本身按房间聚合）。
+                dtnext_rules::mission_on_delivery_order(
+                    &mut self.player,
+                    pkg.as_ref(),
+                    delivered.len() as i64,
+                )?;
+            }
+        }
         let mut map = serde_json::Map::new();
         for (slot_id, gains) in &delivered {
             let bundles: Vec<serde_json::Value> =

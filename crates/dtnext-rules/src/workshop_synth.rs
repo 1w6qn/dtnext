@@ -1416,7 +1416,16 @@ pub fn workshop_synthesis(
         times,
         &mut rng,
     )? {
-        Some(plan) => apply_workshop_synthesis(state, &plan),
+        Some(plan) => {
+            let item_id = plan.item_id.clone();
+            let produced = plan.item_count.saturating_mul(plan.applied);
+            let outcome = apply_workshop_synthesis(state, &plan)?;
+            if produced > 0 {
+                // 任务事件：加工站合成（WorkshopSynthesis 分支 0，按产物数量累计）。
+                crate::mission::on_workshop_synthesis(state, package, &item_id, produced)?;
+            }
+            Ok(outcome)
+        }
         None => Ok(SynthesisOutcome::default()),
     }
 }

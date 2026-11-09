@@ -616,6 +616,156 @@ pub fn add_progress(
     Ok(touched)
 }
 
+/// 通用推进：按模板过滤，其它条件与 `add_progress` 一致（只推进进行中、已解锁、未满的任务）。
+fn add_progress_where(
+    state: &mut PlayerState,
+    pkg: &Package,
+    template: &str,
+    delta: i64,
+    accept: &dyn Fn(&MissionDef) -> bool,
+) -> Result<usize, RuleError> {
+    if delta <= 0 {
+        return Ok(0);
+    }
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for mission_id in keys {
+        let Some(meta) = meta_of(pkg, &mission_id) else { continue };
+        if meta.template != template {
+            continue;
+        }
+        if !accept(&meta) {
+            continue;
+        }
+        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
+            continue;
+        }
+        if !is_unlocked(state, pkg, &mission_id) {
+            continue;
+        }
+        let progress = progress_of(state, &meta);
+        let Some((target, value)) = progress.first().copied() else {
+            continue;
+        };
+        if target <= 0 || value >= target {
+            continue;
+        }
+        let next = (value + delta).min(target);
+        if set_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
+            touched += 1;
+        }
+    }
+    Ok(touched)
+}
+
+/// 模板参数取值（越界返回空串）。
+fn param_at(meta: &MissionDef, index: usize) -> &str {
+    meta.param.get(index).map(String::as_str).unwrap_or("")
+}
+
+/// 按模板参数分支（`Param[0]`）推进进度：事件驱动型模板用。
+pub fn add_progress_branch(
+    state: &mut PlayerState,
+    pkg: &Package,
+    template: &str,
+    branch: &str,
+    delta: i64,
+) -> Result<usize, RuleError> {
+    add_progress_where(state, pkg, template, delta, &|meta| param_at(meta, 0) == branch)
+}
+
+/// 事件：开始一次公开招募（`NormalGacha` / `BoostNormalGacha` 各 +1）。
+pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    let mut touched = add_progress_branch(state, pkg, "NormalGacha", "0", 1)?;
+    touched += add_progress_branch(state, pkg, "BoostNormalGacha", "0", 1)?;
+    Ok(touched)
+}
+
+/// 事件：商店购买成功。
+///
+/// 参考实现 `BuyShopItem` 分支语义：0 = LS/HS/ES 各计 1；1 = 信用商店（SOCIAL）计 1；
+/// 3 = 信用商店按花费的社交点累计。
+pub fn on_shop_purchase(
+    state: &mut PlayerState,
+    pkg: &Package,
+    shop_type: &str,
+    social_point: i64,
+) -> Result<usize, RuleError> {
+    let mut touched = 0;
+    match shop_type {
+        "LS" | "HS" | "ES" => {
+            touched += add_progress_branch(state, pkg, "BuyShopItem", "0", 1)?;
+        }
+        "SOCIAL" => {
+            touched += add_progress_branch(state, pkg, "BuyShopItem", "1", 1)?;
+            if social_point > 0 {
+                touched += add_progress_branch(state, pkg, "BuyShopItem", "3", social_point)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(touched)
+}
+
+/// 事件：制造站结算收集产物。
+///
+/// `ManufactureItem` 分支：1 = 任意产出按数量累加；0 = 指定物品（Param[2]）累加数量；
+/// 2 = 物品集合（Param[2] 以 `#` 分隔）命中任意一个计 1（此处按产出数量累加，与分支 0 同口径）。
+pub fn on_manufacture_settle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    gained: &[(String, i64)],
+    total: i64,
+) -> Result<usize, RuleError> {
+    let mut touched = 0;
+    if total > 0 {
+        touched += add_progress_branch(state, pkg, "ManufactureItem", "1", total)?;
+    }
+    for (item_id, count) in gained {
+        if *count <= 0 {
+            continue;
+        }
+        let wanted = item_id.as_str();
+        touched += add_progress_where(state, pkg, "ManufactureItem", *count, &|meta| match param_at(meta, 0) {
+            "0" => param_at(meta, 2) == wanted,
+            "2" => param_at(meta, 2).split('#').any(|value| value == wanted),
+            _ => false,
+        })?;
+    }
+    Ok(touched)
+}
+
+/// 事件：贸易站交付订单（`DeliveryOrder` 分支 0/1 行为一致，按交付单数累加）。
+pub fn on_delivery_order(
+    state: &mut PlayerState,
+    pkg: &Package,
+    count: i64,
+) -> Result<usize, RuleError> {
+    if count <= 0 {
+        return Ok(0);
+    }
+    let mut touched = add_progress_branch(state, pkg, "DeliveryOrder", "0", count)?;
+    touched += add_progress_branch(state, pkg, "DeliveryOrder", "1", count)?;
+    Ok(touched)
+}
+
+/// 事件：加工站合成（`WorkshopSynthesis` 分支 0，按产物 id 与数量累加）。
+pub fn on_workshop_synthesis(
+    state: &mut PlayerState,
+    pkg: &Package,
+    item_id: &str,
+    count: i64,
+) -> Result<usize, RuleError> {
+    if count <= 0 {
+        return Ok(0);
+    }
+    add_progress_where(state, pkg, "WorkshopSynthesis", count, &|meta| {
+        param_at(meta, 0) == "0" && param_at(meta, 2) == item_id
+    })
+}
+
 // —— 任务组（SUB 新手任务链）——
 
 fn suffix_of(mission_id: &str) -> i64 {

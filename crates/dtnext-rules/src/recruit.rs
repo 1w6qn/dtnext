@@ -593,6 +593,8 @@ pub fn normal_gacha(
     let request = UseItemRequest::new(RECRUIT_LICENSE_ID, None, 1);
     check_use_item(package, state, &request)?;
     use_item(package, state, now, &request)?;
+    // 任务事件：公开招募开始（NormalGacha / BoostNormalGacha）。
+    crate::mission::on_recruit_start(state, package)?;
     Ok(tags)
 }
 

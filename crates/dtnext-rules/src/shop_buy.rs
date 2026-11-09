@@ -441,7 +441,13 @@ pub fn buy_store_good(
         };
         if let Some(progress_good_id) = field_str(&good, "progressGoodId") {
             if !progress_good_id.is_empty() {
-                return buy_progress_tier(state, package, now, table, kind, progress_good_id);
+                let outcome = buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
+                if outcome.accepted {
+                    if let Some(pkg) = package {
+                        crate::mission::on_shop_purchase(state, pkg, kind.store_key(), 0)?;
+                    }
+                }
+                return Ok(outcome);
             }
         }
         let Some((item_id, item_ty, item_count)) = good_item(&good) else {
@@ -518,6 +524,15 @@ pub fn buy_store_good(
     };
     if kind == ShopListKind::Social {
         apply_social_extras(state, &good, &item_id, &item_ty, count, price.saturating_mul(count))?;
+    }
+    // 任务事件：商店购买（BuyShopItem，LS/HS/ES 计次；SOCIAL 计次与社交点消耗）。
+    if let Some(pkg) = package {
+        let social_point = if kind == ShopListKind::Social {
+            price.saturating_mul(count)
+        } else {
+            0
+        };
+        crate::mission::on_shop_purchase(state, pkg, kind.store_key(), social_point)?;
     }
     Ok(BuyOutcome::accepted(items))
 }
