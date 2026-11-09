@@ -1509,6 +1509,22 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `sweepGame` 的 `itemId` 缺省不扣扫荡费保留「代理卡」语义（官方无对应卡池，审计原判定如此）；`current.reward` 是官服没有的键，
 > 但客户端 `battleFinish.reward` 语义需要它，继续保留。
 
+> **第一百零七切片（battleStart 开局条件 / 理智保护期 / 战力提示 + unlockStageFog 协议边界）**
+>
+> 第九十二切片只校验了 `unlockCondition` 解锁链，`stage_table.StageStartConds`（4 条）与 `ApProtectZoneInfo`（6 条）整块没用，`DangerLevel` 也没进 `StandardBattleStage`（审计 battle DEF #1）。
+> 本切片补齐三块：开局条件读 `RequireChars[{CharId, EvolvePhase}]` 与 `IsNotPass`，编队槽位 `squad.slots[].charInstId` → `troop.chars` 比 `evolvePhase`，
+> `IsNotPass` 只在 `dungeon.stages[stage].state < 2` 时校验（数据 4 条均为 true；要求的是精英化不可逆的阿米娅，已通关存档必然仍满足）；
+> 理智保护期按 `Stage.ZoneId` 查 `ApProtectZoneInfo[zone].TimeRanges` 覆盖 now 判定（与 `noCostFirst/apCost==0/usePracticeTicket` 同效，
+> `isApProtect=1`、`inApProtectPeriod=true`、`apFailReturn` 仍回 21 但实扣 0）；`notifyPowerScoreNotEnoughIfFailed` 按 `DangerLevel`（精英1/精英2 LV.n）
+> 与编队干员 `evolvePhase/level` 比较，只提示不拒绝。被拒 `return rejected` 且零副作用（不扣理智、不写凭证），WAL payload 已含 `apCharged` 故重放一致。
+> `excludeAssists` 由「编队槽位只引用本玩家 troop.chars、助战走 `assistFriend` 独立字段」天然满足，不额外实现。
+>
+> `/quest/unlockStageFog` 由 MISSING 改判 OK：CS `UnlockStageFogResponse` 仅继承 `PlayerDeltaResponse`、无字段，`PlayerDungeon` 无迷雾持久字段，
+> 迷雾是客户端本地状态；参考实现（DoctorateTs `quest/routes.ts:231-236`、opendoctoratepy `server/quest.py:421-422`）同为 no-op，故空 delta 即正确，不伪造 dungeon 字段。
+>
+> 已验证 66 项断言：开局条件（8-16/14-19 未通关时非精英二阿米娅被拒且 `ap` 不变、E2 扣 21/24；已通关 `isNotPass` 短路；拒绝后换编队可开战只扣一次）、
+> 保护期（frozen 1715000000 下 `main_14-01` 不扣理智且 `isApProtect=1`，窗口外 1760000000 正常扣 21）、战力提示、kill -9 重启后 `ap/startTimes` 保持。
+> battleStart 延迟 p50 0.50 / p95 1.04–1.22ms。审计 battle 面 37/27/4/1/7（合计 137/82/24/10/14 = 267）。
 > **第六十九切片（商店只读 16 端点，shop 16/34）**：规则层新建 `dtnext-rules/src/shop.rs`（约 530 行）。
 > 商品静态售卖表不在内容包内：内容包 `shop_client_table` 只有展示/解锁/礼包元数据（14 个容器），在售商品拆在外置
 > `data/shop/*.json`（12 份表，共 392,061 B，随仓库提交；形状取自参考仓库夹具，数值不可信）。`ShopTables::from_dir`

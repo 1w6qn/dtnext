@@ -8,11 +8,11 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| battle（战斗/关卡/危机/活动） | 76 | 35 | 28 | 4 | 1 | 8 |
+| battle（战斗/关卡/危机/活动） | 76 | 37 | 27 | 4 | 1 | 7 |
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 25 | 29 | 2 | 0 | 2 |
-| **合计** | **267** | **135** | **83** | **24** | **10** | **15** |
+| **合计** | **267** | **137** | **82** | **24** | **10** | **14** |
 
 （267 含 4 条跨模块重复判定；未覆盖的 43 条见第五节。）
 
@@ -280,6 +280,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   `status.diamondShard` 与 `consumable.ap_supply_lt_80`、同日二次空）、B 10（昵称码 2/1/3 且卡不动、非改名卡 400、合法改名 result0 + 扣卡、无卡 400）、
   C 6（kill -9 重启不重复消耗/不发钱、stderr 0）、D 3（过期月卡订阅奖励为空、签到奖励仍发）。延迟 checkIn 0.54/2.61ms、useRenameCard(非法) 0.46/0.61ms；
   契约 310/348/309/348、全仓 build 0 warning。
+
 ## 四之二十三、第一百零六切片已修（保全派驻报酬周期 / tally / 扫荡入库，battle DEV #7/#8）
 
 - 审计 battle DEV #7：`/tower/battleFinish` 的 `drop` 恒 `[]`、`isNewRecord` 恒 false、`reward` 不回；DEV #8：`/tower/sweepGame` 不把扫荡报酬入库。
@@ -295,6 +296,22 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   B 8 额度截断只发 5/3；C 6 周期刷新（4→2 与首期都判为派驻周期回绕并清周期清理记录、`best` 保留）；kill -9 重启 stderr 0；syncData 22.69/25.85ms、sweepGame 0.54/1.14ms。
 - 计数校正：按 §二 逐行重算后 battle 为 **35/28/4/1/8**（本次 DEV 6→4、OK 33→35；表头原有的 WEAK/DEV 偏差一并校正），economy 为 **28/16/10/9/3**（第一百零三/一百零四切片改表未同步表头），
   总览合计 **135/83/24/10/15 = 267**。
+
+## 四之二十四、第一百零七切片已修（battleStart 开局条件 / 理智保护期 / 战力提示 + unlockStageFog 协议边界）
+
+- 审计 battle DEF #1：`/quest/battleStart` 只校验解锁链，未用 `stage_table.StageStartConds`（4 条：`main_08-16`/`main_14-19`/`easy_14-19`/`tough_14-19`，
+  均 `requireChars=精英二阿米娅`、`excludeAssists=阿米娅`、`isNotPass=true`）与 `ApProtectZoneInfo`（6 条 `TimeRanges` 窗口），`DangerLevel` 也未解析进关卡模型。
+- 语义：开局条件要求编队干员 charId 匹配且 `evolvePhase>=need`，`IsNotPass` 只在未通关时校验；保护期 zone 覆盖 now 则不扣理智
+  （`isApProtect=1`/`inApProtectPeriod=true`，`apFailReturn` 仍回 21、实退 0）；战力提示按「精英1/精英2 LV.n」与编队 `evolvePhase/level` 比较，
+  只置 `notifyPowerScoreNotEnoughIfFailed` 不拒绝。
+- 实现：`crates/dtnext-rules/src/battle.rs` 新增 `STAGE_START_CONDS_CONTAINER`/`AP_PROTECT_ZONE_CONTAINER`、`StandardBattleStage.danger_level` 与
+  `stage_start_cond`/`squad_char_stats`/`ap_protect_period`/`danger_level_number`/`power_score_not_enough`；`battle_start` 被拒零副作用；shard 侧三字段已透传。
+- 审计 battle MISSING-2 改判 OK：CS `UnlockStageFogResponse` 只继承 `PlayerDeltaResponse` 无字段、`PlayerDungeon` 无迷雾字段
+  （`D:/develop/DoctorateTs/docs/cs-annotations/types/Torappu-协议与数据-字段类型契约.md:15775-15778`），迷雾由客户端本地维护，参考实现同为 no-op，空 delta 即正确。
+- 验证：真实存档种子 + 冻结 1760000000（保护期用 1715000000）66 项断言全绿（A 开局条件与已通关短路、拒绝后重试、kill -9；B 无门槛关卡；C 保护期不扣与窗口外对照；D 战力提示）；
+  battleStart p50 0.50 / p95 1.04–1.22ms。
+- 计数：battle `35/28/4/1/8` → **37/27/4/1/7**；总览合计 **137/82/24/10/14 = 267**（OK+2、WEAK−1、MISSING−1）。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

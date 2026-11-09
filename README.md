@@ -2011,6 +2011,30 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 取舍：`DisplayDropInfo` 的 MinCount==MaxCount（数据里报酬是定值），实现取 `min>0?min:max`；`RewardInfoList` 首通奖仍按层发放
     （与 tally 分开），周期清理记录不占当期 60/24 额度；`sweepGame` 的 `itemId` 缺省不扣扫荡费保留「代理卡」语义（与官方商品体系
     无对应卡池，审计原判定即如此）；`current.reward` 是官服没有的键但客户端 battleFinish 的 `reward` 语义需要它，继续保留在 dnExt 之外的 tower 分区。
+- 第一百零七切片：battleStart 开局条件 / 理智保护期 / 战力提示（battle DEF #1 收尾 + unlockStageFog 改判）
+  - 动机：审计 battle DEF #1 记「`battleStart` 只校验解锁链，未用 `stageStartConds`/`apProtectZoneInfo`」，MISSING-2 记「`unlockStageFog` 空操作」；
+    前者决定 8-16/14-19 的开局门槛与主线开放期的理智消耗，后者要先确认客户端是否有字段可落档。
+  - 数据：`stage_table` 索引 `Stages` 3658 / `StageStartConds` 4 / `ApProtectZoneInfo` 6 / `StageFogInfo` 24；`StageStartConds` 4 条
+    （`main_08-16`/`main_14-19`/`easy_14-19`/`tough_14-19`）值全为 `requireChars=[阿米娅 EvolvePhase=2]`、`excludeAssists=[阿米娅]`、`isNotPass=true`；
+    `ApProtectZoneInfo` 6 条窗口（`main_10`~`main_14`、`act2mainss_zone1`），冻结 1760000000 全在窗口外，保护期用 frozen=1715000000 验证。
+  - 语义（内容包 + 参考实现 `battle.ts:388-419/498-571/598-624/1100-1116`）：开局条件要求编队槽位（`squad.slots[].charInstId` → `troop.chars`）有指定 charId 且
+    `evolvePhase>=need`，`isNotPass` 只在未通关（`dungeon.stages[stage].state<2`）时校验；保护期 zone 的 `TimeRanges` 覆盖 now 则不扣理智
+    （`isApProtect=1`/`inApProtectPeriod=true`，`apFailReturn` 仍回 21 但实退 0）；战力提示按 `DangerLevel`「精英1/精英2 LV.n」与编队干员
+    `evolvePhase/level` 比较，只置 `notifyPowerScoreNotEnoughIfFailed=true` 不拒绝。
+  - 实现：`battle.rs` 新增 `STAGE_START_CONDS_CONTAINER`/`AP_PROTECT_ZONE_CONTAINER`、`StandardBattleStage.danger_level`，以及 `stage_start_cond`/
+    `squad_char_stats`/`ap_protect_period`/`danger_level_number`/`power_score_not_enough`；`battle_start` 在解锁链校验后插入开局条件（被拒直接
+    `rejected`、零副作用：不扣理智不写凭证），`ap_protected` 计算并入 `in_ap_protect_period`，响应回 `isApProtect`/`inApProtectPeriod`/
+    `powerScoreNotEnoughIfFailed` 三字段（shard 侧 quest/campaignV2 已透传；WAL payload 已含 `apCharged`，保护期 0 重放一致，无需加字段）。
+  - 验证（真实存档种子 + 冻结，66 项断言全绿）：A 开局条件——`main_08-16` 未通关 `state=1` 时无阿米娅/阿米娅 E1 → `result 1` 且 `ap` 仍 100、
+    `startTimes 0`，E2 → `result 0` 扣 21；`main_14-19` E1→1、E2→0 扣 24；已通关 `state=3` + E1 → `result 0`（`isNotPass` 短路）扣 21；
+    拒绝后换合格编队仍可开战且只扣一次；kill -9 重启后 `ap/startTimes/stderr=0`。B `main_01-07` 无开局条件 → `result 0`、`notify false`、扣 6。
+    C 保护期 frozen=1715000000 + `main_14-01` → `isApProtect=1`、`inApProtectPeriod=true`、`apFailReturn=21`、`ap` 仍 100、`startTimes 1`，kill -9 后保持；
+    窗口外 frozen=1760000000 同关 → `isApProtect 0`、`inApProtectPeriod false`、扣 21。D `main_07-16` + 低配 `nblade(30,E0)` → `notify true` 且 `result 0`，
+    换 `Amiya(E2 L60)` → false。
+  - 延迟（release，回环 HTTP，40 次）：battleStart p50 0.50 / p95 1.04–1.22ms。
+  - 取舍：`isNotPass` 按「仅未通关校验」实现（数据 4 条全 true；要求的是精英化不可逆的阿米娅，已通关存档必然仍满足，对官服行为零差异）；
+    `excludeAssists` 由「编队槽位只引用本玩家 troop.chars、助战走 `assistFriend` 独立字段」天然满足，不额外实现；`unlockStageFog` 依 CS 证据
+    （`UnlockStageFogResponse` 只继承 `PlayerDeltaResponse` 无字段、`PlayerDungeon` 无迷雾字段）改判「协议边界」，保持空 delta、不伪造字段。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
