@@ -23,7 +23,10 @@
 //! - 战斗凭证落玩家存档 `dungeon.pendingBattle`（参考实现用账号库 battle_infos），客户端
 //!   忽略未知附加键，WAL 可确定性重放；battleFinish 保留凭证并置 settled=1，重复提交
 //!   同一 battleId 返回 result 1；
-//! - 未实现：解锁链扫描（unlockStages / unlockStagesObject 恒空）、概率掉落（dropReward
+//! - 解锁链：胜利结算后按 StageTable.UnlockCondition 把「前置已满足且尚未入档」的关卡写入
+//!   默认条目并回传 unlockStages（只从本次结算关卡出发；mainStageProgress 不推进，原因见
+//!   scan_unlock_chain 注释）；
+//! - 未实现：unlockStagesObject（前置解锁分支的状态对象）、概率掉落（dropReward
 //!   权重与区域掉落 → rewards/additionalRewards/unusualRewards/furnitureRewards 恒空，
 //!   仅下发金币）、任务与勋章事件、悖论模拟 mem_ 结算、apProtectZoneInfo 时段
 //!   （inApProtectPeriod 恒 false）、好友建议（suggestFriend 恒 false）、助战社交点、
@@ -32,6 +35,9 @@
 //!   kernel/inventory.ts 的 EXP_PLAYER 分支），但不发 upgradePlayer 相关事件；
 //! - 未知关卡直接按被拒处理（参考实现对未知关卡回 result=0 最小骨架），避免客户端
 //!   白嫖开局。
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -47,6 +53,10 @@ pub const STAGE_TABLE: &str = "stage_table";
 pub const STAGES_CONTAINER: &str = "Stages";
 /// ItemType 枚举名（StageDropInfo 的 Type 整数 → 类型名）。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+/// 关卡解锁条件完成度枚举名（StageData.UnlockCondition[].CompleteState）。
+pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
+/// 无体力/练习关标记：id 含其一即不给免理智次数（参考实现 defaultStageState 规则）。
+const NO_COST_MARKERS: [&str; 3] = ["#f#", "hard_", "tr_"];
 /// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
 pub const GAME_DATA_TABLE: &str = "gamedata_const";
 pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
@@ -174,6 +184,8 @@ pub struct StandardBattleFinishOutcome {
     pub squad: Value,
     /// 悖论模拟（干员密录）关卡通关后写入的 troop.addon 进度条目；非手册关卡为 None。
     pub addon: Option<ParadoxAddon>,
+    /// 本次通关新解锁的关卡 id（响应 unlockStages）。
+    pub unlock_stages: Vec<String>,
     /// 是否真的写了存档（false = 空壳/无写入）。
     pub changed: bool,
 }
@@ -364,7 +376,10 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             if condition_stage.trim().is_empty() {
                 continue;
             }
-            let need = entry.i64("CompleteState").unwrap_or(1);
+            let Some(need) = required_state(package, entry.i64("CompleteState").unwrap_or(0))
+            else {
+                continue;
+            };
             unlock_conditions.push((condition_stage.to_string(), need));
         }
     }
@@ -381,6 +396,175 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         first_rewards,
         unlock_conditions,
     })
+}
+
+/// 解锁条件 → 前置关卡存档 state 下限。
+///
+/// 枚举 `PlayerBattleRank` = FAIL(1)/PASS(2)/COMPLETE(3)，与关卡 state 同尺度
+/// （1 = 失败过、2 = 二星通关、3 = 三星通关）⇒ 下限就是枚举值本身。PRTS 佐证：1-2 的
+/// 解锁条件写作「2星通关 1-1」，对应数据里前置条件 PASS(2)。参考实现 requiredStateOf
+/// 把 PASS→1、COMPLETE→2 是错的（它用官服满配存档「1662/1662 零违约」反推，但满配存档
+/// 的前置关卡 state 全是 3，任何 ≤3 的映射都零违约，验证不具备区分度）；FAIL/ERR_ZERO
+/// 不参与判定，宁放过不误伤。
+fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
+    match package.enum_name(UNLOCK_RANK_ENUM, complete_state) {
+        Some("PASS") | Some("COMPLETE") => Some(complete_state),
+        Some(_) => None,
+        None => (complete_state > 0).then_some(complete_state),
+    }
+}
+
+/// 解锁链静态索引（按内容包缓存；一个进程只服务一个内容包，内容包热替换时按指针重建）。
+struct UnlockIndex {
+    /// 关卡表顺序的关卡 id。
+    ids: Vec<String>,
+    /// 每关的解锁前置（空 = 无条件关卡）；已按 required_state 换算成 state 下限。
+    conditions: Vec<Vec<(String, i64)>>,
+    /// 前置关卡 id → 依赖它的关卡下标（表序）。
+    dependents: HashMap<String, Vec<usize>>,
+}
+
+static UNLOCK_INDEX: Mutex<Option<(usize, Arc<UnlockIndex>)>> = Mutex::new(None);
+
+/// 取（或构建）解锁链静态索引：建一次约 18ms，之后每次结算只判定候选关卡。
+fn unlock_index(package: &Package) -> Arc<UnlockIndex> {
+    let key = package as *const Package as usize;
+    if let Ok(guard) = UNLOCK_INDEX.lock() {
+        if let Some((cached, index)) = guard.as_ref() {
+            if *cached == key {
+                return Arc::clone(index);
+            }
+        }
+    }
+    let index = Arc::new(build_unlock_index(package));
+    if let Ok(mut guard) = UNLOCK_INDEX.lock() {
+        *guard = Some((key, Arc::clone(&index)));
+    }
+    index
+}
+
+fn build_unlock_index(package: &Package) -> UnlockIndex {
+    let mut index = UnlockIndex {
+        ids: Vec::new(),
+        conditions: Vec::new(),
+        dependents: HashMap::new(),
+    };
+    let Some(keys) = package.keys(STAGE_TABLE, STAGES_CONTAINER) else {
+        return index;
+    };
+    for key in keys {
+        let mut conditions = Vec::new();
+        if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &key) {
+            if let Some(list) = record.list("UnlockCondition") {
+                for position in 0..list.len() {
+                    let Some(entry) = list.table(position) else {
+                        continue;
+                    };
+                    let Some(prerequisite) = entry.str("StageId") else {
+                        continue;
+                    };
+                    let prerequisite = prerequisite.trim();
+                    if prerequisite.is_empty() {
+                        continue;
+                    }
+                    let Some(need) =
+                        required_state(package, entry.i64("CompleteState").unwrap_or(0))
+                    else {
+                        continue;
+                    };
+                    conditions.push((prerequisite.to_string(), need));
+                }
+            }
+        }
+        let position = index.ids.len();
+        for (prerequisite, _) in &conditions {
+            index
+                .dependents
+                .entry(prerequisite.clone())
+                .or_default()
+                .push(position);
+        }
+        index.ids.push(key);
+        index.conditions.push(conditions);
+    }
+    index
+}
+
+/// 解锁链扫描（参考实现 scanUnlockChain 的 battle 模式）：把「前置条件已满足且尚未入档」
+/// 的关卡按表序写入默认状态，返回本次新解锁的关卡 id。
+///
+/// 与参考实现的有意差异（见 docs/design.md）：
+/// - 只从**本次结算关卡的锚点**出发（参考实现还会从整份存档的已入档关卡与「全部无条件
+///   关卡」出发）：后者会把 203 个尚未开放的活动玩法关卡一次性灌进存档。官方在活动开放时
+///   播种这些关卡，本仓没有活动播种点，故不在这里补；
+/// - 条件判定用「存档命中 OR 锚点命中」（参考实现是两项**相加**：同一条件双计会让
+///   passCondition 超过条件数而永不解锁，属其遗留 bug）；
+/// - `mainStageProgress` 不推进：内容包里 `StageData.StageType` 全为 null（main_* 关
+///   亦然），无法区分 MAIN/SUB，参考实现该分支在本仓数据上恒不触发。
+pub(crate) fn scan_unlock_chain(
+    state: &mut PlayerState,
+    package: &Package,
+    anchor_stage: &str,
+    anchor_state: i64,
+) -> Result<Vec<String>, RuleError> {
+    let index = unlock_index(package);
+    let Some(dependents) = index.dependents.get(anchor_stage) else {
+        return Ok(Vec::new());
+    };
+    let mut unlocked = Vec::new();
+    let mut writes: Vec<(String, Value)> = Vec::new();
+    for &position in dependents {
+        let stage_id = &index.ids[position];
+        if state
+            .get(&[DUNGEON, "stages", stage_id.as_str()])
+            .is_some()
+        {
+            continue;
+        }
+        let conditions = &index.conditions[position];
+        if conditions.is_empty() {
+            continue;
+        }
+        let mut passed = true;
+        for (prerequisite, need) in conditions {
+            let saved = state
+                .get_i64(&[DUNGEON, "stages", prerequisite.as_str(), "state"])
+                .unwrap_or(0);
+            let anchor_hit = prerequisite == anchor_stage && anchor_state >= *need;
+            if saved < *need && !anchor_hit {
+                passed = false;
+                break;
+            }
+        }
+        if !passed {
+            continue;
+        }
+        let no_cost = if NO_COST_MARKERS
+            .iter()
+            .any(|marker| stage_id.contains(marker))
+        {
+            0
+        } else {
+            1
+        };
+        writes.push((
+            stage_id.clone(),
+            json!({
+                "stageId": stage_id,
+                "practiceTimes": 0,
+                "completeTimes": 0,
+                "startTimes": 0,
+                "state": 0,
+                "hasBattleReplay": 0,
+                "noCostCnt": no_cost,
+            }),
+        ));
+        unlocked.push(stage_id.clone());
+    }
+    for (stage_id, entry) in writes {
+        state.set_value(&[DUNGEON, "stages", stage_id.as_str()], entry)?;
+    }
+    Ok(unlocked)
 }
 
 /// 在 handbook_info_table.HandbookStageData 里按 StageId 反查悖论模拟关卡元数据。
@@ -959,6 +1143,10 @@ pub fn battle_finish(
         }
         write_stage_entry(state, &stage.stage_id, &entry)?;
     }
+    // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
+    if complete_state == 2 || complete_state == COMPLETE_STATE {
+        outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, complete_state)?;
+    }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
@@ -1057,6 +1245,11 @@ pub fn battle_finish_replay(
             set_i64_in(&mut entry, "noCostCnt", next);
         }
         write_stage_entry(state, replay.stage_id, &entry)?;
+    }
+    if let Some(package) = package {
+        if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
+            scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
+        }
     }
     if replay.write_dex && !replay.enemies.is_empty() {
         let enemies: Vec<Value> = replay.enemies.iter().cloned().map(Value::String).collect();

@@ -1892,7 +1892,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > - 验证 49 项断言（三段含 3 次 kill -9 纯 WAL 重启）+ 延迟（syncData 16.66ms、building/sync 2.72ms、getDailyClue 0.96ms）。
 >   取舍：FriendSlotInc 未接（缺好友图）；`hasClues` 仍是库存粗粒度推送位。
 >
-> ### 12.2 容量推算
+> > **第九十二切片：关卡解锁条件与解锁链。** `StageData.UnlockCondition[]` 的 `CompleteState` 是
+> `PlayerBattleRank` 枚举（FAIL=1/PASS=2/COMPLETE=3），与 `dungeon.stages[].state` 同尺度，
+> 因此前置下限就是枚举值本身（PRTS 1-2 的「2星通关 1-1」= PASS(2)）；参考实现的
+> `requiredStateOf`（PASS→1/COMPLETE→2）是错的：它用官服满配存档「零违约」反推，但满配存档
+> 前置 state 全是 3，任何 ≤3 的映射都零违约，验证没有区分度。`battle_finish` 胜利时按
+> `UnlockIndex`（进程级缓存，首建约 18ms）从**本次结算关卡**出发扫描依赖它的关卡，把前置已满足
+> 且未入档的关卡写入默认条目（`noCostCnt` 按 `#f#`/`hard_`/`tr_` 标记置 0），并回传 `unlockStages`；
+> WAL 重放同一位置复算。与参考实现的差异：只从锚点出发（不把 203 个未开放活动玩法关卡一次性
+> 灌进存档；官方在活动开放时播种，本仓无播种点）、条件判定用 OR 而非相加（参考实现双计会让
+> passCondition 超过条件数而永不解锁）、`mainStageProgress` 不推进（内容包 `StageType` 全为 null）。
+> 已知缺口：`unlockStagesObject`、`stageStartConds`（开局条件）、`apProtectZoneInfo` 时段。
+### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
     每分片活跃 ≈ min(

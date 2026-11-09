@@ -8395,6 +8395,7 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -8411,7 +8412,7 @@ impl ShardWorker {
             &gold_scale,
             &rewards,
             &first_rewards,
-            b"[]",
+            &unlock_stages,
             b"[]",
             b"[]",
             b"[]",
@@ -8543,6 +8544,7 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -8559,7 +8561,7 @@ impl ShardWorker {
             &gold_scale,
             &rewards,
             &first_rewards,
-            b"[]",
+            &unlock_stages,
             b"[]",
             b"[]",
             b"[]",
@@ -8697,6 +8699,7 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -8713,7 +8716,7 @@ impl ShardWorker {
             &gold_scale,
             &rewards,
             &first_rewards,
-            b"[]",
+            &unlock_stages,
             b"[]",
             b"[]",
             b"[]",
@@ -9081,6 +9084,7 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -9100,7 +9104,7 @@ impl ShardWorker {
             &gold_scale,
             &exp_scale,
             &first_rewards,
-            b"[]",
+            &unlock_stages,
             b"[]",
             b"[]",
             false,
@@ -9457,6 +9461,7 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -9474,7 +9479,7 @@ impl ShardWorker {
             &gold_scale,
             &rewards,
             &first_rewards,
-            b"[]",
+            &unlock_stages,
             b"[]",
             b"[]",
             b"[]",

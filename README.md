@@ -1547,7 +1547,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     缺 stageId 的 battleStart 仍回 result 1）；`snapshot_interval_ms=0` 纯 WAL kill -9 后同日志重启 `pending_records=13`、stderr 0，
     dungeon/recalRune/status/mission 快照 sha `ca203d1c53f8e8c1`（296,194B）逐字节一致。
     release 延迟（40 次）quest/battleStart p50 0.72 / p95 1.28ms（解锁校验可忽略），syncData 10.59/16.36ms。
-  - 已知取舍：`unlockStages`（通关后回填新解锁列表）仍为空——需要反向索引 3658 关的 UnlockCondition，留待事件总线/索引切片；
+  - 已知取舍：`unlockStages`（通关后回填新解锁列表）当时为空——需要反向索引 3658 关的 UnlockCondition，**第九十二切片已实现**；
     `apProtectZoneInfo` 时段与 `stageStartConds` 仍未接；crisisV2/battleFinish 的 battleLog 通关校验留待危机族单独处理。
 - 第八十六切片：经济三处 P0 语义修复（模板商店免费补币 / 首充倍率 / 资质凭证区月重置）：
   - 动机：`docs/audit/economy.md` 的三条 P0——模板商店读端点凭空补币写档、首充按 `diamondNum×2` 而非内容包 `doubleCount`、
@@ -1653,6 +1653,38 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     release 延迟（40 次）：syncData p50 16.66 / p95 24.10ms、`/building/sync` 2.72/5.21ms（191,838B）、`getDailyClue` 0.96/1.73ms（48B）。
   - 已知取舍：`FriendSlotInc`（好友位 10/20/35）未接（好友/社交图缺失，先记录）；`hasClues` 仍是「库存里有未使用线索」的粗粒度推送位，
     官方在 8 张线索时为 0（真实存档），偏差仅影响红点；「每个招募位」类技能依赖人力办公室招募位数，当前不计。
+- 第九十二切片：关卡解锁条件与解锁链（battle 语义对齐，契约保持 310 端点 / 309 覆盖）：
+  - 动机：`docs/audit/battle.md` DEV-1（第 2 条）——`battleStart` 的解锁前置校验用「枚举原值」当 state 下限、
+    `battleFinish` 的 `unlockStages` 恒空（`/quest/finishStoryStage` 也一样，虽然响应字段已存在）。
+  - 口径（PRTS + 内容包 + 参考实现三方辨别）：`StageData.UnlockCondition[]` 是 `{StageId, CompleteState}`，
+    `CompleteState` 取 `enum__Torappu_PlayerBattleRank`（FAIL=1 / PASS=2 / COMPLETE=3），与 `dungeon.stages[].state`
+    同尺度（1 = 失败过、2 = 二星通关、3 = 三星通关）⇒ 下限就是枚举值本身。PRTS 佐证：1-2 的解锁条件写作
+    「**2星通关 1-1**」，数据里对应 PASS(2)。参考实现 `requiredStateOf` 把 PASS→1、COMPLETE→2 **是错的**
+    （它用官服满配存档「1662/1662 零违约」反推，但满配存档的前置关卡 state 全是 3，任何 ≤3 的映射都零违约，
+    验证没有区分度）；本仓按枚举值判定，FAIL/ERR_ZERO 不参与判定（宁放过不误伤）。
+  - 实现：`battle.rs` 新增 `UNLOCK_RANK_ENUM` 与 `required_state`（枚举名→下限，`resolve_stage` 解析
+    `UnlockCondition` 时用它换算）；新增进程级 `UnlockIndex`（`ids` / `conditions` / `dependents`，首次使用约 18ms
+    建一次，按内容包指针缓存）与 `scan_unlock_chain(state, package, anchor_stage, anchor_state)`：把「前置条件已满足
+    且尚未入档」的关卡按表序写入默认条目（`noCostCnt`：id 含 `#f#`/`hard_`/`tr_` 为 0，否则 1），返回新解锁 id 列表。
+    `StandardBattleFinishOutcome` 增加 `unlock_stages`；`battle_finish` 胜利分支（completeState 2/3）与
+    `battle_finish_replay` 同一位置调用（WAL 重放确定性）；`/quest/finishStoryStage` 以锚点 state=3 调用。
+    shard 把 `unlockStages` 接进 5 条标准战斗结算响应（campaignV2 / quest / charBuild addon / rune / vecBreak 进攻）。
+  - 与参考实现的有意差异（写进 design/perf）：
+    ① 只从**本次结算关卡的锚点**出发，而不是「全部无条件关卡 ∪ 整份存档的反向依赖」——后者会把内容包里 203 个
+    尚未开放的活动玩法关卡（act1multi/act1arkhub/lt/st 等）一次性灌进存档；官方在活动开放时播种，本仓没有活动播种点；
+    ② 条件判定用「存档命中 OR 锚点命中」，参考实现是两项**相加**（同一条件双计会让 `passCondition` 超过条件数、
+    永不解锁，是其遗留 bug）；
+    ③ `mainStageProgress` 不推进：内容包 `StageData.StageType` 全为 null（main_* 亦然），无法区分 MAIN/SUB。
+  - 验证：真实存档种子（删 `main_01-02`/`tr_12`、`main_01-01.state=1`；冻结 1760000000、端口 8825、
+    `snapshot_interval_ms=0`）：**44 + 6 项断言全绿**——未解锁的 `act10d5_02`（需 `act10d5_01` PASS）开战 result 1 /
+    空 battleId / 不扣理智 / 不写 startTimes；`main_01-02`（需 `main_01-01` PASS=2）在 state=1 时被拒（参考实现会放行）；
+    打 `main_01-01` 三星后响应 `unlockStages=["main_01-02"]`、sync 出现默认条目（state 0 / noCostCnt 1 / startTimes 0）、
+    关卡数 1920→1921（只 +1，不灌活动关）；campaignV2 通道二星 `main_02-03` → `unlockStages=["tr_12"]`、关卡数 1922；
+    重复结算 result 1、坏 data 400、无 secret 401。kill -9 后同 WAL 重启 `pending_records=8`、stderr 0，
+    `dungeon` 分区 sha `3885a090cc47a5c9` 逐字节一致（含两条新解锁关卡），重放后 6 项断言全绿。
+    release 延迟（40 次）：`/quest/battleStart` p50 0.82 / p95 1.87ms、`/quest/battleFinish` 4.11 / 6.08ms（含解锁链扫描）。
+  - 已知取舍：`unlockStagesObject`（有前置分支的状态对象）仍为空（客户端只用于提示动画）；`stageStartConds`（开局条件，
+    如 8-16 需阿米娅精二）与 `apProtectZoneInfo` 时段仍未接；不播种「无条件关卡」是有意为之（见上）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

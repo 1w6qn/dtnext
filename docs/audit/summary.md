@@ -118,6 +118,17 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：49 项断言（3 次 kill -9 纯 WAL 重启逐值一致）；syncData 16.66ms / building/sync 2.72ms / getDailyClue 0.96ms。
 - 未修：FriendSlotInc（需好友图）、hasClues 粗粒度。
 
+## 四之九、第九十二切片已修（battle DEV-1 解锁链，部分）
+
+- battleStart 的解锁前置校验改为按 `PlayerBattleRank` 枚举口径（PASS=2/COMPLETE=3）；PRTS 1-2「2星通关 1-1」为证，
+  **参考实现 requiredStateOf（PASS→1/COMPLETE→2）是错的**（其「满配存档零违约」验证无区分度）。
+- battleFinish / finishStoryStage 的 `unlockStages` 实现：进程级 `UnlockIndex` 反向索引 + 锚点式 `scan_unlock_chain`，
+  写入默认关卡条目（`noCostCnt` 按 `#f#`/`hard_`/`tr_` 标记），五条标准结算响应（quest/campaignV2/rune/charBuild/vecBreak）接线；
+  WAL 重放同位置复算。
+- 有意不做：无条件关卡播种（203 个未开放活动玩法关卡，官方在活动开放时播种）、`unlockStagesObject`；
+  `StageType` 全为 null 故 `mainStageProgress` 不推进。
+- 另：building DEV-6（分解副产物）经内容包实测为「字段存在但全 0/全空」→ 无需实现，已关闭。
+- 验证：44+6 项断言、WAL sha `3885a090cc47a5c9` 一致；延迟 battleStart 0.82/1.87ms、battleFinish 4.11/6.08ms。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
