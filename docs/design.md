@@ -1975,6 +1975,21 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知缺口：`StageWithAssistChar`（25 条）需先把 `assistFriend` 接进 `battle_start` 的凭证；`DiyComfort`、`CompleteStage` 分支 2-4、
 > `CostAp`、`StartInfoShare`、`TakeOverReplay`、`StageWithReplay`、`CompleteBreakReward`、`WorkshopExBonus`、`AccelerateOrder`、
 > `GainTeamChar`、`HasEquipment`、`UpgradeSpecialization`、`Rlv2*` 仍未接；事件只对之后的动作生效，不追溯历史。
+> **第九十九切片：战斗任务模板族**。任务事件总线补上战斗侧：新增 `BattleMissionCtx`（stageId/completeState/kills/
+> isPractice/isReplay/assistFriend/autoReplayCancelled/campaign/completeTimes）与 `on_battle_finish`、`on_cost_ap`，
+> 覆盖 `CompleteStage` 四个分支（指定关卡 / 状态阈值 / 演习 / 突袭 #f#）、`StageWithAssistChar`、`StageWithReplay`、
+> `TakeOverReplay`、`CompleteCampaign`、`CostAp`、`StageWithEnemyKill` 两种数据形状（单场击杀取 max）。
+> 战斗内核新增 `BattleStartOptions`（演习/助战/代理），凭证 `dnExt.battle.pendingBattle` 增 `assistFriend` 与 `isReplay`；
+> net→shard→kernel 三层透传，WAL payload 同步落两字段（重放确定性）。演习分支同样派发任务事件（参考实现的
+> `CompleteStage`/`CompleteStageAnyType` 不受 isPractice 门控）。
+>
+> 验证（真实存档种子 + 冻结 1760000000 + 端口 8873，snapshot_interval_ms=0 纯 WAL）：A 段 35 项 + B 段 21 项全绿，
+> kill -9 后同日志重启 pending_records=26、stderr 0、11 条任务进度与 ap/practiceTicket/gold/exp/关卡条目逐值一致；
+> syncData p50 17.50 / p95 22.45ms，battleStart 2.84 / 5.22、battleFinish 3.05 / 4.68ms。
+>
+> 已知缺口：`CompleteStage` 分支 2 只能按一次结算 +1（存档不可区分离散场次）；`#f#` 变体关与其它活动关依赖客户端入口；
+> 其余未接模板（`DiyComfort`/`StartInfoShare`/`CompleteBreakReward`/`WorkshopExBonus`/`AccelerateOrder`/`GainTeamChar`/
+> `HasEquipment`/`UpgradeSpecialization`/`Rlv2*`）仍待后续切片。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

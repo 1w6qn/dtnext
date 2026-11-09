@@ -5495,3 +5495,62 @@ boostPotential 0.54 / 0.80、setBuildingAssist 0.51 / 0.85、editNameCard 0.53 /
 4. **潜能/编队这类任务没有历史回算的可能**：真实存档里已经完成，我们只能把任务置 state=2 后现造动作验证；种子要清 `dnExt` 和战斗凭证避免脏状态。
 5. **社交好友来自 `social_path` 文件而不是玩家存档**：`visitBuilding` 的 net 层会用 `SocialStore::has_friend` 做 fail-closed 校验，
    测试必须预置 `{"players":{"1":{"friends":[{"uid":"2",...}]}}}`，否则请求直接 202 空 delta、规则层根本收不到事件。
+
+## 第九十九切片：战斗任务模板族（mission stage templates）
+
+### 动机
+
+任务事件总线此前只覆盖经济、基建、干员、社交、状态类模板；战斗侧只有 `on_stage_cleared` 的「单关 ID 比较」，
+于是 `CompleteStage`（113 条，含分支 2/3/4）、`StageWithAssistChar`（25）、`StageWithReplay`（1）、
+`TakeOverReplay`（1）、`CompleteCampaign`（1）、`CostAp`（4）、`StageWithEnemyKill`（49）对应的
+SUB/GUIDE/DAILY/SPECIAL_OPERATOR_WEEKLY 任务全部停在 0。参考实现把这些模板挂在战斗结算事件上，
+需要把「演习 / 助战 / 代理 / 接管 / 剿灭 / 击杀 / 实扣理智」从 net 一路带进内核并落进凭证。
+
+### 语义（参考 mission/templates/stage.ts + 内容包参数）
+
+| 模板 | 分支/参数 | 推进条件 |
+| --- | --- | --- |
+| CompleteStage | 0：Param[1] 关卡列表（^ 分隔）、Param[2] 目标 | completeState≥2 且命中列表，每场 +1 |
+| CompleteStage | 2：Param[1] 状态阈值、Param[2] 目标 | completeState≥阈值，每场 +1 |
+| CompleteStage | 3：Param[1] 目标 | isPractice 且 completeState≥2，每场 +1 |
+| CompleteStage | 4：Param[1] 目标 | stageId 含 `#f#` 且 completeState≥3，每场 +1 |
+| StageWithAssistChar | Param[2] 目标 | completeState≥2 且 assistFriend 非空 |
+| StageWithReplay / TakeOverReplay | Param[1] 目标 | isReplay / 战报 `autoReplayCancelled` |
+| CompleteCampaign | Param[1] 目标 | 剿灭关（`camp_`）且 completeState≥2 |
+| CostAp | Param[1] 目标 | 开战时按实际扣减的理智累加 |
+| StageWithEnemyKill | [0,目标] / [0,关卡列表,目标] | 通关后按单场击杀数取 max(value,kills) |
+
+### 实现
+
+- `mission.rs`：`BattleMissionCtx`（stageId/completeState/kills/isPractice/isReplay/assistFriend/autoReplayCancelled/campaign/completeTimes）
+  + `on_battle_finish`（遍历 Missions，只推进 state==2、已解锁、有 progress 的；击杀类走 max）+ `on_cost_ap`；
+  `evaluate_value` 的 `CompleteStage` 拆成分支 0 回算（按 completeTimes 累加）、分支 2-4 保持原值；删除旧的 `on_battle_win`。
+- `battle.rs`：`BattleStartOptions`（usePracticeTicket/assistFriend/isReplay）替换裸 bool；`battle_start`/`mini_battle_start`/
+  `battle_start_replay` 改签名；凭证 `dnExt.battle.pendingBattle` 增 `assistFriend` 与 `isReplay`；`battle_finish` 从凭证与战报
+  `battleData.stats` 组装 ctx，complete_state≥2 时派发；**演习分支在早退前也派发**（参考实现的 CompleteStage/
+  CompleteStageAnyType 事件不受 isPractice 门控）。
+- `shard`：Quest/CampaignV2 开战变体增 `assist_friend`/`is_replay`；WAL payload 同步；重放构造 `FinishReplay` 时读回。
+- `net`：`assistFriend`（对象里的 charInstId 或字符串）与 `isReplay` 从请求提取后透传。
+
+### 验证
+
+| 阶段 | 断言 | 结果 |
+| --- | --- | --- |
+| A 段（35 项） | wk_melee_1 二星 → sub_41/daily_4801/daily_4806 + CostAp 10；main_00-01 三星 → guide_4 + CostAp 16；演习 → guide_8；代理 → guide_16；接管 → guide_19；camp_01 二星 → guide_21；助战 → daily_4813；main_00-01#f# → guide_40；负例 400/401 | 全绿 |
+| B 段（21 项） | kill -9 后同日志重启：`pending_records=26`、stderr 0，11 条任务进度 + ap/practiceTicket/gold/exp + 4 个关卡条目逐值一致、二次同步幂等 | 全绿 |
+
+延迟（release，回环 HTTP ×40，p50/p95/max ms）：syncData 17.50 / 22.45 / 66.96（1,312,416B）、
+quest/battleStart 2.84 / 5.22 / 5.37、quest/battleFinish 3.05 / 4.68 / 7.26。
+
+### 教训
+
+1. **演习不是「什么都不发生」**：奖励与关卡状态确实跳过，但任务事件（尤其 CompleteStage 分支 3）必须在演习分支派发；
+   最初的实现把 `on_battle_finish` 放在演习早退之后，guide_8 永远 0/1。
+2. **上下文要三层透传**：assistFriend/isReplay 从 net 请求进 shard 变体、进 WAL payload、进 FinishReplay，
+   漏任何一层都会让 live 与重放结果分叉（与第八切片 WAL 教训同源）。
+3. **WAL payload 是重放的唯一事实源**：新增的战斗字段必须同时进 start payload 与 finish payload，
+   否则重放后的任务进度与 live 不一致，且 sha 对拍只会在重启时才暴露。
+4. **`#f#` 是独立关卡 id**：既不是后缀也不是变体别名，ContentPackage 的 StageTable 里单独一条；
+   `StageWithEnemyKill` 也用两种参数形状，不能按单一形状解析。
+5. **验证种子要逐条按住 progress.target**：日常任务在首同步会重置并重算 target，种子里的 target 必须与内容包一致，
+   否则断言会在「值对但 target 不同」处误报。

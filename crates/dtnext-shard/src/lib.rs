@@ -1247,6 +1247,8 @@ pub enum ShardRequest {
         stage_id: Option<String>,
         use_practice_ticket: bool,
         squad: serde_json::Value,
+        assist_friend: Option<String>,
+        is_replay: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 通用战斗内核：/campaignV2/battleFinish（WAL op=195；命中凭证且结算成功才记）。
@@ -1263,6 +1265,8 @@ pub enum ShardRequest {
         stage_id: Option<String>,
         use_practice_ticket: bool,
         squad: serde_json::Value,
+        assist_friend: Option<String>,
+        is_replay: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 通用战斗内核：/quest/battleFinish（WAL op=197）。
@@ -3528,6 +3532,8 @@ fn run_shard(
                 stage_id,
                 use_practice_ticket,
                 squad,
+                assist_friend,
+                is_replay,
                 reply,
             } => {
                 let out = worker.campaign_v2_battle_start(
@@ -3536,6 +3542,8 @@ fn run_shard(
                     stage_id.as_deref(),
                     use_practice_ticket,
                     &squad,
+                    assist_friend.as_deref(),
+                    is_replay,
                 );
                 let _ = reply.send(out);
             }
@@ -3549,6 +3557,8 @@ fn run_shard(
                 stage_id,
                 use_practice_ticket,
                 squad,
+                assist_friend,
+                is_replay,
                 reply,
             } => {
                 let out = worker.quest_battle_start(
@@ -3557,6 +3567,8 @@ fn run_shard(
                     stage_id.as_deref(),
                     use_practice_ticket,
                     &squad,
+                    assist_friend.as_deref(),
+                    is_replay,
                 );
                 let _ = reply.send(out);
             }
@@ -8294,6 +8306,8 @@ impl ShardWorker {
         stage_id: Option<&str>,
         use_practice_ticket: bool,
         squad: &serde_json::Value,
+        assist_friend: Option<&str>,
+        is_replay: bool,
     ) -> ShardResult {
         let package = self.package.clone();
         let battle_id = training_battle_id(now, uid);
@@ -8304,7 +8318,11 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 stage_id.unwrap_or(""),
-                use_practice_ticket,
+                &dtnext_rules::BattleStartOptions {
+                    use_practice_ticket,
+                    assist_friend,
+                    is_replay,
+                },
                 squad,
                 &battle_id,
             )
@@ -8320,6 +8338,8 @@ impl ShardWorker {
                 "practiceCost": outcome.practice_cost,
                 "loginTime": outcome.login_time,
                 "squad": squad,
+                "assistFriend": assist_friend,
+                "isReplay": is_replay,
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_CAMPAIGN_V2_BATTLE_START, &payload);
@@ -8389,6 +8409,9 @@ impl ShardWorker {
                 "kills": outcome.kills,
                 "enemies": outcome.enemies,
                 "writeDex": outcome.write_dex,
+                "assistFriend": outcome.assist_friend,
+                "isReplay": outcome.is_replay,
+                "autoReplayCancelled": outcome.auto_replay_cancelled,
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_CAMPAIGN_V2_BATTLE_FINISH, &payload);
@@ -8452,6 +8475,8 @@ impl ShardWorker {
         stage_id: Option<&str>,
         use_practice_ticket: bool,
         squad: &serde_json::Value,
+        assist_friend: Option<&str>,
+        is_replay: bool,
     ) -> ShardResult {
         let package = self.package.clone();
         let battle_id = training_battle_id(now, uid);
@@ -8462,7 +8487,11 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 stage_id.unwrap_or(""),
-                use_practice_ticket,
+                &dtnext_rules::BattleStartOptions {
+                    use_practice_ticket,
+                    assist_friend,
+                    is_replay,
+                },
                 squad,
                 &battle_id,
             )
@@ -8478,6 +8507,8 @@ impl ShardWorker {
                 "practiceCost": outcome.practice_cost,
                 "loginTime": outcome.login_time,
                 "squad": squad,
+                "assistFriend": assist_friend,
+                "isReplay": is_replay,
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_QUEST_BATTLE_START, &payload);
@@ -8538,6 +8569,9 @@ impl ShardWorker {
                 "kills": outcome.kills,
                 "enemies": outcome.enemies,
                 "writeDex": outcome.write_dex,
+                "assistFriend": outcome.assist_friend,
+                "isReplay": outcome.is_replay,
+                "autoReplayCancelled": outcome.auto_replay_cancelled,
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_QUEST_BATTLE_FINISH, &payload);
@@ -8610,7 +8644,7 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 stage_id,
-                false,
+                &dtnext_rules::BattleStartOptions::default(),
                 squad,
                 &battle_id,
             )
@@ -8692,6 +8726,9 @@ impl ShardWorker {
                 "kills": outcome.kills,
                 "enemies": outcome.enemies,
                 "writeDex": outcome.write_dex,
+                "assistFriend": outcome.assist_friend,
+                "isReplay": outcome.is_replay,
+                "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "addon": addon,
             }))
             .unwrap_or_default();
@@ -8880,6 +8917,8 @@ impl ShardWorker {
         outcome: &dtnext_rules::StandardBattleStartOutcome,
         squad: &serde_json::Value,
         is_practice: bool,
+        assist_friend: Option<&str>,
+        is_replay: bool,
     ) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
             "stageId": &outcome.stage_id,
@@ -8890,6 +8929,8 @@ impl ShardWorker {
             "practiceCost": outcome.practice_cost,
             "loginTime": outcome.login_time,
             "squad": squad,
+            "assistFriend": assist_friend,
+            "isReplay": is_replay,
         }))
         .unwrap_or_default()
     }
@@ -8929,14 +8970,14 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 stage_id,
-                false,
+                &dtnext_rules::BattleStartOptions::default(),
                 squad,
                 &battle_id,
             )
             .map_err(ShardError::from)?
         };
         if mini.wrote {
-            let payload = Self::battle_start_payload(&mini.outcome, squad, false);
+            let payload = Self::battle_start_payload(&mini.outcome, squad, false, None, false);
             self.log_record(now, uid, OP_FOOTBALL_BATTLE_START, &payload);
         }
         let part = self.tower_part(uid);
@@ -8977,14 +9018,17 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 stage_id,
-                use_practice_ticket,
+                &dtnext_rules::BattleStartOptions {
+                    use_practice_ticket,
+                    ..Default::default()
+                },
                 squad,
                 &battle_id,
             )
             .map_err(ShardError::from)?
         };
         if mini.wrote {
-            let payload = Self::battle_start_payload(&mini.outcome, squad, use_practice_ticket);
+            let payload = Self::battle_start_payload(&mini.outcome, squad, use_practice_ticket, None, false);
             self.log_record(now, uid, OP_RUNE_BATTLE_START, &payload);
         }
         let part = self.tower_part(uid);
@@ -9078,6 +9122,9 @@ impl ShardWorker {
                 "kills": outcome.kills,
                 "enemies": outcome.enemies,
                 "writeDex": outcome.write_dex,
+                "assistFriend": outcome.assist_friend,
+                "isReplay": outcome.is_replay,
+                "autoReplayCancelled": outcome.auto_replay_cancelled,
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_RUNE_BATTLE_FINISH, &payload);
@@ -9223,7 +9270,7 @@ impl ShardWorker {
         squad: &serde_json::Value,
         activity_id: &str,
     ) -> Vec<u8> {
-        let base = Self::battle_start_payload(outcome, squad, false);
+        let base = Self::battle_start_payload(outcome, squad, false, None, false);
         let mut payload: serde_json::Value =
             serde_json::from_slice(&base).unwrap_or_else(|_| serde_json::json!({}));
         if let Some(map) = payload.as_object_mut() {
@@ -9450,6 +9497,9 @@ impl ShardWorker {
                 "kills": outcome.kills,
                 "enemies": outcome.enemies,
                 "writeDex": outcome.write_dex,
+                "assistFriend": outcome.assist_friend,
+                "isReplay": outcome.is_replay,
+                "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "applied": outcome.applied,
                 "activityId": &milestone.activity_id,
                 "vecBreakGain": milestone.gain,
@@ -12146,8 +12196,18 @@ fn apply_record(
                 .get("squad")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
+            let assist_friend = payload
+                .get("assistFriend")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            let is_replay = payload
+                .get("isReplay")
+                .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
+                .unwrap_or(false);
+            let package = package.map(|value| &**value);
             if let Err(err) = dtnext_rules::standard_battle_start_replay(
                 state,
+                package,
                 record.ts,
                 stage_id,
                 battle_id,
@@ -12157,6 +12217,8 @@ fn apply_record(
                 practice_cost,
                 login_time,
                 &squad,
+                assist_friend.as_deref(),
+                is_replay,
             ) {
                 tracing::warn!(
                     seq = record.seq,
@@ -12290,6 +12352,18 @@ fn apply_record(
                     kills,
                     enemies: &enemies,
                     write_dex,
+                    assist_friend: payload
+                        .get("assistFriend")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    is_replay: payload
+                        .get("isReplay")
+                        .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
+                        .unwrap_or(false),
+                    auto_replay_cancelled: payload
+                        .get("autoReplayCancelled")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
                     addon: addon.as_ref(),
                 },
             ) {
@@ -12412,8 +12486,18 @@ fn apply_record(
                 .get("activityId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
+            let assist_friend = payload
+                .get("assistFriend")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            let is_replay = payload
+                .get("isReplay")
+                .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
+                .unwrap_or(false);
+            let package = package.map(|value| &**value);
             if let Err(err) = dtnext_rules::standard_battle_start_replay(
                 state,
+                package,
                 record.ts,
                 stage_id,
                 battle_id,
@@ -12423,6 +12507,8 @@ fn apply_record(
                 practice_cost,
                 login_time,
                 &squad,
+                assist_friend.as_deref(),
+                is_replay,
             ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak battleStart failed; skipping");
                 return;
@@ -12604,6 +12690,18 @@ fn apply_record(
                     kills,
                     enemies: &enemies,
                     write_dex,
+                    assist_friend: payload
+                        .get("assistFriend")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    is_replay: payload
+                        .get("isReplay")
+                        .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
+                        .unwrap_or(false),
+                    auto_replay_cancelled: payload
+                        .get("autoReplayCancelled")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
                     addon: None,
                 };
                 if let Err(err) = dtnext_rules::standard_battle_finish_replay(

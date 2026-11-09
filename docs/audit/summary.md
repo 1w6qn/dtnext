@@ -200,6 +200,17 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 仍未接：`StageWithAssistChar`（需先给战斗内核加 `assistFriend`）、`DiyComfort`、`CompleteStage` 分支 2-4、`CostAp`、
   `StartInfoShare`、`TakeOverReplay`、`StageWithReplay`、`CompleteBreakReward`、`WorkshopExBonus`、`AccelerateOrder`、
   `GainTeamChar`、`HasEquipment`、`UpgradeSpecialization`、`Rlv2*`。
+## 四之十六、第九十九切片已修（战斗任务模板族）
+
+- `mission.rs` 新增 `BattleMissionCtx` + `on_battle_finish` / `on_cost_ap`（替换旧的 `on_battle_win`），覆盖
+  `CompleteStage` 分支 0/2/3/4、`StageWithAssistChar`、`StageWithReplay`、`TakeOverReplay`、`CompleteCampaign`、
+  `CostAp`、`StageWithEnemyKill`（两种参数形状，按单场最大击杀）。
+- 战斗内核：`BattleStartOptions`（usePracticeTicket/assistFriend/isReplay）；凭证 `dnExt.battle.pendingBattle` 增
+  `assistFriend`/`isReplay`；`battle_start_replay` 增加 package 与两字段参数；五条标准结算响应/WAL payload 同步。
+- 演习分支也派发任务事件（参考实现的 CompleteStage/CompleteStageAnyType 不受 isPractice 门控）。
+- 验证：A 段 35 项 + B 段 21 项全绿，kill -9 后 pending_records=26 逐值一致；contract 310/309；build 0 warning。
+- 仍未接：`DiyComfort`、`StartInfoShare`、`CompleteBreakReward`、`WorkshopExBonus`、`AccelerateOrder`、
+  `GainTeamChar`、`HasEquipment`、`UpgradeSpecialization`、`Rlv2*`。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
