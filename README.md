@@ -1933,6 +1933,26 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     C 13：换到次日配置重启，curShopId 换新、info 清空、信物与累计消费保留、10 件 goodId 全部换新且与前一天零重复、跨日再买成功并累加。
   - 延迟（release，回环 HTTP）：syncData p50 33.76 / p95 45.30ms（1.31MB）、getSocialGoodList 1.05 / 2.26ms（2,196B）、buySocialGood 1.19 / 6.58ms。
   - 取舍：合同价格用「存档累计信用消费」（官方口径），参考实现按「已购信物档位推导」只作缺字段兜底；每日重置挂在 syncData 与购买入口（读端点不写档）。
+- 第一百零四切片：限定商店当期卡池生成（economy D2）
+  - 动机：审计 economy D2 —— `/shop/getLMTGSGoodList` 直接下发 2021 年静态夹具 5 件（`LIMITED_23_0_1_*`，代币 `LMTGS_COIN_2301`），
+    内容包 `shop_client_table.LimitedShopSchedule`（27 条池→`LMTGSId`/`StartTime`/`EndTime`）0 引用 → 当期池代币对不上，非当期池商品用旧代币无法购买。
+  - 数据与语义：内容包只给「池 → 寻访数据契约」映射，商品清单由服务端按当期 LIMITED 池生成（参考 `fes.ts` 的 `buildLMTGSGoodList`）：
+    当期池 = 开放窗口覆盖 now 的一期，窗口空档期回退「最近已开放」的一期（数据版本落后的兜底）；本池 UP 六星 300 契约、UP 五星 75 契约、
+    历史限定六星（全部 LIMITED 池按开放时间升序去重）最多 4 个各 300 契约；`goodId = <poolId>_<序号>`、`availCount = -1` 不限购；
+    静态表只保留当期池前缀的商品、与自动生成按 goodId 去重（自动在前）。
+  - 实现：新增 `crates/dtnext-rules/src/limited_shop.rs`（当期池选择、UP/历史清单、商品生成、静态合并、`find_good`）；
+    `GachaTables` 加 `limited_pools` / `current_limited_pool`（按 `open_time` 排序）；`/shop/getLMTGSGoodList` 与 `buyLMTGSGood` 共用同一份清单
+    （列表与购买口径一致，购买按 `good.price.id` 扣对应池寻访数据契约，`CHAR` 走 `grant_rewards` 入队）。
+  - 验证（真实存档种子 + 冻结 1762500000 落在 `LIMITED_67` 窗口 1761951600..1763150399，端口 8911；回退路径端口 8913 冻结 1760000000）：**38 项断言全绿**。
+    A 25：7 件商品 `goodId = LIMITED_67_0_1_1..7`、UP 六星 `char_1045_svash2`/`char_1046_sbell2` 各 300、UP 五星 `char_4211_snhunt` 75、
+    历史 `char_113_cqbw`/`char_400_weedy`/`char_391_rosmon`/`char_311_mudrok` 各 300，代币全为 `LMTGS_COIN_6701`、窗口与池配置一致、两次列表逐字节一致、
+    旧池静态商品不再下发；买 1 件契约 1000→700 + `shop.LMTGS.info` 记录 + 干员入队；不限购连续买到 400→100；余额不足 `result 1`；未知商品/旧池商品 `result 1`；
+    `count 0` → 400、畸形 JSON → 400、无 secret → 401。
+    B 4：kill -9 后同 WAL 重启 `pending_records=8`、stderr 0 字节，契约余额 100、`info` count 3、列表稳定、余额不足仍拒绝。
+    C 9：无活跃池时回退 `LIMITED_64_0_1` → 7 件、代币 `LMTGS_COIN_6401`、UP 六星 `char_1044_hsgma2`/`char_4202_haruka`、UP 五星 `char_4203_kichi` 75，购买成功 1000→700。
+  - 延迟（release，回环 HTTP，40 次）：getLMTGSGoodList p50 0.83 / p95 1.88ms（1,767B）、buyLMTGSGood 0.87 / 3.05ms（1,039B）。
+  - 取舍：静态表只按当期池前缀过滤（官方也不展示非当期池商品）；空档期回退「最近已开放」一期是数据版本落后的兜底，官方空窗期是否展示无法从离线包判定；
+    寻访数据契约余额在 `consumable`（`LMTGS_COIN` 属 consumable 型），真实存档里的历史契约实例均为空。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

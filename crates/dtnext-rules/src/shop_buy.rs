@@ -12,8 +12,8 @@
 //! - `buyGachaSkinGood` 需要盲盒池数据，当前内容包/静态表都没有盲盒商品 → 一律业务拒绝；
 //! - `useVoucherSkin` 要求商品 `isRedeem` 且 `currencyUnit` 非 DIAMOND、皮肤未拥有、凭证足额。
 //!
-//! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份），全部写路径都以
-//! 静态表为准（不动态生成卡池商品：DN 的列表端点的确只下发静态表）。
+//! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份）。限定商店（LMTGS）
+//! 例外：商品按当期 LIMITED 池运行时生成（`limited_shop`），购买与列表共用同一份清单。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -425,6 +425,7 @@ pub fn buy_store_good(
     package: Option<&Package>,
     now: i64,
     tables: &ShopTables,
+    gacha: Option<&crate::gacha::GachaTables>,
     kind: ShopListKind,
     good_id: &str,
     count: i64,
@@ -441,6 +442,10 @@ pub fn buy_store_good(
     let generated;
     let table = if kind == ShopListKind::Social {
         generated = tables.social_list(package, state, now);
+        &generated
+    } else if kind == ShopListKind::Lmtgs {
+        // 限定商店商品按当期 LIMITED 池动态生成，与列表端点共用同一份清单。
+        generated = crate::limited_shop::limit_list(tables.table(kind), gacha, now);
         &generated
     } else {
         tables.table(kind)

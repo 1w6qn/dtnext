@@ -50,6 +50,7 @@ pub mod resource_points;
 pub mod room;
 pub mod room_speed;
 pub mod settings;
+pub mod limited_shop;
 pub mod shop;
 pub mod shop_buy;
 pub mod template_shop;
@@ -335,6 +336,10 @@ pub use trading::{
 pub use credit_shop::{
     refresh_daily as credit_shop_refresh_daily, social_good_list as credit_shop_social_good_list,
     CreditRows, FILE_ROWS as CREDIT_SHOP_ROWS_FILE,
+};
+pub use limited_shop::{
+    find_good as limited_shop_find_good, limit_list as limited_shop_limit_list,
+    list_body as limited_shop_list_body, view as limited_shop_view, LimitedShopView,
 };
 pub use shop::{ShopListKind, ShopTables};
 pub use shop_buy::{

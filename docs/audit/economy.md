@@ -62,7 +62,7 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/buyGPGoodWithTicket | 券面价==礼包价（参考实现） | shop_buy.rs:872-918 | WEAK | 校验思路正确，但礼包来源仍是静态夹具 |
 | /shop/buyGachaSkinGood | 参考实现缺失；内容包无盲盒商品 | shop_buy.rs:837-840 | MISSING | 无盲盒池数据 → 一律拒绝（当前数据下无副作用，但语义整块缺失） |
 | /shop/buyHighGood | 官服：高级凭证区轮换 | shop_buy.rs:380-605 | BUG | 限购永不重置；progressGood 档位按参考实现 |
-| /shop/buyLMTGSGood | 内容包 LimitedShopSchedule 27 条 | shop_buy.rs:380-605 | DEV | 币种来自 2021 夹具 LMTGS_COIN_2301，当前池币种对不上（细节 D2） |
+| /shop/buyLMTGSGood | 内容包 LimitedShopSchedule 27 条 | shop_buy.rs:380-620；limited_shop.rs | OK | 第一百零四切片已改为当期池商品/代币（自动生成 + 静态当期前缀合并），购买与列表同源（D2 已修） |
 | /shop/buyLowGood | prts：资质凭证区每月 1 日 4:00 清空购买记录并重置库存 | shop_buy.rs:380-605 | BUG | 同上（细节 B1） |
 | /shop/buyRepGood | 官服：采购凭证区周期库存 | shop_buy.rs:380-605 | BUG | 同上 |
 | /shop/buySkinGood | 夹具 159 皮肤；价格 18（源石） | shop_buy.rs:788-836 | WEAK | 价格/折扣来自夹具未核；已拥有检查在实现内（参考实现无） |
@@ -79,7 +79,7 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/getGPGoodList | 内容包 ShopGPDataDict 880/TabDisplayData 183 | shop.rs:252-257 | MISSING | 只下发静态 12 礼包；月卡/等级/自选组为空（细节 M2） |
 | /shop/getGoodPurchaseState | CS 契约 + 参考实现 | shop.rs:280-300 | OK | 按请求桶名判 1/-1，未知桶忽略 |
 | /shop/getHighGoodList | 高级凭证区轮换 | shop.rs:193-212 | DEV | 静态 19+53 条 + 窗口顺移；不按官方时段轮换（D3） |
-| /shop/getLMTGSGoodList | LimitedShopSchedule 27 条 | shop.rs:222-227 | DEV | 2021 年 5 条静态夹具，无池过滤/时间窗（D2） |
+| /shop/getLMTGSGoodList | LimitedShopSchedule 27 条 | shop.rs:244-252；limited_shop.rs | OK | 第一百零四切片：按当期 LIMITED 池生成 7 件商品（UP 六星/五星 + 历史限定六星），静态表只留当期池前缀（D2 已修） |
 | /shop/getLowGoodList | prts 凭证交易所 | shop.rs:183-192 | DEV | 静态 28 条，无每月重置投影（D3） |
 | /shop/getRepGoodList | 采购凭证区周期库存 | shop.rs:234-240 | DEV | 静态 20 条；availCount 抬升不解决刷新 |
 | /shop/getSkinGoodList | skin_table.CharSkins 存在性 | shop.rs:241-246 | WEAK | 过滤不存在皮肤+slotId 重排（好）；数值夹具 |
@@ -168,7 +168,7 @@ TOP 10 需要修的问题（按严重度）：
 - 对参考实现的修正：合同价格依据是「累计信用消费」（存档 `costSocialPoint`），参考实现按「已购信物档位」推导会在买入后把价格顶到更高档，
   只在存档缺字段时作兜底；合同总限购也必须按 `charPurchase` 而不是当日 `info`，否则剩余量与当日计数叠加会误拒。
 
-### D2（DEV）：限定商店（LMTGS）与当前卡池脱节
+### D2（已修，第一百零四切片）：限定商店（LMTGS）与当前卡池脱节
 - 证据：\`data/shop/LMTGSGoodList.json\` 5 条：\`goodId:LIMITED_23_0_1_1\`、\`startTime:1635739200\`、\`price:{id:"LMTGS_COIN_2301",count:300}\`（2021-11）；
   \`shop.rs:222-227\` 纯 clone，无池过滤/时间窗。内容包 \`shop_client_table.LimitedShopSchedule\` 27 条明确 \`LMTGSId/StartTime/EndTime\`（如 LIMITED_14_0_1→LMTGS_COIN_1401），
   \`gacha_table.GachaPoolClient[].LMTGSID\` 也逐池给出币种（\`LIMITED_14_0_1→LMTGS_COIN_1401\`，probe 实测）。
@@ -207,6 +207,11 @@ TOP 10 需要修的问题（按严重度）：
 - 影响：月卡、等级礼包、自选礼包、条件触发礼包不可售；\`buyGachaSkinGood\` 同样无盲盒数据（M3，见上表）。
 - 修法：读 ShopGPDataDict+ShopUnlockDict 建立礼包目录（含解锁/限购/时间窗），月卡（monthlySub）单独建模（有效期/每日领取），
   自选礼包用 ChooseShopRelations + chooseOptionToGoodDict；价格仍来自 AllProductList/活动配置。
+
+- **【第一百零四切片已修】**：新增 `crates/dtnext-rules/src/limited_shop.rs`——当期池取 `GachaTables::current_limited_pool`（窗口内优先、空档回退最近已开放），
+  商品 = 本池 UP 六星 300 契约 + UP 五星 75 契约 + 历史限定六星最多 4 个各 300 契约；`goodId=<poolId>_<序号>`、`availCount=-1`；
+  静态 `LMTGSGoodList.json` 只保留当期池前缀、与自动生成按 goodId 去重（自动在前）；列表与购买共用 `limited_list`，购买按 `price.id` 扣对应池契约。
+  验证：冻结 1762500000（LIMITED_67 窗口）38 项断言（25 + WAL 4 + 空档回退 LIMITED_64 9）；延迟 0.83/1.88ms、0.87/3.05ms。
 
 ## 未验证 / 风险
 

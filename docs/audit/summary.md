@@ -255,6 +255,17 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：64 项断言全绿（A42 live / B9 kill -9 同 WAL 重启 `pending_records=11`、stderr 0 / C13 次日配置重启后 10 件全部换新且零重复）；
   getSocialGoodList p50 1.05 / p95 2.26ms、buySocialGood 1.19 / 6.58ms、syncData 33.76 / 45.30ms（1.31MB）。
 
+## 四之二十一、第一百零四切片已修（限定商店当期卡池生成，economy D2）
+
+- 审计 economy D2：`/shop/getLMTGSGoodList` 下发 2021 年静态夹具 5 件（`LIMITED_23_0_1_*`，代币 `LMTGS_COIN_2301`），
+  内容包 `shop_client_table.LimitedShopSchedule`（27 条池→`LMTGSId`/`StartTime`/`EndTime`）0 引用 → 当期池契约买不到东西。
+- 语义：限定商店只展示当期 LIMITED 池商品，商品代币 = 当期池寻访数据契约；内容包只给「池 → 契约」映射，商品清单需按卡池详情生成。
+  当期池取窗口覆盖 now 的一期、空档回退最近已开放一期；本池 UP 六星各 300 契约、UP 五星各 75 契约、历史限定六星最多 4 个各 300 契约。
+- 实现：新增 `crates/dtnext-rules/src/limited_shop.rs`；`GachaTables` 加 `limited_pools`/`current_limited_pool`；
+  `/shop/getLMTGSGoodList` 与 `buyLMTGSGood` 共用同一份清单（列表与购买同源），静态表只保留当期池前缀并按 goodId 去重。
+- 验证：真实存档 + 冻结 1762500000（`LIMITED_67` 窗口内）38 项断言全绿（A25 + WAL 重放 4 `pending_records=8`、stderr 0 + 空档回退 `LIMITED_64` 9）；
+  getLMTGSGoodList p50 0.83 / p95 1.88ms、buyLMTGSGood 0.87 / 3.05ms。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

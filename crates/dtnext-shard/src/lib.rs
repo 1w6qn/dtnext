@@ -6950,10 +6950,17 @@ impl ShardWorker {
         };
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
+        let gacha = self.gacha.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         // charIdList 目前不参与过滤（参考实现同样忽略，见 docs/research/shop-read-spec.md R5）。
         let _ = &char_id_list;
-        let body = tables.list_body(kind, package.as_deref(), &mut player.player, now);
+        let body = tables.list_body(
+            kind,
+            package.as_deref(),
+            &mut player.player,
+            now,
+            gacha.as_deref(),
+        );
         let item_count = ["goodList", "goods", "groups"]
             .iter()
             .filter_map(|key| body.get(key).and_then(serde_json::Value::as_array))
@@ -7057,6 +7064,7 @@ impl ShardWorker {
         };
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
+        let gacha = self.gacha.clone();
         let outcome = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::buy_store_good(
@@ -7064,6 +7072,7 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 &tables,
+                gacha.as_deref(),
                 list_kind,
                 good_id,
                 count,
@@ -11299,6 +11308,7 @@ fn apply_record(
                 package.map(|value| &**value),
                 record.ts,
                 shop,
+                gacha,
                 kind,
                 good_id,
                 count,

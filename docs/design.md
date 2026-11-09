@@ -2062,6 +2062,17 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > C 13（次日重启：curShopId 换新、info 清空、信物与累计消费保留、10 件全部换新且零重复、跨日再买成功）。
 > 取舍：信用交易所的界面态（满潜后合同取消、累计消费徽章）不单独投影；`getGoodPurchaseState` 仍按存档购买记录回答；
 > 候选池文件缺失时退回静态 `SocialGoodList.json` 基座。
+> **第一百零四切片（限定商店当期卡池生成，economy D2）**
+>
+> `/shop/getLMTGSGoodList` 原先下发 2021 年静态夹具（`LIMITED_23_0_1_*` + `LMTGS_COIN_2301`），内容包的限定商店排期（27 条池→`LMTGSId`）未使用，
+> 导致当期限定池的寻访数据契约买不到东西。现在商品由当期 LIMITED 池在运行时生成：当期池 = 开放窗口覆盖 now 的一期，空档期回退最近已开放一期；
+> 本池 UP 六星 300 契约、UP 五星 75 契约、历史限定六星最多 4 个各 300 契约；`goodId = <poolId>_<序号>`、不限购；静态表只保留当期池前缀并与自动商品按 goodId 去重。
+> 列表与购买共用同一份清单（`crates/dtnext-rules/src/limited_shop.rs`），购买按商品 `price.id` 扣对应池契约、`CHAR` 走 `grant_rewards` 入队；
+> 代币余额属 `consumable` 型（`LMTGS_COIN`），契约实例在存档里是 `consumable.<coin>.<inst>.count`。
+>
+> 已验证：真实存档 + 冻结 1762500000（`LIMITED_67` 窗口内）38 项断言全绿（25 + WAL 重放 4 + 空档回退 `LIMITED_64` 9），`pending_records=8`、stderr 0；
+> 延迟 getLMTGSGoodList 0.83/1.88ms、buyLMTGSGood 0.87/3.05ms。已知取舍：空档期回退「最近已开放」一期是数据版本落后兜底，官方空窗期展示规则无法从离线包判定。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

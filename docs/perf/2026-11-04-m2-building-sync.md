@@ -5759,3 +5759,43 @@ getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
    WAL 重放按记录时间戳重算，一致且幂等；列表本身不依赖是否已重置（goodId 带日期前缀，旧记录天然不命中）。
 5. **内容包缺商品池时把池放外置文件**：`shop_client_table` 只有解锁组/展示元数据，价格与限购由服务端下发；
    本仓沿用 `data/shop/*.json` 外置表，候选池文件缺失时静默退回静态基座，避免商店整块 500。
+
+## 第一百零四切片：限定商店当期卡池生成（economy D2）
+
+### 动机与数据
+
+- 审计 economy D2：`/shop/getLMTGSGoodList` 下发 2021 年静态夹具 5 件（`LIMITED_23_0_1_*`，代币 `LMTGS_COIN_2301`），
+  内容包 `shop_client_table.LimitedShopSchedule`（27 条）未使用 → 当期限定池的寻访数据契约无处可花。
+- 内容包只给「池 → 契约」映射（`GachaPoolClient.{GachaRuleType,OpenTime,EndTime,LMTGSID}`），商品清单必须按卡池详情生成：
+  `data/gacha/gacha_detail_table.json` 的 `details.<poolId>.upCharInfo.perCharList[{rarityRank,charIdList}]`（rarityRank 0 基，5=六星、4=五星）。
+- 27 个 LIMITED 池的窗口彼此不重叠；冻结 1762500000 落在 `LIMITED_67_0_1`（1761951600..1763150399，契约 `LMTGS_COIN_6701`），
+  冻结 1760000000 无活跃池。
+
+### 实现
+
+| 文件 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/limited_shop.rs`（新建） | 当期池选择 / UP 清单 / 历史限定六星（全部 LIMITED 池按 open_time 升序去重，最多 4 个）/ 商品生成 / 静态表当期前缀合并 / `find_good` |
+| `crates/dtnext-rules/src/gacha.rs` | `GachaTables::limited_pools`（按 open_time 升序）、`current_limited_pool`（窗口内优先，空档回退最近已开放） |
+| `crates/dtnext-rules/src/shop.rs` | `list_body` 增 `gacha` 参数，LMTGS 分支走动态清单 |
+| `crates/dtnext-rules/src/shop_buy.rs` | `buy_store_good` 增 `gacha` 参数，LMTGS 商品查找走同一份动态清单 |
+| `crates/dtnext-shard/src/lib.rs` | 列表/购买/购买重放三处传 `GachaTables` |
+
+### 验证
+
+| 组 | 断言数 | 结果 | 关键值 |
+| --- | --- | --- | --- |
+| A（当期池 LIMITED_67） | 25 | 全 PASS | 7 件 `LIMITED_67_0_1_1..7`；UP 六星 `char_1045_svash2`/`char_1046_sbell2` 300、UP 五星 `char_4211_snhunt` 75、历史 `char_113_cqbw`/`char_400_weedy`/`char_391_rosmon`/`char_311_mudrok` 300；代币 `LMTGS_COIN_6701`；契约 1000→700→400→100；旧池静态商品被过滤 |
+| B（WAL 重放） | 4 | 全 PASS | `pending_records=8`、stderr 0；契约 100、`info` count 3、列表稳定 |
+| C（空档回退 LIMITED_64） | 9 | 全 PASS | 7 件 `LIMITED_64_0_1_*`、代币 `LMTGS_COIN_6401`、UP `char_1044_hsgma2`/`char_4202_haruka`、UP 五星 `char_4203_kichi` 75 |
+
+延迟（release，回环 HTTP，40 次，p50/p95/max ms）：getLMTGSGoodList **0.83 / 1.88 / 2.19**（1,767B）、buyLMTGSGood **0.87 / 3.05 / 4.88**（1,039B）。
+
+### 教训
+
+1. **代币余额位置**：`LMTGS_COIN` 属 consumable 型，余额在 `consumable.<coin>.<inst>.count`，塞 `inventory.<coin>` 会「有余额但买不了」（charge 读不到、业务拒绝）。
+2. **列表与购买必须同源**：购买若仍查静态表，自动生成的商品永远 `result 1`；两处都走 `limited_list(静态表, gacha, now)`。
+3. **静态表要按当期池前缀过滤**：否则旧池商品带旧代币下发，客户端展示但买不了。
+4. **窗口空档要有兜底**：卡池数据版本落后/空窗期不能让商店变空（与参考实现一致取「最近已开放」一期），但这是兜底不是官服语义，文档中注明。
+5. **WAL 重放要能重建当期池**：购买重放同样经过 `buy_store_good`，重放时传入 `gacha` 静态表即可，无需在 payload 里固化商品清单（池窗口由 `record.ts` 决定）。
+
