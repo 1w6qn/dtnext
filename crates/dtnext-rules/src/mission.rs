@@ -18,6 +18,9 @@
 //!   带 unlockCondition/PreMissionIds 的组在条件满足后解锁；
 //! - 未实现的 template 不做回算（保持存档原值），由后续切片的触发点补推进。
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -29,6 +32,8 @@ const MISSION_TABLE: &str = "mission_table";
 const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
+const HANDBOOK_TEAM_TABLE: &str = "handbook_team_table";
+const HANDBOOK_TEAMS_CONTAINER: &str = "HandbookTeams";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 const FAVOR_TABLE: &str = "favor_table";
 const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
@@ -384,6 +389,17 @@ fn set_node(
 ) -> Result<bool, RuleError> {
     let target = target.max(1);
     let value = value.max(0).min(target);
+    write_node(state, meta, node_state, target, value)
+}
+
+/// 写入任务节点（不做 value 夹取，调用方负责口径）。
+fn write_node(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    node_state: i64,
+    target: i64,
+    value: i64,
+) -> Result<bool, RuleError> {
     let node = json!({
         "state": node_state,
         "progress": [{ "target": target, "value": value }],
@@ -395,6 +411,23 @@ fn set_node(
     }
     state.set_value(&[path[0], path[1], path[2], path[3]], node)?;
     Ok(true)
+}
+
+/// 写入「目标值与真实门槛分离」的任务节点（模板 GainTeamChar）。
+///
+/// 官方存档里该模板的 `progress.target` 恒为 1，而 `value` 会累计到 Param[1]
+/// （guide_43=1、guide_48=3，真实存档 guide_48 就是 `value:3/target:1`），
+/// 所以不能复用 [`set_node`]（它把 value 夹到 target，永远最多到 1）。
+fn set_team_char_node(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    target: i64,
+    value: i64,
+    cap: i64,
+) -> Result<bool, RuleError> {
+    let target = target.max(1);
+    let value = value.max(0).min(cap.max(1));
+    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
 }
 
 // —— 模板回算 ——
@@ -595,6 +628,11 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
             .unwrap_or(0)
             .max(0)
             .min(int_or(&meta.param[1], 1).max(1)),
+        // 势力全员收集：按当前存档已全员收集的势力数回算（真实门槛在 Param[1]）。
+        "GainTeamChar" => {
+            let cap = int_or(param_at(meta, 1), 1).max(1);
+            completed_power_count(state, pkg).min(cap)
+        }
         _ => -1,
     }
 }
@@ -616,9 +654,20 @@ fn refresh_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) ->
     if matches!(meta.template.as_str(), "CompleteAnyStage" | "HasChar" | "HasRoom") {
         target = 1;
     }
-    let value = value.min(target);
-    set_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
-    Ok(value >= target)
+    // GainTeamChar：官方存档写入的 progress.target 恒为 1，真实门槛在 Param[1]
+    // （guide_43=1、guide_48=3），因此数值按 Param[1] 封顶、写回仍保留官方 target 形状。
+    let cap = if meta.template == "GainTeamChar" {
+        int_or(param_at(meta, 1), 1).max(1)
+    } else {
+        target
+    };
+    let value = value.min(cap);
+    if meta.template == "GainTeamChar" {
+        set_team_char_node(state, meta, target, value, cap)?;
+    } else {
+        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
+    }
+    Ok(value >= cap)
 }
 
 // —— 公开的进度推进入口 ——
@@ -1110,6 +1159,167 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
         }
     }
     Ok(created)
+}
+
+// —— 势力（mainPower）全员收集（模板 GainTeamChar）——
+//
+// 归属口径对齐参考实现（kernel/util/team-power.ts + character/team-power.ts）：
+// 干员的 mainPower / subPower（NationId/GroupId/TeamId，另兼容直接字段）命中
+// handbook_team_table 的 powerId 即视为该势力成员；一个干员可同时属于多个势力
+// （国家 / 组织 / 小队）。某势力成员全部拥有 ⇒ 该势力「全员收集达成」。
+
+struct PowerIndex {
+    /// powerId → 成员干员 id 列表（只保留 handbook_team_table 里登记、且有成员的势力）。
+    members: HashMap<String, Vec<String>>,
+}
+
+static POWER_INDEX: Mutex<Option<(usize, Arc<PowerIndex>)>> = Mutex::new(None);
+
+/// 从一个记录里读势力归属（字段名兼容 PowerData 与 CharacterData 直接字段）。
+fn power_ids_of(record: &Record<'_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for field in ["NationId", "GroupId", "TeamId", "PowerId"] {
+        if let Some(value) = record.str(field).map(str::trim).filter(|v| !v.is_empty()) {
+            out.push(value.to_string());
+        }
+    }
+    out
+}
+
+/// 懒建势力成员表（按 package 指针缓存；内容包热更后进程重启即刷新）。
+fn power_index(package: &Package) -> Arc<PowerIndex> {
+    let key = package as *const Package as usize;
+    if let Some((cached, index)) = POWER_INDEX.lock().unwrap().as_ref() {
+        if *cached == key {
+            return Arc::clone(index);
+        }
+    }
+    let teams = package
+        .keys(HANDBOOK_TEAM_TABLE, HANDBOOK_TEAMS_CONTAINER)
+        .unwrap_or_default();
+    let mut members: HashMap<String, Vec<String>> = HashMap::new();
+    for team in teams {
+        members.insert(team, Vec::new());
+    }
+    if let Some(chars) = package.keys(CHARACTER_TABLE, CHARACTER_CONTAINER) {
+        for char_id in chars {
+            let Some(record) = package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id.as_str())
+            else {
+                continue;
+            };
+            let mut ids = power_ids_of(&record);
+            if let Some(main) = record.table("MainPower") {
+                ids.extend(power_ids_of(&main));
+            }
+            if let Some(subs) = record.list("SubPower") {
+                for index in 0..subs.len() {
+                    if let Some(sub) = subs.table(index) {
+                        ids.extend(power_ids_of(&sub));
+                    }
+                }
+            }
+            ids.sort();
+            ids.dedup();
+            for id in ids {
+                if let Some(list) = members.get_mut(&id) {
+                    list.push(char_id.clone());
+                }
+            }
+        }
+    }
+    members.retain(|_, list| !list.is_empty());
+    let index = Arc::new(PowerIndex { members });
+    *POWER_INDEX.lock().unwrap() = Some((key, Arc::clone(&index)));
+    index
+}
+
+/// 当前存档拥有的干员 id 集合。
+fn owned_char_ids(state: &mut PlayerState) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Some(keys) = state.object_keys(&["troop", "chars"]) else {
+        return out;
+    };
+    for key in keys {
+        let char_id = state
+            .get(&["troop", "chars", key.as_str()])
+            .and_then(|value| value.get("charId").and_then(|id| id.as_str()).map(str::to_string));
+        if let Some(char_id) = char_id.filter(|id| !id.is_empty()) {
+            out.insert(char_id);
+        }
+    }
+    out
+}
+
+/// 当前存档已「全员收集」的势力数（模板 GainTeamChar 的回算口径）。
+fn completed_power_count(state: &mut PlayerState, pkg: &Package) -> i64 {
+    let index = power_index(pkg);
+    let owned = owned_char_ids(state);
+    index
+        .members
+        .values()
+        .filter(|members| members.iter().all(|id| owned.contains(id)))
+        .count() as i64
+}
+
+/// 因本次获得该干员而「新达成全员收集」的势力数（同一势力只计一次）。
+fn newly_completed_powers(state: &mut PlayerState, pkg: &Package, new_char_id: &str) -> i64 {
+    let index = power_index(pkg);
+    let owned = owned_char_ids(state);
+    let mut count = 0;
+    for members in index.members.values() {
+        if !members.iter().any(|id| id == new_char_id) {
+            continue;
+        }
+        if members.iter().all(|id| owned.contains(id)) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// 事件推进：获得干员时，每新达成一个势力的全员收集计 1（模板 GainTeamChar）。
+///
+/// 语义对齐参考实现 mission/templates/char.ts 的 GainTeamChar 分支：
+/// Param[0] 恒为 "0"（占位分支），真实目标是 Param[1]（guide_43=1、guide_48=3）；
+/// 官方存档里 progress.target 恒为 1，因此写回时保留该形状、只改 value。
+pub fn on_gain_team_char(
+    state: &mut PlayerState,
+    pkg: &Package,
+    char_id: &str,
+) -> Result<usize, RuleError> {
+    let gained = newly_completed_powers(state, pkg, char_id);
+    if gained <= 0 {
+        return Ok(0);
+    }
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for mission_id in keys {
+        let Some(meta) = meta_of(pkg, &mission_id) else { continue };
+        if meta.template != "GainTeamChar" {
+            continue;
+        }
+        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
+            continue;
+        }
+        if !is_unlocked(state, pkg, &mission_id) {
+            continue;
+        }
+        let progress = progress_of(state, &meta);
+        let Some((stored_target, value)) = progress.first().copied() else {
+            continue;
+        };
+        let cap = int_or(param_at(&meta, 1), 1).max(1);
+        if value >= cap {
+            continue;
+        }
+        let next = (value + gained).min(cap);
+        if set_team_char_node(state, &meta, stored_target.max(1), next, cap)? {
+            touched += 1;
+        }
+    }
+    Ok(touched)
 }
 
 /// 初始化新手 SUB 任务组，并按 unlockCondition 解锁带门槛的 SUB 组。

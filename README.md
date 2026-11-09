@@ -1820,7 +1820,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     boostPotential 0.54 / 0.80、setBuildingAssist 0.51 / 0.85、editNameCard 0.53 / 0.79、building/sync 0.45 / 1.58。
   - 已知取舍：StageWithAssistChar（25 条）未做（battle_start 目前不接收 assistFriend、pendingBattle 也不存，需先扩战斗内核）；
     DiyComfort / CompleteStage 分支 2-4 / CostAp / StartInfoShare / TakeOverReplay / StageWithReplay / CompleteBreakReward /
-    WorkshopExBonus / AccelerateOrder / GainTeamChar / HasEquipment / UpgradeSpecialization / Rlv2* 仍未接；进度事件不追溯历史动作。
+    WorkshopExBonus / AccelerateOrder / HasEquipment / UpgradeSpecialization / Rlv2* 仍未接（`GainTeamChar` 已在第一百零二切片接入）；进度事件不追溯历史动作。
 - 第九十九切片：战斗任务模板族（通关/助战/代理/接管/剿灭/理智消耗/击杀）：
   - 动机：前两轮把任务事件接到经济/基建/干员/社交/状态十三个模板族后，战斗类模板仍只支持「单关 ID 比较」
     （CompleteStage 113 条、StageWithAssistChar 25、StageWithReplay 1、TakeOverReplay 1、CompleteCampaign 1、CostAp 4、
@@ -1865,7 +1865,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release ×40，p50/p95/max ms）：syncData 11.06/12.59/17.21、changeDiySolution 2.27/4.21/9.12、
     startInfoShare 1.97/2.65/2.76、accelerateOrder 0.70/1.05/2.09、workshopSynthesis 0.88/2.10/2.23、
     completeUpgradeSpecialization 0.55/0.89/3.64。
-  - 取舍：GainTeamChar（需要势力全员收集判定与 team power 表）与 Rlv2*（rlv2 尚未实现）不做；HasEquipment 的
+  - 取舍：GainTeamChar（需要势力全员收集判定与 team power 表；第一百零二切片已补）与 Rlv2*（rlv2 尚未实现）不做；HasEquipment 的
     任务链只验证链头（目标 1），2..5 目标由客户端任务链接管，链激活后的目标语义不在本切片范围。
 - 第一百零一切片：勋章事件计数器（公开招募 / 制造产出 / 加工配方族 / 家具主题 / 活动代币）
   - 动机：勋章侧最后三族模板从不推进 —— `RecruitCount` 12 枚（公开招募奖章）、基建 `BuildingGotFurnitureThemeCount` 5 枚 /
@@ -1893,6 +1893,27 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：`BuildingRecycleProductCount` 的计数器与回算已就绪，但本仓尚未实现回收站（RECYCLE 房间）的生产结算，故真实进度无法推进；
     `ActivityCoinCost` 仅覆盖 `data/shop/templateShop.json` 里 13/45 个活动（其余活动的商店端点未实现）；
     家具主题按「拥有该主题任意一件」计数（官方「收集一套」更严格，参考实现同本口径）；已达成勋章的 val 保持官方冻结值不改写。
+- 第一百零二切片：任务模板 GainTeamChar（势力全员收集，guide_43 / guide_48）
+  - 动机：任务侧最后一个仍有数据可依的模板 —— `GainTeamChar` 共 2 条（`guide_43` param `["0","1"]`、`guide_48` param `["0","3"]`），
+    此前完全不推进。真实存档里 `guide_43` = `state:3 / value:1 / target:1`、`guide_48` = `state:3 / value:3 / target:1`，
+    说明**官方 `progress.target` 恒为 1，真实门槛在 `Param[1]`，value 会累计到门槛**（不能直接复用按 target 夹取的写节点逻辑）。
+    参考实现（`mission/templates/char.ts` + `kernel/util/team-power.ts`）的语义是：干员属于哪些势力由 `mainPower` 的
+    nationId/groupId/teamId 决定（一个干员可同属国家/组织/小队），**获得干员时**对「全部成员都已拥有」的势力各计 1。
+  - 实现：`handbook_team_table.HandbookTeams` 47 个势力、`character_table.Characters` 1403 名干员中 441 名有归属、非空势力 45 个，
+    做成按内容包指针缓存的势力成员索引（`MainPower` 子表 + `SubPower` 列表 + 兼容直接 `NationId/GroupId/TeamId` 字段）；
+    回算 `evaluate_value(GainTeamChar)` = 全员收集达成的势力数（按 `Param[1]` 封顶），事件入口 `on_gain_team_char` 挂在
+    `char_grant::grant_char`（全仓唯一的「发干员」出口，覆盖邮件/抽卡/招募/仓库兑换）；写节点改用 `set_team_char_node`，
+    保留官方 `target:1` 形状、value 允许涨到 `Param[1]`（顺带修掉 `set_node` 把 value 夹到 target 导致 value 永远只到 1 的问题）。
+  - 验证（真实存档种子：7 个「已全员收集」势力各删一名成员使 completed=0；邮件种子两封 CHAR 附件；冻结 1760000000；纯 WAL）：
+    **25 项断言全绿** —— 首同步 `guide_43`/`guide_48` 均 0/1；领邮件 `char_346_aosta`（补齐 chiave）→ `guide_43` 1/1、`guide_48` 1/1（target 仍 1）；
+    重复领取不涨；再领 `char_179_cgbird`（补齐 followers）→ `guide_48` 2/1、`guide_43` 封顶 1；畸形 body 400、无 secret 401。
+    kill -9 后同 WAL 重启 `pending_records=6`、stderr 0，2 名新干员与任务进度逐值保持、重复领取幂等。
+    **oracle 对拍**：不做裁剪的真实存档（317 干员、7 个势力已全员收集）把两条任务重置为进行中后回算得 `guide_43` 1/1、`guide_48` 3/1，
+    与官服存档的 value 1 / 3 完全一致。
+  - 延迟（release ×40，p50/p95 ms）：syncData 24.66/32.23（裁剪种子）、40.11/45.59（未裁剪种子，1.31MB 全量下发）、
+    getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
+  - 取舍：势力归属只按 `mainPower/nation/group/team` 判定（沙盒/联动等特例势力不单独处理）；进度不追溯历史获得动作
+    （回算只统计「当前已全员收集」的势力数）；`GainTeamChar` 的 value 允许超过官方 target 是本模板的既有形状，不视为异常。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

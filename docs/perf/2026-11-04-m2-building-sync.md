@@ -5666,3 +5666,43 @@ workshopSynthesis 2.06/3.12、templateShop/buyGood 0.87/2.07。
 3. **家具主题要读 `ThemeId` 而不是主题表**：2918 件家具里 2529 件有主题、共 141 个；真实存档 1424 件去重 74 个主题。
 4. **配方类型是两套枚举**：制造侧只有 F_EXP/F_ASC/F_DIAMOND/F_GOLD，加工侧才有 F_EVOLVE，不能混用同一族前缀；`FormulaType` 之前从未被读入结构。
 5. **反例数据先查**：`medal_build_recycle_*` 在官服存档里一枚都不存在，说明回收站生产端官方也未落地，本仓同样暂缓（只保留计数器与回算）。
+
+## 第一百零二切片：任务模板 GainTeamChar（势力全员收集）
+
+### 语义与数据
+
+- 参考实现：`GainTeamChar` 分支 0（`Param[0]` 恒 "0" 占位），目标在 `Param[1]`；势力成员由 `mainPower` 的
+  nationId/groupId/teamId 命中 `handbook_team_table` 得出，一个干员可属多个势力；获得干员时对全员已收集的势力各 +1。
+- 内容包：47 个势力（45 个非空）、1403 名干员中 441 名有归属；任务只有 2 条（`guide_43` param `["0","1"]`、`guide_48` param `["0","3"]`）。
+- 真实存档即 oracle：`guide_43` value 1、`guide_48` value 3，而两者 `progress.target` 都是 1 —— 官方该模板 target 不随门槛变化。
+
+### 实现要点
+
+- `mission.rs`：按 package 指针缓存的势力成员索引（`MainPower` 子表 + `SubPower` 列表 + 直接字段），`owned_char_ids` /
+  `completed_power_count` / `newly_completed_powers`；回算 `evaluate_value` 与事件 `pub fn on_gain_team_char`。
+- `char_grant::grant_char`：`is_new` 为真时派发事件（全仓唯一发干员出口，WAL 重放天然不重复）。
+- 写节点：`set_team_char_node`（保留官方 `target:1`，value 夹到 `Param[1]`）；`refresh_mission` 对该模板改用 cap=Param[1]。
+
+### 验证
+
+| 段 | 内容 | 结果 |
+| --- | --- | --- |
+| A（17） | 裁剪 7 个已完成势力各一人 → completed=0；首同步 0/1；领 aosta → guide_43 1/1、guide_48 1/1(target 1)；重复领取不涨；再领 cgbird → guide_48 2/1、guide_43 封顶；负例 400/401 | 全绿 |
+| B（7） | kill -9 后同 WAL 重启 `pending_records=6`、stderr 0；312 干员、进度值、重复领取幂等 | 全绿 |
+| oracle（3） | 未裁剪真实存档重置两条任务 → 回算 1/1 与 3/1，与官服存档一致；二次同步幂等 | 全绿 |
+
+延迟（release ×40，p50/p95 ms）：syncData 24.66/32.23（裁剪种子）、40.11/45.59（未裁剪 1.31MB 全量）、
+getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
+
+### 教训
+
+1. **`progress.target` 不一定是真实门槛**：`GainTeamChar` 官方写 `target:1` 而 value 到 3，通用 `set_node` 的
+   `value.min(target)` 会把进度永久夹在 1 —— 回算「看起来对」但事件永远推不动，必须先读真实存档确认 shape。
+2. **种子裁剪要成对删 dexNav**：只删 `troop.chars` 里的实例会让 `dexNav.character[id].charInstId` 仍指向旧实例，
+   发干员走「重复干员」分支（写出 `{potentialRank:1}` 空对象、is_new=false），事件不触发。
+3. **事件挂在唯一出口最省心**：`grant_char` 是全仓发干员的唯一路径，挂这里既覆盖邮件/抽卡/招募/兑换，又让 WAL 重放
+   因为「干员已存在」自动幂等；若挂在各个调用点，重放时必然重复计数。
+4. **回算与事件必须同口径**：回算按「当前已全员收集势力数」、事件按「本次新达成势力数」，两者都以同一成员表为准；
+   否则同步一次就会把事件推进的 value 又改回另一个值。
+5. **邮件库要先用 `getMetaInfoList` 拿 id**：`listMailBox` 的三个 id 列表都为空时返回空数组（客户端也是先取 meta 再拉详情），
+   探针直接空 body 会误判「没有邮件」。

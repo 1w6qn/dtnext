@@ -289,6 +289,11 @@ pub fn grant_char(
         inst_id
     };
 
+    // 任务事件：新获得干员可能补齐某个势力（GainTeamChar，guide_43/guide_48）。
+    if is_new {
+        crate::mission::on_gain_team_char(state, package, char_id)?;
+    }
+
     Ok(CharGetOutcome {
         char_inst_id,
         char_id: char_id.to_string(),

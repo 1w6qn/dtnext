@@ -2018,6 +2018,24 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `ActivityCoinCost` 仅覆盖模板商店表里 13/45 个活动（其余活动的商店端点未实现）；家具主题按「拥有该主题任意一件」计数（与参考实现同口径，
 > 官方「收集一套」更严格）；官方已达成勋章的 val 保持冻结值不改写。
 >
+### 12.1.1 现状对齐：任务模板 GainTeamChar（势力全员收集）
+
+> 参考实现 `mission/templates/char.ts` 的 `GainTeamChar` + `kernel/util/team-power.ts`：势力归属由干员
+> `mainPower` 的 nationId/groupId/teamId 命中 `handbook_team_table` 的 powerId 得出，一个干员可同属多个势力
+> （国家 / 组织 / 小队）；**获得干员这件事**对「包含该干员、且成员全部已拥有」的势力各计 1，目标取 `Param[1]`。
+> 内容包实测：47 个势力（45 个有成员）、1403 名干员中 441 名有归属、罗德岛 101 人、哥伦比亚 59 人、巴别塔 13 人。
+>
+> **一处与官方存档的偏差必须在写节点时特殊处理**：官方 `guide_43` = `value:1 / target:1`、`guide_48` = `value:3 / target:1`，
+> 即该模板的 `progress.target` 恒为 1、真实门槛在 `Param[1]`；而通用的 `set_node` 会把 value 夹到 target，
+> 直接复用会让 value 永远停在 1。因此新增 `set_team_char_node`（写回 target 原形状、value 夹到 `Param[1]`），
+> 回算 `evaluate_value` 与事件 `on_gain_team_char` 都走这条路径。
+>
+> 事件挂在 `char_grant::grant_char`（全仓唯一发干员出口：邮件/抽卡/招募/仓库兑换都经过它），因此 WAL 重放时
+> 「干员已存在 → is_new=false → 不再派发」天然幂等，不需要额外去重键。验证用真实存档裁剪 7 个已完成势力各一名成员
+> 造出 completed=0 的初始态，25 项断言（17 live + 7 WAL 重启 + 3 oracle 回算）全绿；oracle 用未裁剪存档回算得
+> `guide_43` 1/1、`guide_48` 3/1，与官服存档逐值一致。已知缺口：不追溯历史获得动作（回算只数当前已全员收集的势力）；
+> 沙盒/联动等特例势力未单独处理。
+
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
