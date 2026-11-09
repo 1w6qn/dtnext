@@ -5177,3 +5177,60 @@ building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致；重放后 L1 
    若把效率当小数直接乘，会差 100 倍。
 5. 先看内容包再信审计：`MeetingData.Phases` 的 `GatheringSpeed` 全是 100，等级效率 107/109/111% 不在内容包里，
    来自 PRTS/参考实现；把两者混为一谈会算不出真实速率。
+
+## 第九十二切片：关卡解锁条件与解锁链（battle 语义对齐）
+
+### 1. 动机与口径辨别
+
+- 审计 `docs/audit/battle.md` DEV-1：`battleStart` 的 `StageData.UnlockCondition` 校验用枚举原值当 state 下限，
+  `battleFinish` 的 `unlockStages` 恒空。
+- 内容包：`UnlockCondition[] = {StageId, CompleteState(enum enum__Torappu_PlayerBattleRank)}`，
+  枚举 FAIL=1 / PASS=2 / COMPLETE=3；存档 `dungeon.stages[].state` 同尺度（1 失败过 / 2 二星 / 3 三星）。
+- PRTS 佐证（https://prts.wiki/w/1-2 ）：1-2 的解锁条件写作「2星通关 1-1」，数据里对应 PASS(2) ⇒ 下限 = 枚举值。
+- **参考实现是错的**：`kernel/util/stage-unlock.ts#requiredStateOf` 把 PASS→1、COMPLETE→2，
+  依据是「官服满配存档 1662/1662 条零违约」；但满配存档的前置关卡 state 全是 3，任何 ≤3 的映射都零违约，
+  该验证没有区分度。本仓改为枚举值本身（FAIL/ERR_ZERO 不参与判定）。
+
+### 2. 实现
+
+- `battle.rs`：`UNLOCK_RANK_ENUM` + `required_state`（枚举名 → state 下限，未知枚举名才退数字）；
+  `resolve_stage` 解析 `UnlockCondition` 时换算，`battle_start` 的既有拒绝分支直接复用（result 1 + 空 battleId、不扣理智）。
+- `UnlockIndex { ids, conditions, dependents }`：首次使用约 18ms 建一次（3658 关、2144 个前置键），
+  按内容包指针缓存（单进程单内容包；换包自动重建）。
+- `scan_unlock_chain(state, package, anchor_stage, anchor_state)`：只取依赖锚点关卡的候选，
+  逐条件判「存档 state ≥ 下限 OR 锚点档位 ≥ 下限」，全过才写默认条目并收集 id；
+  `noCostCnt` 按 `#f#`/`hard_`/`tr_` 标记置 0、其余 1。
+- `StandardBattleFinishOutcome.unlock_stages`；`battle_finish` 胜利（completeState 2/3）在关卡条目写回后调用，
+  `battle_finish_replay` 同位置复算（WAL 确定性）。`/quest/finishStoryStage` 锚点 state=3。
+- shard 把 `unlockStages` 接进 campaignV2 / quest / charBuild addon / rune / vecBreak 进攻五条标准结算响应。
+
+### 3. 验证（真实存档种子 + 冻结 1760000000 + 端口 8825 + snapshot 0）
+
+| 段 | 断言 | 结果 |
+| --- | --- | --- |
+| A 干净种子 | 未解锁关开战被拒（result 1/空 battleId/不扣理智/不写 startTimes）；PASS=2 口径（`main_01-02` 在 `main_01-01.state=1` 时被拒）；三星 `main_01-01` → `unlockStages=["main_01-02"]`、默认条目、关卡数只 +1；campaignV2 二星 `main_02-03` → `unlockStages=["tr_12"]`；重复结算 result 1、坏 data 400、401 | 44/44 |
+| B kill -9 后同 WAL 重启 | `pending_records=8`、stderr 0；`dungeon` sha `3885a090cc47a5c9` 逐字节一致（含两条新解锁关卡）；关卡数/两关条目/main_01-01 状态/理智逐值保持 | 6/6 |
+
+- `cargo build --workspace --all-targets` 0 warning；`scripts/contract.ps1 -Check` = 310 端点 / 309 覆盖（契约未变）。
+
+### 4. 延迟（release，node fetch ×40，`main_01-01` 二星反复开局结算，索引已建）
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /quest/battleStart | 0.82ms | 1.87ms | 28.39ms（首次连接） |
+| /quest/battleFinish | 4.11ms | 6.08ms | 6.27ms |
+
+### 5. 教训
+
+1. 「官方满配存档零违约」不是映射正确性的证据：所有前置都满级时，任何不超过满级的阈值都零违约；
+   要拿**未满级但已解锁**的样例或 PRTS 文案反查。本次靠 PRTS「2星通关」把 PASS 钉死在 2。
+2. 参考实现的「同条件双计」（存档命中 + 锚点命中相加，再与条件数相等比较）是隐藏 bug：
+   只要条件引用的前置在存档里已达标，`passCondition` 就会超过条件数而永不解锁；本仓改 OR。
+3. 解锁链不能从「全部无条件关卡」播种：内容包里 203 个活动玩法关卡没有 `UnlockCondition`，
+   一次性灌进存档会让未开放内容变成可开战；官方是在活动开放时播种（本仓无播种点，故只从锚点出发）。
+4. 索引要缓存但别放静态表参数：`OnceLock` 按内容包指针缓存最省接线；首建 18ms 只发生一次，
+   之后每次结算只判锚点的依赖项（本例 1~2 个候选）。
+5. WAL 重放必须复算同一扫描：新增条目的写路径与 live 完全同源，重放后 `dungeon` 分区 sha 逐字节一致；
+   若把 unlockStages 只写进响应而不落库，delta 与重放会分叉。
+6. `StageData.StageType` 在本内容包里全为 null（含 main_*），依赖它的 `mainStageProgress` 推进分支在本仓数据上
+   恒不触发；实现前先探针确认字段可用性，避免写死分支。

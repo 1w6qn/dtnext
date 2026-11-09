@@ -7,7 +7,7 @@
 //! - unlockHideStage：关卡必须在 StageTable.Stages，写 dungeon.hideStages[id].unlock = 1；
 //! - finishStoryStage：未知关卡 result=1 且不写档；首通把 state 置 3，并发
 //!   StageTable.Stages[id].SixStarDisplayRewardList（缺失时回退 DIAMOND 4002 x 1）。
-//!   解锁链扫描（参考实现 scanUnlockChain）未实现，unlockStages 恒空（见 docs/design.md）；
+//!   解锁链扫描已接入（crate::battle::scan_unlock_chain，只从本次结算关卡出发）；
 //! - getCowLevelReward：奖励声明在 StageTable.Stages[id].S_extraInfo[0].Rewards，
 //!   物品类型由 ItemTable.Items[id].ItemType 权威取值；任一物品缺定义整批拒发（fail-closed，
 //!   不写已领标记）；dungeon.cowLevel[id] 已存在 → 幂等空奖励；
@@ -265,7 +265,7 @@ pub struct FinishStoryOutcome {
     pub result: i64,
     /// 本次入账奖励（响应 rewards）。
     pub rewards: Vec<GrantedItem>,
-    /// 本次新解锁的关卡 id（本实现恒空，见模块注释）。
+    /// 本次结算新解锁的关卡 id（StageTable.UnlockCondition 链扫描结果）。
     pub unlock_stages: Vec<String>,
     /// 是否写过存档（决定 delta 是否有内容）。
     pub changed: bool,
@@ -312,11 +312,13 @@ pub fn finish_story_stage(
         state.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 1)?;
         state.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     }
+    // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
+    let unlock_stages = crate::battle::scan_unlock_chain(state, package, stage_id, 3)?;
     let rewards = grant_rewards(state, Some(package), now, &story_rewards(package, stage_id))?;
     Ok(FinishStoryOutcome {
         result: 0,
         rewards,
-        unlock_stages: Vec::new(),
+        unlock_stages,
         changed: true,
     })
 }

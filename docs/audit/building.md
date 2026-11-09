@@ -138,10 +138,10 @@
 - 后果：依赖资源点/&bd 的技能与配方产出偏低或偏高；加工站操作与官服存档对不上。
 - 修法：把资源点消费/生产接到 resource_points.rs 的池子；&bd 条件倍率在结算末尾做二次乘算；任务事件走统一事件总线（与 mission 族对齐）。
 
-### DEV-6 /building/workshopDecomposition：家具分解无副产物
+### DEV-6 /building/workshopDecomposition：家具分解无副产物（**数据为空，无需改代码**）
 - 现状：furniture.rs:155-198 decompose_furniture 只按主产物（processedProductId/processedProductCount）发放。
-- 数据：FurnitureData 有 ProcessedByProductPercentage、ProcessedByProductGroup、ProcessedByProductCount（CustomData.Furnitures 2918 条，缺省 30012×2）。
-- 修法：分解时按百分比 roll 副产物；副产物 group 到道具的映射表在包内未直接给出（ProcessedByProductGroup 为枚举/ID），需再查 schema 或在参考实现/Dump 中找映射，映射缺失时先跳过副产物并记「待证」。
+- 数据实测（内容包 2.7.71，`building_data.CustomData.Furnitures` 2918 条）：`ProcessedByProductPercentage` **全部为 0**（histogram `{0: 2918}`）、`ProcessedByProductGroup` **全部为空**（with_group=0）⇒ 本内容包版本没有分解副产物语义。
+- 结论：不实现概率副产物（会变成无数据依据的臆造）；保留字段读取注释，换包后若百分比非 0 再按 `ProcessedByProductGroup → ItemId/ItemCount` 补。参考实现同样只发主产物。
 
 ### DEV-7 已修（第九十一切片）：会客室搜集速度与定时产出
 - 原问题：clue.rs 每日线索按固定 1 条产出；room.dailyReward 一旦写入永不清；room_speed.rs 对 MEETING 不投影。

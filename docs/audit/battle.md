@@ -9,7 +9,7 @@
 统计：**OK 33 / WEAK 25 / DEV 9 / BUG 1 / MISSING 8**（表见 §二）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
-2. **解锁链完全缺失**：battleStart 只查关卡是否在 stage_table，不校验 `unlockCondition` / `stageStartConds` / 主线章节进度；battleFinish 的 unlockStages 恒空。参考实现已修复该缺陷（battle.ts:421-457），会拒绝开战未解锁关。DEV（高）。内容包证据：stage_table.Stages 每关有 unlockCondition（探针见 §四）。
+2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。仍未实现：`stageStartConds`（开局条件）、`apProtectZoneInfo`、`unlockStagesObject`。
 3. **任务/勋章"事件总线"不存在**：只有 battleFinish 直接调用 `mission::on_battle_win`（RULES/battle.rs:989）；无 CompleteStage/CompleteStageAnyType 等事件派发，勋章除 sp_char 干员密录外无任何发放来源（RULES/medal.rs 只有领奖）。参考实现 emit 十余种战斗事件（battle.ts:1009-1027、crisis-v1.ts:265-274、crisis-v2.ts:264-284）。MISSING（全族通病）。
 4. **首通奖励只在 3 星（completeState=3）或 4 星（=4）发放**；2 星首次通关 first_clear=false → 无首通奖励（RULES/battle.rs:817 附近 first_clear 判定）。官服口径待证（Wiki 待查），参考实现亦只按 completeState>=2 结算但不发首通；需与「首次通关」定义核对。DEV 待证。
 5. **战斗回放写档缺 hasBattleReplay 标记**：saveBattleReplay 只写 `dnExt.battle.replays[stageId]`（RULES/battle.rs:1110-1145），从不置 `dungeon.stages[stageId].hasBattleReplay=1`（全仓 grep 无写入），客户端"回放"入口可能不显示。BUG（候选，需客户端验证）。
@@ -28,12 +28,12 @@
 ### quest（13）
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
 |---|---|---|---|---|
-| /quest/battleStart | stage_table.Stages；yaml unlockCondition | NET:4248；RULES/battle.rs:603-684 | DEV | 不校验解锁链/开局条件；apProtectZoneInfo 恒 false；未知关卡直接 result=1（参考容错回 0） |
-| /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs:769-992 | DEV | 掉落四表恒空、unlockStages 恒空、alert/pryResult 恒空、无量表事件；其余核心正确 |
+| /quest/battleStart | stage_table.Stages；yaml unlockCondition | NET:4248；RULES/battle.rs | WEAK | 解锁条件已按枚举口径校验（第九十二切片）；开局条件 stageStartConds/apProtectZoneInfo 仍缺；未知关卡直接 result=1（参考容错回 0） |
+| /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs | WEAK | 掉落四表仍空、alert/pryResult 恒空、无量表事件；unlockStages 已实现（第九十二切片，仅锚点式）；其余核心正确 |
 | /quest/getAssistList | 契约 assistList | NET:2511-2630 | WEAK | powerScore 硬编码 200；自己作为候选 isFriend=true；上限 6 条 |
 | /quest/unlockStageFog | 契约仅 delta | NET:2632-2640 | MISSING | 空操作，不写任何状态 |
 | /quest/unlockHideStage | stage_table 存在性 | RULES/quest.rs | OK | 写 dungeon.hideStages[id].unlock=1 |
-| /quest/finishStoryStage | 契约 rewards/unlockStages | RULES/quest.rs | DEV | 不校验剧情关身份；unlockStages 恒空 |
+| /quest/finishStoryStage | 契约 rewards/unlockStages | RULES/quest.rs | WEAK | 仍不校验剧情关身份；unlockStages 已实现（第九十二切片） |
 | /quest/getCowLevelReward | StageTable.S_extraInfo[0] | RULES/quest.rs | WEAK | 固定取第 0 组，多期数据可能错组；幂等 OK |
 | /quest/getMainlineRecordRewards | zone_table.ZoneRecordGroupedData | RULES/quest.rs | WEAK | 条件为 BindStageId 全部 state>=1，官服口径待证 |
 | /quest/getMainlineCache | 契约 items | RULES/quest.rs | OK | 发完清空；脏条目静默跳过 |
@@ -143,9 +143,11 @@
 复现：任意关卡通关后调用 saveBattleReplay → dnExt.battle.replays[stageId] 有数据，但 dungeon.stages[stageId] 无 hasBattleReplay。客户端 PlayerStage 的 hasBattleReplay 决定回放入口显隐（CS 字段；参考实现同样写该标记，待对照）。
 修法：save_battle_replay 成功后 `state.set_i64(&["dungeon","stages",stage_id,"hasBattleReplay"],1)`；WAL 重放路径同写。
 
-### DEV-1 解锁链 / 开局条件缺失（quest|campaignV2|rune 共用 battle_start）
-证据：RULES/battle.rs:603-684 仅 resolve_stage 存在性；参考实现 battle.ts:421-457 用 `StageTable.stages[].unlockCondition` 的 completeState→state 映射校验（PASS=>1/COMPLETE=>2/数字 n），并有 stageStartConds（battle.ts:550-556）。
-修法：resolve_stage 增加 unlock_conditions（stageId+completeState→下限），battle_start 拒绝未达标；实现 stageStartConds（requireChars/evolvePhase）与 apProtectZoneInfo（StageTable.apProtectZoneInfo 的 timeRanges 判 now）下发 isApProtect/inApProtectPeriod。
+### DEV-1 解锁链 / 开局条件（**第九十二切片部分已修**）
+证据：RULES/battle.rs 的 `battle_start` 在 resolve_stage 之后按 `unlock_conditions` 拒绝未达标关卡（本仓早已有该字段，但下限直接取枚举原值、无 FAIL 语义注释）；battleFinish 的 unlockStages 恒空。参考实现 battle.ts:421-457 的 `requiredStateOf` 把 PASS→1/COMPLETE→2，**经 PRTS 与枚举语义核对是错的**（见 §三第 2 条），本仓按枚举值本身（PASS=2/COMPLETE=3）判定。
+已做（第九十二切片）：`required_state` 枚举名→下限（FAIL/ERR_ZERO 不参与）、进程级 `UnlockIndex`（dependents 反向索引，首建约 18ms）、`scan_unlock_chain` 锚点式扫描写默认条目并回传 `unlockStages`（battle_finish/battle_finish_replay/quest finishStoryStage，五条标准结算响应接线）。
+未做：`stageStartConds`（requireChars/evolvePhase，如 8-16 需阿米娅精二）、`apProtectZoneInfo` 时段（isApProtect/inApProtectPeriod）、`unlockStagesObject`、无条件关卡播种（有意不做，见 design）。
+验证：`docs/perf/2026-11-04-m2-building-sync.md` 第九十二切片（44+6 项断言、WAL sha 一致）。
 
 ### DEV-2 掉落体系缺失（battle_finish 四类奖励恒空）
 证据：SHARD:8542-8556 传 `b"[]"` 四个奖励数组；RULES/battle.rs 模块注释自述未实现 dropReward。内容包 stage_table.Stages[].StageDropInfo.DisplayDetailRewards 含 DropType 1/8（首通）与 2/3/4（概率/固定），探针 main_01-07 共 11 条。
