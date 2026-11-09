@@ -1990,6 +1990,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知缺口：`CompleteStage` 分支 2 只能按一次结算 +1（存档不可区分离散场次）；`#f#` 变体关与其它活动关依赖客户端入口；
 > 其余未接模板（`DiyComfort`/`StartInfoShare`/`CompleteBreakReward`/`WorkshopExBonus`/`AccelerateOrder`/`GainTeamChar`/
 > `HasEquipment`/`UpgradeSpecialization`/`Rlv2*`）仍待后续切片。
+> **第一百切片（剩余任务模板族）**：mission_table 的 1500+ 条任务里，只剩 9 个模板从不推进：DiyComfort / HasEquipment /
+> BattleWithEnemyKill / UpgradeSpecialization / UpgradePlayer / AccelerateOrder / StartInfoShare / WorkshopExBonus /
+> CompleteBreakReward。分两类补齐：① 回算（登录/同步时按存档现状求值）：HasEquipment 统计「精二干员身上稀有度与装备等级
+> 同时命中的装备件数」（内容包 `Rarity` 是 0 基枚举 TIER_1..6，任务参数是 1 基星级，故 +1），UpgradePlayer 取 `status.level`；
+> ② 事件：changeDiySolution（分支 0 达阈值计数、分支 1 累加舒适度，参数以内容包为准 —— 参考实现把两分支写成同义是错的）、
+> completeUpgradeSpecialization（分支 0 每次 +1、分支 1 结算等级 >= Param[1]）、accelerateOrder、startInfoShare、
+> workshopSynthesis 的副产物（WorkshopExBonus）、getBreakReward 全档已领（CompleteBreakReward）、战斗结算的
+> BattleWithEnemyKill（param[1] 关卡列表命中、param[2] 单场击杀上限，取 max 而不是累加）。
+> 事件全部挂在 live/replay 共用的规则函数上；加工站实时与重放都直接走 plan/apply，绕过 rules 包装，导致切片九十六的
+> WorkshopSynthesis 事件实际从未派发，本切片一并修正并补上副产物事件。已知取舍：GainTeamChar 需要势力全员收集数据、
+> Rlv2* 依赖尚未实现的 rlv2，二者不做；HasEquipment 只验证链头（链激活后的目标语义属 mission 引擎既有行为）。
+>
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

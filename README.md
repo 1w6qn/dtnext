@@ -1848,6 +1848,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：CompleteStage 分支 2 的「累计次数」只能按一次结算 +1（存档无法区分离散场次）；#f# 变体关在本仓不可开战
     （测试种子直接给 main_00-01#f# 开战成功，但常规入口需客户端提供）；演习会同时推进 CompleteStageAnyType 等通用模板
     （对齐参考实现的事件派发顺序）；任务进度不追溯历史动作。
+- 第一百切片：剩余任务模板族（DIY / 专精 / 加速 / 情报分享 / 加工副产物 / 击杀 / 回算）
+  - 动机：审计后 mission_table 仍有 9 个模板从不推进：DiyComfort 14、HasEquipment 14、BattleWithEnemyKill 10、
+    UpgradeSpecialization 5、UpgradePlayer 2、AccelerateOrder / StartInfoShare / WorkshopExBonus / CompleteBreakReward 各 1。
+  - 回算模板（第一条来源）：HasEquipment = 精二干员身上「稀有度命中（内容包 Rarity 0 基枚举 → 任务参数 1 基星级）
+    且装备等级命中」的件数；UpgradePlayer = status.level。
+  - 事件模板（第二条来源，全部挂在 live/replay 共用的规则函数上）：changeDiySolution 成功后按舒适度派发
+    （分支 0 达阈值 +1、分支 1 累加舒适度，按内容包参数而不是参考实现的两分支同义写法）；completeUpgradeSpecialization
+    结算后分支 0 +1、分支 1 结算等级 >= Param[1]；/building/accelerateOrder 成功 +1；startInfoShare 写档后 +1；
+    workshopSynthesis 有副产物时 +1（WorkshopExBonus，产物计数沿用既有的 WorkshopSynthesis）；campaignV2/getBreakReward
+    全档已领时 +1（CompleteBreakReward）；战斗结算上下文新增 BattleWithEnemyKill（param 关卡列表命中 + 单场击杀取最大）。
+  - 顺带修 bug：加工站实时路径与 replay_workshop_synthesis 都直接调 plan/apply，绕过了 rules 的 workshop_synthesis 包装，
+    切片九十六的 WorkshopSynthesis 事件此前在实时与重放下都没有派发；本切片在 shard 两处补齐，并把副产物事件一并接上。
+  - 验证：真实存档种子（GUIDE/SUB 全置已领取后点开目标任务；训练室待领取专精、加工站派驻高心情干员、复制家具抬高 DIY 舒适度、
+    补专精材料）A 段 20 项断言 + kill -9 后同 WAL 重启 B 段 6 项 + 专精二次结算 C 段 3 项全绿；重启 pending_records=64、stderr 0。
+  - 延迟（release ×40，p50/p95/max ms）：syncData 11.06/12.59/17.21、changeDiySolution 2.27/4.21/9.12、
+    startInfoShare 1.97/2.65/2.76、accelerateOrder 0.70/1.05/2.09、workshopSynthesis 0.88/2.10/2.23、
+    completeUpgradeSpecialization 0.55/0.89/3.64。
+  - 取舍：GainTeamChar（需要势力全员收集判定与 team power 表）与 Rlv2*（rlv2 尚未实现）不做；HasEquipment 的
+    任务链只验证链头（目标 1），2..5 目标由客户端任务链接管，链激活后的目标语义不在本切片范围。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

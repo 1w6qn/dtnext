@@ -260,7 +260,11 @@ fn info_share_reward_flag(room: &Value) -> i64 {
 }
 
 /// 开始情报分享：推进 infoShare.ts / reward，并推进会客室干员 AP 累积。
-pub fn start_info_share(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub fn start_info_share(
+    state: &mut PlayerState,
+    package: Option<&dtnext_data::Package>,
+    now: i64,
+) -> Result<(), RuleError> {
     // 会客室干员 AP 随时间累积（参考实现 _accrueCharAp）。
     crate::accrue::accrue_char_ap(state, now)?;
     let Some(slot_id) = meeting_slot(state) else {
@@ -282,6 +286,10 @@ pub fn start_info_share(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
         &["building", "rooms", "MEETING", slot_id.as_str(), "infoShare"],
         info_share,
     )?;
+    // 任务事件：开启情报分享（参考实现 misc.ts 在写档后 emit StartInfoShare）。
+    if let Some(package) = package {
+        let _ = crate::mission::on_start_info_share(state, package);
+    }
     Ok(())
 }
 

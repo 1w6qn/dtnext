@@ -211,6 +211,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：A 段 35 项 + B 段 21 项全绿，kill -9 后 pending_records=26 逐值一致；contract 310/309；build 0 warning。
 - 仍未接：`DiyComfort`、`StartInfoShare`、`CompleteBreakReward`、`WorkshopExBonus`、`AccelerateOrder`、
   `GainTeamChar`、`HasEquipment`、`UpgradeSpecialization`、`Rlv2*`。
+## 四之十七、第一百切片已修（剩余任务模板族）
+
+- 新增回算：HasEquipment（精二干员装备稀有度/等级命中件数）、UpgradePlayer（status.level）。
+- 新增事件：DiyComfort（分支 0 阈值计数 / 分支 1 累计舒适度，按内容包参数）、UpgradeSpecialization（分支 0 +1 / 分支 1 等级门槛）、
+  AccelerateOrder、StartInfoShare、WorkshopExBonus、CompleteBreakReward、BattleWithEnemyKill（关卡列表 + 单场击杀 max）。
+- 修 bug：加工站实时与重放都绕过 rules 包装 → 切片九十六的 WorkshopSynthesis 事件此前从未派发；已在 shard 两处补齐。
+- 仍未做：GainTeamChar（缺势力全员收集/team power 数据）、Rlv2SettleGame*（rlv2 未实现）。
+- 验证：A 20 项 + WAL 重启 B 6 项（pending_records=64、stderr 0）+ 专精二次结算 C 3 项全绿；契约 310/309；全仓 build 0 warning。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

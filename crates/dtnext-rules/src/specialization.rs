@@ -924,5 +924,7 @@ pub fn complete_upgrade_specialization(
         }
     }
     out.applied = true;
+    // 任务事件：专精等级结算（参考实现 char.ts / construction.ts 在结算后 emit UpgradeSpecialization）。
+    crate::mission::on_upgrade_specialization(state, package, settled_level)?;
     Ok(out)
 }

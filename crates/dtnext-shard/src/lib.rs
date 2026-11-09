@@ -5168,8 +5168,14 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_DIY_SOLUTION, &payload);
         let furniture = self.furniture.clone();
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.change_diy_solution_response(room_slot_id, solution, &furniture)
+        player.change_diy_solution_response(
+            room_slot_id,
+            solution,
+            &furniture,
+            package.as_deref(),
+        )
     }
 
     /// 模块 #2：/building/editLockQueue（lockPos → rooms.DORMITORY[slot].lockQueue）。
@@ -10616,6 +10622,22 @@ impl ShardWorker {
                 .map_err(ShardError::from)?,
             None => dtnext_rules::SynthesisOutcome::default(),
         };
+        // 任务事件：合成产物（按产物总数）与副产物（每次触发 +1）。
+        // 实时路径直接走 plan/apply，绕过了 rules 的 workshop_synthesis 包装，必须在此派发。
+        if let Some(plan) = &plan {
+            let produced = plan.item_count.saturating_mul(plan.applied);
+            if produced > 0 {
+                let _ = dtnext_rules::mission_on_workshop_synthesis(
+                    &mut player.player,
+                    &package,
+                    &plan.item_id,
+                    produced,
+                );
+            }
+            if !plan.bonus.is_empty() {
+                let _ = dtnext_rules::mission_on_workshop_ex_bonus(&mut player.player, &package);
+            }
+        }
         Ok(player.workshop_synthesis_reply(
             outcome.item_id.as_deref().map(|item_id| (item_id, outcome.applied)),
         ))
@@ -13497,7 +13519,14 @@ fn apply_record(
                     "replay accelerateOrder accrue failed"
                 );
             }
-            match dtnext_rules::accelerate_order(state, trading, slot_id, order_id, cost) {
+            match dtnext_rules::accelerate_order(
+                state,
+                trading,
+                slot_id,
+                order_id,
+                cost,
+                package.map(|value| &**value),
+            ) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -13776,9 +13805,13 @@ fn apply_record(
                 .get("solution")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(err) =
-                dtnext_rules::change_diy_solution(state, furniture, room_slot_id, &solution)
-            {
+            if let Err(err) = dtnext_rules::change_diy_solution(
+                state,
+                furniture,
+                room_slot_id,
+                &solution,
+                package.map(|value| &**value),
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -17137,9 +17170,16 @@ impl PlayerWorker {
     ) -> ShardResult {
         dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
         if let Some(order_id) = order_id {
-            let outcome =
-                dtnext_rules::accelerate_order(&mut self.player, trading, slot_id, order_id, cost)
-                    .map_err(ShardError::from)?;
+            let package = self.package.clone();
+            let outcome = dtnext_rules::accelerate_order(
+                &mut self.player,
+                trading,
+                slot_id,
+                order_id,
+                cost,
+                package.as_deref(),
+            )
+            .map_err(ShardError::from)?;
             tracing::info!(
                 slot = slot_id,
                 order_id = order_id,
@@ -18538,7 +18578,7 @@ impl PlayerWorker {
                 })
             }
             ClueOp::StartInfoShare => {
-                dtnext_rules::start_info_share(&mut self.player, now)
+                dtnext_rules::start_info_share(&mut self.player, package, now)
                     .map_err(ShardError::from)?;
                 tracing::info!("startInfoShare");
                 let part = self.take_delta_part();
@@ -19001,10 +19041,16 @@ impl PlayerWorker {
         room_slot_id: &str,
         solution: &serde_json::Value,
         furniture: &FurnitureIndex,
+        package: Option<&Package>,
     ) -> ShardResult {
-        let outcome =
-            dtnext_rules::change_diy_solution(&mut self.player, furniture, room_slot_id, solution)
-                .map_err(anyhow_to_shard)?;
+        let outcome = dtnext_rules::change_diy_solution(
+            &mut self.player,
+            furniture,
+            room_slot_id,
+            solution,
+            package,
+        )
+        .map_err(anyhow_to_shard)?;
         tracing::info!(
             slot = outcome.slot_id,
             applied = outcome.applied,
@@ -19560,7 +19606,7 @@ fn replay_clue(
             dtnext_rules::confirm_message_board_reward(state, now)?;
         }
         ClueOp::StartInfoShare => {
-            dtnext_rules::start_info_share(state, now)?;
+            dtnext_rules::start_info_share(state, package, now)?;
         }
         ClueOp::InfoShareReward { friend_count } => {
             dtnext_rules::get_info_share_reward(state, package, now, *friend_count)?;
@@ -19594,6 +19640,19 @@ fn replay_workshop_synthesis(
     )? {
         Some(plan) => {
             dtnext_rules::apply_workshop_synthesis(state, &plan)?;
+            // 任务事件：与实时路径同口径（重放必须复演，否则 WAL 对拍不一致）。
+            let produced = plan.item_count.saturating_mul(plan.applied);
+            if produced > 0 {
+                let _ = dtnext_rules::mission_on_workshop_synthesis(
+                    state,
+                    package,
+                    &plan.item_id,
+                    produced,
+                );
+            }
+            if !plan.bonus.is_empty() {
+                let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
+            }
         }
         None => {}
     }
