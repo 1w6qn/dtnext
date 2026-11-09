@@ -35,6 +35,7 @@ pub struct AssistOutcome {
 /// 客户端字段（skillIndex/currentEquip/currentTmpl 等）原样透传；只校验被读取的 charInstId。
 pub fn set_assist_char_list(
     state: &mut PlayerState,
+    package: Option<&Package>,
     assist_char_list: &[Value],
 ) -> Result<AssistOutcome, RuleError> {
     for entry in assist_char_list {
@@ -55,6 +56,10 @@ pub fn set_assist_char_list(
         &["social", "assistCharList"],
         Value::Array(assist_char_list.to_vec()),
     )?;
+    // 任务事件：设置助战干员列表（SetAssistCharList），每次成功提交计 1。
+    if let Some(package) = package {
+        crate::mission::on_set_assist_char_list(state, package)?;
+    }
     Ok(AssistOutcome {
         count: assist_char_list.len(),
     })

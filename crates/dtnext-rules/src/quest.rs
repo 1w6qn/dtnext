@@ -110,6 +110,7 @@ fn slot_json(slot: &SquadSlot) -> Value {
 /// /quest/squadFormation：编队存在 + 干员实例存在 → 写归一化槽位。
 pub fn squad_formation(
     state: &mut PlayerState,
+    package: Option<&Package>,
     squad_id: i64,
     slots_json: &Value,
 ) -> Result<bool, RuleError> {
@@ -129,12 +130,17 @@ pub fn squad_formation(
     }
     let value = Value::Array(slots.iter().map(slot_json).collect());
     state.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
+    // 任务事件：保存编队（SquadFormation），每次成功保存计 1。
+    if let Some(package) = package {
+        crate::mission::on_squad_formation(state, package)?;
+    }
     Ok(true)
 }
 
 /// /quest/changeSquadName：编队存在 → 写 name。
 pub fn change_squad_name(
     state: &mut PlayerState,
+    package: Option<&Package>,
     squad_id: i64,
     name: &str,
 ) -> Result<bool, RuleError> {
@@ -146,6 +152,10 @@ pub fn change_squad_name(
         &["troop", "squads", key.as_str(), "name"],
         Value::String(name.to_string()),
     )?;
+    // 任务事件：编队改名（ChangeSquadName），每次成功改名计 1。
+    if let Some(package) = package {
+        crate::mission::on_change_squad_name(state, package)?;
+    }
     Ok(changed)
 }
 

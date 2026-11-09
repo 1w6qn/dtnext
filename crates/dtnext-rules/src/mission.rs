@@ -30,6 +30,9 @@ const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+const FAVOR_TABLE: &str = "favor_table";
+const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
+const DEFAULT_MAX_FAVOR: i64 = 25570;
 
 pub const MISSION_STATE_LOCKED: i64 = 1;
 pub const MISSION_STATE_ACTIVE: i64 = 2;
@@ -506,6 +509,7 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         }
         "HasChar" => has_char_value(state, pkg, meta),
         "HasRoom" => has_room_value(state, meta),
+        "CharIntimacy" => char_intimacy_value(state, pkg, meta),
         _ => -1,
     }
 }
@@ -658,6 +662,120 @@ fn add_progress_where(
         }
     }
     Ok(touched)
+}
+
+/// 信赖点 → 显示百分比（favor_table.FavorFrames；到 MaxFavor 为 200）。
+///
+/// 与勋章引擎同口径：最大值为 200%，帧表向下取最近一档。
+fn favor_percent_of(pkg: &Package, favor_point: i64) -> i64 {
+    let Some(root) = pkg.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
+        return 0;
+    };
+    let max_favor = root.i64("MaxFavor").unwrap_or(DEFAULT_MAX_FAVOR);
+    if favor_point >= max_favor {
+        return 200;
+    }
+    let Some(frames) = root.list("FavorFrames") else {
+        return 0;
+    };
+    let mut percent = 0;
+    for index in 0..frames.len() {
+        let Some(frame) = frames.table(index) else {
+            continue;
+        };
+        let Some(data) = frame.table("Data") else {
+            continue;
+        };
+        let need = data.i64("FavorPoint").unwrap_or(i64::MAX);
+        if favor_point >= need {
+            percent = data.i64("Percent").unwrap_or(percent);
+        }
+    }
+    percent
+}
+
+/// 状态回算：信赖达到 Param[2]% 的干员数（`CharIntimacy`）。
+fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
+    // Param = [占位, 目标干员数, 信赖百分比阈值]
+    if meta.param.len() < 3 {
+        return -1;
+    }
+    let need = int_or(&meta.param[2], 0);
+    if need <= 0 {
+        return -1;
+    }
+    let Some(chars) = state.get(&["troop", "chars"]) else {
+        return 0;
+    };
+    let Some(map) = chars.as_object() else {
+        return 0;
+    };
+    let mut matched = 0;
+    for char in map.values() {
+        let point = char.get("favorPoint").and_then(serde_json::Value::as_i64).unwrap_or(0);
+        if favor_percent_of(pkg, point) >= need {
+            matched += 1;
+        }
+    }
+    matched
+}
+
+/// 事件：提升干员潜能（`BoostPotential` 分支 1，按提升后的潜能等级判定）。
+pub fn on_boost_potential(
+    state: &mut PlayerState,
+    pkg: &Package,
+    target_rank: i64,
+) -> Result<usize, RuleError> {
+    add_progress_where(state, pkg, "BoostPotential", 1, &|meta| {
+        param_at(meta, 0) == "1" && target_rank >= int_or(param_at(meta, 2), 1)
+    })
+}
+
+/// 事件：保存编队（`SquadFormation` 分支 0，每次 +1）。
+pub fn on_squad_formation(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "SquadFormation", "0", 1)
+}
+
+/// 事件：编队改名（`ChangeSquadName` 分支 0，每次 +1）。
+pub fn on_change_squad_name(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "ChangeSquadName", "0", 1)
+}
+
+/// 事件：编辑名片（`EditBusinessCard` 分支 0，每次 +1）。
+pub fn on_edit_business_card(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "EditBusinessCard", "0", 1)
+}
+
+/// 事件：设置助战干员列表（`SetAssistCharList` 分支 1，每次 +1）。
+pub fn on_set_assist_char_list(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "SetAssistCharList", "1", 1)
+}
+
+/// 事件：设置基建助战位（`SetBuildingAssist` 分支 0，每次 +1）。
+pub fn on_set_building_assist(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "SetBuildingAssist", "0", 1)
+}
+
+/// 事件：发送线索（`SendClue` 分支 0，每次 +1）。
+pub fn on_send_clue(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "SendClue", "0", 1)
+}
+
+/// 事件：访问好友基建（`VisitBuilding` 分支 0，每次 +1）。
+pub fn on_visit_building(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, "VisitBuilding", "0", 1)
+}
+
+/// 事件：干员心情（基建 ap）恢复（`RecoverCharBaseAp` 分支 0，按恢复人数累加）。
+pub fn on_recover_char_base_ap(
+    state: &mut PlayerState,
+    pkg: &Package,
+    count: i64,
+) -> Result<usize, RuleError> {
+    if count <= 0 {
+        return Ok(0);
+    }
+    add_progress_branch(state, pkg, "RecoverCharBaseAp", "0", count)
 }
 
 /// 模板参数取值（越界返回空串）。

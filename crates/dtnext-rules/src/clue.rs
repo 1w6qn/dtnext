@@ -781,8 +781,28 @@ pub struct SendClueOutcome {
     pub social_point: i64,
 }
 
-/// 发送线索（ownStock → receiveStock，uid 改记为接收方）。
+/// 发送线索（ownStock → receiveStock，uid 改记为接收方）；成功后推进 `SendClue` 任务。
+///
+/// 只有手动发送（/building/sendClue）计任务；自动发送走内部的 `send_clue_inner`，与参考实现一致。
 pub fn send_clue(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    package: Option<&Package>,
+    clue_id: &str,
+    friend_id: &str,
+    now: i64,
+) -> Result<SendClueOutcome, RuleError> {
+    let outcome = send_clue_inner(state, constants, clue_id, friend_id, now)?;
+    if outcome.sent {
+        if let Some(package) = package {
+            crate::mission::on_send_clue(state, package)?;
+        }
+    }
+    Ok(outcome)
+}
+
+/// 发送线索的实际状态写入（自动发送复用，不推进任务）。
+fn send_clue_inner(
     state: &mut PlayerState,
     constants: &ClueConstants,
     clue_id: &str,
@@ -845,7 +865,7 @@ pub fn send_clue_auto(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    outcome = send_clue(state, constants, &clue_id, &friend_id, now)?;
+    outcome = send_clue_inner(state, constants, &clue_id, &friend_id, now)?;
     Ok(outcome)
 }
 

@@ -13095,7 +13095,12 @@ fn apply_record(
                 );
                 return;
             };
-            match dtnext_rules::set_building_assist(state, slot_type, char_inst_id) {
+            match dtnext_rules::set_building_assist(
+                state,
+                package.map(|value| &**value),
+                slot_type,
+                char_inst_id,
+            ) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -14384,7 +14389,12 @@ fn apply_record(
                 return;
             };
             let slots = payload.get("slots").cloned().unwrap_or(serde_json::Value::Null);
-            if let Err(err) = dtnext_rules::squad_formation(state, squad_id, &slots) {
+            if let Err(err) = dtnext_rules::squad_formation(
+                state,
+                package.map(|value| &**value),
+                squad_id,
+                &slots,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14410,7 +14420,12 @@ fn apply_record(
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::change_squad_name(state, squad_id, name) {
+            if let Err(err) = dtnext_rules::change_squad_name(
+                state,
+                package.map(|value| &**value),
+                squad_id,
+                name,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -15896,7 +15911,11 @@ fn apply_record(
                 .and_then(serde_json::Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::set_assist_char_list(state, &entries) {
+            if let Err(err) = dtnext_rules::set_assist_char_list(
+                state,
+                package.map(|value| &**value),
+                &entries,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16826,8 +16845,14 @@ impl PlayerWorker {
 
     /// 模块 #2：/building/setBuildingAssist —— 未知实例按参考实现回 400（CHAR_INST_NOT_FOUND）。
     fn set_building_assist_response(&mut self, slot_type: i64, char_inst_id: i64) -> ShardResult {
-        let outcome = dtnext_rules::set_building_assist(&mut self.player, slot_type, char_inst_id)
-            .map_err(ShardError::from)?;
+        let package = self.package.clone();
+        let outcome = dtnext_rules::set_building_assist(
+            &mut self.player,
+            package.as_deref(),
+            slot_type,
+            char_inst_id,
+        )
+        .map_err(ShardError::from)?;
         if let Some(reject) = outcome.reject {
             tracing::warn!(slot = slot_type, inst = char_inst_id, reject = ?reject, "setBuildingAssist rejected");
             return Err(business_error(errors::CHAR_INST_NOT_FOUND));
@@ -18055,8 +18080,10 @@ impl PlayerWorker {
 
     /// 模块 #8：/quest/squadFormation 的规则处理（编队槽位覆盖）。
     fn squad_formation_response(&mut self, squad_id: i64, slots: &serde_json::Value) -> ShardResult {
-        let changed = dtnext_rules::squad_formation(&mut self.player, squad_id, slots)
-            .map_err(ShardError::from)?;
+        let package = self.package.clone();
+        let changed =
+            dtnext_rules::squad_formation(&mut self.player, package.as_deref(), squad_id, slots)
+                .map_err(ShardError::from)?;
         tracing::info!(squad_id, changed, "squadFormation");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -18067,8 +18094,10 @@ impl PlayerWorker {
 
     /// 模块 #8：/quest/changeSquadName 的规则处理。
     fn change_squad_name_response(&mut self, squad_id: i64, name: &str) -> ShardResult {
-        let changed = dtnext_rules::change_squad_name(&mut self.player, squad_id, name)
-            .map_err(ShardError::from)?;
+        let package = self.package.clone();
+        let changed =
+            dtnext_rules::change_squad_name(&mut self.player, package.as_deref(), squad_id, name)
+                .map_err(ShardError::from)?;
         tracing::info!(squad_id, changed, "changeSquadName");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -18225,9 +18254,16 @@ impl PlayerWorker {
                 })
             }
             ClueOp::Send { clue_id, friend_id } => {
-                let outcome =
-                    dtnext_rules::send_clue(&mut self.player, clue, clue_id, friend_id, now)
-                        .map_err(ShardError::from)?;
+                let package = self.package.clone();
+                let outcome = dtnext_rules::send_clue(
+                    &mut self.player,
+                    clue,
+                    package.as_deref(),
+                    clue_id,
+                    friend_id,
+                    now,
+                )
+                .map_err(ShardError::from)?;
                 tracing::info!(
                     sent = outcome.sent,
                     clue = %outcome.clue_id,
@@ -19040,8 +19076,10 @@ impl PlayerWorker {
         &mut self,
         assist_char_list: &[serde_json::Value],
     ) -> ShardResult {
-        let outcome = dtnext_rules::set_assist_char_list(&mut self.player, assist_char_list)
-            .map_err(ShardError::from)?;
+        let package = self.package.clone();
+        let outcome =
+            dtnext_rules::set_assist_char_list(&mut self.player, package.as_deref(), assist_char_list)
+                .map_err(ShardError::from)?;
         tracing::info!(count = outcome.count, "setAssistCharList");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -19388,7 +19426,7 @@ fn replay_clue(
             dtnext_rules::get_daily_clue(state, clue, now)?;
         }
         ClueOp::Send { clue_id, friend_id } => {
-            dtnext_rules::send_clue(state, clue, clue_id, friend_id, now)?;
+            dtnext_rules::send_clue(state, clue, package, clue_id, friend_id, now)?;
         }
         ClueOp::SendAuto => {
             dtnext_rules::send_clue_auto(state, clue, now)?;

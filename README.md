@@ -1795,6 +1795,32 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：UpgradeChar 分支 2（按累计经验累加）未实现；BoostPotential / CharIntimacy / HasEquipment /
     SquadFormation / EditBusinessCard / SetAssistCharList / ChangeSquadName 等模板仍未接事件；
     进度是事件累加，不追溯历史动作。
+- 第九十八切片：任务模板二期（CharIntimacy 状态回算 + 八个状态事件模板）：
+  - 动机：第九十六/九十七切片把事件类模板接到十族后，任务表里仍有「干员信赖人数」「升级潜能」「编队/改名/名片/助战/
+    基建副手/送线索/访问基建/心情恢复」这些模板从不推进（真实存档对应 guide_3/10/11/12/15/22/30/42、daily_4826/4829
+    在参考实现中已完成，本仓永远停在 0）。
+  - 语义（参考实现 mission/templates/{char,social,building}.ts + 内容包参数）：
+    CharIntimacy = 信赖百分比 ≥ Param[2] 的干员数 ≥ Param[1]（百分比由 favor_table 的 FavorFrames 换算 0-200，MaxFavor 缺省 25570）；
+    BoostPotential 分支 1 = 目标潜能等级 ≥ Param[2]；SquadFormation / ChangeSquadName / EditBusinessCard /
+    SetBuildingAssist / SendClue / VisitBuilding 各计 1 次；SetAssistCharList 用分支 1；RecoverCharBaseAp 按恢复的心情点数累加。
+  - 实现：mission.rs 新增 favor_percent_of（读 favor_table）+ char_intimacy_value 挂到 evaluate_value；新增 9 个事件入口
+    （on_boost_potential / on_squad_formation / on_change_squad_name / on_edit_business_card / on_set_assist_char_list /
+    on_set_building_assist / on_send_clue / on_visit_building / on_recover_char_base_ap）。接线点：char_ops::boost_potential、
+    quest::{squad_formation,change_squad_name}、business_card::edit_name_card（仅内容真变化时）、social_ops::set_assist_char_list、
+    settings::set_building_assist、clue::send_clue（sendClueAuto 不计，对齐参考）、meeting_board::visit_building（入口无条件计）、
+    building::tick 的 accrue_passive 心情恢复量；相关规则函数签名加 package，shard 的 live 与 WAL 重放两处同步传包。
+  - 验证（真实存档种子 + 冻结 1760000000 + 端口 8869，snapshot_interval_ms=0 纯 WAL，**A 段 36 项 + B 段 17 项全绿**）：
+    CharIntimacy 由首同步状态回算直接 1/1；八次动作分别点亮 guide_3（编队）/guide_10（名片）/guide_11（助战）/
+    guide_12（信赖人数）/guide_15（改名）/guide_22（基建副手）/guide_30（潜能 1→2）/guide_42（送线索）；
+    daily_4829（访问基建）= 1/1、daily_4826（char 1 心情 3600s 恢复）= 1/1；坏 JSON 400、无 secret 401。
+  - WAL：kill -9 后同日志重启 pending_records=19、stderr 0，八条 GUIDE 进度 + 两条 DAILY 进度 + 潜能等级 + 编队名 +
+    助战/基建副手 + 线索转收 + 心情值全部逐值一致（重复调用不再推进，幂等）。
+  - 延迟（release，回环 HTTP ×40，p50/p95 ms）：syncData 14.01 / 15.40、squadFormation 1.61 / 3.46、
+    changeSquadName 1.53 / 2.39、setAssistCharList 1.45 / 2.25、visitBuilding 1.47 / 1.83、sendClue 0.77 / 1.25、
+    boostPotential 0.54 / 0.80、setBuildingAssist 0.51 / 0.85、editNameCard 0.53 / 0.79、building/sync 0.45 / 1.58。
+  - 已知取舍：StageWithAssistChar（25 条）未做（battle_start 目前不接收 assistFriend、pendingBattle 也不存，需先扩战斗内核）；
+    DiyComfort / CompleteStage 分支 2-4 / CostAp / StartInfoShare / TakeOverReplay / StageWithReplay / CompleteBreakReward /
+    WorkshopExBonus / AccelerateOrder / GainTeamChar / HasEquipment / UpgradeSpecialization / Rlv2* 仍未接；进度事件不追溯历史动作。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
@@ -1806,7 +1832,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务事件触发点
   （进度引擎已落地：登录/同步刷新 + 战斗胜利推进 + 经商/公开招募/制造产出/交付订单/加工站合成五类事件（第九十六切片）
-  + 干员升级/精英化/技能升级/领取社交点/获得信赖五类事件（第九十七切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
+  + 干员升级/精英化/技能升级/领取社交点/获得信赖五类事件（第九十七切片）
+  + 潜能/编队/名片/助战/基建副手/送线索/访问基建/心情恢复八类状态事件（第九十八切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 

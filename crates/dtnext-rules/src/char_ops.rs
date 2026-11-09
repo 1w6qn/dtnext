@@ -480,6 +480,8 @@ pub fn boost_potential(
         "potentialRank",
         Value::from(target),
     )?;
+    // 任务事件：提升潜能（BoostPotential 分支 1，按提升后的潜能等级判定）。
+    crate::mission::on_boost_potential(state, package, target)?;
     Ok(CharOutcome::done(char_inst_id))
 }
 

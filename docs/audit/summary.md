@@ -187,6 +187,19 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 仍未接线：`UpgradeChar` 分支 2（累计经验）、`BoostPotential`、`CharIntimacy`、`HasEquipment`、`SquadFormation`、
 `EditBusinessCard`、`SetAssistCharList`、`ChangeSquadName`、`RecoverCharBaseAp`、`VisitBuilding`、`DiyComfort`、
 建造事件、`StageWithAssistChar`。
+## 四之十五、第九十八切片已修（任务模板二期：CharIntimacy + 八个状态事件模板）
+
+- `CharIntimacy`：`mission.rs` 新增 `favor_percent_of`（`favor_table.FavorFrames` → 0-200 百分比）与 `char_intimacy_value`，
+  挂到 `evaluate_value`；真实存档 317 名干员可在首同步回算出 `guide_12` = 1/1。
+- 九个事件入口：`on_boost_potential` / `on_squad_formation` / `on_change_squad_name` / `on_edit_business_card` /
+  `on_set_assist_char_list` / `on_set_building_assist` / `on_send_clue` / `on_visit_building` / `on_recover_char_base_ap`，
+  接在 `char_ops::boost_potential`、`quest::{squad_formation,change_squad_name}`、`business_card::edit_name_card`、
+  `social_ops::set_assist_char_list`、`settings::set_building_assist`、`clue::send_clue`、`meeting_board::visit_building`、
+  `building::tick`；`sendClueAuto` 不计、`editNameCard` 仅在内容变化时计。
+- 验证：A 段 36 项 + B 段 17 项全绿，WAL `pending_records=19` 逐值一致；syncData 14.01 / 15.40ms。
+- 仍未接：`StageWithAssistChar`（需先给战斗内核加 `assistFriend`）、`DiyComfort`、`CompleteStage` 分支 2-4、`CostAp`、
+  `StartInfoShare`、`TakeOverReplay`、`StageWithReplay`、`CompleteBreakReward`、`WorkshopExBonus`、`AccelerateOrder`、
+  `GainTeamChar`、`HasEquipment`、`UpgradeSpecialization`、`Rlv2*`。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

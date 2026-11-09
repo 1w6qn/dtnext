@@ -5446,3 +5446,52 @@ upgradeSkill 0.56 / 1.06ms、evolveChar 0.53 / 0.73ms、receiveSocialPoint 0.54 
    但 `receive_social_point` 原本没有包参数，需改签名并在 shard 的 live/replay 两处同步传包。
 4. **事件入口只推进 state=2 的任务**：测试种子要把目标任务置 state=2 且给单条 `progress`（真实存档里日常任务有 29 条重复 progress，会先被归一）。
 5. **真实存档只当语义 oracle**：参考实现里这些日常任务已完成，但进度值不可回算，验证必须现造事件。
+## 第九十八切片：任务模板二期（CharIntimacy 状态回算 + 八个状态事件模板）
+
+第九十六/九十七切片把十族事件模板接上后，任务表里还有一批「状态类」模板从不推进：`CharIntimacy`（信赖人数）、
+`BoostPotential`（潜能等级）、`SquadFormation` / `ChangeSquadName` / `EditBusinessCard` / `SetAssistCharList` /
+`SetBuildingAssist` / `SendClue` / `VisitBuilding` / `RecoverCharBaseAp`。本切片补齐：一个状态回算 + 九个事件入口。
+
+### 语义
+
+| 模板 | 口径 | 来源 |
+| --- | --- | --- |
+| `CharIntimacy` | `Param=[占位,目标人数,信赖百分比阈值]`，统计百分比 ≥ 阈值的干员数与目标人数比较 | 状态回算（`evaluate_value`） |
+| `BoostPotential` | 分支 0/1，目标潜力等级 ≥ `Param[2]` | `char_ops::boost_potential` |
+| `SquadFormation` / `ChangeSquadName` | 每次成功 +1 | `quest::{squad_formation,change_squad_name}` |
+| `EditBusinessCard` | 名片内容真的变化时 +1 | `business_card::edit_name_card` |
+| `SetAssistCharList` | 分支 1，每次 +1 | `social_ops::set_assist_char_list` |
+| `SetBuildingAssist` | 每次 +1 | `settings::set_building_assist` |
+| `SendClue` | 每次手动赠送 +1（`sendClueAuto` 不计） | `clue::send_clue` |
+| `VisitBuilding` | 入口无条件 +1（不看访客信用是否达上限） | `meeting_board::visit_building` |
+| `RecoverCharBaseAp` | 按恢复的心情点数累加 | `building::tick` 的 `accrue_passive` |
+
+信赖百分比换算：`favor_table` 的 `FavorFrames` 给出各档 `FavorPoint` 与 `Percent`，向下取最近档得到 0-200；
+`MaxFavor` 缺省 25570 直接对应 200%。这样真实存档里 317 名干员的百分比可以在首同步一次算出来。
+
+### 验证（真实存档 + 冻结 1760000000，`snapshot_interval_ms=0` 纯 WAL，端口 8869）
+
+| 段 | 断言 |
+| --- | --- |
+| 回算 | 首同步 `guide_12`（CharIntimacy）直接 1/1；`dnExt` 不下发 |
+| 编队/改名 | `squadFormation` → guide_3 = 1/1；`changeSquadName` → guide_15 = 1/1、编队名改为 TestSquad |
+| 名片/助战 | `editNameCard`（flag 4）→ guide_10 = 1/1；`setAssistCharList` → guide_11 = 1/1 |
+| 潜能 | `boostPotential` char13 1→2 → guide_30 = 1/1、potentialRank 2 |
+| 线索/副手 | `sendClue` → guide_42 = 1/1；`setBuildingAssist` → guide_22 = 1/1 |
+| 访问/心情 | `visitBuilding`（真实好友）→ daily_4829 = 1/1；`building/sync` 恢复 char1 心情 → daily_4826 = 1/1 |
+| WAL | kill -9 后同日志重启 `pending_records=19`、stderr 0，八条 GUIDE + 两条 DAILY + 潜能/编队/助战/副手/线索/心情逐值一致 |
+| 负例 | 坏 JSON 400、无 secret 401 |
+
+延迟（release，回环 HTTP ×40，p50 / p95 ms）：syncData 14.01 / 15.40、squadFormation 1.61 / 3.46、
+changeSquadName 1.53 / 2.39、setAssistCharList 1.45 / 2.25、visitBuilding 1.47 / 1.83、sendClue 0.77 / 1.25、
+boostPotential 0.54 / 0.80、setBuildingAssist 0.51 / 0.85、editNameCard 0.53 / 0.79、building/sync 0.45 / 1.58。
+
+### 教训
+
+1. **状态类模板优先回算、事件类才用总线**：`CharIntimacy` 的数据在存档里是可推导的（信赖百分比），回算能在首同步就把真实存档的已完成状态补上；
+   事件累加只适合「发生过一次」的语义（编队、改名、访问）。
+2. **`sendClueAuto` 不能计入 `SendClue`**：参考实现只统计玩家手动赠送；把自动发送拆成 `send_clue_inner` 才能让两者共用写入逻辑但只对一种触发任务。
+3. **`visitBuilding` 的任务计数在入口、信用计数在中后段**：真实好友每日信用有上限，若把任务计数挂在「计入信用」分支，访客信用打满后这条日常就永远做不完。
+4. **潜能/编队这类任务没有历史回算的可能**：真实存档里已经完成，我们只能把任务置 state=2 后现造动作验证；种子要清 `dnExt` 和战斗凭证避免脏状态。
+5. **社交好友来自 `social_path` 文件而不是玩家存档**：`visitBuilding` 的 net 层会用 `SocialStore::has_friend` 做 fail-closed 校验，
+   测试必须预置 `{"players":{"1":{"friends":[{"uid":"2",...}]}}}`，否则请求直接 202 空 delta、规则层根本收不到事件。

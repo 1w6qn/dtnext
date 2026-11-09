@@ -431,6 +431,10 @@ pub fn visit_building(
     now: i64,
     friend_id: &str,
 ) -> Result<VisitOutcome, RuleError> {
+    // 任务事件：访问好友基建（VisitBuilding）——参考实现在请求入口无条件计 1（不看是否计入信用）。
+    if let Some(package) = package {
+        crate::mission::on_visit_building(state, package)?;
+    }
     let constants = match package {
         Some(package) => load_meeting_board_constants(package),
         None => MeetingBoardConstants::default(),
