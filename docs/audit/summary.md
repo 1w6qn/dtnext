@@ -161,6 +161,17 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：真实存档种子首次同步 16 处变化（15 既有补发 + 1 集齐章补建）；构造种子四类章全发放、两类反例不入账；
   kill -9 重放 medal sha 一致；syncData 13.97/18.87ms。
 - 仍缺数据源：`RecruitCount`（12，缺累计招募计数）、`Building*`（18，缺生产计数器）、`ActivityCoinCost`（45，缺活动代币消耗记录）。
+## 四之十三、第九十六切片已修（任务进度事件总线：经济/基建类日常任务）
+
+- 修复面：日常任务 `BuyShopItem` / `NormalGacha` / `BoostNormalGacha` / `ManufactureItem` / `DeliveryOrder` /
+  `WorkshopSynthesis` 六个模板此前从不推进（任务引擎只有登录刷新与战斗胜利两个来源）。
+- 实现：`mission.rs` 新增 `add_progress_where` / `add_progress_branch` 与 5 个事件入口；接线 `recruit::normal_gacha`、
+  `shop_buy::buy_store_good`（普通 + PROGRESS 档位）、`workshop_synth::workshop_synthesis`，以及 shard 的
+  `settle_manufacture` / `delivery_order` / `delivery_batch`（live + WAL replay 两处）。
+- 验证：真实存档 + 冻结时钟 27 项断言（链式解锁 + 封顶）全绿；kill -9 后同日志重放 `pending_records=23`、stderr 0、逐值一致。
+- 仍未接线：`RecoverCharBaseAp`、`VisitBuilding`、`ReceiveSocialPoint`、`GainIntimacy`、`UpgradeChar`、`CharIntimacy`、
+  `UpgradeSkill`、`EvolveChar`、`DiyComfort`、`HasRoom`（建造事件）、`StageWithAssistChar`（战斗助战）等模板。
+
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

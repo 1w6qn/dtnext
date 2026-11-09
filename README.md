@@ -1743,6 +1743,31 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：`RecruitCount`（12 枚）缺累计招募计数、`Building*`（18 枚）缺生产计数器、`ActivityCoinCost`（45 枚）缺活动代币消耗记录，
     继续保持存档原值；`GotItemBeforeTime` 里家具（4 枚）没有获得时间戳、数量 >1 的条目语义不明，均不回算；
     轮换地点的「当前轮换分数」本仓危机内核尚未维护（`temporary.point` 由客户端/存档带入）。
+- 第九十六切片：任务进度事件总线（经济/基建类日常任务接线）：
+  - 动机：任务引擎此前只在登录刷新与战斗胜利时推进进度，日常任务里「购买商品 / 公开招募 / 制造产出 / 交付订单 / 加工站合成」
+    五类模板从不推进 —— 真实存档里 `daily_5816..5825` 这些日常任务因此永远停在 0 进度。
+  - 语义（参考实现 `mission/templates/{economy,building,char}.ts` 分支口径 + 内容包参数）：
+    `BuyShopItem` 分支 0 = LS/HS/ES 购买各计 1、分支 1 = 信用商店（SOCIAL）计 1、分支 3 = 信用商店按花费社交点累计；
+    `NormalGacha`/`BoostNormalGacha` 分支 0 = 公开招募开始 +1；`ManufactureItem` 分支 1 = 任意产出按数量累加、
+    分支 0/2 = 指定物品（`#` 分隔集合）按产出数量累加；`DeliveryOrder` 分支 0/1 = 交付单数累加；
+    `WorkshopSynthesis` 分支 0 = 指定产物按产出数量累加。
+  - 实现：`crates/dtnext-rules/src/mission.rs` 新增通用 `add_progress_where`（模板 + 谓词过滤，其余条件与 `add_progress` 一致：
+    只推进进行中/已解锁/未满的任务）与 `add_progress_branch`；对外 5 个事件入口 `on_recruit_start` / `on_shop_purchase` /
+    `on_manufacture_settle` / `on_delivery_order` / `on_workshop_synthesis`。接线点全部落在规则层（live 与 WAL 重放共用同一函数，
+    所以进度增量天然可重放）：`recruit::normal_gacha`、`shop_buy::buy_store_good`（普通档位与 PROGRESS 档位两处）、
+    `workshop_synth::workshop_synthesis`；基建两族在 shard 层 live/replay 两处调用（`settle_manufacture` / `delivery_order` / `delivery_batch`）。
+  - 验证（真实存档种子 + 冻结 1760000000 + 端口 8861，`snapshot_interval_ms=0` 纯 WAL，27 项断言全绿）：
+    首同步触发 DAILY 重置后 `daily_5816`（BuyShopItem）/5817/5821/5822 为进行中、5818/5823 因前置任务未领而处于锁定（链式解锁正确）；
+    买信用商店商品 → 5816 = 1/1、社交点 58→8；公开招募 → 5817 = 1/1、招聘许可 112→111；
+    领取 5817 后 5818 解锁（state 2），再抽一次 → 5818 = 1/3；交付订单 → 5822 = 1/1，领取后 5823 解锁；
+    制造站结算 → 5821 = 1/1；连续交付 5 单 → 5823 = 5/5（目标封顶，不再增长）。
+  - WAL：kill -9 后同日志重启 `pending_records=23`、stderr 0，6 条任务进度 + 社交点/招聘许可逐值一致；
+    重放后再交付不再增长（封顶语义幂等）。
+  - 延迟（release，回环 HTTP）：normalGacha p50 2.70 / p95 3.84ms、deliveryOrder 2.76 / 3.57ms、
+    settleManufacture（无产出早退）0.46 / 0.70ms、syncData 22.46 / 56.50ms（与上一片同量级）。
+  - 已知取舍：进度增量是「事件驱动」而非状态回算，所以只对本切片之后发生的动作生效（历史日常任务不追溯）；
+    `RecoverCharBaseAp`、`VisitBuilding`、`ReceiveSocialPoint`、`GainIntimacy`、`UpgradeChar` 等模板仍未接线（下一刀）；
+    `deliveryBatchOrder` 按「成功交付的房间数」累计（响应按房间聚合，拿不到逐单数量），批量交付的日常进度会略低于按单计。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
@@ -1753,7 +1778,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   社交扩展（好友上限/红点推送面）、事件驱动缓存失效 + 按分区缓存编码
   （第四十五切片消除 tick 深拷贝、第四十八切片把每秒 delta 装配改成单遍、第五十五切片削掉 tick 里的浮点装箱与逐人读改写、第五十六切片换掉 gzip 后端；197KB 全量 building 编码仍是固有大头，
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务事件触发点
-  （进度引擎已落地：登录/同步刷新 + 战斗胜利推进；商店、基建、寻访、社交等其余事件模板待接）、GUIDE_V3 与勋章引擎。
+  （进度引擎已落地：登录/同步刷新 + 战斗胜利推进 + 经商/公开招募/制造产出/交付订单/加工站合成五类事件（第九十六切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 

@@ -1926,6 +1926,24 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 但只在「达成」时补建条目并按官方形状写 `{id,val:[],fts,rts:-1}`，半程进度不凭空创建；勋章表解析结果按内容包指针缓存，
 > syncData 回算成本从 ~24ms 降到 ~14ms。已知缺口：`RecruitCount`/`Building*`/`ActivityCoinCost` 缺计数器或活动分区，
 > 家具类 `GotItemBeforeTime` 无时间戳，轮换地点的当前分数本仓危机内核尚未维护。
+> **第九十六切片：任务进度事件总线（经济/基建类日常任务）**——任务引擎原来只有「登录刷新」与「战斗胜利」两个推进来源，
+> 日常任务里的购买商品、公开招募、制造产出、交付订单、加工站合成五类模板从不推进。本切片新增通用按模板分支推进的
+> `add_progress_where` / `add_progress_branch`，并接线 5 个事件入口：
+>
+> - `BuyShopItem`：LS/HS/ES 购买计 1（分支 0）、信用商店计 1（分支 1）、信用商店按社交点累计（分支 3）；
+> - `NormalGacha` / `BoostNormalGacha`：公开招募开始 +1（分支 0）；
+> - `ManufactureItem`：任意产出按数量（分支 1）、指定物品/物品集合按数量（分支 0/2）；
+> - `DeliveryOrder`：交付单数累加（分支 0/1）；
+> - `WorkshopSynthesis`：指定产物按产出数量（分支 0）。
+>
+> 接线全部落在规则层（`recruit::normal_gacha`、`shop_buy::buy_store_good` 的普通与 PROGRESS 档位、
+> `workshop_synth::workshop_synthesis`），基建两族在 shard 的 live/replay 两处调用；因为 live 与 WAL 重放共用同一规则函数，
+> 进度增量天然可重放（kill -9 后同日志重启逐值一致）。验证用真实存档 + 冻结时钟跑通「购买→5816、招募→5817/5818、
+> 交付→5822/5823、制造结算→5821」的链式解锁与封顶语义（27 项断言、WAL 重放 9 项）。
+>
+> 已知取舍：进度是事件累加而非状态回算，只对本切片之后发生的动作生效；`deliveryBatchOrder` 只能按「成功交付的房间数」
+> 累计（响应按房间聚合）；`RecoverCharBaseAp` / `VisitBuilding` / `ReceiveSocialPoint` / `GainIntimacy` / `UpgradeChar`
+> 等模板仍未接线。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
