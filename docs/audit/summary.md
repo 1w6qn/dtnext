@@ -266,6 +266,20 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：真实存档 + 冻结 1762500000（`LIMITED_67` 窗口内）38 项断言全绿（A25 + WAL 重放 4 `pending_records=8`、stderr 0 + 空档回退 `LIMITED_64` 9）；
   getLMTGSGoodList p50 0.83 / p95 1.88ms、buyLMTGSGood 0.87 / 3.05ms。
 
+## 四之二十二、第一百零五切片已修（签到月卡订阅奖励 + 改名卡昵称校验，session DEV #4/#5）
+
+- 审计 session #4：`/user/checkIn` 的 `subscriptionRewards` 恒空。根因是内容包 `checkin_table.MonthlySubItem["mCard_1"]` 的值类型
+  是 `dict<string, list<MonthlyDailyBonusGroup>>`（class `clz_Torappu_MonthlyDailyBonusGroup`），主键索引的 offset 指向**值向量的长度字段位置**，
+  不是记录表也不是字段 soffset；原代码按「记录表 + Value 字段」读 → `has("Value")/has("Items")` 全 false。
+- 数据层新增 `List::from_vector(buf, vec_pos, class, schema)` + `Package::record_list(table, field, key)`（containers meta 取 class、索引 offset、
+  按类 schema 解 list）；`checkin.rs` 用它读档位列表，取 `StartTime<=now<=EndTime` 的一档（`mCard_1_2`：4003×200 + `ap_supply_lt_80`×1），
+  都不覆盖回退最后一档；参考实现硬编码下标 1 只是碰巧命中当前档，不作为语义依据。
+- 审计 session #5：`/user/useRenameCard` 先扣卡再 `bind_nick_name` 且忽略返回值、`result` 恒 0。修为：先物品类型白名单
+  （`RENAMING_CARD`/`RENAMING_CARD_2`）→ `evaluate_nick_name`，非 0 直接回 `result` 且不写任何状态（不扣卡/不改名），通过后才 `use_item` 扣 1 张并写 `status.nickName`。
+- 验证：真实存档种子 + 冻结 1762500000（活跃月卡窗口 + 2020 年过期月卡对照组），40 项断言全绿——A 9（订阅奖励 2 条、delta 落
+  `status.diamondShard` 与 `consumable.ap_supply_lt_80`、同日二次空）、B 10（昵称码 2/1/3 且卡不动、非改名卡 400、合法改名 result0 + 扣卡、无卡 400）、
+  C 6（kill -9 重启不重复消耗/不发钱、stderr 0）、D 3（过期月卡订阅奖励为空、签到奖励仍发）。延迟 checkIn 0.54/2.61ms、useRenameCard(非法) 0.46/0.61ms；
+  契约 310/348/309/348、全仓 build 0 warning。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

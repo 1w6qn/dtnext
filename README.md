@@ -1953,6 +1953,32 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release，回环 HTTP，40 次）：getLMTGSGoodList p50 0.83 / p95 1.88ms（1,767B）、buyLMTGSGood 0.87 / 3.05ms（1,039B）。
   - 取舍：静态表只按当期池前缀过滤（官方也不展示非当期池商品）；空档期回退「最近已开放」一期是数据版本落后的兜底，官方空窗期是否展示无法从离线包判定；
     寻访数据契约余额在 `consumable`（`LMTGS_COIN` 属 consumable 型），真实存档里的历史契约实例均为空。
+- 第一百零五切片：签到月卡订阅奖励 + 改名卡昵称校验（session DEV #4/#5）
+  - 动机：审计 session TOP10 第 4/5 条——签到响应里的 `subscriptionRewards` 恒为空（月卡玩家每天少 200 合成玉 + 1 瓶理智顶液），
+    改名卡 `result` 恒 0（昵称非法也回成功且卡已扣）。两处都只差「读对数据 + 校验顺序」，与参考实现可对拍，遂一并修掉；
+    economy D8（GP 礼包目录）/D9（限定十连券）在参考实现里都没有实现，缺权威语义，本轮不做。
+  - 数据与语义：内容包 `checkin_table.MonthlySubItem` 是 `dict<string, list<MonthlyDailyBonusGroup>>`（容器类
+    `clz_Torappu_MonthlyDailyBonusGroup`、值类型 `dict__string__list_...`，主键索引 offset 指向**值向量起点**）；`CurrentMonthlySubId="mCard_1"` 有 2 档：
+    `mCard_1_1`（start 631137600 / end 1651348799，4003×200 + `ap_supply_lt_60`×1）与 `mCard_1_2`（start 1651348800 / end 4081262400，
+    4003×200 + `ap_supply_lt_80`×1），签到按当前档位发奖；改名卡语义按客户端 wire + 参考实现 `CheckNickName`：昵称结果码非 0 时直接回
+    `{result}`、**任何状态都不写**（不扣卡、不改名），通过后才消耗 `RENAMING_CARD`/`_2` 实例 1 张并写 `status.nickName`。
+  - 实现：`crates/dtnext-data` 新增按字段索引读「list 值」的能力——`record.rs` 的 `List::from_vector(buf, vec_pos, class, schema)`
+    （索引 offset 是值向量长度字段位置，不是记录表/字段 soffset）+ `lib.rs` 的 `Package::record_list(table, field, key)`；
+    `checkin.rs` 的 `subscription_rewards` 改用它读 `MonthlySubItem[CurrentMonthlySubId]`，遍历档位取 `StartTime<=now<=EndTime` 的一档
+    （都不覆盖回退最后一档），再 `list("Items")` 转 `RewardBundle`；`user_profile.rs` 的 `use_rename_card` 先查物品类型白名单
+    （`RENAMING_CARD`/`RENAMING_CARD_2`，复用 `item::item_meta`）、再 `evaluate_nick_name`，非 0 直接返回 `RenameOutcome{result}`，
+    通过后才 `use_item` 扣卡 + 写昵称；shard 侧注释同步为「昵称被拒时 result 非 0 且不消耗改名卡」。
+  - 验证（真实存档种子 + 冻结 1762500000，端口 18643/18644）：**40 项断言全绿**。
+    A 9：首次签到 `subscriptionRewards` 恰 2 条（`4003`×200 + `ap_supply_lt_80`×1，证明按 `mCard_1_2` 档位而非硬编码下标）、
+    delta 写 `status.diamondShard` = 初始 1570 + 200 与 `consumable.ap_supply_lt_80[""].count=1`、`checkIn.canCheckIn=0`、`signInRewards` 非空；
+    同日二次签到两数组皆空。
+    B 10：非法昵称（特殊字符→2 / 超长→1 / 敏感词 `admin`→3）均 200 且 `result` 正确、delta 无 `nickName`、卡仍 1 张；非改名卡物品 → 400；
+    合法昵称 `result 0` + delta `status.nickName` + 卡 0；无卡再用 → 400。
+    C 6：kill -9 后同 WAL 重启 `stderr` 0，昵称保持、卡仍 0（未重复消耗）、合成玉与 `ap_supply_lt_80` 未翻倍。
+    D 3：月卡窗口过期（2020 年档）对照组 `subscriptionRewards` 空、`signInRewards` 仍非空。
+  - 延迟（release，回环 HTTP，40 次）：checkIn p50 0.54 / p95 2.61ms（92B，同日重复路径）、useRenameCard(非法昵称) 0.46 / 0.61ms（59B）。
+  - 取舍：`MonthlySubItem` 取覆盖 now 的单档（官方同一时刻只有一档生效；参考实现硬编码下标 1 只是碰巧命中当前档）；改名卡只认
+    `RENAMING_CARD`/`_2`，其他物品走 useItem 语义；昵称结果码判定顺序与参考实现一致（后者覆盖前者：超长且含特殊字符 → 2）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

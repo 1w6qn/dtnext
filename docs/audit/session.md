@@ -8,13 +8,13 @@
 
 | 族 | 路由数 | OK | WEAK | DEV | MISSING | 一句话结论 |
 |---|---|---|---|---|---|---|
-| user | 23 | 7 | 15 | 1 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡 result 恒 0（DEV） |
+| user | 23 | 8 | 15 | 0 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡校验/月卡订阅已修（第一百零五切片） |
 | auth+account | 5 | 3 | 2 | 0 | 0 | server_time 双路由、login/syncData 对齐；syncStatus/PushMessage 待细验 |
 | social | 13 | 5 | 7 | 1 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire 字段名错（DEV）；无好友上限 115 |
 | mail+mailCollection | 6 | 5 | 0 | 1 | 0 | 邮件增删领链路数据驱动且 wire 对；邮件收藏=全量 92 全解锁（DEV） |
 | invite | 4 | 0 | 2 | 0 | 2 | send/process 无跨玩家投递语义（MISSING），列表永不出现 |
 | businessCard/setting/story/captcha/online | 7 | 4 | 3 | 0 | 0 | 名片编辑、低功耗、剧情完成可用；名片查询缺字段、验证码/在线心跳为固定值 |
-| **合计** | **58** | **24** | **29** | **3** | **2** | 无 BUG 级崩溃；问题集中在"宽松桩 + 未落存档 + 少量 wire 不匹配" |
+| **合计** | **58** | **25** | **29** | **2** | **2** | 无 BUG 级崩溃；问题集中在"宽松桩 + 未落存档 + 少量 wire 不匹配" |
 
 TOP10 修复优先级（路径 + 一句修法）：
 
@@ -44,7 +44,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 9 | /user/changeResume | WEAK | `user_profile.rs:120-123` 直接写 `status.resume`，无长度/字符校验 |
 | 10 | /user/changeSecretary | WEAK | `user_profile.rs:69-81` 只查 `troop.chars[inst].charId` 存在，写 `status.secretary/secretarySkinId`；不校验皮肤归属/是否拥有 |
 | 11 | /user/checkIdCard | WEAK | `server.rs:126` 固定 result0/isMinor=false，不校验 18 位身份证 |
-| 12 | /user/checkIn | WEAK | 签到发奖可用（`checkin.rs:162+`，4h 日界 :182，组切换重置 :171-178）；月卡订阅奖励恒空（DEV，见下「内容包实测」）；2027 起无活跃组 |
+| 12 | /user/checkIn | WEAK | 签到发奖可用（`checkin.rs`，4h 日界，组切换重置）；月卡订阅奖励按 `MonthlySubItem` 当前档位发放（第一百零五切片修，见「内容包实测」）；2027 起无活跃组 |
 | 13 | /user/exchangeDiamondShard | OK | `user_profile.rs:219-239`：count≤0→400、余额不足→result、`DiamondToShdRate=180`（实测内容包一致） |
 | 14 | /user/login | OK | `server.rs:119` → `login_body(state.rs:66)`：`{result,uid,secret,serviceLicenseVersion:0,majorVersion}` 与客户端 `Torappu/LoginResponse` 完全同形 |
 | 15 | /user/loginBySmsCode | WEAK | `server.rs:130` 不校验 smsCode；account 空→result1，否则 result0+uid/token/...（字段与 HGSDK 类兼容） |
@@ -54,7 +54,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 19 | /user/updateAgreement | WEAK | `server.rs:126` 固定 result0，不落存档（客户端下一次仍会提示协议） |
 | 20 | /user/useItem | OK | `item.rs:132-191`：类型/余额校验、礼包 `ItemPackInfos.Content` 展开、AP_SUPPLY→`ApSupplies.ap`、消耗走 consumable/inventory；响应 items（GrantedItem {type,id,count}）+delta，客户端 `UseItemResponse.items` 为 `List<ItemGet>` 兼容 |
 | 21 | /user/useItems | OK | `item.rs:281+` 先 `check_use_item` 全量预检再逐项执行（state.rs:1840 起 handler）；请求 Item{instId:int,itemId,cnt} 解析兼容 int/string |
-| 22 | /user/useRenameCard | DEV | `user_profile.rs:142-160`：先 `use_item` 扣卡再 `bind_nick_name`，但忽略返回值并令 `RenameOutcome.result=0`；昵称非法/绑定失败仍回成功且卡已扣 |
+| 22 | /user/useRenameCard | OK | `user_profile.rs`：先物品类型白名单（`RENAMING_CARD`/`_2`）→ `evaluate_nick_name`，非 0 直接回 `result` 且不写任何状态（不扣卡/不改名）；通过后才扣 1 张并写 `status.nickName`（第一百零五切片已修） |
 | 23 | /user/v1/guestLogin | WEAK | `server.rs:171` 固定 `{result:3}`；`UserGuestLoginResponse` 其余字段缺省，result=3 语义未验证 |
 | 24 | /auth/general/v1/server_time | OK | `server.rs:66` → `dtnext-core/src/respond.rs:15-21`：`{"status":0,"type":"A","msg":"OK","data":{"serverTime":n,"isHoliday":false}}`；/general/v1/server_time 同体不带 type（respond.rs:7-13） |
 | 25 | /account/login | OK | `server.rs:101` 与 /user/login 共用 login_body，客户端两处共用 `Torappu/LoginResponse` |
@@ -98,7 +98,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 - `gamedata_const`：`BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`MaxSquadAssistDisplayNum=9`、`CreditLimit=300`、`UseAssistSocialPt=30`、`ApBuyCost=1`、`ApBuyThreshold=999`、`BuyApTimeNoLimitFlag=true`、`OneDiamondAp=135`、`DiamondToShdRate=180`、`MaxPlayerLevel=120`。
   → 代码只消费了 `MaxStarFriendNum`(硬编码同值)/`RequestSameFriendCd`(硬编码同值)/`ApBuyCost`/`OneDiamondAp`/`DiamondToShdRate`；**好友上限 115、每日申请 100、信用上限 300、助战 9 槽均未实现**。
-- `checkin_table`：Groups 48 个（signin53..signin100，2023-01~2026-12），每组 `Items` 28-31 条（例 signin100 十二月 start=1796068800 end=1798747199 items=31，item0 `{4001,type4,count2000}`）；`CurrentMonthlySubId="mCard_1"`；`MonthlySubItem[mCard_1]` 类 `clz_Torappu_MonthlyDailyBonusGroup`，字段只有 `{GroupId,StartTime,EndTime,Items,ImgId,BackId}`，**没有 `Value` 字段** → `checkin.rs:140` 恒 None，月卡订阅奖励永远为空（DEV）。签到组只到 2026-12，2027 起 `current_group` 静默返回 None（风险）。
+- `checkin_table`：Groups 48 个（signin53..signin100，2023-01~2026-12），每组 `Items` 28-31 条（例 signin100 十二月 start=1796068800 end=1798747199 items=31，item0 `{4001,type4,count2000}`）；`CurrentMonthlySubId="mCard_1"`；`MonthlySubItem[mCard_1]` 类 `clz_Torappu_MonthlyDailyBonusGroup`，字段只有 `{GroupId,StartTime,EndTime,Items,ImgId,BackId}`，**没有 `Value` 字段**（第一百零五切片已修：该值类型是 `dict<string, list<...>>`，索引 offset 指向值向量起点，改用 `Package::record_list` 读取后按 `StartTime/EndTime` 选档发 `Items`）。签到组只到 2026-12，2027 起 `current_group` 静默返回 None（风险）。
 - `display_meta_table`：`NameCardV2Data.SkinData=36 / Removable=5 / Fixed=5`（business_card 数据源齐全）；`MailArchiveInfoDict=92`；`PlayerAvatarData.AvatarList=201`（首条 `avatar_ass_01` AvatarType=1=ASSISTANT，DefaultAvatarId=`avatar_def_01`）。
 - `handbook_info_table.TeamMissionList=13`，例 `reward10_1 {PowerId:"glasgow",FavorPoint:200,Item:(furni_team001_victoria_graffiti_01,15,1)}`。
 
@@ -128,7 +128,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 - `/user/auth` 响应为 `user_auth_body`（state.rs:5690），比客户端 `AuthResponse` 多 `isGuest/isLatestUserAgreement` 等字段，Newtonsoft 忽略未知字段 → 兼容。
 - SMS 注册/登录：`user_sms_login_body`（state.rs:5699）在 account 为空时回 `{result:1}`，否则 result0 + uid/token/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement；不校验 code（dev 预期）。
 - 改密/改绑：`user_change_token_body`（state.rs:5718）回 `{result:0,token:secret}`，客户端 `ChangePwdResponse/ChangePhoneResponse` 只读 result/errMsg，多出的 token 被忽略。
-- 昵称：`evaluate_nick_name`（user_profile.rs:50-66）空或 >16→1、特殊字符 `~!@#$%^&*()_+{}|:"<>?[]\;',./`→2、5 个敏感词→3；改名卡流程先扣卡再绑名（:142-160），绑名失败不回收。
+- 昵称：`evaluate_nick_name`（user_profile.rs:50-66）空或 >16→1、特殊字符 `~!@#$%^&*()_+{}|:"<>?[]\;',./`→2、5 个敏感词→3；改名卡流程先校验昵称（非 0 直接回 result、不扣卡、不改名），通过后才扣卡绑名，且只接受 `RENAMING_CARD`/`_2`（第一百零五切片已修）。
 - 理智：`grant_ap`（item.rs:298-310）先按 `lastApAddTime` 每 360s 恢复 1 点且不超 `maxAp`，再叠加购买/补给量（可超上限）；`buy_ap` 只扣 `androidDiamond`，不校验 `ApBuyThreshold`。
 - 头像：`avatar_known`（user_profile.rs:102-117）读 `display_meta_table.PlayerAvatarData.AvatarList[].AvatarId`；实测 201 条，第一条 `avatar_ass_01`（AvatarType=1 助理干员），其余 `avatar_special_*`/`avatar_def_*`；客户端 `PlayerAvatarSelectState.OnClickSendNewAvatar` 里 `query` 来自条目数据，`isAssistant=query.type==ASSISTANT`，id=条目的 avatarId → 合法请求必命中表，不会误杀。
 - 签到：`check_in`（checkin.rs:162-）用 `checkInRefreshDay` 记日、首次只记不推进、`+4h` 日界；`canCheckIn` 与 `checkInRewardIndex` 由月组切换重置（:171-178）。
@@ -151,8 +151,19 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 - 单账号 dev 模式下的"宽松桩"（register/sms/changePassword/changePhone/checkIdCard/updateAgreement/checkPhoneCheck/authenticateUserIdentity）判 WEAK：客户端主流程可走通，但安全语义缺失；多账号/正式服需补齐。
 - 固定值响应（guestLogin result3、sendSmsCode 少 code/captcha、captcha status/msg）判 WEAK/待证：缺字段多为客户端缺省接受，但未真机验证前不敢判 OK。
-- 与客户端类字段名不符、或写入永不生效的功能判 DEV（getFriendAndRequestSendList、mailCollection、useRenameCard、月卡订阅）；完全没有跨玩家语义的判 MISSING（sendInvite/processInvite）。
+- 与客户端类字段名不符、或写入永不生效的功能判 DEV（getFriendAndRequestSendList、mailCollection；useRenameCard 与月卡订阅已在第一百零五切片修复）；完全没有跨玩家语义的判 MISSING（sendInvite/processInvite）。
 
+### 第一百零五切片修复记录（session DEV #4 月卡订阅 / #5 改名卡）
+
+- #4 根因与修法：`checkin_table.MonthlySubItem["mCard_1"]` 的值类型是 `dict<string, list<MonthlyDailyBonusGroup>>`（class `clz_Torappu_MonthlyDailyBonusGroup`），
+  索引 offset 指向**值向量的长度字段位置**；原代码按「记录表 + `Value` 字段」读，`has("Value")/has("Items")` 全 false → 订阅奖励恒空。
+  数据层新增 `Package::record_list` + `List::from_vector`；`checkin.rs` 遍历档位取 `StartTime<=now<=EndTime` 的一档（`mCard_1_2`：4003×200 + `ap_supply_lt_80`×1），
+  都不覆盖回退最后一档，再 `list("Items")` 发奖。参考实现硬编码下标 1 只是碰巧命中当前档，不作为语义依据。
+- #5 修法：`use_rename_card` 先校验物品类型（`RENAMING_CARD`/`RENAMING_CARD_2`，复用 `item::item_meta`），再 `evaluate_nick_name`；结果码非 0 直接返回
+  `RenameOutcome{result}` 且不写任何状态（不扣卡、不改昵称），通过后才 `use_item` 扣 1 张并写 `status.nickName`。与 `bindNickName` 判定同源。
+- 验证（真实存档种子 + 冻结 1762500000）：40 项断言全绿——A 9（订阅奖励 2 条 + delta 落 `diamondShard`/`ap_supply_lt_80` + 同日二次空）、
+  B 10（特殊字符→2 / 超长→1 / 敏感词 `admin`→3 且卡不动、非改名卡 400、合法昵称 result0 + 扣卡、无卡 400）、C 6（kill -9 重启不重复消耗）、
+  D 3（月卡过期对照组订阅奖励为空、签到奖励仍发）。延迟 checkIn 0.54/2.61ms、useRenameCard(非法) 0.46/0.61ms；契约 310/348/309/348、build 0 warning。
 ## 对 Rust 高性能设计的启示
 
 1. **无状态网关 + 每账号 actor 的分工是对的**：server.rs 只做鉴权/契约/分发，规则与存档在 shard（单写者）；本次 58 路由中绝大多数（约 50 条）可完全走该模型。只需为"跨玩家"类（friend/invite/mail 投递、社交点）引入明确的多 actor 事务边界。

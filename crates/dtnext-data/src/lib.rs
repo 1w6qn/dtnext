@@ -188,6 +188,22 @@ impl Package {
         Record::new(buf, offset, class, &self.schema)
     }
 
+    /// 按 (表, 容器字段, 主键) 取「字典值是 list<表>」的嵌套记录列表视图。
+    ///
+    /// 内容包里 dict__string__list_clz_X 这类容器（如 checkin_table.MonthlySubItem）
+    /// 的索引 offset 指向值向量的起点，不能当记录表解析；这里按 List 返回。
+    pub fn record_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
+        let table = self.table(table)?;
+        if table.decode != "fbo" {
+            return None;
+        }
+        let class_name = table.containers.get(field)?.class.as_deref()?;
+        let class = self.schema.class(class_name)?;
+        let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
+        let buf: &[u8] = table.fbo.as_ref()?.as_ref();
+        List::from_vector(buf, offset, class, &self.schema)
+    }
+
     /// 枚举某容器的主键（顺序与索引文件一致；调用方自行排序以保持确定性）。
     ///
     /// 用于需要遍历容器而非按主键取单条的场景（如按名称建 `character_table.Characters` 索引）。

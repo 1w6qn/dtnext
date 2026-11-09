@@ -19355,7 +19355,7 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #3：/user/useRenameCard 响应（消耗改名卡后 result 恒 0 + delta）。
+    /// 模块 #3：/user/useRenameCard 响应（昵称被拒时 result 非 0 且不消耗改名卡）。
     fn use_rename_card_response(
         &mut self,
         now: i64,
