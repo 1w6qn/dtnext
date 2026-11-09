@@ -9236,11 +9236,14 @@ pub mod response {
     }
 
     /// /tower/battleFinish 的响应体（成功状态 200）。
-    pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], reward: &[u8], offer: &[u8], show: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("drop", Part::Json(drop)),
             ("isNewRecord", Part::Bool(is_new_record)),
             ("trap", Part::Json(trap)),
+            ("reward", Part::Json(reward)),
+            ("offer", Part::Json(offer)),
+            ("show", Part::Json(show)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

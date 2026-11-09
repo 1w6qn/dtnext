@@ -96,6 +96,33 @@ pub struct BattleFinishOutcome {
     /// 解密得到的 `completeState`（WAL 重放用；解密失败时为 0）。
     pub complete_state: i64,
     pub trap: Vec<TrapInfo>,
+    /// 本次通关是否刷新该塔（普通/应急分开）已通关层数纪录（响应 `isNewRecord`）。
+    pub is_new_record: bool,
+    /// 本次通关对「任务酬劳统计」的增量（响应 `drop`，元素形状见 [`TallyDrop`]）。
+    pub drop: Vec<TallyDrop>,
+    /// 任务酬劳统计的前后值（响应 `reward.low/high` 的 from/to）。
+    pub reward: SweepReward,
+}
+
+/// 任务酬劳统计的单条增量（响应 `drop` 元素：`ClimbTowerBattleFinishDropInfo`）。
+#[derive(Debug, Clone, Default)]
+pub struct TallyDrop {
+    pub item_id: String,
+    pub before: i64,
+    pub after: i64,
+    /// 该物品本周期额度是否已计入上限（客户端据此显示「已达上限」）。
+    pub max: bool,
+}
+
+impl TallyDrop {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "itemId": self.item_id,
+            "before": self.before,
+            "after": self.after,
+            "max": self.max,
+        })
+    }
 }
 
 /// settleGame 结果（响应只有 ts，奖励经 delta 的 inventory 变化体现）。
@@ -349,6 +376,313 @@ fn current_season(package: Option<&Package>, now: i64) -> Option<SeasonInfo> {
         .find(|season| now >= season.start && now <= season.end)
 }
 
+// ---------------------------------------------------------------------------
+// 奖励周期（「任务酬劳」可入库额度 + 周期清理记录）
+// ---------------------------------------------------------------------------
+//
+// prts.wiki「保全派驻」：奖励周期每月 16 日 04:00 刷新；一个奖励周期内最多入库
+// 60 个数据增补条 + 24 个数据增补仪（`DetailConst.lowerItemLimit/higherItemLimit`），
+// 每清理一个阶段得到的报酬先暂存在「当次任务酬劳统计」里，任务结算（settleGame）时入库；
+// 每个区域的「周期清理记录」（layerReward）不计入该额度。派驻周期 = 4 个奖励周期，
+// 派驻周期刷新时周期清理记录重置（可重新挑战、重新获得首通报酬）。
+// 存档形状对齐官服 `tower.season.period = {termTs, items, cur, len}`：termTs 是本期
+// 结束时刻（含），items 是**本周期剩余可入库额度**，cur/len 是奖励周期在派驻周期内的序号。
+
+/// 一个派驻周期包含的奖励周期数。
+const PERIOD_CYCLE_LEN: i64 = 4;
+/// 奖励周期在每月 16 日 04:00（+8 时区）刷新。
+const PERIOD_REFRESH_DAY: i64 = 16;
+const PERIOD_REFRESH_HOUR: i64 = 4;
+/// 存档时间一律是 UTC 秒；玩法日界按 +8 时区计算（与 mission 引擎同口径）。
+const LOCAL_TZ_OFFSET: i64 = 8 * 3600;
+
+/// 不晚于 `now` 的奖励周期起点（绝对时间戳，UTC 秒）。
+fn period_start(now: i64) -> i64 {
+    let local = now + LOCAL_TZ_OFFSET;
+    let (mut year, mut month, _) = civil_from_days(local.div_euclid(86_400));
+    let mut start =
+        days_from_civil(year, month, PERIOD_REFRESH_DAY) * 86_400 + PERIOD_REFRESH_HOUR * 3600;
+    if start > local {
+        // 本月 16 日 04:00 还没到 → 取上一月
+        if month == 1 {
+            year -= 1;
+            month = 12;
+        } else {
+            month -= 1;
+        }
+        start =
+            days_from_civil(year, month, PERIOD_REFRESH_DAY) * 86_400 + PERIOD_REFRESH_HOUR * 3600;
+    }
+    start - LOCAL_TZ_OFFSET
+}
+
+/// 周期结束时刻（含）：下一个周期起点 - 1（官服 `termTs` 同口径）。
+fn period_end(start: i64) -> i64 {
+    // 周期最长 31 天，+32 天必然落在下一周期起点之后。
+    period_start(start + 32 * 86_400) - 1
+}
+
+/// `season_start` 之后已经过去的完整奖励周期数（0 = 身处赛季第一个周期）。
+fn cycles_since(season_start: i64, now: i64) -> i64 {
+    let mut index = 0i64;
+    let mut start = period_start(now);
+    while start > season_start && index < 1_000 {
+        index += 1;
+        start = period_start(start - 1);
+    }
+    index
+}
+
+/// 1582 年后的公历日期（Howard Hinnant 的 civil_from_days）。
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    (year, month, day)
+}
+
+/// 公历日期 → 1970-01-01 起的天数。
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// 同步 `season.period`：跨奖励周期重置可入库额度；跨派驻周期清空周期清理记录。
+///
+/// 幂等：同一 `now` 域内重复调用不改变任何字段，WAL 重放同 `record.ts` 同结果。
+fn ensure_period(package: Option<&Package>, root: &mut Value, now: i64) {
+    let detail = detail_const(package);
+    let start = period_start(now);
+    let end = period_end(start);
+    let season_start = current_season(package, now).map(|info| info.start);
+    let cur = season_start
+        .map(|start_ts| cycles_since(start_ts, now) % PERIOD_CYCLE_LEN + 1)
+        .unwrap_or(1);
+    let prev_term = at_i64(&root["season"]["period"], "termTs");
+    let prev_cur = at_i64(&root["season"]["period"], "cur");
+    // 派驻周期回绕判定：同一派驻周期内 cur 每月严格 +1；cur 不再增大（含跳过整期后
+    // 从 4 直接落到 2/3）即说明已经进入下一个派驻周期，周期清理记录应重置。
+    let cycle_wrapped = prev_term != 0 && prev_term != end && prev_cur > 0 && cur <= prev_cur;
+    if prev_term != end || prev_cur != cur {
+        let period = &mut root["season"]["period"];
+        period["termTs"] = json!(end);
+        period["items"] = json!({
+            detail.lower_item.clone(): detail.lower_limit,
+            detail.higher_item.clone(): detail.higher_limit,
+        });
+        period["cur"] = json!(cur);
+        period["len"] = json!(PERIOD_CYCLE_LEN);
+    }
+    if cycle_wrapped {
+        // 派驻周期刷新：周期清理记录重置（best/hardBest 等历史进度保留）。
+        if let Some(towers) = root["outer"]["towers"].as_object_mut() {
+            for record in towers.values_mut() {
+                if record.get("reward").map(Value::is_array).unwrap_or(false) {
+                    record["reward"] = json!([]);
+                }
+            }
+        }
+    }
+}
+
+/// 一个关卡（`levels[levelId]`）的作战报酬展示条目。
+#[derive(Debug, Clone)]
+struct LevelDrop {
+    item_id: String,
+    min: i64,
+    max: i64,
+}
+
+/// 读 `levels[levelId].DropInfo.DisplayDropInfo`（字典 entry 的 Key/Value 两列）。
+fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
+    let Some(package) = package else {
+        return Vec::new();
+    };
+    let Some(level) = package.record(TOWER_TABLE, LEVELS, level_id) else {
+        return Vec::new();
+    };
+    let Some(drop_info) = level.table("DropInfo") else {
+        return Vec::new();
+    };
+    let Some(list) = drop_info.list("DisplayDropInfo") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else {
+            continue;
+        };
+        let Some(value) = entry.table("Value") else {
+            continue;
+        };
+        let item_id = value
+            .str("ItemId")
+            .or_else(|| entry.str("Key"))
+            .unwrap_or_default()
+            .to_string();
+        if item_id.is_empty() {
+            continue;
+        }
+        let min = value.i64("MinCount").unwrap_or(0).max(0);
+        let max = value.i64("MaxCount").unwrap_or(min).max(min);
+        out.push(LevelDrop {
+            item_id,
+            min,
+            max,
+        });
+    }
+    out
+}
+
+/// 任务酬劳统计（`tower.current.reward`）的当前值 `(low, high)`。
+fn current_tally(root: &Value) -> (i64, i64) {
+    (
+        at_i64(&root["current"]["reward"], "low").max(0),
+        at_i64(&root["current"]["reward"], "high").max(0),
+    )
+}
+
+/// 把一层的作战报酬并入任务酬劳统计，返回本层的 drop 明细（受本周期额度上限截断）。
+///
+/// 官方数据里每层 `MinCount == MaxCount`（逐层值与 `RewardInfoList` 完全一致），
+/// 因此取 `MinCount` 即可；区间非空时按 `MinCount` 取保守下界（见 docs/research/tower-spec.md）。
+fn accumulate_level_drops(
+    root: &mut Value,
+    package: Option<&Package>,
+    level_id: &str,
+) -> Vec<TallyDrop> {
+    let detail = detail_const(package);
+    let (mut low, mut high) = current_tally(root);
+    let mut out = Vec::new();
+    for entry in level_drops(package, level_id) {
+        let mut drop = TallyDrop {
+            item_id: entry.item_id.clone(),
+            ..Default::default()
+        };
+        // 官方数据 `MinCount == MaxCount`（逐层值与 `RewardInfoList` 完全一致），取 MinCount；
+        // 若将来出现区间，保守取下界（不臆造概率），MinCount 缺失时才退回 MaxCount。
+        let gain = if entry.min > 0 { entry.min } else { entry.max };
+        if entry.item_id == detail.lower_item {
+            drop.before = low;
+            low = (low + gain).min(detail.lower_limit);
+            drop.after = low;
+            drop.max = low >= detail.lower_limit;
+        } else if entry.item_id == detail.higher_item {
+            drop.before = high;
+            high = (high + gain).min(detail.higher_limit);
+            drop.after = high;
+            drop.max = high >= detail.higher_limit;
+        } else {
+            // 数据里目前只有两种数据增补物品；其它物品（未来新增）不计入任务酬劳统计。
+            drop.before = 0;
+            drop.after = 0;
+            continue;
+        }
+        out.push(drop);
+    }
+    let reward = &mut root["current"]["reward"];
+    reward["low"] = json!(low);
+    reward["high"] = json!(high);
+    out
+}
+
+/// 结算任务酬劳统计：按本周期剩余额度入库（超出部分作废），清空统计，返回实发物品。
+fn settle_tally(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    root: &mut Value,
+    now: i64,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let detail = detail_const(package);
+    let (low, high) = current_tally(root);
+    if low == 0 && high == 0 {
+        return Ok(Vec::new());
+    }
+    let low_left = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
+    let high_left = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
+    let take_low = low.min(low_left);
+    let take_high = high.min(high_left);
+    root["season"]["period"]["items"][&detail.lower_item] = json!(low_left - take_low);
+    root["season"]["period"]["items"][&detail.higher_item] = json!(high_left - take_high);
+    root["current"]["reward"] = json!({ "high": 0, "low": 0 });
+    let mut granted = Vec::new();
+    if take_low > 0 {
+        grant(state, now, &detail.lower_item, "MATERIAL", take_low)?;
+        granted.push(GrantedItem {
+            id: detail.lower_item.clone(),
+            count: take_low,
+            ty: "MATERIAL".to_string(),
+        });
+    }
+    if take_high > 0 {
+        grant(state, now, &detail.higher_item, "MATERIAL", take_high)?;
+        granted.push(GrantedItem {
+            id: detail.higher_item.clone(),
+            count: take_high,
+            ty: "MATERIAL".to_string(),
+        });
+    }
+    Ok(granted)
+}
+/// 扫荡（常态事务代理卡）跳过整塔作战时的作战报酬：逐层按 `MinCount` 累加，按当期额度入库。
+///
+/// 语义依据 prts.wiki：代理卡「跳过作战并立即结算相应报酬」，因此不再进任务酬劳统计，
+/// 而是直接受本周期「可入库额度」约束后入账；每层的取值口径与正常作战一致（下界）。
+///
+/// 只计算并返回实发条目（不直接入库）：调用方与周期清理记录一起 grant，避免重复发放。
+fn sweep_tally(
+    package: Option<&Package>,
+    root: &mut Value,
+    tower_id: &str,
+    is_hard: bool,
+) -> Vec<GrantedItem> {
+    let detail = detail_const(package);
+    let mut low = 0i64;
+    let mut high = 0i64;
+    for level_id in tower_levels(package, tower_id, is_hard) {
+        for entry in level_drops(package, &level_id) {
+            let gain = if entry.min > 0 { entry.min } else { entry.max };
+            if entry.item_id == detail.lower_item {
+                low += gain;
+            } else if entry.item_id == detail.higher_item {
+                high += gain;
+            }
+        }
+    }
+    let low_left = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
+    let high_left = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
+    let take_low = low.min(low_left);
+    let take_high = high.min(high_left);
+    root["season"]["period"]["items"][&detail.lower_item] = json!(low_left - take_low);
+    root["season"]["period"]["items"][&detail.higher_item] = json!(high_left - take_high);
+    let mut granted = Vec::new();
+    if take_low > 0 {
+        granted.push(GrantedItem {
+            id: detail.lower_item.clone(),
+            count: take_low,
+            ty: "MATERIAL".to_string(),
+        });
+    }
+    if take_high > 0 {
+        granted.push(GrantedItem {
+            id: detail.higher_item.clone(),
+            count: take_high,
+            ty: "MATERIAL".to_string(),
+        });
+    }
+    granted
+}
 fn mission_ids_of_group(package: Option<&Package>, season_id: &str) -> Vec<String> {
     let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, MISSION_GROUP, season_id)) else {
         return Vec::new();
@@ -502,6 +836,20 @@ fn store_tower(state: &mut PlayerState, root: Value) -> Result<bool, RuleError> 
     Ok(state.set_value(&["tower"], root)?)
 }
 
+/// syncData 周期刷新：跨奖励周期重置可入库额度、跨派驻周期清空周期清理记录。
+///
+/// 与 `refresh_monthly_shop` / `credit_shop_refresh_daily` 同属「读档后按时间补齐」，
+/// 在 syncData 的 live 与 WAL 重放两条路径上都要调用（否则离线跨期后额度不刷新）。
+pub fn refresh_period(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let mut root = read_tower(state);
+    ensure_period(package, &mut root, now);
+    store_tower(state, root)
+}
+
 fn at_i64(value: &Value, key: &str) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
@@ -591,6 +939,7 @@ pub fn create_game(
     now: i64,
 ) -> Result<bool, RuleError> {
     let mut root = read_tower(state);
+    ensure_period(package, &mut root, now);
     if current_state(&root) != STATE_NONE {
         return Err(RuleError::bad_request(
             "已有进行中的保全派驻对局，请先结算",
@@ -855,9 +1204,24 @@ fn apply_battle_result(
         ..Default::default()
     };
     let tower_id = at_str(&root["current"]["status"], "tower").to_string();
+    let is_hard = at_bool(&root["current"]["status"], "isHard");
+    let (tally_low_before, tally_high_before) = current_tally(&root);
     let mut finished_tower = false;
     if passed {
         let layer_count = layer.len();
+        // 层作战报酬先记入「任务酬劳统计」（settleGame 时按周期剩余额度入库）。
+        out.drop = accumulate_level_drops(&mut root, package, &stage_id);
+        let (tally_low_after, tally_high_after) = current_tally(&root);
+        out.reward = SweepReward {
+            low_from: tally_low_before,
+            low_to: tally_low_after,
+            high_from: tally_high_before,
+            high_to: tally_high_after,
+        };
+        // 新纪录：本局已通关层数（坐标递增）超过该塔历史 best/hardBest。
+        let best_field = if is_hard { "hardBest" } else { "best" };
+        let best_before = at_i64(&root["outer"]["towers"][&tower_id], best_field);
+        out.is_new_record = (coord as i64 + 1) > best_before;
         root["current"]["layer"][coord]["pass"] = json!(1);
         if layer_count >= 3 && coord == 2 {
             root["current"]["status"]["state"] = json!("SUB_GOD_CARD_RECRUIT");
@@ -873,6 +1237,15 @@ fn apply_battle_result(
         root["current"]["halftime"]["count"] = json!(rounds);
         let candidate = build_recruit_candidate(state, package, &root["current"]["cards"], seed);
         root["current"]["halftime"]["candidate"] = candidate;
+    }
+    if !passed {
+        // 未通关：统计不变，reward 的 from/to 相同（客户端据此显示 0 增量）。
+        out.reward = SweepReward {
+            low_from: tally_low_before,
+            low_to: tally_low_before,
+            high_from: tally_high_before,
+            high_to: tally_high_before,
+        };
     }
     let failures = ext_get(state, &["tower", RUN_FAILURES])
         .and_then(|value| value.as_i64())
@@ -1120,6 +1493,7 @@ pub fn settle_game(
     now: i64,
 ) -> Result<TowerSettleOutcome, RuleError> {
     let mut root = read_tower(state);
+    ensure_period(package, &mut root, now);
     let tower = at_str(&root["current"]["status"], "tower").to_string();
     let is_hard = at_bool(&root["current"]["status"], "isHard");
     let god_card = at_str(&root["current"]["godCard"], "id").to_string();
@@ -1145,9 +1519,9 @@ pub fn settle_game(
         granted: Vec::new(),
     };
     if !tower.is_empty() && cleared > 0 {
-        // 层首通奖（8 档 token，持有上限 60/24）
+        // 周期清理记录（8 档 token，不计入奖励周期可入库额度）
         let mut rec = outer_tower_record(&mut root, &tower);
-        let granted = claim_layer_rewards(state, package, &mut rec, &passed_layers, is_hard);
+        let granted = claim_layer_rewards(package, &mut rec, &passed_layers, is_hard);
         // 普通/应急进度分开记：应急模式通关不抬高普通 best（与官服一致）。
         if is_hard {
             rec["hardBest"] = json!(at_i64(&rec, "hardBest").max(cleared));
@@ -1223,6 +1597,9 @@ pub fn settle_game(
         }
         outcome.granted = granted;
     }
+    // 任务酬劳统计入库（受当期奖励周期剩余额度限制，超出部分作废；prts.wiki 保全派驻）。
+    let mut tally_granted = settle_tally(state, package, &mut root, now)?;
+    outcome.granted.append(&mut tally_granted);
     // 无论成败都清空对局（参考实现语义：layer/cards/godCard/halftime/trap 全空）。
     root["current"] = empty_current();
     store_tower(state, root)?;
@@ -1238,6 +1615,7 @@ pub fn layer_reward(
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut root = read_tower(state);
+    ensure_period(package, &mut root, now);
     let run_tower = at_str(&root["current"]["status"], "tower").to_string();
     let tower_id = tower
         .map(str::trim)
@@ -1293,7 +1671,7 @@ pub fn layer_reward(
     allowed.sort_unstable();
     allowed.dedup();
     let mut rec = outer_tower_record(&mut root, &tower_id);
-    let granted = claim_layer_rewards(state, package, &mut rec, &allowed, is_hard);
+    let granted = claim_layer_rewards(package, &mut rec, &allowed, is_hard);
     if let Some(slot) = outer_towers_mut(&mut root).get_mut(&tower_id) {
         *slot = rec;
     }
@@ -1312,6 +1690,7 @@ pub fn season_mission_award(
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut root = read_tower(state);
+    ensure_period(package, &mut root, now);
     ensure_season_missions(package, &mut root["season"], now);
     let wanted: Vec<String> = match mission_ids {
         Some(ids) if !ids.is_empty() => ids.to_vec(),
@@ -1351,6 +1730,7 @@ pub fn sweep_game(
     now: i64,
 ) -> Result<TowerSweepOutcome, RuleError> {
     let mut root = read_tower(state);
+    ensure_period(package, &mut root, now);
     let run_tower = at_str(&root["current"]["status"], "tower").to_string();
     let tower_id = tower
         .map(str::trim)
@@ -1387,15 +1767,17 @@ pub fn sweep_game(
     }
     let low_before = state.inventory_count(&detail.lower_item);
     let high_before = state.inventory_count(&detail.higher_item);
-    let level_count = tower_levels(package, &tower_id, false).len() as i64;
+    // 代理卡（常态事务）：跳过作战并立即结算相应报酬，受当期可入库额度限制。
+    let skipped = sweep_tally(package, &mut root, &tower_id, hard);
+    let level_count = tower_levels(package, &tower_id, hard).len() as i64;
     let layers: Vec<i64> = (1..=level_count).collect();
     let mut rec = outer_tower_record(&mut root, &tower_id);
-    let granted = claim_layer_rewards(state, package, &mut rec, &layers, hard);
+    let granted = claim_layer_rewards(package, &mut rec, &layers, hard);
     let best = at_i64(&rec, "best");
     if let Some(slot) = outer_towers_mut(&mut root).get_mut(&tower_id) {
         *slot = rec;
     }
-    for item in &granted {
+    for item in granted.iter().chain(skipped.iter()) {
         grant(state, now, &item.id, &item.ty, item.count)?;
     }
     store_tower(state, root)?;
@@ -1419,19 +1801,18 @@ pub fn sweep_game(
 // 内部：层奖励 / 赛季任务 / 招募候选
 // ---------------------------------------------------------------------------
 
-/// 领取给定层号的首通奖励：写 `outer.towers[tower].reward[]` 幂等标记，返回实发物品。
+/// 领取给定层号的「周期清理记录」奖励：写 `outer.towers[tower].reward[]` 幂等标记，返回实发物品。
 ///
-/// 与参考实现一致：已领层仍跳过；达到持有上限（60/24）时仍标记已领但实发 0（§3.1）。
+/// 与参考实现的差异（切片 106）：参考实现按库存 60/24 封顶，但 prts.wiki 明确
+/// 「周期清理记录奖励……不计入当前周期奖励报酬计数」，因此这里不再封顶；
+/// 幂等标记在派驻周期刷新时由 [`ensure_period`] 清空，可重新挑战并重新获得。
 fn claim_layer_rewards(
-    state: &mut PlayerState,
     package: Option<&Package>,
     rec: &mut Value,
     layers: &[i64],
     is_hard: bool,
 ) -> Vec<GrantedItem> {
     let detail = detail_const(package);
-    let mut low_cap = (detail.lower_limit - state.inventory_count(&detail.lower_item)).max(0);
-    let mut high_cap = (detail.higher_limit - state.inventory_count(&detail.higher_item)).max(0);
     let mut claimed: Vec<i64> = rec
         .get("reward")
         .and_then(Value::as_array)
@@ -1447,12 +1828,8 @@ fn claim_layer_rewards(
             continue;
         };
         claimed.push(*sort);
-        let take_low = row_low.min(low_cap);
-        low_cap -= take_low;
-        low += take_low;
-        let take_high = row_high.min(high_cap);
-        high_cap -= take_high;
-        high += take_high;
+        low += row_low;
+        high += row_high;
     }
     claimed.sort_unstable();
     claimed.dedup();

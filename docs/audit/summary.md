@@ -8,11 +8,11 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| battle（战斗/关卡/危机/活动） | 76 | 33 | 25 | 9 | 1 | 8 |
-| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 25 | 16 | 13 | 9 | 3 |
+| battle（战斗/关卡/危机/活动） | 76 | 35 | 28 | 4 | 1 | 8 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
-| session（账号/社交/邮件/邀请/名片） | 58 | 24 | 29 | 3 | 0 | 2 |
-| **合计** | **267** | **129** | **80** | **33** | **10** | **15** |
+| session（账号/社交/邮件/邀请/名片） | 58 | 25 | 29 | 2 | 0 | 2 |
+| **合计** | **267** | **135** | **83** | **24** | **10** | **15** |
 
 （267 含 4 条跨模块重复判定；未覆盖的 43 条见第五节。）
 
@@ -280,6 +280,21 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   `status.diamondShard` 与 `consumable.ap_supply_lt_80`、同日二次空）、B 10（昵称码 2/1/3 且卡不动、非改名卡 400、合法改名 result0 + 扣卡、无卡 400）、
   C 6（kill -9 重启不重复消耗/不发钱、stderr 0）、D 3（过期月卡订阅奖励为空、签到奖励仍发）。延迟 checkIn 0.54/2.61ms、useRenameCard(非法) 0.46/0.61ms；
   契约 310/348/309/348、全仓 build 0 warning。
+## 四之二十三、第一百零六切片已修（保全派驻报酬周期 / tally / 扫荡入库，battle DEV #7/#8）
+
+- 审计 battle DEV #7：`/tower/battleFinish` 的 `drop` 恒 `[]`、`isNewRecord` 恒 false、`reward` 不回；DEV #8：`/tower/sweepGame` 不把扫荡报酬入库。
+  两者共同缺口是 `climb_tower_table.DetailConst` 的「派驻周期 + 报酬存放上限」语义，参考实现完全未实现（tower-spec R9/R14/R17）。
+- 语义：`season.period` = 本月 16 日 04:00（+8）起、共 4 个周期；`cur = cycles_since(season.start) % 4 + 1`，`items = {mod_update_token_1:60, mod_update_token_2:24}`，
+  换期重置 `items`，`cur` 4→1 回绕才清 `outer.towers[*].reward[]`（`best/hardBest` 保留）。层报酬取 `levels[layerId].DropInfo.DisplayDropInfo`，
+  逐层累加进 `current.reward`，`battleFinish` 回 `drop[{itemId,before,after,max}]`（层内累计值）与 `reward` 区间、`isNewRecord=(coord+1)>best/hardBest`；
+  `settleGame` 按本期剩余额度把 tally 入库（首通奖另发、不共用额度），`sweepGame` 逐层累加同一份 drops 后按额度入库。
+- 实现：`crates/dtnext-rules/src/tower.rs` 新增 `period_start/period_end/cycles_since`（Hinnant 日期换算）、`ensure_period`、`level_drops`/`accumulate_level_drops`、
+  `settle_tally`/`sweep_tally`（后者纯计算，避免与调用方双发）、`TallyDrop`；`claim_layer_rewards` 去掉 60/24 库存封顶；新增 `refresh_period` 挂 `syncData` 与 WAL 重放；
+  `contracts/endpoints.json` 的 `tower/battleFinish` 响应布局补 `reward/offer/show`；WAL payload 的 `trap` 改存 `[[id,alias],...]`（原先存对象、重放解析恒空）。
+- 验证：真实存档 + 冻结 1760000000（season_9 第 2 期，`termTs=1760558399/items 60/24/cur 2`）125 项断言全绿（A 111 六层 drop 累计 20/10 + settle 429/202 + 三次 sweep；
+  B 8 额度截断只发 5/3；C 6 周期刷新（4→2 与首期都判为派驻周期回绕并清周期清理记录、`best` 保留）；kill -9 重启 stderr 0；syncData 22.69/25.85ms、sweepGame 0.54/1.14ms。
+- 计数校正：按 §二 逐行重算后 battle 为 **35/28/4/1/8**（本次 DEV 6→4、OK 33→35；表头原有的 WEAK/DEV 偏差一并校正），economy 为 **28/16/10/9/3**（第一百零三/一百零四切片改表未同步表头），
+  总览合计 **135/83/24/10/15 = 267**。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

@@ -4557,6 +4557,11 @@ impl ShardWorker {
             if let Err(err) = dtnext_rules::refresh_medals(&mut player.player, package, ts) {
                 tracing::warn!(uid, error = %err, "refresh medals on syncData failed");
             }
+            if let Err(err) =
+                dtnext_rules::tower_refresh_period(&mut player.player, Some(package), ts)
+            {
+                tracing::warn!(uid, error = %err, "refresh tower reward period on syncData failed");
+            }
         }
         Ok(player.sync_data_response(ts, accept_gzip))
     }
@@ -6709,8 +6714,12 @@ impl ShardWorker {
             .map_err(ShardError::from)?
         };
         if !outcome.decrypt_failed {
-            let trap: Vec<serde_json::Value> =
-                outcome.trap.iter().map(dtnext_rules::TrapInfo::to_json).collect();
+            // WAL 只记解密结论：trap 存 [id, alias] 对；drop/reward/isNewRecord 由同种子重放重现。
+            let trap: Vec<serde_json::Value> = outcome
+                .trap
+                .iter()
+                .map(|trap| serde_json::json!([trap.id, trap.alias]))
+                .collect();
             let payload = serde_json::to_vec(&serde_json::json!({
                 "completeState": outcome.complete_state,
                 "trap": trap,
@@ -6732,11 +6741,24 @@ impl ShardWorker {
                 .collect::<Vec<_>>(),
         )
         .map_err(|err| ShardError::internal(err.to_string()))?;
+        let drop_json = serde_json::to_vec(
+            &outcome
+                .drop
+                .iter()
+                .map(dtnext_rules::TallyDrop::to_json)
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|err| ShardError::internal(err.to_string()))?;
+        let reward_json = serde_json::to_vec(&outcome.reward.to_json())
+            .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.tower_part(uid);
         Self::tower_bytes(response::tower_battle_finish_body(
-            b"[]",
-            false,
+            &drop_json,
+            outcome.is_new_record,
             &trap_json,
+            &reward_json,
+            b"[]",
+            b"\"\"",
             part.as_bytes(),
         ))
     }
@@ -11270,6 +11292,16 @@ fn apply_record(
                         uid = %record.uid,
                         error = %err,
                         "replay refresh medals failed"
+                    );
+                }
+                if let Err(err) =
+                    dtnext_rules::tower_refresh_period(state, Some(package), record.ts)
+                {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay refresh tower reward period failed"
                     );
                 }
             }

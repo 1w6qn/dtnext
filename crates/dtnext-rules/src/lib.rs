@@ -131,9 +131,10 @@ pub use vec_break::{
 };
 pub use tower::{
     battle_finish, battle_finish_replay, battle_start, choose_sub_god_card, create_game, init_card,
-    init_game, init_god_card, layer_reward, login_time_of, recruit, season_mission_award,
-    settle_game, sweep_game, tower_seed, BattleFinishOutcome, SweepReward, TowerSettleOutcome,
-    TowerSlot, TowerSweepOutcome, TrapInfo,
+    init_game, init_god_card, layer_reward, login_time_of, recruit, refresh_period as
+    tower_refresh_period,
+    season_mission_award, settle_game, sweep_game, tower_seed, BattleFinishOutcome, SweepReward,
+    TallyDrop, TowerSettleOutcome, TowerSlot, TowerSweepOutcome, TrapInfo,
 };
 pub use training_ground::{
     battle_finish as training_ground_battle_finish,

@@ -1979,6 +1979,38 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release，回环 HTTP，40 次）：checkIn p50 0.54 / p95 2.61ms（92B，同日重复路径）、useRenameCard(非法昵称) 0.46 / 0.61ms（59B）。
   - 取舍：`MonthlySubItem` 取覆盖 now 的单档（官方同一时刻只有一档生效；参考实现硬编码下标 1 只是碰巧命中当前档）；改名卡只认
     `RENAMING_CARD`/`_2`，其他物品走 useItem 语义；昵称结果码判定顺序与参考实现一致（后者覆盖前者：超长且含特殊字符 → 2）。
+- 第一百零六切片：保全派驻报酬周期 / 报酬 tally / 扫荡入库（battle DEV #7/#8）
+  - 动机：审计 battle DEV #7（`/tower/battleFinish` 的 `drop` 恒空、`isNewRecord` 恒 false、`reward` 未回）与 DEV #8
+    （`/tower/sweepGame` 不把扫荡报酬入库、`itemId` 缺省免费扫）；两者共同缺口是 `climb_tower_table.DetailConst` 的
+    「派驻周期 + 报酬存放上限」语义——参考实现完全没实现（tower-spec R9/R14/R17），只能按内容包 + 客户端契约重建。
+  - 数据与语义：赛季表的 `period` 是「本月 16 日 04:00（+8）起、共 4 个周期」的窗口，`DetailConst` 给每期 `LowerItemId`/`HigherItemId`
+    （`mod_update_token_1`/`_2`）与上限 60/24、`SweepCostCount=2`；层表 `levels[layerId].DropInfo.DisplayDropInfo` 是每层代理卡
+    报酬（`tower_n_07` 六层累计 20/10），战斗时累加进 `current.reward`、结算时按本期剩余额度入库；跨周期换期时
+    `season.period.termTs/cur/items` 重置，`cur` 回绕（4→1）才清 `outer.towers[*].reward[]`（已领层记录按周期作废）。
+    `battleFinish` 按 `completeState` 通关回 `drop[{itemId,before,after,max}]`（before/after 是层内累计，不是库存）、
+    `isNewRecord=(coord+1)>best/hardBest`、`reward{low,high}.{from,to}`；`sweepGame` 逐层累加同一份 drops 后按额度入库。
+  - 实现：`crates/dtnext-rules/src/tower.rs` 新增周期函数（`period_start/period_end/cycles_since`，Hinnant `civil_from_days`/`days_from_civil`，
+    常量 `PERIOD_CYCLE_LEN=4/PERIOD_REFRESH_DAY=16/PERIOD_REFRESH_HOUR=4/LOCAL_TZ_OFFSET=8h`）与 `ensure_period`（读档补齐 termTs/items/cur/len，
+    回绕时清层领奖记录）、`level_drops`/`accumulate_level_drops`（读 `DropInfo.DisplayDropInfo` 的 ItemId/MinCount/MaxCount，min>0 取 min）、
+    `settle_tally`（结算时按本期剩余额度截断后 `grant`）与 `sweep_tally`（**纯计算**返回实发条目，由 `sweep_game` 与周期清理记录一起 grant，
+    避免双发）；`claim_layer_rewards` 去掉按 60/24 库存封顶（周期清理记录不占本期额度）并改为读 `RewardInfoList` 首通档；
+    `create_game/settle_game/layer_reward/season_mission_award/sweep_game` 都先 `ensure_period`，新增 `pub fn refresh_period`
+    挂到 `syncData` 与 WAL 重放（与 `refresh_monthly_shop` 同为读档补齐）；`battleFinish` 响应补 `reward/offer/show` 字段
+    （`contracts/endpoints.json` 重新生成），WAL payload 的 `trap` 改存 `[[id,alias],...]`（原先存对象、重放解析恒空）。
+  - 验证（真实存档种子 + 冻结 1760000000 落在 `tower_season_9` 第 2 周期，端口 18701 起每用例独立 `log_dir`）：**125 项断言全绿**。
+    A（新档全流程）：`syncData` 周期 `termTs=1760558399`、`items 60/24`、`cur=2/len=4`；`tower_n_07` 六层逐层 `battleFinish` 断言
+    drop 累计 `(2,0)→(5,1)→(8,3)→(12,5)→(16,7)→(20,10)` 与 `isNewRecord` 全 true（L1 数据只有 token1，drop 仅 1 条但 reward 恒两段），
+    中途 RECRUIT/SUB_GOD_CARD_RECRUIT 状态按 `charRecruitTimes` 走完；`settleGame` 后库存 389/182→429/202（首通 20/10 + tally 20/10）、
+    `period.items` 40/14、`current.reward` 清零、`outer.towers.tower_n_07={best:6,reward:[1..6],canSweep:true}`、`hasTowerPass=1`；
+    随后三次 `sweepGame` 依次 +20/+10、+20/+4、+0/+0（额度耗尽）。
+    B（额度截断）：种子 `policy items 5/3 + current.reward 20/10` → settle 只发 5/3、items 归零、二次 settle 无变化。
+    C（周期刷新）：旧 `termTs 1700000000/cur 4` 种子在 frozen 1760000000 下重置为 `1760558399/cur 2`，`cur` 不再增大（4→2 跨了派驻周期边界）→ `reward[]` 清空（`best` 保留）；
+    另一份 frozen 1755291600（season_9 首周期）→ `cur=1`、`termTs=1757966399`、`reward[]` 清空、`best` 保留。
+    D 3：kill -9 后同 WAL 重启 `stderr` 0 字节，库存/周期/`reward[]`/`canSweep` 全部保持。
+  - 延迟（release，回环 HTTP，40 次）：syncData p50 22.69 / p95 25.85ms（含周期刷新）、sweepGame 0.54 / 1.14ms。
+  - 取舍：`DisplayDropInfo` 的 MinCount==MaxCount（数据里报酬是定值），实现取 `min>0?min:max`；`RewardInfoList` 首通奖仍按层发放
+    （与 tally 分开），周期清理记录不占当期 60/24 额度；`sweepGame` 的 `itemId` 缺省不扣扫荡费保留「代理卡」语义（与官方商品体系
+    无对应卡池，审计原判定即如此）；`current.reward` 是官服没有的键但客户端 battleFinish 的 `reward` 语义需要它，继续保留在 dnExt 之外的 tower 分区。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

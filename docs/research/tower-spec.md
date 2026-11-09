@@ -435,6 +435,37 @@ END --settleGame--> NONE（current 全清）
 - **确定性**：招募候选用 ctx.rng + 固定排序（instId 数值序）；候选/seed 入 WAL；赛季判定用 ctx.now；事件 outbox 与命令同事务（design.md §9.1）。
 - **测试约束**：仓库禁止自动化测试（用户要求）；用 `examples/` 探针（如 `tmp_tower_probe.rs`）与手工/真机冒烟验证替代，重点覆盖 §6.2 未验证项。
 
+## 8. 本仓实现现状（第一百零六切片，2026-11）
+
+§1–§7 是调研期（参考实现视角）的记录；本节登记本仓已经落地的语义与仍然不确定的点，避免后续把「参考实现没做」误当成「本仓没做」。
+
+### 8.1 奖励周期（对应 R9/R17）
+
+- `season.period` = 「本月 16 日 04:00（UTC+8）起、共 4 个周期」的窗口：`PERIOD_CYCLE_LEN=4`、`PERIOD_REFRESH_DAY=16`、`PERIOD_REFRESH_HOUR=4`、`LOCAL_TZ_OFFSET=8h`，日期换算用 Hinnant `civil_from_days`/`days_from_civil`（`crates/dtnext-rules/src/tower.rs` 的 `period_start/period_end/cycles_since`）。
+- `cur = cycles_since(season.start) % 4 + 1`；`termTs = period_end(start)`；`items = {LowerItemId: LowerItemLimit, HigherItemId: HigherItemLimit}`（`DetailConst`：`mod_update_token_1/60`、`mod_update_token_2/24`）。
+- `ensure_period` 在读档时补齐：`termTs`/`cur`/`items`/`len` 任一不符即重写 `items`；同一派驻周期内 `cur` 每月严格 +1，`termTs` 变化且 `cur` 不再增大（含跳过整期后 4→2/3）即判为跨派驻周期，清 `outer.towers[*].reward[]`（层领奖记录按周期作废，`best/hardBest` 保留）。挂载点：`createGame/settleGame/layerReward/seasonMissonsAward/sweepGame` + `syncData`/WAL 重放的 `refresh_period`。
+- 冻结 1760000000 实测：season_9 第 2 周期，`termTs=1760558399`、`items 60/24`、`cur=2/len=4`。
+
+### 8.2 报酬 tally 与 battleFinish（对应 R14）
+
+- 层报酬来自 `levels[layerId].DropInfo.DisplayDropInfo`（`ItemId`/`MinCount`/`MaxCount`，另可回退 `Key` 作 ItemId）；官方数据 `MinCount==MaxCount`，实现取 `min>0?min:max`。
+- 通关后逐层累加进 `current.reward{low,high}`（`mod_update_token_1`→low、`_2`→high，按 `DetailConst` 限额封顶），响应回 `drop[{itemId,before,after,max}]`——`before/after` 是**层内累计值**，不是库存；`reward{low,high}.{from,to}` 为同一份累计区间；`isNewRecord=(coord+1)>best/hardBest`；`trap` 已解析，`offer/show` 仍恒空。
+- `tower_n_07` 六层累计 20/10（L1 只有 token1，drop 仅 1 条但 reward 仍两段）。
+
+### 8.3 settle / sweep 入库（对应 R7/R6/R22）
+
+- `settleGame`：`RewardInfoList` 首通奖按层另发（幂等标记 `outer.towers[*].reward[]`），累计 tally 按本期 `items` 剩余额度截断后入库，然后清 `current.reward`——**两条路径不共用额度**；`claim_layer_rewards` 不再按 60/24 库存封顶（周期清理记录不占本期额度）。
+- `sweepGame`：逐层累加同一份 `DisplayDropInfo` 后按额度入库；`sweep_tally` 是纯计算（返回实发条目，由 `sweep_game` 与周期清理记录一起 `grant`），避免 settle 后首次 sweep 双发。
+- 额度耗尽后 sweep 仍成功但实发 0（`from==to`），与参考实现「区间由库存算」外观一致。
+
+### 8.4 仍不确定 / 有意保留
+
+- **周期假设**：4 期一循环、16 日 04:00 换期、回绕才清层记录，均来自 `DetailConst`/赛季表结构推断（R9 的 `recordNoResetStartTime` 未使用）；官方是否真在这个边界清层记录无法从离线包确认。
+- `itemId` 缺省不扣扫荡费保留「代理卡」语义（R7）：官方内容包没有对应代理卡物品，这是唯一自洽解释，非漏实现。
+- `DetailConst` 其余字段仍未消费：`SweepStartTime`（1733364000，早于所有测试时钟）、`unlockLevelId`、`assistCharLimit`、`curseCards`、`replicatedTowers`。
+- `battleFinish.offer/show` 恒空、`battleStart` 不返回 `DefaultStartBattleResponse`（R14 剩余项）；客户端不消费，待真机抓包确认。
+- 验证口径：真实存档 + 冻结 1760000000 + 125 项断言（详细清单见 `docs/perf/2026-11-04-m2-building-sync.md` 第一百零六切片）。
+
 ---
 
 附：本文件依据的参考实现文件清单：`app/game/modules/tower/{routes,tower,tower-game,tower-reward,tower-settle,tower.schema,public}.ts`、`app/game/kernel/{playerdata,player-status,battle-model}.ts`、`kernel/http/common.ts`、`app/game/kernel/inventory*.ts`、`app/core/utils/{crypt,delta,random,time}.ts`、`app/game/app.ts`、`app/game/excel/types-playerdata.ts`、`data/excel/climb_tower_table.json`；客户端 `reference/com.hypergryph.arknights_2.7.71.cs`；仓库 `docs/data/{01-tables,02b-save-shape,03-protocol}.md`、`docs/design.md`、`crates/dtnext-{contract,data,rules}`。
