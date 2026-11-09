@@ -55,6 +55,10 @@ pub const STAGES_CONTAINER: &str = "Stages";
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// 关卡解锁条件完成度枚举名（StageData.UnlockCondition[].CompleteState）。
 pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
+/// 关卡开局条件容器（`stage_table.StageStartConds`：stageId → requireChars/excludeAssists/isNotPass）。
+pub const STAGE_START_CONDS_CONTAINER: &str = "StageStartConds";
+/// 理智保护期容器（`stage_table.ApProtectZoneInfo`：zoneId → timeRanges）。
+pub const AP_PROTECT_ZONE_CONTAINER: &str = "ApProtectZoneInfo";
 /// 无体力/练习关标记：id 含其一即不给免理智次数（参考实现 defaultStageState 规则）。
 const NO_COST_MARKERS: [&str; 3] = ["#f#", "hard_", "tr_"];
 /// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
@@ -102,6 +106,8 @@ pub struct StandardBattleStage {
     pub pass_favor: i64,
     pub complete_favor: i64,
     pub practice_ticket_cost: i64,
+    /// 推荐战力（`StageData.DangerLevel`，如 "精英2 LV.30"；"-" 表示无提示）。
+    pub danger_level: String,
     pub first_rewards: Vec<RewardBundle>,
     /// 关卡解锁条件（StageData.UnlockCondition：{StageId, CompleteState} 列表）：
     /// 要求 dungeon.stages[stageId].state >= completeState 才能开战。
@@ -345,6 +351,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             pass_favor: 0,
             complete_favor: 0,
             practice_ticket_cost: 0,
+            danger_level: String::new(),
             first_rewards: Vec::new(),
             unlock_conditions: Vec::new(),
         });
@@ -358,6 +365,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
     let pass_favor = record.i64("PassFavor").unwrap_or(ap_cost).max(0);
     let complete_favor = record.i64("CompleteFavor").unwrap_or(ap_cost).max(0);
     let practice_ticket_cost = record.i64("PracticeTicketCost").unwrap_or(1).max(0);
+    let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
     if let Some(drop_info) = record.table("StageDropInfo") {
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
@@ -409,6 +417,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         pass_favor,
         complete_favor,
         practice_ticket_cost,
+        danger_level,
         first_rewards,
         unlock_conditions,
     })
@@ -430,6 +439,130 @@ fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
     }
 }
 
+/// 关卡开局条件（stage_table.StageStartConds 的一条）。
+///
+/// 数据形状：requireChars:[{charId,evolvePhase}]、excludeAssists:[charId]、isNotPass，
+/// 例如 8-16 / 14-19 要求编队里带「精英二阿米娅」。excludeAssists 由「编队槽位只引用本玩家
+/// troop.chars 实例」（助战走 assistFriend 独立字段）天然满足。isNotPass 按「仅在关卡未通关时
+/// 校验」理解（本数据里 4 条全为 true；未在真机验证，但要求的干员是精英化不可逆的阿米娅，
+/// 已通关存档必然仍满足，对官服行为零差异）。
+#[derive(Debug, Clone, Default)]
+struct StageStartCond {
+    require_chars: Vec<(String, i64)>,
+    is_not_pass: bool,
+}
+
+/// 读一关的开局条件；无 requireChars 返回 None。
+fn stage_start_cond(package: &Package, stage_id: &str) -> Option<StageStartCond> {
+    let record = package.record(STAGE_TABLE, STAGE_START_CONDS_CONTAINER, stage_id)?;
+    let mut require_chars = Vec::new();
+    if let Some(list) = record.list("RequireChars") {
+        for index in 0..list.len() {
+            let Some(entry) = list.table(index) else {
+                continue;
+            };
+            let Some(char_id) = entry.str("CharId") else {
+                continue;
+            };
+            if char_id.trim().is_empty() {
+                continue;
+            }
+            let phase = entry.i64("EvolvePhase").unwrap_or(0).max(0);
+            require_chars.push((char_id.to_string(), phase));
+        }
+    }
+    if require_chars.is_empty() {
+        return None;
+    }
+    Some(StageStartCond {
+        require_chars,
+        is_not_pass: record.bool("IsNotPass").unwrap_or(false),
+    })
+}
+
+/// 编队槽位 → (charId, evolvePhase, level)；槽位为空或 charInstId 不在 troop.chars 时跳过。
+///
+/// 客户端 wire 是 squad: {slots: [{charInstId, ...} | null]}（battleStart 请求体）。
+fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
+    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for slot in slots {
+        let Some(inst) = slot.get("charInstId").and_then(Value::as_i64) else {
+            continue;
+        };
+        let key = inst.to_string();
+        let Some(entry) = state.get(&["troop", "chars", key.as_str()]) else {
+            continue;
+        };
+        let Some(char_id) = entry.get("charId").and_then(Value::as_str) else {
+            continue;
+        };
+        let phase = entry
+            .get("evolvePhase")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let level = entry.get("level").and_then(Value::as_i64).unwrap_or(0);
+        out.push((char_id.to_string(), phase, level));
+    }
+    out
+}
+
+/// 区域是否处在理智保护期（stage_table.ApProtectZoneInfo[zoneId].timeRanges 覆盖 now）。
+///
+/// 保护期内开战不扣理智，响应 isApProtect=1 / inApProtectPeriod=true。
+fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> bool {
+    if zone_id.trim().is_empty() {
+        return false;
+    }
+    let Some(record) = package.record(STAGE_TABLE, AP_PROTECT_ZONE_CONTAINER, zone_id) else {
+        return false;
+    };
+    let Some(list) = record.list("TimeRanges") else {
+        return false;
+    };
+    (0..list.len())
+        .filter_map(|index| list.table(index))
+        .any(|entry| {
+            let start = entry.i64("StartTs").unwrap_or(0);
+            let end = entry.i64("EndTs").unwrap_or(0);
+            start > 0 && end > 0 && now >= start && now <= end
+        })
+}
+
+/// "精英2 LV.30" → 30（取末尾两位数字，与客户端/参考实现同口径）。
+fn danger_level_number(danger: &str) -> Option<i64> {
+    let tail: String = danger.chars().rev().take(2).collect();
+    let digits: String = tail.chars().rev().collect::<String>().replace('.', "");
+    digits.parse::<i64>().ok()
+}
+
+/// 战力不足提示：DangerLevel 要求「精英1/精英2 + 等级」，编队任一干员不满足就置
+/// notifyPowerScoreNotEnoughIfFailed（只提示，不拒绝开战；参考实现同口径）。
+fn power_score_not_enough(
+    state: &mut PlayerState,
+    stage: &StandardBattleStage,
+    squad: &Value,
+) -> bool {
+    let danger = stage.danger_level.trim();
+    if danger.is_empty() || danger == "-" {
+        return false;
+    }
+    let required_phase = if danger.starts_with("精英2") {
+        2
+    } else if danger.starts_with("精英1") {
+        1
+    } else {
+        return false;
+    };
+    let Some(stage_level) = danger_level_number(danger) else {
+        return false;
+    };
+    squad_char_stats(state, squad)
+        .iter()
+        .any(|(_, phase, level)| *phase < required_phase || *level < stage_level)
+}
 /// 解锁链静态索引（按内容包缓存；一个进程只服务一个内容包，内容包热替换时按指针重建）。
 struct UnlockIndex {
     /// 关卡表顺序的关卡 id。
@@ -870,6 +1003,24 @@ pub fn battle_start(
             return Ok(rejected);
         }
     }
+    // 开局条件（stageStartConds）：如 8-16 / 14-19 要求编队带「精英二阿米娅」。
+    // isNotPass=true 表示只在关卡未通关时校验（见 StageStartCond 注释）。
+    if let Some(cond) = stage_start_cond(package, &stage.stage_id) {
+        let cleared = state
+            .get_i64(&[DUNGEON, "stages", stage.stage_id.as_str(), "state"])
+            .unwrap_or(0);
+        if !(cond.is_not_pass && cleared >= 2) {
+            let stats = squad_char_stats(state, squad);
+            let satisfied = cond.require_chars.iter().all(|(char_id, need)| {
+                stats
+                    .iter()
+                    .any(|(id, phase, _)| id == char_id && phase >= need)
+            });
+            if !satisfied {
+                return Ok(rejected);
+            }
+        }
+    }
     let practice_cost = stage.practice_ticket_cost.max(0);
     if use_practice_ticket && practice_cost > 0 {
         let held = state
@@ -883,7 +1034,10 @@ pub fn battle_start(
         let entry = read_stage_entry(state, &stage.stage_id);
         get_i64_in(&entry, "noCostCnt") == 1
     };
-    let ap_protected = no_cost || stage.ap_cost == 0 || use_practice_ticket;
+    // 理智保护期（apProtectZoneInfo）：新主线开放首两周等窗口内开战不扣理智。
+    let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now);
+    let ap_protected =
+        no_cost || in_ap_protect_period || stage.ap_cost == 0 || use_practice_ticket;
     let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
     if !ap_protected {
         let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
@@ -899,7 +1053,13 @@ pub fn battle_start(
     if stage.ap_cost == 0 || use_practice_ticket {
         ap_fail_return = 0;
     }
-    let is_ap_protect = if no_cost { 1 } else { 0 };
+    // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
+    let is_ap_protect =
+        if (no_cost || in_ap_protect_period) && stage.ap_cost > 0 && !use_practice_ticket {
+            1
+        } else {
+            0
+        };
     let login_time = crate::tower::login_time_of(state);
     apply_start(
         state,
@@ -928,8 +1088,8 @@ pub fn battle_start(
         login_time,
         ap_fail_return,
         is_ap_protect,
-        in_ap_protect_period: false,
-        notify_power_score_not_enough_if_failed: false,
+        in_ap_protect_period,
+        notify_power_score_not_enough_if_failed: power_score_not_enough(state, &stage, squad),
     })
 }
 

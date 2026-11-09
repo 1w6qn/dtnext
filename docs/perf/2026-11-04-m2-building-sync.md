@@ -5895,3 +5895,55 @@ getMetaInfoList 2.51/4.58、listMailBox 2.61/3.13、receiveMail 4.70/5.49。
 5. **相似函数不能用整段字符串替换**：`settle_tally`/`sweep_tally` 块文本 95% 相同，replace 命中了错误目标（删了 settle 的 grant、sweep 没改）；
    改用函数边界锚点（注释行 + 下一个 `fn`）切片重写才可靠。
 
+## 第一百零七切片：battleStart 开局条件 / 理智保护期 / 战力提示（battle DEF #1/#MISSING-2）
+
+**动机**：审计 battle DEF #1 指出 `/quest/battleStart` 只校验 `unlockCondition` 解锁链，内容包 `stage_table.StageStartConds` 与 `ApProtectZoneInfo` 整块未用；
+MISSING-2 指出 `/quest/unlockStageFog` 空操作。前者影响 8-16/14-19 的开局门槛与主线开放期理智，后者需要先确认客户端是否存在可落档字段。
+
+**数据（内容包 `data/pkg/7b477e…` 实测）**：
+
+| 表 | 条数 | 关键字段 |
+| --- | --- | --- |
+| stage_table.Stages | 3658 | ZoneId、DangerLevel、ApCost、ApFailReturn、PracticeTicketCost、UnlockCondition |
+| stage_table.StageStartConds | 4 | RequireChars[{CharId, EvolvePhase}]、ExcludeAssists、IsNotPass |
+| stage_table.ApProtectZoneInfo | 6 | TimeRanges[{StartTs, EndTs}]（main_10~main_14、act2mainss_zone1） |
+| stage_table.StageFogInfo | 24 | 迷雾展示数据（非玩家状态） |
+
+StageStartConds 4 条（`main_08-16`/`main_14-19`/`easy_14-19`/`tough_14-19`）值完全一致：`requireChars=[{char_002_amiya, EvolvePhase=2}]`、
+`excludeAssists=["char_002_amiya"]`、`isNotPass=true`。ApProtectZoneInfo 窗口全部早于冻结 1760000000，保护期验证改用 frozen=1715000000（`main_14` 窗口内）。
+
+**语义与实现**：
+
+| 语义块 | 参考实现（DoctorateTs battle.ts） | 本仓实现（`crates/dtnext-rules/src/battle.rs`） |
+| --- | --- | --- |
+| 开局条件 | 388-419 只读 requireChars，比 `evolvePhase>=need`，忽略 isNotPass/excludeAssists | `stage_start_cond` + `squad_char_stats`；`IsNotPass` 只在 `dungeon.stages[stage].state<2` 时校验（数据全 true，阿米娅精英化不可逆，已通关必然仍满足） |
+| 理智保护期 | 498-571 zone 覆盖 now → `inApProtectPeriod`，`apCharged=0`、`isApProtect=1` | `ap_protect_period` 读 TimeRanges；`ap_protected = noCostFirst || inApProtectPeriod || apCost==0 || usePracticeTicket`；响应回 `isApProtect`/`inApProtectPeriod` |
+| 战力提示 | 598-624 按 DangerLevel「精英1/精英2 LV.n」比 evolvePhase/level，只置提示不拒绝 | `StandardBattleStage.danger_level` + `danger_level_number`/`power_score_not_enough`，回 `notifyPowerScoreNotEnoughIfFailed` |
+| 失败返还 | 1100-1116 `max(0, min(apFailReturn, charged))` | 保护期 `apCharged=0` ⇒ 实退 0，与参考一致（逻辑未改） |
+| unlockStageFog | no-op（quest/routes.ts:231-236） | no-op；CS `UnlockStageFogResponse` 仅继承 `PlayerDeltaResponse` 无字段、`PlayerDungeon` 无迷雾字段，判定由 MISSING 改 OK |
+
+被拒开局条件直接 `return Ok(rejected)`：不扣理智、不写 `pending` 凭证（探针 A7 验证「拒绝后换合格编队仍可开战且只扣一次」）；
+WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，无需新增字段。`excludeAssists` 由「编队槽位只引用本玩家 troop.chars、助战走 `assistFriend` 独立字段」天然满足。
+
+**验证（真实存档种子 + 冻结时钟，66 项断言全绿）**：
+
+| 组 | 内容 |
+| --- | --- |
+| A | 开局条件：`main_08-16` 未通关无阿米娅/E1 → result 1 且 ap 不变；E2 → result 0 扣 21；`main_14-19` E1→1、E2→0 扣 24；已通关 state=3 + E1 → result 0（短路）扣 21；拒绝后重试只扣一次；kill -9 重启 ap/startTimes 保持、stderr 0 |
+| B | 无开局条件关卡 `main_01-07` → result 0、notify false、扣 6 |
+| C | 保护期 frozen=1715000000：`main_14-01` 不扣理智、isApProtect=1、inApProtectPeriod=true、apFailReturn=21、kill -9 保持；窗口外 1760000000 同关正常扣 21 |
+| D | 战力提示：低配 `nblade(30,E0)` → notify true 且 result 0；`Amiya(E2 L60)` → false |
+
+注：四组合计 66 项断言（含请求形状、响应字段与 delta 校验），PERF 段不计入。
+
+**延迟（release，回环 HTTP，40 次）**：battleStart p50 0.50ms / p95 1.04–1.22ms。
+
+**教训**：
+
+1. **条件表可能「数据有、参考实现没读」**：StageStartConds 在参考实现里只用了 requireChars，`isNotPass`/`excludeAssists` 被忽略；按内容包字段名 + 语义推断补全，
+   比对照参考实现的简化实现更接近官服（本例两个字段对已通关存档零差异，风险低）。
+2. **协议边界要用 CS 证据判定，而不是「实现空就是缺失」**：`unlockStageFog` 的响应类没有任何字段、存档类没有迷雾字段，空 delta 就是正确行为；
+   伪造 `dungeon.*Fog*` 反而污染存档并可能与客户端本地状态冲突。
+3. **校验放在副作用之前**：开局条件被拒必须在扣理智、写 `pending` 凭证之前返回，否则「先拒后重试」会重复扣费；探针 A7 专门守这条。
+4. **不可逆前置条件可以安全短路**：`isNotPass` 只在未通关时校验——阿米娅精英化不可逆，已通关玩家必然仍满足条件，短路不改变任何可观察行为。
+5. **文档计数要随手校正**：battle 面从 35/28/4/1/8 变 37/27/4/1/7，`summary.md` 表格、合计与 `audit/README.md` 行必须同步，否则两处口径再次分叉（本是上一轮遗留问题）。

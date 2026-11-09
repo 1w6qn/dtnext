@@ -6,15 +6,15 @@
 
 ## 一、结论先行
 
-统计：**OK 35 / WEAK 28 / DEV 4 / BUG 1 / MISSING 8**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8：OK 33→35、DEV 6→4，表头此前的 WEAK/DEV 偏差一并校正）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 37 / WEAK 27 / DEV 4 / BUG 1 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
-2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。仍未实现：`stageStartConds`（开局条件）、`apProtectZoneInfo`、`unlockStagesObject`。
+2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。第一百零七切片补齐 `stageStartConds`（8-16/14-19 需精英二阿米娅，按 `IsNotPass` 只在未通关时校验）、`apProtectZoneInfo`（新主线开放期理智保护，回 `isApProtect/inApProtectPeriod`）与 `notifyPowerScoreNotEnoughIfFailed`；仍未实现：`unlockStagesObject`、无条件关卡播种（有意不做）。
 3. **任务/勋章"事件总线"不存在**：只有 battleFinish 直接调用 `mission::on_battle_win`（RULES/battle.rs:989）；无 CompleteStage/CompleteStageAnyType 等事件派发，勋章除 sp_char 干员密录外无任何发放来源（RULES/medal.rs 只有领奖）。参考实现 emit 十余种战斗事件（battle.ts:1009-1027、crisis-v1.ts:265-274、crisis-v2.ts:264-284）。MISSING（全族通病）。
 4. **首通奖励只在 3 星（completeState=3）或 4 星（=4）发放**；2 星首次通关 first_clear=false → 无首通奖励（RULES/battle.rs:817 附近 first_clear 判定）。官服口径待证（Wiki 待查），参考实现亦只按 completeState>=2 结算但不发首通；需与「首次通关」定义核对。DEV 待证。
 5. **战斗回放写档缺 hasBattleReplay 标记**：saveBattleReplay 只写 `dnExt.battle.replays[stageId]`（RULES/battle.rs:1110-1145），从不置 `dungeon.stages[stageId].hasBattleReplay=1`（全仓 grep 无写入），客户端"回放"入口可能不显示。BUG（候选，需客户端验证）。
 6. **故事关结算可被任意关卡刷奖励**：finishStoryStage 仅查 stage 存在于 stage_table，随后 state=3 并发放 `SixStarDisplayRewardList`（RULES/quest.rs），不校验是否 st_ 剧情关；unlockStages 恒空。DEV。
-7. **unlockStageFog 是空操作**：解析请求后直接返回空 delta（NET:2632-2640），stage_id 被丢弃，迷雾解锁状态不落档。MISSING。
+7. **unlockStageFog 是协议边界（第一百零七切片改判 OK）**：客户端 CS 的 `UnlockStageFogResponse` 只有构造器、无任何字段（继承 `PlayerDeltaResponse`，见 D:/develop/DoctorateTs/docs/cs-annotations/types/Torappu-协议与数据-字段类型契约.md:15775-15778），`PlayerDungeon` 也无迷雾持久字段——迷雾是客户端本地状态，服务端无可落档字段；参考实现（DoctorateTs `quest/routes.ts:231-236`、opendoctoratepy `server/quest.py:421-422`）同为 no-op。故 NET:2632-2640 的空增量即正确行为，不是缺失。
 8. **危机合约 V1 兑奖三端点不发奖**：challengeRewardTask/Point/All 只把 rts/-1 改 now，items 恒空（RULES/crisis.rs:446-539）；商店 getGoodList 恒空、buyGoods 只记购买不扣币不发货（crisis.rs:407-428）。MISSING（进度与奖励缺失，无经济风险）。
 9. **危机合约 V2 battleFinish 忽略战报**：请求体 `battleLog:string` 被丢弃（NET:3968-3982 解析后不取字段），不校验通关/completeState，score 仅由 battleStart 存的 runeSlots + data/crisisV2/cc1.json 静态 map 计算；响应 runeCount 回 `[0,0]`、commentNew/commentOld 恒空（SHARD:7674-7686）。DEV。
 10. **小游戏计分缺整块**：football battleFinish 固定回 0 分（result=0, enemyScore/selfScore 传 0，SHARD:9001-9024），不写 activity 分数、不发里程碑奖励；且内容包 activity_table 的 Activity 容器中 **TypeActFootballData 不存在**（探针），足球活动静态数据缺失 → 无法按数据结算。MISSING（需先补数据源）。arcade battleFinish 仅空 delta（契约也只有 playerDataDelta，WEAK）。
@@ -28,10 +28,10 @@
 ### quest（13）
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
 |---|---|---|---|---|
-| /quest/battleStart | stage_table.Stages；yaml unlockCondition | NET:4248；RULES/battle.rs | WEAK | 解锁条件已按枚举口径校验（第九十二切片）；开局条件 stageStartConds/apProtectZoneInfo 仍缺；未知关卡直接 result=1（参考容错回 0） |
+| /quest/battleStart | stage_table.Stages/StageStartConds/ApProtectZoneInfo | NET:4248；RULES/battle.rs | OK | 解锁条件按枚举口径校验（第九十二切片）；开局条件 `stageStartConds`（requireChars/evolvePhase + `IsNotPass`）、`apProtectZoneInfo` 时段、`notifyPowerScoreNotEnoughIfFailed` 已实现（第一百零七切片）；未知关卡直接 result=1（参考容错回 0，有意更严） |
 | /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs | WEAK | 掉落四表仍空、alert/pryResult 恒空、无量表事件；unlockStages 已实现（第九十二切片，仅锚点式）；其余核心正确 |
 | /quest/getAssistList | 契约 assistList | NET:2511-2630 | WEAK | powerScore 硬编码 200；自己作为候选 isFriend=true；上限 6 条 |
-| /quest/unlockStageFog | 契约仅 delta | NET:2632-2640 | MISSING | 空操作，不写任何状态 |
+| /quest/unlockStageFog | 契约仅 delta；CS 响应无字段 | NET:2632-2640 | OK | 协议边界：迷雾由客户端本地维护，`UnlockStageFogResponse` 仅 delta、`PlayerDungeon` 无迷雾字段，空增量即正确（参考实现同为 no-op） |
 | /quest/unlockHideStage | stage_table 存在性 | RULES/quest.rs | OK | 写 dungeon.hideStages[id].unlock=1 |
 | /quest/finishStoryStage | 契约 rewards/unlockStages | RULES/quest.rs | WEAK | 仍不校验剧情关身份；unlockStages 已实现（第九十二切片） |
 | /quest/getCowLevelReward | StageTable.S_extraInfo[0] | RULES/quest.rs | WEAK | 固定取第 0 组，多期数据可能错组；幂等 OK |
@@ -135,7 +135,7 @@
 | /admin/cheat | 契约 null | NET:3164-3168 | WEAK | 恒 status/result 0，不执行任何作弊命令（开发用可接受） |
 | /admin/getVersion | 契约 null | NET:3170 | WEAK | 恒 0（无版本语义） |
 
-> 合计核对：OK 35 / WEAK 28 / DEV 4 / BUG 1 / MISSING 8 = 76（§二 逐行重算：OK 5+2+11+4+3+2+1+3+4、WEAK 6+2+1+3+1+1+1+9+4、DEV 1+1+1+1）。
+> 合计核对：OK 37 / WEAK 27 / DEV 4 / BUG 1 / MISSING 7 = 76（§二 逐行重算：OK 6+2+11+4+3+2+1+3+5、WEAK 5+2+1+3+1+1+1+9+4、DEV 1+1+1+1）。
 
 ## 三、DEV / BUG / MISSING 细节与修法
 
@@ -146,8 +146,9 @@
 ### DEV-1 解锁链 / 开局条件（**第九十二切片部分已修**）
 证据：RULES/battle.rs 的 `battle_start` 在 resolve_stage 之后按 `unlock_conditions` 拒绝未达标关卡（本仓早已有该字段，但下限直接取枚举原值、无 FAIL 语义注释）；battleFinish 的 unlockStages 恒空。参考实现 battle.ts:421-457 的 `requiredStateOf` 把 PASS→1/COMPLETE→2，**经 PRTS 与枚举语义核对是错的**（见 §三第 2 条），本仓按枚举值本身（PASS=2/COMPLETE=3）判定。
 已做（第九十二切片）：`required_state` 枚举名→下限（FAIL/ERR_ZERO 不参与）、进程级 `UnlockIndex`（dependents 反向索引，首建约 18ms）、`scan_unlock_chain` 锚点式扫描写默认条目并回传 `unlockStages`（battle_finish/battle_finish_replay/quest finishStoryStage，五条标准结算响应接线）。
-未做：`stageStartConds`（requireChars/evolvePhase，如 8-16 需阿米娅精二）、`apProtectZoneInfo` 时段（isApProtect/inApProtectPeriod）、`unlockStagesObject`、无条件关卡播种（有意不做，见 design）。
-验证：`docs/perf/2026-11-04-m2-building-sync.md` 第九十二切片（44+6 项断言、WAL sha 一致）。
+已做（第一百零七切片）：`stageStartConds`（`stage_table.StageStartConds` 4 条：requireChars=精英二阿米娅、excludeAssists、isNotPass；编队槽位只引用本玩家 troop.chars ⇒ 助战天然不满足）、`apProtectZoneInfo`（zone 的 TimeRanges 覆盖 now 时不扣理智、`isApProtect=1/inApProtectPeriod=true`）、`notifyPowerScoreNotEnoughIfFailed`（按 `StageData.DangerLevel`「精英1/精英2 LV.n」与编队干员 evolvePhase/level 比较，只提示不拒绝）；`battle_start` 被拒时零副作用（不扣理智、不写凭证）。
+未做：`unlockStagesObject`、无条件关卡播种（有意不做，见 design）。
+验证：第九十二切片（44+6 项断言、WAL sha 一致）；第一百零七切片 66 项断言（8-16/14-19 编队条件、已通关短路、拒绝后重试、保护期内不扣理智、窗口外正常扣、战力提示、kill -9 重放），见 `docs/perf/2026-11-04-m2-building-sync.md` 第一百零七切片。
 
 ### DEV-2 掉落体系缺失（battle_finish 四类奖励恒空）
 证据：SHARD:8542-8556 传 `b"[]"` 四个奖励数组；RULES/battle.rs 模块注释自述未实现 dropReward。内容包 stage_table.Stages[].StageDropInfo.DisplayDetailRewards 含 DropType 1/8（首通）与 2/3/4（概率/固定），探针 main_01-07 共 11 条。
@@ -169,8 +170,9 @@
 ### MISSING-1 危机合约 V2 商店
 内容包无商品定义；参考实现同缺。修法：短期保持空店（客户端不崩），长期从 PRTS/官服存档提取 shop good 表入 data/，buyGood 扣 CRISIS_SHOP_COIN 后发货。
 
-### MISSING-2 /quest/unlockStageFog 空操作
-修法：按 dungeon.stages[stageId] 的前置与是否通关写 fog 状态（若客户端本地维护，则至少回 result=0 且注释说明）；对接 PRTS 语义前先找客户端字段名。
+### MISSING-2 /quest/unlockStageFog（第一百零七切片改判：协议边界，非缺失）
+证据：CS `Torappu.UnlockStageFogResponse` 只继承 `PlayerDeltaResponse`、成员仅构造器（`D:/develop/DoctorateTs/docs/cs-annotations/types/Torappu-协议与数据-字段类型契约.md:15775-15778`）；`PlayerDungeon` / `PlayerStage` 无任何迷雾/`unlockStageFog` 持久字段（CS 全树 grep 仅见 `StageFogInfo` 表数据与 UI 组件，`IStageFogCollection.SavePatch` 说明迷雾存客户端本地）。参考实现 DoctorateTs（`quest/routes.ts:231-236`）与 opendoctoratepy（`server/quest.py:421-422`）同为 `{}, 202` no-op。
+结论：服务端没有可写的官方字段，伪造 `dungeon.*Fog*` 只会污染存档；保持「回空 delta、不写 WAL」即正确行为，判定由 MISSING 改为 OK。
 
 ### DEV-6 重构符文空战报通关
 证据：RULES/recal_rune.rs:13 注释与 apply_finish（460-496）在 data 空/解密失败时直接 completeState=3。修法：与 quest 一致——解密失败回 400/空增量，仅 completeState>=3 才通关；hp 从战报读。

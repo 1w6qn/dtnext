@@ -46,7 +46,7 @@
 
 | 面 | 文件 | 覆盖 | OK/WEAK/DEV/BUG/MISSING |
 | --- | --- | --- | --- |
-| battle | [battle.md](battle.md) | 76 | 35/28/4/1/8 |
+| battle | [battle.md](battle.md) | 76 | 37/27/4/1/7 |
 | economy | [economy.md](economy.md) | 66 | 28/16/10/9/3 |
 | building | [building.md](building.md) | 67 | 47/10/8/0/2 |
 | session | [session.md](session.md) | 58 | 25/29/2/0/2 |
