@@ -129,6 +129,20 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   `StageType` 全为 null 故 `mainStageProgress` 不推进。
 - 另：building DEV-6（分解副产物）经内容包实测为「字段存在但全 0/全空」→ 无需实现，已关闭。
 - 验证：44+6 项断言、WAL sha `3885a090cc47a5c9` 一致；延迟 battleStart 0.82/1.87ms、battleFinish 4.11/6.08ms。
+## 四之十、第九十三切片已修（勋章模板扩展）
+
+- `medal_progress.rs` 新增四族模板：`PassStageSome`（205 枚，`dungeon.stages[].state` 达标计数）、`CampaignsComplete`（37 枚，
+  `campaignsV2.instances[].maxKills >= 400`，PRTS 剿灭满击杀）、`CharStoryUnlock`（396 枚，`troop.addon.<char>.story.<story>.fts > 0`）、
+  `UnlockStoryGroup`（21 枚，`storyreview.groups[g].stories` 条数、目标沿用存档）。
+- 引擎结构改为 `enum Derived { Progress { progress, target }, Flag(bool) }`：`Flag` 只点亮 `fts`（`val` 保持官方 `[]`）；
+  进度只增不减且**不夹到目标位**（修掉第八十四切片 `.min(target)` 把 `66/30` 压成 `30/30` 的问题）；
+  `fts>0` 的勋章整条跳过（官方达成后冻结 `val`）。
+- 对拍（真实存档 1190 枚 / 694 枚已达成）：`PassStageSome` 112/143、`CampaignsComplete` 37/37、`CharStoryUnlock` 310/310、
+  `UnlockStoryGroup` 17/17 一致。
+- 运行时：种子 A 15 处变化（12 枚新达成 = 11 枚活动 `PassStageSome` 按状态补发 + `joingame_06`、3 枚推进）、
+  种子 B（回退 5 枚）19 处变化逐项命中；kill -9 重放 `medal` 分区 sha 一致、重放后无 medal 增量；syncData p50 24.25 / p95 32.70ms。
+- 仍缺数据源、暂不做的模板：`PassTower`（59，best 与 `fts` 关系未定论）、`Building*`（需生产计数器）、`RecruitCount`（无累计计数）、
+  `Activity*`、`Crisis*`（旧赛季可查、新赛季缺数据）。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

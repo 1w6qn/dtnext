@@ -4,12 +4,18 @@
 //! 一个游戏事件，事件里把进度累加进 `medal.medals[id].val[0][0]`。本仓没有事件总线，改为在
 //! 登录/同步与战斗结算后按存档状态**回算**进度（幂等，且 WAL 重放可复现）：
 //!   - 可由存档直接回算的模板族（玩家等级/入职天数/干员数量/获取干员/精英化/潜能/专精/
-//!     信赖/任务完成数）每轮重算 `val = [[进度, 目标]]`，达标时点 `fts`；
+//!     信赖/任务完成数/通关关卡集合/剿灭完成/干员密录/剧情组）每轮重算：有进度条的写
+//!     `val = [[进度, 目标]]`，只有达成标记的（Flag）只点 `fts`；
+//!   - 回算口径是「按状态补发」：官方在事件发生时即时发章，本仓没有事件总线，所以历史已
+//!     满足条件的账号会被补发（含活动复刻章）；活动关卡若存档没有留存记录（真实官服存档会
+//!     清理活动关卡进度）则无法回算，保持存档原值不动；
 //!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts）；
 //!   - 其余模板（战斗细节、活动、危机、肉鸽、沙盒等）保持存档原值不动，避免误判。
 //!
 //! 目标位（val[0][1]）优先沿用存档里已有的合法目标值（客户端按 Int32 读取，不能写
 //! 哨兵/NaN），存档缺目标时按 unlockParam 推导。
+
+use std::collections::{HashMap, HashSet};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -24,6 +30,8 @@ const CHARACTER_CONTAINER: &str = "Characters";
 const FAVOR_TABLE: &str = "favor_table";
 const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
 const DEFAULT_MAX_FAVOR: i64 = 25570;
+/// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
+const CAMPAIGN_FULL_KILLS: i64 = 400;
 
 /// 一轮刷新结果。
 #[derive(Debug, Clone, Copy, Default)]
@@ -102,9 +110,77 @@ struct Ctx {
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
     chars: Vec<Value>,
     /// 已完成（state=3）的任务 id 集合。
-    claimed: std::collections::HashSet<String>,
+    claimed: HashSet<String>,
     /// favorPoint → 信赖百分比缓存（同一信赖点的干员很多）。
-    favor: std::collections::HashMap<i64, i64>,
+    favor: HashMap<i64, i64>,
+    /// dungeon.stages 的 stageId → state（PassStageSome 用；惰性加载）。
+    stages: Option<HashMap<String, i64>>,
+    /// campaignsV2.instances 的 剿灭图 id → maxKills（CampaignsComplete 用；惰性加载）。
+    campaign_kills: Option<HashMap<String, i64>>,
+    /// 已解锁的干员密录（"charId|storyId"；troop.addon.<char>.story.<set>.fts > 0）。
+    char_stories: Option<HashSet<String>>,
+    /// 剧情组 id → 已解锁剧情数（storyreview.groups.<group>.stories 条数）。
+    story_groups: Option<HashMap<String, i64>>,
+}
+
+fn load_stages(state: &mut PlayerState) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(map)) = state.get(&["dungeon", "stages"]) else {
+        return out;
+    };
+    for (stage_id, entry) in map {
+        out.insert(stage_id, entry.get("state").and_then(Value::as_i64).unwrap_or(0));
+    }
+    out
+}
+
+fn load_campaign_kills(state: &mut PlayerState) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(map)) = state.get(&["campaignsV2", "instances"]) else {
+        return out;
+    };
+    for (camp_id, entry) in map {
+        out.insert(camp_id, entry.get("maxKills").and_then(Value::as_i64).unwrap_or(0));
+    }
+    out
+}
+
+/// 已解锁的干员密录：`troop.addon.<charId>.story.<storyId>.fts > 0`。
+fn load_char_stories(state: &mut PlayerState) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Some(char_ids) = state.object_keys(&["troop", "addon"]) else {
+        return out;
+    };
+    for char_id in char_ids {
+        let Some(story_ids) = state.object_keys(&["troop", "addon", char_id.as_str(), "story"]) else {
+            continue;
+        };
+        for story_id in story_ids {
+            let fts = state
+                .get_i64(&["troop", "addon", char_id.as_str(), "story", story_id.as_str(), "fts"])
+                .unwrap_or(-1);
+            if fts > 0 {
+                out.insert(format!("{char_id}|{story_id}"));
+            }
+        }
+    }
+    out
+}
+
+/// 已解锁的剧情数：`storyreview.groups.<group>.stories` 的条数（组不存在 = 0）。
+fn load_story_groups(state: &mut PlayerState) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    let Some(groups) = state.object_keys(&["storyreview", "groups"]) else {
+        return out;
+    };
+    for group in groups {
+        let count = state
+            .get(&["storyreview", "groups", group.as_str(), "stories"])
+            .and_then(|value| value.as_array().map(|items| items.len() as i64))
+            .unwrap_or(0);
+        out.insert(group, count);
+    }
+    out
 }
 
 fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String> {
@@ -129,8 +205,98 @@ fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String
     out
 }
 
-/// 单个模板 → (当前进度, 目标)。返回 None 表示该模板本轮不处理。
+/// 单个模板的回算结果：带进度条的模板写 `val`，只有达成标记的模板（Flag）只点 `fts`。
+enum Derived {
+    Progress { progress: i64, target: i64 },
+    Flag(bool),
+}
+
+/// 模板回算入口：先处理只有达成标记的模板，其余交给进度条回算。
 fn evaluate(
+    pkg: &Package,
+    ctx: &mut Ctx,
+    state: &mut PlayerState,
+    template: &str,
+    param: &[String],
+    now: i64,
+) -> Option<Derived> {
+    match template {
+        "PassStageSome" => {
+            // param = [要求 state, 分号分隔的关卡列表, 目标数量]（目标缺省 = 列表长度）。
+            let need = param_num(param, 0, 1);
+            let raw = param.get(1).map(String::as_str).unwrap_or("");
+            let wanted: Vec<&str> = raw.split(';').filter(|id| !id.trim().is_empty()).collect();
+            if wanted.is_empty() {
+                return None;
+            }
+            let target = match param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok()) {
+                Some(value) if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            if ctx.stages.is_none() {
+                ctx.stages = Some(load_stages(state));
+            }
+            let stages = ctx.stages.as_ref()?;
+            let progress = wanted
+                .iter()
+                .filter(|id| stages.get(**id).copied().unwrap_or(0) >= need)
+                .count() as i64;
+            Some(Derived::Progress { progress, target })
+        }
+        "CampaignsComplete" => {
+            // param = [剿灭图 id]；满击杀 400 即视为完成该剿灭图。
+            let camp_id = param.first().map(String::as_str).unwrap_or("");
+            if camp_id.is_empty() {
+                return None;
+            }
+            if ctx.campaign_kills.is_none() {
+                ctx.campaign_kills = Some(load_campaign_kills(state));
+            }
+            let kills = ctx
+                .campaign_kills
+                .as_ref()
+                .and_then(|map| map.get(camp_id).copied())
+                .unwrap_or(0);
+            Some(Derived::Flag(kills >= CAMPAIGN_FULL_KILLS))
+        }
+        "CharStoryUnlock" => {
+            // param = [干员 id, 密录组 id]。
+            let char_id = param.first().map(String::as_str).unwrap_or("");
+            let story_id = param.get(1).map(String::as_str).unwrap_or("");
+            if char_id.is_empty() || story_id.is_empty() {
+                return None;
+            }
+            if ctx.char_stories.is_none() {
+                ctx.char_stories = Some(load_char_stories(state));
+            }
+            let key = format!("{char_id}|{story_id}");
+            Some(Derived::Flag(
+                ctx.char_stories.as_ref().is_some_and(|set| set.contains(&key)),
+            ))
+        }
+        "UnlockStoryGroup" => {
+            // param = [剧情组 id]；进度 = 组内已解锁剧情数，目标沿用存档里的目标位（官方给定），
+            // 无目标位时不回算（避免把「看了一半」误判成达成）。
+            let group = param.first().map(String::as_str).unwrap_or("");
+            if group.is_empty() {
+                return None;
+            }
+            if ctx.story_groups.is_none() {
+                ctx.story_groups = Some(load_story_groups(state));
+            }
+            let progress = ctx
+                .story_groups
+                .as_ref()
+                .and_then(|map| map.get(group).copied())
+                .unwrap_or(0);
+            Some(Derived::Progress { progress, target: 0 })
+        }
+        _ => evaluate_progress(pkg, ctx, state, template, param, now)
+            .map(|(progress, target)| Derived::Progress { progress, target }),
+    }
+}
+/// 单个模板 → 当前进度/目标（进度条类）。返回 None 表示该模板本轮不处理。
+fn evaluate_progress(
     pkg: &Package,
     ctx: &mut Ctx,
     state: &mut PlayerState,
@@ -321,7 +487,11 @@ pub fn refresh_medals(
     let mut ctx = Ctx {
         chars: char_entries(state),
         claimed: claimed_missions(state),
-        favor: std::collections::HashMap::new(),
+        favor: HashMap::new(),
+        stages: None,
+        campaign_kills: None,
+        char_stories: None,
+        story_groups: None,
     };
 
     // 第一轮：有模板的勋章按存档回算进度。
@@ -334,53 +504,67 @@ pub fn refresh_medals(
             continue;
         }
         let param = str_list(&rec, "UnlockParam");
-        let Some((progress, derived_target)) = evaluate(pkg, &mut ctx, state, template, &param, now) else {
+        let Some(derived) = evaluate(pkg, &mut ctx, state, template, &param, now) else {
             continue;
         };
-        if derived_target <= 0 {
-            continue;
-        }
         let current = state.get(&["medal", "medals", medal_id.as_str()]);
-        let existing_target = current
-            .as_ref()
-            .and_then(|value| value.get("val"))
-            .and_then(Value::as_array)
-            .and_then(|val| val.first())
-            .and_then(Value::as_array)
-            .and_then(|first| first.get(1))
-            .and_then(Value::as_i64);
-        let target = match existing_target {
-            Some(value) if value > 0 => value,
-            _ => derived_target,
-        };
-        let computed = progress.max(0).min(target);
-        let current_progress = current
-            .as_ref()
-            .and_then(|value| value.get("val"))
-            .and_then(Value::as_array)
-            .and_then(|val| val.first())
-            .and_then(Value::as_array)
-            .and_then(|first| first.first())
-            .and_then(Value::as_i64);
-        // 进度只增不减：只回算了部分模板，回算值低于存档值时保留存档（官方勋章进度也是单调的）。
-        let saved_progress = current_progress.unwrap_or(0).max(0).min(target);
-        let progress = computed.max(saved_progress);
-        if current_progress != Some(progress) {
-            state.set_value(
-                &["medal", "medals", medal_id.as_str(), "val"],
-                json!([[progress, target]]),
-            )?;
-            out.updated += 1;
-        }
         let fts = current
             .as_ref()
             .and_then(|value| value.get("fts"))
             .and_then(Value::as_i64)
             .unwrap_or(-1);
-        if fts <= 0 && progress >= target {
-            state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
-            out.updated += 1;
-            out.finished += 1;
+        // 已达成的勋章不再改写 val（官方达成后冻结该值，例如 66/30），只补 fts。
+        if fts > 0 {
+            continue;
+        }
+        match derived {
+            Derived::Flag(done) => {
+                if done {
+                    state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+                    out.updated += 1;
+                    out.finished += 1;
+                }
+            }
+            Derived::Progress { progress, target: derived_target } => {
+                let existing_target = current
+                    .as_ref()
+                    .and_then(|value| value.get("val"))
+                    .and_then(Value::as_array)
+                    .and_then(|val| val.first())
+                    .and_then(Value::as_array)
+                    .and_then(|first| first.get(1))
+                    .and_then(Value::as_i64);
+                let target = match existing_target {
+                    Some(value) if value > 0 => value,
+                    _ => derived_target,
+                };
+                if target <= 0 {
+                    continue;
+                }
+                let current_progress = current
+                    .as_ref()
+                    .and_then(|value| value.get("val"))
+                    .and_then(Value::as_array)
+                    .and_then(|val| val.first())
+                    .and_then(Value::as_array)
+                    .and_then(|first| first.first())
+                    .and_then(Value::as_i64);
+                // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
+                let saved_progress = current_progress.unwrap_or(0).max(0);
+                let progress = progress.max(0).max(saved_progress);
+                if current_progress != Some(progress) {
+                    state.set_value(
+                        &["medal", "medals", medal_id.as_str(), "val"],
+                        json!([[progress, target]]),
+                    )?;
+                    out.updated += 1;
+                }
+                if fts <= 0 && progress >= target {
+                    state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+                    out.updated += 1;
+                    out.finished += 1;
+                }
+            }
         }
     }
 

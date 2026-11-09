@@ -1903,6 +1903,15 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 灌进存档；官方在活动开放时播种，本仓无播种点）、条件判定用 OR 而非相加（参考实现双计会让
 > passCondition 超过条件数而永不解锁）、`mainStageProgress` 不推进（内容包 `StageType` 全为 null）。
 > 已知缺口：`unlockStagesObject`、`stageStartConds`（开局条件）、`apProtectZoneInfo` 时段。
+> **第九十三切片（勋章模板扩展）**：`medal_progress.rs` 从「9 个计数型模板」扩到 13 个，新增 `PassStageSome`（205 枚，
+> 关卡 `state` 达标计数）、`CampaignsComplete`（37 枚，`campaignsV2.instances[id].maxKills >= 400`）、
+> `CharStoryUnlock`（396 枚，`troop.addon.<char>.story.<story>.fts > 0`）、`UnlockStoryGroup`（21 枚，
+> `storyreview.groups[g].stories` 条数，目标沿用存档 `val[0][1]`）。引擎结构改为 `enum Derived { Progress, Flag }`——
+> `Flag` 模板只点亮 `fts`、`val` 保持官方形态 `[]`；进度**只增不减、不夹到目标位**（官方保留超出目标的真实计数），
+> 已达成（`fts>0`）的勋章整条跳过（官方达成后冻结）。`Ctx` 增加了四个惰性索引（关卡状态、剿灭击杀、干员密录、剧情组），
+> 单次 syncData 的回算成本约 8ms。四个模板的语义全部用真实存档 1190 枚勋章对拍确定（112/143、37/37、310/310、17/17 一致），
+> 已知偏差：11 枚活动 `PassStageSome` 勋章会在首次同步被按状态补发；`PassTower`/`Building*`/`RecruitCount`/`Activity*`/`Crisis*`
+> 等模板缺数据源未实现。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
