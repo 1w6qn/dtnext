@@ -53,6 +53,12 @@ const BATTLE_KEY_PREFIX: &str = "pM6Umv*^hVQuB6t&";
 /// （落在服务端专用分区 `dnExt.tower.pending`，不下发客户端）。
 const PENDING_BATTLE: &str = "pending";
 
+/// 本局已失败次数（`dnExt.tower.runFailures`）与「无失误通关」标记
+/// （`dnExt.tower.noMistake.<towerId>`）。隐藏勋章要求整局没有出现过失败，
+/// 这项信息只在服务端有意义，因此同样落在 dnExt，不下发客户端。
+const RUN_FAILURES: &str = "runFailures";
+const NO_MISTAKE: &str = "noMistake";
+
 /// 战术配置的 8 个职业键（顺序固定，与客户端 TowerTactical 同名）。
 const TACTICAL_KEYS: [&str; 8] = [
     "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "SUPPORT", "MEDIC", "SPECIAL",
@@ -612,6 +618,7 @@ pub fn create_game(
     current["layer"] = Value::Array(layer);
     root["current"] = current;
     store_tower(state, root)?;
+    ext_set(state, &["tower", RUN_FAILURES], json!(0))?;
     Ok(true)
 }
 
@@ -847,6 +854,8 @@ fn apply_battle_result(
         complete_state,
         ..Default::default()
     };
+    let tower_id = at_str(&root["current"]["status"], "tower").to_string();
+    let mut finished_tower = false;
     if passed {
         let layer_count = layer.len();
         root["current"]["layer"][coord]["pass"] = json!(1);
@@ -855,6 +864,7 @@ fn apply_battle_result(
             root["current"]["trap"] = Value::Array(trap.iter().map(TrapInfo::to_json).collect());
         } else if coord + 1 == layer_count {
             root["current"]["status"]["state"] = json!("END");
+            finished_tower = true;
         } else {
             root["current"]["status"]["state"] = json!("RECRUIT");
         }
@@ -863,6 +873,18 @@ fn apply_battle_result(
         root["current"]["halftime"]["count"] = json!(rounds);
         let candidate = build_recruit_candidate(state, package, &root["current"]["cards"], seed);
         root["current"]["halftime"]["candidate"] = candidate;
+    }
+    let failures = ext_get(state, &["tower", RUN_FAILURES])
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0);
+    if !passed {
+        ext_set(state, &["tower", RUN_FAILURES], json!(failures + 1))?;
+    } else if finished_tower {
+        // 整局没有失败过才算「保全工作没有出现失误」——隐藏勋章的条件。
+        if failures == 0 && !tower_id.is_empty() {
+            ext_set(state, &["tower", NO_MISTAKE, tower_id.as_str()], json!(1))?;
+        }
+        let _ = ext_remove(state, &["tower", RUN_FAILURES]);
     }
     let _ = ext_remove(state, &["tower", PENDING_BATTLE]);
     out.trap = trap;
@@ -1126,10 +1148,11 @@ pub fn settle_game(
         // 层首通奖（8 档 token，持有上限 60/24）
         let mut rec = outer_tower_record(&mut root, &tower);
         let granted = claim_layer_rewards(state, package, &mut rec, &passed_layers, is_hard);
-        let best = at_i64(&rec, "best").max(cleared);
-        rec["best"] = json!(best);
+        // 普通/应急进度分开记：应急模式通关不抬高普通 best（与官服一致）。
         if is_hard {
             rec["hardBest"] = json!(at_i64(&rec, "hardBest").max(cleared));
+        } else {
+            rec["best"] = json!(at_i64(&rec, "best").max(cleared));
         }
         let full_clear = total_layers > 0 && cleared >= total_layers;
         if full_clear && !is_hard {

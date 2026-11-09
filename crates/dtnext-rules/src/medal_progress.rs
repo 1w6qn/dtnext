@@ -4,13 +4,17 @@
 //! 一个游戏事件，事件里把进度累加进 `medal.medals[id].val[0][0]`。本仓没有事件总线，改为在
 //! 登录/同步与战斗结算后按存档状态**回算**进度（幂等，且 WAL 重放可复现）：
 //!   - 可由存档直接回算的模板族（玩家等级/入职天数/干员数量/获取干员/精英化/潜能/专精/
-//!     信赖/任务完成数/通关关卡集合/剿灭完成/干员密录/剧情组）每轮重算：有进度条的写
+//!     信赖/任务完成数/通关关卡集合/剿灭完成/干员密录/剧情组/保全派驻）每轮重算：有进度条的写
 //!     `val = [[进度, 目标]]`，只有达成标记的（Flag）只点 `fts`；
 //!   - 回算口径是「按状态补发」：官方在事件发生时即时发章，本仓没有事件总线，所以历史已
 //!     满足条件的账号会被补发（含活动复刻章）；活动关卡若存档没有留存记录（真实官服存档会
 //!     清理活动关卡进度）则无法回算，保持存档原值不动；
 //!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts）；
 //!   - 其余模板（战斗细节、活动、危机、肉鸽、沙盒等）保持存档原值不动，避免误判。
+//!
+//! 保全派驻（`PassTower`）的隐藏章要求「整局保全工作没有出现失误」，官方存档没有这项记录，
+//! 因此由塔的结算路径把「无失误通关」写进服务端专用分区 `dnExt.tower.noMistake.<towerId>`，
+//! 这里只读取该标记（普通/困难通关章则直接比 `tower.outer.towers[id].best/hardBest` 与层数）。
 //!
 //! 目标位（val[0][1]）优先沿用存档里已有的合法目标值（客户端按 Int32 读取，不能写
 //! 哨兵/NaN），存档缺目标时按 unlockParam 推导。
@@ -32,6 +36,9 @@ const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
 const DEFAULT_MAX_FAVOR: i64 = 25570;
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
+/// 保全派驻（爬塔）静态表与容器名。
+const TOWER_TABLE: &str = "climb_tower_table";
+const TOWER_CONTAINER: &str = "Towers";
 
 /// 一轮刷新结果。
 #[derive(Debug, Clone, Copy, Default)]
@@ -121,6 +128,12 @@ struct Ctx {
     char_stories: Option<HashSet<String>>,
     /// 剧情组 id → 已解锁剧情数（storyreview.groups.<group>.stories 条数）。
     story_groups: Option<HashMap<String, i64>>,
+    /// 塔 id → (普通层数, 困难层数)（PassTower 用；惰性加载）。
+    tower_levels: Option<HashMap<String, (i64, i64)>>,
+    /// 塔 id → (best, hardBest)（tower.outer.towers；PassTower 用；惰性加载）。
+    tower_best: Option<HashMap<String, (i64, i64)>>,
+    /// 已完成「无失误通关」的塔 id 集合（dnExt.tower.noMistake；PassTower 隐藏章用）。
+    no_mistake: Option<HashSet<String>>,
 }
 
 fn load_stages(state: &mut PlayerState) -> HashMap<String, i64> {
@@ -179,6 +192,51 @@ fn load_story_groups(state: &mut PlayerState) -> HashMap<String, i64> {
             .and_then(|value| value.as_array().map(|items| items.len() as i64))
             .unwrap_or(0);
         out.insert(group, count);
+    }
+    out
+}
+
+/// 内容包里每座塔的层数：(普通 Levels, 困难 HardLevels)。
+fn load_tower_levels(pkg: &Package) -> HashMap<String, (i64, i64)> {
+    let mut out = HashMap::new();
+    let Some(tower_ids) = pkg.keys(TOWER_TABLE, TOWER_CONTAINER) else {
+        return out;
+    };
+    for tower_id in tower_ids {
+        let Some(record) = pkg.record(TOWER_TABLE, TOWER_CONTAINER, &tower_id) else {
+            continue;
+        };
+        let normal = record.list("Levels").map(|list| list.len() as i64).unwrap_or(0);
+        let hard = record.list("HardLevels").map(|list| list.len() as i64).unwrap_or(0);
+        out.insert(tower_id, (normal, hard));
+    }
+    out
+}
+
+/// 存档里的每座塔进度：`tower.outer.towers.<id>.{best, hardBest}`。
+fn load_tower_best(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(map)) = state.get(&["tower", "outer", "towers"]) else {
+        return out;
+    };
+    for (tower_id, entry) in map {
+        let best = entry.get("best").and_then(Value::as_i64).unwrap_or(0);
+        let hard_best = entry.get("hardBest").and_then(Value::as_i64).unwrap_or(0);
+        out.insert(tower_id, (best, hard_best));
+    }
+    out
+}
+
+/// 已完成「无失误通关」的塔（`dnExt.tower.noMistake.<towerId>`；服务端专用分区）。
+fn load_no_mistake(state: &mut PlayerState) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Some(Value::Object(map)) = crate::ext::ext_get(state, &["tower", "noMistake"]) else {
+        return out;
+    };
+    for (tower_id, value) in map {
+        if value.as_i64().unwrap_or(0) == 1 {
+            out.insert(tower_id);
+        }
     }
     out
 }
@@ -290,6 +348,46 @@ fn evaluate(
                 .and_then(|map| map.get(group).copied())
                 .unwrap_or(0);
             Some(Derived::Progress { progress, target: 0 })
+        }
+        "PassTower" => {
+            // param = [塔 id, 勋章类别, 困难标记]：类别 1 = 隐藏章（「保全工作没有出现失误」），
+            // 0 = 普通/困难通关章（以 困难标记 区分）。参数里的塔 id 是 `tower_n_XX`，与内容包
+            // `climb_tower_table.towers` 的 id 一致。
+            let tower_id = param.first().map(String::as_str).unwrap_or("");
+            if tower_id.is_empty() {
+                return None;
+            }
+            let hidden = param.get(1).map(String::as_str) == Some("1");
+            let hard = param.get(2).map(String::as_str) == Some("1");
+            if hidden {
+                if ctx.no_mistake.is_none() {
+                    ctx.no_mistake = Some(load_no_mistake(state));
+                }
+                let done = ctx.no_mistake.as_ref().is_some_and(|set| set.contains(tower_id));
+                return Some(Derived::Progress { progress: i64::from(done), target: 1 });
+            }
+            if ctx.tower_levels.is_none() {
+                ctx.tower_levels = Some(load_tower_levels(pkg));
+            }
+            let counts = ctx.tower_levels.as_ref().and_then(|map| map.get(tower_id).copied());
+            let Some((normal, hard_count)) = counts else {
+                // 塔已从内容包下架（tower_n_01..04）：无法回算，保持存档原值。
+                return None;
+            };
+            let need = if hard { hard_count } else { normal };
+            if need <= 0 {
+                return None;
+            }
+            if ctx.tower_best.is_none() {
+                ctx.tower_best = Some(load_tower_best(state));
+            }
+            let (best, hard_best) = ctx
+                .tower_best
+                .as_ref()
+                .and_then(|map| map.get(tower_id).copied())
+                .unwrap_or((0, 0));
+            let have = if hard { hard_best } else { best };
+            Some(Derived::Progress { progress: i64::from(have >= need), target: 1 })
         }
         _ => evaluate_progress(pkg, ctx, state, template, param, now)
             .map(|(progress, target)| Derived::Progress { progress, target }),
@@ -492,6 +590,9 @@ pub fn refresh_medals(
         campaign_kills: None,
         char_stories: None,
         story_groups: None,
+        tower_levels: None,
+        tower_best: None,
+        no_mistake: None,
     };
 
     // 第一轮：有模板的勋章按存档回算进度。

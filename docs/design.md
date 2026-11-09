@@ -1912,6 +1912,13 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 单次 syncData 的回算成本约 8ms。四个模板的语义全部用真实存档 1190 枚勋章对拍确定（112/143、37/37、310/310、17/17 一致），
 > 已知偏差：11 枚活动 `PassStageSome` 勋章会在首次同步被按状态补发；`PassTower`/`Building*`/`RecruitCount`/`Activity*`/`Crisis*`
 > 等模板缺数据源未实现。
+> **第九十四切片（勋章 PassTower 模板）**：内容包 `climb_tower_table.towers[id]` 直接给出三枚勋章 id（`MedalId` /
+> `HardModeMedalId` / `HiddenMedalId`），因此这 59 枚勋章按数据驱动实现，不依赖对参数的猜测：`UnlockParam = [塔 id, 类别, 困难]`，
+> 普通通关章比较 `tower.outer.towers[id].best` 与 `Levels` 长度、应急章比较 `hardBest` 与 `HardLevels` 长度（`val` 目标恒 1）。
+> 隐藏章的官方条件是「保全工作没有出现失误」，存档没有对应记录位——由塔结算路径把「整局零失败通关」写进
+> `dnExt.tower.noMistake.<towerId>`（`createGame` 清零本局失败计数、`battleFinish` 失败 +1、通关最后一层且计数为 0 时置 1），
+> 勋章引擎只读该标记；同时把 `settleGame` 的应急通关改成只写 `hardBest`、不抬高普通 `best`。运行时验证覆盖两条完整 6 层对局
+> （干净 vs 先失败一层），确认隐藏章只在零失误局发放，kill -9 后同 WAL 复演一致。
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃
