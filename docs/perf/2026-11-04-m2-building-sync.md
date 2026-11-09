@@ -5554,3 +5554,68 @@ quest/battleStart 2.84 / 5.22 / 5.37、quest/battleFinish 3.05 / 4.68 / 7.26。
    `StageWithEnemyKill` 也用两种参数形状，不能按单一形状解析。
 5. **验证种子要逐条按住 progress.target**：日常任务在首同步会重置并重算 target，种子里的 target 必须与内容包一致，
    否则断言会在「值对但 target 不同」处误报。
+
+## 第一百切片：剩余任务模板族（任务事件总线收口）
+
+### 动机
+
+审计后 mission_table 仍有 9 个模板从不推进（DiyComfort 14、HasEquipment 14、BattleWithEnemyKill 10、
+UpgradeSpecialization 5、UpgradePlayer 2、AccelerateOrder / StartInfoShare / WorkshopExBonus /
+CompleteBreakReward 各 1）。切片九十六~九十九接的是「经济/基建/干员成长/战斗」主线模板，本切片把剩下的
+状态类与冷门事件补齐，并顺手修掉一处事件从未派发的问题。
+
+### 语义与实现
+
+| 模板 | 类型 | 语义 |
+| --- | --- | --- |
+| HasEquipment | 回算 | 精二（evolvePhase>=2）干员身上「稀有度命中 且 装备等级命中」的件数；内容包 Rarity 是 0 基枚举，任务参数 1 基 |
+| UpgradePlayer | 回算 | status.level |
+| DiyComfort 分支 0 | 事件 | 单次布置舒适度 >= Param[2] 时 +1（target=Param[1]） |
+| DiyComfort 分支 1 | 事件 | 累加舒适度（target=Param[1]） |
+| UpgradeSpecialization 分支 0 | 事件 | 每次结算 +1 |
+| UpgradeSpecialization 分支 1 | 事件 | 结算后等级 >= Param[1] 时 +1 |
+| AccelerateOrder / StartInfoShare / WorkshopExBonus / CompleteBreakReward | 事件 | 各 +1 |
+| BattleWithEnemyKill | 事件 | Param[1] 关卡列表命中 → 单场击杀取 max（Param[2] 为上限） |
+
+接线点全部是 live/replay 共用的规则函数（因此 WAL 重放天然复演）：`change_diy_solution`、`complete_upgrade_specialization`、
+`accelerate_order`、`start_info_share`、`workshop_synthesis`、`break_reward`、`battle_finish` 的击杀上下文。
+
+### 修掉的 bug
+
+加工站的实时路径（shard `workshop_synthesis`）与 `replay_workshop_synthesis` 都直接调
+`plan_workshop_synthesis` + `apply_workshop_synthesis`，绕过了 rules 的 `workshop_synthesis` 包装函数，
+而切片九十六把 WorkshopSynthesis 事件挂在了包装函数里 —— 所以该事件在实时与重放下都从未派发。
+本切片在 shard 两处（实时 + 重放）显式派发 WorkshopSynthesis 与 WorkshopExBonus，并用 WAL 重启验证：
+重启前 guide_31/guide_45 的进度在 `pending_records=64` 重放后逐值复现（若重放不派发会归零）。
+
+### 验证（真实存档种子、冻结 1760000000、端口 8891、snapshot_interval_ms=0 纯 WAL）
+
+| 段 | 项数 | 内容 |
+| --- | --- | --- |
+| A | 20 | 首同步回算（HasEquipment 链头、UpgradePlayer 2 条）、DiyComfort 6 次布置（阈值 5 条 + 累计 7 条 + 链 155/163/171）、情报分享、加速订单、专精 3 次结算、加工站 3132 产物 + 30012 副产物、剿灭击杀链 50/51/52、camp_02、突破奖励 |
+| B | 6 | kill -9 后同 WAL 重启：pending_records=64、stderr 0，全部任务进度/回算值逐值保持，再触发事件不越过目标 |
+| C | 3 | 换种子做二次专精结算：guide_72 从 1→2（分支 1 的等级门槛）、guide_57/sub_135 各 +1 |
+
+延迟（release，node fetch ×40，ms）：
+
+| 端点 | p50 | p95 | max |
+| --- | --- | --- | --- |
+| /account/syncData | 11.06 | 12.59 | 17.21 |
+| /building/changeDiySolution | 2.27 | 4.21 | 9.12 |
+| /building/startInfoShare | 1.97 | 2.65 | 2.76 |
+| /building/accelerateOrder | 0.70 | 1.05 | 2.09 |
+| /building/workshopSynthesis | 0.88 | 2.10 | 2.23 |
+| /building/completeUpgradeSpecialization | 0.55 | 0.89 | 3.64 |
+
+### 教训
+
+1. **事件挂在 rules 包装函数上时，要检查所有执行路径**：shard 为了「先算计划 → 写 WAL → 执行」自己调 plan/apply，
+   包装函数在实时路径根本不会被调用；事件必须在 shard 两条路径各自派发一次。
+2. **任务链的 pre 是 state==3（已领取）而不是 state==2（进行中）**：验证链式任务（sub_50→51→52、sub_155→163→171）
+   必须「打完→confirmMission→同步」推进，不能把所有目标任务一次性置 2，否则除链头外都 locked。
+3. **加工站心情消耗是 raw AP（1 点 = 360000）**：配方 ApCost=360000 表示每次 1 点心情；派驻干员心情低于该值时
+   计划被钳成 0 次（`results:null`），测试必须给足 building.chars[].ap，否则看不到任何事件。
+4. **DIY 舒适度以服务端家具表求和为准**：真实存档房间 comfort=5000，但按存档方案求和只有 4060，阈值 5000 的
+   DiyComfort 永远不达成；验证时把方案里的 other/carpet 复制一份抬高舒适度比改阈值更可靠。
+5. **专精结算需要材料与 E2**：`upgradeSpecialization` 会校验 `LevelUpCost` 与 `UnlockCond.Phase`，材料不足
+   （CannotAfford）或精英阶段不够（NeedElite）都拿不到事件；连续两次结算还要换一名待领取干员（TrainerBusy/NoTrainee）。

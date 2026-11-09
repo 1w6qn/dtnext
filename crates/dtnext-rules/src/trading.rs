@@ -500,6 +500,7 @@ pub fn accelerate_order(
     slot_id: &str,
     order_id: i64,
     cost: Option<i64>,
+    package: Option<&dtnext_data::Package>,
 ) -> Result<AccelerateOutcome, RuleError> {
     let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
         return Ok(AccelerateOutcome::default());
@@ -547,6 +548,10 @@ pub fn accelerate_order(
     let mut rest = stock.clone();
     rest.remove(index);
     state.set_value(&tr_path(slot_id, "stock"), Value::Array(rest))?;
+    // 任务事件：加速订单（参考实现 trading.ts 在结算成功后 emit AccelerateOrder）。
+    if let Some(package) = package {
+        let _ = crate::mission::on_accelerate_order(state, package);
+    }
     Ok(AccelerateOutcome {
         applied: true,
         drone_cost,

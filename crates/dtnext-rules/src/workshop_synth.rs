@@ -1424,6 +1424,10 @@ pub fn workshop_synthesis(
                 // 任务事件：加工站合成（WorkshopSynthesis 分支 0，按产物数量累计）。
                 crate::mission::on_workshop_synthesis(state, package, &item_id, produced)?;
             }
+            // 任务事件：加工站产出副产物（WorkshopExBonus，每次触发副产物 +1）。
+            if !plan.bonus.is_empty() {
+                crate::mission::on_workshop_ex_bonus(state, package)?;
+            }
             Ok(outcome)
         }
         None => Ok(SynthesisOutcome::default()),

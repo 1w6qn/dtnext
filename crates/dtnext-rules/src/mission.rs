@@ -403,6 +403,10 @@ fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
     let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
         return 0;
     };
+    // 内容包的 Rarity 是整数枚举（TIER_1=0 … TIER_6=5），任务参数用 1 基星级（4/5/6）。
+    if let Some(rarity) = rec.i64("Rarity") {
+        return rarity + 1;
+    }
     let Some(rarity) = rec.str("Rarity") else {
         return 0;
     };
@@ -454,6 +458,60 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         }
     }
     0
+}
+
+/// HasEquipment：Param = [变体, 稀有度(^), 装备等级(^), 目标数量]。
+///
+/// 精二干员（evolvePhase >= 2）身上每个「稀有度命中且等级命中」的装备各计 1；
+/// 与参考实现 packaging 后的事件计数口径一致，但改为从存档回算（不再依赖事件）。
+fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
+    if meta.param.len() < 4 {
+        return -1;
+    }
+    let need_count = int_or(&meta.param[3], 1).max(1);
+    let rarities: Vec<i64> = meta.param[1]
+        .split('^')
+        .filter_map(|value| value.parse::<i64>().ok())
+        .collect();
+    let levels: Vec<i64> = meta.param[2]
+        .split('^')
+        .filter_map(|value| value.parse::<i64>().ok())
+        .collect();
+    let Some(insts) = state.object_keys(&["troop", "chars"]) else {
+        return 0;
+    };
+    let mut matched = 0;
+    for inst in insts {
+        let phase = state
+            .get_i64(&["troop", "chars", inst.as_str(), "evolvePhase"])
+            .unwrap_or(0);
+        if phase < 2 {
+            continue;
+        }
+        let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
+            continue;
+        };
+        let rarity = char_rarity(pkg, &char_id);
+        if !rarities.is_empty() && !rarities.contains(&rarity) {
+            continue;
+        }
+        let Some(equip) = state.get(&["troop", "chars", inst.as_str(), "equip"]) else {
+            continue;
+        };
+        let Some(map) = equip.as_object() else {
+            continue;
+        };
+        for entry in map.values() {
+            let level = entry.get("level").and_then(serde_json::Value::as_i64).unwrap_or(0);
+            if levels.is_empty() || levels.contains(&level) {
+                matched += 1;
+                if matched >= need_count {
+                    return need_count;
+                }
+            }
+        }
+    }
+    matched
 }
 
 fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
@@ -530,6 +588,13 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         "HasChar" => has_char_value(state, pkg, meta),
         "HasRoom" => has_room_value(state, meta),
         "CharIntimacy" => char_intimacy_value(state, pkg, meta),
+        "HasEquipment" => has_equipment_value(state, pkg, meta),
+        // 玩家等级（Param[1] 目标等级）：直接读存档等级回算。
+        "UpgradePlayer" if meta.param.len() >= 2 => state
+            .get_i64(&["status", "level"])
+            .unwrap_or(0)
+            .max(0)
+            .min(int_or(&meta.param[1], 1).max(1)),
         _ => -1,
     }
 }
@@ -1289,6 +1354,101 @@ pub fn on_cost_ap(
     add_progress(state, pkg, "CostAp", ap)
 }
 
+/// 事件：DIY 房间布置（`DiyComfort`）。
+///
+/// 内容包参数两种形状：`[0, 目标房间数, 舒适度阈值]` 与 `[1, 累计舒适度目标]`。
+/// 分支 0 统计「舒适度达到阈值（Param[2]）的布置次数」，分支 1 累计舒适度；
+/// 参考实现把两个分支都写成「累加舒适度、target=Param[1]」，与内容包参数不自洽，此处按数据修正。
+pub fn on_diy_comfort(
+    state: &mut PlayerState,
+    pkg: &Package,
+    comfort: i64,
+) -> Result<usize, RuleError> {
+    if comfort <= 0 {
+        return Ok(0);
+    }
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for mission_id in keys {
+        let Some(meta) = meta_of(pkg, &mission_id) else { continue };
+        if meta.template != "DiyComfort" {
+            continue;
+        }
+        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
+            continue;
+        }
+        if !is_unlocked(state, pkg, &mission_id) {
+            continue;
+        }
+        let progress = progress_of(state, &meta);
+        let Some((target, value)) = progress.first().copied() else {
+            continue;
+        };
+        if target <= 0 || value >= target {
+            continue;
+        }
+        let delta = if param_at(&meta, 0) == "0" {
+            if comfort >= int_or(param_at(&meta, 2), 1) {
+                1
+            } else {
+                0
+            }
+        } else {
+            comfort
+        };
+        if delta <= 0 {
+            continue;
+        }
+        let next = (value + delta).min(target);
+        if set_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
+            touched += 1;
+        }
+    }
+    Ok(touched)
+}
+
+/// 事件：专精等级结算（`UpgradeSpecialization`）。
+///
+/// 分支 0 每次结算 +1；分支 1 仅在结算后的等级 >= Param[1] 时 +1。
+pub fn on_upgrade_specialization(
+    state: &mut PlayerState,
+    pkg: &Package,
+    level: i64,
+) -> Result<usize, RuleError> {
+    let mut touched = add_progress_branch(state, pkg, "UpgradeSpecialization", "0", 1)?;
+    if level > 0 {
+        touched += add_progress_where(state, pkg, "UpgradeSpecialization", 1, &|meta| {
+            param_at(meta, 0) == "1" && level >= int_or(param_at(meta, 1), 1)
+        })?;
+    }
+    Ok(touched)
+}
+
+/// 事件：加速订单（`AccelerateOrder`，每次成功加速 +1）。
+pub fn on_accelerate_order(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress(state, pkg, "AccelerateOrder", 1)
+}
+
+/// 事件：开启情报分享（`StartInfoShare`，每次 +1）。
+pub fn on_start_info_share(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress(state, pkg, "StartInfoShare", 1)
+}
+
+/// 事件：加工站产出副产物（`WorkshopExBonus`，每次触发副产物 +1）。
+pub fn on_workshop_ex_bonus(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress(state, pkg, "WorkshopExBonus", 1)
+}
+
+/// 事件：领取全部剿灭突破奖励（`CompleteBreakReward`）。
+pub fn on_complete_break_reward(
+    state: &mut PlayerState,
+    pkg: &Package,
+) -> Result<usize, RuleError> {
+    add_progress(state, pkg, "CompleteBreakReward", 1)
+}
+
 /// 战斗结算后推进任务（关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀类模板）。
 ///
 /// 语义对齐参考实现 mission/templates/stage.ts：模板分支由 Param[0] 决定，命中后按
@@ -1429,6 +1589,15 @@ pub fn on_battle_finish(
                     None
                 }
             }
+            // 指定关卡单场击杀阈值（Param=[0, 关卡列表(^), 目标击杀]；进度取单场最大值）。
+            "BattleWithEnemyKill" => {
+                let joined = param_at(&meta, 1);
+                if joined.split('^').any(|one| one == ctx.stage_id) {
+                    Some((ctx.kills - cur_value, int_or(param_at(&meta, 2), 1).max(1)))
+                } else {
+                    None
+                }
+            }
             // 任意关卡累计击杀。
             "EnemyKillInAnyStage" => Some((ctx.kills, cur_target.max(1))),
             _ => None,
@@ -1455,7 +1624,7 @@ pub fn on_battle_finish(
 
 /// 进度按「单场最大值」而不是累加的模板。
 fn max_only_template(template: &str) -> bool {
-    matches!(template, "StageWithEnemyKill")
+    matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
 }
 
 // —— 领取 ——

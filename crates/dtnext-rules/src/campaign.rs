@@ -436,6 +436,10 @@ pub fn break_reward(
         )];
         grant_rewards(state, Some(package), now, &fee)?;
     }
+    // 任务事件：领取全部突破奖励（参考实现 campaign-sweep.ts 在 allClaimed 时 emit CompleteBreakReward）。
+    if all_claimed {
+        crate::mission::on_complete_break_reward(state, package)?;
+    }
     Ok(BreakRewardOutcome {
         fee_add,
         items,
