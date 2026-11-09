@@ -5279,3 +5279,47 @@ building/inventory/status sha `f9f5ed6f2fc00b3d` 逐字节一致；重放后 L1 
 - **`storyreview.groups[g].stories` 只存已解锁条目**，所以目标数只能沿用存档 `val[0][1]`，用列表长度当目标会永远 0/0 达成。
 - **冷热路径取舍**：勋章回算在 `syncData` 上，四个模板各建一个惰性索引（关卡 1922 条、干员密录 317 人、剧情组 21 个），摊到单次约 8ms；
   相比「每次战斗/任务事件都去推」的实现，回算更简单、也不会漏事件，代价是可观测的固定延迟。
+
+## 第九十四切片：勋章 PassTower 模板（保全派驻通关 / 应急 / 隐藏章）
+
+### 动机与数据
+
+第九十三切片后勋章引擎覆盖 13 个模板，但 59 枚 `PassTower`（保全派驻）仍然不动。这次先看内容包：
+`climb_tower_table.towers[towerId]` 有 `MedalId` / `HardModeMedalId` / `HiddenMedalId` 三个字段，等于官方把「哪座塔对应哪枚章」写死在表里，
+`UnlockParam = [塔 id, 类别, 困难标记]` 只是冗余索引（类别 1 = 隐藏章）。所以完全按数据驱动实现，不猜参数。
+
+### 语义
+
+| 勋章 | 参数 | 进度来源 |
+| --- | --- | --- |
+| 普通通关章 `medal_tower_complete_*` | `[tower, 0, 0]` | `tower.outer.towers[id].best >= Levels 长度` |
+| 应急通关章 `medal_hardtower_complete_*` | `[tower, 0, 1]` | `hardBest >= HardLevels 长度` |
+| 隐藏章 `medal_hidden_tower_*` | `[tower, 1, 0]` | 「整局没有失败」标记 `dnExt.tower.noMistake.<towerId>` |
+
+真实存档 15 座塔对拍：`best=6`（层数 6）的 8 座全部有普通通关章，`best<6` 的三座都没有；隐藏章与普通章独立
+（塔 05/08/11/13/14/16 有隐藏章，15/17 没有），说明隐藏条件是另一维度的「零失误」，不是「通关」的别名。
+
+隐藏条件在官方存档里没有持久位（`tower.outer.towers` 只有 best/reward/unlockHard/hardBest），所以本仓在塔结算路径维护：
+`createGame` 清零 `dnExt.tower.runFailures`，`battleFinish` 失败 +1，通关最后一层且计数为 0 时写 `dnExt.tower.noMistake.<towerId>=1`；
+勋章引擎只读该标记（`dnExt` 永不下发客户端，但随 WAL/redb 持久化，重放可确定性复演）。
+
+### 验证
+
+真实存档种子（`tower_n_06`/`tower_n_07` 进度与三枚勋章清零）、冻结 1760000000、`snapshot_interval_ms=0`、release、端口 8841：
+
+| 场景 | 结果 |
+| --- | --- |
+| 干净通关 `tower_n_06` 全 6 层（含两次招募/层、副神卡、结算） | `best=6`；通关章与隐藏章 `fts>0`、`val=[[1,1]]` |
+| `tower_n_07` 先失败一层再通关 | `best=6`；通关章发放，隐藏章 `fts=-1`、`val=[[0,1]]` |
+| kill -9 后同 WAL 重启 | `pending_records=57`、stderr 0 字节；两塔进度与四枚勋章状态逐值一致，第二次同步无 `medal` 增量 |
+
+延迟（release、回环 HTTP、40 次）：`/account/syncData` p50 24.37 / p95 34.98 / max 37.02ms（第九十三切片同口径 24.25/32.70，
+`PassTower` 回算只多几次层数表查表，落在噪声内）。
+
+### 教训
+
+- **先翻内容包再写代码**：塔记录里已经有 `HiddenMedalId`，省掉「隐藏章到底是什么条件」的猜谜；勋章参数只是索引。
+- **官方存档的缺位就是设计输入**：隐藏条件没有持久位 → 必须由服务端自己记，且要挑不下发客户端的分区（`dnExt`），否则会污染 `syncData`。
+- **「零失误」要在对局内计数，而不是通关后回看**：`best` 只说明通关过，失败次数只有结算路径当时才知道；计数必须在 `battleFinish` 落，重放同路径复算。
+- **验证要造两类对局**：只有干净通关会漏掉「误发隐藏章」的 bug，先失败一层再通关的对照局才是真正的断言。
+- **顺手修正的语义错误不要留到下一片**：`settleGame` 原来应急通关也抬高普通 `best`，与官服「普通/应急分开记」不符，本片一起改掉。

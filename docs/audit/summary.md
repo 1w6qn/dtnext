@@ -143,6 +143,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   种子 B（回退 5 枚）19 处变化逐项命中；kill -9 重放 `medal` 分区 sha 一致、重放后无 medal 增量；syncData p50 24.25 / p95 32.70ms。
 - 仍缺数据源、暂不做的模板：`PassTower`（59，best 与 `fts` 关系未定论）、`Building*`（需生产计数器）、`RecruitCount`（无累计计数）、
   `Activity*`、`Crisis*`（旧赛季可查、新赛季缺数据）。
+## 四之十一、第九十四切片已修（勋章 PassTower 模板）
+
+- `medal_progress.rs` 新增 `PassTower` 模板，覆盖 59 枚保全派驻勋章：普通通关章（`best >= Levels 长度`）、
+  应急通关章（`hardBest >= HardLevels 长度`）、隐藏章（要求「整局零失误」，读 `dnExt.tower.noMistake.<towerId>`）。
+- 数据来源是内容包 `climb_tower_table.towers[tower]` 的 `MedalId` / `HardModeMedalId` / `HiddenMedalId` 三字段，
+  `UnlockParam = [塔 id, 类别, 困难标记]` 只是索引——不用猜「隐藏章是什么」。
+- 隐藏条件在官方存档没有持久位：由塔结算路径维护 `dnExt.tower.runFailures` / `dnExt.tower.noMistake`（服务端分区，不下发）。
+- 顺手修正 `settleGame`：应急模式通关只写 `hardBest`，不再抬高普通 `best`。
+- 验证：两条完整 6 层对局（干净 vs 先失败一层）+ kill -9 同 WAL 重启；干净局普通章与隐藏章都发、失败局只发普通章；syncData 24.37/34.98ms。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

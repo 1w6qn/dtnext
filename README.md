@@ -1707,6 +1707,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：11 枚活动 `PassStageSome` 勋章会在首次同步被「按状态补发」（我们从事件驱动改为状态回算，活动重开窗口的进度会被一次性补齐）；
     20 枚官方已达成但存档没有活动关卡记录（39side/38side/act3break 等）无法回算、保持存档原值；
     `PassTower`/`Building*`/`RecruitCount`/`Activity*`/`Crisis*` 等模板仍缺数据源，留待后续。
+- 第九十四切片：勋章 PassTower 模板（保全派驻通关 / 应急 / 隐藏章）：
+  - 动机：`medal_progress.rs` 第九十三切片后仍有 59 枚 `PassTower` 勋章不推进，而内容包的塔表直接给出了三枚勋章 id
+    （`climb_tower_table.towers[id]` 的 `MedalId` / `HardModeMedalId` / `HiddenMedalId`），可以完全按数据驱动，不必猜参数。
+  - 语义：`UnlockParam = [塔 id, 勋章类别, 困难标记]`——类别 0 + 困难 0 = 普通通关章（`tower.outer.towers[id].best >= 普通层数`），
+    类别 0 + 困难 1 = 应急通关章（`hardBest >= 困难层数`），类别 1 = 隐藏章（「如果保全工作没有出现失误」）。
+    真实存档 15 座塔逐一核对：`best=6` 的 8 座全部有普通通关章、`best<6` 的三座都没有，隐藏章与普通章独立（塔 05/08/11/13/14/16 有、15/17 没有）。
+  - 隐藏章的「没有出现失误」在官方存档里没有记录位：本仓由塔的结算路径把「整局零失败通关」写进服务端专用分区
+    `dnExt.tower.noMistake.<towerId>`（`createGame` 清零本局失败计数、`battleFinish` 失败时 +1、通关最后一层且计数为 0 时置 1），
+    勋章引擎只读该标记。这样既不下发客户端，也能随 WAL 重放确定性复演。
+  - 验证：真实存档种子（把 `tower_n_06`/`tower_n_07` 进度与三枚勋章清零）、冻结 1760000000、`snapshot_interval_ms=0`、端口 8841：
+    **干净通关 `tower_n_06` 全 6 层**（含副神卡轮次与结算）→ `best=6`、通关章与隐藏章 `fts` 都变正、`val=[[1,1]]`；
+    **`tower_n_07` 先失败一层再通关** → `best=6`、通关章发放、**隐藏章保持 `fts=-1`/`val=[[0,1]]`**；
+    `dnExt` 全程不出现在 `syncData` 响应里。kill -9 后同 WAL 重启 `pending_records=57`、stderr 0，隐藏章 `fts` 逐值保持、
+    通关章/进度一致，第二次同步无 `medal` 增量。release 延迟（40 次）syncData p50 24.37 / p95 34.98ms（与第九十三切片的 24.25/32.70 持平）。
+  - 顺手修正：`settleGame` 的应急模式通关不再同时抬高普通 `best`（普通/应急进度分开记，与官服一致）。
+  - 已知取舍：塔已从内容包下架（`tower_n_01..04`）时无法回算层数，保持存档原值；隐藏章只从本切片之后的对局开始记录（历史对局无法追溯）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
