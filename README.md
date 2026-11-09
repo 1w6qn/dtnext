@@ -1723,6 +1723,26 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     通关章/进度一致，第二次同步无 `medal` 增量。release 延迟（40 次）syncData p50 24.37 / p95 34.98ms（与第九十三切片的 24.25/32.70 持平）。
   - 顺手修正：`settleGame` 的应急模式通关不再同时抬高普通 `best`（普通/应急进度分开记，与官服一致）。
   - 已知取舍：塔已从内容包下架（`tower_n_01..04`）时无法回算层数，保持存档原值；隐藏章只从本切片之后的对局开始记录（历史对局无法追溯）。
+- 第九十五切片：勋章模板扩展二期（限时获得 / 危机合约评价）+ 勋章表全量回算：
+  - 动机：`medal_progress.rs` 覆盖 14 个模板后，`GotCharsBeforeTime`（57 枚）、`GotItemBeforeTime`（51 枚）、
+    `CrisisStageScoreSome`（36 枚）三个大族仍不动；同时引擎只遍历存档里**已有**的勋章条目，导致官方还没写过条目的勋章永远无法补发。
+  - 语义（先用内容包参数 + 真实存档 1190 枚逐枚对拍确定）：`GotCharsBeforeTime` 参数 [干员 id, 截止时间]，
+    进度 = 「该干员最早 `troop.chars[].gainTime` ≤ 截止时间」（57/57 一致）；`GotItemBeforeTime` 参数 [数量, 物品 id, 截止时间]，
+    物品获得时间取 `skin.skinTs` / `background.bgs[].unlock` / `avatar.avatar_icon[].ts`（21/21 一致，家具类无时间戳不回算）；
+    `CrisisStageScoreSome` 参数 [赛季, 关卡（轮换地点是分号列表）, 评价类型, 门槛]，常驻地点比 `crisis.season.<season>.permanent.point`、
+    轮换地点比 `temporary.point`（常驻 24/24 一致；轮换 12 枚里 8 枚的历史分数已被存档清空，无法回算）。
+  - 引擎改造：改为遍历**内容包里的全部 1679 枚勋章**（不再只看存档已写条目），但只在「达成」时补建条目（半程进度不凭空创建，
+    避免首次同步给真实存档补出几十个 0 进度条目）；补建条目按官方形状 `{id,val:[],fts,rts:-1}`；
+    勋章表解析结果按内容包指针缓存（`MEDAL_DEFS`），把每次 syncData 的解析开销从逐枚查表降到一次。
+  - 验证：真实存档种子 A（端口 8851）—— 首次同步 16 处变化（15 处既有补发 + 集齐章 `medal_stage_complete_02` 补建），
+    断言「补建条目全部是已达成」「二次/三次同步无 medal 增量」；种子 B（构造触发条件，端口 8853）—— 限定干员章、时装章、
+    常驻 S 评价章、轮换 S 评价章全部发放，`[[1,1]]` 逐值正确；未达成的干员章（未拥有干员）与 SS 评价章（门槛 16）保持未达成。
+  - WAL：kill -9 后同日志重启 `pending_records=49`、stderr 0，`medal` 分区 canonical sha `2713515cb19d3dbf…`（1193 枚）逐字节一致，
+    重放后二次同步仍无 medal 增量。
+  - 延迟（release ×40）：syncData p50 13.97 / p95 18.87ms（上一片 24.37/34.98 —— 勋章表缓存把回算成本压回去了）。
+  - 已知取舍：`RecruitCount`（12 枚）缺累计招募计数、`Building*`（18 枚）缺生产计数器、`ActivityCoinCost`（45 枚）缺活动代币消耗记录，
+    继续保持存档原值；`GotItemBeforeTime` 里家具（4 枚）没有获得时间戳、数量 >1 的条目语义不明，均不回算；
+    轮换地点的「当前轮换分数」本仓危机内核尚未维护（`temporary.point` 由客户端/存档带入）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
