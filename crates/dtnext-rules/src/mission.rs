@@ -489,10 +489,30 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
 /// 从存档回算模板进度；返回 -1 表示该模板无法状态回算（保持原值）。
 fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
     match meta.template.as_str() {
-        "CompleteMainStage" | "CompleteStage" if meta.param.len() >= 3 => {
+        "CompleteMainStage" if meta.param.len() >= 3 => {
             let stage_id = &meta.param[1];
             let target = int_or(&meta.param[2], 1).max(1);
             stage_complete_times(state, stage_id).min(target)
+        }
+        "CompleteStage" if meta.param.len() >= 2 => {
+            let branch = param_at(meta, 0);
+            let joined = param_at(meta, 1);
+            match branch {
+                // 分支 0：指定关卡（^ 分隔）三星通关各计 1 —— 用存档 completeTimes 回算。
+                "0" => {
+                    let target = int_or(param_at(meta, 2), 1).max(1);
+                    let mut times = 0;
+                    for one in joined.split('^') {
+                        if stage_state(state, one) >= 2 {
+                            times += stage_complete_times(state, one);
+                        }
+                    }
+                    times.min(target)
+                }
+                // 分支 2：任意关卡通关状态达到 param[1] 的次数（存档无法区分离散场次，保持原值）。
+                // 分支 3/4：演习 / 突袭关节，无法从存档回算。
+                _ => -1,
+            }
         }
         "CompleteAnyStage" if meta.param.len() >= 3 => {
             let joined = &meta.param[1];
@@ -552,8 +572,17 @@ pub fn on_stage_cleared(
     for mission_id in keys {
         let Some(meta) = meta_of(pkg, &mission_id) else { continue };
         let hit = match meta.template.as_str() {
-            "CompleteMainStage" | "CompleteStage" => {
+            "CompleteMainStage" => {
                 meta.param.get(1).map(String::as_str) == Some(stage_id)
+            }
+            // 只有分支 0（指定关卡列表）是「命中该关」语义；分支 2/3/4 由战斗事件处理。
+            "CompleteStage" => {
+                meta.param.first().map(String::as_str) == Some("0")
+                    && meta
+                        .param
+                        .get(1)
+                        .map(|joined| joined.split('^').any(|one| one == stage_id))
+                        .unwrap_or(false)
             }
             "CompleteAnyStage" => meta
                 .param
@@ -1237,19 +1266,196 @@ fn next_mission_id(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
     Some(candidate)
 }
 
-/// 战斗胜利后推进任务（关卡通关 + 击杀类事件模板），live 结算与 WAL 重放共用。
-pub fn on_battle_win(
+/// 战斗结算上下文（live 结算与 WAL 重放共用；字段全部来自 battleStart 凭证 + 战报）。
+#[derive(Debug, Clone, Default)]
+pub struct BattleMissionCtx {
+    pub stage_id: String,
+    pub complete_state: i64,
+    pub kills: i64,
+    pub is_practice: bool,
+    pub is_replay: bool,
+    pub assist_friend: bool,
+    pub auto_replay_cancelled: bool,
+    pub campaign: bool,
+    pub complete_times: i64,
+}
+
+/// 战斗开战事件：消耗理智类任务（CostAp 分支 0，按实际扣除理智累加）。
+pub fn on_cost_ap(
     state: &mut PlayerState,
     pkg: &Package,
-    stage_id: &str,
-    kills: i64,
+    ap: i64,
 ) -> Result<usize, RuleError> {
-    let complete_times = stage_complete_times(state, stage_id);
-    let mut touched = on_stage_cleared(state, pkg, stage_id, complete_times)?;
-    touched += add_progress(state, pkg, "CompleteStageAnyType", 1)?;
-    touched += add_progress(state, pkg, "StageWithEnemyKill", 1)?;
-    touched += add_progress(state, pkg, "EnemyKillInAnyStage", kills)?;
+    add_progress(state, pkg, "CostAp", ap)
+}
+
+/// 战斗结算后推进任务（关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀类模板）。
+///
+/// 语义对齐参考实现 mission/templates/stage.ts：模板分支由 Param[0] 决定，命中后按
+/// 「单场最大值」或「累计 +1」推进，进度不越过 target。
+pub fn on_battle_finish(
+    state: &mut PlayerState,
+    pkg: &Package,
+    ctx: &BattleMissionCtx,
+) -> Result<usize, RuleError> {
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for mission_id in keys {
+        let Some(meta) = meta_of(pkg, &mission_id) else { continue };
+        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
+            continue;
+        }
+        if !is_unlocked(state, pkg, &mission_id) {
+            continue;
+        }
+        let progress = progress_of(state, &meta);
+        if progress.is_empty() {
+            continue;
+        }
+        let (cur_target, cur_value) = progress[0];
+        let branch = param_at(&meta, 0).to_string();
+        let hit: Option<(i64, i64)> = match meta.template.as_str() {
+            // 分支 0：指定关卡列表内三星通关各计 1（target = Param[2]）。
+            "CompleteStage" if branch == "0" => {
+                let joined = param_at(&meta, 1);
+                if ctx.complete_state >= 2 && joined.split('^').any(|one| one == ctx.stage_id) {
+                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 分支 2：任意关卡通关状态达到 Param[1] 各计 1（target = Param[2]）。
+            "CompleteStage" if branch == "2" => {
+                if ctx.complete_state >= int_or(param_at(&meta, 1), 2) {
+                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 分支 3：演习三星通关各计 1（target = Param[1]）。
+            "CompleteStage" if branch == "3" => {
+                if ctx.is_practice && ctx.complete_state >= 2 {
+                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 分支 4：突袭关（#f#）三星通关各计 1（target = Param[1]）。
+            "CompleteStage" if branch == "4" => {
+                if ctx.stage_id.contains("#f#") && ctx.complete_state >= 3 {
+                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 文件主线：指定关卡通关次数（Param[1] 关卡、Param[2] 目标）。
+            "CompleteMainStage" => {
+                if param_at(&meta, 1) == ctx.stage_id && ctx.complete_state >= 2 {
+                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            "CompleteAnyStage" => {
+                let joined = param_at(&meta, 1);
+                let need = int_or(param_at(&meta, 2), 2);
+                if ctx.complete_state >= need && joined.split('^').any(|one| one == ctx.stage_id) {
+                    Some((1, 1))
+                } else {
+                    None
+                }
+            }
+            // 任意关卡通关（三星/二星都算通关）。
+            "CompleteStageAnyType" => {
+                if ctx.complete_state >= 2 {
+                    Some((1, cur_target.max(1)))
+                } else {
+                    None
+                }
+            }
+            // 携带助战干员通关（Param[2] 目标场次）。
+            "StageWithAssistChar" => {
+                if ctx.complete_state >= 2 && ctx.assist_friend {
+                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 代理作战（isReplay）。
+            "StageWithReplay" => {
+                if ctx.is_replay {
+                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 手动接管代理作战（战报 autoReplayCancelled）。
+            "TakeOverReplay" => {
+                if ctx.auto_replay_cancelled {
+                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 剿灭作战通关（stageType = CAMPAIGN）。
+            "CompleteCampaign" => {
+                if ctx.campaign && ctx.complete_state >= 2 {
+                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                } else {
+                    None
+                }
+            }
+            // 指定关卡单场击杀阈值（进度 = 历史单场最大击杀）。
+            "StageWithEnemyKill" => {
+                let joined = param_at(&meta, 1);
+                // 两种数据形状：Param=[0,目标击杀数]（日常：任意关单场击杀）与
+                // Param=[0,关卡列表,目标击杀数]（指定关单场击杀）。
+                let stage_scope = joined.contains('_');
+                let target = if param_at(&meta, 2).is_empty() {
+                    int_or(joined, 1).max(1)
+                } else {
+                    int_or(param_at(&meta, 2), 1).max(1)
+                };
+                let hit = if stage_scope {
+                    joined.split('^').any(|one| one == ctx.stage_id)
+                } else {
+                    true
+                };
+                if hit {
+                    Some((ctx.kills - cur_value, target))
+                } else {
+                    None
+                }
+            }
+            // 任意关卡累计击杀。
+            "EnemyKillInAnyStage" => Some((ctx.kills, cur_target.max(1))),
+            _ => None,
+        };
+        let Some((delta, target)) = hit else { continue };
+        if delta <= 0 && max_only_template(&meta.template) {
+            continue;
+        }
+        let value = if max_only_template(&meta.template) {
+            ctx.kills.max(cur_value)
+        } else {
+            cur_value.saturating_add(delta)
+        };
+        let value = value.clamp(0, target.max(1));
+        if value == cur_value && target == cur_target {
+            continue;
+        }
+        if set_node(state, &meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
+            touched += 1;
+        }
+    }
     Ok(touched)
+}
+
+/// 进度按「单场最大值」而不是累加的模板。
+fn max_only_template(template: &str) -> bool {
+    matches!(template, "StageWithEnemyKill")
 }
 
 // —— 领取 ——

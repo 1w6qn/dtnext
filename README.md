@@ -1821,6 +1821,33 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 已知取舍：StageWithAssistChar（25 条）未做（battle_start 目前不接收 assistFriend、pendingBattle 也不存，需先扩战斗内核）；
     DiyComfort / CompleteStage 分支 2-4 / CostAp / StartInfoShare / TakeOverReplay / StageWithReplay / CompleteBreakReward /
     WorkshopExBonus / AccelerateOrder / GainTeamChar / HasEquipment / UpgradeSpecialization / Rlv2* 仍未接；进度事件不追溯历史动作。
+- 第九十九切片：战斗任务模板族（通关/助战/代理/接管/剿灭/理智消耗/击杀）：
+  - 动机：前两轮把任务事件接到经济/基建/干员/社交/状态十三个模板族后，战斗类模板仍只支持「单关 ID 比较」
+    （CompleteStage 113 条、StageWithAssistChar 25、StageWithReplay 1、TakeOverReplay 1、CompleteCampaign 1、CostAp 4、
+    StageWithEnemyKill 49），真实存档里对应的 SUB/GUIDE/DAILY/SPECIAL_OPERATOR_WEEKLY 任务永远停在 0。
+  - 语义（参考实现 mission/templates/stage.ts + 内容包参数）：
+    CompleteStage 分支 0 = Param[1]（^ 分隔关卡列表）内 completeState≥2 各计 1、分支 2 = completeState≥Param[1]、
+    分支 3 = 演习（isPractice）且 completeState≥2、分支 4 = 突袭关（stageId 含 #f#）且 completeState≥3；
+    StageWithAssistChar = completeState≥2 且助战非空；StageWithReplay = isReplay；TakeOverReplay = 战报
+    battleData.stats.autoReplayCancelled；CompleteCampaign = 剿灭关且 completeState≥2；CostAp = 开战按实际扣减的理智累加；
+    StageWithEnemyKill 两种数据形状（[0,目标] 任意关单场击杀 / [0,关卡列表,目标] 指定关）按「单场最大击杀」取 max。
+  - 实现：mission.rs 新增 `BattleMissionCtx`（stageId/completeState/kills/isPractice/isReplay/assistFriend/
+    autoReplayCancelled/campaign/completeTimes）与 `on_battle_finish`、`on_cost_ap`（删除旧的 on_battle_win）；
+    battle.rs 新增 `BattleStartOptions`（usePracticeTicket/assistFriend/isReplay），battle_start / mini_battle_start /
+    battle_start_replay 改签名，凭证 pendingBattle 增 assistFriend 与 isReplay；结算在 complete_state≥2 时统一派发事件
+    （演习分支同样派发——参考实现的 CompleteStage/CompleteStageAnyType 不受 isPractice 门控）；net→shard→kernel 三层透传
+    assistFriend 与 isReplay，WAL payload 同步落这两个字段（重放可确定性复演）。
+  - 验证（真实存档种子 + 冻结 1760000000 + 端口 8873，snapshot_interval_ms=0 纯 WAL，**A 段 35 项 + B 段 21 项全绿**）：
+    wk_melee_1 二星 → sub_41（分支 0）+ daily_4801（任意关通关）+ daily_4806（单场击杀）+ soWeekTask_1（CostAp 10/500）；
+    main_00-01 三星 → guide_4（分支 2）+ CostAp 16；演习 → guide_8（分支 3）；isReplay → guide_16；接管代理 → guide_19；
+    camp_01 二星 → guide_21（剿灭）；助战 → daily_4813；main_00-01#f# → guide_40（分支 4）；坏 JSON / 坏战报 400、无 secret 401。
+  - WAL：kill -9 后同日志重启 pending_records=26、stderr 0，11 条任务进度 + ap/practiceTicket/gold/exp + 4 关条目逐值一致，
+    二次同步幂等、坏战报仍 400。
+  - 延迟（release，回环 HTTP ×40，p50/p95/max ms）：syncData 17.50/22.45/66.96（1,312,416B）、quest/battleStart
+    2.84/5.22/5.37、quest/battleFinish 3.05/4.68/7.26。
+  - 已知取舍：CompleteStage 分支 2 的「累计次数」只能按一次结算 +1（存档无法区分离散场次）；#f# 变体关在本仓不可开战
+    （测试种子直接给 main_00-01#f# 开战成功，但常规入口需客户端提供）；演习会同时推进 CompleteStageAnyType 等通用模板
+    （对齐参考实现的事件派发顺序）；任务进度不追溯历史动作。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
@@ -1833,7 +1860,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   客户端每秒需要完整分区渲染倒计时，下一步只在结算/生产完成时标脏并缓存分区编码）、任务事件触发点
   （进度引擎已落地：登录/同步刷新 + 战斗胜利推进 + 经商/公开招募/制造产出/交付订单/加工站合成五类事件（第九十六切片）
   + 干员升级/精英化/技能升级/领取社交点/获得信赖五类事件（第九十七切片）
-  + 潜能/编队/名片/助战/基建副手/送线索/访问基建/心情恢复八类状态事件（第九十八切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
+  + 潜能/编队/名片/助战/基建副手/送线索/访问基建/心情恢复八类状态事件（第九十八切片）
+  + 战斗类：通关/助战/代理/接管/剿灭/理智消耗/击杀（第九十九切片）；其余事件模板与 GUIDE_V3、勋章引擎继续补齐）。
 
 ## B：规则引擎（心情档位 / buff 投影 / 加工站合成）
 

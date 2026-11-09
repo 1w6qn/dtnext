@@ -500,7 +500,15 @@ pub fn defend_start(
     if !known_stage(package, stage_id) {
         return Err(RuleError::bad_request(format!("未知关卡: {stage_id}")));
     }
-    let mini = mini_battle_start(state, package, now, Some(stage_id), false, squad, battle_id)?;
+    let mini = mini_battle_start(
+        state,
+        package,
+        now,
+        Some(stage_id),
+        &crate::battle::BattleStartOptions::default(),
+        squad,
+        battle_id,
+    )?;
     let wrote = mini.wrote;
     if wrote {
         put_marker(
@@ -542,7 +550,15 @@ pub fn offense_start(
     if !known_stage(package, stage_id) {
         return Err(RuleError::bad_request(format!("未知关卡: {stage_id}")));
     }
-    let mini = mini_battle_start(state, package, now, Some(stage_id), false, squad, battle_id)?;
+    let mini = mini_battle_start(
+        state,
+        package,
+        now,
+        Some(stage_id),
+        &crate::battle::BattleStartOptions::default(),
+        squad,
+        battle_id,
+    )?;
     let wrote = mini.wrote;
     if wrote {
         put_marker(

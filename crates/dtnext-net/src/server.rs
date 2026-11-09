@@ -4252,12 +4252,26 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let assist_friend = req
+                .assist_friend
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .map(|id| id.to_string())
+                .or_else(|| {
+                    req.assist_friend
+                        .as_str()
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_string)
+                });
+            let is_replay = req.is_replay.map(|value| value != 0).unwrap_or(false);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleStart {
                 uid: uid_for_shard,
                 now,
                 stage_id: req.stage_id,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
+                assist_friend,
+                is_replay,
                 reply,
             })
             .await;
@@ -4461,12 +4475,26 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let assist_friend = req
+                .assist_friend
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
+                .map(|id| id.to_string())
+                .or_else(|| {
+                    req.assist_friend
+                        .as_str()
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_string)
+                });
+            let is_replay = req.is_replay.map(|value| value != 0).unwrap_or(false);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleStart {
                 uid: uid_for_shard,
                 now,
                 stage_id: req.stage_id,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
+                assist_friend,
+                is_replay,
                 reply,
             })
             .await;

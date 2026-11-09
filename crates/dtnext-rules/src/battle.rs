@@ -186,6 +186,12 @@ pub struct StandardBattleFinishOutcome {
     pub addon: Option<ParadoxAddon>,
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
+    /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
+    pub assist_friend: bool,
+    /// 本场是否代理作战（任务事件用；来自 battleStart 凭证）。
+    pub is_replay: bool,
+    /// 战报是否标记「自动代理被取消（手动接管）」（任务事件用）。
+    pub auto_replay_cancelled: bool,
     /// 是否真的写了存档（false = 空壳/无写入）。
     pub changed: bool,
 }
@@ -201,6 +207,10 @@ pub struct StartWrites<'a> {
     pub login_time: i64,
     pub squad: &'a Value,
     pub ts: i64,
+    /// 本场是否带助战干员（StageWithAssistChar 任务来源）。
+    pub assist_friend: Option<&'a str>,
+    /// 本场是否代理作战（StageWithReplay 任务来源）。
+    pub is_replay: bool,
 }
 
 /// battleFinish 的 WAL 重放参数（不含静态表查询；经验曲线按 package 复算升级）。
@@ -224,6 +234,12 @@ pub struct FinishReplay<'a> {
     pub write_dex: bool,
     /// 悖论模拟进度（重放直接写回 payload 原值，不再查静态表）。
     pub addon: Option<&'a ParadoxAddon>,
+    /// 本场是否带助战干员（任务事件用）。
+    pub assist_friend: bool,
+    /// 本场是否代理作战（任务事件重放用）。
+    pub is_replay: bool,
+    /// 战报是否标记手动接管代理（任务事件重放用）。
+    pub auto_replay_cancelled: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -729,6 +745,8 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
             "practiceCost": writes.practice_cost,
             "loginTime": writes.login_time,
             "squad": writes.squad,
+            "assistFriend": writes.assist_friend,
+            "isReplay": if writes.is_replay { 1 } else { 0 },
             "ts": writes.ts,
             "settled": 0,
         }),
@@ -754,6 +772,16 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
     Ok(())
 }
 
+/// battleStart 选项（各玩法入口共用的开战参数）。
+#[derive(Debug, Clone, Default)]
+pub struct BattleStartOptions<'a> {
+    pub use_practice_ticket: bool,
+    /// 助战干员 id（客户端 assistFriend 对象里的 charInstId；无则 None）。
+    pub assist_friend: Option<&'a str>,
+    /// 是否代理作战（客户端 isReplay）。
+    pub is_replay: bool,
+}
+
 /// 最小开战响应：关卡不可解析时的兜底（result 0，不写存档）。
 pub fn minimal_battle_start(battle_id: &str) -> StandardBattleStartOutcome {
     StandardBattleStartOutcome {
@@ -776,7 +804,7 @@ pub fn mini_battle_start(
     package: Option<&Package>,
     now: i64,
     stage_id: Option<&str>,
-    use_practice_ticket: bool,
+    options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
 ) -> Result<MiniBattleStart, RuleError> {
@@ -789,7 +817,7 @@ pub fn mini_battle_start(
                     Some(package),
                     now,
                     requested,
-                    use_practice_ticket,
+                    options,
                     squad,
                     battle_id,
                 )?;
@@ -810,10 +838,11 @@ pub fn battle_start(
     package: Option<&Package>,
     now: i64,
     stage_id: &str,
-    use_practice_ticket: bool,
+    options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
+    let use_practice_ticket = options.use_practice_ticket;
     let requested = stage_id.trim();
     let rejected = StandardBattleStartOutcome {
         result: 1,
@@ -884,8 +913,12 @@ pub fn battle_start(
             login_time,
             squad,
             ts: now,
+            assist_friend: options.assist_friend,
+            is_replay: options.is_replay,
         },
     )?;
+    // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
+    crate::mission::on_cost_ap(state, package, ap_charged)?;
     Ok(StandardBattleStartOutcome {
         result: 0,
         stage_id: stage.stage_id.clone(),
@@ -904,6 +937,7 @@ pub fn battle_start(
 #[allow(clippy::too_many_arguments)]
 pub fn battle_start_replay(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     stage_id: &str,
     battle_id: &str,
@@ -913,6 +947,8 @@ pub fn battle_start_replay(
     practice_cost: i64,
     login_time: i64,
     squad: &Value,
+    assist_friend: Option<&str>,
+    is_replay: bool,
 ) -> Result<(), RuleError> {
     apply_start(
         state,
@@ -926,8 +962,15 @@ pub fn battle_start_replay(
             login_time,
             squad,
             ts: now,
+            assist_friend,
+            is_replay,
         },
-    )
+    )?;
+    // 任务事件：消耗理智（与 live 开战同口径）。
+    if let Some(package) = package {
+        crate::mission::on_cost_ap(state, package, ap_charged)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1035,6 +1078,20 @@ pub fn battle_finish(
         .unwrap_or(0)
         .max(0);
     let squad = pending.get("squad").cloned().unwrap_or(json!({}));
+    let assist_friend = pending
+        .get("assistFriend")
+        .map(|value| !value.is_null() && value.as_str().map(|text| !text.is_empty()).unwrap_or(true))
+        .unwrap_or(false);
+    let is_replay = pending
+        .get("isReplay")
+        .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
+        .unwrap_or(false);
+    let auto_replay_cancelled = report
+        .get("battleData")
+        .and_then(|value| value.get("stats"))
+        .and_then(|value| value.get("autoReplayCancelled"))
+        .map(|value| value.as_bool() == Some(true) || value.as_i64().unwrap_or(0) != 0)
+        .unwrap_or(false);
     // 标记已结算：重复提交同一 battleId 由上方 settled 分支返回 result 1。
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     let mut outcome = StandardBattleFinishOutcome {
@@ -1046,6 +1103,9 @@ pub fn battle_finish(
         campaign: stage.is_campaign(),
         kills,
         squad: squad.clone(),
+        assist_friend,
+        is_replay,
+        auto_replay_cancelled,
         ..Default::default()
     };
     // —— 演习：只把关卡 state 0 → 1，不发奖、不返理智 ——
@@ -1060,6 +1120,24 @@ pub fn battle_finish(
         }
         outcome.changed = true;
         write_stage_entry(state, &stage.stage_id, &entry)?;
+        // 演习同样推进任务事件（参考实现 CompleteStage/CompleteStageAnyType 不受 isPractice 门控）。
+        if complete_state >= 2 {
+            crate::mission::on_battle_finish(
+                state,
+                package,
+                &crate::mission::BattleMissionCtx {
+                    stage_id: stage.stage_id.clone(),
+                    complete_state,
+                    kills,
+                    is_practice,
+                    is_replay,
+                    assist_friend,
+                    auto_replay_cancelled,
+                    campaign: stage.is_campaign(),
+                    complete_times: outcome.complete_times_delta,
+                },
+            )?;
+        }
         return Ok(outcome);
     }
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
@@ -1212,9 +1290,24 @@ pub fn battle_finish(
             });
         }
     }
-    // 任务进度：关卡通关与击杀事件（语义对齐参考实现 onStageCleared + addProgress）。
-    if outcome.complete_times_delta > 0 {
-        crate::mission::on_battle_win(state, package, &stage.stage_id, kills)?;
+    // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
+    // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
+    if complete_state >= 2 {
+        crate::mission::on_battle_finish(
+            state,
+            package,
+            &crate::mission::BattleMissionCtx {
+                stage_id: stage.stage_id.clone(),
+                complete_state,
+                kills,
+                is_practice,
+                is_replay,
+                assist_friend,
+                auto_replay_cancelled,
+                campaign: stage.is_campaign(),
+                complete_times: outcome.complete_times_delta,
+            },
+        )?;
     }
     Ok(outcome)
 }
@@ -1239,6 +1332,26 @@ pub fn battle_finish_replay(
             set_i64_in(&mut entry, "state", FAIL_STATE);
         }
         write_stage_entry(state, replay.stage_id, &entry)?;
+        // 演习同样推进任务事件（与 live 路径一致）。
+        if replay.complete_state >= 2 {
+            if let Some(package) = package {
+                crate::mission::on_battle_finish(
+                    state,
+                    package,
+                    &crate::mission::BattleMissionCtx {
+                        stage_id: replay.stage_id.to_string(),
+                        complete_state: replay.complete_state,
+                        kills: replay.kills,
+                        is_practice: true,
+                        is_replay: replay.is_replay,
+                        assist_friend: replay.assist_friend,
+                        auto_replay_cancelled: replay.auto_replay_cancelled,
+                        campaign: replay.campaign,
+                        complete_times: replay.complete_times_delta,
+                    },
+                )?;
+            }
+        }
         return Ok(());
     }
     {
@@ -1298,9 +1411,23 @@ pub fn battle_finish_replay(
             addon.value.clone(),
         )?;
     }
-    if replay.complete_times_delta > 0 {
+    if replay.complete_state >= 2 {
         if let Some(package) = package {
-            crate::mission::on_battle_win(state, package, replay.stage_id, replay.kills)?;
+            crate::mission::on_battle_finish(
+                state,
+                package,
+                &crate::mission::BattleMissionCtx {
+                    stage_id: replay.stage_id.to_string(),
+                    complete_state: replay.complete_state,
+                    kills: replay.kills,
+                    is_practice: replay.is_practice,
+                    is_replay: replay.is_replay,
+                    assist_friend: replay.assist_friend,
+                    auto_replay_cancelled: replay.auto_replay_cancelled,
+                    campaign: replay.campaign,
+                    complete_times: replay.complete_times_delta,
+                },
+            )?;
         }
     }
     if replay.campaign && replay.complete_state >= 2 {

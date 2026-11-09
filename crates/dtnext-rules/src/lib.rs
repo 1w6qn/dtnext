@@ -79,6 +79,7 @@ pub use business_card::{edit_name_card, NameCardKind};
 pub use battle::{
     battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
     battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
+    BattleStartOptions,
     mini_battle_start, minimal_battle_start, MiniBattleStart,
     paradox_meta, ParadoxAddon, ParadoxMeta,
     load_battle_replay as quest_get_battle_replay,
@@ -158,10 +159,12 @@ pub use reslock::{
     unlock_inventory, ReslockKind,
 };
 pub use mission::{
+    BattleMissionCtx as BattleMissionContext,
     auto_confirm_missions, confirm_mission, confirm_mission_group, confirm_mission_list,
     confirm_multi_group_missions, daily_reward_group, exchange_mission_rewards, load_group,
     add_progress as mission_add_progress, load_mission, load_period_reward,
-    on_battle_win as mission_on_battle_win, on_delivery_order as mission_on_delivery_order,
+    on_battle_finish as mission_on_battle_finish, on_cost_ap as mission_on_cost_ap,
+    on_delivery_order as mission_on_delivery_order,
     on_manufacture_settle as mission_on_manufacture_settle,
     on_char_upgrade as mission_on_char_upgrade, on_evolve_char as mission_on_evolve_char,
     on_gain_intimacy as mission_on_gain_intimacy, on_receive_social_point as mission_on_receive_social_point,
