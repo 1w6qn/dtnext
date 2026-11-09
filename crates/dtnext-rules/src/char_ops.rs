@@ -260,6 +260,8 @@ pub fn upgrade_skill(
         "mainSkillLvl",
         Value::from(target_level),
     )?;
+    // 任务事件：技能升级（UpgradeSkill）。
+    crate::mission::on_upgrade_skill(state, package, target_level)?;
     Ok(CharOutcome::done(char_inst_id))
 }
 

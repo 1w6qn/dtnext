@@ -194,7 +194,10 @@ pub struct SocialPointOutcome {
 /// 领取昨日社交信用：canReceive 时把助战 + 宿舍额清零并累加到 status.socialPoint。
 ///
 /// 两次读取之间不清零其它字段；重复请求第二次因 canReceive=0 返回 0。
-pub fn receive_social_point(state: &mut PlayerState) -> Result<SocialPointOutcome, RuleError> {
+pub fn receive_social_point(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+) -> Result<SocialPointOutcome, RuleError> {
     let mut reward = match state.get(&["social", "yesterdayReward"]) {
         Some(Value::Object(object)) => Value::Object(object),
         _ => return Ok(SocialPointOutcome::default()),
@@ -227,6 +230,10 @@ pub fn receive_social_point(state: &mut PlayerState) -> Result<SocialPointOutcom
             &["status", "socialPoint"],
             current.saturating_add(point),
         )?;
+        // 任务事件：领取社交点（ReceiveSocialPoint）。
+        if let Some(package) = package {
+            crate::mission::on_receive_social_point(state, package, point)?;
+        }
     }
     Ok(SocialPointOutcome { point })
 }

@@ -766,6 +766,80 @@ pub fn on_workshop_synthesis(
     })
 }
 
+/// 事件：干员升级（`UpgradeChar` 分支 0 计次；分支 1 按升级后的精英阶段与等级判定）。
+pub fn on_char_upgrade(
+    state: &mut PlayerState,
+    pkg: &Package,
+    char_inst_id: i64,
+) -> Result<usize, RuleError> {
+    let mut touched = add_progress_branch(state, pkg, "UpgradeChar", "0", 1)?;
+    if char_inst_id > 0 {
+        let key = char_inst_id.to_string();
+        let phase = state
+            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+            .unwrap_or(0);
+        let level = state
+            .get_i64(&["troop", "chars", key.as_str(), "level"])
+            .unwrap_or(0);
+        touched += add_progress_where(state, pkg, "UpgradeChar", 1, &|meta| {
+            param_at(meta, 0) == "1"
+                && phase >= int_or(param_at(meta, 2), 0)
+                && level >= int_or(param_at(meta, 3), 0)
+        })?;
+    }
+    Ok(touched)
+}
+
+/// 事件：干员精英化（`EvolveChar` 分支 1，按目标精英阶段判定）。
+pub fn on_evolve_char(
+    state: &mut PlayerState,
+    pkg: &Package,
+    new_phase: i64,
+) -> Result<usize, RuleError> {
+    add_progress_where(state, pkg, "EvolveChar", 1, &|meta| {
+        param_at(meta, 0) == "1" && new_phase >= int_or(param_at(meta, 2), 1)
+    })
+}
+
+/// 事件：技能升级（`UpgradeSkill` 分支 0 计次；分支 1 按升级后等级累加）。
+pub fn on_upgrade_skill(
+    state: &mut PlayerState,
+    pkg: &Package,
+    target_level: i64,
+) -> Result<usize, RuleError> {
+    let mut touched = add_progress_branch(state, pkg, "UpgradeSkill", "0", 1)?;
+    if target_level > 0 {
+        touched += add_progress_branch(state, pkg, "UpgradeSkill", "1", target_level)?;
+    }
+    Ok(touched)
+}
+
+/// 事件：领取昨日社交点（`ReceiveSocialPoint` 分支 0 按点数累加、分支 1 每次领取计 1）。
+pub fn on_receive_social_point(
+    state: &mut PlayerState,
+    pkg: &Package,
+    points: i64,
+) -> Result<usize, RuleError> {
+    if points <= 0 {
+        return Ok(0);
+    }
+    let mut touched = add_progress_branch(state, pkg, "ReceiveSocialPoint", "0", points)?;
+    touched += add_progress_branch(state, pkg, "ReceiveSocialPoint", "1", 1)?;
+    Ok(touched)
+}
+
+/// 事件：获得干员信赖（`GainIntimacy` 分支 0，按信赖点数累加）。
+pub fn on_gain_intimacy(
+    state: &mut PlayerState,
+    pkg: &Package,
+    count: i64,
+) -> Result<usize, RuleError> {
+    if count <= 0 {
+        return Ok(0);
+    }
+    add_progress_branch(state, pkg, "GainIntimacy", "0", count)
+}
+
 // —— 任务组（SUB 新手任务链）——
 
 fn suffix_of(mission_id: &str) -> i64 {

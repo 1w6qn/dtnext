@@ -1167,11 +1167,18 @@ pub fn battle_finish(
         2 => stage.pass_favor.max(0),
         _ => 0,
     };
+    let favor_targets = squad_inst_ids(&squad);
     if outcome.favor_gain > 0 {
-        for inst in squad_inst_ids(&squad) {
+        for inst in &favor_targets {
             state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
         }
     }
+    // 任务事件：获得信赖（GainIntimacy），按出战人数 × 每点信赖累计。
+    crate::mission::on_gain_intimacy(
+        state,
+        package,
+        outcome.favor_gain.saturating_mul(favor_targets.len() as i64),
+    )?;
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if stage.is_campaign() && complete_state >= 2 {
         let gained = crate::campaign::accrue_kills(state, package, now, &stage.stage_id, kills)?;
@@ -1266,10 +1273,18 @@ pub fn battle_finish_replay(
     if replay.first_clear && !replay.first_rewards.is_empty() {
         grant_rewards(state, package, now, replay.first_rewards)?;
     }
+    let replay_favor_targets = squad_inst_ids(replay.squad);
     if replay.favor_gain > 0 {
-        for inst in squad_inst_ids(replay.squad) {
+        for inst in &replay_favor_targets {
             state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
         }
+    }
+    if let Some(package) = package {
+        crate::mission::on_gain_intimacy(
+            state,
+            package,
+            replay.favor_gain.saturating_mul(replay_favor_targets.len() as i64),
+        )?;
     }
     if let Some(addon) = replay.addon {
         state.set_value(
