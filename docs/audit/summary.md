@@ -230,6 +230,18 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 覆盖缺口：`BuildingRecycleProductCount` 依赖尚未实现的回收站生产；`ActivityCoinCost` 仅 13/45 个活动有对应模板商店（其余活动商店端点未实现）。
 - 验证：42 项断言（A25/B9/C5/D3）全绿，含 kill -9 重放不翻倍、换种子从零计数；syncData 17.16/22.45ms。
 
+## 四之十九、第一百零二切片已修（任务模板 GainTeamChar，势力全员收集）
+
+- 覆盖模板：`GainTeamChar`（`guide_43` / `guide_48`），至此 mission 侧仅剩 `Rlv2SettleGame*`（依赖未实现的 rlv2）无实现路径。
+- 语义：势力归属 = 干员 `mainPower` 的 nationId/groupId/teamId 命中 `handbook_team_table`（47 势力、1403 干员中 441 名有归属）；
+  获得干员时对「成员全部已拥有」的势力各 +1；目标取 `Param[1]`（1 / 3）。
+- 纠错：官方该模板 `progress.target` 恒为 1、value 可到 3，通用写节点把 value 夹到 target 会让进度永远停在 1；
+  新增 `set_team_char_node` 保留官方形状。
+- 验证：25 项断言（17 live + 7 WAL 重启 + 3 oracle）全绿；oracle 用未裁剪真实存档回算得 1/1、3/1，与官服存档一致；
+  kill -9 重启 `pending_records=6`、stderr 0。
+- 被否掉的候选（同轮调研结论，避免后人重复踩坑）：`GUIDE_V3` 在 contracts 里没有任何端点、参考实现也无实现；
+  战斗掉落四表在本内容包里 `PassRewards/CompleteRewards` 全为 null、`DisplayDetailRewards` 无 `Count`，
+  三个参考实现都靠硬编码掉落表猜数量 —— 数据不足以做到「还原官服」，暂不做。
 ## 五、未覆盖路由（43 条，下一轮审计）
 
 `charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、

@@ -168,6 +168,7 @@ pub use mission::{
     on_manufacture_settle as mission_on_manufacture_settle,
     on_char_upgrade as mission_on_char_upgrade, on_evolve_char as mission_on_evolve_char,
     on_gain_intimacy as mission_on_gain_intimacy, on_receive_social_point as mission_on_receive_social_point,
+    on_gain_team_char as mission_on_gain_team_char,
     on_recruit_start as mission_on_recruit_start, on_shop_purchase as mission_on_shop_purchase,
     on_boost_potential as mission_on_boost_potential,
     on_change_squad_name as mission_on_change_squad_name,
