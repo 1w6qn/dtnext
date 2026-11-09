@@ -2002,6 +2002,22 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > WorkshopSynthesis 事件实际从未派发，本切片一并修正并补上副产物事件。已知取舍：GainTeamChar 需要势力全员收集数据、
 > Rlv2* 依赖尚未实现的 rlv2，二者不做；HasEquipment 只验证链头（链激活后的目标语义属 mission 引擎既有行为）。
 >
+> ### 第一百零一切片：勋章事件计数器（第一百零一切片）
+> 勋章侧最后三族模板需要「事件累计」，而官方 playerData 不保存累计量（只在勋章 val 里留最近一次进度），故服务端自建计数器：
+> `dnExt.medal.counters.<key>` 存累计量、`dnExt.medal.baseline.<key>` 存**冻结基线**（首次见到该键时把存档里同族勋章的官方累计值写入，
+> 之后一律用基线，避免回算写回的「基线+计数」在重启重放时被再次当成官方历史累加）。
+>
+> 键的形状：`RecruitCount`、`BuildingManufactureProductTimes`、`BuildingRecycleProductCount` 直接用模板名；
+> `BuildingWorkshopSynthesisGroupByID` 追加 `|<UnlockParam[1]>`（配方族，如 F_EVOLVE）；`ActivityCoinCost` 追加 `|<UnlockParam[0]>`（活动 id）。
+> 事件钩子全部挂在 live/replay 共用的规则函数上：settleManufacture（本轮产出方案数）、applyWorkshopSynthesis（首次把
+> `ManufactFormula/WorkshopFormula` 的 `FormulaType` 读进结构，得到 F_EVOLVE/F_ASC 等族）、finishNormalGacha（公开招募领取 +1）、
+> templateShop buyGood 与 buyGoodReplay（活动商店代币消耗，两条路径同口径）。家具主题数不走计数器，按「已拥有家具去重 ThemeId」回算
+> （`furniture::FurnitureInfo` 新增 `theme_id`）。
+>
+> 已知取舍：`BuildingRecycleProductCount` 的计数器与回算已就绪，但本仓尚未实现回收站（RECYCLE）生产结算，真实进度无法推进；
+> `ActivityCoinCost` 仅覆盖模板商店表里 13/45 个活动（其余活动的商店端点未实现）；家具主题按「拥有该主题任意一件」计数（与参考实现同口径，
+> 官方「收集一套」更严格）；官方已达成勋章的 val 保持冻结值不改写。
+>
 ### 12.2 容量推算
 
     活跃玩家/节点 ≈ 分片数 × 每分片活跃

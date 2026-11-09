@@ -5619,3 +5619,50 @@ CompleteBreakReward 各 1）。切片九十六~九十九接的是「经济/基�
    DiyComfort 永远不达成；验证时把方案里的 other/carpet 复制一份抬高舒适度比改阈值更可靠。
 5. **专精结算需要材料与 E2**：`upgradeSpecialization` 会校验 `LevelUpCost` 与 `UnlockCond.Phase`，材料不足
    （CannotAfford）或精英阶段不够（NeedElite）都拿不到事件；连续两次结算还要换一名待领取干员（TrainerBusy/NoTrainee）。
+
+## 第一百零一切片：勋章事件计数器（招募 / 制造 / 加工族 / 家具主题 / 活动代币）
+
+勋章表里还有 34 枚「事件累计」类勋章从不推进，官方 playerData 没有对应累计字段，因此本切片在服务端专用分区自建计数器，
+并把这批模板接进勋章回算引擎。
+
+### 语义（内容包 + 真实存档对拍）
+
+| 模板 | 枚数 | 进度口径 |
+| --- | --- | --- |
+| `RecruitCount` | 12 | 公开招募领取次数（目标 30/100/300/…/6000） |
+| `BuildingManufactureProductTimes` | 5 | 制造站结算产出的方案份数累加（1/25/100/500/1000） |
+| `BuildingRecycleProductCount` | 4 | 回收站产出材料次数（本仓未实现回收站生产） |
+| `BuildingGotFurnitureThemeCount` | 5 | 已拥有家具去重 `ThemeId` 数（1/5/10/15/30） |
+| `BuildingWorkshopSynthesisGroupByID` | 4 | 加工站 F_EVOLVE 族配方合成次数（1/5/10/20） |
+| `ActivityCoinCost` | 45 | 指定活动商店代币消耗量（多为 1800/2400/4000） |
+
+真实存档证据：`medal_player_recruitcount_09 = [[4752,3000]]`（累计 4752 次招募）、`medal_build_manunum_04 = [[517,500]]`、
+`medal_activity_22side_03 = [[3903,2400]]`；`medal_build_recycle_*` 四枚在存档中完全不存在（回收站未实现，进度自然不会动）。
+
+### 实现
+
+- `dnExt.medal.counters.<key>`：事件计数器（随 redb/WAL 持久化，永不下发客户端）。
+- `dnExt.medal.baseline.<key>`：**冻结基线**，首次见到该键时用「同族勋章 val[0][0] 的最大值」写入，之后只读。
+- 钩子（全部在 live/replay 共用的规则函数里，保证重放确定性）：`settle_manufacture`、`apply_workshop_synthesis`（新增 `formula_type` 字段）、
+  `finish_normal_gacha`、`template_shop::buy_good` 与 `buy_good_replay`。
+- 家具主题：`furniture::FurnitureInfo` 增加 `theme_id`，按存档 `building.furniture` 键去重主题（索引按 package 指针缓存）。
+
+### 验证（真实存档种子 + 冻结 1760000000 + 端口 8901，snapshot_interval_ms=0 纯 WAL）
+
+| 阶段 | 断言 | 关键结果 |
+| --- | --- | --- |
+| A（25） | 同步回算 + 四类事件 | 招募章基线 4752 且冻结；家具主题 74/1 达成；制造 99 份 → `manunum_01` 99/1、`manunum_02` 99/25 补建；F_EVOLVE 合成 → `workevolve_01` 1/1；买 150 币 → `activity_22side_03` 150/2400、tshop 币 500→350 |
+| B（9） | kill -9 后同 WAL 重启 | `pending_records=9`、stderr 0，各值逐值保持，二次同步幂等（不翻倍） |
+| C（5） | 换种子（招募章清零） | 计数器从 0 起：领取一次 → 1/30、fts 仍 -1 |
+| D（3） | 再 kill -9 重放 | 仍 1/30（不翻倍）、无 dnExt 泄漏 |
+
+延迟（release，回环 HTTP，p50/p95 ms）：syncData 17.16/22.45（1,263,022B）、settleManufacture 0.56/3.01、
+workshopSynthesis 2.06/3.12、templateShop/buyGood 0.87/2.07。
+
+### 教训
+
+1. **基线必须冻结进服务端状态**：回算引擎把「基线+计数」写回勋章 val，重启后若再从 val 推导基线，计数会被重复加一次（实测活动代币 150→300）。
+2. **已达成勋章不能当计数器样本**：官方达成后冻结 val，招募章 val 停在 4752 而实际招募数远大于此，故基线只在首次冻结、之后只加不推。
+3. **家具主题要读 `ThemeId` 而不是主题表**：2918 件家具里 2529 件有主题、共 141 个；真实存档 1424 件去重 74 个主题。
+4. **配方类型是两套枚举**：制造侧只有 F_EXP/F_ASC/F_DIAMOND/F_GOLD，加工侧才有 F_EVOLVE，不能混用同一族前缀；`FormulaType` 之前从未被读入结构。
+5. **反例数据先查**：`medal_build_recycle_*` 在官服存档里一枚都不存在，说明回收站生产端官方也未落地，本仓同样暂缓（只保留计数器与回算）。

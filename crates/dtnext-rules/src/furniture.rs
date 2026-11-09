@@ -29,6 +29,8 @@ pub struct FurnitureInfo {
     pub product_id: Option<String>,
     /// 单件分解产物数量（缺失时调用方回退 2）。
     pub product_count: Option<i64>,
+    /// 家具主题 id（ThemeId，勋章 BuildingGotFurnitureThemeCount 按主题去重计数）。
+    pub theme_id: Option<String>,
 }
 
 /// 家具 id → Excel 信息。
@@ -57,6 +59,11 @@ impl FurnitureIndex {
     /// 单件舒适度（未知家具 0）。
     pub fn comfort(&self, furniture_id: &str) -> i64 {
         self.get(furniture_id).map(|info| info.comfort).unwrap_or(0)
+    }
+
+    /// 家具主题 id（无主题的家具返回 None）。
+    pub fn theme(&self, furniture_id: &str) -> Option<&str> {
+        self.get(furniture_id).and_then(|info| info.theme_id.as_deref())
     }
 
     /// 分解产物 (itemId, count)：未知家具回退 `30012 × 2`（参考实现口径）。
@@ -93,6 +100,10 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
                 comfort: value.i64("Comfort").unwrap_or(0),
                 product_id: value.str("ProcessedProductId").map(str::to_string),
                 product_count: value.i64("ProcessedProductCount"),
+                theme_id: value
+                    .str("ThemeId")
+                    .filter(|theme| !theme.is_empty())
+                    .map(str::to_string),
             },
         );
     }

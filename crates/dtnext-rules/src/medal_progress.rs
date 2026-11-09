@@ -11,8 +11,13 @@
 //!     满足条件的账号会被补发（含活动复刻章）；活动关卡若存档没有留存记录（真实官服存档会
 //!     清理活动关卡进度）则无法回算，保持存档原值不动；
 //!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts）；
-//!   - 其余模板（战斗细节、活动代币消耗、招募次数、基建生产统计、肉鸽、沙盒等）保持存档原值不动，
-//!     避免误判（这些模板要么需要事件累加计数器、要么需要活动分区，见文档取舍）。
+//!   - 事件累计类模板（公开招募次数 / 制造产出次数 / 加工站配方族次数 / 活动代币消耗）由业务路径
+//!     把累计量写进服务端专用分区 `dnExt.medal.counters.<key>`，刷新时用「存档最高进度基线 +
+//!     计数器」还原真实累计值（官方只在事件发生时累加，存档里没有总量字段）；
+//!   - 家具主题数（BuildingGotFurnitureThemeCount）按「已拥有家具去重 ThemeId 数」回算；
+//!   - 回收站产出次数（BuildingRecycleProductCount）的计数器已就绪，但本仓尚未实现回收站
+//!     （RECYCLE 房间）的生产结算，等该功能落地后由 accrual 调 `record_recycle` 接入；
+//!   - 其余模板（战斗细节、肉鸽、沙盒等）保持存档原值不动，避免误判。
 //!
 //! 限时获得类模板（`GotCharsBeforeTime` / `GotItemBeforeTime`）比对「获得时间 ≤ 参数里的截止时间」：
 //! 干员取 `troop.chars[].gainTime`，物品取 `skin.skinTs` / `background.bgs[].unlock` /
@@ -146,6 +151,10 @@ struct Ctx {
     item_times: Option<HashMap<String, i64>>,
     /// 危机合约赛季 id → (常驻行动地点分数, 轮换行动地点分数)。
     crisis_points: Option<HashMap<String, (i64, i64)>>,
+    /// 事件累计类模板的存档基线（同一模板族里存档 val 的最高进度）。
+    baselines: HashMap<String, i64>,
+    /// 已拥有家具的去重主题数（BuildingGotFurnitureThemeCount；惰性计算）。
+    themes: Option<i64>,
 }
 
 fn load_stages(state: &mut PlayerState) -> HashMap<String, i64> {
@@ -322,6 +331,191 @@ fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String
         }
     }
     out
+}
+
+// —— 事件累计类模板的计数器（服务端专用分区 dnExt） ——
+
+/// 事件累计类模板的计数器键：同一键的多个勋章共享同一累计量。
+///
+/// 键同时用于「存档基线」与「dnExt 计数器」，两者相加即真实累计值
+/// （官方只在事件发生时累加，存档里只留最近写入的进度，因此基线取同族最高值）。
+fn counter_key(template: &str, param: &[String]) -> Option<String> {
+    match template {
+        "RecruitCount" | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount" => {
+            Some(template.to_string())
+        }
+        "BuildingWorkshopSynthesisGroupByID" => {
+            let group = param.get(1).map(String::as_str).unwrap_or("");
+            if group.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{group}"))
+            }
+        }
+        "ActivityCoinCost" => {
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            if activity.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}"))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// 同一计数器键在存档里的最高进度（官方累计值只写进了已达成勋章的 val）。
+fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<String, i64> {
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for def in defs {
+        let Some(key) = counter_key(&def.template, &def.params) else {
+            continue;
+        };
+        let progress = state
+            .get(&["medal", "medals", def.id.as_str()])
+            .and_then(|value| value.get("val").cloned())
+            .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
+            .and_then(|first| first.as_array().and_then(|pair| pair.first().cloned()))
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0)
+            .max(0);
+        let slot = out.entry(key).or_insert(0);
+        if progress > *slot {
+            *slot = progress;
+        }
+    }
+    out
+}
+
+/// 冻结计数器基线：首次见到某个计数器键时，把当时存档里的官方累计进度写进
+/// `dnExt.medal.baseline.<key>`，之后一律用该值。
+///
+/// 不能每轮都从存档重新推导基线：本引擎回算时会把「基线 + 计数器」写回勋章 val，
+/// 重启后 WAL 重放再推导就会把这段进度当官方历史再加一次（实测活动代币 150 变 300）。
+fn freeze_baselines(
+    state: &mut PlayerState,
+    defs: &[MedalDef],
+    derived: HashMap<String, i64>,
+) -> HashMap<String, i64> {
+    let mut keys: Vec<String> = defs
+        .iter()
+        .filter_map(|def| counter_key(&def.template, &def.params))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let mut out = HashMap::new();
+    for key in keys {
+        let stored = crate::ext::ext_get_i64(state, &["medal", "baseline", key.as_str()]);
+        let value = match stored {
+            Some(value) => value,
+            None => {
+                let value = derived.get(&key).copied().unwrap_or(0);
+                let _ = crate::ext::ext_set_i64(state, &["medal", "baseline", key.as_str()], value);
+                value
+            }
+        };
+        out.insert(key, value);
+    }
+    out
+}
+
+/// 读 `dnExt.medal.counters.<key>`（缺省 0）。
+fn counter_value(state: &mut PlayerState, key: &str) -> i64 {
+    crate::ext::ext_get_i64(state, &["medal", "counters", key])
+        .unwrap_or(0)
+        .max(0)
+}
+
+fn bump_counter(state: &mut PlayerState, key: &str, delta: i64) {
+    if delta <= 0 {
+        return;
+    }
+    let next = counter_value(state, key).saturating_add(delta);
+    let _ = crate::ext::ext_set_i64(state, &["medal", "counters", key], next);
+}
+
+/// 勋章 RecruitCount：每次公开招募完成 +1（`recruit::finish_normal_gacha` 调用）。
+pub fn record_recruit(state: &mut PlayerState) {
+    bump_counter(state, "RecruitCount", 1);
+}
+
+/// 勋章 BuildingManufactureProductTimes：制造站结算产出的方案数（`manufacture::settle_manufacture`）。
+pub fn record_manufacture(state: &mut PlayerState, produced: i64) {
+    bump_counter(state, "BuildingManufactureProductTimes", produced);
+}
+
+/// 勋章 BuildingRecycleProductCount：回收站每轮产出 +次数（回收站生产结算尚未实现，预留入口）。
+pub fn record_recycle(state: &mut PlayerState, times: i64) {
+    bump_counter(state, "BuildingRecycleProductCount", times);
+}
+
+/// 勋章 BuildingWorkshopSynthesisGroupByID：按加工配方族（F_EVOLVE / F_ASC / …）累计合成次数。
+pub fn record_workshop_group(state: &mut PlayerState, group: &str) {
+    if group.is_empty() {
+        return;
+    }
+    bump_counter(state, &format!("BuildingWorkshopSynthesisGroupByID|{group}"), 1);
+}
+
+/// 勋章 ActivityCoinCost：活动商店代币消耗累计（按商店 id 记账，刷新时按活动 id 汇总）。
+pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) {
+    if shop_id.is_empty() || cost <= 0 {
+        return;
+    }
+    bump_counter(state, &format!("ActivityCoinCost|{shop_id}"), cost);
+}
+
+/// 事件累计类模板的进度：存档基线 + dnExt 计数器。
+fn counter_progress(
+    ctx: &Ctx,
+    state: &mut PlayerState,
+    template: &str,
+    param: &[String],
+    target: i64,
+) -> Option<Derived> {
+    if target <= 0 {
+        return None;
+    }
+    let key = counter_key(template, param)?;
+    let base = ctx.baselines.get(&key).copied().unwrap_or(0);
+    Some(Derived::Progress {
+        progress: base.saturating_add(counter_value(state, &key)),
+        target,
+    })
+}
+
+static FURNI_INDEX: Mutex<Option<(usize, Arc<crate::furniture::FurnitureIndex>)>> = Mutex::new(None);
+
+/// 取（或构建）家具索引：家具主题数每次同步都要用，按 package 指针缓存。
+fn furniture_index(pkg: &Package) -> Arc<crate::furniture::FurnitureIndex> {
+    let key = pkg as *const Package as usize;
+    if let Ok(guard) = FURNI_INDEX.lock() {
+        if let Some((cached, index)) = guard.as_ref() {
+            if *cached == key {
+                return Arc::clone(index);
+            }
+        }
+    }
+    let index = Arc::new(crate::furniture::load_furniture_index(pkg));
+    if let Ok(mut guard) = FURNI_INDEX.lock() {
+        *guard = Some((key, Arc::clone(&index)));
+    }
+    index
+}
+
+/// 已拥有家具的去重主题数（勋章 BuildingGotFurnitureThemeCount，参考实现 inventory FURN 口径）。
+fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
+    let index = furniture_index(pkg);
+    let Some(Value::Object(owned)) = state.get(&["building", "furniture"]) else {
+        return 0;
+    };
+    let mut themes: HashSet<String> = HashSet::new();
+    for furniture_id in owned.keys() {
+        if let Some(theme) = index.theme(furniture_id) {
+            themes.insert(theme.to_string());
+        }
+    }
+    themes.len() as i64
 }
 
 /// 单个模板的回算结果：带进度条的模板写 `val`，只有达成标记的模板（Flag）只点 `fts`。
@@ -511,6 +705,65 @@ fn evaluate(
             };
             let score = if stages.contains(';') { temporary } else { permanent };
             Some(Derived::Progress { progress: i64::from(score >= threshold), target: 1 })
+        }
+        "RecruitCount" => {
+            // param = [累计公开招募次数目标]；进度 = 存档基线 + dnExt 计数器。
+            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+        }
+        "BuildingManufactureProductTimes" => {
+            // param = [累计制造产出方案数目标]。
+            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+        }
+        "BuildingRecycleProductCount" => {
+            // param = [回收站累计产出次数目标]（计数器已就绪，等回收站生产结算接入）。
+            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+        }
+        "BuildingGotFurnitureThemeCount" => {
+            // param = [主题家具套数目标]；进度 = 已拥有家具的去重 ThemeId 数。
+            let target = param_num(param, 0, 0);
+            if target <= 0 {
+                return None;
+            }
+            if ctx.themes.is_none() {
+                ctx.themes = Some(furniture_theme_count(state, pkg));
+            }
+            Some(Derived::Progress {
+                progress: ctx.themes.unwrap_or(0),
+                target,
+            })
+        }
+        "BuildingWorkshopSynthesisGroupByID" => {
+            // param = [累计合成次数目标, 配方族（F_EVOLVE / F_ASC / …）]。
+            counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+        }
+        "ActivityCoinCost" => {
+            // param = [活动 id, 代币物品 id（可能带 _rep_N 后缀）, 累计消耗目标]。
+            // 计数器按商店 id 记账，这里汇总「商店 id 含活动 id」的全部商店（参考实现同口径：
+            // coinItemId 精确匹配不可用时退化为 coinType 含活动 id 的子串匹配）。
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 2, 0);
+            if activity.is_empty() || target <= 0 {
+                return None;
+            }
+            let Some(key) = counter_key(template, param) else {
+                return None;
+            };
+            let base = ctx.baselines.get(&key).copied().unwrap_or(0);
+            let prefix = "ActivityCoinCost|";
+            let mut spent = 0i64;
+            for name in crate::ext::ext_object_keys(state, &["medal", "counters"]) {
+                let Some(shop_id) = name.strip_prefix(prefix) else {
+                    continue;
+                };
+                if !shop_id.contains(activity) {
+                    continue;
+                }
+                spent = spent.saturating_add(counter_value(state, &name));
+            }
+            Some(Derived::Progress {
+                progress: base.saturating_add(spent),
+                target,
+            })
         }
         _ => evaluate_progress(pkg, ctx, state, template, param, now)
             .map(|(progress, target)| Derived::Progress { progress, target }),
@@ -757,6 +1010,8 @@ pub fn refresh_medals(
     // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
     let defs = medal_defs(pkg);
 
+    // 事件累计类模板的计数器基线（首次推导后冻结进 dnExt，避免回算值被重复当历史）。
+    let derived_baselines = additive_baselines(state, &defs);
     // 共享快照只读一次（干员列表与已完成任务集合）。
     let mut ctx = Ctx {
         chars: char_entries(state),
@@ -771,6 +1026,8 @@ pub fn refresh_medals(
         no_mistake: None,
         item_times: None,
         crisis_points: None,
+        baselines: freeze_baselines(state, &defs, derived_baselines),
+        themes: None,
     };
 
     // 第一轮：有模板的勋章按存档回算进度。

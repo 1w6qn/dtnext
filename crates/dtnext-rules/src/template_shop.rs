@@ -454,6 +454,8 @@ impl TemplateShopTables {
         if !items.is_empty() {
             grant_rewards(state, package, now, &items)?;
         }
+        // 勋章 ActivityCoinCost：活动商店代币消耗累计（重放在 buy_good_replay 里同口径补记）。
+        crate::medal_progress::record_activity_coin(state, shop_id, price);
         Ok(BuyOutcome {
             applied: true,
             changed: true,
@@ -520,6 +522,8 @@ impl TemplateShopTables {
         if !items.is_empty() {
             grant_rewards(state, package, now, items)?;
         }
+        // 勋章 ActivityCoinCost：重放路径同口径累计（与实时 buy_good 对齐，否则 WAL 对拍不一致）。
+        crate::medal_progress::record_activity_coin(state, shop_id, price);
         Ok(true)
     }
 }
