@@ -91,6 +91,28 @@
   C 删 `crisis`/`crisisV2` 分区后不建条目；四组 stderr 0）；syncData p50 23.31 / p95 26.48ms。
 - 沿用口径：勋章进度只增不减、已达成冻结、只补达成项 —— 与切片之前的引擎规则一致，本切片只扩模板。
 
+### 6) 勋章单场战斗统计族 7 个模板 89 枚（第一百一十一切片）
+
+- 动机：第一百一十切片把「可从存档回算」的模板清到 28 个；内容包 1679 枚勋章共 175 个 `template` 标签，剩下数量最多的整族是**单场战斗统计**：
+  `PassStageKilled` 14、`PassStageKilledLess` 4、`PassStageWithSimpleCountMore` 17、`PassStageWithSimpleCountLess` 15、
+  `PassStageWithSimpleTokenCountMore` 16、`PassStageWithSimpleTokenCountLess` 21、`PassStageWithSimpleTokenCountMax` 2（89 枚，官服存档已达成 51）。
+  这些章的条件只出现在解密战报里，`evaluate_progress` 返回 `None`，同步回算永远不点亮。
+- 达成型 vs 累计型判据（看官服存档形状，不看参考实现）：89 枚已达成样本全部 `val=[]` 只有 `fts`（无进度条的即时章）⇒ 单场达成型；
+  而 `TotalSimpleTokenCount` 27、`PassStageKilledTotal` 5 等累计型样本 `val` 非空且目标值不等于 `unlockParam`（如 param 48 → `[[80,80]]`、param 75 → `[[47,100]]`），目标推导不明，本轮不做。
+- 口径（载荷取参考 DoctorateTs `medal/handlers/stage.ts`、`stage-stats.ts`，语义按官服描述校正）：
+  - 通用前置：本场 `completeState >= param[0]` 且 `stageId == param[1]`。
+  - `PassStageKilled` / `PassStageKilledLess`：`param[2]` 是分号分隔的 enemyId 清单、`param[3]` 是阈值；`enemyStats` 里 `Key.enemyId` 命中求和 ≥ / ≤ 阈值。
+  - `PassStageWithSimpleCountMore` / `…Less`：`param[2]`=enemyId、`param[3]`=counterType（如 `FALLDOWN`）、`param[4]`=阈值，按二者联合过滤求和 ≥ / ≤。
+  - `PassStageWithSimpleTokenCountMore` / `…Less` / `…Max`：`param[2]` 是 `extraBattleInfo` 的 token 名，求和 ≥ / ≤ / ≥ 阈值（非数值 token 按出现 1 次计）。
+- 与参考实现的分歧：参考实现把 `…Less` 族写成「累计场次、目标 = 最后一个参数」、`CountMore` 也按场次累加；官服 `val=[]` 与描述「完成一次且至多/至少 N」都指向单场阈值，未照抄。
+- 载荷：`battleData.stats.enemyStats`（数组，行 `{"Key":{"enemyId","counterType"},"Value":N}`）与 `battleData.stats.extraBattleInfo`（对象 map，与 `tower.rs` 的 `parse_trap` 同源）。
+- 修法：`medal_progress.rs` 新增 `BATTLE_MEDAL_TEMPLATES`、`BattleMedalStats`、`enemy_stat_value`/`token_stat_value`/`stage_in_spec`/`battle_template_done`、
+  `record_battle_stats`（未达成且达标才写 `{id,val:[],fts:now,rts:-1}`）、`apply_battle_medals`；`battle.rs` 的 `StandardBattleFinishOutcome` 增 `medals` 并调 `battle_stats_payload` + `record_battle_stats`；
+  shard 新增 WAL op 210 `OP_MEDAL_BATTLE_ACHIEVE`（payload `{medalIds}`，5 个战斗结算 route 各记一条 + 重放臂），不扩既有 finish payload。
+- 验证：435 项断言全绿（A 击杀点亮 / 0 击杀不点亮 / 同 battleId 重复结算被拒；B 门槛与关卡不符不点亮；C-H 六族阈值两侧边界；I 已达成不覆盖；
+  J kill -9 后靠 op 210 重放恢复；L 官服存档 51 枚与全部已有条目逐字节不变；四组 stderr 0）；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
+- 沿用口径：达成型只写 `fts` 不写 `val`（与官服形状一致）、已达成冻结、只补不撤。
+
 ## 遗留 / 未验证
 
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），

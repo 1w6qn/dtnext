@@ -83,7 +83,7 @@ use persist::{
     OP_GRANT_MAIL_ITEMS,
     OP_SQUAD_FORMATION, OP_CHANGE_SQUAD_NAME, OP_UNLOCK_HIDE_STAGE, OP_FINISH_STORY_STAGE,
     OP_GET_MAINLINE_CACHE, OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_RECORD_REWARDS,
-    OP_RESLOCK, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM, OP_EDIT_NAME_CARD, OP_CHECK_IN,
+    OP_RESLOCK, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM, OP_EDIT_NAME_CARD, OP_CHECK_IN,
     OP_TEAM_COLLECTION_REWARD,
     OP_STORY_REVIEW_MARK_ACCE_KNOWN, OP_STORY_REVIEW_READ, OP_STORY_REVIEW_UNLOCK_BY_COIN,
     OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD, OP_FINISH_STORY,
@@ -4543,6 +4543,17 @@ impl ShardWorker {
         }
     }
 
+    /// 记下本场战斗新达成的勋章（WAL op=210）。勋章已在战斗结算里写进存档，
+    /// 这条记录只为崩溃恢复按 id 补写 fts。
+    fn log_battle_medals(&mut self, ts: i64, uid: &str, medal_ids: &[String]) {
+        if medal_ids.is_empty() {
+            return;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "medalIds": medal_ids }))
+            .unwrap_or_default();
+        self.log_record(ts, uid, OP_MEDAL_BATTLE_ACHIEVE, &payload);
+    }
+
     fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -8472,6 +8483,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_CAMPAIGN_V2_BATTLE_FINISH, &payload);
+            self.log_battle_medals(now, uid, &outcome.medals);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -8632,6 +8644,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_QUEST_BATTLE_FINISH, &payload);
+            self.log_battle_medals(now, uid, &outcome.medals);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -8790,6 +8803,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_CHAR_BUILD_ADDON_FINISH, &payload);
+            self.log_battle_medals(now, uid, &outcome.medals);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -9185,6 +9199,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_RUNE_BATTLE_FINISH, &payload);
+            self.log_battle_medals(now, uid, &outcome.medals);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -9565,6 +9580,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_VEC_BREAK_OFFENSE_FINISH, &payload);
+            self.log_battle_medals(now, uid, &outcome.medals);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -12464,6 +12480,29 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay campaignV2 battleFinish failed; skipping"
+                );
+            }
+        }
+        OP_MEDAL_BATTLE_ACHIEVE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let medal_ids: Vec<String> = payload
+                .get("medalIds")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::apply_battle_medals(state, &medal_ids, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay battle medals failed; skipping"
                 );
             }
         }

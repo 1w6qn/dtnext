@@ -2098,6 +2098,26 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release，回环 HTTP，40 次）：syncData p50 23.31 / p95 26.48ms。
   - 取舍：只回算**可从存档回算**的模板；`TotalSimpleTokenCount` / `PassStageWithSimpleToken*` / `PassStageKilled` 等依赖战斗过程累积（存档无记录、需在战斗结算时记账）的族不在本轮；
     剩下的大头是 `Rlv2*/Sbv2*/Sbv3*` 肉鸽/沙盒族（多为每模板 1-3 枚），需要各自的分区状态语义。
+- 第一百一十一切片：勋章单场战斗统计族 7 个模板 89 枚（结算时记账，引擎覆盖 28 → 35 个模板）
+  - 动机：第一百一十切片清完「能从存档回算」的模板后，剩下数量最多的整族是**单场战斗统计**——`PassStageKilled` 14、`PassStageKilledLess` 4、
+    `PassStageWithSimpleCountMore` 17、`PassStageWithSimpleCountLess` 15、`PassStageWithSimpleTokenCountMore` 16、`PassStageWithSimpleTokenCountLess` 21、
+    `PassStageWithSimpleTokenCountMax` 2（合计 89 枚，官服存档里已达成 51 枚）。这族的条件只出现在**解密战报**里，存档回算不出来，必须在战斗结算时记账。
+  - 判据（官服描述 + 存档形状优先）：89 枚已达成样本全是 `val=[]` 只有 `fts`（无进度条的即时章）→ 达成型：本场 `completeState >= param[0]` 且 `stageId == param[1]`；
+    `PassStageKilled` 再要求 `enemyStats` 里 `param[2]`（分号分隔多个 enemyId，求和）≥ `param[3]`，`PassStageKilledLess` 同构但 ≤；
+    `PassStageWithSimpleCountMore/Less` 按 `(enemyId, counterType)` 求和 ≥/≤ `param[4]`；`TokenCountMore/Less` 与 `TokenCountMax` 按 `extraBattleInfo` 的 token 名求和比阈值。
+  - 载荷形状：`battleData.stats.enemyStats` 是数组，行 `{"Key":{"enemyId","counterType"},"Value":N}`；`battleData.stats.extraBattleInfo` 是对象 map（非数值 token 按出现 1 次计，与 `tower.rs` 的 `parse_trap` 同源解析）。
+  - 实现：`medal_progress.rs` 新增 `BATTLE_MEDAL_TEMPLATES`、`BattleMedalStats`、`enemy_stat_value`/`token_stat_value`/`stage_in_spec`/`battle_template_done`、
+    `record_battle_stats`（遍历勋章表，未达成且达标才写 `{id,val:[],fts:now,rts:-1}`，返回本次点亮的 id）与 `apply_battle_medals`（重放幂等补 `fts`）；
+    `battle.rs` 的 `StandardBattleFinishOutcome` 增 `medals` 字段，胜利分支取 `battle_stats_payload` 后调 `record_battle_stats`（演习/失败分支不记账）；
+    shard 侧新增 WAL op **210 `OP_MEDAL_BATTLE_ACHIEVE`**，5 个战斗结算 route 在 `applied` 时各记一条、重放臂调 `apply_battle_medals`——
+    勋章单列 op 而不是塞进既有 finish payload，省掉 5 个 handler × 2 个重放解析器的字段扩散，且先记 finish 再记 medal，崩溃最多丢勋章不丢战斗奖励。
+  - 验证（真实存档种子 + 冻结 1760000000，435 项断言全绿）：A 击杀 1 次即点亮且 `val=[]`、0 击杀不点亮、同 `battleId` 重复结算被拒；B 门槛不足/换关不点亮；
+    C-H 六族阈值两侧边界（Value 3/2、4/5、token 4/5、KilledLess 0/1、counterType 写错不达成）；I 已达成章 `fts` 不被覆盖；J kill -9 重启后三枚章 `fts` 逐值不变（只可能来自 op 210 重放）；
+    L 官服存档怪跑一场无关战斗，51 枚已达成与全部已有条目逐字节不变、不漏造；四次运行 stderr 均 0 字节。
+  - 延迟（release，回环 HTTP，40 次）：battleStart p50 2.03 / p95 2.47ms；battleFinish p50 3.97 / p95 6.29ms。
+  - 取舍：参考实现把 `Less` 族写成「累计场次、目标=最后一位参数」、`CountMore` 也按场次累加——与官服 `val=[]` 形状和「至多 N」描述都不符，未照抄；
+    `TotalSimpleTokenCount`/`PassStageKilledTotal` 等**活动累计型**族的目标值不等于 `unlockParam`（如 param 48 → `val [[80,80]]`），目标推导不明，本轮不做；
+    `Rlv2`/`Sbv2`/`Sbv3` 族需要各自的分区与局内事件语义，也不在本轮。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
