@@ -6102,8 +6102,9 @@ impl ShardWorker {
         let payload = serde_json::json!({ "storyId": story_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_STORY_REVIEW_UNLOCK_BY_COIN, &payload);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_unlock_response(now, story_id)
+        player.story_review_unlock_response(now, story_id, package.as_deref())
     }
 
     /// 模块 #10：/storyreview/rewardGroup（先写 WAL，再发组奖励；WAL op=105）。
@@ -15090,7 +15091,9 @@ fn apply_record(
                 .get("storyId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::unlock_story_by_coin(state, record.ts, story_id) {
+            if let Err(err) =
+                dtnext_rules::unlock_story_by_coin(state, package.map(|pkg| pkg.as_ref()), record.ts, story_id)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18359,8 +18362,13 @@ impl PlayerWorker {
     }
 
     /// 模块 #10：/storyreview/unlockStoryByCoin 的规则处理（unlockTs + delta）。
-    fn story_review_unlock_response(&mut self, now: i64, story_id: &str) -> ShardResult {
-        let unlock_ts = dtnext_rules::unlock_story_by_coin(&mut self.player, now, story_id)
+    fn story_review_unlock_response(
+        &mut self,
+        now: i64,
+        story_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let unlock_ts = dtnext_rules::unlock_story_by_coin(&mut self.player, package, now, story_id)
             .map_err(ShardError::from)?;
         tracing::info!(story_id, unlock_ts, "unlockStoryByCoin");
         let part = self.take_delta_part();

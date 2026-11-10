@@ -5,8 +5,9 @@
 //! - squadFormation：编队必须存在、槽位干员实例必须存在，写归一化后的 slots；
 //! - changeSquadName：编队存在则写 name；
 //! - unlockHideStage：关卡必须在 StageTable.Stages，写 dungeon.hideStages[id].unlock = 1；
-//! - finishStoryStage：未知关卡 result=1 且不写档；首通把 state 置 3，并发
-//!   StageTable.Stages[id].SixStarDisplayRewardList（缺失时回退 DIAMOND 4002 x 1）。
+//! - finishStoryStage：只接受 `StageData.IsStoryOnly` 的剧情关（否则 result=1 且不写档）；
+//!   开放窗口未到的剧情关同样拒绝；首通把 state 置 3 并发放 `StageDropInfo.DisplayDetailRewards`
+//!   中 DropType∈{1,8} 的首通掉落（st_/act*_st0x 剧情关实测为 4002 至纯源石 ×1），
 //!   解锁链扫描已接入（crate::battle::scan_unlock_chain，只从本次结算关卡出发）；
 //! - getCowLevelReward：奖励声明在 StageTable.Stages[id].S_extraInfo[0].Rewards，
 //!   物品类型由 ItemTable.Items[id].ItemType 权威取值；任一物品缺定义整批拒发（fail-closed，
@@ -33,9 +34,6 @@ const ZONE_RECORD_CONTAINER: &str = "ZoneRecordGroupedData";
 const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
 /// 干员职业枚举（CharacterData.Profession）。
 pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
-/// 剧情首通奖励缺表时的回退常量（参考实现六星展示奖励常量）。
-const FALLBACK_STORY_REWARD_ID: &str = "4002";
-const FALLBACK_STORY_REWARD_TYPE: &str = "DIAMOND";
 
 // ---------------------------------------------------------------------------
 // 编队
@@ -229,20 +227,43 @@ fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Vec<Rew
     out
 }
 
-/// 剧情首通奖励：SixStarDisplayRewardList（缺表时回退 DIAMOND 4002 x 1）。
+/// 剧情首通奖励的掉落类型（`StageDropInfo.DisplayDetailRewards[].DropType`，与战斗内核
+/// FIRST_CLEAR_DROP_TYPES 同口径：1 = 固定首通、8 = 首通源石）。
+const STORY_FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
+
+/// 剧情关首通奖励：`StageDropInfo.DisplayDetailRewards` 中 DropType∈{1,8} 的条目（各 1 件）。
+///
+/// 内容包实测（2.7.71）：208 个 `IsStoryOnly` 关卡里 197 个的首通掉落恰为「4002 至纯源石 ×1」
+/// （`st_*` 与 `act*_st0x` 剧情关），其余 11 个 `spst_*` 特殊关没有 DisplayDetailRewards，
+/// 奖励写在 `S_extraInfo[0].Rewards` 里、走 `/quest/getCowLevelReward` 发放，这里不重复发。
+///
+/// 旧实现读的是 `SixStarDisplayRewardList`（六星关展示奖励，90 关全是 main_15-* 及其 `#s`），
+/// 与剧情关无关；缺表时还回退「源石 4002 ×1」，于是任意关卡都能靠 finishStoryStage 白拿源石。
 fn story_rewards(package: &Package, stage_id: &str) -> Vec<RewardBundle> {
-    let table_rewards = stage_record(package, stage_id)
-        .map(|record| bundles_of(package, record.list("SixStarDisplayRewardList")))
-        .unwrap_or_default();
-    if table_rewards.is_empty() {
-        vec![RewardBundle::new(
-            FALLBACK_STORY_REWARD_ID,
-            1,
-            FALLBACK_STORY_REWARD_TYPE,
-        )]
-    } else {
-        table_rewards
+    let Some(record) = stage_record(package, stage_id) else {
+        return Vec::new();
+    };
+    let Some(detail) = record
+        .table("StageDropInfo")
+        .and_then(|info| info.list("DisplayDetailRewards"))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for index in 0..detail.len() {
+        let Some(entry) = detail.table(index) else {
+            continue;
+        };
+        if !STORY_FIRST_CLEAR_DROP_TYPES.contains(&entry.i64("DropType").unwrap_or(0)) {
+            continue;
+        }
+        if let Some(bundle) = bundle_from_record(package, &entry) {
+            if bundle.count > 0 {
+                out.push(bundle);
+            }
+        }
     }
+    out
 }
 
 /// 把 ItemBundle 形状的请求/存档条目归一成可发放奖励（type 可缺失，回退 ItemTable）。
@@ -281,7 +302,17 @@ pub struct FinishStoryOutcome {
     pub changed: bool,
 }
 
-/// /quest/finishStoryStage：首通置 state=3 并发奖（幂等：已通关不再发奖）。
+/// /quest/finishStoryStage：剧情关首通置 state=3 并发首通奖励（幂等：已通关不再发奖）。
+///
+/// 身份与开放窗口两道门（内容包第一权威）：
+/// - `StageData.IsStoryOnly == true`：客户端 `SpecialStoryStageRewardRequest`（特殊剧情关卡
+///   奖励）只对剧情关发起；208 关带该标记（`st_*` 43 + `act*_st0x` 活动剧情关 + `spst_*`
+///   特殊关 + `a003_st*`），旧实现只查「关卡存在于 StageTable」，于是任意一关都能被
+///   finishStoryStage 直接置 state=3 并白拿源石（battle.md DEV-6）。**不用 `st_` 前缀判定**：
+///   带标记的 208 关里只有 43 关以 `st_` 开头，按前缀会误杀活动剧情关；
+/// - 开放窗口：窗口整段在未来的剧情关同样拒绝（与 battleStart 同口径）。
+///
+/// 拒绝形态：result=1 空壳、不写档、不发奖（与未知关卡一致）。
 pub fn finish_story_stage(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -294,7 +325,19 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     };
-    if !stage_known(Some(package), stage_id) {
+    let Some(record) = stage_record(package, stage_id) else {
+        return Ok(FinishStoryOutcome {
+            result: 1,
+            ..Default::default()
+        });
+    };
+    if record.bool("IsStoryOnly") != Some(true) {
+        return Ok(FinishStoryOutcome {
+            result: 1,
+            ..Default::default()
+        });
+    }
+    if crate::battle::stage_not_open_yet(package, stage_id, now) {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
@@ -319,7 +362,8 @@ pub fn finish_story_stage(
         state.set_i64(&["dungeon", "stages", stage_id, "completeTimes"], 0)?;
         state.set_i64(&["dungeon", "stages", stage_id, "startTimes"], 0)?;
         state.set_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"], 0)?;
-        state.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 1)?;
+        // 真实官服存档：34 个 st_ 条目与 87 个活动剧情关条目的 noCostCnt 全为 0。
+        state.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 0)?;
         state.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     }
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。

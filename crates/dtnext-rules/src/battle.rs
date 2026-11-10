@@ -14,10 +14,10 @@
 //!   缺凭证 / 战斗号不符 / 关卡不在表内 → result 0 空壳（不写档不发奖）；settled=1 →
 //!   result 1 空壳；演习 → 关卡 state 0→1；失败（completeState=1）→ state 0→1 并按
 //!   noCostCnt / ApFailReturn 返还理智（不超过 battleStart 实扣额 apCharged）；胜利
-//!   （2/3/4）→ 推进 state、completeTimes+1、首通奖励（DisplayDetailRewards 中
-//!   DropType∈{1,8} 的条目各 1 件）、经验/金币（completeState 2→×1、3→×1.2）、出战干员
-//!   信赖（3 星 CompleteFavor，否则 PassFavor）、剿灭关（camp_ / camp_zone）击杀数计入
-//!   campaignsV2 并按周上限结算 4003 合成玉。
+//!   （2/3）→ 推进 state（`PlayerStageState` 上限 COMPLETE=3，不回退）、completeTimes+1、
+//!   首通奖励（DisplayDetailRewards 中 DropType∈{1,8} 的条目各 1 件）、经验/金币
+//!   （completeState 2→×1、3→×1.2）、出战干员信赖（3 星 CompleteFavor，否则 PassFavor）、
+//!   剿灭关（camp_ / camp_zone）击杀数计入 campaignsV2 并按周上限结算 4003 合成玉。
 //!
 //! 已知取舍（同步记录在 docs/design.md）：
 //! - 战斗凭证落玩家存档 `dungeon.pendingBattle`（参考实现用账号库 battle_infos），客户端
@@ -26,11 +26,12 @@
 //! - 解锁链：胜利结算后按 StageTable.UnlockCondition 把「前置已满足且尚未入档」的关卡写入
 //!   默认条目并回传 unlockStages（只从本次结算关卡出发；mainStageProgress 不推进，原因见
 //!   scan_unlock_chain 注释）；
+//! - 开放窗口：battleStart 用 `stage_table.StageValidInfo` 拒绝「窗口整段仍在未来」的关卡
+//!   （未上线的活动关 / 新章节 / 突袭关）；有意**不**校验窗口结束，已结束的活动仍可游玩
+//!   （私服定位，见 stage_not_open_yet 注释）；
 //! - 未实现：unlockStagesObject（前置解锁分支的状态对象）、概率掉落（dropReward
 //!   权重与区域掉落 → rewards/additionalRewards/unusualRewards/furnitureRewards 恒空，
-//!   仅下发金币）、任务与勋章事件、悖论模拟 mem_ 结算、apProtectZoneInfo 时段
-//!   （inApProtectPeriod 恒 false）、好友建议（suggestFriend 恒 false）、助战社交点、
-//!   战斗记录/回放留存；
+//!   仅下发金币）、好友建议（suggestFriend 恒 false）、助战社交点、战斗记录留存；
 //! - 玩家经验按 gamedata_const.PlayerExpMap/PlayerApMap 升级并补满理智（对齐
 //!   kernel/inventory.ts 的 EXP_PLAYER 分支），但不发 upgradePlayer 相关事件；
 //! - 未知关卡直接按被拒处理（参考实现对未知关卡回 result=0 最小骨架），避免客户端
@@ -59,8 +60,16 @@ pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
 pub const STAGE_START_CONDS_CONTAINER: &str = "StageStartConds";
 /// 理智保护期容器（`stage_table.ApProtectZoneInfo`：zoneId → timeRanges）。
 pub const AP_PROTECT_ZONE_CONTAINER: &str = "ApProtectZoneInfo";
-/// 无体力/练习关标记：id 含其一即不给免理智次数（参考实现 defaultStageState 规则）。
-const NO_COST_MARKERS: [&str; 3] = ["#f#", "hard_", "tr_"];
+/// 关卡开放窗口容器（`stage_table.StageValidInfo`：stageId → StartTs/EndTs）。
+///
+/// 内容包第一权威：2701 关有窗口（新章节 / 活动关 / 突袭关），957 关没有（主线老关、剿灭、
+/// 资源关、悖论模拟等常驻内容）。官方客户端据此隐藏「尚未开放」的关卡；服务端在开战与剧情
+/// 结算处同样拦下「整段窗口仍在未来」的关卡，拒绝形态与 UnlockCondition 一致（result 1 空壳、
+/// 不扣理智、不落凭证、不写档）。
+///
+/// 有意**不**校验窗口结束：本仓定位是「已结束的活动仍可游玩」（真实官服存档里 2020-2021 的
+/// 活动关大量 state=3 且继续可查），窗口只用来阻止「提前进入未上线内容」。
+pub const STAGE_VALID_INFO_CONTAINER: &str = "StageValidInfo";
 /// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
 pub const GAME_DATA_TABLE: &str = "gamedata_const";
 pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
@@ -78,11 +87,13 @@ pub const GOLD_ID: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
 pub const CAMPAIGN_DIAMOND_ID: &str = "4003";
 pub const CAMPAIGN_DIAMOND_TYPE: &str = "DIAMOND_SHD";
-/// 关卡 state：1 = 已尝试/失败过，3 = 三星通关（真实存档实证）。
+/// 关卡 state：1 = 已尝试/失败过，2 = 通关（二星），3 = 三星通关（真实存档实证）。
+///
+/// 与客户端 `Torappu.PlayerStageState` 枚举一一对应：UNLOCKED=0 / PLAYED=1 / PASS=2 /
+/// COMPLETE=3（CS 反编译只有 4 个成员，不存在 4）。参考实现里「completeState==4」的分支
+/// 没有任何枚举/数据依据，本仓不落 4。
 pub const FAIL_STATE: i64 = 1;
 pub const COMPLETE_STATE: i64 = 3;
-/// 三星后再次完整通关（参考实现用它判定「state==3 且 completeState==4」的新纪录）。
-pub const COMPLETE_STATE_NEW: i64 = 4;
 /// 首通奖励的掉落类型（DisplayDetailRewards.DropType）。
 const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 /// 新关卡默认条目的数值字段。
@@ -515,6 +526,25 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
     out
 }
 
+/// 关卡是否「尚未开放」：开放窗口整段仍在未来（StartTs > now，且 EndTs 也 > now 或缺失）。
+///
+/// 数据形状实测（内容包 2.7.71）：2701 条窗口，如 `main_17-01` = [1777590000, 1778788799]
+/// （2026-05 才开放）、`act55side_09` = [1793487600, 1795291199]（2026-11 才开放）、
+/// `hard_16-01` = [1760601600, 1761163199]（2025-10-16 才开放，突袭关晚主线一周）；
+/// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
+/// 48 条 EndTs<=0 视为「开放后常驻」。
+pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
+        return false;
+    };
+    let start = record.i64("StartTs").unwrap_or(0);
+    let end = record.i64("EndTs").unwrap_or(0);
+    if start <= 0 || now >= start {
+        return false;
+    }
+    end <= 0 || now < end
+}
+
 /// 区域是否处在理智保护期（stage_table.ApProtectZoneInfo[zoneId].timeRanges 覆盖 now）。
 ///
 /// 保护期内开战不扣理智，响应 isApProtect=1 / inApProtectPeriod=true。
@@ -655,7 +685,10 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
 /// - 条件判定用「存档命中 OR 锚点命中」（参考实现是两项**相加**：同一条件双计会让
 ///   passCondition 超过条件数而永不解锁，属其遗留 bug）；
 /// - `mainStageProgress` 不推进：内容包里 `StageData.StageType` 全为 null（main_* 关
-///   亦然），无法区分 MAIN/SUB，参考实现该分支在本仓数据上恒不触发。
+///   亦然），无法区分 MAIN/SUB，参考实现该分支在本仓数据上恒不触发；
+/// - 新条目 `noCostCnt` 恒 0：真实官服存档里「已解锁未打过」的 276 关中 271 关 noCostCnt=0
+///   （其余 5 关是个别活动的特例，无成文规则），DoctoratePy/LocalArknights 的 unlockStage
+///   同样写 0；参考实现 DoctorateTs 的 `noCostByMarker` 给普通关写 1 会凭空多出一次免理智。
 pub(crate) fn scan_unlock_chain(
     state: &mut PlayerState,
     package: &Package,
@@ -694,14 +727,6 @@ pub(crate) fn scan_unlock_chain(
         if !passed {
             continue;
         }
-        let no_cost = if NO_COST_MARKERS
-            .iter()
-            .any(|marker| stage_id.contains(marker))
-        {
-            0
-        } else {
-            1
-        };
         writes.push((
             stage_id.clone(),
             json!({
@@ -711,7 +736,7 @@ pub(crate) fn scan_unlock_chain(
                 "startTimes": 0,
                 "state": 0,
                 "hasBattleReplay": 0,
-                "noCostCnt": no_cost,
+                "noCostCnt": 0,
             }),
         ));
         unlocked.push(stage_id.clone());
@@ -997,6 +1022,11 @@ pub fn battle_start(
     let Some(stage) = resolve_stage(package, requested) else {
         return Ok(rejected);
     };
+    // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
+    // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
+    if stage_not_open_yet(package, &stage.stage_id, now) {
+        return Ok(rejected);
+    }
     // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
     for (condition_stage, need) in &stage.unlock_conditions {
         if *need <= 0 {
@@ -1370,9 +1400,16 @@ pub fn battle_finish(
         }
         return Ok(outcome);
     }
-    // —— 胜利（completeState 2/3/4）——
-    let (exp_scale, gold_scale) = match complete_state {
-        COMPLETE_STATE | COMPLETE_STATE_NEW => (1.2, 1.2),
+    // —— 胜利（completeState 2/3）——
+    //
+    // completeState 是客户端 `PlayerBattleRank`（FAIL=1 / PASS=2 / COMPLETE=3，CS 枚举无第 4 项），
+    // 而落档的 `dungeon.stages[].state` 是 `PlayerStageState`（UNLOCKED=0 / PLAYED=1 / PASS=2 /
+    // COMPLETE=3，CS 枚举同样只有 4 项）。参考实现照抄出来的「state==3 且 completeState==4
+    // 算新纪录」分支既没有枚举依据，又会把 state 写成非法值 4（此后 3 星/4 星交替提交可反复
+    // 触发首通奖励）。这里按枚举边界收敛：落档档位夹到 COMPLETE=3，首通只看「本次首次达到 3 星」。
+    let victory_state = complete_state.clamp(1, COMPLETE_STATE);
+    let (exp_scale, gold_scale) = match victory_state {
+        COMPLETE_STATE => (1.2, 1.2),
         2 => (1.0, 1.0),
         _ => (0.0, 0.0),
     };
@@ -1384,16 +1421,17 @@ pub fn battle_finish(
     {
         let mut entry = read_stage_entry(state, &stage.stage_id);
         let state_before = get_i64_in(&entry, "state");
-        let first_clear = (state_before != COMPLETE_STATE && complete_state == COMPLETE_STATE)
-            || (state_before == COMPLETE_STATE && complete_state == COMPLETE_STATE_NEW);
+        let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
         outcome.first_clear = first_clear;
-        let state_after = if state_before != COMPLETE_STATE || complete_state == COMPLETE_STATE_NEW {
-            complete_state
+        // 已 COMPLETE 的关卡不再回退（重复通关只更新通关次数，不改档位）。
+        let state_after = if state_before != COMPLETE_STATE {
+            victory_state
         } else {
             state_before
         };
         outcome.state_after = state_after;
         set_i64_in(&mut entry, "state", state_after);
+        // 通关次数只按合法档位（PASS=2 / COMPLETE=3）累加；非法 completeState 不推进任何计数。
         if complete_state == 2 || complete_state == COMPLETE_STATE {
             let times = get_i64_in(&entry, "completeTimes") + 1;
             set_i64_in(&mut entry, "completeTimes", times);
@@ -1402,8 +1440,8 @@ pub fn battle_finish(
         write_stage_entry(state, &stage.stage_id, &entry)?;
     }
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
-    if complete_state == 2 || complete_state == COMPLETE_STATE {
-        outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, complete_state)?;
+    if victory_state == 2 || victory_state == COMPLETE_STATE {
+        outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, victory_state)?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -1420,7 +1458,7 @@ pub fn battle_finish(
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
     }
     // 出战干员信赖：3 星按 CompleteFavor，普通通关按 PassFavor（缺省 ApCost）。
-    outcome.favor_gain = match complete_state {
+    outcome.favor_gain = match victory_state {
         COMPLETE_STATE => stage.complete_favor.max(0),
         2 => stage.pass_favor.max(0),
         _ => 0,
