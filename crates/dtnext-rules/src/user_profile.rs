@@ -10,7 +10,8 @@
 //! - bindNickName：evaluateNickName 的结果码 0 才落库，1/2/3 直接回给客户端；
 //! - useRenameCard：先按昵称规则校验，通过后消耗改名卡（RENAMING_CARD/_2）并写 status.nickName；
 //!   昵称被拒时只回 result 码，卡片与昵称都不动（与 bindNickName 判定同源）；
-//! - buyAp：每日额度（默认 10，跨天惰性重置）扣减 → 扣 ApBuyCost 颗至纯源石 → 发放
+//! - buyAp：官方当前内容包 BuyApTimeNoLimitFlag=true ⇒ 不限购买次数（旧数据 false 回退每日 10 次）；
+//!   购买不得使理智超过 ApBuyThreshold（999，溢出则 result:1）→ 扣 ApBuyCost 颗至纯源石 → 发放
 //!   OneDiamondAp 点理智（AP_GAMEPLAY，可超过 maxAp，与参考实现同口径）；
 //! - exchangeDiamondShard：余额不足回业务 result（不写存档），否则扣源石并按
 //!   gamedata_const.DiamondToShdRate 发碎片；
@@ -34,8 +35,10 @@ const NICKNAME_SPECIAL_CHARS: &str = "~!@#$%^&*()_+{}|:\"<>?[]\\;',./";
 /// 昵称敏感词（小写比较）。
 const NICKNAME_SENSITIVE_WORDS: &[&str] = &["admin", "ban", "banned", "forbidden", "root"];
 
-/// 每日购买理智次数（参考实现 dailyRefresh 常量）。
+/// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
 const BUY_AP_DAILY_LIMIT: i64 = 10;
+/// 缺少内容包配置时的兜底：理智购买上限阈值（官方 ApBuyThreshold=999，溢出即不可用）。
+const DEFAULT_AP_BUY_THRESHOLD: i64 = 999;
 /// 缺少内容包配置时的兜底：1 颗至纯源石换 135 理智。
 const DEFAULT_ONE_DIAMOND_AP: i64 = 135;
 /// 缺少内容包配置时的兜底：购买一次消耗 1 颗至纯源石。
@@ -174,46 +177,67 @@ pub fn use_rename_card(
 /// buyAp 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BuyApOutcome {
-    /// false = 当日额度已耗尽（参考实现回 result:1）。
+    /// false = 不能购买（每日额度耗尽，或会溢出理智上限；回业务 result:1）。
     pub allowed: bool,
     /// 购买后的理智值（未购买时为当前值）。
     pub ap: i64,
 }
 
-/// 购买理智：跨天惰性重置额度 → 扣源石 → 发放理智。
+/// 购买理智：官方语义 = 次数不限（BuyApTimeNoLimitFlag）+ 理智不得溢出上限阈值
+/// （ApBuyThreshold=999）→ 扣源石 → 发放理智；旧内容包（flag=false）回退每日 10 次。
 pub fn buy_ap(
     package: Option<&Package>,
     state: &mut PlayerState,
     now: i64,
 ) -> Result<BuyApOutcome, RuleError> {
-    // 跨天惰性重置：参考实现的 dailyRefresh 在每次刷新时把额度置回 10；
-    // 本项目没有全局日刷新钩子，因此在购买时按 lastRefreshTs 的日界判定一次。
-    let last_refresh = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(0);
-    let mut remain = state
-        .get_i64(&["status", "buyApRemainTimes"])
-        .unwrap_or(BUY_AP_DAILY_LIMIT);
-    if last_refresh > 0 && now.div_euclid(86_400) != last_refresh.div_euclid(86_400) {
-        remain = BUY_AP_DAILY_LIMIT;
-        state.set_i64(&["status", "buyApRemainTimes"], remain)?;
-        state.set_i64(&["status", "lastRefreshTs"], now)?;
-    }
-    if remain <= 0 {
-        let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    let one_diamond_ap = constant(package, "OneDiamondAp")
+        .unwrap_or(DEFAULT_ONE_DIAMOND_AP)
+        .max(1);
+    // 官方「理智」页语义：至纯源石回复最多到 ApBuyThreshold（999），任何可能溢出的回复都
+    // 无法使用（客户端购买按钮按同一阈值禁用；服务端兜底回业务结果 1，不改状态）。
+    let threshold = constant(package, "ApBuyThreshold")
+        .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
+        .max(1);
+    let current_ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    if current_ap.saturating_add(one_diamond_ap) > threshold {
         return Ok(BuyApOutcome {
             allowed: false,
-            ap,
+            ap: current_ap,
         });
+    }
+    // 官方当前内容包 BuyApTimeNoLimitFlag=true：购买次数不限；只有旧版数据（false）才保留
+    // 参考实现的「每日 10 次、跨天惰性重置」额度语义。
+    let unlimited = flag(package, "BuyApTimeNoLimitFlag").unwrap_or(true);
+    let mut remain = 0;
+    if !unlimited {
+        // 跨天惰性重置：参考实现的 dailyRefresh 在每次刷新时把额度置回 10；
+        // 本项目没有全局日刷新钩子，因此在购买时按 lastRefreshTs 的日界判定一次。
+        let last_refresh = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(0);
+        remain = state
+            .get_i64(&["status", "buyApRemainTimes"])
+            .unwrap_or(BUY_AP_DAILY_LIMIT);
+        if last_refresh > 0 && now.div_euclid(86_400) != last_refresh.div_euclid(86_400) {
+            remain = BUY_AP_DAILY_LIMIT;
+            state.set_i64(&["status", "buyApRemainTimes"], remain)?;
+            state.set_i64(&["status", "lastRefreshTs"], now)?;
+        }
+        if remain <= 0 {
+            let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+            return Ok(BuyApOutcome {
+                allowed: false,
+                ap,
+            });
+        }
     }
     let cost = constant(package, "ApBuyCost").unwrap_or(DEFAULT_AP_BUY_COST).max(1);
     let diamond = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
     if diamond < cost {
         return Err(RuleError::bad_request("至纯源石不足"));
     }
-    state.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
+    if !unlimited {
+        state.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
+    }
     state.set_i64(&["status", "androidDiamond"], diamond - cost)?;
-    let one_diamond_ap = constant(package, "OneDiamondAp")
-        .unwrap_or(DEFAULT_ONE_DIAMOND_AP)
-        .max(1);
     let ap = grant_ap(state, now, one_diamond_ap)?;
     Ok(BuyApOutcome { allowed: true, ap })
 }
@@ -320,5 +344,13 @@ fn constant(package: Option<&Package>, field: &str) -> Option<i64> {
     package
         .root_record("gamedata_const", "clz_Torappu_GameDataConsts")?
         .i64(field)
+}
+
+/// 读 gamedata_const 的布尔常量（缺包/缺字段 → None）。
+fn flag(package: Option<&Package>, field: &str) -> Option<bool> {
+    let package = package?;
+    package
+        .root_record("gamedata_const", "clz_Torappu_GameDataConsts")?
+        .bool(field)
 }
 
