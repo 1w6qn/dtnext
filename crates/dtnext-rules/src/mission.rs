@@ -1,26 +1,33 @@
 //! /mission/* —— 任务确认、任务组奖励、周期点奖励兑换，以及任务进度引擎。
 //!
-//! 语义对齐参考实现（D:/develop/ref/LocalArknights MissionHelper + 官方 mission_table）：
+//! 语义对齐依据：内容包 `mission_table`（权威）+ 真实官服存档（形状对拍）+
+//! 参考实现（D:/develop/ref/LocalArknights MissionHelper、DoctoratePy / opendoctoratepy 的
+//! per-template handler、DoctorateTs mission/logic.ts + templates/*，只作线索，冲突处以数据为准）。
 //!
 //! - 任务表 Missions 的 Type 决定存档桶（MAIN/DAILY/WEEKLY/SUB/GUIDE/RETRO/...），
-//!   state：1=未解锁 2=进行中 3=已领取；
+//!   state：1=未解锁 2=进行中 3=已领取（`progress` 全满且 state!=3 ⇒ 可领取；
+//!   真实档已领取条目存在 value>target 的超额样本，领取与回算都不得把 value 拉小）；
+//! - 目标位（`progress[0].target`）按模板参数位取值（[`target_of`]），不是「恒 1」也不是
+//!   「最大正整数」：内容包 1208 条任务 + 真实档 477 条节点全量对拍 0 差异；
 //! - 进度引擎有两种来源：
-//!   1) 事件推进：关卡通关、消耗理智、购买、制造、送线索等由调用方 add_progress
-//!      / on_stage_cleared 增量推进；
-//!   2) 状态回算：CompleteMainStage / CompleteAnyStage / HasChar / HasRoom 等
-//!      可从玩家存档直接算出的模板，在 refresh 时重算（参考实现 evaluateValue）；
-//! - 领取：progress 全满且 state != 3 → state=3、progress 拉满、发任务奖励；
-//!   DAILY/WEEKLY 额外累加 PeriodicalPoint 并按当期档位自动兑换里程碑奖励；
-//!   之后把同链的下一个任务置为进行中（state=2）并立即回算一次；
-//! - 播种：SPECIAL_OPERATOR 桶按 SpecialOperatorTable.NodeUnlockMissionData 补齐
-//!   （state=1、progress 空），特勤干员周任务板解锁后按 SoCharMissionGroupInfo 当前生效组
-//!   补齐 SPECIAL_OPERATOR_WEEKLY（链头 state=2）；
+//!   1) 事件推进：关卡通关、击杀、消耗理智、购买、制造、送线索等由调用方 add_progress
+//!      / on_* 增量推进（官方事件累加不夹到 target）；
+//!   2) 状态回算：CompleteMainStage / CompleteAnyStage / HasChar / HasRoom / CharIntimacy
+//!      等可从玩家存档直接算出的模板，在 refresh 时重算（参考实现 evaluateValue 同源）；
+//! - 领取：progress 全满且 state != 3 → state=3、发任务奖励；DAILY/WEEKLY 额外累加
+//!   PeriodicalPoint 并按当期档位自动兑换里程碑奖励；之后把同链的下一个任务置为进行中
+//!   并立即回算一次；
+//! - 解锁链：PreMissionIds 全部已领取 + `UnlockCondition=StageCondition`（内容包 1208 条里
+//!   只有这一种枚举值，59 条）按关卡 state 判定；关卡通关后补扫 state=1 的链中任务（否则
+//!   前置领取时条件未满足的任务会永久卡在未解锁）；
+//! - 播种：SUB 新手组按 missionGroup 初始化；SPECIAL_OPERATOR / SPECIAL_OPERATOR_WEEKLY
+//!   按「玩家是否拥有对应特勤干员 + 任务板解锁」播种（真实官服档两个特勤干员都没有、
+//!   也确实没有这两个桶，官方不是登录无条件播种）；ACTIVITY 桶不播种（官方初始为空）；
 //! - 每日/每周刷新（本地 04:00 边界，锚是官方 `status.lastRefreshTs`，对齐参考实现 refreshTime）：
 //!   跨天整桶重建 DAILY 为当前周期的任务组、跨周整桶重建 WEEKLY（全部 WEEKLY 类型任务）
-//!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数与里程碑领取标记，
-//!   并把 lastRefreshTs / lastOnlineTs 一起推进到 now（客户端可见；官方 refreshTime 同一事务写两个字段）；
-//! - SUB 新手任务组按 missionGroup 初始化（首任务 state=2，其余 state=1），
-//!   带 unlockCondition/PreMissionIds 的组在条件满足后解锁；
+//!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数并把里程碑档位整表替换为
+//!   当期奖励组的档位（旧期 id 不保留，真实档同形），并把 lastRefreshTs / lastOnlineTs
+//!   一起推进到 now；
 //! - 未实现的 template 不做回算（保持存档原值），由后续切片的触发点补推进。
 
 use std::collections::{HashMap, HashSet};
@@ -52,6 +59,9 @@ const CHARACTER_CONTAINER: &str = "Characters";
 const HANDBOOK_TEAM_TABLE: &str = "handbook_team_table";
 const HANDBOOK_TEAMS_CONTAINER: &str = "HandbookTeams";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+/// 干员职业枚举：`character_table.Characters[].Profession` 是 int 枚举（实测 Amiya=32=CASTER），
+/// 不是字符串（旧实现读 str 恒空 ⇒ 带职业筛选的 HasChar 任务永远无法完成）。
+const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 const FAVOR_TABLE: &str = "favor_table";
 const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
 const DEFAULT_MAX_FAVOR: i64 = 25570;
@@ -383,14 +393,13 @@ pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
     true
 }
 
-fn mark_group(state: &mut PlayerState, meta: &MissionDef, value: i64) -> Result<(), RuleError> {
-    let group = if meta.mission_group.is_empty() {
+/// 组奖励领取标记的键：`missionGroup` 缺省时退化为任务 id（与官方 `missionGroups` 一致）。
+fn group_key_of(meta: &MissionDef) -> &str {
+    if meta.mission_group.is_empty() {
         meta.id.as_str()
     } else {
         meta.mission_group.as_str()
-    };
-    state.set_i64(&["mission", "missionGroups", group], value)?;
-    Ok(())
+    }
 }
 
 fn progress_of(state: &mut PlayerState, meta: &MissionDef) -> Vec<(i64, i64)> {
@@ -488,20 +497,34 @@ fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
 }
 
 fn char_profession(pkg: &Package, char_id: &str) -> String {
-    pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)
-        .and_then(|rec| rec.str("Profession"))
-        .unwrap_or("")
-        .to_string()
+    let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
+        return String::new();
+    };
+    // 内容包里 Profession 是 int 枚举（enum__Torappu_ProfessionCategory，如 CASTER/PIONEER），
+    // 旧实现按字符串读 → 恒空 → 带职业筛选的 HasChar 任务永远判不中。
+    if let Some(value) = rec.i64("Profession") {
+        return pkg
+            .enum_name(PROFESSION_ENUM, value)
+            .unwrap_or("")
+            .to_string();
+    }
+    rec.str("Profession").unwrap_or("").to_string()
 }
 
+/// HasChar：Param = [分支, 需要数量, 精英阶段(evolvePhase), 需要等级, 需要星级(-1/0=不限), 职业(ALL=不限)]。
+///
+/// 返回「满足条件的干员数」。官方事件按干员逐个 +1（进度可超过目标位，真实档
+/// `sub_15` = 3/1、`sub_11` = 2/1），因此这里返回真实计数、交给调用方按 target_of 判定；
+/// Param[2] 是精英阶段门槛（真实档 `sub_10025` = `1,1,1,10,-1,PIONEER` 要求精一），
+/// 旧实现漏判该位会把精零干员算进「精一 10 级」任务。
 fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
-    // Param = [变体, 需要数量, ?, 需要等级, 需要星级, 职业(ALL=不限)]
+    // Param = [变体, 需要数量, 精英阶段, 需要等级, 需要星级, 职业]
     if meta.param.len() < 5 {
         return -1;
     }
-    let need_count = int_or(&meta.param[1], 1).max(1);
+    let need_phase = int_or(&meta.param[2], 0);
     let need_level = int_or(&meta.param[3], 1);
-    let need_rarity = int_or(&meta.param[4], 0);
+    let need_rarity = int_or(&meta.param[4], -1);
     let profession = meta.param.get(5).cloned().unwrap_or_else(|| "ALL".to_string());
     let Some(insts) = state.object_keys(&["troop", "chars"]) else {
         return 0;
@@ -514,32 +537,34 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         if level < need_level {
             continue;
         }
+        let phase = state
+            .get_i64(&["troop", "chars", inst.as_str(), "evolvePhase"])
+            .unwrap_or(0);
+        if phase < need_phase {
+            continue;
+        }
         let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
             continue;
         };
-        if char_rarity(pkg, &char_id) < need_rarity {
+        if need_rarity > 0 && char_rarity(pkg, &char_id) < need_rarity {
             continue;
         }
         if profession != "ALL" && char_profession(pkg, &char_id) != profession {
             continue;
         }
         matched += 1;
-        if matched >= need_count {
-            return 1;
-        }
     }
-    0
+    matched
 }
 
 /// HasEquipment：Param = [变体, 稀有度(^), 装备等级(^), 目标数量]。
 ///
 /// 精二干员（evolvePhase >= 2）身上每个「稀有度命中且等级命中」的装备各计 1；
-/// 与参考实现 packaging 后的事件计数口径一致，但改为从存档回算（不再依赖事件）。
+/// 返回真实命中数（目标位是 Param[3]，官方进度可超额）。
 fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
     if meta.param.len() < 4 {
         return -1;
     }
-    let need_count = int_or(&meta.param[3], 1).max(1);
     let rarities: Vec<i64> = meta.param[1]
         .split('^')
         .filter_map(|value| value.parse::<i64>().ok())
@@ -576,17 +601,17 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
             let level = entry.get("level").and_then(serde_json::Value::as_i64).unwrap_or(0);
             if levels.is_empty() || levels.contains(&level) {
                 matched += 1;
-                if matched >= need_count {
-                    return need_count;
-                }
             }
         }
     }
     matched
 }
 
+/// HasRoom：Param = [变体, 目标房间数, 需要等级, 房间类型]。
+///
+/// 返回「等级达标且已建成的该类型房间数」（目标位 Param[1]，真实档 `guide_54` = 2 间
+/// 2 级发电站 target=2，旧实现恒定返回 1 会把 target 写成 1、提前判定完成）。
 fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    // Param = [变体, ?, 需要等级, 房间类型]
     if meta.param.len() < 4 {
         return -1;
     }
@@ -595,6 +620,7 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
         return 0;
     };
+    let mut matched = 0;
     for slot in slots {
         let room_id = state
             .get_str(&["building", "roomSlots", slot.as_str(), "roomId"])
@@ -609,10 +635,10 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
             .get_i64(&["building", "roomSlots", slot.as_str(), "state"])
             .unwrap_or(0);
         if level >= need_level && slot_state == 2 {
-            return 1;
+            matched += 1;
         }
     }
-    0
+    matched
 }
 
 /// 从存档回算模板进度；返回 -1 表示该模板无法状态回算（保持原值）。
@@ -676,6 +702,10 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
 }
 
 /// 回算单个任务（仅 state=2），返回是否已达成。
+///
+/// 口径（真实档对拍）：目标位用 [`target_of`]；进度只增不减——官方存档存在 value>target
+/// 的超额样本，回算不得把已存档的大值写小；达成后仍留 state=2（客户端显示可领取），
+/// 由 confirm 置 3 并发奖。
 fn refresh_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> Result<bool, RuleError> {
     if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE {
         return Ok(false);
@@ -688,24 +718,22 @@ fn refresh_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) ->
     if progress.is_empty() {
         return Ok(false);
     }
-    let mut target = progress[0].0;
-    if matches!(meta.template.as_str(), "CompleteAnyStage" | "HasChar" | "HasRoom") {
-        target = 1;
-    }
-    // GainTeamChar：官方存档写入的 progress.target 恒为 1，真实门槛在 Param[1]
-    // （guide_43=1、guide_48=3），因此数值按 Param[1] 封顶、写回仍保留官方 target 形状。
-    let cap = if meta.template == "GainTeamChar" {
-        int_or(param_at(meta, 1), 1).max(1)
-    } else {
-        target
-    };
-    let value = value.min(cap);
+    let stored_value = progress[0].1;
+    // 官方进度只增不减：真实档存在 value > target 的超额样本（guide_34 = 12/1、
+    // guide_66 = 22795/500、sub_15 = 3/1），回算不得把已存档的大值写小。
+    let value = value.max(stored_value).max(0);
+    // GainTeamChar：官方存档 target 恒为 1，真实门槛在 Param[1]（guide_43=1、guide_48=3），
+    // 因此数值按 Param[1] 封顶、写回仍保留官方 target=1 的形状。
     if meta.template == "GainTeamChar" {
-        set_team_char_node(state, meta, target, value, cap)?;
-    } else {
-        set_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
+        let cap = int_or(param_at(meta, 1), 1).max(1);
+        let capped = value.min(cap);
+        set_team_char_node(state, meta, 1, capped, cap)?;
+        return Ok(capped >= cap);
     }
-    Ok(value >= cap)
+    // 目标位统一取数据表口径（真实档 477 条节点逐条对拍一致）。
+    let target = target_of(meta);
+    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
+    Ok(value >= target)
 }
 
 // —— 公开的进度推进入口 ——
@@ -752,9 +780,10 @@ pub fn on_stage_cleared(
         if !is_unlocked(state, pkg, &mission_id) {
             continue;
         }
-        let target = int_or(meta.param.get(2).map(String::as_str).unwrap_or("1"), 1).max(1);
-        let value = complete_times.min(target);
-        if set_node(state, &meta, MISSION_STATE_ACTIVE, target, value)? {
+        // 目标位与进度都按官方口径：target 取数据表（不是 Param[2]——CompleteAnyStage
+        // 的 Param[2] 是星数门槛），value 取该关累计通关次数（事件累加不夹取）。
+        let target = target_of(&meta);
+        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, complete_times.max(0))? {
             touched += 1;
         }
     }
@@ -793,8 +822,10 @@ pub fn add_progress(
         if target <= 0 || value >= target {
             continue;
         }
-        let next = (value + delta).min(target);
-        if set_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
+        // 官方事件累加不夹到 target：真实档在 value > target 的样本（guide_66 = 22795/500），
+        // 一次事件可能带来超过目标的增量（逐干员/整批结算），夹取会导致存档形状与官服不一致。
+        let next = value.saturating_add(delta);
+        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
             touched += 1;
         }
     }
@@ -837,8 +868,9 @@ fn add_progress_where(
         if target <= 0 || value >= target {
             continue;
         }
-        let next = (value + delta).min(target);
-        if set_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
+        // 同 add_progress：官方事件累加不夹到 target（真实档存在超额样本）。
+        let next = value.saturating_add(delta);
+        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
             touched += 1;
         }
     }
@@ -1187,13 +1219,22 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
             activated = true;
             MISSION_STATE_ACTIVE
         };
-        if set_node(state, &meta, node_state, 1, 0)? {
+        // 目标位按内容包口径（组内既有「满足即完成」也有「N 次/N 名」型任务，
+        // 真实档 sub_13 target=2、sub_25 target=5、sub_163 target=2）。
+        if set_node(state, &meta, node_state, target_of(&meta), 0)? {
             created += 1;
         }
     }
     if let Some(head) = ids.first() {
         if let Some(meta) = meta_of(pkg, head) {
-            mark_group(state, &meta, 0)?;
+            // 组奖励领取标记：只在缺失时补 0；已有 1（已领过）不回退。
+            let group_key = group_key_of(&meta);
+            if state
+                .get_i64(&["mission", "missionGroups", group_key])
+                .is_none()
+            {
+                state.set_i64(&["mission", "missionGroups", group_key], 0)?;
+            }
         }
     }
     Ok(created)
@@ -1360,6 +1401,52 @@ pub fn on_gain_team_char(
     Ok(touched)
 }
 
+/// SUB 组链头索引：`missionGroup → 组内后缀最小的任务 id`（按内容包指针缓存）。
+///
+/// `sync_sub_missions` 现在每次战斗结算后都会跑一次（参考实现 onStageCleared 末尾
+/// syncSubMissions），逐次扫 1208 条 Missions 会让 battleFinish 多 ~1ms；改为缓存后
+/// 每次只剩 79 个组头的存在性判断。内容包热更后进程重启即刷新。
+struct SubGroupIndex {
+    heads: Vec<(String, String)>,
+}
+
+static SUB_GROUP_INDEX: Mutex<Option<(usize, Arc<SubGroupIndex>)>> = Mutex::new(None);
+
+fn sub_group_index(pkg: &Package) -> Arc<SubGroupIndex> {
+    let key = pkg as *const Package as usize;
+    if let Some((cached, index)) = SUB_GROUP_INDEX.lock().unwrap().as_ref() {
+        if *cached == key {
+            return Arc::clone(index);
+        }
+    }
+    let mut heads: Vec<(String, String)> = Vec::new();
+    if let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") {
+        // 组头 = 组内数字后缀最小的任务（与 ensure_group 的排序、参考实现 unlockSubGroups 一致；
+        // 内容包索引按主键字典序返回，sub_10 会排在 sub_7 前面，不能直接用首个）。
+        let mut best: HashMap<String, (i64, String)> = HashMap::new();
+        for mission_id in keys {
+            let Some(meta) = meta_of(pkg, &mission_id) else { continue };
+            if meta.ty != "SUB" || meta.mission_group.is_empty() {
+                continue;
+            }
+            let rank = suffix_of(&mission_id);
+            match best.get_mut(&meta.mission_group) {
+                Some(entry) if rank < entry.0 => *entry = (rank, mission_id.clone()),
+                Some(_) => {}
+                None => {
+                    best.insert(meta.mission_group.clone(), (rank, mission_id.clone()));
+                }
+            }
+        }
+        for (group, (_, head_id)) in best {
+            heads.push((group, head_id));
+        }
+    }
+    let index = Arc::new(SubGroupIndex { heads });
+    *SUB_GROUP_INDEX.lock().unwrap() = Some((key, Arc::clone(&index)));
+    index
+}
+
 /// 初始化新手 SUB 任务组，并按 unlockCondition 解锁带门槛的 SUB 组。
 pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     let mut touched = 0;
@@ -1369,34 +1456,24 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
     if sub_keys.is_empty() {
         touched += ensure_group(state, pkg, NEWBIE_SUB_GROUP)?;
     }
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(touched);
-    };
-    let mut groups: Vec<String> = Vec::new();
-    let mut heads: Vec<(String, String)> = Vec::new();
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else { continue };
-        if meta.ty != "SUB" || meta.mission_group.is_empty() {
-            continue;
-        }
-        if !groups.iter().any(|g| g == &meta.mission_group) {
-            groups.push(meta.mission_group.clone());
-            heads.push((meta.mission_group.clone(), meta.id.clone()));
-        }
-    }
-    for (group, head_id) in heads {
+    let index = sub_group_index(pkg);
+    for (group, head_id) in index.heads.iter() {
         if state.contains(&["mission", "missions", "SUB", head_id.as_str()]) {
             continue;
         }
-        let Some(head) = meta_of(pkg, &head_id) else { continue };
+        let Some(head) = meta_of(pkg, head_id) else { continue };
         let gated = !head.unlock_condition.is_empty() || !head.pre_mission_ids.is_empty();
         if !gated {
             continue;
         }
-        if !is_unlocked(state, pkg, &head_id) {
+        if !is_unlocked(state, pkg, head_id) {
             continue;
         }
-        touched += ensure_group(state, pkg, &group)?;
+        touched += ensure_group(state, pkg, group)?;
+        // 参考实现 unlockSubGroups：建组后立即回算链头（链头条件可能已满足、直接可领取）。
+        if refresh_mission(state, pkg, &head)? {
+            touched += 1;
+        }
     }
     Ok(touched)
 }
@@ -1414,9 +1491,27 @@ fn week_index(now: i64) -> i64 {
     day - weekday
 }
 
-fn reset_rewards_flags(state: &mut PlayerState, bucket: &str) -> Result<bool, RuleError> {
+/// 周期奖励档位重建 + 点数清零（跨天/跨周）。
+///
+/// 官方语义（真实官服档 + 参考实现 dailyRefresh）：刷新时把 `missionRewards.rewards.<TYPE>`
+/// **整表替换为当期奖励组的档位 id**（值 0），旧期档位键不保留——真实档
+/// `rewards.DAILY` 恰为当期 `reward_daily_g_70` 的 10 个 id、`rewards.WEEKLY` 恰为当期
+/// `reward_weekly_g_4` 的 13 个 id，没有历史期残留；旧实现只把「已有键」置 0，
+/// 换期后客户端看到的里程碑列表仍是上一期的 id。
+fn reset_rewards_ladder(
+    state: &mut PlayerState,
+    pkg: &Package,
+    is_weekly: bool,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let bucket = if is_weekly { "WEEKLY" } else { "DAILY" };
+    let point_field = if is_weekly { "weeklyPoint" } else { "dailyPoint" };
+    let group = if is_weekly {
+        weekly_reward_group(pkg, now)
+    } else {
+        daily_reward_group(pkg, now)
+    };
     let mut changed = false;
-    let point_field = if bucket == "WEEKLY" { "weeklyPoint" } else { "dailyPoint" };
     if state
         .get_i64(&["mission", "missionRewards", point_field])
         .unwrap_or(0)
@@ -1425,61 +1520,78 @@ fn reset_rewards_flags(state: &mut PlayerState, bucket: &str) -> Result<bool, Ru
         state.set_i64(&["mission", "missionRewards", point_field], 0)?;
         changed = true;
     }
-    let keys = state
-        .object_keys(&["mission", "missionRewards", "rewards", bucket])
-        .unwrap_or_default();
-    for key in keys {
-        let claimed = state
-            .get_i64(&["mission", "missionRewards", "rewards", bucket, key.as_str()])
-            .unwrap_or(0);
-        if claimed != 0 {
-            state.set_i64(
-                &["mission", "missionRewards", "rewards", bucket, key.as_str()],
-                0,
-            )?;
-            changed = true;
-        }
+    // 数据缺当期奖励组：不清档位表，避免把已领标记整表抹掉。
+    if group.is_empty() {
+        return Ok(changed);
+    }
+    let tiers = period_rewards_for_group(pkg, is_weekly, &group, now);
+    if tiers.is_empty() {
+        return Ok(changed);
+    }
+    let mut ladder = Map::new();
+    for (_, def) in &tiers {
+        ladder.insert(def.id.clone(), json!(0));
+    }
+    let node = Value::Object(ladder);
+    let path = ["mission", "missionRewards", "rewards", bucket];
+    if state.get(&path).as_ref() != Some(&node) {
+        state.set_value(&path, node)?;
+        changed = true;
     }
     Ok(changed)
 }
 
-/// 种子任务的目标值（新播种任务在存档里还没有 progress，`refresh_mission` 只沿用已有目标位）。
+/// 任务目标值（官方存档 `progress[0].target` 的口径）。
 ///
-/// 下标来自内容包实测（日常/周常/特勤周常组用到的模板族）：
-/// `CompleteStageAnyType` 的 Param[2] 是要求星数而不是次数，不能取「最大数字」。
-fn seed_target(meta: &MissionDef) -> i64 {
-    let index = match meta.template.as_str() {
-        "CompleteStageAnyType"
-        | "StageWithEnemyKill"
-        | "EnemyKillInAnyStage"
-        | "UpgradeChar"
-        | "ReceiveSocialPoint"
-        | "BuyShopItem"
-        | "GainIntimacy"
-        | "ManufactureItem"
-        | "DeliveryOrder"
-        | "RecoverCharBaseAp"
-        | "VisitBuilding"
-        | "CostAp"
-        | "Rlv2SettleGame" => Some(1usize),
-        "NormalGacha" | "StageWithAssistChar" | "CompleteMainStage" => Some(2),
-        _ => None,
-    };
-    if let Some(value) = index
-        .and_then(|i| meta.param.get(i))
-        .and_then(|raw| raw.trim().parse::<i64>().ok())
-    {
-        if value > 0 {
-            return value;
+/// 官方 target 既不是「Param 里最大正整数」也不是「恒 1」，而是**按模板参数位**取值：
+/// 用内容包 1208 条 task 的 param + 真实官服档 477 条任务节点全量对拍得出（0 差异），
+/// 例如 `sub_13`（HasChar 需要 2 名干员）target=2、`sub_163`（DiyComfort 2 间房）target=2、
+/// `sub_20004`（HasEquipment 4 件模组）target=4、`weekly_701`（CompleteStageAnyType 10 次）target=10。
+/// 播种（SUB 组 / 周期组 / 特勤周任务）、链式推进、回算写回必须共用这一份口径，
+/// 否则客户端进度条与官方显示不一致（历史实现用「最大正整数」会把 sub_163 的 target 写成 5000）。
+fn target_of(meta: &MissionDef) -> i64 {
+    let param = |index: usize| -> i64 { int_or(param_at(meta, index), 0) };
+    let branch = param_at(meta, 0);
+    let target = match meta.template.as_str() {
+        // 主线任务：Param[1] 是关卡、Param[2] 是次数（分支 0 的 Param[1] 是星数）。
+        "CompleteMainStage" => param(2),
+        // 通关指定关卡：分支 0 与 2 的次数在 Param[2]；分支 3（演习）/4（突袭）在 Param[1]。
+        "CompleteStage" => match branch {
+            "3" | "4" => param(1),
+            _ => param(2),
+        },
+        // 「任意一关达成即完成」：Param[2] 是星数门槛，target 恒 1。
+        "CompleteAnyStage" => 1,
+        // 击杀/次数类：Param[1] 是目标值。
+        "CompleteStageAnyType" | "EnemyKillInAnyStage" | "CompleteCampaign" | "StageWithReplay"
+        | "TakeOverReplay" | "CostAp" | "Rlv2SettleGame" => param(1),
+        // 指定关卡单场击杀：关卡清单形态（含 '_'）时目标在 Param[2]，否则在 Param[1]。
+        "StageWithEnemyKill" => {
+            if param_at(meta, 1).contains('_') {
+                param(2)
+            } else {
+                param(1)
+            }
         }
-    }
-    // 未知模板：取 Param 里最大正整数（这类模板的参数形状都是「模式, 目标[, …]」）。
-    meta.param
-        .iter()
-        .filter_map(|raw| raw.trim().parse::<i64>().ok())
-        .filter(|value| *value > 0)
-        .max()
-        .unwrap_or(1)
+        "BattleWithEnemyKill" => param(2),
+        "StageWithAssistChar" | "NormalGacha" | "SquadFormation" => param(2),
+        "HasEquipment" => param(3),
+        // 专精分支 1 是「等级达到即完成 1 次」，target 恒 1。
+        "UpgradeSpecialization" if branch == "1" => 1,
+        // GainTeamChar：官方存档 target 恒 1，真实门槛在 Param[1]（见 set_team_char_node）。
+        "GainTeamChar" | "Rlv2SettleGameTimes" => 1,
+        // 其余「Param[1] = 目标值」的模板族（日常/周常/特勤与养成/基建单目标）。
+        "BuyShopItem" | "DeliveryOrder" | "ManufactureItem" | "WorkshopSynthesis"
+        | "RecoverCharBaseAp" | "VisitBuilding" | "GainIntimacy" | "ReceiveSocialPoint"
+        | "UpgradeChar" | "UpgradeSkill" | "EvolveChar" | "CharIntimacy" | "HasChar" | "HasRoom"
+        | "DiyComfort" | "SetAssistCharList" | "BoostPotential" | "UpgradePlayer"
+        | "UpgradeSpecialization" | "AccelerateOrder" | "CompleteBreakReward"
+        | "EditBusinessCard" | "ChangeSquadName" | "SetBuildingAssist" | "WorkshopExBonus"
+        | "SendClue" | "StartInfoShare" | "BoostNormalGacha" => param(1),
+        // 一次性模板（Param 无目标位）：target 恒 1。
+        _ => 1,
+    };
+    target.max(1)
 }
 
 /// 新播种任务的节点：链头（无前置）state=2 可见可做，链中 state=1 隐藏。
@@ -1491,7 +1603,7 @@ fn seed_node(meta: &MissionDef) -> Value {
     };
     json!({
         "state": state,
-        "progress": [{ "target": seed_target(meta), "value": 0 }],
+        "progress": [{ "target": target_of(meta), "value": 0 }],
     })
 }
 
@@ -1589,13 +1701,59 @@ fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec<String> {
     out
 }
 
+/// 玩家已拥有的特勤干员 charId 集合。
+///
+/// 数据：`SpecialOperatorTable.OperatorBasicData` 是「特勤干员 charId → 基础数据」的字典，
+/// `NodeUnlockMissionData` 的 60 条任务按 `MissionGroup`（= 特勤干员 charId）分成两组
+/// （char_4195_radian 31 条 / char_4230_mcnist 29 条）。真实官服档 **两个特勤干员都没有**
+/// （troop.chars 317 名干员里无 radian/mcnist），其存档也确实没有 SPECIAL_OPERATOR /
+/// SPECIAL_OPERATOR_WEEKLY 两个桶 ⇒ 官方按「拥有特勤干员 + 任务板解锁」按需播种，不是登录无条件播种。
+fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
+    let mut owned = HashSet::new();
+    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
+        return owned;
+    };
+    let Some(list) = root.list("OperatorBasicData") else {
+        return owned;
+    };
+    let mut known: HashSet<String> = HashSet::new();
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else { continue };
+        if let Some(key) = entry.str("Key").filter(|key| !key.is_empty()) {
+            known.insert(key.to_string());
+        }
+    }
+    if known.is_empty() {
+        return owned;
+    }
+    let Some(chars) = state.object_keys(&["troop", "chars"]) else {
+        return owned;
+    };
+    for inst in chars {
+        let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
+            continue;
+        };
+        if known.contains(char_id.as_str()) {
+            owned.insert(char_id);
+        }
+    }
+    owned
+}
+
 /// 特勤干员周任务播种 / 周重置（任务板未解锁时清空该桶，对齐参考实现）。
+///
+/// 除任务板关卡门槛外，还要求玩家确实拥有特勤干员（见 [`owned_special_operators`]）：
+/// 这两个桶是特勤干员面板的一部分，未拥有任何特勤干员时官方不播种。
 fn seed_special_operator_weekly(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     reset: bool,
+    owned: &HashSet<String>,
 ) -> Result<usize, RuleError> {
+    if owned.is_empty() {
+        return Ok(0);
+    }
     if !special_operator_board_unlocked(state, pkg) {
         if state
             .get(&["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE])
@@ -1632,20 +1790,45 @@ fn seed_special_operator_weekly(
 }
 
 /// 特勤干员任务播种（`SpecialOperatorTable.NodeUnlockMissionData`，幂等、不覆盖已有条目）。
-fn seed_special_operator(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    let Some(keys) = pkg.keys(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_MISSION_FIELD) else {
+///
+/// 只播种「任务所属特勤干员已被玩家拥有」的条目（`Value.MissionGroup` 即干员 charId）；
+/// 未拥有时官方存档里没有这个桶，登录时凭空虚增 60 条会让客户端出现无主任务。
+fn seed_special_operator(
+    state: &mut PlayerState,
+    pkg: &Package,
+    owned: &HashSet<String>,
+) -> Result<usize, RuleError> {
+    if owned.is_empty() {
+        return Ok(0);
+    }
+    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
+        return Ok(0);
+    };
+    let Some(list) = root.list(SPECIAL_OPERATOR_MISSION_FIELD) else {
         return Ok(0);
     };
     let mut touched = 0;
-    for id in keys {
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else { continue };
+        let Some(id) = entry.str("Key").filter(|key| !key.is_empty()) else {
+            continue;
+        };
+        // 归属干员：NodeUnlockMissionData 的 Value 是一条 MissionData，MissionGroup 即 charId。
+        let owner = entry
+            .table("Value")
+            .and_then(|value| value.str("MissionGroup").map(str::to_string))
+            .unwrap_or_default();
+        if !owned.contains(&owner) {
+            continue;
+        }
         if state
-            .get(&["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id.as_str()])
+            .get(&["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id])
             .is_some()
         {
             continue;
         }
         state.set_value(
-            &["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id.as_str()],
+            &["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id],
             json!({ "state": MISSION_STATE_LOCKED, "progress": [] }),
         )?;
         touched += 1;
@@ -1666,23 +1849,24 @@ fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<us
     let last = last_refresh_ts(state);
     let day_due = last <= 0 || day_index(last) != day_index(now);
     let week_due = last <= 0 || week_index(last) != week_index(now);
+    let owned_so = owned_special_operators(state, pkg);
     let mut touched = 0;
     if day_due {
         touched += reseed_daily(state, pkg, now)?;
-        if reset_rewards_flags(state, "DAILY")? {
+        if reset_rewards_ladder(state, pkg, false, now)? {
             touched += 1;
         }
     }
     if week_due {
         touched += reseed_weekly(state, pkg)?;
-        touched += seed_special_operator_weekly(state, pkg, now, true)?;
-        if reset_rewards_flags(state, "WEEKLY")? {
+        touched += seed_special_operator_weekly(state, pkg, now, true, &owned_so)?;
+        if reset_rewards_ladder(state, pkg, true, now)? {
             touched += 1;
         }
     } else {
-        touched += seed_special_operator_weekly(state, pkg, now, false)?;
+        touched += seed_special_operator_weekly(state, pkg, now, false, &owned_so)?;
     }
-    touched += seed_special_operator(state, pkg)?;
+    touched += seed_special_operator(state, pkg, &owned_so)?;
     if last != now {
         state.set_i64(&LAST_REFRESH_PATH, now)?;
         // 官方 refreshTime 同一事务写 lastRefreshTs 与 lastOnlineTs（参考实现 timerefresh.lua:155-205）：
@@ -1855,8 +2039,9 @@ pub fn on_diy_comfort(
         if delta <= 0 {
             continue;
         }
-        let next = (value + delta).min(target);
-        if set_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
+        // 官方事件累加不夹到 target（真实档 guide_64 = 13000/5000 超额样本）。
+        let next = value.saturating_add(delta);
+        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, next)? {
             touched += 1;
         }
     }
@@ -1905,8 +2090,9 @@ pub fn on_complete_break_reward(
 
 /// 战斗结算后推进任务（关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀类模板）。
 ///
-/// 语义对齐参考实现 mission/templates/stage.ts：模板分支由 Param[0] 决定，命中后按
-/// 「单场最大值」或「累计 +1」推进，进度不越过 target。
+/// 语义对齐内容包 `mission_table` 参数位与参考实现 mission/templates/stage.ts：
+/// 模板分支由 Param[0] 决定，目标位统一取 [`target_of`]；命中后按「单场最大值」或
+/// 「累计 +1/本场数量」推进。事件累加不夹到 target（真实档存在 value > target 的超额样本）。
 pub fn on_battle_finish(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1930,20 +2116,21 @@ pub fn on_battle_finish(
         }
         let (cur_target, cur_value) = progress[0];
         let branch = param_at(&meta, 0).to_string();
-        let hit: Option<(i64, i64)> = match meta.template.as_str() {
-            // 分支 0：指定关卡列表内三星通关各计 1（target = Param[2]）。
+        // 命中则返回本场增量（0 = 只按单场最大值推进，见 max_only_template）。
+        let hit: Option<i64> = match meta.template.as_str() {
+            // 分支 0：指定关卡列表内三星通关各计 1。
             "CompleteStage" if branch == "0" => {
                 let joined = param_at(&meta, 1);
                 if ctx.complete_state >= 2 && joined.split('^').any(|one| one == ctx.stage_id) {
-                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
             }
-            // 分支 2：任意关卡通关状态达到 Param[1] 各计 1（target = Param[2]）。
+            // 分支 2：任意关卡通关状态达到 Param[1] 各计 1。
             "CompleteStage" if branch == "2" => {
                 if ctx.complete_state >= int_or(param_at(&meta, 1), 2) {
-                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
@@ -1951,7 +2138,7 @@ pub fn on_battle_finish(
             // 分支 3：演习三星通关各计 1（target = Param[1]）。
             "CompleteStage" if branch == "3" => {
                 if ctx.is_practice && ctx.complete_state >= 2 {
-                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
@@ -1959,15 +2146,15 @@ pub fn on_battle_finish(
             // 分支 4：突袭关（#f#）三星通关各计 1（target = Param[1]）。
             "CompleteStage" if branch == "4" => {
                 if ctx.stage_id.contains("#f#") && ctx.complete_state >= 3 {
-                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
             }
-            // 文件主线：指定关卡通关次数（Param[1] 关卡、Param[2] 目标）。
+            // 文件主线：指定关卡通关（Param[1] 关卡、Param[2] 次数）。
             "CompleteMainStage" => {
                 if param_at(&meta, 1) == ctx.stage_id && ctx.complete_state >= 2 {
-                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
@@ -1976,15 +2163,15 @@ pub fn on_battle_finish(
                 let joined = param_at(&meta, 1);
                 let need = int_or(param_at(&meta, 2), 2);
                 if ctx.complete_state >= need && joined.split('^').any(|one| one == ctx.stage_id) {
-                    Some((1, 1))
+                    Some(1)
                 } else {
                     None
                 }
             }
-            // 任意关卡通关（三星/二星都算通关）。
+            // 任意关卡达到 Param[2] 星通关，累计 Param[1] 次。
             "CompleteStageAnyType" => {
-                if ctx.complete_state >= 2 {
-                    Some((1, cur_target.max(1)))
+                if ctx.complete_state >= int_or(param_at(&meta, 2), 2) {
+                    Some(1)
                 } else {
                     None
                 }
@@ -1992,7 +2179,7 @@ pub fn on_battle_finish(
             // 携带助战干员通关（Param[2] 目标场次）。
             "StageWithAssistChar" => {
                 if ctx.complete_state >= 2 && ctx.assist_friend {
-                    Some((1, int_or(param_at(&meta, 2), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
@@ -2000,7 +2187,7 @@ pub fn on_battle_finish(
             // 代理作战（isReplay）。
             "StageWithReplay" => {
                 if ctx.is_replay {
-                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
@@ -2008,7 +2195,7 @@ pub fn on_battle_finish(
             // 手动接管代理作战（战报 autoReplayCancelled）。
             "TakeOverReplay" => {
                 if ctx.auto_replay_cancelled {
-                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
@@ -2016,61 +2203,109 @@ pub fn on_battle_finish(
             // 剿灭作战通关（stageType = CAMPAIGN）。
             "CompleteCampaign" => {
                 if ctx.campaign && ctx.complete_state >= 2 {
-                    Some((1, int_or(param_at(&meta, 1), 1).max(1)))
+                    Some(1)
                 } else {
                     None
                 }
             }
-            // 指定关卡单场击杀阈值（进度 = 历史单场最大击杀）。
+            // 单场击杀：进度 = 历史单场最大击杀（两种数据形状：Param=[0,击杀数] 任意关，
+            // 或 Param=[0,关卡列表(^),击杀数] 指定关）。
             "StageWithEnemyKill" => {
                 let joined = param_at(&meta, 1);
-                // 两种数据形状：Param=[0,目标击杀数]（日常：任意关单场击杀）与
-                // Param=[0,关卡列表,目标击杀数]（指定关单场击杀）。
-                let stage_scope = joined.contains('_');
-                let target = if param_at(&meta, 2).is_empty() {
-                    int_or(joined, 1).max(1)
-                } else {
-                    int_or(param_at(&meta, 2), 1).max(1)
-                };
-                let hit = if stage_scope {
+                let hit = if joined.contains('_') {
                     joined.split('^').any(|one| one == ctx.stage_id)
                 } else {
                     true
                 };
                 if hit {
-                    Some((ctx.kills - cur_value, target))
+                    Some(0)
                 } else {
                     None
                 }
             }
-            // 指定关卡单场击杀阈值（Param=[0, 关卡列表(^), 目标击杀]；进度取单场最大值）。
+            // 指定关卡单场击杀（Param=[0, 关卡列表(^), 目标击杀]；进度取单场最大值）。
             "BattleWithEnemyKill" => {
                 let joined = param_at(&meta, 1);
                 if joined.split('^').any(|one| one == ctx.stage_id) {
-                    Some((ctx.kills - cur_value, int_or(param_at(&meta, 2), 1).max(1)))
+                    Some(0)
                 } else {
                     None
                 }
             }
-            // 任意关卡累计击杀。
-            "EnemyKillInAnyStage" => Some((ctx.kills, cur_target.max(1))),
+            // 任意关卡累计击杀：门槛是 Param[2] 星通关，按本场击杀累加。
+            "EnemyKillInAnyStage" => {
+                if ctx.complete_state >= int_or(param_at(&meta, 2), 2) {
+                    Some(ctx.kills)
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
-        let Some((delta, target)) = hit else { continue };
-        if delta <= 0 && max_only_template(&meta.template) {
-            continue;
-        }
+        let Some(delta) = hit else { continue };
+        // 单场最大值模板（StageWithEnemyKill/BattleWithEnemyKill）由 kills 覆盖式推进；
+        // 其余模板按本场增量累加（0 增量 = 未命中，跳过）。
         let value = if max_only_template(&meta.template) {
             ctx.kills.max(cur_value)
         } else {
+            if delta <= 0 {
+                continue;
+            }
             cur_value.saturating_add(delta)
         };
-        let value = value.clamp(0, target.max(1));
+        let target = target_of(&meta).max(1);
+        let value = value.max(0);
         if value == cur_value && target == cur_target {
             continue;
         }
-        if set_node(state, &meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
+        if write_node(state, &meta, MISSION_STATE_ACTIVE, target, value)? {
             touched += 1;
+        }
+    }
+    if ctx.complete_state >= 2 {
+        // 关卡通关后：① 解锁 unlockCondition=StageCondition 的链中任务；② 解锁带关卡
+        // 门槛的 SUB 新手任务组（参考实现 onStageCleared 末尾 syncSubMissions 同义）。
+        touched += unlock_stage_condition_missions(state, pkg)?;
+        touched += sync_sub_missions(state, pkg)?;
+    }
+    Ok(touched)
+}
+
+/// 解锁「前置已领取、关卡条件刚满足」的链中任务（state 1 → 2）。
+///
+/// `is_unlocked` 含 StageCondition 判定，但链式推进只在领取时看「后缀 +1」——
+/// 若玩家领完前一个任务时关卡条件还没满足，该任务会永远停在 state=1
+/// （内容包实测 59 条：SUB 14 条如 `sub_9`→`sub_10` 需 main_01-02、GUIDE 45 条如
+/// `guide_28` 需 main_01-08）。官方语义是关卡通关后任务变为可做，故每次通关补一次扫描。
+fn unlock_stage_condition_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+) -> Result<usize, RuleError> {
+    let mut touched = 0;
+    let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
+        return Ok(0);
+    };
+    for bucket in buckets {
+        let Some(ids) = state.object_keys(&["mission", "missions", bucket.as_str()]) else {
+            continue;
+        };
+        for mission_id in ids {
+            if state_of(state, &bucket, &mission_id) != MISSION_STATE_LOCKED {
+                continue;
+            }
+            let Some(meta) = meta_of(pkg, &mission_id) else { continue };
+            if meta.unlock_condition.is_empty() || !is_unlocked(state, pkg, &mission_id) {
+                continue;
+            }
+            let progress = progress_of(state, &meta);
+            let target = progress.first().map(|(t, _)| *t).unwrap_or_else(|| target_of(&meta));
+            let value = progress.first().map(|(_, v)| *v).unwrap_or(0);
+            if write_node(state, &meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
+                touched += 1;
+            }
+            if refresh_mission(state, pkg, &meta)? {
+                touched += 1;
+            }
         }
     }
     Ok(touched)
@@ -2214,12 +2449,20 @@ fn confirm_one(
     if !progress_full(state, &meta) {
         return Ok(());
     }
-    let target = progress_of(state, &meta)
-        .first()
-        .map(|(target, _)| *target)
-        .unwrap_or(1)
-        .max(1);
-    set_node(state, &meta, MISSION_STATE_CLAIMED, target, target)?;
+    let progress = progress_of(state, &meta);
+    let (target, value) = progress.first().copied().unwrap_or((1, 1));
+    let target = target.max(1);
+    // GainTeamChar：官方 target 恒 1，真实门槛是 Param[1]（guide_48 = 3 个势力），
+    // 组内 value 不到门槛时不可领取（否则 1 个势力就能领走 guide_48）。
+    if meta.template == "GainTeamChar" {
+        let cap = int_or(param_at(&meta, 1), 1).max(1);
+        if value < cap {
+            return Ok(());
+        }
+    }
+    // 官方进度只增不减：真实档已领取条目存在 value > target 的超额样本（sub_11 = 2/1、
+    // guide_34 = 12/1），领取时不得把 value 拉回 target。
+    write_node(state, &meta, MISSION_STATE_CLAIMED, target, value.max(target))?;
     out.changed = true;
     let mut rewards: Vec<RewardBundle> = Vec::new();
     match meta.ty.as_str() {
@@ -2273,17 +2516,15 @@ fn confirm_one(
     }
     let granted = grant_rewards(state, Some(pkg), now, &rewards)?;
     merge_items(&mut out.items, granted);
-    // 同链下一个任务置为进行中并立即回算一次（保留存档里已有的目标值）。
+    // 同链下一个任务置为进行中并立即回算一次（目标位按内容包口径；保留存档里已有的目标值）。
     if let Some(next) = next_mission_id(state, pkg, mission_id) {
         if let Some(next_meta) = meta_of(pkg, &next) {
             let target = progress_of(state, &next_meta)
                 .first()
                 .map(|(target, _)| *target)
-                .unwrap_or_else(|| {
-                    int_or(next_meta.param.get(1).map(String::as_str).unwrap_or("1"), 1)
-                })
+                .unwrap_or_else(|| target_of(&next_meta))
                 .max(1);
-            if set_node(state, &next_meta, MISSION_STATE_ACTIVE, target, 0)? {
+            if write_node(state, &next_meta, MISSION_STATE_ACTIVE, target, 0)? {
                 refresh_mission(state, pkg, &next_meta)?;
             }
         }
@@ -2431,6 +2672,16 @@ pub fn exchange_mission_rewards(
     } else {
         ("dailyPoint", "DAILY")
     };
+    // 只允许兑换当期奖励组的档位：跨期后旧档位 id 已从存档档位表移除，若不校验，
+    // 客户端报一个历史 rewardId 就能用当期点数换到上一期（甚至过期活动）的奖励。
+    let current_group = if reward_def.is_weekly {
+        weekly_reward_group(pkg, now)
+    } else {
+        daily_reward_group(pkg, now)
+    };
+    if !current_group.is_empty() && reward_def.group_id != current_group {
+        return Ok(out);
+    }
     if state
         .get_i64(&["mission", "missionRewards", "rewards", type_key, reward_id])
         .unwrap_or(0)
