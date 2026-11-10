@@ -1605,6 +1605,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
+> **第一百二十四切片（解锁/条件链门控：关卡开放窗口、剧情身份、回顾解锁、非法 state）**
+>
+> 条件链这一轮补的是「读侧数据门 + 写侧语义边界」：① `battleStart`/`finishStoryStage` 用 `stage_table.StageValidInfo[stageId].{StartTs,EndTs}` 拒绝「窗口整段仍在未来」的关卡（未上线活动/新章节/突击关；2701 关有窗口、957 关常驻），拒绝口径与 `UnlockCondition` 一致（result=1、不扣理智、不转凭证、不写档、不落 WAL），**有意不校验 EndTs**（产品定位「已结束活动仍可游玩」，Lead 裁决保留）；② `finishStoryStage` 要求 `StageData.IsStoryOnly==true`（208 关；不用 `st_` 前缀以免误杀活动剧情关），首通奖励从 `SixStarDisplayRewardList`（只属于六星展示流程）改回 `StageDropInfo.DisplayDetailRewards` DropType∈{1,8}——旧实现任何关都能置 state=3 白拿 4002×1；③ 解锁链新条目 `noCostCnt` 恒 0（真实档 276 个已解锁未打条目里 271 个为 0；旧实现按标记写 1 每关多一次免理智）；④ `battleFinish` 的 `completeState` 按 CS 枚举收敛（`PlayerBattleRank` 无 4、`PlayerStageState` 只有 0..3）：落档夹到 3、首通只看首次 3 星、completeTimes 只按 2/3 累加，旧实现会把 state 写成非法 4 且可用 3/4 星交替反复触发首通奖励；⑤ `storyreview/unlockStoryByCoin` 按 `StoryReviews[group].InfoUnlockDatas[].UnLockType` 只允许 `USE_ITEM` 并按数据 `CostItemId/Count` 扣（旧实现任意剧情 1 碎片可解锁，绕过 STAGE_CLEAR/BY_START_TIME），shard 的 live 与 WAL 重放必须同源传 `Package` 否则重放会跳过门控扣碎片。保留：模组任务引擎（`uniequip_table.MissionList` 978 条 + `equipment.missions` 无写入点，新模组永不解锁）与 storyreview 播种为有证据的 MISSING，建议单独切片。
+>
+> **第一百二十三切片（勋章事件驱动：活动章/时间驱动章/集齐章事件丢失）**
+>
+> 「回算式补算」在勋章上与官服有三类系统性差异，本轮逐族压到零差异：① `PassStageSome` 是**事件驱动**——官服只在活动期按通关事件累加，活动结束后在主线/别传复刻重打不再推进（真实档 `13d5_06` 3/8 而 8 关全 state=3），故回算退出、改由 `battleFinish` 在内容包 `activity_table.BasicInfo.{StartTime,EndTime}` 窗口内推进 `val`（半程进度进 WAL op210 `vals`）；② `CharPotential` 的「满潜」判据是 `potentialRank >= unlockParam[1]`（旧 `rank+1` 把 rank4 误计）；③ `JoinGameDays` 由 `syncData` 按 **1-based UTC+8 日历日差**推进（官服 `joingame_01..05` 的 fts 5/5 反推；只推进存档已有条目、fts>0 不改），真实档 1729/1825 是 2025-04 导入冻结值而非「官方不推进」反例。另修 QA4 M1：凡直写 `fts` 的事件路径（战斗结算、干员密录）把新达成 id 落 `dnExt.medal.pendingFinished`，`refresh_medals` 并入本轮首次点亮集合后清空，WAL 重放臂同样落 pending——否则「最后一张前置章由战斗点亮」的集齐章永久不结算；集齐章结算改为不动点并插入本轮点亮集合（嵌套前置）。保留：`CrisisUseAssist`/`CrisisV2UseAssist`（危机自有结算内核+外部赛季映射）、`FullPotentialOverflow`/`PermUpgrade`（无数据源）、`medalFinish` 事件时机（完成事件端点响应契约无 pushMessage，改时机需扩契约）。
+>
+> **第一百二十二切片（mission 引擎数据口径：目标位表与事件/周期语义）**
+>
+> 任务路由本身已对齐，这一轮把引擎口径按内容包 + 真实官服档重写：① `progress[0].target` 按「模板→参数位」表取值（1208 条参数 + 真实档 477 条节点全量对拍 **0 差异**；旧「最大正整数」把 `sub_163` 写成 5000/官方 2），播种、链式推进、回算共用同一 `target_of`；② `HasChar` 补 `Param[2]` 精英阶段门槛并返回真实计数，`Profession` 是 int 枚举（旧实现按字符串读恒空 ⇒ 带职业筛选的任务永不完成），`HasRoom`/`HasEquipment` 也改计数；③ 官方存在 `value>target` 的超额样本（`guide_66`=22795/500），事件累加不再夹 target、领取写 `max(value,target)`、回算只增不减；④ 跨天/跨周把 `missionRewards.rewards.DAILY/WEEKLY` **整表替换**为当期奖励组档位 id（旧期不保留，与真实档形状一致），手动兑换只接受当期档位；⑤ 内容包 `UnlockCondition` 只有 `StageCondition`（59 条），关卡通关后补扫链中 state 1→2 并补跑 SUB 组解锁（组头索引缓存，battleFinish +0.5ms）；⑥ 特勤干员两桶改为按「拥有对应特勤干员」播种（`NodeUnlockMissionData.Value.MissionGroup`=charId，周任务另需 main_03-08 通关）——真实档无 SO 干员也无这两桶，登录无条件播种 63 条是参考实现的私服便利。`ACTIVITY` 任务盲发按证据保留（`MissionData.CountEndTs` 3673/3701 为 -1、客户端不上报进度，收紧需与活动播种+新端点一起落地）。
+>
 > **第一百二十一 切片（集齐章事件驱动：`PreMedalIdList` 空 `Template` 80 枚）**
 >
 > 这 80 枚不是「活动纪念章」而是「集齐章」：内容包 `PreMedalIdList` 非空集合与空 `Template` 集合 1:1 重合。官服在「前置章全部达成的那个事件」结算（17 枚已达成章的 `fts` 与最后前置章 `fts` 逐秒相等），登录不回补（`stage_complete_02` 至今未达成可证）。实现上 `refresh_medals` 维护本轮首次点亮集合 `newly_finished`，第二轮逐枚门控「该章任一前置章在本轮首次点亮」才写 `fts=now`/`val=[]`；原实现的「每轮无条件重跑第二轮」会让真实档首次登录多出 `stage_complete_02`。

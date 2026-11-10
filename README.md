@@ -2184,6 +2184,30 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 修法：`refresh_medals` 记录「本轮首次点亮集合」，第二轮集齐章逐枚门控——**只有该章的任一前置章在本轮首次点亮**时才结算（写 `fts=now`、`val=[]`）；已达成条目一律不动。原实现每次 `syncData` 都跑第二轮，导致真实档首次登录补建官服没有的 `stage_complete_02`（与官服差 1 枚）。
   - 验证：真实档 80 枚集齐章逐键与官服档一致（17 达成、`stage_complete_02` 保持 null、63 未达成）；删一张前置章 `fts` 后同轮点亮集齐章且 `fts==now`；后续 syncData 逐字节稳定；SIGKILL 重启一致、全程 stderr 为空（26 项断言全绿）。
   - 覆盖变化：集齐章 80 枚进入可达成通路，覆盖 1352 → **1432** 枚（1679 的 85.3%）。
+- 第一百二十二切片：mission 引擎数据口径对齐（目标位表 / 回算计数 / 周期档位表 / SO 播种门控 / 解锁 sweep）。
+  - 动机：mission 路由判定已 OK（108/109），但引擎口径仍与官服存档多处偏差——目标位靠猜、HasChar 漏判精英阶段/职业筛选恒失败、超额进度被夹回、周期档位表不随期替换、SUB 关卡条件解锁链不常驻、特勤干员两桶无条件播种。
+  - 目标位 `target_of`：官方 `progress[0].target` 按模板参数位取值，用内容包 1208 条参数 + 真实官服档 477 条节点全量对拍重写后 **0 差异**（HasChar/HasRoom=Param[1]、HasEquipment=Param[3]、CompleteStage 分 0/2=Param[2] 分 3/4=Param[1]、StageWithAssistChar/NormalGacha=Param[2]…）；播种/链式推进/回算共用。旧「最大正整数」会把 `sub_163` 写成 5000（官方 2）。
+  - 回算模板：HasChar 补 Param[2] 精英阶段门槛并返回真实计数；**`Profession` 是 int 枚举**（旧实现按字符串读恒空 ⇒ 带职业筛选任务永不完成）；HasRoom/HasEquipment 计数口径（`guide_54`=2/2、`sub_20004`=4）。
+  - 事件/领取不夹取：真实档已领取条目存在 `value>target`（`sub_11`=2/1、`guide_34`=12/1、`guide_64`=13000/5000、`guide_66`=22795/500）；周期奖励档位表**整表替换**为当期组（旧期 id 不保留）、跨期兑换防刷。
+  - 解锁链：内容包 `UnlockCondition` 只有 `StageCondition`（59 条），关卡通关后补扫 state1→2 并补跑 SUB 组解锁（组头索引缓存）。
+  - 特勤干员播种（裁决）：两桶改为「拥有对应特勤干员（`NodeUnlockMissionData.Value.MissionGroup`=charId）才播种」，周任务另需 main_03-08 通关；真实档无 SO 干员也无这两桶；旧桶不删。Q6（29 项重复 progress）按 DoctorateTs 自认 bug 产物保留归一化。ACTIVITY 盲发按证据保留（无进度源，收紧需新端点）。
+  - 验证：`tmp/slice-mission/probe.mjs` **87 断言全绿**（真实档首同步零差异、领取/链式/兑档/超额/幂等/SIGKILL WAL、跨天跨周换组、SO 门控、解锁 sweep、批量/活动）；syncData p50 无回退、battleFinish +0.5ms；build 0 warning、contract 310/348/309/348。
+- 第一百二十三切片：勋章事件驱动与回算误点亮逐族修正（medal）。
+  - 动机：第一百二十切片遗留的「回算真实档会补亮官服未点亮章」修前实测 **15 枚**（PassStageSome 13 + CharPotential 1 + JoinGameDays 1；12 枚点亮 fts、3 枚仅改写 val；`stage_complete_02` 已由 121 门控）。
+  - `PassStageSome`：官服只在**活动期按通关事件**累加、活动外复刻/重打不推进（`13d5_06` 官服 3/8 而 8 关全 state=3）。改为事件驱动：窗口取 `activity_table.BasicInfo.StartTime/EndTime`，battleFinish 在窗口内把「清单内达标关卡数」写进 val（半程进度经 WAL op210 `vals` 恢复），登录回算退出。
+  - `CharPotential`：「满潜」= `potentialRank>=param[1]`（旧 `rank+1` 误计 rank4；`_01/_02/_03` 三枚官服 val 交叉验证）。`JoinGameDays`：官方 syncData 按 **1-based UTC+8 日历日差**推进（官服 `joingame_01..05` fts 5/5 证据）、只推进已有条目；真实档 1729/1825 是 2025-04 导入冻结值（冻结 1760000000 下点亮属时间驱动，dual-clock 1744900000 下 1812/1825 不点亮）。
+  - 集齐章事件丢失（QA4 M1）：battleFinish/干员密录直写 fts 落 `dnExt.medal.pendingFinished`，refresh 并入 `newly_finished` 后清空（WAL 重放臂同样落 pending）；补嵌套前置不动点。
+  - 覆盖：`SimpleTokenCountMoreInManyStages` 1 枚落地；引擎模板 55→**56**、覆盖 1432→**1433** 枚（85.4%）。保留：`CrisisUseAssist`/`CrisisV2UseAssist` 17（危机自有结算内核+外部赛季映射）、`FullPotentialOverflow`/`PermUpgrade` 2（无数据源）、medalFinish 事件时机（端点契约无 pushMessage）。
+  - 验证：`tmp/medal-align/probe.mjs` **54 断言全绿**（真实档 PassStageSome 13+CharPotential 1 零差异、694 枚已达成逐字节不变、dual-clock、M1 live/WAL/SIGKILL、活动窗口内外、rewardMedal 推送）；qa4 反向探针 B4 转 PASS。
+- 第一百二十四切片：解锁/条件链门控（battle/quest/storyreview）。
+  - 动机：条件链此前只对拍过读侧枚举与技能档位，本轮对已实现路由的解锁/条件字段做系统盘点（26 行证据表）并修 4 处 DEV/BUG。
+  - **BUG 免费源石**：finishStoryStage 只查关卡存在 → 任意关可置 state=3 白拿 4002×1。改为要求 `StageData.IsStoryOnly==true`（208 关，不用 `st_` 前缀以免误杀活动剧情关），奖励改读 `StageDropInfo.DisplayDetailRewards` DropType∈{1,8}（197/208 剧情关恰为 4002×1，`spst_*` 走 getCowLevelReward 不重复发）。
+  - **DEV 未开放关卡可玩**：battleStart/finishStoryStage 增 `stage_table.StageValidInfo` 开放窗口门，只拒绝「窗口整段仍在未来」的关（未上线活动/新章节/突袭关），拒绝口径与 UnlockCondition 一致（result=1、不扣理智、不落凭证、不写档、不落 WAL）；有意不校验 EndTs（私服「已结束活动仍可游玩」定位，Lead 裁决保留）。
+  - **DEV 解锁链免理智次数**：新解锁条目 `noCostCnt` 恒 0（真实档 276 个已解锁未打关卡里 271 个为 0；旧实现按标记写 1 每关多一次免理智）。
+  - **DEV 非法 state/重复首通**：`completeState` 按 CS 枚举收敛（`PlayerBattleRank` 无 4、`PlayerStageState` 0..3），落档夹到 3、首通只看首次 3 星、completeTimes 只按 2/3 累加（旧实现可写 state=4 并用 3/4 星交替反复领首通奖）。
+  - **DEV 剧情回顾绕过**：unlockStoryByCoin 按 `StoryReviews[group].InfoUnlockDatas[].UnLockType` 只允许 USE_ITEM（132 条）并按数据 CostItemId/Count 扣（恒事相碎片×1）；shard live/WAL 重放同源传 package。
+  - 保留：模组任务引擎 MISSING（`uniequip_table.MissionList` 978 条无写入点，建议单独切片）、storyreview 播种 MISSING、tower 困难解锁无数据字段。
+  - 验证：`tmp/slice-unlock/probe.mjs` **47 断言全绿**（真实档 dungeon/storyreview/diamond 逐字节不变、身份/奖励/幂等/WAL、窗口放行拒绝、noCostCnt、cs=4 边界、storyreview 门控、UnlockCondition 口径不回退）；build 0 warning、contract 310/348/309/348。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
