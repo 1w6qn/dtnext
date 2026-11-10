@@ -58,12 +58,17 @@ const TOWER_TABLE: &str = "climb_tower_table";
 const TOWER_CONTAINER: &str = "Towers";
 
 /// 一轮刷新结果。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct MedalRefresh {
     /// 进度被改写（或首次点 fts）的勋章数。
     pub updated: usize,
     /// 本轮新达成的勋章数。
     pub finished: usize,
+    /// 本轮首次点亮、且内容包里带非空 MedalRewardGroup 的勋章 id（syncData 据此推 medalFinish）。
+    ///
+    /// 官服只在 rewardMedal 路径推 medalFinish（rewardMedal 仅由 onMedalComplete 在有奖励组时调用，
+    /// 见 dts-perf-base-r2 lua/server/rules/medal.lua:143-177），无奖励组的章完成时不推。
+    pub finished_ids: Vec<String>,
 }
 
 fn str_list(rec: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
@@ -1226,6 +1231,8 @@ struct MedalDef {
     template: String,
     params: Vec<String>,
     pre: Vec<String>,
+    /// 内容包 medal_table.MedalList[id].MedalRewardGroup 非空（官服只对这类章推 medalFinish）。
+    has_reward_group: bool,
 }
 
 static MEDAL_DEFS: Mutex<Option<(usize, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
@@ -1251,6 +1258,10 @@ fn medal_defs(package: &Package) -> Arc<Vec<MedalDef>> {
                 template: rec.str("Template").unwrap_or("").to_string(),
                 params: str_list(&rec, "UnlockParam"),
                 pre: str_list(&rec, "PreMedalIdList"),
+                has_reward_group: rec
+                    .list("MedalRewardGroup")
+                    .map(|groups| groups.len() > 0)
+                    .unwrap_or(false),
             });
         }
     }
@@ -1271,6 +1282,17 @@ fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> Result<(), Rul
         json!({ "id": medal_id, "val": [], "fts": -1, "rts": -1 }),
     )?;
     Ok(())
+}
+
+/// 记录本轮新达成的勋章；只有带非空 MedalRewardGroup 的才进推送列表。
+///
+/// 官服把 medalFinish 只写在 rewardMedal 里，而 rewardMedal 仅由 onMedalComplete 在勋章有奖励组时
+/// 调用（dts-perf-base-r2 lua/server/rules/medal.lua:143-177）；无奖励组的章完成时不推送。
+/// 本仓 syncData 是状态回算补发，按同一口径过滤，避免给无奖励组章多弹提示。
+fn note_finished(out: &mut MedalRefresh, def: &MedalDef) {
+    if def.has_reward_group {
+        out.finished_ids.push(def.id.clone());
+    }
 }
 
 pub fn refresh_medals(
@@ -1331,6 +1353,7 @@ pub fn refresh_medals(
                     state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
                     out.updated += 1;
                     out.finished += 1;
+                    note_finished(&mut out, def);
                 }
             }
             Derived::Progress { progress, target: derived_target } => {
@@ -1377,6 +1400,7 @@ pub fn refresh_medals(
                     state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
                     out.updated += 1;
                     out.finished += 1;
+                    note_finished(&mut out, def);
                 }
             }
         }
@@ -1394,6 +1418,7 @@ pub fn refresh_medals(
             state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
             out.updated += 1;
             out.finished += 1;
+            note_finished(&mut out, def);
         }
     }
     Ok(out)
@@ -1592,17 +1617,22 @@ pub fn record_battle_stats(
 }
 
 /// WAL 重放：按战斗结算记下的勋章 id 补写 fts（已是达成态则跳过，幂等）。
+///
+/// 返回本次真正补写 fts 的 id。重放没有稳定的响应边界（发生在物化/首个请求之前，
+/// 且崩溃重试可能重复执行），调用方只应记录日志，不要据此下发 push。
 pub fn apply_battle_medals(
     state: &mut PlayerState,
     medal_ids: &[String],
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<String>, RuleError> {
+    let mut applied = Vec::new();
     for medal_id in medal_ids {
         if entry_done(state, medal_id) {
             continue;
         }
         ensure_medal_entry(state, medal_id)?;
         state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+        applied.push(medal_id.clone());
     }
-    Ok(())
+    Ok(applied)
 }

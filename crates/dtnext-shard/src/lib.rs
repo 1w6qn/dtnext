@@ -4559,6 +4559,8 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.package.clone();
+        // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
+        let mut finished_medals: Vec<String> = Vec::new();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         // 资质凭证区每月 1 日 04:00 清空购买记录（官方周期重置）。
         if let Err(err) = dtnext_rules::refresh_monthly_shop(&mut player.player, ts) {
@@ -4573,8 +4575,12 @@ impl ShardWorker {
             if let Err(err) = dtnext_rules::refresh_missions(&mut player.player, package, ts) {
                 tracing::warn!(uid, error = %err, "refresh missions on syncData failed");
             }
-            if let Err(err) = dtnext_rules::refresh_medals(&mut player.player, package, ts) {
-                tracing::warn!(uid, error = %err, "refresh medals on syncData failed");
+            match dtnext_rules::refresh_medals(&mut player.player, package, ts) {
+                // 本轮首次点亮且带 MedalRewardGroup 的勋章随 syncData 响应下发 medalFinish
+                // （客户端 PlayerInitResponse.pushMessage 是正式字段；官服只在 rewardMedal 推这类章）。
+                // 重放路径不推，见 apply_record。
+                Ok(refresh) => finished_medals = refresh.finished_ids,
+                Err(err) => tracing::warn!(uid, error = %err, "refresh medals on syncData failed"),
             }
             if let Err(err) =
                 dtnext_rules::tower_refresh_period(&mut player.player, Some(package), ts)
@@ -4582,7 +4588,7 @@ impl ShardWorker {
                 tracing::warn!(uid, error = %err, "refresh tower reward period on syncData failed");
             }
         }
-        Ok(player.sync_data_response(ts, accept_gzip))
+        Ok(player.sync_data_response(ts, accept_gzip, &finished_medals))
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
@@ -11318,13 +11324,24 @@ fn apply_record(
                         "replay refresh missions failed"
                     );
                 }
-                if let Err(err) = dtnext_rules::refresh_medals(state, package, record.ts) {
-                    tracing::warn!(
+                match dtnext_rules::refresh_medals(state, package, record.ts) {
+                    Ok(refresh) if !refresh.finished_ids.is_empty() => {
+                        // 重放发生在物化/首个请求之前，没有稳定的响应边界；只回填状态并记日志，
+                        // 不在这里下发 medalFinish（否则崩溃重试会重复弹窗，且可能无人接收）。
+                        tracing::info!(
+                            seq = record.seq,
+                            uid = %record.uid,
+                            count = refresh.finished_ids.len(),
+                            "replay syncData backfilled medals (no push)"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(err) => tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
                         error = %err,
                         "replay refresh medals failed"
-                    );
+                    ),
                 }
                 if let Err(err) =
                     dtnext_rules::tower_refresh_period(state, Some(package), record.ts)
@@ -12497,13 +12514,23 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::apply_battle_medals(state, &medal_ids, record.ts) {
-                tracing::warn!(
+            match dtnext_rules::apply_battle_medals(state, &medal_ids, record.ts) {
+                Ok(applied) if !applied.is_empty() => {
+                    // 同 syncData 重放：补状态但不推，推送时机只在 live 结算/同步响应里。
+                    tracing::info!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        count = applied.len(),
+                        "replay battle medals backfilled (no push)"
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay battle medals failed; skipping"
-                );
+                ),
             }
         }
         OP_QUEST_SAVE_REPLAY => {
@@ -16660,25 +16687,36 @@ impl PlayerWorker {
         }
     }
 
-    fn sync_data_response(&mut self, ts: i64, accept_gzip: bool) -> ShardReply {
+    /// push_medals 非空时在 user 之后追加 pushMessage（medalFinish）。
+    ///
+    /// 带推送的响应不写缓存：同 ts 重试必须静默（frozen_time 下 ts 不前进，
+    /// 缓存了会把推送重放给客户端），而「推过一次」的状态已经落盘，不会再次点亮。
+    fn sync_data_response(
+        &mut self,
+        ts: i64,
+        accept_gzip: bool,
+        push_medals: &[String],
+    ) -> ShardReply {
         if let Err(err) = self.player.set_push_flags_status(ts) {
             tracing::warn!(error = %err, "set pushFlags.status failed");
         }
         let version = self.player.version();
-        if let Some(cache) = &self.cache {
-            if cache.ts == ts && cache.version == version {
-                if accept_gzip {
-                    if let Some(gz) = &cache.gzip {
+        if push_medals.is_empty() {
+            if let Some(cache) = &self.cache {
+                if cache.ts == ts && cache.version == version {
+                    if accept_gzip {
+                        if let Some(gz) = &cache.gzip {
+                            return ShardReply {
+                                bytes: gz.clone(),
+                                gzip: true,
+                            };
+                        }
+                    } else {
                         return ShardReply {
-                            bytes: gz.clone(),
-                            gzip: true,
+                            bytes: cache.identity.clone(),
+                            gzip: false,
                         };
                     }
-                } else {
-                    return ShardReply {
-                        bytes: cache.identity.clone(),
-                        gzip: false,
-                    };
                 }
             }
         }
@@ -16690,6 +16728,14 @@ impl PlayerWorker {
         body.extend_from_slice(ts_text.as_bytes());
         body.extend_from_slice(b",\"user\":");
         body.extend_from_slice(user);
+        if !push_medals.is_empty() {
+            let push = serde_json::json!([{
+                "path": "medalFinish",
+                "payload": { "idList": push_medals },
+            }]);
+            body.extend_from_slice(b",\"pushMessage\":");
+            body.extend_from_slice(&serde_json::to_vec(&push).unwrap_or_default());
+        }
         body.extend_from_slice(b",\"playerDataDelta\":{\"modified\":{},\"deleted\":{}}}");
         // 全量状态已下发，脏位清空（后续 syncStatus 只报新改动）
         self.player.clear_dirty();
@@ -16709,12 +16755,17 @@ impl PlayerWorker {
                 gzip: false,
             },
         };
-        self.cache = Some(BodyCache {
-            ts,
-            version,
-            identity,
-            gzip,
-        });
+        // 推送只发一次：不缓存带 pushMessage 的响应，下一次同 ts 请求重建为静默响应。
+        self.cache = if push_medals.is_empty() {
+            Some(BodyCache {
+                ts,
+                version,
+                identity,
+                gzip,
+            })
+        } else {
+            None
+        };
         reply
     }
 
