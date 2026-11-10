@@ -5226,6 +5226,7 @@ async fn handle(
                 ShardRequest::ConfirmMultiGroupMissionList {
                     uid: uid_for_shard,
                     now,
+                    mission_ids: req.mission_ids.unwrap_or_default(),
                     mission_group_ids: req.mission_group_ids.unwrap_or_default(),
                     reply,
                 }

@@ -12,9 +12,10 @@
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 25 | 29 | 2 | 0 | 2 |
-| **合计** | **267** | **137** | **82** | **24** | **10** | **14** |
+| mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
+| **合计** | **275** | **145** | **82** | **24** | **10** | **14** |
 
-（267 含 4 条跨模块重复判定；未覆盖的 43 条见第五节。）
+（275 含 4 条跨模块重复判定；未覆盖的 35 条见第五节。）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -312,10 +313,25 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   battleStart p50 0.50 / p95 1.04–1.22ms。
 - 计数：battle `35/28/4/1/8` → **37/27/4/1/7**；总览合计 **137/82/24/10/14 = 267**（OK+2、WEAK−1、MISSING−1）。
 
-## 五、未覆盖路由（43 条，下一轮审计）
+## 四之二十五、第一百零八切片已修（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）
 
-`charBuild` 24、`mission` 6（本轮只做了引擎语义修正，端点级未逐条审计）、`storyreview` 5、`reslock` 4、`admin` 2、
-`templateTrap` 1、`performanceStory` 1、`survey` 1。共计 44 条，扣除 1 条已在 battle 表覆盖（`/quest/*` 与 charBuild 无重叠，待下一轮核对差集）。
+- 审计面：`mission` 6 条 + `medal` 2 条此前属「未覆盖」，本轮逐条核对（详见 [mission.md](mission.md)）。
+- **BUG** `/mission/confirmMultiGroupMissionList`：官服抓包（参考实现 `mission-batch.ts:46-58` 注释记录的 R-1786877191677-0085）客户端传 `missionIds`，我们的契约只解析 `missionGroupIds`
+  → 批量领取整批静默空转。修法：请求体拆 `mission_ids`(missionIds) + `mission_group_ids`(missionGroupIds, compat)，net/shard/WAL 重放全部透传；
+  语义改为「先逐条确认任务、再逐组确认组」，响应 `items` 只含任务奖励（组奖励只进 delta）。
+- **MISSING** `confirmMission` 无活动/特勤干员任务兜底：`activity_table.MissionData`（3701 条，如 `55sideActivity_1` 发 `act55side_token_record`、`1arkhubActivity_1` 发 `act1arkhub_token_seal`）
+  与 `special_operator_table.NodeUnlockMissionData`（60 条，如 `t_evolve_1`）都不在 `mission_table`，原实现直接空返回 → 奖励永久领不到。修法：查不到 mission_table 时走
+  `confirm_data_only_mission`——活动任务发 `Rewards` 并置 `state=3`、奖励含 `act1arkhub_token_seal` 时同步 `activity.ARK_HUB.act1arkhub.coin` 与 `tshop.shop_act1arkhub.coin`；特勤干员任务只置 `state=3`。
+- **WEAK** `/medal/rewardMedal` 缺 `medalFinish` 推送：参考实现发奖后推 `pushMessage("medalFinish",{idList:[medalId]})` 让客户端刷新勋章界面；修法：`reward_medal` 返回 `MedalRewardOutcome{items,finished}`，
+  shard 在 `finished` 时把 `[{"path":"medalFinish","payload":{"idList":[medalId]}}]` 放进响应 `pushMessage` 字段（与 addonStory/unlock 同通道）。
+- 验证：真实存档种子 + 冻结 1760000000，68 项断言全绿（A 活动任务/特勤任务/双字段批量/混合请求/重复幂等/枢纽币双写/勋章推送/setCustomData/kill -9 重放不翻倍；
+  B 未知 id 与坏 secret 等协议边界）；confirmMission 0.52/0.75ms、setCustomData 0.40/0.49ms。
+- 计数：新增 mission 面 **8** 条判定 **8/0/0/0/0**；总览合计 **137/82/24/10/14 = 267** → **145/82/24/10/14 = 275**，未覆盖 43 → 35 条。
+- 遗留（已记入 mission.md）：任务不做登录播种；活动任务只防重复不校验进度（与参考一致）；勋章进度达成（fts 点亮）仍不推 medalFinish；`setCustomData` index 校验严于参考。
+## 五、未覆盖路由（35 条，下一轮审计）
+
+`charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。
+`mission` 6 与 `medal` 2 已由第一百零八切片覆盖（见 [mission.md](mission.md)）。
 
 ## 六、审计纪律与已知局限
 

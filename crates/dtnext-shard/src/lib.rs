@@ -761,9 +761,12 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #4：/mission/confirmMultiGroupMissionList（WAL op=61）。
+    /// 官服客户端实际传 `missionIds`（抓包 R-1786877191677-0085），旧实现只读
+    /// `missionGroupIds` 会让批量领取空转；两个字段都收，分别按任务/任务组处理。
     ConfirmMultiGroupMissionList {
         uid: String,
         now: i64,
+        mission_ids: Vec<String>,
         mission_group_ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -2958,8 +2961,13 @@ fn run_shard(
                 let out = worker.confirm_mission_group(&uid, now, &mission_group_id);
                 let _ = reply.send(out);
             }
-            ShardRequest::ConfirmMultiGroupMissionList { uid, now, mission_group_ids, reply } => {
-                let out = worker.confirm_multi_group_mission_list(&uid, now, &mission_group_ids);
+            ShardRequest::ConfirmMultiGroupMissionList { uid, now, mission_ids, mission_group_ids, reply } => {
+                let out = worker.confirm_multi_group_mission_list(
+                    &uid,
+                    now,
+                    &mission_ids,
+                    &mission_group_ids,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::ExchangeMissionRewards { uid, now, target_rewards_id, reply } => {
@@ -5414,20 +5422,28 @@ impl ShardWorker {
         player.confirm_mission_group_response(now, group_id, package.as_deref())
     }
 
-    /// 模块 #4：/mission/confirmMultiGroupMissionList（先写 WAL，再逐组领取）。
+    /// 模块 #4：/mission/confirmMultiGroupMissionList（先写 WAL，再逐条/逐组领取）。
+    /// 官服客户端传 `missionIds`（参考实现 mission-batch.ts 的抓包注释），兼容
+    /// `missionGroupIds`：先确认任务（items 只取任务奖励，与参考实现一致），再确认任务组。
     fn confirm_multi_group_mission_list(
         &mut self,
         uid: &str,
         now: i64,
+        mission_ids: &[String],
         group_ids: &[String],
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "missionGroupIds": group_ids });
+        let payload = serde_json::json!({ "missionIds": mission_ids, "missionGroupIds": group_ids });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CONFIRM_MULTI_GROUP_MISSION_LIST, &payload);
         let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.confirm_multi_group_mission_list_response(now, group_ids, package.as_deref())
+        player.confirm_multi_group_mission_list_response(
+            now,
+            mission_ids,
+            group_ids,
+            package.as_deref(),
+        )
     }
 
     /// 模块 #4：/mission/exchangeMissionRewards（先写 WAL，再兑换周期奖励）。
@@ -14056,23 +14072,34 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(raw_ids) = payload
-                .get("missionGroupIds")
-                .and_then(serde_json::Value::as_array)
-            else {
-                tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMultiGroupMissionList has no missionGroupIds; skipping");
-                return;
+            // 新 payload 同时含 missionIds / missionGroupIds；旧 WAL 只有 missionGroupIds。
+            let string_list = |key: &str| -> Vec<String> {
+                payload
+                    .get(key)
+                    .and_then(serde_json::Value::as_array)
+                    .map(|raw| {
+                        raw.iter()
+                            .filter_map(|value| value.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
             };
-            let ids: Vec<String> = raw_ids
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .collect();
+            let mission_ids = string_list("missionIds");
+            let group_ids = string_list("missionGroupIds");
+            if mission_ids.is_empty() && group_ids.is_empty() {
+                tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMultiGroupMissionList has no ids; skipping");
+                return;
+            }
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::confirm_multi_group_missions(state, &**package, record.ts, &ids)
-            {
+            if let Err(err) = dtnext_rules::confirm_multi_group_missions(
+                state,
+                &**package,
+                record.ts,
+                &mission_ids,
+                &group_ids,
+            ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMultiGroupMissionList failed; skipping");
             }
         }
@@ -17349,10 +17376,11 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #4：/mission/confirmMultiGroupMissionList 响应（逐组领取并合并 items）。
+    /// 模块 #4：/mission/confirmMultiGroupMissionList 响应（先逐条确认任务、再逐组领取，合并 items）。
     fn confirm_multi_group_mission_list_response(
         &mut self,
         now: i64,
+        mission_ids: &[String],
         group_ids: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
@@ -17361,11 +17389,13 @@ impl PlayerWorker {
             &mut self.player,
             package,
             now,
+            mission_ids,
             group_ids,
         )
         .map_err(ShardError::from)?;
         tracing::info!(
-            count = group_ids.len(),
+            missions = mission_ids.len(),
+            groups = group_ids.len(),
             items = outcome.items.len(),
             changed = outcome.changed,
             "confirmMultiGroupMissionList"
@@ -18010,13 +18040,28 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验勋章"))?;
-        let items = dtnext_rules::reward_medal(&mut self.player, package, now, medal_id, group)
+        let outcome = dtnext_rules::reward_medal(&mut self.player, package, now, medal_id, group)
             .map_err(ShardError::from)?;
-        tracing::info!(medal_id, items = items.len(), "rewardMedal");
-        let items = Self::granted_items_json(&items)?;
+        tracing::info!(
+            medal_id,
+            items = outcome.items.len(),
+            finished = outcome.finished,
+            "rewardMedal"
+        );
+        let items = Self::granted_items_json(&outcome.items)?;
+        // 领取生效时随响应下发 medalFinish（官方信封的通用 pushMessage 通道，
+        // 客户端据此刷新勋章界面；参考实现 medal.ts rewardMedal 同款）。
+        let push = if outcome.finished {
+            serde_json::to_vec(
+                &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": [medal_id] } }]),
+            )
+            .unwrap_or_else(|_| b"[]".to_vec())
+        } else {
+            b"[]".to_vec()
+        };
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::medal_reward_medal_body(&items, part.as_bytes())),
+            bytes: Bytes::from(response::medal_reward_medal_body(&items, &push, part.as_bytes())),
             gzip: false,
         })
     }

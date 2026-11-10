@@ -4045,9 +4045,17 @@
         "mode": "optional-object",
         "fields": [
           {
+            "name": "mission_ids",
+            "wire": [
+              "missionIds"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          },
+          {
             "name": "mission_group_ids",
             "wire": [
-              "missionIds",
               "missionGroupIds"
             ],
             "ty": "string-list",
@@ -6275,6 +6283,12 @@
         "fields": [
           {
             "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
             "kind": "json",
             "source": "compat"
           },

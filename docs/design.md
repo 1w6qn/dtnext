@@ -1525,6 +1525,27 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已验证 66 项断言：开局条件（8-16/14-19 未通关时非精英二阿米娅被拒且 `ap` 不变、E2 扣 21/24；已通关 `isNotPass` 短路；拒绝后换编队可开战只扣一次）、
 > 保护期（frozen 1715000000 下 `main_14-01` 不扣理智且 `isApProtect=1`，窗口外 1760000000 正常扣 21）、战力提示、kill -9 重启后 `ap/startTimes` 保持。
 > battleStart 延迟 p50 0.50 / p95 1.04–1.22ms。审计 battle 面 37/27/4/1/7（合计 137/82/24/10/14 = 267）。
+> **第一百零八切片（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）**
+>
+> mission 6 条与 medal 2 条此前属「未覆盖路由」，本轮逐条核对（审计见 `docs/audit/mission.md`）。三条硬缺口：
+> ① `/mission/confirmMultiGroupMissionList` 官服客户端传 `missionIds`（参考实现 `mission-batch.ts:46-58` 注释记录抓包 R-1786877191677-0085），
+> 我们的契约只解析 `missionGroupIds` → 客户端每次批量领取都整批空转。契约 body 拆成 `mission_ids`(missionIds) 与 `mission_group_ids`(missionGroupIds, compat)，
+> net 透传、shard 分发、WAL payload 与重放全部带上新字段（重放兼容只有 `missionGroupIds` 的旧 WAL）；规则层语义改为「先逐条确认 `missionIds`、再逐组确认 `missionGroupIds`」，
+> 单条失败只 warn 不中断整批，响应 `items` 只含任务奖励（组奖励只进 delta，与官方 `ConfirmMissionGroupResponse` 无 items 一致）。
+> ② `confirmMission` 对不在 `mission_table` 的活动任务与特勤干员任务直接空返回：`activity_table.MissionData` 3701 条（`55sideActivity_*`/`1arkhubActivity_*`，带 `Rewards`）、
+> `special_operator_table.NodeUnlockMissionData` 60 条（dict，键即任务 id，无 rewards）都不在 mission_table。新增 `confirm_data_only_mission` 兜底：
+> 特勤干员任务只置 `mission.missions.SPECIAL_OPERATOR.<id>.state=3`；活动任务发 `Rewards` 并置 `ACTIVITY` 桶 state=3，奖励含 `act1arkhub_token_seal` 时
+> 同步累加 `activity.ARK_HUB.act1arkhub.coin` 与 `tshop.shop_act1arkhub.coin`（只在该子树已存在时写，不凭空造活动状态）。判重仍用 `state=3`（官方存档无 `confirmed` 字段）。
+> ③ `/medal/rewardMedal` 领取生效后缺 `pushMessage("medalFinish",{idList:[medalId]})`（参考实现 `medal.ts:147`）：`reward_medal` 改为返回 `MedalRewardOutcome{items,finished}`，
+> shard 在 `finished` 时把 `[{"path":"medalFinish","payload":{"idList":[medalId]}}]` 写进契约 response 新增的 `pushMessage` 字段（与 addonStory/unlock 同通道）。
+>
+> 验证 68 项断言：活动任务领 50 个 `act55side_token_record` 且 state=3、重复幂等；`confirmMultiGroupMissionList` 传 missionIds 真领、传 missionGroupIds 组奖励只进 delta、
+> 混合请求 items 只含任务奖励；`confirmMissionList` 坏 id 不中断好 id；特勤任务 state=3 无奖励；枢纽任务两种币各 +50；勋章领取 items+medalFinish+rts=now、重复领无推送；
+> `setCustomData` 写 currentIndex/customs；kill -9 纯 WAL 重放后奖励/状态/币/自定义布局不翻倍且两次 stderr 0 字节；未知 id/坏 secret 等协议边界按约定拒绝。
+> confirmMission p50 0.52 / p95 0.75ms、setCustomData p50 0.40 / p95 0.49ms。审计新增 mission 面 8 条判定 8/0/0/0/0，
+> 总览合计 137/82/24/10/14 = 267 → 145/82/24/10/14 = 275，未覆盖 43 → 35 条。
+> 已知取舍：不播种任务（官方存档 ACTIVITY 桶为空、SPECIAL_OPERATOR 桶不存在，播种会往 syncData 增量加数据，留待抓包证据）；
+> 活动任务不校验进度（与参考实现一致，只防重复）；勋章进度达成（fts 点亮）尚不推 medalFinish。
 > **第六十九切片（商店只读 16 端点，shop 16/34）**：规则层新建 `dtnext-rules/src/shop.rs`（约 530 行）。
 > 商品静态售卖表不在内容包内：内容包 `shop_client_table` 只有展示/解锁/礼包元数据（14 个容器），在售商品拆在外置
 > `data/shop/*.json`（12 份表，共 392,061 B，随仓库提交；形状取自参考仓库夹具，数值不可信）。`ShopTables::from_dir`

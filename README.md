@@ -2035,6 +2035,30 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 取舍：`isNotPass` 按「仅未通关校验」实现（数据 4 条全 true；要求的是精英化不可逆的阿米娅，已通关存档必然仍满足，对官服行为零差异）；
     `excludeAssists` 由「编队槽位只引用本玩家 troop.chars、助战走 `assistFriend` 独立字段」天然满足，不额外实现；`unlockStageFog` 依 CS 证据
     （`UnlockStageFogResponse` 只继承 `PlayerDeltaResponse` 无字段、`PlayerDungeon` 无迷雾字段）改判「协议边界」，保持空 delta、不伪造字段。
+- 第一百零八切片：mission / medal 路由语义审计与修复（confirmMultiGroup 双字段 + 活动/特勤干员任务兜底 + 勋章推送）
+  - 动机：mission 6 条与 medal 2 条此前在审计里属「未覆盖」；核对参考实现后发现两条硬缺口——`/mission/confirmMultiGroupMissionList`
+    官服抓包传的是 `missionIds`（参考实现 `mission-batch.ts:46-58` 注释记录 R-1786877191677-0085），而我们只读 `missionGroupIds`；
+    `confirmMission` 对不在 `mission_table` 的活动任务（`ActivityTable.MissionData`）与特勤干员任务（`SpecialOperatorTable.NodeUnlockMissionData`）直接空返回。
+  - 数据：`activity_table.MissionData` 3701 条（`55sideActivity_*` / `1arkhubActivity_*`，含 `Rewards`；均不在 mission_table）；
+    `special_operator_table.NodeUnlockMissionData` 60 条（dict，键即任务 id，如 `t_evolve_1`，无 rewards）；`medal_table.MedalList` 1679 枚、
+    有奖励组的极少（如 `medal_player_recruitcount_03` 的 `default` 组发 `voucher_recruitR5_pick2`）；枢纽活动任务奖励含 `act1arkhub_token_seal`
+    （`1arkhubActivity_1` 50 个）。
+  - 语义（参考实现 `logic.ts:562-675/714-758`、`mission-batch.ts:46-58`、`medal.ts:102-149`）：批量端点先逐条确认 `missionIds`、
+    再逐组确认 `missionGroupIds`，单条失败不中断，响应 items 只含任务奖励（组奖励靠 delta 刷新）；活动任务发 `MissionData.Rewards` 并置
+    `state=3`，奖励含枢纽币时同步 `activity.ARK_HUB.act1arkhub.coin` 与 `tshop.shop_act1arkhub.coin`；特勤干员任务只置 `state=3` 不发奖；
+    勋章领取生效后随响应下发 `pushMessage: [{path:"medalFinish",payload:{idList:[medalId]}}]`。
+  - 实现：契约把 `confirmMultiGroupMissionList` 请求体拆成 `mission_ids`(missionIds) + `mission_group_ids`(missionGroupIds, compat) 并重新生成；
+    net/shard/WAL 三处透传与重放同步；`mission.rs` 新增 `activity_mission_rewards`/`is_special_operator_mission`/`sync_arkhub_mission_coin`/
+    `confirm_data_only_mission`，`confirm_one` 查不到 mission_table 时走兜底，`confirm_mission_list`/`confirm_multi_group_missions` 改逐条容错；
+    `medal.rs` 的 `reward_medal` 返回 `MedalRewardOutcome{items,finished}`，shard 在 `finished` 时组 `medalFinish` 推送（契约 response 新增 `pushMessage`）。
+  - 验证（真实存档种子 + 冻结 1760000000，68 项断言全绿）：A 活动任务领 50 个 `act55side_token_record` 且 `state=3`、重复领幂等；
+    `confirmMultiGroupMissionList` 传 `missionIds` 真领、传 `missionGroupIds` 组奖励只进 delta 不进 items、混合请求 items 只含任务奖励；
+    `confirmMissionList` 坏 id 不中断好 id；特勤干员任务 `state=3` 无奖励；枢纽任务同步两种币各 +50；勋章领取 items + `medalFinish` 推送 + `rts=now`、
+    重复领无推送；`setCustomData` 写 `currentIndex/customs`；kill -9 重启（纯 WAL 重放）后奖励/状态/币/自定义布局不翻倍，两次 stderr 均 0 字节；
+    B 边界：未知任务/未知组/空批量/未知勋章/非数组体/坏 secret 全部按协议拒绝。
+  - 延迟（release，回环 HTTP）：confirmMission p50 0.52 / p95 0.75ms；setCustomData p50 0.40 / p95 0.49ms。
+  - 取舍：领取判重继续用 `state=3`（官方存档无 `confirmed` 字段，真实存档 1190 枚勋章/数千任务全用 state/rts 表达，行为等价）；
+    活动任务与特勤干员任务的 `state` 条目按需创建（官方初始桶可能为空，参考实现在 init 播种，我们只在确认时落，未播种已在审计记为遗留）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

@@ -4,7 +4,8 @@
 //! - 未获得（medal.medals 里没有该章）→ 不发；
 //! - 已领取（rts != -1）→ 不发；
 //! - 完成判定：fts > 0 或 val[0] 进度达标（val[0][0] >= val[0][1]）；
-//! - 奖励组按 GroupId 精确匹配，领取后写 rts=now（幂等）。
+//! - 奖励组按 GroupId 精确匹配，领取后写 rts=now（幂等）；成功领取时由调用方
+//!   随响应下发 pushMessage medalFinish（对齐官方信封的通用推送，见 medal.ts rewardMedal）。
 //!
 //! 自定义布局按参考实现 save-health.normalizeMedalCustomLayout 归一化：只接受
 //! `{ layout: [{id, pos:[number...]}...] }`；客户端可能把布局二次序列化成字符串，
@@ -22,6 +23,13 @@ pub const MEDAL_TABLE: &str = "medal_table";
 pub const MEDAL_CONTAINER: &str = "MedalList";
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 pub const DEFAULT_CUSTOM_INDEX: &str = "1";
+
+/// 领取勋章奖励的结果：本次发放的物品 + 是否本次正式领取（用于推送 medalFinish）。
+#[derive(Debug, Clone, Default)]
+pub struct MedalRewardOutcome {
+    pub items: Vec<GrantedItem>,
+    pub finished: bool,
+}
 
 fn item_bundle(package: &Package, bundle: dtnext_data::Record<'_>) -> RewardBundle {
     let ty = bundle.i64("Type").unwrap_or(0);
@@ -53,28 +61,30 @@ fn medal_completed(entry: &Map<String, Value>) -> bool {
     }
 }
 
-/// 领取勋章奖励；返回本次发放的 items（未满足条件时为空）。
+/// 领取勋章奖励；返回本次发放的 items 与是否本次正式领取（未满足条件时为空、false）。
+///
+/// `finished=true` 表示 rts 已被写入（本次领取生效），调用方据此推送 medalFinish。
 pub fn reward_medal(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     medal_id: &str,
     group: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> Result<MedalRewardOutcome, RuleError> {
     let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
-        return Ok(Vec::new());
+        return Ok(MedalRewardOutcome::default());
     };
     if entry.get("rts").and_then(Value::as_i64).unwrap_or(-1) != -1 {
-        return Ok(Vec::new());
+        return Ok(MedalRewardOutcome::default());
     }
     if !medal_completed(&entry) {
-        return Ok(Vec::new());
+        return Ok(MedalRewardOutcome::default());
     }
     let Some(record) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, medal_id) else {
-        return Ok(Vec::new());
+        return Ok(MedalRewardOutcome::default());
     };
     let Some(groups) = record.list("MedalRewardGroup") else {
-        return Ok(Vec::new());
+        return Ok(MedalRewardOutcome::default());
     };
     let mut rewards: Vec<RewardBundle> = Vec::new();
     for index in 0..groups.len() {
@@ -95,11 +105,14 @@ pub fn reward_medal(
         break;
     }
     if rewards.is_empty() {
-        return Ok(Vec::new());
+        return Ok(MedalRewardOutcome::default());
     }
     let items = grant_rewards(state, Some(package), now, &rewards)?;
     state.set_i64(&["medal", "medals", medal_id, "rts"], now)?;
-    Ok(items)
+    Ok(MedalRewardOutcome {
+        items,
+        finished: true,
+    })
 }
 
 /// 归一化自定义布局（对齐参考实现 normalizeMedalCustomLayout）。
