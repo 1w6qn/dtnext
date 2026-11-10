@@ -1,0 +1,68 @@
+# mission / medal 族审计（mission 6 + medal 2 = 8 条）
+
+> 范围：已实现路由里任务确认与勋章两条族的语义对齐（第一百零八切片）。审计方法/判据/纪律见 [README.md](README.md)。
+> 内容包探针 `crates/dtnext-data/examples/tmp_activity_mission_probe.rs`、`tmp_group_probe.rs`、`tmp_enum_probe.rs`、`tmp_arkhub_probe.rs` 用完已删。
+
+## 摘要
+
+- 结论：**OK 8 / WEAK 0 / DEV 0 / BUG 0 / MISSING 0**（合计 8；一条真 BUG 与一条推送缺失已在第一百零八切片修复后重判）。
+- 一句话：任务确认的进度/周期点/任务组语义与参考实现一致；本族真正的坑在**路由协议**与**数据表兜底**——
+  `confirmMultiGroupMissionList` 只读 `missionGroupIds`，而官服客户端传的是 `missionIds`（批量领取整批空转）；
+  `confirmMission` 对不在 `mission_table` 的活动任务/特勤干员任务直接空返回（奖励永远领不到）；勋章领取缺少 
+  `medalFinish` 通用推送（客户端不刷新勋章界面）。
+
+## 逐路由表
+
+判定依据列：内容包/官方抓包优先；「参考」表示只有参考实现与抓包注释，未做真机验证。
+
+### mission（6）
+| 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
+| --- | --- | --- | --- | --- |
+| /mission/confirmMission | 内容包 mission_table.Missions + ActivityTable.MissionData + SpecialOperatorTable.NodeUnlockMissionData；参考 logic.ts:562-675 | crates/dtnext-rules/src/mission.rs:1922-1968（兜底）,1969-2065（主路径） | OK | 主路径 progress 全满 + state!=3 才发；新增两类兜底（细节 1）。 |
+| /mission/confirmMissionList | 参考 mission-batch.ts collectConfirmedMissionItems | crates/dtnext-rules/src/mission.rs:2082-2096 | OK | 逐条 try/catch 语义：单条失败只 warn，不中断整批（第一百零八切片修）。 |
+| /mission/confirmMultiGroupMissionList | 官服抓包 R-1786877191677-0085（客户端传 missionIds）；参考 mission-batch.ts:46-58 | crates/dtnext-rules/src/mission.rs:2162-2185；crates/dtnext-net/src/server.rs:5217-5235；crates/dtnext-shard/src/lib.rs:5428-5445,17380 | OK | 原实现只读 missionGroupIds → 客户端传 missionIds 时 load_group 全 miss（**BUG，已修**）；现请求体拆 mission_ids/mission_group_ids 双字段（细节 2）。 |
+| /mission/confirmMissionGroup | 内容包 mission_table.MissionGroups；参考 logic.ts:799-825 | crates/dtnext-rules/src/mission.rs:2118-2160 | OK | 已领（missionGroups[id]!=0）直接返回；组内任务须全部 state>=3。 |
+| /mission/autoConfirmMissions | 参考 logic.ts:832-847 | crates/dtnext-rules/src/mission.rs:2098-2116 | OK | 按 type 遍历存档任务逐个 confirm；含新增的两类兜底（活动任务按 type 桶遍历）。 |
+| /mission/exchangeMissionRewards | 内容包 PeriodicalRewards/WeeklyRewards；参考 logic.ts:854-882 | crates/dtnext-rules/src/mission.rs:2187+ | OK | 已领/点数不足直接返回；扣点、标记、发奖励。请求字段 targetRewardsId 与契约一致。 |
+
+### medal（2）
+| 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
+| --- | --- | --- | --- | --- |
+| /medal/rewardMedal | 内容包 medal_table.MedalList；参考 medal.ts:102-149 | crates/dtnext-rules/src/medal.rs:67-117；crates/dtnext-shard/src/lib.rs:18035-18068 | OK | 未完成/未知勋章/未知组/RTS 已领一律空发；领取生效后推 medalFinish（**推送缺失已修**，细节 3）。 |
+| /medal/setCustomData | 参考 medal.ts:89-92；存档 PlayerMedalCustom 形状 | crates/dtnext-rules/src/medal.rs:158-186 | OK | 写 custom.currentIndex + customs[index]；index 校验 1..999、布局按 normalizeMedalCustomLayout 归一化，非法输入不回写坏形状。 |
+
+## 细节（BUG / 已修）
+
+### 1) 活动任务 / 特勤干员任务无兜底领取（MISSING → 已修）
+
+- 现象：`/mission/confirmMission` 对不在 `mission_table.missions` 的 id 直接 `return Ok(())`，客户端传活动任务 id 时 items 恒空、state 不推进。
+- 数据：`activity_table.MissionData` 3701 条（如 `55sideActivity_1` 发 `act55side_token_record x50`、`1arkhubActivity_1` 发 `act1arkhub_token_seal x50`）；
+  `special_operator_table.NodeUnlockMissionData` 60 条（dict，键即任务 id，如 `t_evolve_1`，条目无 rewards）。
+- 修法：`confirm_data_only_mission`——特勤干员任务只置 `mission.missions.SPECIAL_OPERATOR.<id>.state=3`（无奖励）；
+  活动任务发 `MissionData.Rewards` 并置 `mission.missions.ACTIVITY.<id>.state=3`，奖励含 `act1arkhub_token_seal` 时
+  同步累加 `activity.ARK_HUB.act1arkhub.coin` 与 `tshop.shop_act1arkhub.coin`（只在该子树已存在时写，避免凭空造活动状态）。
+- 判重：`state=3` 兼作已领取标记（官方存档无 `confirmed` 字段；参考实现为此额外加了持久化字段）。重复确认返回空 items。
+
+### 2) confirmMultiGroupMissionList 只读 missionGroupIds（BUG → 已修）
+
+- 现象：客户端按官服抓包传 `{"missionIds":[...]}`；旧契约只解析 `missionGroupIds`，shard 一律按任务组处理 → 每个 id 都查不到组，批量领取静默空转。
+- 修法：契约 body 拆两个可选字段 `mission_ids`（wire missionIds）与 `mission_group_ids`（wire missionGroupIds, source=compat），
+  重新生成 `ConfirmMultiGroupMissionListRequest`；net 透传、shard 分发/WAL payload/重放全部带上 missionIds（重放兼容只有 missionGroupIds 的旧 WAL）；
+- 语义：先逐条确认 `mission_ids`（容错），再逐组确认 `group_ids`；**响应 items 只含任务奖励**，组奖励只进 delta（官方 ConfirmMissionGroup 响应无 items）。
+
+### 3) 勋章领取缺 medalFinish 推送（WEAK → 已修）
+
+- 现象：`/medal/rewardMedal` 只回 items + delta；参考实现发奖后 `pushMessage("medalFinish",{idList:[medalId]})`，客户端据此刷新勋章界面。
+- 修法：`reward_medal` 返回 `MedalRewardOutcome{items,finished}`（finished=本次写入 rts）；shard 在 finished 时组 
+  `[{"path":"medalFinish","payload":{"idList":[medalId]}}]` 走契约 response 新增的 `pushMessage` 字段（与 addonStory/unlock 同款通用信封通道）。
+
+## 遗留 / 未验证
+
+1. **任务播种**：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
+   并刷新日常/周常任务组；我们只在确认领取时按需创建 state 条目，不做登录播种。影响：客户端任务列表里可能看不到这些任务（真实存档 ACTIVITY 桶为空、SPECIAL_OPERATOR 桶不存在）。
+   未做原因：官方存档 shape 里这两类桶是否常驻无直接证据（抓包里只见领取请求），播种会往 syncData 增量里加数据；留待有真机/抓包证据再定。
+2. **活动任务完成度**：兜底领取与参考实现一致，不校验进度（只防重复），即客户端传未完成任务 id 也会发奖。官方服务端应校验 
+   `mission.missions.ACTIVITY.<id>.progress`，但参考实现与抓包都未体现该字段；按「先对齐参考语义」保留，风险记在此处。
+3. **medalFinish 推送时机**：只在 rewardMedal 领取生效时推；勋章进度达成（fts 点亮）时是否也推 medalFinish（参考 medal.ts:214 在 `_settleCollectionMedals` 推）
+   尚未在 `medal_progress` 回算里实现，未做真机确认。
+4. `/medal/setCustomData` 的 index 校验（1..999 数字串）严于参考实现（直接存）；客户端正常只发已存在索引，未见反例。

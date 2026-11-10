@@ -4970,6 +4970,7 @@ pub mod request {
     /// /mission/confirmMultiGroupMissionList 的请求体（ConfirmMultiGroupMissionListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ConfirmMultiGroupMissionListRequest {
+        pub mission_ids: Option<Vec<String>>,
         pub mission_group_ids: Option<Vec<String>>,
     }
 
@@ -4979,7 +4980,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                mission_group_ids: body.string_list(&["missionIds", "missionGroupIds"])?,
+                mission_ids: body.string_list(&["missionIds"])?,
+                mission_group_ids: body.string_list(&["missionGroupIds"])?,
             })
         }
     }
@@ -8531,9 +8533,10 @@ pub mod response {
     }
 
     /// /medal/rewardMedal 的响应体（成功状态 200）。
-    pub fn medal_reward_medal_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn medal_reward_medal_body(items: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
+            ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

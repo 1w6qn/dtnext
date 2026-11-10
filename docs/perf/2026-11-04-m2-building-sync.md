@@ -5947,3 +5947,50 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **校验放在副作用之前**：开局条件被拒必须在扣理智、写 `pending` 凭证之前返回，否则「先拒后重试」会重复扣费；探针 A7 专门守这条。
 4. **不可逆前置条件可以安全短路**：`isNotPass` 只在未通关时校验——阿米娅精英化不可逆，已通关玩家必然仍满足条件，短路不改变任何可观察行为。
 5. **文档计数要随手校正**：battle 面从 35/28/4/1/8 变 37/27/4/1/7，`summary.md` 表格、合计与 `audit/README.md` 行必须同步，否则两处口径再次分叉（本是上一轮遗留问题）。
+
+## 第一百零八切片：mission / medal 路由语义（confirmMultiGroup 双字段、活动任务兜底、勋章推送）
+
+**动机**：mission 6 条 + medal 2 条此前属「未覆盖路由」。逐条核对参考实现后发现三条硬缺口：批量领取端点只读 `missionGroupIds`（官服客户端传 `missionIds`）、
+`confirmMission` 对不在 `mission_table` 的活动/特勤干员任务直接空返回、勋章领取缺 `medalFinish` 推送（客户端不刷新勋章界面）。
+
+**数据（内容包 `data/pkg/7b477e…` 实测，字段名均为 PascalCase）**：
+
+| 表 | 条数 | 关键字段 |
+| --- | --- | --- |
+| activity_table.MissionData | 3701 | Id/Type/Template/Rewards/MissionGroup/PeriodicalPoint（`55sideActivity_*`、`1arkhubActivity_*`，均不在 mission_table） |
+| special_operator_table.NodeUnlockMissionData | 60 | dict<string, MissionData>，键即任务 id（`t_evolve_1`），条目无 Rewards |
+| medal_table.MedalList | 1679 | MedalRewardGroup[{GroupId,SlotId,ItemList}]、PreMedalIdList、Template、UnlockParam |
+
+活动任务样例：`55sideActivity_1/2` → `act55side_token_record` x50、`_3` 额外 `furni_tsarPalace_fireplace_01`、`_4` → token x60 + `furni_tsarPalace_coffeeTable_01`；
+`1arkhubActivity_1` → `act1arkhub_token_seal` x50。勋章里带奖励组的极少，`medal_player_recruitcount_03` 的 `default` 组发 `voucher_recruitR5_pick2` x1（t28 VOUCHER_PICK）。
+
+**语义与实现**：
+
+| 语义块 | 参考实现（DoctorateTs） | 本仓实现 |
+| --- | --- | --- |
+| 批量领取 | `mission-batch.ts:46-58`：先逐条 confirmMission(missionIds)（单条 try/catch），再逐组 confirmMissionGroup；items 只含任务奖励 | `confirm_multi_group_missions` 同序；请求体拆 `mission_ids`+`mission_group_ids`，net/shard/WAL 全链路带上 |
+| 活动任务兜底 | `logic.ts:714-758`：ActivityTable.missionData.find → 发 rewards + state=3 + arkhubSyncMissionCoin | `confirm_data_only_mission`：发 Rewards + state=3，含 `act1arkhub_token_seal` 时同步 `activity.ARK_HUB.act1arkhub.coin` 与 `tshop.shop_act1arkhub.coin` |
+| 特勤干员任务 | `logic.ts:566-579`：只置 state=3+confirmed，不发奖 | 只置 `mission.missions.SPECIAL_OPERATOR.<id>.state=3` |
+| 勋章推送 | `medal.ts:147`：发奖后 pushMessage("medalFinish",{idList:[medalId]}) | `reward_medal` 返回 `MedalRewardOutcome{items,finished}`，shard 在 finished 时写响应 `pushMessage` |
+| 判重 | 参考实现用持久化 confirmed（官方结构无此字段） | 继续用 `state=3`（真实存档 1190 枚勋章/数千任务全用 state/rts 表达，行为等价） |
+
+**验证（真实存档种子 + 冻结 1760000000，68 项断言全绿）**：
+
+| 组 | 内容 |
+| --- | --- |
+| A | 活动任务领 50 token 且 state=3、重复空；`confirmMultiGroupMissionList` 传 missionIds 真领、传 missionGroupIds 组奖励只进 delta、混合请求 items 只含任务奖励；坏 id 不中断好 id；特勤任务 state=3 无奖励；枢纽任务两处 coin 各 +50；勋章 items + medalFinish + rts=now、重复领无推送；setCustomData 写 currentIndex/customs；kill -9 纯 WAL 重放后数值不翻倍、stderr 0 |
+| B | 未知任务/未知组/空批量/未知勋章/非数组请求体/坏 secret 的协议边界 |
+
+注：两组合计 68 项断言，PERF 段不计入。
+
+**延迟（release，回环 HTTP，40 次）**：confirmMission p50 0.52 / p95 0.75ms；setCustomData p50 0.40 / p95 0.49ms。
+
+**教训**：
+
+1. **「未覆盖」的路由优先查协议形状，不是先查数值**：这族的真 BUG 是请求字段名（`missionIds` vs `missionGroupIds`），业务逻辑本身早就对；
+   参考实现里那句抓包注释（R-1786877191677-0085）比任何数值比对都值钱。
+2. **内容包字段名要按 schema 的 PascalCase 读**：`missionData`/`nodeUnlockMissionData` 全 missing，实际是 `MissionData`/`NodeUnlockMissionData`（`clz_Torappu_*` 根类字段）。
+3. **兜底发放也必须幂等**：活动任务用 `state=3` 判重，服务端重复确认返回空 items；否则客户端重试会刷活动币。
+4. **推送通道与 delta 并列**：`pushMessage` 是响应顶层数组、不是 playerDataDelta 内的键；只有「领取生效」才推，重复领取推空数组。
+5. **验证预期要按协议实际形状写**：本轮踩过三处——无推送是 `[]` 而非 undefined、TKT_GACHA 入 `status.gachaTicket` 而非 inventory、
+   VOUCHER_PICK 属 consumable（`consumable.<id>[""].count`）；先按物品类型枚举（1 CHAR/3 MATERIAL/9 TKT_GACHA/15 FURN/27 ACTIVITY_ITEM/28 VOUCHER_PICK）核对存放位置再断言。

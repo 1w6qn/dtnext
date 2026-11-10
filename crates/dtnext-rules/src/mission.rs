@@ -29,6 +29,18 @@ use crate::grant::{grant_rewards, merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 const MISSION_TABLE: &str = "mission_table";
+const ACTIVITY_TABLE: &str = "activity_table";
+const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
+const ACTIVITY_MISSION_FIELD: &str = "MissionData";
+const SPECIAL_OPERATOR_TABLE: &str = "special_operator_table";
+const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
+const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
+/// 枢纽活动（ARK_HUB）任务奖励的枢纽币 id：领取时同步累加枢纽币与对应商店币。
+const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
+/// 活动任务的存档桶名（官方 MissionType 无此枚举，按参考实现约定使用字符串桶）。
+const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
+/// 特勤干员任务桶名。
+const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
@@ -1837,6 +1849,121 @@ fn max_only_template(template: &str) -> bool {
     matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
 }
 
+
+/// 活动任务定义（ActivityTable.MissionData 的一条）：只取领取所需的 Id 与奖励。
+fn activity_mission_rewards(pkg: &Package, mission_id: &str) -> Option<Vec<RewardBundle>> {
+    let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+    let list = root.list(ACTIVITY_MISSION_FIELD)?;
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else {
+            continue;
+        };
+        if entry.str("Id") != Some(mission_id) {
+            continue;
+        }
+        return Some(rewards_of(pkg, &entry));
+    }
+    None
+}
+
+/// 特勤干员任务：SpecialOperatorTable.NodeUnlockMissionData 以任务 id 为键（dict）。
+fn is_special_operator_mission(pkg: &Package, mission_id: &str) -> bool {
+    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
+        return false;
+    };
+    let Some(list) = root.list(SPECIAL_OPERATOR_MISSION_FIELD) else {
+        return false;
+    };
+    (0..list.len()).any(|index| {
+        list.table(index)
+            .and_then(|entry| entry.str("Key"))
+            .is_some_and(|key| key == mission_id)
+    })
+}
+
+/// 活动任务的枢纽币同步（对齐参考实现 arkhubSyncMissionCoin）。
+///
+/// 领取奖励含 `act1arkhub_token_seal` 时，同步累加 `activity.ARK_HUB.act1arkhub.coin`
+/// 与 `tshop.shop_act1arkhub.coin`（仅当存档里已有该子树时才写，避免凭空造活动状态）。
+fn sync_arkhub_mission_coin(
+    state: &mut PlayerState,
+    rewards: &[RewardBundle],
+) -> Result<(), RuleError> {
+    let Some(seal) = rewards
+        .iter()
+        .find(|reward| reward.id == ARKHUB_MISSION_COIN_ITEM && reward.count > 0)
+    else {
+        return Ok(());
+    };
+    let paths: [&[&str]; 2] = [
+        &["activity", "ARK_HUB", "act1arkhub", "coin"],
+        &["tshop", "shop_act1arkhub", "coin"],
+    ];
+    for path in paths {
+        if !state.contains(&path) {
+            continue;
+        }
+        let current = state.get_i64(&path).unwrap_or(0);
+        state.set_i64(&path, current.saturating_add(seal.count))?;
+    }
+    Ok(())
+}
+/// 领取「不在 mission_table 里」的两类任务（对齐参考实现 confirmMission 的兜底分支）。
+///
+/// - 特勤干员任务（SpecialOperatorTable.NodeUnlockMissionData）：确认只把存档条目置为
+///   已领取（state=3），不发奖励——节点解锁由客户端 SpecialOperatorUnlockNode 驱动，
+///   任务本身没有 rewards 字段；
+/// - 活动任务（ActivityTable.MissionData，如 1arkhubActivity_* / 53sideActivity_*）：
+///   发 MissionData.Rewards 并置 state=3；已领取时静默返回（state=3 兼作防重复标记，
+///   与 mission_table 任务一致）。
+///
+/// 两者都不在 mission_table，因此没有 template/进度可回算：这里只做「确认领取」，
+/// 不参与进度引擎。
+fn confirm_data_only_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    mission_id: &str,
+    out: &mut MissionOutcome,
+) -> Result<(), RuleError> {
+    if is_special_operator_mission(pkg, mission_id) {
+        let key = [
+            "mission",
+            "missions",
+            SPECIAL_OPERATOR_MISSION_TYPE,
+            mission_id,
+            "state",
+        ];
+        if state.get_i64(&key).unwrap_or(0) == MISSION_STATE_CLAIMED {
+            return Ok(());
+        }
+        state.set_i64(&key, MISSION_STATE_CLAIMED)?;
+        out.changed = true;
+        return Ok(());
+    }
+    let Some(rewards) = activity_mission_rewards(pkg, mission_id) else {
+        return Ok(());
+    };
+    if state_of(state, ACTIVITY_MISSION_TYPE, mission_id) == MISSION_STATE_CLAIMED {
+        return Ok(());
+    }
+    state.set_i64(
+        &[
+            "mission",
+            "missions",
+            ACTIVITY_MISSION_TYPE,
+            mission_id,
+            "state",
+        ],
+        MISSION_STATE_CLAIMED,
+    )?;
+    out.changed = true;
+    let granted = grant_rewards(state, Some(pkg), now, &rewards)?;
+    merge_items(&mut out.items, granted);
+    sync_arkhub_mission_coin(state, &rewards)?;
+    Ok(())
+}
+
 // —— 领取 ——
 
 fn confirm_one(
@@ -1847,7 +1974,7 @@ fn confirm_one(
     out: &mut MissionOutcome,
 ) -> Result<(), RuleError> {
     let Some(meta) = load_mission(pkg, mission_id) else {
-        return Ok(());
+        return confirm_data_only_mission(state, pkg, now, mission_id, out);
     };
     if state_of(state, &meta.ty, mission_id) == MISSION_STATE_CLAIMED {
         return Ok(());
@@ -1948,6 +2075,10 @@ pub fn confirm_mission(
 }
 
 /// /mission/confirmMissionList（逐条领取并聚合奖励）。
+///
+/// 单条失败不中断整批：参考实现 `collectConfirmedMissionItems` 对每条 try/catch
+/// （未达成/已领取都静默跳过），批量端点的语义是「能领多少领多少」，
+/// 不能因为某一条触发规则错误就整批失败、让其余已完成任务领不到奖励。
 pub fn confirm_mission_list(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1956,7 +2087,9 @@ pub fn confirm_mission_list(
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     for mission_id in mission_ids {
-        confirm_one(state, pkg, now, mission_id, &mut out)?;
+        if let Err(err) = confirm_one(state, pkg, now, mission_id, &mut out) {
+            tracing::warn!(mission = %mission_id, error = %err, "confirmMissionList: skip failed mission");
+        }
     }
     Ok(out)
 }
@@ -2017,18 +2150,35 @@ pub fn confirm_mission_group(
     Ok(out)
 }
 
-/// /mission/confirmMultiGroupMissionList（逐组领取并聚合奖励）。
+/// /mission/confirmMultiGroupMissionList（先逐条确认任务、再逐组领取）。
+///
+/// 官服抓包（参考实现 mission-batch.ts 记录 R-1786877191677-0085）显示客户端此端点
+/// 实际传 `missionIds`；旧实现只读 `missionGroupIds` 并按任务组处理，导致批量领取空转。
+/// 语义对齐参考实现 `collectMultiGroupMissionItems`：
+/// - `mission_ids` 先逐条 confirm（单条失败不中断）；
+/// - `group_ids` 再逐组 confirm（组奖励直接入账，不并入响应 items——官方
+///   ConfirmMissionGroup 响应不返回 items，客户端靠 delta 刷新）；
+/// - 响应 items 只含任务奖励（与参考实现一致）。
 pub fn confirm_multi_group_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
+    mission_ids: &[String],
     group_ids: &[String],
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
+    for mission_id in mission_ids {
+        if let Err(err) = confirm_one(state, pkg, now, mission_id, &mut out) {
+            tracing::warn!(mission = %mission_id, error = %err, "confirmMultiGroupMissionList: skip failed mission");
+        }
+    }
     for group_id in group_ids {
-        let group_outcome = confirm_mission_group(state, pkg, now, group_id)?;
-        merge_items(&mut out.items, group_outcome.items);
-        out.changed |= group_outcome.changed;
+        match confirm_mission_group(state, pkg, now, group_id) {
+            Ok(group_outcome) => out.changed |= group_outcome.changed,
+            Err(err) => {
+                tracing::warn!(group = %group_id, error = %err, "confirmMultiGroupMissionList: skip failed group");
+            }
+        }
     }
     Ok(out)
 }

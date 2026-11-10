@@ -50,6 +50,7 @@
 | economy | [economy.md](economy.md) | 66 | 28/16/10/9/3 |
 | building | [building.md](building.md) | 67 | 47/10/8/0/2 |
 | session | [session.md](session.md) | 58 | 25/29/2/0/2 |
+| mission | [mission.md](mission.md) | 8 | 8/0/0/0/0 |
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 
