@@ -1208,11 +1208,19 @@ async fn handle(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
+            // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
+            // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
             let aliases = state.social().read(|social| {
-                social
-                    .friends(&uid)
-                    .into_iter()
-                    .map(|friend| friend.alias)
+                let friends = social.friends(&uid);
+                id_list
+                    .iter()
+                    .map(|id| {
+                        friends
+                            .iter()
+                            .find(|friend| &friend.uid == id)
+                            .map(|friend| friend.alias.clone())
+                            .unwrap_or_default()
+                    })
                     .collect::<Vec<_>>()
             });
             let Some(profiles) = social_profiles(&state, &id_list).await else {
@@ -1226,28 +1234,26 @@ async fn handle(
             )))
         }
         Handler::GetFriendAndRequestSendList => {
-            let Some(req) =
+            // 官方请求类零字段（GetFriendAndRequestSendListRequest）；仍解析以拒绝坏 JSON。
+            let Some(_req) =
                 dtnext_contract::request::GetFriendAndRequestSendListRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
-            let id_list = req.id_list.unwrap_or_default();
-            let aliases = state.social().read(|social| {
-                social
+            // 响应无 playerDataDelta（客户端类不继承 PlayerDeltaResponse）：
+            // friendsList = [{uid, friendAlias}]，requestSendIdList = 已发出且未处理的申请目标。
+            let (friends_list, request_send_id_list) = state.social().read(|social| {
+                let friends_list = social
                     .friends(&uid)
-                    .into_iter()
-                    .map(|friend| friend.alias)
-                    .collect::<Vec<_>>()
+                    .iter()
+                    .map(friend_simple_json)
+                    .collect::<Vec<_>>();
+                (friends_list, social.sent_request_targets(&uid))
             });
-            let Some(profiles) = social_profiles(&state, &id_list).await else {
-                return Ok(service_unavailable());
-            };
             Ok(json_ok(
                 dtnext_contract::response::get_friend_and_request_send_list_body(
-                    &json_array(&profiles),
-                    &json_serialize(&aliases),
-                    &json_serialize(&id_list),
-                    dtnext_contract::encode::EMPTY_DELTA,
+                    &json_array(&friends_list),
+                    &json_serialize(&request_send_id_list),
                 ),
             ))
         }
@@ -5585,6 +5591,17 @@ fn json_array(items: &[Vec<u8>]) -> Vec<u8> {
 /// 社交响应里的字符串/整数数组字段。
 fn json_serialize<T: serde::Serialize>(value: &T) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_else(|_| b"[]".to_vec())
+}
+
+/// 好友简要信息 {uid, friendAlias}（getFriendAndRequestSendList 的 friendsList 元素）。
+fn friend_simple_json(friend: &dtnext_social::Friend) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"{\"uid\":");
+    out.extend_from_slice(&json_serialize(&friend.uid));
+    out.extend_from_slice(b",\"friendAlias\":");
+    out.extend_from_slice(&json_serialize(&friend.alias));
+    out.push(b'}');
+    out
 }
 
 /// 社交业务拒绝（缺参/重复申请/冷却）：400 + 动态文案，线上 code 仍是 BAD_REQUEST。

@@ -2513,49 +2513,31 @@
       "method": "POST",
       "request": "GetFriendAndRequestSendListRequest",
       "response": "GetFriendAndRequestSendListResponse",
-      "envelope": "delta",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
-        "fields": [
-          {
-            "name": "id_list",
-            "wire": [
-              "idList"
-            ],
-            "ty": "string-list",
-            "required": false,
-            "source": "client"
-          }
-        ]
+        "fields": []
       },
       "handler": "get-friend-and-request-send-list",
       "auth": true,
       "response_layout": {
         "fields": [
           {
-            "name": "friends",
-            "kind": "json"
-          },
-          {
-            "name": "friend_alias",
+            "name": "friends_list",
             "kind": "json",
-            "wire": "friendAlias",
-            "source": "compat"
+            "wire": "friendsList",
+            "source": "client"
           },
           {
-            "name": "result_id_list",
+            "name": "request_send_id_list",
             "kind": "json",
-            "wire": "resultIdList",
-            "source": "compat"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
+            "wire": "requestSendIdList",
+            "source": "client"
           }
         ]
       }

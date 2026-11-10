@@ -141,6 +141,26 @@ impl SocialState {
             .unwrap_or_default()
     }
 
+    /// 我发出的、尚未被处理的申请目标（按申请时间升序；已处理/已是好友的不再出现）。
+    pub fn sent_request_targets(&self, uid: &str) -> Vec<String> {
+        let Some(player) = self.players.get(uid) else {
+            return Vec::new();
+        };
+        let mut logs: Vec<&RequestLog> = player
+            .request_log
+            .iter()
+            .filter(|log| !self.has_friend(uid, &log.to) && self.has_request(&log.to, uid))
+            .collect();
+        logs.sort_by_key(|log| log.ts);
+        let mut out: Vec<String> = Vec::with_capacity(logs.len());
+        for log in logs {
+            if !out.contains(&log.to) {
+                out.push(log.to.clone());
+            }
+        }
+        out
+    }
+
     /// 星标好友（按好友顺序）。
     pub fn stars(&self, uid: &str) -> Vec<String> {
         self.friends(uid)

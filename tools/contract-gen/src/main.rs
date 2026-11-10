@@ -814,9 +814,17 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                         client,
                     });
                 }
-                if deltas != 1 {
+                // delta envelope 必须恰好一个 playerDataDelta；plain/init 只允许至多一个
+                // （官方无 delta 基类的响应可以不带 playerDataDelta，见 /social/getFriendAndRequestSendList）。
+                if envelope == Envelope::Delta && deltas != 1 {
                     bail!(
-                        "response layout in {} must declare exactly one delta field (found {deltas})",
+                        "delta endpoint {} response layout must declare exactly one delta field (found {deltas})",
+                        e.path
+                    );
+                }
+                if envelope != Envelope::Delta && deltas > 1 {
+                    bail!(
+                        "non-delta endpoint {} response layout declares {deltas} delta fields (at most one allowed)",
                         e.path
                     );
                 }
@@ -1132,10 +1140,12 @@ fn check_response_layout(row: &Row, layout: &[ResponseFieldRow], response: &Type
         if !field.client {
             continue;
         }
-        let Some(info) = response.fields.iter().find(|info| info.name == field.name) else {
+        // 布局里的 name 是 Rust 参数名（snake_case），wire 才是客户端类字段名。
+        let Some(info) = response.fields.iter().find(|info| info.name == field.wire) else {
             bail!(
-                "response layout field {} for {} is not a field of client class {} (client fields: {:?})",
+                "response layout field {} (wire {}) for {} is not a field of client class {} (client fields: {:?})",
                 field.name,
+                field.wire,
                 row.path,
                 response.class,
                 declared
