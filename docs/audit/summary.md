@@ -417,6 +417,22 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：实现者 16 项 + QA2 独立 45 项断言全绿（推送集合/无奖励组不推/gzip 一致/最小存档无键/重放不重推/真实档不误推）。
 - 遗留：推送时机差（官服完成瞬间 vs 本仓下次 syncData）、battleFinish 路径不推、断连丢提示、`type-map.json` 未列 `pushMessage`。
 
+## 四之三十四、第一百一十七切片（累计型战斗统计勋章 2 族 32 枚）
+
+- 审计面：medal 2 条判定不变（仍 **147/80/24/10/14 = 275**，未覆盖 35）；本切片补的是勋章引擎的模板覆盖（累计型），属实现缺口。
+- 证据：`medal_table.MedalPerData.GetMethod` 官方文案定义两族语义；客户端 `data_buff_templates.json` 的 `LogExtraBattleInfo._key` 证实统计键来自战报 `extraBattleInfo`；真实官服档对拍发现**目标位「首次写入冻结」**（`37side_10`=100 vs 现包 75、`40side_10/105`=15/30 vs 现包 10/20、`38side_07`=200 vs 现包 150），param 第 4 段是排除关卡清单。
+- 修法：结算时把本场增量记账到 `dnExt.medal.counters.<key>`（模板|活动|统计键），刷新按「存档基线 + 计数器」判达标；WAL op 210 payload 扩为 `{medalIds,counters,vals}`。
+- 验证：真实档 32 枚 `val/fts/rts` 与官服零差异、19→20 跨目标、排除关/失败/演习不计数、kill -9 重放不翻倍（46 项断言全绿）。
+- 覆盖：引擎模板 35 → **37**，覆盖勋章 1249 → **1281**（76.3%）；剩余族盘点见 `docs/research/medal-template-roadmap.md`。
+
+## 四之三十五、第一百一十八切片（`/charBuild/upgradeSkill` 精英化前置 + 条件链对拍）
+
+- 审计面：charBuild 属**未覆盖**的 24 条（未覆盖 35 之一），本切片不在既有判定表内新增行；其余条件链（battle/roster 已审部分）判定不变，合计仍 **275**。
+- 真实缺陷（已修）：`upgrade_skill` 未校验 `AllSkillLvlup.UnlockCond` —— E0 干员可把技能从 4 级升到 5/6/7 级（数据实测 5/6/7 级各 506 条要求 `PHASE_1`，2/3/4 级无门槛，**无任何档位要求 PHASE_2**；参考实现注释「7 级需精二」与数据不符，以数据为准）。
+- 对拍矩阵：49 项断言 / 11 个冷启动实例 / 11 份构造种子——技能档位（E0 封顶 4 级、E1 全放行、非法/未知拒绝）、`battleStart` 的 `UnlockCondition` PASS=2/COMPLETE=3（含 `#f#`、活动关、k=0..3 边界）、`finishStoryStage` 锚点链（`st_08-03`→`main_08-05`、`noCostCnt` 幂等、未知关 result 1、无条件关不播种）、`campaignV2` 关卡闸门；修复前 45/47，修复后 49/49。
+- 已排查未改（记入 `docs/audit/mission.md`/NOTES）：无条件关不播种、battleStart 不校验 presence、`mainStageProgress` 不推进（`StageType` None）、`finishStoryStage` 不校验 `st_` 前缀、storyreview 无播种；数据侧 `CLIMB_TOWER` 0 条 `UnlockCondition`、`ExtraCondition` 全表空。
+- 风险：拒绝口径 200 空 delta（参考实现抛 400）；WAL 重放路径未覆盖该拒绝；内容包 2/1/1 个技能档位缺 `UnlockCond`（按 0 放行）。
+
 ## 五、未覆盖路由（35 条，下一轮审计）
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。

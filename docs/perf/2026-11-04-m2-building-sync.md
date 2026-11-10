@@ -6227,3 +6227,34 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 6. **长度≠数量**：`FriendAssistRarityLimit` 长度 3 才是可设置槽位，`MaxSquadAssistDisplayNum=9` 是 UI 展示提供者数；相邻常量必须用官方存档形状逐个交叉验证。
 7. **过滤打在写状态处**：`has_reward_group` 判断放进「首次写 `fts`」而不是「组装响应时」，否则 `finished_ids` 语义会变成「全部新达成」而漏掉过滤意图。
 8. **推送响应不能进缓存**：带 `pushMessage` 的 syncData 响应一旦写 body cache，后续请求会拿到过期提示；缓存键/写入条件要显式带上「本响应是否有推送」。
+## 第一百一十七 / 一百一十八切片：累计型勋章、技能精英化前置（并行 + QA3）
+
+**动机**：用户要求「多开加速」。本轮三条流：teammate A 做累计型勋章（切片 117）、teammate B 做解锁/条件链写侧审查（切片 118，修 `/charBuild/upgradeSkill`）、Lead 做勋章模板全量盘点（路线图）与活动任务调研收口，第四个 teammate 独立 QA3。
+
+**数据与判据**：
+
+| 项 | 权威依据 | 结论 |
+| --- | --- | --- |
+| `TotalSimpleTokenCount` / `PassStageKilledTotal` 语义 | `medal_table.MedalPerData.GetMethod` 官方文案 + 客户端 `data_buff_templates.json` 的 `LogExtraBattleInfo._key` | 累计触发战场统计 / 累计击杀；param[3] 是**排除**关清单 |
+| 累计型目标位 | 真实官服档 `val[0][1]` vs 当前包 param（37side_10=100/75、40side_10=15/10、38side_07=200/150） | 目标位**首次写入时冻结**，已达成条目不得回写 |
+| 技能档位门槛 | `character_table.AllSkillLvlup.UnlockCond`（5/6/7 级各 506 条 PHASE_1；2/3/4 无；无 PHASE_2） | E0 封顶 4 级；参考实现「7 级需精二」注释与数据不符 |
+| 勋章模板总盘 | `medal_table.MedalList` 1679 枚 / 175 模板 | 支持 37 模板覆盖 1281 枚（76.3%）；剩余 136 模板 318 枚 + 空模板 80 枚 |
+
+**实现**：
+
+| 切片 | 文件 | 改动 |
+| --- | --- | --- |
+| 117 | `crates/dtnext-rules/src/medal_progress.rs` | `counter_key` 两个累计键、`CUMULATIVE_BATTLE_TEMPLATES`、`saved_target`/`saved_progress`/`cumulative_battle_delta`/`stage_spec_activity`、`BattleMedalOutcome`、`record_battle_stats` 累计记账、`apply_battle_counters`/`apply_battle_medal_vals` |
+| 117 | `crates/dtnext-rules/src/battle.rs` | `StandardBattleFinishOutcome` 增 `medal_counters`/`medal_vals` |
+| 117 | `crates/dtnext-shard/src/lib.rs` | WAL op 210 payload 扩为 `{medalIds,counters,vals}`；5 处 battleFinish 传新字段；重放顺序 counters→vals→fts |
+| 118 | `crates/dtnext-rules/src/char_ops.rs` | `upgrade_skill` 扣材料前校验目标档位的 `PHASE` 前置 |
+
+**验证**：117 实现者 46 项 + QA3 独立复核；118 实现者 49 项（11 个冷启动实例 / 11 份种子）+ QA3 复核。`cargo build --workspace --all-targets` 0 warning、release 构建通过、contract `-Check` 310/348/309/348 不变。
+
+**教训**：
+
+1. **「目标值推导不明」要对着官服存档逐值看，而不是猜规则**：`val[0][1]` 与当前包 param 的 7 处差异（100/75、15/10、200/150…）直接揭示了「首次写入冻结」这条规则；沿用旧 val 才不会把老玩家已达成章的目标改掉。
+2. **WAL 扩字段要先把旧 payload 当合法输入**：op 210 从 `{medalIds}` 扩到三字段，重放侧对缺字段一律按空处理，旧 WAL 才能无损重放。
+3. **累计量键要去重**：同活动同统计键会被多枚勋章共用，`seen` 集合保证一场战斗只 bump 一次，否则同一场会按勋章枚数翻倍。
+4. **条件链不只看读侧**：`upgradeSkill` 这类「按干员状态设闸」的写路由此前从未对拍，精英化前置缺失让 E0 一路升到 7 级；把「读侧解锁 + 写侧前置」一起纳入矩阵才发现。
+5. **数据与参考实现冲突时以数据为准**：参考实现注释写「7 级需精二」，内容包 5/6/7 级只要求 PHASE_1，按数据实现。

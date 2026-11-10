@@ -31,6 +31,13 @@
 | /medal/rewardMedal | 内容包 medal_table.MedalList；参考 medal.ts:102-149 | crates/dtnext-rules/src/medal.rs:67-117；crates/dtnext-shard/src/lib.rs:18035-18068 | OK | 未完成/未知勋章/未知组/RTS 已领一律空发；领取生效后推 medalFinish（**推送缺失已修**，细节 3）。 |
 | /medal/setCustomData | 参考 medal.ts:89-92；存档 PlayerMedalCustom 形状 | crates/dtnext-rules/src/medal.rs:158-186 | OK | 写 custom.currentIndex + customs[index]；index 校验 1..999、布局按 normalizeMedalCustomLayout 归一化，非法输入不回写坏形状。 |
 
+### 0) ACTIVITY 任务桶：领取语义与后续（第一百二十九切片调研，未改代码）
+
+- 现状：`confirm_data_only_mission` 对 `activity_table.MissionData` 的活动任务**盲发**——只要 id 在表里就发 `Rewards` 并置 `ACTIVITY.<id>.state=3`，不校验进度、不要求存档里有条目（第一百零八切片的兜底，用于让活动任务「至少能领」）。
+- 官方证据（本切片调研，详见 `docs/research/activity-mission-spec.md`）：① 真实官服存档 `mission.missions.ACTIVITY` 为 0 条、`activity` 分区也没有 ARK_HUB/act53side 子树 ⇒ 官方**不在登录/syncData 播种** ACTIVITY；② 二手抓包（原始包已不可复核，证据级=文档引用）显示 `/activity/arkhub/syncInfo` 的 delta 带 `1arkhubActivity_*` 进度 ⇒ 官方按活动懒维护并下发进度；③ 客户端 `ActivityMissionCheckRequest` 只带 `{missionIds, activityId}`，任务定义来自客户端热更表、不上报进度 ⇒ 进度只能服务端维护。
+- 后续两期方案（写入 spec）：Phase 1「不播种 + 领取收紧为有 entry 且进度满才发 + 补 `/activity/confirmActivityMission(List/Group)` 三端点」；Phase 2「活动族首个路由懒播种（`MissionGroup.MissionIds`，窗口 `BasicInfo.StartTime..RewardEndTime`）+ 事件/存档回算推进」。
+- 本仓决策：**暂不动盲发**。原因：Phase 1 的领取收紧会移除现有唯一能领到活动任务的通道（本仓没有活动进度），必须与 Phase 2 的播种/推进一起落地才有意义；而 Phase 1 的「补三端点」与当前「对齐前不新增端点」的目标冲突。已作为已知偏差记录，排在活动族端点落地之后。
+- 不照搬参考实现的理由：DoctorateTs 登录时对全部活动全量播种，冻结 `1760000000` 会一次放出 115 条（`act3mainss` 9 + `act1vhalfidle` 106），其中 106 条属未实现活动，会变成「白送奖励 + 死条目」。
 ## 细节（BUG / 已修）
 
 ### 1) 活动任务 / 特勤干员任务无兜底领取（MISSING → 已修）
@@ -98,7 +105,7 @@
   `PassStageWithSimpleTokenCountMore` 16、`PassStageWithSimpleTokenCountLess` 21、`PassStageWithSimpleTokenCountMax` 2（89 枚，官服存档已达成 51）。
   这些章的条件只出现在解密战报里，`evaluate_progress` 返回 `None`，同步回算永远不点亮。
 - 达成型 vs 累计型判据（看官服存档形状，不看参考实现）：89 枚已达成样本全部 `val=[]` 只有 `fts`（无进度条的即时章）⇒ 单场达成型；
-  而 `TotalSimpleTokenCount` 27、`PassStageKilledTotal` 5 等累计型样本 `val` 非空且目标值不等于 `unlockParam`（如 param 48 → `[[80,80]]`、param 75 → `[[47,100]]`），目标推导不明，本轮不做。
+  而 `TotalSimpleTokenCount` 27、`PassStageKilledTotal` 5 等累计型样本 `val` 非空且目标值不等于 `unlockParam`（如 param 48 → `[[80,80]]`、param 75 → `[[47,100]]`），目标推导不明，本轮不做（第一百二十九切片已派切片 W 专项推导；全部未支持模板的盘点见 `docs/research/medal-template-roadmap.md`）。
 - 口径（载荷取参考 DoctorateTs `medal/handlers/stage.ts`、`stage-stats.ts`，语义按官服描述校正）：
   - 通用前置：本场 `completeState >= param[0]` 且 `stageId == param[1]`。
   - `PassStageKilled` / `PassStageKilledLess`：`param[2]` 是分号分隔的 enemyId 清单、`param[3]` 是阈值；`enemyStats` 里 `Key.enemyId` 命中求和 ≥ / ≤ 阈值。
@@ -121,13 +128,20 @@
 - 验证：18 项断言全绿（首同步两字段同时写为冻结时间、二次同步稳定、换冻结时间重启后两字段推进、kill -9 后持久、stderr 0）；syncData p50 21.9 / p95 25.4ms。
 - 顺带结论：`ACTIVITY` 桶不需要播种（真实存档 0 条），此前把它记作「遗留」是误判，已在细节 4 注明。
 
+### 8) 勋章累计型模板族 2 族 32 枚（第一百一十七切片）
+
+- 现象：`TotalSimpleTokenCount` 27 枚、`PassStageKilledTotal` 5 枚在 `medal_progress` 里没有任何分支，同步回算永远不点亮；审计此前判「目标推导不明」——官服存档里这两族 `val` 非空，且 `val[0][1]`（目标）不等于当前内容包 `unlockParam`（如现包 48 → 存档 `[[80,80]]`、现包 75 → 存档 `[[47,100]]`）。
+- 语义（内容包文案 + 客户端数据为准）：`medal_table.MedalPerData.GetMethod` 写明 `TotalSimpleTokenCount` = 活动期间累计触发某战场统计 N 次（param `[活动, 统计键, 目标, 排除关卡清单]`）、`PassStageKilledTotal` = 累计击杀清单内敌人 N 个（param `[通关门槛, 计入关卡清单, 敌人清单, 目标]`）；客户端 `data_buff_templates.json` 的 `LogExtraBattleInfo._key` 证实统计键来自战报 `extraBattleInfo`（不是物品事件）。
+- 目标位规则（对拍官服档得出）：官服**首次写条目时冻结当时包里的 target**（真实档 `37side_10`=100 而现包 75、`40side_10/105`=15/30 而现包 10/20、`38side_07`=200 而现包 150）⇒ 已达成条目必须沿用 `val[0][1]`，新条目才用当前包参数；达成时 `val=[[progress,target]]` 不夹到目标（官服存在 66/30 这类超额样本）。
+- 修法：战斗结算时把「本场增量」记账到 `dnExt.medal.counters.<key>`（key = 模板|活动|统计键，同活动同统计键共享累计量），刷新时用「存档基线 + 计数器」判 crosses；`BattleMedalOutcome{achieved,counters,vals}`；WAL op 210 payload 扩为 `{medalIds,counters,vals}`，重放顺序 counters→vals→fts（旧 WAL 缺字段按空处理）。
+- 验证：真实档 32 枚与官服档 `val/fts/rts` 零差异；累计 19→20 跨目标、失败不计数、排除关不计数、演习不累计、kill -9 后由 WAL 恢复计数器不翻倍（46 项断言全绿）。
+- 已知边界（QA3 复核记录）：① 同 counter key 的多枚勋章共享同一份基线/计数器（`40side_10`/`40side_105` 删一留一后打 10 次得 `[[19,10]]`）——这是内容包设计的共享统计键语义，非缺陷；② `30side_09` 排除项 `act30sre_tr01` 在当前内容包 `stage_table` 不存在（数据笔误，无实际影响）；③ 累计达成不单独推 `medalFinish`（只走 delta，见本文件遗留第 3 条）。
+- 覆盖变化：引擎模板 35 → **37**，覆盖勋章 1249 → **1281**；剩余未支持 136 模板 318 枚 + 空模板 80 枚（族清单与建议顺序见 `docs/research/medal-template-roadmap.md`）。
 ## 遗留 / 未验证
 
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
    当前已按内容包数据 + 参考语义实现（ACTIVITY 桶仍保持「按需创建」，官方初始为空，见切片108）。
-2. **活动任务完成度**：兜底领取与参考实现一致，不校验进度（只防重复），即客户端传未完成任务 id 也会发奖。官方服务端应校验 
-   `mission.missions.ACTIVITY.<id>.progress`，但参考实现与抓包都未体现该字段；按「先对齐参考语义」保留，风险记在此处。
-3. **medalFinish 推送时机**：只在 rewardMedal 领取生效时推；勋章进度达成（fts 点亮）时是否也推 medalFinish（参考 medal.ts:214 在 `_settleCollectionMedals` 推）
-   尚未在 `medal_progress` 回算里实现，未做真机确认。
+2. **活动任务完成度**：兜底领取与参考实现一致，不校验进度（只防重复），即客户端传未完成任务 id 也会发奖。第一百二十九切片已调研（见「细节 0」与 `docs/research/activity-mission-spec.md`）：官方按活动懒维护进度、本仓缺播种与推进通道，收紧领取必须与 Phase 2 一起落地，故暂不动，风险保持。
+3. **medalFinish 推送时机**：第一百一十六切片已补「首次达成」推送，但口径收紧为「只有带 `MedalRewardGroup` 的勋章」（内容包 1679 枚仅 2 枚）；且官服在完成事件瞬间推、本仓在下次 `syncData` 回算时补推，battleFinish 路径不推，时机差未真机对照。
 4. `/medal/setCustomData` 的 index 校验（1..999 数字串）严于参考实现（直接存）；客户端正常只发已存在索引，未见反例。
