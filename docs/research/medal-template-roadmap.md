@@ -8,10 +8,10 @@
 | --- | --- |
 | 勋章总数 | 1679 |
 | 不同 `Template` | 175 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | 37（第一百一十七切片 +2） |
-| 已支持模板覆盖的勋章 | **1281（76.3%）** |
-| 未支持：有 `Template` 的勋章 | 318（136 个模板） |
-| 未支持：`Template` 为空的勋章 | **80**（`medal_activity_*_01` 一类活动纪念章） |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | 55（第一百一十七 +2、第一百一十九 +14、第一百二十 +4）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1432（85.3%）**（含集齐章 80） |
+| 未支持：有 `Template` 的勋章 | **167（118 个模板）** |
+| `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
 
 已达成样本数（真实存档）是「能否对拍」的强信号：某族有已达成样本，就有 oracle 可校准；全 0 则只能靠参考实现/官服 Lua 与字段语义推断。
 
@@ -21,21 +21,21 @@
 | --- | --- | --- | --- | --- |
 | 活动/沙盒/联机（`Act*` / `Activity*`） | 120 | 40 | `ActMultiV3StageStar` 6、`GainSixStarGroupPoint` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算 |
 | 肉鸽/沙盒（`Rlv2*` / `Sbv2*` / `Sbv3*`） | 89 | 53 | `Rlv2EndingWithModeGrade` 10、`Rlv2EndingCollect` 6、`Rlv2PassZone` 6、`Rlv2Recruit` 6 … | **阻塞**：rlv2（37 端）/roguelike 端点未实现，存档里没有本仓写入的分区；先用官服档对拍收益低（本仓玩家不会有进度） |
-| `Template` 为空（活动纪念章） | 80 | 17 | `medal_activity_12side_01` 等 | 无模板 ⇒ 官方是「活动达成即发」：由活动结算/领奖事件点亮，`val=[]` 只有 `fts`；需要活动→勋章映射规则（目前未找到表内字段） |
-| 单场战斗统计（`PassStageWith*` / `PassStoryStageSome`） | 45 | 26 | `PassStageWithBossRush` 6、`PassStageWithTrapSurvived` 5、`PassStageWithCutTree` 4、`PassStageWithActiveLess` 4 … | **可做**：与第一百一十一（89 枚）同源，扩展 `BattleMedalStats`（boss 护盾/trap 存活/部署数/词条/塔/达标差分等） |
-| 危机合约 V1 残余（`Crisis*`） | 41 | 7 | `CrisisStageScoreBeforeTime` 12、`CrisisTempClearSome` 12、`CrisisUseAssist` 12、`CrisisV2UseAssist` 5 | **可做一部分**：分数类可从 `crisis` 分区回算（season/level/score/deadline 参数齐全）；`*UseAssist` 需战斗助战标记（属事件计数器） |
-| 复刻轮换 `RecalRuneStageScoreSome` | 16 | 0 | 同族 16 枚 | **可做**：`recalRune` 端点已实现，参数 `season|level|score`，参照 `CrisisStageScoreSome` 语义；官服档 0 样本 ⇒ 需自造种子验证 |
+| `Template` 为空（集齐章） | 0 | 17 | — | **已完成（第一百二十一 切片）**：这 80 枚与内容包 `PreMedalIdList` 非空集合 1:1 重合（不是活动映射）；官方在前置章全部达成事件时结算（fts 与最后前置章 fts 逐秒相等，17/17），登录不回溯（`stage_complete_02` 至今 fts=-1） |
+| 单场战斗统计（`PassStageWith*` / `PassStoryStageSome`） | 6 | 2 | `PassStageWithReedResidue` 3、`PassStageWithDeadInLess` 2、`PassStageWithoutBossShield` 1 | 第一百一十九切片已实现 **39/45 枚（14 模板）**；剩余 3 模板 6 枚跳过——参考实现是占位、无战报统计键 wire 证据（DeadInLess 真实档已达成 2 枚保持原状） |
+| 危机合约 V1 残余（`Crisis*`） | 29 | 7 | `CrisisTempClearSome` 12、`CrisisUseAssist` 12、`CrisisV2UseAssist` 5 | 第一百二十切片已实现 `CrisisStageScoreBeforeTime` 12（`permanent.point>=18` 且同步时刻 ≤ deadline）；`CrisisTempClearSome` 无源（依赖「当日 taskList 全部领取」事件，本仓不写 dailyTask）；`*UseAssist` 需战斗助战标记 |
+| 复刻轮换 `RecalRuneStageScoreSome` | 0 | 0 | — | **已完成（第一百二十切片）**：读 `recalRune.seasons.<s>.stage.<st>.record`，参数 `[seasonId, stageId, threshold]`；官服档 0 样本，靠自造种子 + 正反例验证 |
 | 角色/杂项 | 6 | 2 | `TotalCheckinCount` 3、`SimpleTokenCountMoreInManyStages` 1、`FullPotentialOverflow` 1、`PermUpgrade` 1 | `TotalSimpleTokenCount` 27 + `PassStageKilledTotal` 5 已在第一百一十七切片实现（见 `docs/audit/mission.md` 细节 8）；`TotalCheckinCount` 可回算（签到累计天数） |
 | 其它 | 1 | 1 | `CampaignsDiamondLimit` 1 | 可按源石消费/活动钻石上限回算，样本已达成 |
 
 ## 3. 建议实现顺序（按「可对拍 + 不阻塞 + 枚数」）
 
 1. ~~切片 W~~ **已完成（第一百一十七切片）**：`TotalSimpleTokenCount` 27 + `PassStageKilledTotal` 5 —— 目标位「首次写入冻结」规则 + 排除关清单 + WAL 记账。
-2. **下一优先：单场战斗统计 45 枚**。`BattleMedalStats` 已有 `enemyStats` / `extraBattleInfo` / `completeState` / `stageId` 的解析与 89 枚的实现范式，扩字段成本低；26 枚有官服样本可对拍。
-3. **危机 V1 分数/清图 24 枚**（`CrisisStageScoreBeforeTime` 12 + `CrisisTempClearSome` 12）：`crisis` 分区已有，`CrisisStageScoreSome` 已建范式；`*UseAssist` 12+5 枚需等战斗事件计数器。
-4. **`RecalRuneStageScoreSome` 16 枚**：`recalRune` 端点已实现，语义可参照危机分数组；官服无样本，全靠自造种子。
-5. `TotalCheckinCount` 3 + `CampaignsDiamondLimit` 1 + `FullPotentialOverflow` 1 等杂项，可顺手做。
-6. **活动 120 枚 / 空模板 80 枚 / rlv2-sbv 89 枚**：等待活动计数器、rlv2 端点或活动→勋章映射证据，暂不计入「可回算」范畴。
+2. ~~单场战斗统计 45 枚~~ **已完成（第一百一十九切片）**：39 枚 / 14 模板落地（真实档 26 枚零差异）；剩 3 模板 6 枚无 wire 证据，见 §2 行。
+3. ~~危机 V1 分数/清图~~ **部分完成（第一百二十切片）**：`CrisisStageScoreBeforeTime` 12 枚已实现；`CrisisTempClearSome` 12 枚无源跳过（见 §2 行）。`*UseAssist` 12+5 枚需等战斗事件计数器。
+4. ~~`RecalRuneStageScoreSome` 16 枚~~ **已完成（第一百二十切片）**。
+5. **部分完成（第一百二十切片）**：`TotalCheckinCount` 3、`CampaignsDiamondLimit` 1 已实现；`FullPotentialOverflow` 1、`PermUpgrade` 1 无数据源，跳过。
+6. **活动 120 枚 / rlv2-sbv 89 枚**：等待活动计数器与 rlv2 端点；~~空模板 80 枚~~ **已完成（第一百二十一 切片）**。
 
 ## 4. 复核命令（可重跑）
 
@@ -47,5 +47,5 @@
 ## 5. 已知不确定性
 
 - 引擎 match 分支里的模板名以内容包字符串为准；`CharSkillCount`/`CharEvolvePhase` 等同时出现在支持列表与「char/misc」中，以代码分支实际语义为准。
-- `<none>` 80 枚没有模板字段，但官服档有 17 枚已达成 ⇒ 官方存在发放入口，只是不在 `medal_table` 的模板机制里；不要用「空模板 = 永不达成」处理。
+- ~~`<none>` 80 枚没有模板字段但官服档有 17 枚已达成~~ → 第一百二十一 切片已解：它们是「集齐章」，由 `PreMedalIdList` + 前置达成事件驱动（证据见 `docs/research/activity-medal-spec.md`）。
 - 未支持模板的 `unlockParam` 聚类未逐条分析，目标值推导必须先做（切片 W 只覆盖累计型两族）。

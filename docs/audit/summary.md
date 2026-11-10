@@ -433,6 +433,31 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 已排查未改（记入 `docs/audit/mission.md`/NOTES）：无条件关不播种、battleStart 不校验 presence、`mainStageProgress` 不推进（`StageType` None）、`finishStoryStage` 不校验 `st_` 前缀、storyreview 无播种；数据侧 `CLIMB_TOWER` 0 条 `UnlockCondition`、`ExtraCondition` 全表空。
 - 风险：拒绝口径 200 空 delta（参考实现抛 400）；WAL 重放路径未覆盖该拒绝；内容包 2/1/1 个技能档位缺 `UnlockCond`（按 0 放行）。
 
+## 四之三十六、第一百一十九切片（单场战斗统计勋章 39 枚 / 14 模板 + WAL 重放顺序缺陷）
+
+- 审计面：medal 判定不变（仍 **147/80/24/10/14 = 275**，未覆盖 35）；本切片补勋章引擎模板覆盖（单场战斗统计族）。
+- 数据判据：14 个模板的 `unlockParam` 形状与判定全部对齐参考实现 `stage.ts` handler；`extraBattleInfo` 复合键按参数子串聚合（与 DoctoratePy `mission.py:380-399` 同口径）；`enemyStats` 精确/宽松两种匹配口径分别实现；`LessDeploy` 是严格 `<`；写档形状按真实档分两类（多数 `[[1,1]]`，LessDeploy 与 DetailDiffCountMore 写 `[]`）。
+- 跳过：3 模板 6 枚（ReedResidue 3、DeadInLess 2、WithoutBossShield 1）——参考实现是占位、无战报统计键 wire 证据；跳过不产生对拍差异。
+- 跨切片缺陷修复：WAL op 210 重放顺序「先 val 后 fts」导致 `entry_done` 判真后 fts 补不回（kill -9 后累计型勋章有进度没点亮），改为 counters→medals（补 fts）→vals，第一百一十七切片两族同时修复。
+- 验证：真实档 26 枚零差异 + 12 模板正反例 + 写档形状 + SIGKILL 恢复（49 项断言全绿）；battleFinish p50 2.88ms / p95 4.43ms。
+- 覆盖：引擎模板 37 → **51**，覆盖 1281 → **1320** 枚（78.6%）；剩余 122 模板 279 枚。
+
+## 四之三十七、第一百二十切片（危机 V1 分数章 / 复刻轮换 / 签到累计 / 战役消费 32 枚）
+
+- 审计面：medal 判定不变（仍 **147/80/24/10/14 = 275**）；本切片补勋章引擎模板覆盖 4 个族。
+- 判据：`CrisisStageScoreBeforeTime` 用 `point≥18` + 同步时刻 ≤ deadline（不用 pointList 领奖时间）；`RecalRuneStageScoreSome` 读 recalRune record；`TotalCheckinCount` 取 `max(showCount, 冻结基线+计数器)`；`CampaignsDiamondLimit` 需分区+参战记录+`campaignTotalFee>=1800`。跳过 `CrisisTempClearSome` 12（依赖本仓不写的事件）与 2 枚无源章。
+- 验证：真实档 32 枚零差异、危机/复刻/战役三态、签到双计防护与 SIGKILL 重放（30 项断言全绿）。
+- 重要偏差：当前 HEAD 回算真实档会补亮 16 枚官服未点亮章（`PassStageSome` 14 + `CharPotential` 1 + `JoinGameDays` 1 + `stage_complete_02`），说明「回算=官方」不成立，后续需逐族对拍。
+- 覆盖：引擎模板 51 → **55**，覆盖 1320 → **1352** 枚（80.5%）。
+
+## 四之三十八、第一百二十一 切片（集齐章 `PreMedalIdList` 事件驱动）
+
+- 审计面：medal 判定不变（仍 **147/80/24/10/14 = 275**）；本切片补「空 `Template` 80 枚」通路。
+- 证据：空 `Template` 集合 == `PreMedalIdList` 非空集合（80/80 重合）；官服 17 枚已达成章的 `fts` 与最后前置章 `fts` 逐秒相等，`stage_complete_02` 至今未达成 ⇒ 事件驱动、登录不回溯；客户端无发章入口。
+- 修法：`refresh_medals` 记录本轮首次点亮集合，第二轮逐枚门控「任一前置章本轮首次点亮」；修掉原实现每次 syncData 补建 `stage_complete_02` 的偏差。
+- 验证：真实档 80 枚逐键对拍一致 + relight 同轮点亮 + 稳定/重启/缺前置不点亮（26 项断言全绿）。
+- 覆盖：1352 → **1432** 枚（85.3%）；剩余 118 模板 167 枚（活动 120、rlv2/sbv 89 中的剩余部分等）。
+
 ## 五、未覆盖路由（35 条，下一轮审计）
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。

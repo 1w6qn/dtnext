@@ -1605,6 +1605,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
+> **第一百二十一 切片（集齐章事件驱动：`PreMedalIdList` 空 `Template` 80 枚）**
+>
+> 这 80 枚不是「活动纪念章」而是「集齐章」：内容包 `PreMedalIdList` 非空集合与空 `Template` 集合 1:1 重合。官服在「前置章全部达成的那个事件」结算（17 枚已达成章的 `fts` 与最后前置章 `fts` 逐秒相等），登录不回补（`stage_complete_02` 至今未达成可证）。实现上 `refresh_medals` 维护本轮首次点亮集合 `newly_finished`，第二轮逐枚门控「该章任一前置章在本轮首次点亮」才写 `fts=now`/`val=[]`；原实现的「每轮无条件重跑第二轮」会让真实档首次登录多出 `stage_complete_02`。
+>
+> **第一百二十切片（危机 V1 分数章 / 复刻轮换分数章 / 累计签到章 / 战役消费章 32 枚）**
+>
+> 四条判定与各自的数据源：`CrisisStageScoreBeforeTime` 读 `crisis.permanent.point`（赛季历史最高单场风险）并要求**同步时刻** ≤ `param[3]` deadline（参考实现在事件时刻比较；不用 `pointList` 领奖时间，实测它晚于勋章 `fts`）；`RecalRuneStageScoreSome` 参数 `[seasonId, stageId, threshold]` 读 `recalRune...record`；`TotalCheckinCount` 进度取 `max(showCount, 冻结基线 + 签到事件计数)`（签到成功与 WAL 重放各 bump 一次）；`CampaignsDiamondLimit` 要求分区存在 + 参战记录 + `campaignTotalFee>=1800`。跳过 `CrisisTempClearSome` 12 枚（依赖本仓不写的 dailyTask 事件）与 `FullPotentialOverflow`/`PermUpgrade` 各 1 枚（无数据源）。
+>
+> **第一百一十九切片（单场战斗统计勋章族 39 枚 / 14 模板 + WAL 重放顺序缺陷）**
+>
+> 勋章引擎新增 14 个模板分支，全部从战报 `BattleData` 回算：`completeState` 门槛（`gate=param[0].max(2)`）、`extraBattleInfo` 复合键（`"DETAILED,<key>,..."` 按参数子串聚合，与 DoctoratePy `mission.py:380-399` 同口径）、`enemyStats` 的 `{Key:{enemyId,counterType},Value:N}` 行匹配（EnemyActiveLess 精确匹配、KillSurvive 只看 enemyId）。`PassStageWithActiveTotal` 是跨关累计型，进度记入 `dnExt.medal.counters`。写档形状按真实档实测：多数模板 `val=[[1,1]]`，LessDeploy 与 DetailDiffCountMore 写 `val=[]`；`LessDeploy` 的判定是严格 `<`。
+>
+> 同时修掉一个跨切片缺陷：WAL op 210 重放顺序原为「先写 val 再补 fts」，`entry_done` 判真后 fts 永远补不回（kill -9 后「有进度没点亮」）；重放改为 counters→medals（补 fts）→vals，第一百一十七切片的两族同时受益。真实官服档 26 枚已达成样本 `val/fts/rts` 零差异。
+>
 > **第一百一十五切片（社交限额与助战校验：好友 115 / 每日申请 100 / 星标 5 / 助战 3 槽）**
 >
 > 社交族此前只校验冷却与干员实例存在，限额全在客户端：好友数无上限、每日申请无上限、助战可塞 9 个甚至重复高星。内容包 `gamedata_const` 给出 `BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`；其中**助战可设置槽位数 = `FriendAssistRarityLimit` 长度 = 3**，`MaxSquadAssistDisplayNum=9` 只是助战选择界面展示的提供者数（客户端 `FriendAssistState.cs:99-138` 按槽下标读该数组并本地拦截）。

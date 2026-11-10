@@ -137,6 +137,31 @@
 - 验证：真实档 32 枚与官服档 `val/fts/rts` 零差异；累计 19→20 跨目标、失败不计数、排除关不计数、演习不累计、kill -9 后由 WAL 恢复计数器不翻倍（46 项断言全绿）。
 - 已知边界（QA3 复核记录）：① 同 counter key 的多枚勋章共享同一份基线/计数器（`40side_10`/`40side_105` 删一留一后打 10 次得 `[[19,10]]`）——这是内容包设计的共享统计键语义，非缺陷；② `30side_09` 排除项 `act30sre_tr01` 在当前内容包 `stage_table` 不存在（数据笔误，无实际影响）；③ 累计达成不单独推 `medalFinish`（只走 delta，见本文件遗留第 3 条）。
 - 覆盖变化：引擎模板 35 → **37**，覆盖勋章 1249 → **1281**；剩余未支持 136 模板 318 枚 + 空模板 80 枚（族清单与建议顺序见 `docs/research/medal-template-roadmap.md`）。
+### 9) 勋章单场战斗统计模板族 39 枚 / 14 模板（第一百一十九切片）
+
+- 现象：`medal_progress` 只覆盖了 37 个模板，`PassStageWith*` / `PassStoryStageSome` 一族（45 枚）没有任何分支，同步回算永远不点亮；这一族是真「单场战斗统计」——要求在某关打出某战报数值（BossRush、trap 存活数、砍树数、部署数上限、塔、词条、enemyStats 等），与「累计型」不同，进度只看一场。
+- 判据（全部对齐参考实现 `app/game/modules/medal/handlers/stage.ts`）：`completeState>=gate`（`gate=param[0].max(2)`）且 `stage_in_spec` 命中关清单；`extraBattleInfo` 的键是复合键（真实样本 `"DETAILED,<key>,..."`、`"KILL_COUNT,char_4123_ela"`），按「键名含参数子串」聚合（与 DoctoratePy `mission.py:380-399` 同口径）；`enemyStats` 行形状 `{"Key":{enemyId,counterType},"Value":N}`，EnemyActiveLess 精确匹配 (enemyId,counterType) 且缺行按 0，KillSurvive 只看 enemyId；`LessDeploy` 是**严格 `<`**；`PassStageWithActiveTotal` 是跨关累计型（走 `dnExt.medal.counters`）；`PassStoryStageSome` 数关清单内 `dungeon.stages.*.state>=3` 的枚数。
+- 写档形状（真实档实测）：多数模板 `val=[[1,1]]`；`PassStageWithLessDeploy`（3 枚）与 `PassStageWithDetailDiffCountMore`（1 枚）写 `val=[]`——这是内容包/官服的真实形状，不能统一成 `[[1,1]]`。
+- 修法：`record_battle_stats` 里对 12 个达成型模板复用 `battle_template_done`，`PassStageWithActiveTotal` 走 `CUMULATIVE_BATTLE_TEMPLATES`；`battle_template_writes_val` 决定是否写 val；跳过 3 模板 6 枚（`PassStageWithReedResidue` 3、`PassStageWithDeadInLess` 2、`PassStageWithoutBossShield` 1）——参考实现是占位、无战报统计键证据，跳过不产生对拍差异。
+- 顺带修掉跨切片缺陷：WAL op 210 重放顺序原为「先写 val 再补 fts」，`entry_done` 判真后 fts 永远补不回（kill -9 后累计型勋章「有进度没点亮」）；改为 counters→medals（补 fts）→vals，第一百一十七切片两族同样受益。
+- 验证：真实档 26 枚 `val/fts/rts` 零差异、隐藏蛋章 3/5 未达成、25side 剧情章保持达成、12 模板各「反例不达成 + 正例达成 + 写档形状」、ActiveTotal 49→50、SIGKILL 重启 fts/val 恢复且不重复（49 项断言全绿）。
+- 覆盖变化：引擎模板 37 → **51**，覆盖 1281 → **1320** 枚（78.6%）；剩余 122 模板 279 枚（最大两块：活动/沙盒 120 枚、rlv2/sbv 89 枚，均阻塞在未实现端点或活动计数器）。
+### 10) 勋章危机 V1 分数 / 复刻轮换 / 签到累计 / 战役消费 32 枚（第一百二十切片）
+
+- 现象：`CrisisStageScoreBeforeTime`（12）、`RecalRuneStageScoreSome`（16）、`TotalCheckinCount`（3）、`CampaignsDiamondLimit`（1）四族无分支，回算不点亮。
+- 判据与数据源：① `CrisisStageScoreBeforeTime` —— 档案 `crisis.permanent.point` 是该赛季历史最高单场风险，官方在事件时刻用 `now()<=param[3]` 判窗口，回算等价为「point≥18 且同步时刻 ≤ deadline」；**不能**用 `pointList`（领奖时间戳，实测比勋章 `fts` 晚 26~53 秒）。② `RecalRuneStageScoreSome` 参数 `[seasonId, stageId, threshold]`，读 `recalRune.seasons.<season>.stage.<stage>.record`。③ `TotalCheckinCount` 进度 = `max(checkIn.showCount, 冻结基线 + 签到事件计数器)`，签到成功与 WAL 重放各 bump 一次（与切片 119 的 WAL 顺序修复呼应）。④ `CampaignsDiamondLimit` 要求 `campaignsV2` 分区存在 + 参战记录（`instances` 任一 `maxKills>0` 或 `campaignCurrentFee>0`）+ `campaignTotalFee>=1800`。
+- 跳过 14 枚：`CrisisTempClearSome` 12（param 的 `rg1..rg13` 是任务组列表且参考 handler 不使用；真实进度来自「当日 `challenge.taskList` 全部领取」事件，本仓不写 dailyTask、`v1_challenge_reward_task` 从不写 fts ⇒ 事件不可触发）、`FullPotentialOverflow` 1、`PermUpgrade` 1（无数据源）。
+- 验证：真实档 32 枚逐枚 `{val,fts,rts}` 零差异、首同步 delta 无 medal；危机三态、复刻 8/15/0 三档、战役三态、签到 359→360 + 二次不重复 + SIGKILL 重放不双计（30 项断言全绿）。
+- 系统性偏差（重要）：当前 HEAD 回算真实档会补亮 16 枚官服未点亮的章（`PassStageSome` 14 + `CharPotential` 1 + `JoinGameDays` 1 + 集齐章 `stage_complete_02`）。这说明「回算式补算」与官服「事件驱动」在时间/条件上有系统差异，后续切片应逐族对拍而不是假设回算=官方。
+- 覆盖变化：引擎模板 51 → **55**，覆盖 1320 → **1352** 枚（80.5%）。
+### 11) 集齐章（`PreMedalIdList`，空 `Template` 80 枚）事件驱动（第一百二十一 切片）
+
+- 现象：80 枚 `Template` 为空的勋章没有通路；此前审计记作「活动纪念章、需要活动→勋章映射」。调研（`docs/research/activity-medal-spec.md`）证伪：空 `Template` 集合与内容包 `PreMedalIdList` 非空集合 **1:1 重合（80/80）**，与活动表无关（活动表 `medalGroupId`/`ungroupedMedalIds` 只是 UI 分组）。
+- 官方语义：真实档 17 枚已达成章的 `fts` == 「最后一张前置章 fts」（17/17 逐秒相等）；77 组中 16 组全达成 → 16/16 点亮，61 组未全 → 0/61；`stage_complete_02`（前置先达成、章后进表）至今 `fts=-1` ⇒ 只在「前置章达成事件」结算，登录不回溯。客户端无发章请求，属服务端权威副作用，**无阻塞端点**。
+- 修法：`refresh_medals` 维护 `newly_finished: HashSet<String>`（第一轮两处写 `fts` 分支插入），第二轮集齐章逐枚门控 `if !pre.iter().any(|id| newly_finished.contains(id.as_str())) { continue; }`；已达成条目不动。原实现每轮无条件跑第二轮，会导致真实档首次登录补建 `stage_complete_02`（与官服差 1 枚，`docs/perf` 早有记录）。
+- 验证：真实档 80 枚逐键与官服一致（17 达成、`stage_complete_02` null、63 未达成）；删前置章 `fts` 后同轮点亮且 `fts==now`；后续 syncData 逐字节稳定、delta 无 medal；SIGKILL 重启一致、stderr 空（26 项断言全绿）。
+- 覆盖变化：集齐章 80 枚进入可达成通路，覆盖 1352 → **1432** 枚（85.3%）。
+- 已知边界：曾被旧逻辑补发过的存档不回滚（符合官服「已达成不动」）；WAL 重放不补发集齐章（未构造历史 WAL 用例）。
 ## 遗留 / 未验证
 
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
