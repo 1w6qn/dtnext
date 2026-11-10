@@ -2131,6 +2131,26 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 验证（真实存档 + 冻结 1760000000，70 项断言全绿）：真实档 ap 853→988、二买 result:1；SIGKILL 重启后仍 result:1（证明落库而非回种）；ap=0 连买 7 次、第 8 次 1080 > 999 被拦；ap=864 时 864+135=999 恰好允许、865 拒绝；diamond=0 双 400 无副作用。
   - 延迟（release，回环 HTTP，40 次）：buyAp p50 0.58 / p95 1.22ms。
   - 取舍/遗留：溢出时的官方错误码属推断（客户端按钮按阈值禁用，线上难触发）；`BuyApTimeNoLimitFlag=true` 下不再更新 `status.buyApRemainTimes`（响应 delta 也不再带该字段）；`/user/buyAp` 不解析请求体是既有行为。
+- 第一百一十四切片：`status.lastOnlineTs` 随刷新同事务推进 + ACTIVITY 任务桶「无需播种」结论
+  - 动机：审计 `docs/audit/mission.md` 遗留 3「`status.lastOnlineTs` 不更新」——`social_profile.rs` 读该字段给好友列表显示「最后在线」，服务端只在种子/客户端改动时变，导致最后在线恒为旧值；同轮复核遗留 1「ACTIVITY 桶不播种」是否真是缺口。
+  - 判据（官服 Lua + 存档）：`D:/develop/dts-perf-base-r2/lua/server/rules/user/status.lua` 的 `refreshTime` 在**同一事务**里写 `lastRefreshTs` 与 `lastOnlineTs`；参考实现 `timerefresh.lua:155-205` 也用存档内 `lastOnlineTs` 做 60s 节流；真实官服档两字段相等（`1786248546`）⇒ 每次刷新一起推进，不是两个独立时钟。
+  - 实现：`mission.rs` 新增 `LAST_ONLINE_PATH`（`["status","lastOnlineTs"]`），在 `reset_periodic` 的 `last != now` 分支里与 `LAST_REFRESH_PATH` 同事务 `set_i64`；模块头与函数注释同步说明。
+  - 顺带结论（ACTIVITY 不播种）：真实存档 `mission.missions` 桶为 `OPENSERVER:4 / DAILY:29 / WEEKLY:32 / GUIDE:72 / MAIN:82 / ACTIVITY:0 / SUB:262` ⇒ 官方初始状态 ACTIVITY 就是空的，由活动路由按需写入，不需要播种；审计把它记成「MISSING」是误判。
+  - 验证（真实存档种子 + 冻结 1760000000，18 项断言全绿）：A 首同步两字段同写 `1760000000`、任务播种不变；B 同 ts 二次同步两字段稳定；C 换冻结时间（+86400）重启推进到新值且纯 WAL 重放路径一致；D kill -9 后持久、两次 stderr 0 字节。
+  - 延迟（release，回环 HTTP，40 次）：syncData p50 21.9–25.3 / p95 25.4–30.4ms（与切片 109 同量级）。
+- 第一百一十五切片：社交限额与助战校验（好友 115 / 每日申请 100 / 星标 5 / 助战 3 槽稀有度）
+  - 动机：审计 session TOP10 第 9 条与 #37/#38 指「好友上限 115、每日申请 100、助战槽位与稀有度」三项未实现——`social` 族只校验冷却与干员实例存在，任何人都能靠连点把好友列表刷到任意长度，助战也能塞 9 个乃至重复的高星干员。
+  - 判据（内容包数据 > 客户端 wire > 参考实现）：`gamedata_const` 实测 `BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`、`MaxSquadAssistDisplayNum=9`；**助战可设置槽位是 3 不是 9**——官服存档 `social.assistCharList` 恰 3 项且槽 0 = TIER_5、槽 1/2 = TIER_6，与 `[4,-1,-1]` 逐槽吻合；9 是客户端助战选择界面最多展示的提供者数（`FriendAssistState.cs:99-138` 按槽下标读该数组并在本地拦截超稀有度）。
+  - 实现：`dtnext-social` 的 `send_request` 在冷却之后加「每日不同目标数 < 100」（`request_log` 每目标只留一行，按 04:00 日界计今天，同目标当天重发不占额）、`process_request` 在双向加好友前校验**双方**好友数 < 115（超限 400 且申请保留，删好友后可再接受）、`set_star` 上限参数化（net 层传 `MAX_STAR_FRIENDS`）；`social_ops::set_assist_char_list` 校验槽位数（= `FriendAssistRarityLimit` 长度）、逐槽稀有度上限（运行期读包，缺包回退实测值）、重复实例、实例归属；拒绝统一 400 + 中文 msg（该族端点契约无 `result` 字段，与该端点现有错误风格一致）。
+  - 验证（真实存档种子 + 冻结 1760000000，实现者 40 项 + QA2 独立 148 项断言全绿）：A 好友数 114 → 接受第 115 个 200、第 116 个 400 且申请仍在；B 每日第 100 个目标 200、第 101 个 400、04:00 日界两侧、同目标当天重发不占额、冷却 14399 拒 / 14400 放行；C 星标 6 个截断为 5；D 助战槽 0 六星 400、槽 1/2 六星放行、4 槽/10 槽 400、重复/未知实例 400、被拒后 mission 不推进；E SIGKILL 重启后限额与状态保持、被拒助战留 WAL 但重放 warn+skip 不崩、stderr 0 字节。
+  - 延迟（release，回环 HTTP，40 次）：setStarFriendList p50 1.4–1.9 / p95 1.7–2.3ms。
+  - 取舍/遗留：官方拒绝语义是否用业务 `result` 而非 HTTP 400 未能取证（契约无 result 字段）；`friendAddUidLimit` 是「不同目标数」还是「申请次数」按前者实现；发送申请时不拦「对方好友已满」（接受时才拒）；这几个常量仍是编译期硬编码 + 缺包回退，后续可统一收到 `GameConstants`（审计启示第 4 条）。
+- 第一百一十六切片：勋章首次达成的 `medalFinish` 推送（口径收紧到「有奖励组」的勋章）
+  - 动机：审计 mission/medal 遗留项里「勋章达成不推 `medalFinish`」——客户端 `SyncDataResponse : PlayerInitResponse` 确有 `pushMessage` 字段，而服务端 syncData 回算勋章时只写 `fts` 不发提示，勋章点亮在客户端没有即时反馈。
+  - 判据（官服 Lua 推翻「全部首次点亮都推」）：`D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua` 的 `Medal.PushCompleted` 注释写明 `medalFinish` 只写在 `rewardMedal` 里、`rewardMedal` 只被 `onMedalComplete` 在勋章**有 `medalRewardGroup`** 时调用 ⇒ 无奖励组的勋章完成时**不推送**，该函数只推 `rewardPending`；金本三条 syncData 的 `pushMessage` 只有 `serverNotice` 可对照。内容包 `medal_table.MedalList` 1679 枚中 `MedalRewardGroup` 非空仅 **2 枚**（`medal_player_recruitcount_03/_05`），过滤后「推洪水」风险消除。
+  - 实现：`medal_progress.rs` 的 `MedalDef` 加 `has_reward_group`（读 `record.list("MedalRewardGroup").len()>0`），三处「首次写 `fts`」只在带奖励组时把 id 收进 `finished_ids`（是否首次达成不受影响，`finished` 计数仍为全部新达成）；`dtnext-shard` 的 syncData 响应在 `user` 之后、`playerDataDelta` 之前追加 `pushMessage:{medalFinish:{idList}}`，带推送的响应**不写** body 缓存，WAL 重放的 `OP_SYNC_DATA`/`OP_MEDAL_BATTLE_ACHIEVE` 只补状态不重推。
+  - 验证（合成种子 + 冻结 1760000000，实现者 16 项 + QA2 独立 45 项断言全绿）：A 本轮 5 枚达成、`pushMessage` 恰为 `["medal_player_recruitcount_03"]`（无奖励组的 joingame/rc01/rc02 `fts` 已写但不在 idList、未达成的 rc05 不推）；B 同 ts 二次同步静默、响应逐字节稳定；C gzip 与 identity 的 JSON 一致、最小存档无 `pushMessage` 键且缓存命中；D SIGKILL 后 WAL 重放补 5 枚 `fts` 但不重推；E 真实存档不误推、存档文件未被改写。
+  - 取舍/遗留：官服在「完成事件当下」推、本仓在下次 `syncData` 回算时补推（时机差，未真机对照）；战斗结算路径（battleFinish）不推弹窗；带推送的响应不写缓存，断连即丢提示；段位模板章将来若配奖励组会漏推（当前数据无此情况）；`contracts/type-map.json` 的 `SyncDataResponse` 未列基类字段 `pushMessage`（文档缺口，未改契约）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

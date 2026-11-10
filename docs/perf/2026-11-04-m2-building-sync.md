@@ -6188,3 +6188,42 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **冷却记录不是待办事项**：申请冷却表 `request_log` 里仍有记录，不代表对方收件箱还有申请；`requestSendIdList` 必须与收件箱交叉判定并排除已是好友。
 4. **数据驱动的开关要成对消费**：`BuyApTimeNoLimitFlag`（次数）与 `ApBuyThreshold`（上限）必须一起读；只改其一会出现「不限次但能买到 1080 理智」或「卡在 999 但每天只能买 10 次」。
 5. **并行切片要按文件隔离**：S 碰 net/social/contracts/contract-gen，C 只碰一个 rules 文件，QA 只写 tmp/qa；写作用域不重叠才能三条流水线同时跑而无需加锁。
+## 第一百一十四 / 一百一十五 / 一百一十六切片：lastOnlineTs、社交限额、勋章推送（并行）
+
+**动机**：用户要求「多开加速」，本轮把三个互不重叠的审计遗留拆给三条流水线（Lead 做 lastOnlineTs、teammate A 做社交限额、teammate B 做勋章推送），第四个 teammate 独立 QA；Lead 负责裁决证据、跑质量门与写文档。
+
+**数据与判据**：
+
+| 项 | 权威依据 | 结论 |
+| --- | --- | --- |
+| `status.lastOnlineTs` | 官服 Lua `server/rules/user/status.lua` 的 `refreshTime` 同事务写 `lastRefreshTs` + `lastOnlineTs`；真实档两字段相等 `1786248546` | 每次刷新一起推进，不是独立时钟 |
+| ACTIVITY 任务桶 | 真实存档 `mission.missions`：`DAILY 29 / WEEKLY 32 / GUIDE 72 / MAIN 82 / SUB 262 / ACTIVITY 0` | 活动任务由活动路由按需写入，**不需要播种**（审计遗留 1 是误判） |
+| 好友/申请上限 | `gamedata_const` `BaseMaxFriendNum=115` / `FriendAddUidLimit=100` / `RequestSameFriendCd=14400` | 接受时校验双方 115；每日按不同目标 100（04:00 日界） |
+| 助战槽位 | `FriendAssistRarityLimit=[4,-1,-1]`（长度 3）+ 官服档 `assistCharList` 恰 3 项且槽 0=TIER_5、槽 1/2=TIER_6 | 可设置槽位 = **3**，不是 `MaxSquadAssistDisplayNum=9`（那是界面展示数） |
+| `medalFinish` 推送 | 官服 Lua `server/rules/medal.lua` 的 `Medal.PushCompleted`：只写在 `rewardMedal`、只对有 `medalRewardGroup` 的章调用；金本 syncData 的 `pushMessage` 只有 `serverNotice` | 只有带奖励组的章才推（内容包 1679 枚仅 2 枚），不是「全部首次点亮」 |
+
+**实现**：
+
+| 切片 | 文件 | 改动 |
+| --- | --- | --- |
+| 114 | `crates/dtnext-rules/src/mission.rs` | `LAST_ONLINE_PATH`；`reset_periodic` 在 `last != now` 时与 `lastRefreshTs` 同事务写 `lastOnlineTs` |
+| 115 | `crates/dtnext-social/src/lib.rs` | `BASE_MAX_FRIENDS=115` / `FRIEND_ADD_UID_LIMIT=100` / `daily_start`；`send_request` 每日不同目标计数、`process_request` 接受时双方校验、`set_star` 上限参数化 |
+| 115 | `crates/dtnext-rules/src/social_ops.rs` | 助战槽位数=稀有度数组长度、逐槽稀有度运行期读包（缺包回退 `[4,-1,-1]`）、重复/归属校验 |
+| 115 | `crates/dtnext-net/src/server.rs` | `ProcessFriendRequest` Err→400；`SetStarFriendList` 传 `MAX_STAR_FRIENDS` |
+| 116 | `crates/dtnext-rules/src/medal_progress.rs` | `MedalDef.has_reward_group`、`note_finished`：只有带奖励组的章首次写 `fts` 时进推送列表 |
+| 116 | `crates/dtnext-shard/src/lib.rs` | syncData 响应在 `user` 后追加 `pushMessage:{medalFinish:{idList}}`，带推送响应不写 body cache，WAL 重放不重推 |
+
+**验证**（release 构建，真实/合成种子 + 冻结 1760000000）：114 探针 18 项；115 实现者 40 项 + QA2 独立 148 项；116 实现者 16 项 + QA2 独立 45 项；合计 227 项断言全绿（QA2 另跑 `probe_tv` 100 项 / `probe_u` 45 项 / `probe_cooldown` 8 项）。`cargo build --workspace --all-targets` 0 warning、契约 `-Check` 310/348/309/348 不变。
+
+**延迟（release，回环 HTTP，40 次）**：syncData p50 21.9–25.3 / p95 25.4–30.4ms（114 探针）；setStarFriendList p50 1.4–1.9 / p95 1.7–2.3ms。
+
+**教训**：
+
+1. **审计遗留不是需求，官服 Lua 才是**：116 初版按「所有首次点亮的勋章都推」实现，`medal.lua` 的 `PushCompleted` 注释（只推有奖励组的 `rewardPending`）当场推翻；先读官服 Lua 原文再动手，省一轮返工。
+2. **并行要按文件隔离**：三条流分别只碰 `mission.rs`、`social/lib.rs + social_ops.rs + server.rs`、`medal_progress.rs + shard/lib.rs`，QA 只写 `tmp/qa2`；没有任何共享文件需要串行。
+3. **QA 必须能独立重跑**：QA2 自己写了 100/45/8 项探针（不只复跑实现者的），才测出「115 边界第 116 个被拒但申请保留」「助战槽 0 六星 400 而槽 1/2 放行」这类实现者没覆盖的分支。
+4. **时间盒要一句话收紧**：QA2 跑了 50 分钟后明确「只出报告、不扩测、未覆盖就标未覆盖」，才拿到 185 行结论文档；否则会一直扩测。
+5. **已有口径优先复用**：每日限额用 `request_log` 的 ts + 已有 04:00 日界函数，不新增「每日表」——少一个字段就少一条 WAL 重放分支。
+6. **长度≠数量**：`FriendAssistRarityLimit` 长度 3 才是可设置槽位，`MaxSquadAssistDisplayNum=9` 是 UI 展示提供者数；相邻常量必须用官方存档形状逐个交叉验证。
+7. **过滤打在写状态处**：`has_reward_group` 判断放进「首次写 `fts`」而不是「组装响应时」，否则 `finished_ids` 语义会变成「全部新达成」而漏掉过滤意图。
+8. **推送响应不能进缓存**：带 `pushMessage` 的 syncData 响应一旦写 body cache，后续请求会拿到过期提示；缓存键/写入条件要显式带上「本响应是否有推送」。

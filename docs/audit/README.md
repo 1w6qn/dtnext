@@ -49,7 +49,7 @@
 | battle | [battle.md](battle.md) | 76 | 37/27/4/1/7 |
 | economy | [economy.md](economy.md) | 66 | 28/16/10/9/3 |
 | building | [building.md](building.md) | 67 | 47/10/8/0/2 |
-| session | [session.md](session.md) | 58 | 27/28/1/0/2 |
+| session | [session.md](session.md) | 58 | 29/26/1/0/2 |
 | mission | [mission.md](mission.md) | 8 | 8/0/0/0/0 |
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
