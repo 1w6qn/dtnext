@@ -1200,4 +1200,7 @@ pub const OP_CHAR_BUILD_ADDON_START: u16 = 208;
 /// /charBuild/addonStage/battleFinish（标准 finish payload + addon 进度条目）。
 pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
 
+/// 战斗结算新达成的勋章（payload {medalIds:[...]}；重放补写 medal.medals[id].fts）。
+pub const OP_MEDAL_BATTLE_ACHIEVE: u16 = 210;
+
 

@@ -6094,3 +6094,59 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **「单局分数」与「累加分数」要分清**：`scoreSingle` 是各维历史最高（单局），`scoreTotal` 是总分维度列表；`DimScoreTotal` 要「单局六维求和」，用 `scoreTotal` 会随次数膨胀、门槛失效。
 4. **只有达成项才建条目**：勋章引擎既有规则（`progress >= target` 才落 `medal.medals`）必须保住 —— 否则真实存档会在下次同步冒出半程进度，客户端勋章界面会出现「凭空进度」。
 5. **超额进度保留**：参考实现用 max 口径（节点 3 个/目标 1 记 3/1、任务 7/8 记 7/1），我们沿用「只增不减」，与存档里已有的 `[[progress,target]]` 逐字节一致。
+
+## 第一百一十一切片：勋章单场战斗统计族 7 个模板 89 枚（结算时记账）
+
+**动机**：第一百一十切片把「能从存档回算」的模板清到 28 个。内容包 1679 枚勋章共 175 个 `template` 标签，剩余未覆盖里数量最多的整族是**单场战斗统计**：
+`PassStageKilled` 14 / `PassStageKilledLess` 4 / `PassStageWithSimpleCountMore` 17 / `PassStageWithSimpleCountLess` 15 /
+`PassStageWithSimpleTokenCountMore` 16 / `PassStageWithSimpleTokenCountLess` 21 / `PassStageWithSimpleTokenCountMax` 2（89 枚，官服存档已达成 51），进度此前恒 0。
+它们的条件只出现在解密后的战报 `battleData.stats` 里，存档回算不出来，只能在战斗结算时记账。
+
+**数据（勋章表 + 关卡表实测）**：
+
+| 模板 | 枚数 | `unlockParam` 形状 | 判定依据（本场战报） |
+| --- | --- | --- | --- |
+| `PassStageKilled` | 14 | `[gate, stage, "enemy_…;…", need]` | `enemyStats` 中 enemyId 命中求和 ≥ need |
+| `PassStageKilledLess` | 4 | `[gate, stage, "enemy_…;…", limit]` | 同上 ≤ limit（如 19side 限 0） |
+| `PassStageWithSimpleCountMore` | 17 | `[gate, stage, enemyId, counterType, need]` | `(enemyId, counterType)` 求和 ≥ need |
+| `PassStageWithSimpleCountLess` | 15 | `[gate, stage, enemyId, counterType, limit]` | 同上 ≤ limit |
+| `PassStageWithSimpleTokenCountMore` | 16 | `[gate, stage, token, need]` | `extraBattleInfo[token]` ≥ need |
+| `PassStageWithSimpleTokenCountLess` | 21 | `[gate, stage, token, limit]` | 同上 ≤ limit |
+| `PassStageWithSimpleTokenCountMax` | 2 | `[gate, stage, token, need]` | 同上 ≥ need（token 无上限语义） |
+
+**语义与实现**：
+
+| 语义块 | 参考实现（DoctorateTs） | 本仓实现 |
+| --- | --- | --- |
+| 载荷 | `battle.ts:1457-1478 stageStatPayload`：`battleData.stats.enemyStats` + `extraBattleInfo` | `battle.rs battle_stats_payload` 取同一路径，缺省 `[]`/`{}` |
+| 达成型 vs 累计型 | `init ` 目标 1、通关后 `val[0][0]+=1`（`PassStageKilled`）；`…Less` 族写成累计场次 | 官服存档 89 枚已达成 `val=[]` ⇒ 单场达成型，只写 `fts` |
+| `enemyStats` 求和 | `stage-stats.ts enemyStatValue` 按分号 id 列表 + counterType 过滤求和 | `enemy_stat_value`：`Key.enemyId/Key.counterType` 过滤求和 |
+| token 统计 | `tokenStatValue`：`extraBattleInfo` 对象 map，非数值计 1 | `token_stat_value` 同口径 |
+| 记账时机 | 每个 medal handler 在 battle finish 事件里写 `medal.medals` | `record_battle_stats` 在胜利分支写 `{id,val:[],fts:now,rts:-1}`（演习/失败不记） |
+| WAL | 自身持久化 | op **210 `OP_MEDAL_BATTLE_ACHIEVE`**（payload `{medalIds}`），5 个结算 route 各记一条 + 1 个重放臂 |
+
+**验证（真实存档种子 + 冻结 1760000000，435 项断言全绿）**：
+
+| 组 | 内容 |
+| --- | --- |
+| A | `PassStageKilled`：1 次击杀点亮、`val=[]`、`fts>0`；0 击杀不点亮、delta 无该章；同 `battleId` 二次结算 result 1 且 `fts` 不变；stderr 0 |
+| B | 门槛不足（`completeState=2` < gate 3）不点亮；换关不点亮 |
+| C-H | 六族阈值两侧边界：CountMore 3 达成/2 不达成、CountLess 4/5、TokenLess 4/5、TokenMore 4/3、TokenMax 4/3、KilledLess 0/1；counterType 写错不达成 |
+| I | 已达成章（种子 `fts=1234`）再满足条件 → `fts` 仍 1234、delta 不含该章 |
+| J | 3 枚章达成后 kill -9（`snapshot_interval_ms=0`）→ 同 config 重启 → 三枚 `fts` 逐值不变（只可能来自 op 210 重放），两次 stderr 0 |
+| L | 官服真实存档不删章、跑一场无关战斗 → 51 枚已达成数与条目总数不变、每个已存在章 JSON 逐字节不变（不漏造/不改写） |
+
+注：A-L 合计 435 项断言，PERF 段不计入。
+
+**延迟（release，回环 HTTP，40 次）**：battleStart p50 2.03 / p95 2.47ms；battleFinish p50 3.97 / p95 6.29ms。
+
+**教训**：
+
+1. **达成型还是累计型，看官服存档 `val` 的形状**：这 7 族已达成样本一律 `val=[]`（无进度条），而 `TotalSimpleTokenCount` 一类是 `[[80,80]]` 这种有进度的形态。
+   先看形状再定「单场阈值」还是「累计计数」，比读参考实现可靠——参考实现自己就把 `…Less` 读成了累计场次。
+2. **「至多 N」不是「打 N 场」**：`PassStageKilledLess` 的 param 末位是 0/limit，语义是「本场击杀数不超过 N」（0 = 一个都不许杀）；写成累计场次会让 19side 那枚永远点不亮。
+3. **两路统计来源不同，别混用**：`enemyStats` 是数组（`Key.enemyId` + `Key.counterType` 二元键），`extraBattleInfo` 是对象 map（非数值 token 只能按出现 1 次计）；
+   一个模板只用其中一路，混用会把 token 名当 enemyId 查成 0。
+4. **新增记账优先单列 WAL op**：5 个战斗结算 route 若都扩 finish payload，要改 5 个 handler + 2 个重放解析器；单列 op 210 只需 5 行 + 1 个重放臂，
+   且顺序上「先记 finish 再记 medal」，崩溃最多丢勋章、不丢战斗奖励。
+5. **探针别放在自己会 `rmSync` 的目录**：把 `probe.mjs` 放在 `tmp/s111/` 而脚本 `main()` 开头清空 `tmp/s111`，第一次运行就把自己删了（ENOENT）；用例目录要单独一层（`tmp/s111/cases`）。

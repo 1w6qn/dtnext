@@ -17,7 +17,11 @@
 //!   - 家具主题数（BuildingGotFurnitureThemeCount）按「已拥有家具去重 ThemeId 数」回算；
 //!   - 回收站产出次数（BuildingRecycleProductCount）的计数器已就绪，但本仓尚未实现回收站
 //!     （RECYCLE 房间）的生产结算，等该功能落地后由 accrual 调 `record_recycle` 接入；
-//!   - 其余模板（战斗细节、肉鸽、沙盒等）保持存档原值不动，避免误判。
+//!   - 单场战斗统计类章（PassStageKilled / PassStageKilledLess / PassStageWithSimpleCountMore /
+//!     PassStageWithSimpleCountLess / PassStageWithSimpleTokenCountMore / ...Less / ...Max）由战斗
+//!     结算时按解密战报的 stats.enemyStats 与 stats.extraBattleInfo 即时判定（达成型）；存档没有
+//!     这两路统计，所以这里不参与回算；
+//!   - 其余模板（肉鸽、沙盒、累计代币等）保持存档原值不动，避免误判。
 //!
 //! 限时获得类模板（`GotCharsBeforeTime` / `GotItemBeforeTime`）比对「获得时间 ≤ 参数里的截止时间」：
 //! 干员取 `troop.chars[].gainTime`，物品取 `skin.skinTs` / `background.bgs[].unlock` /
@@ -1393,4 +1397,212 @@ pub fn refresh_medals(
         }
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// 单场战斗统计类勋章（PassStage 统计族）
+// ---------------------------------------------------------------------------
+
+/// 单场战斗统计模板：条件在本场满足即点亮（达成型，不累计场次）。
+const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
+    "PassStageKilled",
+    "PassStageKilledLess",
+    "PassStageWithSimpleCountMore",
+    "PassStageWithSimpleCountLess",
+    "PassStageWithSimpleTokenCountMore",
+    "PassStageWithSimpleTokenCountLess",
+    "PassStageWithSimpleTokenCountMax",
+];
+
+/// 一场战斗的统计载荷（解密战报 battleData.stats 的两路计数）。
+pub struct BattleMedalStats<'a> {
+    /// 本场关卡 id（战报结算的关卡）。
+    pub stage_id: &'a str,
+    /// 战报 completeState（3 = 三星通关）。
+    pub complete_state: i64,
+    /// stats.enemyStats：行形如 {"Key":{"enemyId":..,"counterType":..},"Value":N}。
+    pub enemy_stats: &'a Value,
+    /// stats.extraBattleInfo：统计名到计数的对象 map。
+    pub extra_info: &'a Value,
+}
+
+/// 分号分隔的 id/统计名清单（去空白、丢空项）。
+fn split_stat_list(text: &str) -> Vec<String> {
+    text.split(';')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// JSON 数值读数（数字/数字字符串；布尔 true 记 1；其它记 0）。
+fn stat_number(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|value| value as i64))
+            .unwrap_or(0),
+        Some(Value::String(text)) => text.trim().parse::<i64>().unwrap_or(0),
+        Some(Value::Bool(true)) => 1,
+        _ => 0,
+    }
+}
+
+/// enemyStats 里指定敌人（可分号多个，空 = 全部）与计数器类型的计数之和。
+fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &str) -> i64 {
+    let Some(rows) = enemy_stats.as_array() else {
+        return 0;
+    };
+    let mut sum = 0;
+    for row in rows {
+        let key = row.get("Key");
+        let enemy_id = key
+            .and_then(|key| key.get("enemyId"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !enemy_ids.is_empty() && !enemy_ids.iter().any(|want| want == enemy_id) {
+            continue;
+        }
+        if !counter_type.is_empty() {
+            let counter = key
+                .and_then(|key| key.get("counterType"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if counter != counter_type {
+                continue;
+            }
+        }
+        sum += stat_number(row.get("Value")).max(0);
+    }
+    sum
+}
+
+/// extraBattleInfo 里指定统计名（可分号多个）的计数之和；非数值按「出现即 1」计。
+fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
+    let Some(map) = extra_info.as_object() else {
+        return 0;
+    };
+    let mut sum = 0;
+    for name in stat_names {
+        match map.get(name) {
+            None | Some(Value::Null) => {}
+            Some(Value::Number(number)) => {
+                sum += number
+                    .as_i64()
+                    .or_else(|| number.as_f64().map(|value| value as i64))
+                    .unwrap_or(0)
+                    .max(0);
+            }
+            Some(Value::String(text)) => {
+                sum += text
+                    .trim()
+                    .parse::<i64>()
+                    .map(|value| value.max(0))
+                    .unwrap_or(1);
+            }
+            Some(_) => sum += 1,
+        }
+    }
+    sum
+}
+
+/// 参数里的关卡清单（分号分隔）是否包含本场关卡；清单为空视为不限关卡。
+fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
+    let list = split_stat_list(spec);
+    list.is_empty() || list.iter().any(|want| want == stage_id)
+}
+
+/// 单个模板的判定：通关门槛（param[0]）+ 关卡（param[1]）+ 本场统计条件。
+fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalStats<'_>) -> bool {
+    let gate = param_num(param, 0, 2);
+    if stats.complete_state < gate.max(2) {
+        return false;
+    }
+    let stage = param.get(1).map(String::as_str).unwrap_or("");
+    if !stage_in_spec(stage, stats.stage_id) {
+        return false;
+    }
+    match template {
+        "PassStageKilled" | "PassStageKilledLess" => {
+            let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            let value = enemy_stat_value(stats.enemy_stats, &enemies, "");
+            if template.ends_with("Less") {
+                value <= param_num(param, 3, 0).max(0)
+            } else {
+                value >= param_num(param, 3, 1).max(1)
+            }
+        }
+        "PassStageWithSimpleCountMore" | "PassStageWithSimpleCountLess" => {
+            let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            let counter = param.get(3).map(|text| text.trim()).unwrap_or("");
+            let value = enemy_stat_value(stats.enemy_stats, &enemies, counter);
+            if template.ends_with("Less") {
+                value <= param_num(param, 4, 0).max(0)
+            } else {
+                value >= param_num(param, 4, 1).max(1)
+            }
+        }
+        "PassStageWithSimpleTokenCountMore" | "PassStageWithSimpleTokenCountLess" => {
+            let names = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            let value = token_stat_value(stats.extra_info, &names);
+            if template.ends_with("Less") {
+                value <= param_num(param, 3, 0).max(0)
+            } else {
+                value >= param_num(param, 3, 1).max(1)
+            }
+        }
+        "PassStageWithSimpleTokenCountMax" => {
+            let names = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            token_stat_value(stats.extra_info, &names) >= param_num(param, 3, 1).max(1)
+        }
+        _ => false,
+    }
+}
+
+/// 战斗结算后按战报统计点亮单场战斗类勋章，返回本场新达成的勋章 id。
+///
+/// 只处理达成型模板（官方存档里这些章的 val 为空，fts 是达成时间）；已达成的章直接跳过，
+/// 因此重复结算/旧存档不会回退。调用方负责把返回的 id 写进 WAL（重放补写 fts）。
+pub fn record_battle_stats(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    stats: &BattleMedalStats<'_>,
+) -> Result<Vec<String>, RuleError> {
+    let mut achieved = Vec::new();
+    if stats.complete_state < 2 {
+        return Ok(achieved);
+    }
+    let defs = medal_defs(pkg);
+    for def in defs.iter() {
+        if !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
+            continue;
+        }
+        if entry_done(state, &def.id) {
+            continue;
+        }
+        if !battle_template_done(&def.template, &def.params, stats) {
+            continue;
+        }
+        ensure_medal_entry(state, &def.id)?;
+        state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
+        achieved.push(def.id.clone());
+    }
+    Ok(achieved)
+}
+
+/// WAL 重放：按战斗结算记下的勋章 id 补写 fts（已是达成态则跳过，幂等）。
+pub fn apply_battle_medals(
+    state: &mut PlayerState,
+    medal_ids: &[String],
+    now: i64,
+) -> Result<(), RuleError> {
+    for medal_id in medal_ids {
+        if entry_done(state, medal_id) {
+            continue;
+        }
+        ensure_medal_entry(state, medal_id)?;
+        state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+    }
+    Ok(())
 }

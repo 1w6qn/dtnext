@@ -357,6 +357,26 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：39 项断言全绿——A 官服存档 81 枚 done 全对拍 0 差异/0 缺失/0 虚构/0 回退、已达成 `val` 逐字节不变、二次同步稳定；
   B 合成档 present 12 / absent 10、超额进度保留（3/1、7/1）、kill -9 后逐字节稳定；C 删 `crisis`/`crisisV2` 分区后 81 枚不建条目；四组 stderr 均 0 字节；syncData p50 23.31 / p95 26.48ms。
 - 仍未做：`TotalSimpleTokenCount`/`PassStageWithSimpleToken*`/`PassStageKilled` 等依赖战斗过程累积的族（需在结算时记账）；`Rlv2*/Sbv2*/Sbv3*` 肉鸽/沙盒族需要各自分区语义。
+
+## 四之二十八、第一百一十一切片（勋章单场战斗统计族 7 个模板 89 枚）
+
+- 审计面：mission 6 + medal 2 的判定**不变**（仍 **145/82/24/10/14 = 275**，未覆盖 35）；本切片补的是勋章引擎的**模板覆盖与结算记账**，属实现缺口而非路由判定变更。
+  详见 [mission.md](mission.md) 细节 6。
+- 现状：`medal_progress.rs` 在第一百一十切片后覆盖 28 个 `template`；内容包 1679 枚勋章里数量最多的未覆盖族是单场战斗统计——
+  `PassStageKilled` 14 / `PassStageKilledLess` 4 / `PassStageWithSimpleCountMore` 17 / `PassStageWithSimpleCountLess` 15 /
+  `PassStageWithSimpleTokenCountMore` 16 / `PassStageWithSimpleTokenCountLess` 21 / `PassStageWithSimpleTokenCountMax` 2（89 枚，官服存档已达成 51），进度此前恒 0。
+- 判据：89 枚已达成样本全部 `val=[]` 只有 `fts`（无进度条的即时章）⇒ 达成型「本场满足即点亮」——
+  本场 `completeState >= param[0]` 且 `stageId == param[1]`，再比统计量：`PassStageKilled` 是 `enemyStats` 中 `param[2]` 清单求和 ≥ `param[3]`（`…Less` 为 ≤）、
+  `PassStageWithSimpleCountMore/Less` 按 `(enemyId, counterType)` 求和比 `param[4]`、`TokenCountMore/Less` 与 `TokenCountMax` 按 `extraBattleInfo` token 求和比阈值。
+  统计两路来源不同：`enemyStats` 是数组（`Key.enemyId/counterType`）、`extraBattleInfo` 是对象 map（非数值 token 按出现 1 次计）。
+- 与参考实现的分歧：DoctorateTs `stage.ts` 把 `…Less` 族实现成「累计场次、目标 = 最后一个参数」、`CountMore` 也按场次累加；
+  官服 `val=[]` 形状与「完成一次且至多/至少 N」的描述都指向单场阈值，未照抄。`TotalSimpleTokenCount` / `PassStageKilledTotal` 等活动累计型族目标值不等于 `unlockParam`，目标推导不明，本轮不做。
+- 修法：`medal_progress.rs` 新增 `BATTLE_MEDAL_TEMPLATES`、`BattleMedalStats`、`enemy_stat_value`/`token_stat_value`/`stage_in_spec`/`battle_template_done`、
+  `record_battle_stats`（未达成且达标才写 `{id,val:[],fts:now,rts:-1}`，进 delta）与 `apply_battle_medals`（重放幂等补 `fts`）；
+  `battle.rs` 的 `StandardBattleFinishOutcome` 增 `medals`、胜利分支调记账；shard 新增 WAL op **210 `OP_MEDAL_BATTLE_ACHIEVE`**（5 个结算 route 各记一条 + 重放臂），不扩 5 个 finish payload。
+- 验证：真实存档种子 + 冻结 1760000000，435 项断言全绿（击杀/0 击杀、重复 battleId 被拒、门槛与关卡不符、六族阈值两侧、已达成不覆盖、kill -9 靠 op 210 重放恢复、
+  官服存档 51 枚与全部条目逐字节不变、四组 stderr 0）；battleStart p50 2.03 / p95 2.47ms、battleFinish p50 3.97 / p95 6.29ms。
+- 仍未做：`Rlv2`/`Sbv2`/`Sbv3` 肉鸽与沙盒族（需各自分区/局内事件语义）；勋章进度达成（`fts` 点亮）仍不推 `medalFinish`（见 mission.md 遗留 3）。
 ## 五、未覆盖路由（35 条，下一轮审计）
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。

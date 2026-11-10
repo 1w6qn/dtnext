@@ -190,6 +190,8 @@ pub struct StandardBattleFinishOutcome {
     pub squad: Value,
     /// 悖论模拟（干员密录）关卡通关后写入的 troop.addon 进度条目；非手册关卡为 None。
     pub addon: Option<ParadoxAddon>,
+    /// 本场战斗新达成的勋章 id（单场战斗统计类；WAL 重放单独记 op）。
+    pub medals: Vec<String>,
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -1185,6 +1187,20 @@ fn report_fields(report: &Value) -> (String, i64, i64) {
     (battle_id, complete_state, kills)
 }
 
+/// 从解密后的战报里取两路战斗统计（enemyStats 数组 / extraBattleInfo 对象）。
+fn battle_stats_payload(report: &Value) -> (Value, Value) {
+    let stats = report.get("battleData").and_then(|value| value.get("stats"));
+    let enemy_stats = stats
+        .and_then(|value| value.get("enemyStats"))
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    let extra_info = stats
+        .and_then(|value| value.get("extraBattleInfo"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    (enemy_stats, extra_info)
+}
+
 /// /campaignV2/battleFinish：解密战报并按 battleStart 凭证结算。
 pub fn battle_finish(
     state: &mut PlayerState,
@@ -1469,6 +1485,20 @@ pub fn battle_finish(
             },
         )?;
     }
+    // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
+    // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
+    let (enemy_stats, extra_info) = battle_stats_payload(&report);
+    outcome.medals = crate::medal_progress::record_battle_stats(
+        state,
+        package,
+        now,
+        &crate::medal_progress::BattleMedalStats {
+            stage_id: &stage.stage_id,
+            complete_state,
+            enemy_stats: &enemy_stats,
+            extra_info: &extra_info,
+        },
+    )?;
     Ok(outcome)
 }
 

@@ -1566,6 +1566,33 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 验证 39 项断言全绿：A 官服存档（81 枚）done 全对拍 0 差异 / 0 缺失 / 0 虚构 / 0 回退，已达成 `val` 逐字节不变、二次同步稳定；
 > B 合成档 present 12 / absent 10（610 ≥ 600 通过、620 未达、4/7 条词条通过、`pack` 2/8 部分不算）与超额进度保留，kill -9 重启后逐字节稳定；C 删 `crisis`/`crisisV2` 分区后 81 枚不建条目；
 > syncData p50 23.31 / p95 26.48ms。本轮是引擎模板覆盖扩展，路由判定计数不变（参 [summary.md](../audit/summary.md) 四之二十七）。
+> **第一百一十一切片（勋章单场战斗统计族 7 个模板 89 枚：结算时记账）**
+>
+> 第一百一十切片把「能从存档回算」的模板清到 28 个，剩下数量最多的整族是依赖**单场战斗过程**的统计章：
+> `PassStageKilled` 14、`PassStageKilledLess` 4、`PassStageWithSimpleCountMore` 17、`PassStageWithSimpleCountLess` 15、
+> `PassStageWithSimpleTokenCountMore` 16、`PassStageWithSimpleTokenCountLess` 21、`PassStageWithSimpleTokenCountMax` 2（合计 89 枚，官服存档已达成 51）。
+> 它们的条件只出现在解密后的战报 `battleData.stats` 里，存档回算不出来，所以在战斗结算时记账：
+> `syncData` 的 `refresh_medals` 对这些模板的 `evaluate_progress` 返回 `None`，不会覆盖结算写下的 `fts`。
+>
+> 判据以官服存档形状 + 描述为先。89 枚里已达成样本全部 `val=[]`、只有 `fts`（无进度条 ⇒ 达成型），语义是「本场满足条件即点亮」：
+> 先要求本场 `completeState >= param[0]` 且 `stageId == param[1]`，再按模板比统计量——
+> `PassStageKilled` 比 `enemyStats` 中 `param[2]` 列出的 enemyId 求和 ≥ `param[3]`；`PassStageKilledLess` 同构但为 ≤；
+> `PassStageWithSimpleCountMore/Less` 按 `(enemyId, counterType)` 对 `param[2]/param[3]` 求和比 `param[4]`；
+> `TokenCountMore/Less`、`TokenCountMax` 按 `extraBattleInfo` 的 token 名求和比阈值（非数值 token 按出现 1 次计）。
+>
+> 与参考实现的分歧：DoctorateTs `medal/handlers/stage.ts` 把 `…Less` 族实现成「累计场次、目标 = 最后一个参数」，`CountMore` 也按场次累加，
+> 但官服存档里这些章达成后 `val` 为空（没有任何进度条），描述也是「完成一次且至多/至少 N」；照抄会把「至多 4」读成「打 4 场」，因此不照抄。
+>
+> 实现：`crates/dtnext-rules/src/medal_progress.rs` 末尾新增 `BATTLE_MEDAL_TEMPLATES`、`BattleMedalStats{stage_id, complete_state, enemy_stats, extra_info}`、
+> `enemy_stat_value`/`token_stat_value`/`stage_in_spec`/`battle_template_done`、`record_battle_stats`（未达成且达标才写 `{id,val:[],fts:now,rts:-1}`）
+> 与 `apply_battle_medals`（重放幂等补 `fts`）；`battle.rs` 的 `StandardBattleFinishOutcome` 增 `medals`，胜利分支补 `battle_stats_payload` 与记账调用；
+> `crates/dtnext-shard/src/lib.rs` 新增 `log_battle_medals` 与 WAL op 210 `OP_MEDAL_BATTLE_ACHIEVE`（payload `{medalIds}`），5 个战斗结算 route 各记一条、重放臂调 `apply_battle_medals`。
+> 勋章单列 op 而非扩既有 finish payload——否则 5 个 handler × 2 个重放解析器都要改；顺序也保证崩溃最多丢勋章不丢战斗奖励。
+>
+> 验证 435 项断言全绿：A 击杀 1 次即点亮且 `val=[]`、0 击杀不点亮、同 `battleId` 重复结算被拒；B 门槛不足/换关不点亮；
+> C-H 六族阈值两侧边界与 counterType 写错；I 已达成章 `fts` 不被覆盖；J kill -9 重启后三枚章 `fts` 逐值不变（只能来自 op 210 重放）；
+> L 官服存档 51 枚已达成与全部条目逐字节不变；四次运行 stderr 均 0 字节；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
+> 本轮是引擎覆盖扩展，路由判定计数不变（参 [summary.md](../audit/summary.md) 四之二十八）。
 > **第一百零八切片（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）**
 >
 > mission 6 条与 medal 2 条此前属「未覆盖路由」，本轮逐条核对（审计见 `docs/audit/mission.md`）。三条硬缺口：
