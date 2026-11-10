@@ -18,7 +18,7 @@
 //! - 每日/每周刷新（本地 04:00 边界，锚是官方 `status.lastRefreshTs`，对齐参考实现 refreshTime）：
 //!   跨天整桶重建 DAILY 为当前周期的任务组、跨周整桶重建 WEEKLY（全部 WEEKLY 类型任务）
 //!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数与里程碑领取标记，
-//!   并把 lastRefreshTs 推进到 now（客户端可见）；
+//!   并把 lastRefreshTs / lastOnlineTs 一起推进到 now（客户端可见；官方 refreshTime 同一事务写两个字段）；
 //! - SUB 新手任务组按 missionGroup 初始化（首任务 state=2，其余 state=1），
 //!   带 unlockCondition/PreMissionIds 的组在条件满足后解锁；
 //! - 未实现的 template 不做回算（保持存档原值），由后续切片的触发点补推进。
@@ -71,6 +71,9 @@ const WEEKLY_MISSION_TYPE: &str = "WEEKLY";
 const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
 /// 官方周期锚：`status.lastRefreshTs`（秒）。参考实现 refreshTime 以它为日/周/月刷新基准。
 const LAST_REFRESH_PATH: [&str; 2] = ["status", "lastRefreshTs"];
+/// 在线时间戳：官方 refreshTime 在同一次事务里与 lastRefreshTs 一起写（参考实现 timerefresh.lua:155-205），
+/// 社交名片用它显示「最后在线」，本仓此前只写 lastRefreshTs 导致该字段永远是初值。
+const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
 
 /// 任务定义（领取与进度引擎所需的全部字段）。
 #[derive(Debug, Clone, Default)]
@@ -1657,7 +1660,8 @@ fn last_refresh_ts(state: &mut PlayerState) -> i64 {
 
 /// 周期刷新（对齐参考实现 refreshTime）：以 `status.lastRefreshTs` 为锚判定跨天/跨周，
 /// 跨天重建日常任务桶与日常奖励领取标记，跨周重建周常 + 特勤干员周任务桶并清周奖励标记，
-/// 最后把锚点推进到 now（客户端可见，且与买理智额度等其它以该字段判定的逻辑一致）。
+/// 最后把锚点推进到 now（客户端可见，且与买理智额度等其它以该字段判定的逻辑一致），
+/// 并在同一次事务里把 `status.lastOnlineTs` 一并推进（官方 refreshTime 同源，社交名片依赖它）。
 fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     let last = last_refresh_ts(state);
     let day_due = last <= 0 || day_index(last) != day_index(now);
@@ -1681,6 +1685,9 @@ fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<us
     touched += seed_special_operator(state, pkg)?;
     if last != now {
         state.set_i64(&LAST_REFRESH_PATH, now)?;
+        // 官方 refreshTime 同一事务写 lastRefreshTs 与 lastOnlineTs（参考实现 timerefresh.lua:155-205）：
+        // lastOnlineTs 是社交名片的「最后在线」，也用于参考实现的 60s 刷新节流。
+        state.set_i64(&LAST_ONLINE_PATH, now)?;
         touched += 1;
     }
     Ok(touched)
