@@ -15017,13 +15017,21 @@ fn apply_record(
             let Some(package) = package.map(|value| &**value) else {
                 return;
             };
-            if let Err(err) = dtnext_rules::check_in(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay checkIn failed; skipping (original request did not apply)"
-                );
+            match dtnext_rules::check_in(state, package, record.ts) {
+                Ok(outcome) => {
+                    // 与 HTTP 路径同口径：只有真正发出发签到奖励才计入勋章累计。
+                    if !outcome.sign_in.is_empty() {
+                        dtnext_rules::record_checkin(state);
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay checkIn failed; skipping (original request did not apply)"
+                    );
+                }
             }
         }
         OP_TEAM_COLLECTION_REWARD => {
@@ -18282,6 +18290,11 @@ impl PlayerWorker {
             changed = outcome.changed,
             "checkIn"
         );
+        // 勋章 TotalCheckinCount 只统计真实签到成功（subscriber 奖励不算）；
+        // 与 WAL 重放同口径，保证重启后计数不漂移。
+        if !outcome.sign_in.is_empty() {
+            dtnext_rules::record_checkin(&mut self.player);
+        }
         let sign_in = Self::granted_items_json(&outcome.sign_in)?;
         let subscription = Self::granted_items_json(&outcome.subscription)?;
         let part = self.take_delta_part();
