@@ -13,7 +13,7 @@
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 27 | 28 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
-| **合计** | **275** | **145** | **82** | **24** | **10** | **14** |
+| **合计** | **275** | **147** | **80** | **24** | **10** | **14** |
 
 （275 含 4 条跨模块重复判定；未覆盖的 35 条见第五节。）
 
@@ -391,6 +391,31 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 判据：内容包 `gamedata_const` 有 `BuyApTimeNoLimitFlag=true` / `ApBuyThreshold=999` / `OneDiamondAp=135`（PascalCase，slot 68/70/90/134）；PRTS 理智页「最多恢复至 999 点理智，若有溢出 999 点理智的可能性则无法使用」且无每日次数限制。
 - 修法：`user_profile.rs::buy_ap` 先按阈值判溢出（`ap+OneDiamondAp > ApBuyThreshold` ⇒ result:1 空增量、不扣石），flag=true 时跳过每日额度（旧包 false 保留 10 次+跨天惰性重置），源石不足仍 400；#47 零代码改动。
 - 验证：探针 70 项 + QA 复核全绿（真实档 853→988、二买 result:1、kill -9 后仍 result:1、ap=864 恰 999 允许、diamond=0 双 400）；延迟 p50 0.58 / p95 1.22ms。
+
+## 四之三十一、第一百一十四切片（`status.lastOnlineTs` 同事务推进 + ACTIVITY 桶结论）
+
+- 审计面：mission 族遗留 3（`status.lastOnlineTs` 不更新）；遗留 1（ACTIVITY 桶不播种）复核为**误判**并结案。
+- 证据：`D:/develop/dts-perf-base-r2/lua/server/rules/user/status.lua` 的 `refreshTime` 同一事务写 `lastRefreshTs`/`lastOnlineTs`；真实官服档两字段相等 `1786248546`；参考实现 `timerefresh.lua:155-205` 用 `lastOnlineTs` 做 60s 节流。ACTIVITY 桶在真实存档为 0 条（DAILY 29/WEEKLY 32/GUIDE 72/MAIN 82/SUB 262），活动任务由活动路由按需写入。
+- 修法：`mission.rs` 的 `reset_periodic` 在 `last != now` 分支里与 `lastRefreshTs` 同事务写 `lastOnlineTs`。
+- 验证：18 项断言（首同步同写、二次同步稳定、换冻结时间重启推进、kill -9 持久、stderr 0 字节）。
+- 计数：mission 面仍 `8/0/0/0/0`；总览合计 **145/82/24/10/14 = 275**（不变）。
+
+## 四之三十二、第一百一十五切片（社交限额与助战校验：好友 115 / 每日申请 100 / 星标 5 / 助战 3 槽）
+
+- 审计面：session #37 `/social/sendFriendRequest` WEAK→OK、#38 `/social/setAssistCharList` WEAK→OK、#34 `/social/processFriendRequest` 补「接受时校验双方好友数上限」；social 族 `6/7/0/0/0` → **8/5/0/0/0**。
+- 证据：`gamedata_const` 实测 `BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`；**助战可设置槽位 = 3 不是 9**（官服存档 `assistCharList` 恰 3 项、槽 0 = TIER_5、槽 1/2 = TIER_6 与 `[4,-1,-1]` 逐槽吻合）；`MaxSquadAssistDisplayNum=9` 是客户端 `FriendAssistState.cs:99-138` 展示的提供者数上限。
+- 修法：每日申请数按 `request_log` 当日 04:00 日界的不同目标计数（同目标重发不占额）；好友数在接受时校验双方（超限 400、申请保留）；星标上限参数化；助战校验槽位数/逐槽稀有度/重复/归属（缺包回退实测值）；拒绝统一 400 + 中文 msg。
+- 验证：实现者 40 项 + QA2 独立 148 项断言全绿（115/116 边界、100/101 边界、04:00 日界、14400 冷却边界、星标截断、助战 9 组反向用例、SIGKILL 重启持久、WAL 重放 warn+skip）。
+- 计数：session `27/28/1/0/2` → **29/26/1/0/2**；总览合计 **147/80/24/10/14 = 275**（不变）。
+- 遗留：官方拒绝语义是否走业务 `result` 未能取证；`friendAddUidLimit` 精确语义；常量仍编译期硬编码；信用上限 300 未实现。
+
+## 四之三十三、第一百一十六切片（勋章首次达成的 `medalFinish` 推送，口径收紧）
+
+- 审计面：medal 2 条判定不变（仍 **147/80/24/10/14 = 275**）；本切片补的是「勋章达成时的推送」这一实现缺口，并为第一百零八切片已实现的 `rewardMedal` 推送补上达成侧时机。
+- 证据：客户端 `SyncDataResponse : PlayerInitResponse` 有基类字段 `pushMessage`；官方 Lua `D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua` 的 `Medal.PushCompleted` 注释：`medalFinish` 只写在 `rewardMedal` 里、`rewardMedal` 只被 `onMedalComplete` 在勋章**有 `medalRewardGroup`** 时调用 ⇒ 无奖励组的章完成时不推；金本 syncData 的 `pushMessage` 只有 `serverNotice`。
+- 修法：`MedalDef.has_reward_group`（内容包 1679 枚仅 `medal_player_recruitcount_03/_05` 两枚非空），首次写 `fts` 时只把带奖励组的章收进推送列表；syncData 响应追加 `pushMessage:{medalFinish:{idList}}`，带推送响应不写缓存、WAL 重放不重推。
+- 验证：实现者 16 项 + QA2 独立 45 项断言全绿（推送集合/无奖励组不推/gzip 一致/最小存档无键/重放不重推/真实档不误推）。
+- 遗留：推送时机差（官服完成瞬间 vs 本仓下次 syncData）、battleFinish 路径不推、断连丢提示、`type-map.json` 未列 `pushMessage`。
 
 ## 五、未覆盖路由（35 条，下一轮审计）
 

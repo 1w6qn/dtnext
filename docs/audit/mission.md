@@ -72,7 +72,7 @@
   `SoCharMissionGroupInfo` 2 组（当期 `soWeekTask_g_1` 3 条）；`NodeUnlockMissionData` 60 条。
 - 验证：58 项断言全绿（首同步播种/目标多重集、任务板未解锁清桶、同日不重建且只补缺失、跨天换组、跨周重建、链式解锁、kill -9 不重复播种、stderr 0）；
   syncData p50 21.27 / p95 32.00ms。
-- 仍未做：`ACTIVITY` 桶不播种（官方初始为空）；`status.lastOnlineTs` 不随刷新更新。
+- 后续结论（第一百一十四切片）：`ACTIVITY` 桶不播种是**官方行为**——真实官服存档 `mission.missions.ACTIVITY` 就是 0 条，活动任务走 `activity_table.MissionData` 兜底领取（见细节 1），不需要播种；`status.lastOnlineTs` 已改为与 `lastRefreshTs` 在刷新时同事务推进。
 
 ### 5) 勋章模板回算扩展：危机合约族 5 个模板 81 枚（第一百一十切片）
 
@@ -112,6 +112,14 @@
 - 验证：435 项断言全绿（A 击杀点亮 / 0 击杀不点亮 / 同 battleId 重复结算被拒；B 门槛与关卡不符不点亮；C-H 六族阈值两侧边界；I 已达成不覆盖；
   J kill -9 后靠 op 210 重放恢复；L 官服存档 51 枚与全部已有条目逐字节不变；四组 stderr 0）；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
 - 沿用口径：达成型只写 `fts` 不写 `val`（与官服形状一致）、已达成冻结、只补不撤。
+
+### 7) `status.lastOnlineTs` 随刷新推进（第一百一十四切片）
+
+- 现象：服务端只写 `status.lastRefreshTs`，`status.lastOnlineTs` 永远停在种子值；而社交名片（`social_profile.rs:26` 读它）与参考实现的 60s 刷新节流都依赖该字段。
+- 参考语义：DoctorateTs `user/status.ts#refreshTime` 在**同一次事务**里写 `lastRefreshTs` 与 `lastOnlineTs`（timerefresh.lua:155-205：判跨期 → 执行刷新 → 写两个时间戳，节流也用存档内 `lastOnlineTs`，不引内存计时器）。
+- 修法：`mission.rs::reset_periodic` 在推进 `lastRefreshTs` 的同一次写入里一并写 `status.lastOnlineTs = now`（新增 `LAST_ONLINE_PATH`），不改变刷新判定与节流口径。
+- 验证：18 项断言全绿（首同步两字段同时写为冻结时间、二次同步稳定、换冻结时间重启后两字段推进、kill -9 后持久、stderr 0）；syncData p50 21.9 / p95 25.4ms。
+- 顺带结论：`ACTIVITY` 桶不需要播种（真实存档 0 条），此前把它记作「遗留」是误判，已在细节 4 注明。
 
 ## 遗留 / 未验证
 

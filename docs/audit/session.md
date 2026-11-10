@@ -10,11 +10,11 @@
 |---|---|---|---|---|---|---|
 | user | 23 | 9 | 14 | 0 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡校验/月卡订阅已修（第一百零五切片）；buyAp 数据驱动已修（第一百一十三切片） |
 | auth+account | 5 | 3 | 2 | 0 | 0 | server_time 双路由、login/syncData 对齐；syncStatus/PushMessage 待细验 |
-| social | 13 | 6 | 7 | 0 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire 与 getFriendList alias 已修（第一百一十二切片）；FriendData 字段仍缺、无好友上限 115 |
+| social | 13 | 8 | 5 | 0 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire / getFriendList alias（第一百一十二切片）、好友上限 115 / 每日申请 100 / 星标 5 / 助战 3 槽稀有度（第一百一十五切片）已修；FriendData 字段仍缺 |
 | mail+mailCollection | 6 | 5 | 0 | 1 | 0 | 邮件增删领链路数据驱动且 wire 对；收藏室 wire 键经客户端 JsonProperty 证实正确，per-player 解锁无存档落点（DEV 保留） |
 | invite | 4 | 0 | 2 | 0 | 2 | send/process 无跨玩家投递语义（MISSING），列表永不出现 |
 | businessCard/setting/story/captcha/online | 7 | 4 | 3 | 0 | 0 | 名片编辑、低功耗、剧情完成可用；名片查询缺字段、验证码/在线心跳为固定值 |
-| **合计** | **58** | **27** | **28** | **1** | **2** | 无 BUG 级崩溃；问题集中在宽松桩 + 未落存档 + 跨玩家语义缺失 |
+| **合计** | **58** | **29** | **26** | **1** | **2** | 无 BUG 级崩溃；问题集中在宽松桩 + 未落存档 + 跨玩家语义缺失 |
 
 TOP10 修复优先级（路径 + 一句修法）：
 
@@ -26,7 +26,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 6. ~~`/social/getFriendList`（WEAK）~~ **已修（第一百一十二切片）**：`friendAlias` 按请求 `idList` 顺序逐项取、与 `friends` 同序同长；`FriendData` 仍缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team 等字段（WEAK 保留）。
 7. ~~`/user/buyAp`（WEAK）~~ **已修（第一百一十三切片）**：PRTS 理智页核实为最多恢复至 999 点、若溢出则无法使用，且无每日次数限制 → 改由 `BuyApTimeNoLimitFlag`/`ApBuyThreshold` 数据驱动。
 8. `/social/receiveSocialPoint`（WEAK）：`reward` 恒空 `[]`（`dtnext-shard/src/lib.rs:18958`），且 `social.yesterdayReward` 无计算来源，信用经济闭环缺失。
-9. `/social/setAssistCharList`（WEAK）：补 `MaxSquadAssistDisplayNum=9` 槽位与助战稀有度/数量校验。
+9. ~~`/social/setAssistCharList`（WEAK）~~ **已修（第一百一十五切片）**：可设置槽位 = `FriendAssistRarityLimit` 长度 = **3**（不是 9；9 是助战选择界面展示的提供者数），逐槽稀有度上限运行期读包 `[4,-1,-1]`，重复/未知实例 400。
 10. `/user/checkIn` 时间窗（风险）：内容包签到组只到 2026-12（signin100 覆盖 2026-12-01 04:00 ~ 2027-01-01 04:00），2027 起 `current_group` 返回 None → 签到静默不发奖。
 
 ## 路由判定表（58/58）
@@ -66,11 +66,11 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 31 | /social/getFriendList | WEAK | `server.rs:1204-1235`：`friendAlias` 已按请求 `idList` 顺序逐项取、非好友位回空串，`resultIdList` 回显 `idList`（分页/子集不再错位，第一百一十二切片已修）；`FriendData` 仍缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team 等字段 |
 | 32 | /social/getFriendRequestList | WEAK | `server.rs:1254` 回 requestList+resultIdList；2.7.71 无同名 Response 类（仅 Request+ServiceCode），wire 无法证伪，待真机 |
 | 33 | /social/getSortListInfo | WEAK | `server.rs:1412`：type0 在 `social.players`（只在 social 写操作时懒创建，见 dtnext-social/src/lib.rs:97）里精确匹配昵称，只回 {uid,level}；好友/申请两型回全 profile 按 sortKeyList 裁剪，可能缺 lastOnlineTime |
-| 34 | /social/processFriendRequest | OK | 删收件箱条目、action==1 双向加好友、返回 friendNum，与契约 friendNum+delta 一致 |
+| 34 | /social/processFriendRequest | OK | 删收件箱条目、action==1 双向加好友、返回 friendNum，与契约 friendNum+delta 一致；任一方好友数达 115 时拒绝接受（申请保留、删好友后可再接受） |
 | 35 | /social/receiveSocialPoint | WEAK | `social_ops.rs` 读 `social.yesterdayReward{canReceive,assistAmount,comfortAmount}` 累加 `status.socialPoint`；但昨日奖励无任何计算通道（无跨玩家助战/会客室产出），`reward` 恒 `[]`（`lib.rs:18958`），客户端无奖励展示 |
 | 36 | /social/searchPlayer | WEAK | 仅 exact `nickName+nickNumber`、池=SocialStore 出现过的账号（`server.rs:1434`/`2530`），无模糊/分页；friendStatusList 语义未验证 |
-| 37 | /social/sendFriendRequest | WEAK | 冷却 `RequestSameFriendCd=14400` 与内容包一致；但无 `FriendAddUidLimit=100` 每日申请上限、不校验目标存在/拉黑、无好友上限 |
-| 38 | /social/setAssistCharList | WEAK | `social_ops.rs` 只校验 troop.chars 存在，整段写入；不校验 `MaxSquadAssistDisplayNum=9` 槽位与助战稀有度 |
+| 37 | /social/sendFriendRequest | OK | 冷却 `RequestSameFriendCd=14400`（严格 `<`，恰满放行）+ `FriendAddUidLimit=100` 每日不同目标上限（按 `request_log` 当日 04:00 日界计数，同目标当天重复不占额）+ 已好友/已有未处理申请；好友数上限在接受时校验（沿用官方语义，发送不拦对方满） |
+| 38 | /social/setAssistCharList | OK | `social_ops.rs:44-100`：槽位数 = `gamedata_const.FriendAssistRarityLimit` 长度 = 3（缺包回退 `[4,-1,-1]`）、逐槽稀有度上限（槽 0 至 TIER_5）、重复实例、未知实例四类校验；客户端 `FriendAssistState.cs:99-138` 同口径本地拦截 |
 | 39 | /social/setCardShowMedal | OK | `social_ops.rs`：type∈EMPTY/CUSTOM/TEMPLATE，TEMPLATE 用 `medal_table` 展开并过滤已有；delta only |
 | 40 | /social/setFriendAlias | OK | 非好友静默不写；delta only |
 | 41 | /social/setStarFriendList | OK | 覆盖式/仅好友/去重/截断 5（`MaxStarFriendNum=5` 一致）；result+newIdList+delta |
@@ -97,7 +97,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 ### 内容包实测（探针，2026-11-09 跑，数据版本 79.0.0）
 
 - `gamedata_const`：`BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`MaxSquadAssistDisplayNum=9`、`CreditLimit=300`、`UseAssistSocialPt=30`、`ApBuyCost=1`、`ApBuyThreshold=999`、`BuyApTimeNoLimitFlag=true`、`OneDiamondAp=135`、`DiamondToShdRate=180`、`MaxPlayerLevel=120`。
-  → 代码只消费了 `MaxStarFriendNum`(硬编码同值)/`RequestSameFriendCd`(硬编码同值)/`ApBuyCost`/`OneDiamondAp`/`DiamondToShdRate`；**好友上限 115、每日申请 100、信用上限 300、助战 9 槽均未实现**。
+  → 第一百一十五切片后：`BaseMaxFriendNum=115`（接受时校验双方）、`FriendAddUidLimit=100`（每日不同目标）、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`（=3 个可设置助战槽位）均已消费（仍为硬编码常量 + 缺包回退，见「对 Rust 设计的启示」第 4 条）；`MaxSquadAssistDisplayNum=9` 是界面展示提供者数而非槽位；**信用上限 300 仍未实现**。
 - `checkin_table`：Groups 48 个（signin53..signin100，2023-01~2026-12），每组 `Items` 28-31 条（例 signin100 十二月 start=1796068800 end=1798747199 items=31，item0 `{4001,type4,count2000}`）；`CurrentMonthlySubId="mCard_1"`；`MonthlySubItem[mCard_1]` 类 `clz_Torappu_MonthlyDailyBonusGroup`，字段只有 `{GroupId,StartTime,EndTime,Items,ImgId,BackId}`，**没有 `Value` 字段**（第一百零五切片已修：该值类型是 `dict<string, list<...>>`，索引 offset 指向值向量起点，改用 `Package::record_list` 读取后按 `StartTime/EndTime` 选档发 `Items`）。签到组只到 2026-12，2027 起 `current_group` 静默返回 None（风险）。
 - `display_meta_table`：`NameCardV2Data.SkinData=36 / Removable=5 / Fixed=5`（business_card 数据源齐全）；`MailArchiveInfoDict=92`；`PlayerAvatarData.AvatarList=201`（首条 `avatar_ass_01` AvatarType=1=ASSISTANT，DefaultAvatarId=`avatar_def_01`）。
 - `handbook_info_table.TeamMissionList=13`，例 `reward10_1 {PowerId:"glasgow",FavorPoint:200,Item:(furni_team001_victoria_graffiti_01,15,1)}`。
@@ -114,7 +114,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 ### 代码语义要点
 
-- `crates/dtnext-social/src/lib.rs`（291 行）：好友关系/申请/冷却/星标/别名/徽章状态均在 `SocialState.players`，但无好友数上限、无 `FriendAddUidLimit`、`friend_status` 未区分"对方已申请我"（只有 2=好友/1=我已申请/0=其它）。
+- `crates/dtnext-social/src/lib.rs`：好友关系/申请/冷却/星标/别名/徽章状态均在 `SocialState.players`；第一百一十五切片补 `BASE_MAX_FRIENDS=115`（接受时双方校验）、`FRIEND_ADD_UID_LIMIT=100`（按 `request_log` 当日 04:00 日界计不同目标）、星标上限参数化；`friend_status` 仍未区分"对方已申请我"（只有 2=好友/1=我已申请/0=其它）。
 - `crates/dtnext-mail/src/lib.rs`（396 行）：`ensure_user` 首次访问按配置 `mail_seed_file` 生成种子邮件（默认 None → 空邮箱）；`next_mail_id≥1000000`；`meta_list` 含已领/过期，`receive/receive_all` 跳过已领(`receive_at!=-1`)与过期，`remove_all_received` 保留未领且有附件——与官方行为一致。
 - `crates/dtnext-shard/src/lib.rs`：`sync_data_response:16300` 全量 user+空 delta+缓存；`check_in_response:17714`/`team_collection_reward_response:17738`/`finish_story_response:17841` 均 items+delta；`invite_switch_accept:6374`/`invite_process:6409` 回 result0+delta；`receive_social_point_response:18952` reward 固定 `[]`。
 - `crates/dtnext-rules/src/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。
@@ -144,8 +144,8 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 - 邀请 UI：`CommonInvitedRefreshHandler : SortInfoHandler<InvitedRefreshRequest, PlayerEmptyDeltaResponse>`，`GenerateFriendIdList` 从 `PlayerData.instance` 的 `PlayerInviteData` 读 `PlayerInviteInfo{uid,idx,ts,msg[]}`。也就是说刷新只回 delta，列表来自 playerDataDelta——因此服务端必须在 sendInvite/processInvite 时把数据写进双方存档并推 delta，否则 UI 永远空。
 - 名片：`editNameCard` 客户端只认 delta；`getOtherPlayerNameCard` 客户端读 `nameCard:FriendDataWithNameCard`，我们直接塞 social_profile（缺 skinCnt 以外的 FriendData 专有字段），不存在的 uid 由 shard 建空 profile → 200 空卡（官方对不存在玩家一般报错，待真机验证）。
-- 好友申请：`sendFriendRequest` 冷却与 `RequestSameFriendCd=14400` 一致；但官方每日添加受 `FriendAddUidLimit=100`、好友数受 `BaseMaxFriendNum=115` 限制，代码均未实现；`processFriendRequest` 返回 friendNum（好友数）与契约一致。
-- 助战：`setAssistCharList` 只校验实例存在，不校验 9 槽（`MaxSquadAssistDisplayNum`）和稀有度/等级限制；`Format` 允许重复干员。
+- 好友申请：`sendFriendRequest` 冷却 `RequestSameFriendCd=14400`、每日 `FriendAddUidLimit=100`（不同目标）、接受时双方 `BaseMaxFriendNum=115` 已于第一百一十五切片实现（拒绝统一 400 + 中文 msg，与该端点无 result 字段的契约一致）；`processFriendRequest` 返回 friendNum（好友数）。
+- 助战：`setAssistCharList` 的槽位数 = `FriendAssistRarityLimit` 长度 = 3、逐槽稀有度上限运行期读包、重复/未知实例校验（第一百一十五切片）；`MaxSquadAssistDisplayNum=9` 是助战选择界面最多展示的提供者数（客户端 `FriendAssistState.cs:99-138`），不是可设置槽位数。
 
 ### 判定口径
 
@@ -178,12 +178,26 @@ TOP10 修复优先级（路径 + 一句修法）：
 - #4 验证：探针 70 项 + QA 复核全绿（真实档 853→988、二买 result:1、kill -9 后仍 result:1、ap=864 恰 999 允许、diamond=0 双 400）；延迟 p50 0.58ms/p95 1.22ms。
 - #47：客户端 `MailCollectionGetListResponse` 的 `[JsonProperty(PropertyName=collections/extra)]` 证明现 wire 键正确，原判字段名错是假阳性；per-player 解锁在真实存档无字段、无写入端点、`MailArchiveItemData` 无解锁条件 ⇒ 本切片 0 代码改动，DEV 判定保留（真实缺陷是内容语义与邮件历史的联动，非 wire）。
 
+### 第一百一十五切片修复记录（session #34/#37/#38：好友上限 / 每日申请 / 星标 / 助战槽位）
+
+- 判据：`gamedata_const` 实测 `BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`；**助战可设置槽位是 3 不是 9** —— 官服存档 `social.assistCharList` 恰 3 项且槽 0 = TIER_5、槽 1/2 = TIER_6，与 `[4,-1,-1]` 逐槽吻合；`MaxSquadAssistDisplayNum=9` 被客户端 `FriendAssistState.cs:99-138` 用作助战选择界面展示的提供者数上限，不是槽位。
+- 修法：`send_request` 在冷却之后加每日不同目标计数（`request_log` 每天每目标只留一行，按 04:00 日界计入今天，同目标当天重发不占额）；`process_request` 在 action==1 前校验双方好友数 < 115（超限返回 `FriendLimit`，申请保留）；`set_star` 上限改为参数（net 层传 `MAX_STAR_FRIENDS`）；`set_assist_char_list` 校验槽位数/逐槽稀有度/重复/归属，缺包回退 `[4,-1,-1]`；拒绝统一 400 + 中文 msg（该族端点契约无 `result` 字段）。
+- 验证：实现者探针 40 项 + QA2 独立 148 项全绿（第 115 个接受 200 / 第 116 个 400 且申请保留；第 100 个 200 / 第 101 个 400、04:00 边界、同目标重发不占额、14399 拒 / 14400 放行；星标 6 截断 5；助战槽 0 六星 400、槽 1/2 六星放行、4/10 槽 400、重复/未知实例 400；SIGKILL 重启后限额与状态保持；被拒助战留 WAL 但重放 warn+skip 不崩）。延迟 setStarFriendList p50 1.4–1.9 / p95 1.7–2.3ms。
+- 未验证：官方拒绝语义是否用业务 `result` 而非 HTTP 400（该端点契约无 result 字段，按 400 实现）；`friendAddUidLimit` 是「不同目标数」还是「申请次数」；发送申请时不拦「对方好友已满」（接受时才拒）；常量仍为编译期硬编码。
+
+### 第一百一十六切片修复记录（medalFinish 推送口径收紧，medal 面不改判定）
+
+- 第一百零八切片让 `/medal/rewardMedal` 在领取时推 `medalFinish`；本切片补的是「勋章首次达成时」的推送，并把口径收紧到官服语义。
+- 判据：官方 Lua `D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua` 的 `Medal.PushCompleted` 注释写明 `medalFinish` 只写在 `rewardMedal` 里、`rewardMedal` 只被 `onMedalComplete` 在勋章**有 `medalRewardGroup`** 时调用 ⇒ **无奖励组的勋章完成时不推送**；该函数只推 `rewardPending`（有奖励但渠道未就绪）。内容包 `medal_table.MedalList` 1679 枚中 `MedalRewardGroup` 非空仅 2 枚（`medal_player_recruitcount_03/_05`）。
+- 修法：`medal_progress.rs` 给 `MedalDef` 加 `has_reward_group`（读 `record.list("MedalRewardGroup").len()>0`），首次写 `fts` 时只有带奖励组的章才进 `finished_ids`；shard 的 syncData 响应在 `user` 之后、`playerDataDelta` 之前追加 `pushMessage`（该信封 `SyncDataResponse : PlayerInitResponse` 确有该字段），带推送的响应不写 body 缓存，WAL 重放不重复推。
+- 验证：实现者探针 16 项 + QA2 独立 45 项全绿（有奖励组章推送 / 无奖励组章只写 `fts` 不推 / 同 ts 二次静默 / gzip 与 identity 一致 / 最小存档无 `pushMessage` 键且缓存命中 / SIGKILL 重放不重推 / 真实存档不误推）。
+- 剩余风险：官服在「完成事件当下」推、本仓在下次 `syncData` 回算时补推（时机差）；战斗结算路径（battleFinish）不推；带推送的响应不写缓存，断连即丢提示；`contracts/type-map.json` 的 `SyncDataResponse` 未列基类字段 `pushMessage`（文档缺口，未改契约）。
 ## 对 Rust 高性能设计的启示
 
 1. **无状态网关 + 每账号 actor 的分工是对的**：server.rs 只做鉴权/契约/分发，规则与存档在 shard（单写者）；本次 58 路由中绝大多数（约 50 条）可完全走该模型。只需为"跨玩家"类（friend/invite/mail 投递、社交点）引入明确的多 actor 事务边界。
 2. **跨玩家写要显式建模**：invite 的 MISSING 本质是"两台 actor 的联合写"没有事务抽象。建议 `SocialCommand::Invite{from,to,...}` 由协调者（房间/邮箱 actor 或全局 social actor）串行执行，再向双方推 delta；不要在 net 层直接改目标存档（现在 sendInvite 就是不敢写 → stub）。
 3. **wire 契约应生成而非手拼**：mail/social 历史字段顺序问题都源于手工拼 JSON；getFriendAndRequestSendList 的 envelope 与字段集错误已在第一百一十二切片按客户端类与 `type-map.json` 修复。contract 已生成 body builder（`dtnext-contract/src/generated.rs`），后续新增路由应强制走 builder + 客户端类字段对拍。
-4. **内容包驱动的校验值集中一处**：115/100/9/300/14400 这些值现在要么硬编码、要么未实现。建议启动时从 `gamedata_const` 装载 `GameConstants` 结构（room actor 共享 Arc），规则校验统一读取，避免"代码与数据各说各话"（月卡 `Value` 字段错配正是反例：应做启动期 schema 断言，字段缺失即 fail-fast）。
+4. **内容包驱动的校验值集中一处**：115/100/5/14400/助战稀有度这些值现在要么硬编码（缺包回退）、要么未实现（信用上限 300）。建议启动时从 `gamedata_const` 装载 `GameConstants` 结构（room actor 共享 Arc），规则校验统一读取，避免"代码与数据各说各话"（月卡 `Value` 字段错配正是反例：应做启动期 schema 断言，字段缺失即 fail-fast）。
 5. **时间窗是长期运行的最大风险**：签到组只到 2026-12、月卡奖励空、各种"每日刷新"用惰性 4h 偏移；私服会长期跑，必须在数据加载期校验"内容包数据覆盖未来 N 天"，否则 2027 起签到静默不奖励。可加 `/__debug/tables` 自检。
 6. **缓存/背压**：syncData 的 gzip+版本缓存（lib.rs:16300-16355）、delta 脏分区机制是性能关键路径；审计中未见锁竞争热点（net 层无共享锁，shard 单写），保持该结构即可，不要为这些社交查询引入全局 Mutex。
 

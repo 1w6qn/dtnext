@@ -1593,6 +1593,25 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > C-H 六族阈值两侧边界与 counterType 写错；I 已达成章 `fts` 不被覆盖；J kill -9 重启后三枚章 `fts` 逐值不变（只能来自 op 210 重放）；
 > L 官服存档 51 枚已达成与全部条目逐字节不变；四次运行 stderr 均 0 字节；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
 > 本轮是引擎覆盖扩展，路由判定计数不变（参 [summary.md](../audit/summary.md) 四之二十八）。
+> **第一百一十五切片（社交限额与助战校验：好友 115 / 每日申请 100 / 星标 5 / 助战 3 槽）**
+>
+> 社交族此前只校验冷却与干员实例存在，限额全在客户端：好友数无上限、每日申请无上限、助战可塞 9 个甚至重复高星。内容包 `gamedata_const` 给出 `BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`；其中**助战可设置槽位数 = `FriendAssistRarityLimit` 长度 = 3**，`MaxSquadAssistDisplayNum=9` 只是助战选择界面展示的提供者数（客户端 `FriendAssistState.cs:99-138` 按槽下标读该数组并本地拦截）。
+>
+> 限额落点：每日申请数按 `request_log` 当日 04:00 日界的不同目标计数（同目标当天重发不占额，历史每日表不需要新字段）；好友数在**接受**申请时校验双方（发送不拦对方满，与官方「接受时才发现」一致），超限 400 且申请保留；星标上限改为 net 层传入的参数；助战校验槽位数/逐槽稀有度/重复/归属，缺包回退实测 `[4,-1,-1]`。拒绝用 400 + 中文 msg，与该族端点契约没有 `result` 字段保持一致。
+>
+> 仍留在编译期的值是 115/100/5/14400 与回退稀有度数组（未接 `GameConstants`），信用上限 300 未实现；官方拒绝语义是否走业务 `result` 未能取证。
+> **第一百一十六切片（勋章首次达成的 `medalFinish` 推送，口径收紧到有奖励组的勋章）**
+>
+> 客户端 `SyncDataResponse : PlayerInitResponse` 有 `pushMessage`，但服务端回算勋章时只写 `fts` 不推提示。初版把「所有首次点亮的勋章」都推，官服 Lua `server/rules/medal.lua` 的 `Medal.PushCompleted` 注释推翻了这一点：`medalFinish` 只写在 `rewardMedal` 里，而 `rewardMedal` 只在勋章**有 `medalRewardGroup`** 时被调用 ⇒ 无奖励组的勋章完成时不推，函数只推 `rewardPending`。
+>
+> 落点：`medal_progress` 的 `MedalDef` 增 `has_reward_group`（`MedalRewardGroup` 非空），首次写 `fts` 时只有带奖励组的章才进推送列表（达成判定与计数不受影响）；shard 在 syncData 响应的 `user` 之后、`playerDataDelta` 之前追加 `pushMessage:{medalFinish:{idList}}`，带推送的响应不写 body 缓存，WAL 重放只补状态不重推。内容包里 1679 枚仅 2 枚带奖励组（`medal_player_recruitcount_03/_05`），实际推送量极小。
+>
+> 余差：官服在完成事件当下推、本仓在下次 `syncData` 回算补推；战斗结算（battleFinish）路径不推；断连即丢提示；`type-map.json` 的 `SyncDataResponse` 未列基类字段 `pushMessage`。
+> **第一百一十四切片（`status.lastOnlineTs` 同事务推进 + ACTIVITY 任务桶结论）**
+>
+> 审计遗留的「最后在线不更新」不是显示层问题：`social_profile.rs` 读的就是 `status.lastOnlineTs`，而服务端此前只在种子/客户端回写时改它。官服 Lua `user/status.lua` 的 `refreshTime` 在同一事务写 `lastRefreshTs` 与 `lastOnlineTs`，真实档两字段相等，参考实现也拿它做 60s 节流 ⇒ 每次刷新（`status.lastRefreshTs != now`）时两者一起推进，幂等且不额外开事务。
+>
+> 同时确认 ACTIVITY 任务桶**不需要播种**：真实存档里 `DAILY/WEEKLY/GUIDE/MAIN/SUB/OPENSERVER` 各有条目而 `ACTIVITY` 为 0，说明活动任务是活动路由按需写入；审计把它列为「MISSING」属于误判，第一百零九切片的播种逻辑不应扩展到 ACTIVITY。
 > **第一百一十三切片（/user/buyAp 数据驱动：不限次数 + 999 理智上限；mailCollection 审计纠正）**
 >
 > 审计 session #4（`/user/buyAp` WEAK）与 #47（`/mailCollection/getList` DEV）在同轮并行修/复核：
