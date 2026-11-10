@@ -1593,6 +1593,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > C-H 六族阈值两侧边界与 counterType 写错；I 已达成章 `fts` 不被覆盖；J kill -9 重启后三枚章 `fts` 逐值不变（只能来自 op 210 重放）；
 > L 官服存档 51 枚已达成与全部条目逐字节不变；四次运行 stderr 均 0 字节；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
 > 本轮是引擎覆盖扩展，路由判定计数不变（参 [summary.md](../audit/summary.md) 四之二十八）。
+> **第一百一十七切片（累计型战斗统计勋章：`TotalSimpleTokenCount` 27 + `PassStageKilledTotal` 5）**
+>
+> 累计型与单场统计的关键差别是「进度跨场累加、目标是活动期总量」，因此不能靠同步回算得出：必须在战斗结算时把增量记账。记账键 = `模板|活动|统计键`（同活动同统计键的多枚章共享一个累计量），值放 `dnExt.medal.counters.<key>`，刷新时按「存档基线 + 计数器」与目标位比较。
+>
+> 目标位有一个只有对拍官服档才能发现的性质：**官方首次写条目时冻结当时内容包的 target**（真实档 `37side_10` 冻结 100、现包 param 已改 75；`40side_10/105` 冻结 15/30，现包 10/20），所以已达成条目要沿用 `val[0][1]`、新条目才用当前包 param，且成功时 `val=[[progress,target]]` 不夹到目标（官服有 66/30 这类超额样本）。参数第 4 段是**排除**关卡清单，不是计入清单。
+>
+> 崩溃一致性：op 210 的 payload 从 `{medalIds}` 扩为 `{medalIds,counters,vals}`，重放时先补计数器、再恢复冻结 val、最后补 fts；旧 WAL 缺字段按空处理。
+> **第一百一十八切片（`/charBuild/upgradeSkill` 精英化前置 + 解锁/条件链对拍）**
+>
+> 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
+>
+> 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
 > **第一百一十五切片（社交限额与助战校验：好友 115 / 每日申请 100 / 星标 5 / 助战 3 槽）**
 >
 > 社交族此前只校验冷却与干员实例存在，限额全在客户端：好友数无上限、每日申请无上限、助战可塞 9 个甚至重复高星。内容包 `gamedata_const` 给出 `BaseMaxFriendNum=115`、`FriendAddUidLimit=100`、`MaxStarFriendNum=5`、`RequestSameFriendCd=14400`、`FriendAssistRarityLimit=[4,-1,-1]`；其中**助战可设置槽位数 = `FriendAssistRarityLimit` 长度 = 3**，`MaxSquadAssistDisplayNum=9` 只是助战选择界面展示的提供者数（客户端 `FriendAssistState.cs:99-138` 按槽下标读该数组并本地拦截）。
