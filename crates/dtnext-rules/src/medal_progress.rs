@@ -10,7 +10,8 @@
 //!   - 回算口径是「按状态补发」：官方在事件发生时即时发章，本仓没有事件总线，所以历史已
 //!     满足条件的账号会被补发（含活动复刻章）；活动关卡若存档没有留存记录（真实官服存档会
 //!     清理活动关卡进度）则无法回算，保持存档原值不动；
-//!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts）；
+//!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts），但只在该章某个
+//!     前置章于本轮首次点亮时结算（事件驱动；登录/同步回算不回溯补发，官方 `stage_complete_02` 即未补发）；
 //!   - 事件累计类模板（公开招募次数 / 制造产出次数 / 加工站配方族次数 / 活动代币消耗）由业务路径
 //!     把累计量写进服务端专用分区 `dnExt.medal.counters.<key>`，刷新时用「存档最高进度基线 +
 //!     计数器」还原真实累计值（官方只在事件发生时累加，存档里没有总量字段）；
@@ -1478,6 +1479,8 @@ pub fn refresh_medals(
     now: i64,
 ) -> Result<MedalRefresh, RuleError> {
     let mut out = MedalRefresh::default();
+    // 本轮的首次点亮集合（fts 由 <=0 变 >0）：第二轮集齐章只在这些前置章的达成事件里结算。
+    let mut newly_finished: HashSet<String> = HashSet::new();
     // 遍历内容包里的全部勋章（含存档尚未写过的）：官方在进度推进/达成时才写存档条目，
     // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
     let defs = medal_defs(pkg);
@@ -1528,6 +1531,7 @@ pub fn refresh_medals(
                 if done {
                     ensure_medal_entry(state, medal_id)?;
                     state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+                    newly_finished.insert(medal_id.clone());
                     out.updated += 1;
                     out.finished += 1;
                     note_finished(&mut out, def);
@@ -1575,6 +1579,7 @@ pub fn refresh_medals(
                 }
                 if fts <= 0 && progress >= target {
                     state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+                    newly_finished.insert(medal_id.clone());
                     out.updated += 1;
                     out.finished += 1;
                     note_finished(&mut out, def);
@@ -1583,11 +1588,16 @@ pub fn refresh_medals(
         }
     }
 
-    // 第二轮：无模板的集齐章（PreMedalIdList 全部达成 → 点亮）。
+    // 第二轮：无模板的集齐章（PreMedalIdList 全部达成，且本轮有前置章首次点亮 → 点亮）。
     for def in defs.iter().filter(|def| def.template.is_empty()) {
         let medal_id = &def.id;
         let pre = def.pre.as_slice();
         if pre.is_empty() || entry_done(state, medal_id) {
+            continue;
+        }
+        // 事件驱动：只有本轮首次点亮了该集齐章的前置章（=最后一张前置章的达成事件）才结算；
+        // 登录/同步回算不补发（官服 stage_complete_02 至今 fts=-1，见 docs/research/activity-medal-spec.md §2.3/§5）。
+        if !pre.iter().any(|id| newly_finished.contains(id.as_str())) {
             continue;
         }
         if pre.iter().all(|id| entry_done(state, id)) {
