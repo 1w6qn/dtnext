@@ -11,7 +11,7 @@
 | battle（战斗/关卡/危机/活动） | 76 | 37 | 27 | 4 | 1 | 7 |
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
-| session（账号/社交/邮件/邀请/名片） | 58 | 25 | 29 | 2 | 0 | 2 |
+| session（账号/社交/邮件/邀请/名片） | 58 | 27 | 28 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | **合计** | **275** | **145** | **82** | **24** | **10** | **14** |
 
@@ -377,6 +377,21 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：真实存档种子 + 冻结 1760000000，435 项断言全绿（击杀/0 击杀、重复 battleId 被拒、门槛与关卡不符、六族阈值两侧、已达成不覆盖、kill -9 靠 op 210 重放恢复、
   官服存档 51 枚与全部条目逐字节不变、四组 stderr 0）；battleStart p50 2.03 / p95 2.47ms、battleFinish p50 3.97 / p95 6.29ms。
 - 仍未做：`Rlv2`/`Sbv2`/`Sbv3` 肉鸽与沙盒族（需各自分区/局内事件语义）；勋章进度达成（`fts` 点亮）仍不推 `medalFinish`（见 mission.md 遗留 3）。
+
+## 四之二十九、第一百一十二切片（社交 wire：getFriendAndRequestSendList / getFriendList alias）
+
+- 审计面：session #30 `/social/getFriendAndRequestSendList` DEV→OK、#31 `/social/getFriendList` 仍 WEAK（alias 部分已修）；session 由 `25/29/2/0/2` 变为 **27/28/1/0/2**，总览合计仍 **145/82/24/10/14 = 275**。详见 [session.md](session.md)。
+- 判据：客户端 `GetFriendAndRequestSendListResponse` 不继承 `PlayerDeltaResponse`（只有 `friendsList:[{uid,friendAlias}]` + `requestSendIdList`）、请求类零字段；未改动的 `contracts/type-map.json` 本就如此声明 ⇒ 原实现多塞 `friends/friendAlias/resultIdList` + 完整 profile + delta 是硬错。
+- 修法：`server.rs` 该路由改为 plain envelope、严格两键、`requestSendIdList` 取 `SocialState::sent_request_targets`（非好友且目标收件箱仍有我，ts 升序去重）；`getFriendList` 的 `friendAlias` 按请求 `idList` 顺序逐项取、`resultIdList` 回显。`contracts` 清空请求体、envelope 改 plain、type_source 改 client；`contract-gen` 放宽非 delta envelope 的 delta 个数（0..1）并把布局校验改比 wire 名。
+- 验证：独立探针 39 项 + QA 复核 69 项全绿；延迟 p50 0.80 / p95 1.39ms；契约 310/348/309/348、build 0 warning。
+
+## 四之三十、第一百一十三切片（/user/buyAp 数据驱动 + mailCollection 审计纠正）
+
+- 审计面：session #4 `/user/buyAp` WEAK→OK；#47 `/mailCollection/getList` 保留 DEV 但改判因由（`collections`/`extra` 的 wire 键被客户端 `[JsonProperty]` 证实正确，原判字段名错是假阳性）；session 计数见四之二十九。
+- 判据：内容包 `gamedata_const` 有 `BuyApTimeNoLimitFlag=true` / `ApBuyThreshold=999` / `OneDiamondAp=135`（PascalCase，slot 68/70/90/134）；PRTS 理智页「最多恢复至 999 点理智，若有溢出 999 点理智的可能性则无法使用」且无每日次数限制。
+- 修法：`user_profile.rs::buy_ap` 先按阈值判溢出（`ap+OneDiamondAp > ApBuyThreshold` ⇒ result:1 空增量、不扣石），flag=true 时跳过每日额度（旧包 false 保留 10 次+跨天惰性重置），源石不足仍 400；#47 零代码改动。
+- 验证：探针 70 项 + QA 复核全绿（真实档 853→988、二买 result:1、kill -9 后仍 result:1、ap=864 恰 999 允许、diamond=0 双 400）；延迟 p50 0.58 / p95 1.22ms。
+
 ## 五、未覆盖路由（35 条，下一轮审计）
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。

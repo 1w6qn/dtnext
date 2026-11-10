@@ -1593,6 +1593,27 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > C-H 六族阈值两侧边界与 counterType 写错；I 已达成章 `fts` 不被覆盖；J kill -9 重启后三枚章 `fts` 逐值不变（只能来自 op 210 重放）；
 > L 官服存档 51 枚已达成与全部条目逐字节不变；四次运行 stderr 均 0 字节；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
 > 本轮是引擎覆盖扩展，路由判定计数不变（参 [summary.md](../audit/summary.md) 四之二十八）。
+> **第一百一十三切片（/user/buyAp 数据驱动：不限次数 + 999 理智上限；mailCollection 审计纠正）**
+>
+> 审计 session #4（`/user/buyAp` WEAK）与 #47（`/mailCollection/getList` DEV）在同轮并行修/复核：
+> ① buyAp 原实现硬编码每日 10 次、完全不读上限阈值，而内容包 `gamedata_const` 有 `BuyApTimeNoLimitFlag=true`、`ApBuyThreshold=999`、`OneDiamondAp=135`（PascalCase，slot 68/70/90/134）。
+> PRTS 理智页写明「使用至纯源石：消耗 1 颗至纯源石，立刻回复 135 点理智。最多恢复至 999 点理智，若有溢出 999 点理智的可能性则无法使用」，且没有每日次数限制 ⇒ 官方把「次数」与「上限」都做成了数据开关。
+> `buy_ap` 改为先按阈值判溢出（`ap + OneDiamondAp > ApBuyThreshold` ⇒ `result:1` 空增量、不扣石），`BuyApTimeNoLimitFlag=true` 时跳过每日额度分支（旧包 false 仍保留 10 次 + 跨天惰性重置），源石不足仍 400。
+> ② mailCollection 的「字段名错」经客户端 `MailCollectionGetListResponse` 的 `[JsonProperty]` 复核为**假阳性**：wire 键就是 `collections`/`extra`；真实缺口是 per-player 解锁状态（存档无字段、无写入端点、`MailArchiveItemData` 无解锁条件），保留 DEV 但改判因由，本轮 0 代码改动。
+>
+> 验证 70 项断言全绿（真实存档 853→988、二买 result:1、SIGKILL 后仍 result:1、ap=0 连买 7 次后阈值拦截、864+135=999 恰好允许、diamond=0 双 400）；buyAp p50 0.58 / p95 1.22ms。
+> 计数：session #4 WEAK→OK、#47 DEV 保留（因由更新）；session `25/29/2/0/2` → **27/28/1/0/2**，总览合计仍 275（参 [summary.md](../audit/summary.md) 四之三十）。
+> **第一百一十二切片（社交 wire：getFriendAndRequestSendList 响应契约 + getFriendList alias 对齐）**
+>
+> 审计 session #30（DEV）与 #31（WEAK）都来自同一类错误：手拼 JSON 而不是照客户端类。
+> 客户端 `GetFriendAndRequestSendListRequest` 零字段；`GetFriendAndRequestSendListResponse` **不继承** `PlayerDeltaResponse`，只有 `friendsList:[{uid,friendAlias}]`（`FriendSimpleInfo` 仅两键）与 `requestSendIdList`；
+> 而未改动的 `contracts/type-map.json` 本就如此声明，说明原实现（`friends/friendAlias/resultIdList` + 完整名片 + delta）是硬错。
+> `server.rs` 改为 plain envelope、`friend_simple_json` 严格两键；`requestSendIdList` 取新增的 `SocialState::sent_request_targets`——申请冷却记录（`request_log`）不等于待处理申请，必须与目标收件箱交叉判定且排除已是好友，按 ts 升序去重。
+> `getFriendList` 的 `friendAlias` 改为按请求 `idList` 顺序逐项 find（非好友位空串）、`resultIdList` 回显 `idList`，对齐 `CommonInviteDialog.cs:850` 的「按 friends 同下标取 alias」。
+> 契约层清空该路由请求体、envelope 改 plain、`type_source` 改 client；`contract-gen` 相应放宽非 delta envelope 的 delta 个数上限（0..1，兼容现网 4 个本就声明 playerDataDelta 的 plain 端点），布局校验由 Rust 参数名改比 wire 名。
+>
+> 验证 39 + 69 项断言全绿（反序/子集/非好友/重复冷却/接受拒绝申请/坏 body 400/friendsList 恰两键）；getFriendList p50 0.80 / p95 1.39ms、另一条 0.54 / 0.92ms。
+> 计数：session #30 DEV→OK、#31 WEAK 保留（alias 已修、`FriendData` 字段仍缺）（参 [summary.md](../audit/summary.md) 四之二十九）。
 > **第一百零八切片（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）**
 >
 > mission 6 条与 medal 2 条此前属「未覆盖路由」，本轮逐条核对（审计见 `docs/audit/mission.md`）。三条硬缺口：

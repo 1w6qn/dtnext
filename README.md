@@ -2118,6 +2118,19 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 取舍：参考实现把 `Less` 族写成「累计场次、目标=最后一位参数」、`CountMore` 也按场次累加——与官服 `val=[]` 形状和「至多 N」描述都不符，未照抄；
     `TotalSimpleTokenCount`/`PassStageKilledTotal` 等**活动累计型**族的目标值不等于 `unlockParam`（如 param 48 → `val [[80,80]]`），目标推导不明，本轮不做；
     `Rlv2`/`Sbv2`/`Sbv3` 族需要各自的分区与局内事件语义，也不在本轮。
+- 第一百一十二切片：社交 wire 两处按客户端类修正（getFriendAndRequestSendList / getFriendList alias）
+  - 动机：审计 session #30 判 DEV（响应塞 `friends/friendAlias/resultIdList` + 完整名片 + delta）、#31 判 WEAK（`friendAlias` 恒为全部好友）；客户端 `CommonInviteDialog.cs:850` 按 `friends` 同下标取 alias，分页/子集请求必然错位。
+  - 判据（客户端 wire 优先）：`GetFriendAndRequestSendListRequest` 零字段；`GetFriendAndRequestSendListResponse` **不继承** `PlayerDeltaResponse`，只有 `friendsList:[{uid,friendAlias}]`（`FriendSimpleInfo` 仅 uid/friendAlias 两键）与 `requestSendIdList`；未改动的 `contracts/type-map.json` 本就如此声明，说明这是硬错而非取舍。
+  - 实现：`server.rs` 该路由改用 `friend_simple_json` 严格输出两键、plain envelope 无 delta；`requestSendIdList` = 新增 `SocialState::sent_request_targets`（我发出但未处理：目标收件箱仍有我且非好友，按 ts 升序去重，冷却记录不能单独判定）；`getFriendList` 的 `friendAlias` 按请求 `idList` 顺序逐项 find（非好友位空串）、`resultIdList` 回显 `idList`。契约清空请求体、envelope 改 plain、`type_source` 改 client；`contract-gen` 放宽非 delta envelope 的 delta 个数上限（0..1，兼容现网 4 个本就声明 playerDataDelta 的 plain 端点）并把布局校验改比 wire 名。
+  - 验证（真实/合成社交种子 + 冻结 1760000000，39 项 + QA 独立 69 项断言全绿）：A 空社交、两好友 `idList=[3,2]` 反序仍逐项对齐、子集 `[2]` 只回一项；B 申请场景 `requestSendIdList=["5","4"]`（排除已是好友与重复冷却记录），接受/拒绝后立即消失；坏 body 400；friendsList 元素恰两键（无完整名片）。
+  - 延迟（release，回环 HTTP，40 次）：getFriendList p50 0.80 / p95 1.39ms；getFriendAndRequestSendList p50 0.54 / p95 0.92ms。
+- 第一百一十三切片：`/user/buyAp` 数据驱动（不限次数 + 999 理智上限）+ `/mailCollection/getList` 审计纠正
+  - 动机：`user_profile.rs` 硬编码每日 10 次且完全不看 `ApBuyThreshold`，而内容包 `gamedata_const` 有 `BuyApTimeNoLimitFlag=true` / `ApBuyThreshold=999` / `OneDiamondAp=135` 未被消费；同时审计 TOP10 #3 的 mailCollection「字段名错」需要对着客户端类复核。
+  - 判据：PRTS 理智页「最多恢复至 999 点理智，若有溢出 999 点理智的可能性则无法使用」且无每日次数限制；包 schema slot 68/70/90/134 为 PascalCase 字段；客户端 `MailCollectionGetListResponse` 用 `[JsonProperty]` 注明 wire 键就是 `collections` / `extra` ⇒ 原判「字段名错」是假阳性。
+  - 实现：`buy_ap` 先按阈值判溢出（`ap + OneDiamondAp > ApBuyThreshold` ⇒ result:1 空增量、不扣石），`BuyApTimeNoLimitFlag=true` 时不读写每日额度（旧包 false 才保留 10 次 + 跨天惰性重置），源石不足仍 400；mailCollection 0 代码改动（per-player 解锁在存档无字段、无写入端点、内容包 `MailArchiveItemData` 无解锁条件，DEV 判定保留但改判因由）。
+  - 验证（真实存档 + 冻结 1760000000，70 项断言全绿）：真实档 ap 853→988、二买 result:1；SIGKILL 重启后仍 result:1（证明落库而非回种）；ap=0 连买 7 次、第 8 次 1080 > 999 被拦；ap=864 时 864+135=999 恰好允许、865 拒绝；diamond=0 双 400 无副作用。
+  - 延迟（release，回环 HTTP，40 次）：buyAp p50 0.58 / p95 1.22ms。
+  - 取舍/遗留：溢出时的官方错误码属推断（客户端按钮按阈值禁用，线上难触发）；`BuyApTimeNoLimitFlag=true` 下不再更新 `status.buyApRemainTimes`（响应 delta 也不再带该字段）；`/user/buyAp` 不解析请求体是既有行为。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
