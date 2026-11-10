@@ -6258,3 +6258,29 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **累计量键要去重**：同活动同统计键会被多枚勋章共用，`seen` 集合保证一场战斗只 bump 一次，否则同一场会按勋章枚数翻倍。
 4. **条件链不只看读侧**：`upgradeSkill` 这类「按干员状态设闸」的写路由此前从未对拍，精英化前置缺失让 E0 一路升到 7 级；把「读侧解锁 + 写侧前置」一起纳入矩阵才发现。
 5. **数据与参考实现冲突时以数据为准**：参考实现注释写「7 级需精二」，内容包 5/6/7 级只要求 PHASE_1，按数据实现。
+## 第一百一十九 / 一百二十 / 一百二十一 切片：勋章模板覆盖三连（并行 + QA4）
+
+**动机**：勋章路线图（`docs/research/medal-template-roadmap.md`）给出「可对拍 + 不阻塞」的实现顺序；本轮按顺序并行推进三块，并让 teammate 独立 QA。
+
+**数据与判据**：
+
+| 族 | 判据 | 数据源 | 枚数 |
+| --- | --- | --- | --- |
+| 单场战斗统计 14 模板 | `completeState>=gate` + 关清单命中；`extraBattleInfo` 复合键按参数子串聚合；`enemyStats` 行匹配；`LessDeploy` 严格 `<` | 战报 `BattleData` + 参考实现 `stage.ts` handler | 39（6 跳过） |
+| `CrisisStageScoreBeforeTime` | `crisis.permanent.point>=18` 且同步时刻 ≤ deadline（不用 pointList 领奖时间） | `crisis` 分区 + 参考 `crisis.ts:242-261` | 12 |
+| `RecalRuneStageScoreSome` | `recalRune...record>=threshold`，参数 `[seasonId,stageId,threshold]` | `recalRune` 分区 | 16 |
+| `TotalCheckinCount` | `max(showCount, 冻结基线+签到计数)` | `checkIn` 分区 + 事件计数 | 3 |
+| `CampaignsDiamondLimit` | 分区存在 + 参战记录 + `campaignTotalFee>=1800` | `campaignsV2` 分区 | 1 |
+| 集齐章 80 枚 | 空 `Template` 且 `PreMedalIdList` 非空；任一前置章**本轮首次点亮**时结算 | 内容包 `PreMedalIdList` + 官服档 fts 对拍 | 80 |
+
+**验证**：119 探针 49 项（真实档 26 枚零差异 + 12 模板正反例 + SIGKILL）；120 探针 30 项（真实档 32 枚零差异 + 危机/复刻/战役三态 + 签到双计防护）；121 探针 26 项（真实档 80 枚逐键一致 + relight 同轮点亮 + 缺前置不点亮）。门禁：build 0 warning、release 通过、contract 310/348/309/348 不变。
+
+**延迟**：battleFinish（release，含 WAL 落盘）p50 2.88ms / p95 4.43ms（n=24）；syncData p50 31.50ms / p95 35.28ms（n=40，勋章回算随模板数增长）。
+
+**教训**：
+
+1. **WAL 重放顺序是语义**：op 210 原来先写 val 再补 fts，`entry_done` 判真后 fts 永远补不回——「有进度没点亮」。重放顺序必须是 counters → medals（补 fts）→ vals，且这个缺陷跨三个切片共用同一段重放代码。
+2. **真实档的写档形状不能统一**：同是「达成型」，多数模板写 `val=[[1,1]]`，LessDeploy 与 DetailDiffCountMore 写 `val=[]`，必须逐族对拍，不能按自己的直觉归一。
+3. **回算式 ≠ 事件驱动**：真实档回算会补亮 16 枚官服没有的章（PassStageSome 14 等），以及集齐章 `stage_complete_02`；凡是官服「事件触发」的路径，回算都要加「本轮是否发生该事件」的门控，否则导入存档就多出勋章。
+4. **同文件并行要靠门控串行**：三个切片都要改 `medal_progress.rs`，采用「一个改、另一个只读准备/写探针」的错峰；让第二个 teammate 先产出精确补丁计划，等第一个提交后落码，反而比同时硬改省时间。
+5. **探针必须自清 case 目录**：复用 case 目录会带着旧 WAL 重放，第二次复跑假失败（46/46 → 36/46），QA 复跑时踩到过一次。
