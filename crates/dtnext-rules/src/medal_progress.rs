@@ -538,6 +538,16 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}"))
             }
         }
+        "PassStageWithActiveTotal" => {
+            // param = [通关门槛, 关卡清单, 装置键, 目标累计数]；关卡清单首段即活动 id。
+            let activity = stage_spec_activity(param.get(1).map(String::as_str).unwrap_or(""));
+            let stat = param.get(2).map(String::as_str).unwrap_or("");
+            if activity.is_empty() || stat.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}|{stat}"))
+            }
+        }
         _ => None,
     }
 }
@@ -739,6 +749,28 @@ fn evaluate(
             let progress = wanted
                 .iter()
                 .filter(|id| stages.get(**id).copied().unwrap_or(0) >= need)
+                .count() as i64;
+            Some(Derived::Progress { progress, target })
+        }
+        "PassStoryStageSome" => {
+            // param = [分号分隔的剧情关卡清单, 目标数量]；进度 = 清单内已通关（state>=3）的关卡数。
+            // 与 PassStageSome 区别：没有「要求 state 门槛」的首参数（剧情关通关即 state=3）。
+            let raw = param.first().map(String::as_str).unwrap_or("");
+            let wanted: Vec<&str> = raw.split(';').filter(|id| !id.trim().is_empty()).collect();
+            if wanted.is_empty() {
+                return None;
+            }
+            let target = param_num(param, 1, wanted.len() as i64);
+            if target <= 0 {
+                return None;
+            }
+            if ctx.stages.is_none() {
+                ctx.stages = Some(load_stages(state));
+            }
+            let stages = ctx.stages.as_ref()?;
+            let progress = wanted
+                .iter()
+                .filter(|id| stages.get(**id).copied().unwrap_or(0) >= 3)
                 .count() as i64;
             Some(Derived::Progress { progress, target })
         }
@@ -1476,12 +1508,29 @@ const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "PassStageWithSimpleTokenCountMore",
     "PassStageWithSimpleTokenCountLess",
     "PassStageWithSimpleTokenCountMax",
+    // 单场战斗统计族（pass-stats，第 120 切片扩展）：11 个达成型模板。
+    "PassStageWithBossRush",
+    "PassStageWithTrapSurvived",
+    "PassStageWithTrapSurvivedLess",
+    "PassStageWithCutTree",
+    "PassStageWithActiveLess",
+    "PassStageWithAtLeast",
+    "PassStageWithTechTree",
+    "PassStageWithTower",
+    "PassStageWithDetailDiffCountMore",
+    "PassStageWithLessDeploy",
+    "PassStageWithEnemyActiveLess",
+    "PassStageWithKillSurvive",
 ];
 
 /// 累计型战斗统计模板：进度 = 存档基线 + 战斗结算累计（跨场累加，不按单场判定）。
 ///
 /// 目标位来自 unlockParam：TotalSimpleTokenCount 取 param[2]，PassStageKilledTotal 取 param[3]。
-const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &["TotalSimpleTokenCount", "PassStageKilledTotal"];
+const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &[
+    "TotalSimpleTokenCount",
+    "PassStageKilledTotal",
+    "PassStageWithActiveTotal",
+];
 
 /// 一场战斗的统计载荷（解密战报 battleData.stats 的两路计数）。
 pub struct BattleMedalStats<'a> {
@@ -1588,6 +1637,88 @@ fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
     sum
 }
 
+/// extraBattleInfo 里键名包含指定片段的计数之和（战报键是复合键，参数给的是裸 id）。
+///
+/// 【读码/实测样本】客户端战报 `battleData.stats.extraBattleInfo` 的键是「统计类型,参数」
+/// 复合键（实测样本 `KILL_COUNT,char_4123_ela`，见 D:/develop/DoctorateTs/data/battledata.json:169），
+/// 而勋章 UnlockParam 里给的是裸装置/统计 id（如 `trap_025_prison`、`dsshell_overlapped`）。
+/// 参考实现 DoctoratePy 对同一字段用「参数是键的子串」聚合（server/mission.py:380-399 的 `args in k`），
+/// 本引擎沿用该口径：命中所有键名包含 needle 的条目并求和（缺键 = 0）。
+fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
+    let Some(map) = extra_info.as_object() else {
+        return 0;
+    };
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return 0;
+    }
+    map.iter()
+        .filter(|(name, _)| name.contains(needle))
+        .map(|(_, value)| stat_number(Some(value)).max(0))
+        .sum()
+}
+
+/// extraBattleInfo 里是否有键名包含指定片段且计数 > 0（TechTree 的「带某科技通关」判定）。
+fn battle_info_hit(extra_info: &Value, needle: &str) -> bool {
+    battle_info_stat(extra_info, needle) > 0
+}
+
+/// enemyStats 里 (敌人 id, 计数类型) 都命中的第一行计数值；缺行 = 0。
+fn enemy_stat_row(enemy_stats: &Value, enemy_id: &str, counter_type: &str) -> i64 {
+    let Some(rows) = enemy_stats.as_array() else {
+        return 0;
+    };
+    for row in rows {
+        let key = row.get("Key");
+        let id = key
+            .and_then(|key| key.get("enemyId"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let counter = key
+            .and_then(|key| key.get("counterType"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if id == enemy_id && counter == counter_type {
+            return stat_number(row.get("Value")).max(0);
+        }
+    }
+    0
+}
+
+/// enemyStats 里是否出现过指定敌人 id（忽略计数类型；KillSurvive 用）。
+fn enemy_stat_hit(enemy_stats: &Value, enemy_id: &str) -> bool {
+    let Some(rows) = enemy_stats.as_array() else {
+        return false;
+    };
+    rows.iter().any(|row| {
+        row.get("Key")
+            .and_then(|key| key.get("enemyId"))
+            .and_then(Value::as_str)
+            == Some(enemy_id)
+    })
+}
+
+/// 达成型模板是否要补写 `val=[[1,1]]`。
+///
+/// 【实测】官服真实存档里本族 26 枚已达成样本：21 枚 `val=[[1,1]]`，5 枚 `val=[]`
+/// （LessDeploy ×3、DetailDiffCountMore ×1、WithoutBossShield ×1）；旧 7 个模板在存档里全部是 `[]`。
+/// 因此只对观测到 `[[1,1]]` 的模板补写目标位，LessDeploy/DetailDiffCountMore 保持空 val。
+fn battle_template_writes_val(template: &str) -> bool {
+    matches!(
+        template,
+        "PassStageWithBossRush"
+            | "PassStageWithTrapSurvived"
+            | "PassStageWithTrapSurvivedLess"
+            | "PassStageWithCutTree"
+            | "PassStageWithActiveLess"
+            | "PassStageWithAtLeast"
+            | "PassStageWithTechTree"
+            | "PassStageWithTower"
+            | "PassStageWithEnemyActiveLess"
+            | "PassStageWithKillSurvive"
+    )
+}
+
 /// 参数里的关卡清单（分号分隔）是否包含本场关卡；清单为空视为不限关卡。
 fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
     let list = split_stat_list(spec);
@@ -1637,6 +1768,80 @@ fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalSta
             let names = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
             token_stat_value(stats.extra_info, &names) >= param_num(param, 3, 1).max(1)
         }
+        // —— 单场战斗统计族（pass-stats）：全部已在前置校验里过了「3★ + 目标关卡」。 ——
+        "PassStageWithBossRush" => {
+            // param = [通关门槛(2), 首领关, 目标数]；门槛与关卡已校验，目标数恒 1。
+            true
+        }
+        "PassStageWithTrapSurvived" => {
+            // param = [门槛, 关卡, 装置键, 至少存活数]。
+            let key = param.get(2).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
+        }
+        "PassStageWithTrapSurvivedLess" => {
+            // param = [门槛, 关卡, 装置键, 存活上限]（缺键记 0）。
+            let key = param.get(2).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) <= param_num(param, 3, 0).max(0)
+        }
+        "PassStageWithCutTree" => {
+            // param = [门槛, 关卡, 装置键, 方向(1=至少/0=至多), 阈值]。
+            let key = param.get(2).map(String::as_str).unwrap_or("");
+            let value = battle_info_stat(stats.extra_info, key);
+            let limit = param_num(param, 4, 0);
+            if param.get(3).map(|text| text.trim()).unwrap_or("1") == "1" {
+                value >= limit
+            } else {
+                value <= limit
+            }
+        }
+        "PassStageWithActiveLess" => {
+            // param = [门槛, 关卡, 装置键, 计数上限]。
+            let key = param.get(2).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) <= param_num(param, 3, 0).max(0)
+        }
+        "PassStageWithAtLeast" => {
+            // 注意参数位与同族相反：param = [门槛, 关卡, 至少数, 装置/统计键]。
+            let key = param.get(3).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) >= param_num(param, 2, 1).max(1)
+        }
+        "PassStageWithTechTree" => {
+            // param = [门槛, 关卡, 科技键清单(;), 至少不同科技数]；每项按「键含该片段且计数>0」计。
+            let keys = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            let need = param_num(param, 3, 1).max(1);
+            let hits = keys
+                .iter()
+                .filter(|key| battle_info_hit(stats.extra_info, key))
+                .count() as i64;
+            hits >= need
+        }
+        "PassStageWithTower" => {
+            // param = [门槛, 关卡, 装置键, 至少数]。
+            let key = param.get(2).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
+        }
+        "PassStageWithDetailDiffCountMore" => {
+            // param = [门槛, 关卡, 装置键, 统计键, 至少数]。
+            let key = param.get(3).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) >= param_num(param, 4, 1).max(1)
+        }
+        "PassStageWithLessDeploy" => {
+            // param = [门槛, 关卡, 装置键, 部署上限]；语义为严格小于（实测官服样本 limit=8/4/1）。
+            let key = param.get(2).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) < param_num(param, 3, 0)
+        }
+        "PassStageWithEnemyActiveLess" => {
+            // param = [门槛, 关卡, 敌人 id, 计数类型, 上限]；同一 (敌人,计数类型) 行的值 <= 上限（缺行 = 0）。
+            let enemy = param.get(2).map(String::as_str).unwrap_or("");
+            let counter = param.get(3).map(String::as_str).unwrap_or("");
+            enemy_stat_row(stats.enemy_stats, enemy, counter) <= param_num(param, 4, 0).max(0)
+        }
+        "PassStageWithKillSurvive" => {
+            // param = [门槛, 关卡, 敌人 id, (参考忽略的计数类型)]；enemyStats 出现过该敌人即达成。
+            enemy_stat_hit(
+                stats.enemy_stats,
+                param.get(2).map(String::as_str).unwrap_or(""),
+            )
+        }
         _ => false,
     }
 }
@@ -1684,6 +1889,8 @@ fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
         "TotalSimpleTokenCount" => param_num(param, 2, 0),
         // [通关门槛, 关卡清单, 敌人清单, 目标击杀数]
         "PassStageKilledTotal" => param_num(param, 3, 0),
+        // [通关门槛(2), 关卡清单, 装置键, 目标累计数]
+        "PassStageWithActiveTotal" => param_num(param, 3, 0),
         _ => 0,
     };
     (target > 0).then_some(target)
@@ -1724,6 +1931,19 @@ fn cumulative_battle_delta(
             let delta = enemy_stat_value(stats.enemy_stats, &enemies, "");
             (delta > 0).then_some((key, delta))
         }
+        "PassStageWithActiveTotal" => {
+            // param = [通关门槛, 关卡清单, 装置键, 目标累计数]；清单外关卡不计，清单内累加该装置计数。
+            if stats.complete_state < param_num(param, 0, 2) {
+                return None;
+            }
+            let list = split_stat_list(param.get(1).map(String::as_str).unwrap_or(""));
+            if !list.iter().any(|id| id == stats.stage_id) {
+                return None;
+            }
+            let stat = param.get(2).map(String::as_str).unwrap_or("");
+            let delta = battle_info_stat(stats.extra_info, stat);
+            (delta > 0).then_some((key, delta))
+        }
         _ => None,
     }
 }
@@ -1756,6 +1976,13 @@ pub fn record_battle_stats(
             continue;
         }
         ensure_medal_entry(state, &def.id)?;
+        // 官服样本里多数模板达成时冻结 `val=[[1,1]]`（见 battle_template_writes_val）。
+        if battle_template_writes_val(&def.template) {
+            state.set_value(
+                &["medal", "medals", def.id.as_str(), "val"],
+                json!([[1, 1]]),
+            )?;
+        }
         state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
         out.achieved.push(def.id.clone());
     }

@@ -12586,14 +12586,8 @@ fn apply_record(
                 })
                 .unwrap_or_default();
             dtnext_rules::apply_battle_counters(state, &counters);
-            if let Err(err) = dtnext_rules::apply_battle_medal_vals(state, &vals) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay battle medal vals failed; skipping"
-                );
-            }
+            // 先补 fts 再补 val：累计型的 val 一旦先落地（progress>=target），entry_done
+            // 就会把勋章判成已达成的达成态，导致 fts 不再被补写。
             match dtnext_rules::apply_battle_medals(state, &medal_ids, record.ts) {
                 Ok(applied) if !applied.is_empty() => {
                     // 同 syncData 重放：补状态但不推，推送时机只在 live 结算/同步响应里。
@@ -12611,6 +12605,14 @@ fn apply_record(
                     error = %err,
                     "replay battle medals failed; skipping"
                 ),
+            }
+            if let Err(err) = dtnext_rules::apply_battle_medal_vals(state, &vals) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay battle medal vals failed; skipping"
+                );
             }
         }
         OP_QUEST_SAVE_REPLAY => {
