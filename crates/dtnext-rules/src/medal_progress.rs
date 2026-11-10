@@ -500,7 +500,7 @@ fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String
 /// （官方只在事件发生时累加，存档里只留最近写入的进度，因此基线取同族最高值）。
 fn counter_key(template: &str, param: &[String]) -> Option<String> {
     match template {
-        "RecruitCount" | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount" => {
+        "RecruitCount" | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount" | "TotalCheckinCount" => {
             Some(template.to_string())
         }
         "BuildingWorkshopSynthesisGroupByID" => {
@@ -651,6 +651,11 @@ pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) {
         return;
     }
     bump_counter(state, &format!("ActivityCoinCost|{shop_id}"), cost);
+}
+
+/// 勋章 TotalCheckinCount：每次真实签到成功 +1（lib.rs 的 checkIn 响应与 WAL 重放调用）。
+pub fn record_checkin(state: &mut PlayerState) {
+    bump_counter(state, "TotalCheckinCount", 1);
 }
 
 /// 事件累计类模板的进度：存档基线 + dnExt 计数器。
@@ -935,6 +940,25 @@ fn evaluate(
         "BuildingRecycleProductCount" => {
             // param = [回收站累计产出次数目标]（计数器已就绪，等回收站生产结算接入）。
             counter_progress(ctx, state, template, param, param_num(param, 0, 0))
+        }
+        "TotalCheckinCount" => {
+            // param = [累计签到天数目标]；进度 = max(存档 showCount, 同族基线 + dnExt 计数器)。
+            // showCount 是参考实现每日自动签到天数（checkin.ts:19-43），仅作导入档兜底；
+            // 真实官服档无该字段时只信签到事件计数器，避免多点亮（slice120 裁决 a）。
+            let target = param_num(param, 0, 0);
+            let Some(Derived::Progress { progress, .. }) =
+                counter_progress(ctx, state, template, param, target)
+            else {
+                return None;
+            };
+            let shown = state
+                .get(&["checkIn", "showCount"])
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            Some(Derived::Progress {
+                progress: progress.max(shown),
+                target,
+            })
         }
         "BuildingGotFurnitureThemeCount" => {
             // param = [主题家具套数目标]；进度 = 已拥有家具的去重 ThemeId 数。
@@ -1268,6 +1292,88 @@ fn evaluate_progress(
             // param = [通关门槛, 关卡清单, 敌人清单, 目标击杀数]：累计击杀清单内敌人达目标。
             counter_progress(ctx, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
+        }
+        "CrisisStageScoreBeforeTime" => {
+            // param = [赛季 id, 关卡 id, 分数门槛, 截止时间戳]：赛季历史最高单场风险等级
+            // >= 门槛且当前时刻不晚于截止时间即达成（deadline <= 0 表示不限时）。
+            // 不校验关卡：存档只有赛季永久点数，没有逐关记录（slice120 风险 §8）。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let threshold = param_num(param, 2, 0);
+            let deadline = param
+                .get(3)
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+                .unwrap_or(0);
+            if season_id.is_empty() || threshold <= 0 {
+                return None;
+            }
+            if ctx.crisis_points.is_none() {
+                ctx.crisis_points = Some(load_crisis_points(state));
+            }
+            let Some((permanent, _temporary)) = ctx
+                .crisis_points
+                .as_ref()
+                .and_then(|map| map.get(season_id).copied())
+            else {
+                return None;
+            };
+            let in_window = deadline <= 0 || now <= deadline;
+            Some((i64::from(in_window && permanent >= threshold), 1))
+        }
+        "RecalRuneStageScoreSome" => {
+            // param = [赛季 id, 关卡 id, 分数门槛]：该关历史最高分 record >= 门槛即达成。
+            // 存档路径与 recal_rune.rs ensure_stage_entry 一致。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let stage_id = param.get(1).map(String::as_str).unwrap_or("");
+            let threshold = param_num(param, 2, 0);
+            if season_id.is_empty() || stage_id.is_empty() || threshold <= 0 {
+                return None;
+            }
+            let record = state
+                .get(&[
+                    "recalRune",
+                    "seasons",
+                    season_id,
+                    "stage",
+                    stage_id,
+                    "record",
+                ])
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            Some((i64::from(record >= threshold), 1))
+        }
+        "CampaignsDiamondLimit" => {
+            // param = [本周合成玉上限]：官方在剿灭扫荡结算时写 val=本周上限（绝对量）。
+            // 回算收紧为「分区存在 + 有参战记录 + 上限 >= 目标」，避免新号仅 getInfo
+            // 建键就发章（slice120 裁决 b）。
+            let target = param_num(param, 0, 0);
+            if target <= 0 {
+                return None;
+            }
+            let Some(Value::Object(root)) = state.get(&["campaignsV2"]) else {
+                return None;
+            };
+            let participated = root
+                .get("campaignCurrentFee")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                > 0
+                || root
+                    .get("instances")
+                    .and_then(Value::as_object)
+                    .map(|instances| {
+                        instances.values().any(|entry| {
+                            entry.get("maxKills").and_then(Value::as_i64).unwrap_or(0) > 0
+                        })
+                    })
+                    .unwrap_or(false);
+            if !participated {
+                return None;
+            }
+            let total_fee = match root.get("campaignTotalFee").and_then(Value::as_i64) {
+                Some(value) if value > 0 => value,
+                _ => 1800,
+            };
+            Some((total_fee, target))
         }
         _ => None,
     }
