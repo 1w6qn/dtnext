@@ -30,15 +30,31 @@ pub struct AssistOutcome {
     pub count: usize,
 }
 
-/// 助战干员列表：逐个校验干员实例存在，然后整段覆盖。
+/// 助战槽位/稀有度上限的兜底值（内容包 gamedata_const.FriendAssistRarityLimit 实测 [4,-1,-1]：
+/// 槽 0 最多 TIER_5，槽 1/2 不限；槽位数 = 列表长度 = 3）。
+const DEFAULT_ASSIST_RARITY_LIMIT: [i64; 3] = [4, -1, -1];
+
+/// 助战干员列表：校验槽位数/重复/稀有度后整段覆盖。
 ///
+/// 槽位数与每槽稀有度上限来自 gamedata_const.FriendAssistRarityLimit（2.7.71 实测 [4,-1,-1]）：
+/// 槽 0 最多 TIER_5（Rarity=4），槽 1/2 不限；槽位数 = 列表长度 = 3。客户端
+/// FriendAssistState.OverrideCharSelect 也按槽下标读该数组并本地拦截超稀有度。
 /// 客户端字段（skillIndex/currentEquip/currentTmpl 等）原样透传；只校验被读取的 charInstId。
 pub fn set_assist_char_list(
     state: &mut PlayerState,
     package: Option<&Package>,
     assist_char_list: &[Value],
 ) -> Result<AssistOutcome, RuleError> {
-    for entry in assist_char_list {
+    let rarity_limit = assist_rarity_limit(package);
+    tracing::debug!("assist rarity limit from gamedata_const: {:?}", rarity_limit);
+    if assist_char_list.len() > rarity_limit.len() {
+        return Err(RuleError::bad_request(format!(
+            "助战干员数量超过上限（{}）",
+            rarity_limit.len()
+        )));
+    }
+    let mut seen: HashSet<i64> = HashSet::with_capacity(assist_char_list.len());
+    for (slot, entry) in assist_char_list.iter().enumerate() {
         let Some(object) = entry.as_object() else {
             return Err(RuleError::bad_request("助战干员条目必须是对象"));
         };
@@ -46,10 +62,30 @@ pub fn set_assist_char_list(
             return Err(RuleError::bad_request("助战干员缺少 charInstId"));
         };
         let key = inst_id.to_string();
-        if state.get(&["troop", "chars", key.as_str()]).is_none() {
+        let Some(char_id) = state
+            .get(&["troop", "chars", key.as_str()])
+            .and_then(|char| char.get("charId").and_then(Value::as_str).map(str::to_string))
+        else {
             return Err(RuleError::bad_request(format!(
                 "未知干员实例: {inst_id}"
             )));
+        };
+        if !seen.insert(inst_id) {
+            return Err(RuleError::bad_request(format!(
+                "助战干员重复: {inst_id}"
+            )));
+        }
+        let limit = rarity_limit[slot];
+        if limit >= 0 {
+            if let Some(package) = package {
+                let rarity = char_rarity_index(package, &char_id);
+                if rarity > limit {
+                    return Err(RuleError::bad_request(format!(
+                        "助战位 {} 的干员稀有度超过上限",
+                        slot + 1
+                    )));
+                }
+            }
         }
     }
     state.set_value(
@@ -63,6 +99,32 @@ pub fn set_assist_char_list(
     Ok(AssistOutcome {
         count: assist_char_list.len(),
     })
+}
+
+/// 每槽稀有度上限（读 gamedata_const.FriendAssistRarityLimit；缺包/缺字段回退实测值）。
+fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
+    let parsed = package
+        .and_then(|package| package.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
+        .and_then(|root| root.list("FriendAssistRarityLimit"))
+        .map(|list| {
+            (0..list.len())
+                .filter_map(|index| list.i64(index))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if parsed.is_empty() {
+        DEFAULT_ASSIST_RARITY_LIMIT.to_vec()
+    } else {
+        parsed
+    }
+}
+
+/// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
+fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
+    package
+        .record("character_table", "Characters", char_id)
+        .and_then(|record| record.i64("Rarity"))
+        .unwrap_or(0)
 }
 
 /// setCardShowMedal 的结果。

@@ -13,8 +13,22 @@ use std::collections::BTreeMap;
 
 /// 星标好友数量上限（官方 gamedata_const.maxStarFriendNum 实测 5）。
 pub const MAX_STAR_FRIENDS: usize = 5;
+/// 好友数量上限（官方 gamedata_const.baseMaxFriendNum 实测 115）。
+pub const BASE_MAX_FRIENDS: usize = 115;
+/// 每日可添加（发起申请）的不同账号数上限（官方 gamedata_const.friendAddUidLimit 实测 100）。
+pub const FRIEND_ADD_UID_LIMIT: usize = 100;
 /// 对同一账号重复申请好友的冷却秒数（官方 gamedata_const.requestSameFriendCd 实测 14400）。
 pub const REQUEST_SAME_FRIEND_CD: i64 = 14_400;
+/// 游戏日界：UTC+8 每日 04:00（与 dtnext-rules reset::next_daily_boundary 同口径）。
+pub const DAILY_RESET_UTC_OFFSET_SECONDS: i64 = 4 * 3600;
+
+/// 当前游戏日（UTC+8 04:00 日界）的起始时间戳。
+pub fn daily_start(now: i64) -> i64 {
+    now.saturating_add(DAILY_RESET_UTC_OFFSET_SECONDS)
+        .div_euclid(86_400)
+        * 86_400
+        - DAILY_RESET_UTC_OFFSET_SECONDS
+}
 
 /// 一条好友关系（单向行；双向关系 = 两行）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +83,10 @@ pub enum SocialReject {
     AlreadyRequested,
     /// 冷却中。
     Cooldown { left_secs: i64 },
+    /// 任一方好友数量已达上限。
+    FriendLimit,
+    /// 今日添加的好友账号数已达上限。
+    DailyAddLimit,
 }
 
 impl SocialReject {
@@ -82,6 +100,8 @@ impl SocialReject {
                 let left_min = (*left_secs + 59) / 60;
                 format!("申请过于频繁，请 {left_min} 分钟后再试")
             }
+            SocialReject::FriendLimit => "好友数量已达上限".to_string(),
+            SocialReject::DailyAddLimit => "今日添加好友数量已达上限".to_string(),
         }
     }
 }
@@ -104,6 +124,29 @@ impl SocialState {
             .get(uid)
             .map(|player| player.friends.clone())
             .unwrap_or_default()
+    }
+
+    /// 好友数量（不克隆好友行）。
+    pub fn friend_count(&self, uid: &str) -> usize {
+        self.players
+            .get(uid)
+            .map(|player| player.friends.len())
+            .unwrap_or(0)
+    }
+
+    /// 今日已发起申请的不同账号数（request_log 每个目标只保留一行，按游戏日 04:00 切日）。
+    pub fn today_added_uids(&self, uid: &str, now: i64) -> usize {
+        let start = daily_start(now);
+        self.players
+            .get(uid)
+            .map(|player| {
+                player
+                    .request_log
+                    .iter()
+                    .filter(|log| log.ts >= start)
+                    .count()
+            })
+            .unwrap_or(0)
     }
 
     /// 好友 uid 列表（顺序同 friends）。
@@ -186,7 +229,8 @@ impl SocialState {
 
     /// 发送好友申请。
     ///
-    /// 校验顺序与参考实现一致：自己 → 已是好友 → 已有未处理申请 → 冷却。
+    /// 校验顺序与参考实现一致：自己 → 已是好友 → 已有未处理申请 → 冷却 → 每日添加数。
+    /// 每日添加数按 request_log 的 ts 落在当前游戏日统计（同一目标当天重复申请不重复计数）。
     pub fn send_request(&mut self, from: &str, to: &str, now: i64) -> Result<(), SocialReject> {
         if from == to {
             return Err(SocialReject::SelfRequest);
@@ -202,6 +246,11 @@ impl SocialState {
             return Err(SocialReject::Cooldown {
                 left_secs: REQUEST_SAME_FRIEND_CD - (now - last),
             });
+        }
+        if self.today_added_uids(from, now) >= FRIEND_ADD_UID_LIMIT
+            && last < daily_start(now)
+        {
+            return Err(SocialReject::DailyAddLimit);
         }
         let player = self.player_mut(to);
         player.requests.push(FriendRequest {
@@ -219,8 +268,23 @@ impl SocialState {
 
     /// 处理收到的申请：先删除收件箱里的该条申请；action == 1 时双向成为好友。
     ///
+    /// 任一方好友数量达到 baseMaxFriendNum 时拒绝接受（申请保留，删好友后可再接受）；
     /// 返回处理后的好友数量（响应里的 friendNum）。
-    pub fn process_request(&mut self, uid: &str, friend_uid: &str, action: i64, now: i64) -> usize {
+    pub fn process_request(
+        &mut self,
+        uid: &str,
+        friend_uid: &str,
+        action: i64,
+        now: i64,
+    ) -> Result<usize, SocialReject> {
+        if action == 1
+            && uid != friend_uid
+            && !self.has_friend(uid, friend_uid)
+            && (self.friend_count(uid) >= BASE_MAX_FRIENDS
+                || self.friend_count(friend_uid) >= BASE_MAX_FRIENDS)
+        {
+            return Err(SocialReject::FriendLimit);
+        }
         let player = self.player_mut(uid);
         player.requests.retain(|request| request.from != friend_uid);
         if action == 1 && uid != friend_uid {
@@ -229,10 +293,7 @@ impl SocialState {
             add_friend_row(other, uid, now);
             other.requests.retain(|request| request.from != uid);
         }
-        self.players
-            .get(uid)
-            .map(|player| player.friends.len())
-            .unwrap_or(0)
+        Ok(self.friend_count(uid))
     }
 
     /// 删除好友（双向；同时清掉双方的星标位）。返回是否真的删掉了关系。
@@ -262,17 +323,17 @@ impl SocialState {
         }
     }
 
-    /// 覆盖式设置星标好友：仅好友、去重、按 MAX_STAR_FRIENDS 截断。
+    /// 覆盖式设置星标好友：仅好友、去重、按 max_star（官方 maxStarFriendNum）截断。
     ///
     /// 返回实际生效的星标列表（客户端按它渲染）。
-    pub fn set_star(&mut self, uid: &str, id_list: &[String]) -> Vec<String> {
+    pub fn set_star(&mut self, uid: &str, id_list: &[String], max_star: usize) -> Vec<String> {
         let player = self.player_mut(uid);
         let mut applied: Vec<String> = Vec::new();
         for id in id_list {
             if id.is_empty() || applied.contains(id) {
                 continue;
             }
-            if applied.len() >= MAX_STAR_FRIENDS {
+            if applied.len() >= max_star {
                 break;
             }
             if !player.friends.iter().any(|friend| &friend.uid == id) {
