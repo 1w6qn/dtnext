@@ -221,16 +221,74 @@ pub fn read_story(state: &mut PlayerState, story_id: &str) -> Result<Option<i64>
     Ok(Some(count))
 }
 
+/// 回顾剧情解锁类型枚举（`StoryReviewInfoClientData.UnLockType`）。
+pub const STORY_REVIEW_UNLOCK_ENUM: &str = "enum__Torappu_StoryReviewUnlockType";
+
+/// 一条「可用事相碎片解锁」的剧情配置（`InfoUnlockDatas` 里 UnLockType=USE_ITEM 的条目）。
+struct CoinStory {
+    item_id: String,
+    count: i64,
+}
+
+/// 在内容包里查「该 storyId 是否属于该组、且解锁类型为 USE_ITEM」，并返回其成本。
+///
+/// 数据形状（内容包 2.7.71）：`story_review_table.StoryReviews[groupId].InfoUnlockDatas[]`
+/// 每条带 `StoryId` / `UnLockType`（`StoryReviewUnlockType`：STAGE_CLEAR=0 / USE_ITEM=1 /
+/// BY_START_TIME=2 / NOTHING=3）与 `CostItemType/CostItemId/CostItemCount`。
+/// 实测 132 条 USE_ITEM 剧情，成本全部为 `MATERIAL/STORY_REVIEW_COIN × 1`；
+/// 其余 1900+ 条（STAGE_CLEAR / BY_START_TIME）**不能**用事相碎片解锁。
+fn coin_story(package: &Package, group_id: &str, story_id: &str) -> Option<CoinStory> {
+    let record = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id)?;
+    let list = record.list("InfoUnlockDatas")?;
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else {
+            continue;
+        };
+        if entry.str("StoryId") != Some(story_id) {
+            continue;
+        }
+        let unlock_type = entry.i64("UnLockType").unwrap_or(0);
+        if package
+            .enum_name(STORY_REVIEW_UNLOCK_ENUM, unlock_type)
+            .unwrap_or("STAGE_CLEAR")
+            != "USE_ITEM"
+        {
+            return None;
+        }
+        let item_id = entry
+            .str("CostItemId")
+            .filter(|id| !id.is_empty())
+            .unwrap_or(STORY_REVIEW_COIN)
+            .to_string();
+        let count = entry.i64("CostItemCount").unwrap_or(1).max(1);
+        return Some(CoinStory { item_id, count });
+    }
+    None
+}
+
 /// /storyreview/unlockStoryByCoin：用事相碎片解锁一条回顾剧情，返回 unlockTs。
+///
+/// 条件链（内容包权威）：
+/// - 组必须存在于存档（`storyreview.groups[group]`，官方登录时按活动播种）且该剧情属于该组；
+/// - `UnLockType` 必须是 `USE_ITEM`（事相碎片解锁）——STAGE_CLEAR（通关解锁）与
+///   BY_START_TIME（开放即解锁）的剧情不能用碎片绕过进度；
+/// - 成本按数据 `CostItemId/CostItemCount` 扣（实测恒为 STORY_REVIEW_COIN × 1）。
 pub fn unlock_story_by_coin(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
     story_id: &str,
 ) -> Result<Option<i64>, RuleError> {
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包未加载，无法校验剧情解锁条件"));
+    };
     let mut review = review_value(state);
     let group_key = {
         let groups = groups_mut(&mut review);
         group_key_of(story_id, groups)
+    };
+    let Some(cost) = coin_story(package, &group_key, story_id) else {
+        return Ok(None);
     };
     {
         let groups = groups_mut(&mut review);
@@ -249,10 +307,10 @@ pub fn unlock_story_by_coin(
         {
             return Ok(None);
         }
-        if state.inventory_count(STORY_REVIEW_COIN) < 1 {
+        if state.inventory_count(&cost.item_id) < cost.count {
             return Err(RuleError::bad_request("事相碎片不足"));
         }
-        state.inventory_add(STORY_REVIEW_COIN, -1)?;
+        state.inventory_add(&cost.item_id, -cost.count)?;
         stories.push(json!({ "id": story_id, "uts": now, "rc": 0 }));
     }
     write_review(state, review)?;
