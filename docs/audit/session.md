@@ -8,23 +8,23 @@
 
 | 族 | 路由数 | OK | WEAK | DEV | MISSING | 一句话结论 |
 |---|---|---|---|---|---|---|
-| user | 23 | 8 | 15 | 0 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡校验/月卡订阅已修（第一百零五切片） |
+| user | 23 | 9 | 14 | 0 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡校验/月卡订阅已修（第一百零五切片）；buyAp 数据驱动已修（第一百一十三切片） |
 | auth+account | 5 | 3 | 2 | 0 | 0 | server_time 双路由、login/syncData 对齐；syncStatus/PushMessage 待细验 |
-| social | 13 | 5 | 7 | 1 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire 字段名错（DEV）；无好友上限 115 |
-| mail+mailCollection | 6 | 5 | 0 | 1 | 0 | 邮件增删领链路数据驱动且 wire 对；邮件收藏=全量 92 全解锁（DEV） |
+| social | 13 | 6 | 7 | 0 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire 与 getFriendList alias 已修（第一百一十二切片）；FriendData 字段仍缺、无好友上限 115 |
+| mail+mailCollection | 6 | 5 | 0 | 1 | 0 | 邮件增删领链路数据驱动且 wire 对；收藏室 wire 键经客户端 JsonProperty 证实正确，per-player 解锁无存档落点（DEV 保留） |
 | invite | 4 | 0 | 2 | 0 | 2 | send/process 无跨玩家投递语义（MISSING），列表永不出现 |
 | businessCard/setting/story/captcha/online | 7 | 4 | 3 | 0 | 0 | 名片编辑、低功耗、剧情完成可用；名片查询缺字段、验证码/在线心跳为固定值 |
-| **合计** | **58** | **25** | **29** | **2** | **2** | 无 BUG 级崩溃；问题集中在"宽松桩 + 未落存档 + 少量 wire 不匹配" |
+| **合计** | **58** | **27** | **28** | **1** | **2** | 无 BUG 级崩溃；问题集中在宽松桩 + 未落存档 + 跨玩家语义缺失 |
 
 TOP10 修复优先级（路径 + 一句修法）：
 
 1. `/invite/sendInvite`、`/invite/processInvite`（MISSING）：把邀请写入目标账号 `invite[type][id].inviteList` 并推 delta；process 需校验 fromUid/fromIdx 后回写发起方。
-2. `/social/getFriendAndRequestSendList`（DEV）：响应改为 `{friendsList:[{uid,friendAlias}],requestSendIdList:[uid]}`（现为 `friends/friendAlias/resultIdList` 且塞完整 profile）。
-3. `/mailCollection/getList`（DEV）：按 `mail.collectionId` 领取记录生成 collections，而非固定全量 92。
+2. ~~`/social/getFriendAndRequestSendList`（DEV）~~ **已修（第一百一十二切片）**：响应改为 `{friendsList:[{uid,friendAlias}],requestSendIdList:[uid]}`，envelope 改 plain、请求体清空；客户端 `GetFriendAndRequestSendListResponse` 不继承 `PlayerDeltaResponse`。
+3. `/mailCollection/getList`（DEV → 审计纠正）：wire 键 `collections`/`extra` 已被客户端 `[JsonProperty]` 证实正确，原判字段名错是假阳性；per-player 解锁在保存档/写入端点/内容包里都没有落点，保留 DEV 但不再按字段名修。
 4. `/user/checkIn` 月卡订阅奖励恒空（DEV）：`crates/dtnext-rules/src/checkin.rs:140` 的 `entry.list("Value")` 改为 `entry.list("Items")`（内容包 `MonthlySubItem` 条目类 `clz_Torappu_MonthlyDailyBonusGroup` 只有 `Items` 无 `Value`）。
 5. `/user/useRenameCard`（DEV）：返回真实 `evaluate_nick_name` 结果，非 0 时不消耗改名卡（现不管昵称如何都返回 0）。
-6. `/social/getFriendList`（WEAK）：`friendAlias` 必须与 `friends` 同序同子集（按请求 idList 顺序），现返回全部好友 alias。
-7. `/user/buyAp`（WEAK）：每日 10 次与 `BuyApTimeNoLimitFlag=true`/`ApBuyThreshold=999` 的关系待 prts 核实并数据驱动；初值 `buyApRemainTimes` 未落存档时也不同。
+6. ~~`/social/getFriendList`（WEAK）~~ **已修（第一百一十二切片）**：`friendAlias` 按请求 `idList` 顺序逐项取、与 `friends` 同序同长；`FriendData` 仍缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team 等字段（WEAK 保留）。
+7. ~~`/user/buyAp`（WEAK）~~ **已修（第一百一十三切片）**：PRTS 理智页核实为最多恢复至 999 点、若溢出则无法使用，且无每日次数限制 → 改由 `BuyApTimeNoLimitFlag`/`ApBuyThreshold` 数据驱动。
 8. `/social/receiveSocialPoint`（WEAK）：`reward` 恒空 `[]`（`dtnext-shard/src/lib.rs:18958`），且 `social.yesterdayReward` 无计算来源，信用经济闭环缺失。
 9. `/social/setAssistCharList`（WEAK）：补 `MaxSquadAssistDisplayNum=9` 槽位与助战稀有度/数量校验。
 10. `/user/checkIn` 时间窗（风险）：内容包签到组只到 2026-12（signin100 覆盖 2026-12-01 04:00 ~ 2027-01-01 04:00），2027 起 `current_group` 返回 None → 签到静默不发奖。
@@ -36,7 +36,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 1 | /user/auth | OK | `server.rs:112` 回 `{uid,isAuthenticate,isMinor,needAuthenticate,isLatestUserAgreement,...}`；客户端 HGSDK `AuthResponse` 为其子集，多余字段忽略 |
 | 2 | /user/authenticateUserIdentity | WEAK | `server.rs:126` 固定 `{result:0,message:"OK",isMinor:false}`，不校验实名信息 |
 | 3 | /user/bindNickName | WEAK | `user_profile.rs:50-66` 自造规则（长度>16→1、特殊字符→2、5 个敏感词→3），与官方 evaluateNickName 同码位但词表/SNS 规则不全 |
-| 4 | /user/buyAp | WEAK | `user_profile.rs:172-207`：日限 10 硬编码（:37/:182），扣 `ApBuyCost=1` 源石发 `OneDiamondAp=135`；内容包有 `BuyApTimeNoLimitFlag=true`、`ApBuyThreshold=999` 未消费 |
+| 4 | /user/buyAp | OK | `user_profile.rs:186-243`：`BuyApTimeNoLimitFlag=true` ⇒ 不限次数（旧包 false 回退每日 10 次）；`ap+OneDiamondAp > ApBuyThreshold(999)` ⇒ result:1 空增量不扣石；扣 `ApBuyCost=1` 源石发 `OneDiamondAp=135`（可超 maxAp）；源石不足 400（第一百一十三切片已修） |
 | 5 | /user/changeAvatar | OK | `user_profile.rs:84-117` 用 `display_meta_table.PlayerAvatarData.AvatarList`（实测 201 条，含 `avatar_ass_01`/AvatarType=1）校验 AvatarId；客户端只发 `ASSISTANT+NONE` 且 id 均来自该表 → 不误杀；初始 `status.avatar` 的 `{secretary}#1` 不参与校验 |
 | 6 | /user/changePassword | WEAK | `server.rs:137` 先格式校验（`state.rs:5723 user_password_ok`：8-16 位、字母+数字、仅字母数字与 `!@#$%^&*`）后固定回 token；不校验旧密码 |
 | 7 | /user/changePhone | WEAK | `server.rs:148` 只校验新手机格式（≥6 位数字，state.rs:5740），不校验旧手机/密码/验证码 |
@@ -62,8 +62,8 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 27 | /account/syncPushMessage | WEAK | `lib.rs:16482` 实现未细读（本次时限）；客户端 pushMessage 语义为玩家消息列表，需确认是否恒空且兼容 |
 | 28 | /account/syncStatus | WEAK | `lib.rs:16473` 走增量 delta（取 `take_delta_part`）；官方 syncStatus 还带 pushMessage/active 状态，待细验 |
 | 29 | /social/deleteFriend | OK | dtnext-social `delete_friend` 双向删；响应 delta only 与契约一致 |
-| 30 | /social/getFriendAndRequestSendList | DEV | `server.rs:1228` 返回 `friends/friendAlias/resultIdList`；客户端 `GetFriendAndRequestSendListResponse` 实为 `friendsList:List<FriendSimpleInfo{uid,friendAlias}>` + `requestSendIdList:List<string>`（用于 AutoChess/EnemyDuel 好友选择），字段名与语义双错 |
-| 31 | /social/getFriendList | WEAK | `server.rs:1204`：aliases=全部好友，profiles=请求 idList → `CommonInviteDialog.cs:850` 按 friends 下标取 alias，分页/子集时错位；且 FriendData 缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team |
+| 30 | /social/getFriendAndRequestSendList | OK | `server.rs:1236-1259` 按客户端类输出 `friendsList:[{uid,friendAlias}]` + `requestSendIdList`（我发出且未处理的申请，已好友/已处理排除），envelope=plain、无 `playerDataDelta`；`type-map.json` 本就如此声明（第一百一十二切片已修） |
+| 31 | /social/getFriendList | WEAK | `server.rs:1204-1235`：`friendAlias` 已按请求 `idList` 顺序逐项取、非好友位回空串，`resultIdList` 回显 `idList`（分页/子集不再错位，第一百一十二切片已修）；`FriendData` 仍缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team 等字段 |
 | 32 | /social/getFriendRequestList | WEAK | `server.rs:1254` 回 requestList+resultIdList；2.7.71 无同名 Response 类（仅 Request+ServiceCode），wire 无法证伪，待真机 |
 | 33 | /social/getSortListInfo | WEAK | `server.rs:1412`：type0 在 `social.players`（只在 social 写操作时懒创建，见 dtnext-social/src/lib.rs:97）里精确匹配昵称，只回 {uid,level}；好友/申请两型回全 profile 按 sortKeyList 裁剪，可能缺 lastOnlineTime |
 | 34 | /social/processFriendRequest | OK | 删收件箱条目、action==1 双向加好友、返回 friendNum，与契约 friendNum+delta 一致 |
@@ -79,7 +79,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 44 | /mail/receiveAllMail | OK | `server.rs:2390` 跳过已领/过期，标记 receive_at/state，grant items；响应 items+delta |
 | 45 | /mail/receiveMail | OK | `server.rs:2344` claim→shard MailGrantItems，失败 revert_claim；items+result+delta 对契约 |
 | 46 | /mail/removeAllReceivedMail | OK | `server.rs:2440` 保留「未领取且有附件」邮件，删除已领/无附件；delta only |
-| 47 | /mailCollection/getList | DEV | `lib.rs:10002` 固定返回 `{"collections":[MailArchiveInfoDict 全部 92 个 Key],"extra":[]}`，不读玩家领取历史 → 收藏室开局 100% 全解锁、无 extra 收藏数据 |
+| 47 | /mailCollection/getList | DEV | `lib.rs:10140` 固定返回 `{collections:[MailArchiveInfoDict 全部 92 个 Key],extra:[]}`；wire 键经客户端 `MailCollectionGetListResponse` 的 `[JsonProperty(collections/extra)]` 证实正确（原判字段名错为假阳性），真实缺陷是 per-player 解锁状态：存档无字段、无写入端点、`MailArchiveItemData` 无解锁条件（第一百一十三切片审计纠正） |
 | 48 | /invite/processInvite | MISSING | `lib.rs:6409` 只从自己的 inviteList 删除 (fromUid,fromIdx) 条目；无跨玩家邀请、无 item/奖励结算（契约 delta only） |
 | 49 | /invite/refreshInviteList | WEAK | `server.rs:3065` 只回 delta；客户端 `CommonInvitedRefreshHandler` 响应类型正是 `PlayerEmptyDeltaResponse`（wire OK），但邀请列表须由某处 playerDataDelta 写入，本项目从不写 → 列表永远空 |
 | 50 | /invite/sendInvite | MISSING | `server.rs:3076` 固定 `invite_send_body(0,delta)`，不投递目标、不写目标 inviteList，跨玩家邀请功能不存在 |
@@ -129,7 +129,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 - SMS 注册/登录：`user_sms_login_body`（state.rs:5699）在 account 为空时回 `{result:1}`，否则 result0 + uid/token/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement；不校验 code（dev 预期）。
 - 改密/改绑：`user_change_token_body`（state.rs:5718）回 `{result:0,token:secret}`，客户端 `ChangePwdResponse/ChangePhoneResponse` 只读 result/errMsg，多出的 token 被忽略。
 - 昵称：`evaluate_nick_name`（user_profile.rs:50-66）空或 >16→1、特殊字符 `~!@#$%^&*()_+{}|:"<>?[]\;',./`→2、5 个敏感词→3；改名卡流程先校验昵称（非 0 直接回 result、不扣卡、不改名），通过后才扣卡绑名，且只接受 `RENAMING_CARD`/`_2`（第一百零五切片已修）。
-- 理智：`grant_ap`（item.rs:298-310）先按 `lastApAddTime` 每 360s 恢复 1 点且不超 `maxAp`，再叠加购买/补给量（可超上限）；`buy_ap` 只扣 `androidDiamond`，不校验 `ApBuyThreshold`。
+- 理智：`grant_ap`（item.rs:298-310）先按 `lastApAddTime` 每 360s 恢复 1 点且不超 `maxAp`，再叠加购买/补给量（可超上限）；`buy_ap` 按 `ApBuyThreshold=999` 拒绝溢出、`BuyApTimeNoLimitFlag=true` 时不限次数（第一百一十三切片已修）。
 - 头像：`avatar_known`（user_profile.rs:102-117）读 `display_meta_table.PlayerAvatarData.AvatarList[].AvatarId`；实测 201 条，第一条 `avatar_ass_01`（AvatarType=1 助理干员），其余 `avatar_special_*`/`avatar_def_*`；客户端 `PlayerAvatarSelectState.OnClickSendNewAvatar` 里 `query` 来自条目数据，`isAssistant=query.type==ASSISTANT`，id=条目的 avatarId → 合法请求必命中表，不会误杀。
 - 签到：`check_in`（checkin.rs:162-）用 `checkInRefreshDay` 记日、首次只记不推进、`+4h` 日界；`canCheckIn` 与 `checkInRewardIndex` 由月组切换重置（:171-178）。
 
@@ -138,7 +138,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 - `MailItem` JSON 形状（dtnext-mail/src/lib.rs）：`{mailId,type,uid,items[{type,id,count}],from,subject,content,createAt,expireAt,receiveAt,state,style{route,banner},collectionId}`；`MailMetaInfo{mailId,surveyMailId,state,createTime,hasItem,type}`。客户端 `MailMetaInfo.createTime` 是 DateTime、`state` 是 MailState 枚举（0/1），`ListMailBoxResponse.MailItem.state` 是 int，我们统一整数兼容。
 - 种子：`MailStore::open(path, mail_seed_file)`（dtnext-net/src/mail.rs:22-38）；`mail_seed_file` 为 None 时邮箱空（`configs/` 在当前 checkout 不存在，配置由运行侧注入）——dev 可接受，正式需配欢迎邮件模板。
 - 过期：`DEFAULT_EXPIRE_SECS=30 天`；`expireAt` 优先于 `expireDays`；`meta_list` 仍返回过期邮件（客户端按 expireAt 过滤），`receive` 拒绝领取。
-- 收藏：`mail_collection_snapshot`（lib.rs:10002）不读 `mail.collectionId` 历史，固定把 `MailArchiveInfoDict` 的 92 个 Key 全给客户端；`extra` 恒空 → 收藏进度永远满。
+- 收藏：`mail_collection_snapshot`（lib.rs:10140）不读 mail.collectionId 历史，固定把 `MailArchiveInfoDict` 的 92 个 Key 全给客户端；`extra` 恒空 → 收藏进度永远满（wire 键 collections/extra 经客户端 JsonProperty 证实正确）。
 
 ### invite / businessCard / social 流
 
@@ -151,7 +151,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 - 单账号 dev 模式下的"宽松桩"（register/sms/changePassword/changePhone/checkIdCard/updateAgreement/checkPhoneCheck/authenticateUserIdentity）判 WEAK：客户端主流程可走通，但安全语义缺失；多账号/正式服需补齐。
 - 固定值响应（guestLogin result3、sendSmsCode 少 code/captcha、captcha status/msg）判 WEAK/待证：缺字段多为客户端缺省接受，但未真机验证前不敢判 OK。
-- 与客户端类字段名不符、或写入永不生效的功能判 DEV（getFriendAndRequestSendList、mailCollection；useRenameCard 与月卡订阅已在第一百零五切片修复）；完全没有跨玩家语义的判 MISSING（sendInvite/processInvite）。
+- 与客户端类字段名不符、或写入永不生效的功能判 DEV（mailCollection 的 per-player 解锁；getFriendAndRequestSendList 已在第一百一十二切片修复；useRenameCard 与月卡订阅已在第一百零五切片修复）；完全没有跨玩家语义的判 MISSING（sendInvite/processInvite）。
 
 ### 第一百零五切片修复记录（session DEV #4 月卡订阅 / #5 改名卡）
 
@@ -164,11 +164,25 @@ TOP10 修复优先级（路径 + 一句修法）：
 - 验证（真实存档种子 + 冻结 1762500000）：40 项断言全绿——A 9（订阅奖励 2 条 + delta 落 `diamondShard`/`ap_supply_lt_80` + 同日二次空）、
   B 10（特殊字符→2 / 超长→1 / 敏感词 `admin`→3 且卡不动、非改名卡 400、合法昵称 result0 + 扣卡、无卡 400）、C 6（kill -9 重启不重复消耗）、
   D 3（月卡过期对照组订阅奖励为空、签到奖励仍发）。延迟 checkIn 0.54/2.61ms、useRenameCard(非法) 0.46/0.61ms；契约 310/348/309/348、build 0 warning。
+
+### 第一百一十二切片修复记录（session #30 getFriendAndRequestSendList wire / #31 getFriendList alias）
+
+- 官方 wire：`GetFriendAndRequestSendListRequest` 零字段；`GetFriendAndRequestSendListResponse` **不继承** `PlayerDeltaResponse`，仅 `friendsList:List<FriendSimpleInfo{uid,friendAlias}>` + `requestSendIdList:List<string>`；`FriendSimpleInfo` 只有 uid/friendAlias 两键。
+- 修法：`server.rs` 该路由不再取名片 profile、不再拼 delta，改由 `friend_simple_json` 严格输出两键；`requestSendIdList` = `SocialState::sent_request_targets`（我发出的申请里「目标收件箱仍有我」且非好友的，按 ts 升序去重）。`contracts/endpoints.json` 清空请求体、envelope 改 plain、type_source 改 client，`contract-gen` 相应放宽非 delta envelope 的 delta 个数上限并把布局校验改比 wire 名。
+- `getFriendList` 的 `friendAlias` 改为按请求 `idList` 顺序逐项 find（非好友位空串）、`resultIdList` 回显 `idList`，与 `CommonInviteDialog.cs:850` 的同下标语义一致。
+- 验证：独立探针 39 项 + QA 复核 69 项全绿（反序/非好友/子集/去重/已好友排除/接受拒绝申请/坏 body 400）；延迟 p50 0.80ms/p95 1.39ms。契约计数不变（310/348/309/348）、build 0 warning。
+
+### 第一百一十三切片修复记录（session #4 buyAp 数据驱动 / #47 mailCollection 审计纠正）
+
+- #4：原实现硬编码每日 10 次且不校验上限；内容包 `gamedata_const` 的 `BuyApTimeNoLimitFlag=true`、`ApBuyThreshold=999`、`OneDiamondAp=135` 未被消费。PRTS 理智页给出「最多恢复至 999 点，若有溢出 999 点理智的可能性则无法使用」且无次数限制 → `buy_ap` 改为：先按阈值判溢出（`ap+OneDiamondAp > ApBuyThreshold` ⇒ result:1 空增量、不扣石），flag=true 时跳过每日额度（旧包 false 保留 10 次+跨天惰性重置），源石不足仍 400。
+- #4 验证：探针 70 项 + QA 复核全绿（真实档 853→988、二买 result:1、kill -9 后仍 result:1、ap=864 恰 999 允许、diamond=0 双 400）；延迟 p50 0.58ms/p95 1.22ms。
+- #47：客户端 `MailCollectionGetListResponse` 的 `[JsonProperty(PropertyName=collections/extra)]` 证明现 wire 键正确，原判字段名错是假阳性；per-player 解锁在真实存档无字段、无写入端点、`MailArchiveItemData` 无解锁条件 ⇒ 本切片 0 代码改动，DEV 判定保留（真实缺陷是内容语义与邮件历史的联动，非 wire）。
+
 ## 对 Rust 高性能设计的启示
 
 1. **无状态网关 + 每账号 actor 的分工是对的**：server.rs 只做鉴权/契约/分发，规则与存档在 shard（单写者）；本次 58 路由中绝大多数（约 50 条）可完全走该模型。只需为"跨玩家"类（friend/invite/mail 投递、社交点）引入明确的多 actor 事务边界。
 2. **跨玩家写要显式建模**：invite 的 MISSING 本质是"两台 actor 的联合写"没有事务抽象。建议 `SocialCommand::Invite{from,to,...}` 由协调者（房间/邮箱 actor 或全局 social actor）串行执行，再向双方推 delta；不要在 net 层直接改目标存档（现在 sendInvite 就是不敢写 → stub）。
-3. **wire 契约应生成而非手拼**：getFriendAndRequestSendList DEV 与 mail/social 的字段顺序问题都源于手工拼 JSON。contract 已生成 body builder（`dtnext-contract/src/generated.rs`），后续新增路由应强制走 builder + 客户端类字段对拍。
+3. **wire 契约应生成而非手拼**：mail/social 历史字段顺序问题都源于手工拼 JSON；getFriendAndRequestSendList 的 envelope 与字段集错误已在第一百一十二切片按客户端类与 `type-map.json` 修复。contract 已生成 body builder（`dtnext-contract/src/generated.rs`），后续新增路由应强制走 builder + 客户端类字段对拍。
 4. **内容包驱动的校验值集中一处**：115/100/9/300/14400 这些值现在要么硬编码、要么未实现。建议启动时从 `gamedata_const` 装载 `GameConstants` 结构（room actor 共享 Arc），规则校验统一读取，避免"代码与数据各说各话"（月卡 `Value` 字段错配正是反例：应做启动期 schema 断言，字段缺失即 fail-fast）。
 5. **时间窗是长期运行的最大风险**：签到组只到 2026-12、月卡奖励空、各种"每日刷新"用惰性 4h 偏移；私服会长期跑，必须在数据加载期校验"内容包数据覆盖未来 N 天"，否则 2027 起签到静默不奖励。可加 `/__debug/tables` 自检。
 6. **缓存/背压**：syncData 的 gzip+版本缓存（lib.rs:16300-16355）、delta 脏分区机制是性能关键路径；审计中未见锁竞争热点（net 层无共享锁，shard 单写），保持该结构即可，不要为这些社交查询引入全局 Mutex。
@@ -177,7 +191,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 - 未跑真机/客户端：所有 wire 结论来自 2.7.71 反编译类与内容包数据；#27/#28（syncPushMessage/syncStatus）、#32（getFriendRequestList 响应类缺失）、#36（friendStatusList 语义）、#56（captcha 客户端期望）仍需端到端验证。
 - `/online/v1/ping` 契约 auth=true 与 SDK 登录前 ping 的时序未验证（可能 401 导致 SDK 判定会话失效）。
-- `buyAp` 每日 10 次与 `BuyApTimeNoLimitFlag=true`/`ApBuyThreshold=999` 的官方语义待 prts.wiki 核实（可能是"不限次数"或阈值触发，非纯次数限制）。
+- `buyAp` 语义已核实：PRTS 理智页「最多恢复至 999 点理智，若有溢出 999 点理智的可能性则无法使用」且无每日次数限制；已按 `BuyApTimeNoLimitFlag`/`ApBuyThreshold` 数据驱动（第一百一十三切片）。溢出时的官方 result 码仍属推断。
 - `changeSecretary` 不校验皮肤归属：客户端正常只发已拥有皮肤，但恶意包可设任意 skinId（展示层可能资源缺失）。
 - 社交点/信用经济（#35）无产出通道，若后续做助战/会客室需一并设计。
 - 多账号：`AuthMode::Single` 下所有注册归一到同一 uid（#17），好友/邮件/邀请天然无法多账号联调，属 dev 单账号限制而非缺陷。

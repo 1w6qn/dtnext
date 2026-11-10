@@ -6150,3 +6150,41 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 4. **新增记账优先单列 WAL op**：5 个战斗结算 route 若都扩 finish payload，要改 5 个 handler + 2 个重放解析器；单列 op 210 只需 5 行 + 1 个重放臂，
    且顺序上「先记 finish 再记 medal」，崩溃最多丢勋章、不丢战斗奖励。
 5. **探针别放在自己会 `rmSync` 的目录**：把 `probe.mjs` 放在 `tmp/s111/` 而脚本 `main()` 开头清空 `tmp/s111`，第一次运行就把自己删了（ENOENT）；用例目录要单独一层（`tmp/s111/cases`）。
+
+
+## 第一百一十二 / 一百一十三切片：社交 wire 修正（并行）与 buyAp 数据驱动（并行）
+
+**动机**：用户要求「多开加速」，本轮把两个互不重叠的审计项拆给两个 teammate 并行实现、第三个 teammate 独立 QA：
+① session #30/#31 的社交 wire 错误（响应字段集与客户端类不符、`friendAlias` 与 `friends` 不同序）；
+② session #4 的 `/user/buyAp` 硬编码（内容包 `BuyApTimeNoLimitFlag`/`ApBuyThreshold` 未消费）与 #47 mailCollection 的「字段名」疑点复核。
+
+**数据与判据**：
+
+| 项 | 权威依据 | 结论 |
+| --- | --- | --- |
+| getFriendAndRequestSendList 响应 | 客户端 `GetFriendAndRequestSendListResponse.cs`（不继承 PlayerDeltaResponse）+ `FriendSimpleInfo.cs`（仅 uid/friendAlias）+ 未改动的 `contracts/type-map.json` | 原实现多塞 friends/friendAlias/resultIdList + 完整名片 + delta，是硬错 |
+| getFriendList 的 alias | `CommonInviteDialog.cs:837/850` 按 friends 同下标取 alias | 必须按请求 `idList` 顺序逐项取，非好友位空串 |
+| buyAp 次数/上限 | `gamedata_const` 的 `BuyApTimeNoLimitFlag=true`/`ApBuyThreshold=999`/`OneDiamondAp=135`（PascalCase，slot 68/70/90/134）+ PRTS 理智页 | 不限次数；`ap+135 > 999` 不可购买 |
+| mailCollection wire | 客户端 `MailCollectionGetListResponse` 的 `[JsonProperty]`（collections/extra） | 原判「字段名错」是假阳性，per-player 解锁才是不确定项 |
+
+**实现**：
+
+| 切片 | 文件 | 改动 |
+| --- | --- | --- |
+| S | `crates/dtnext-net/src/server.rs` | 该路由 plain envelope + `friend_simple_json` 两键；`requestSendIdList` 由新增 `sent_request_targets` 计算；`getFriendList` alias 按 idList 对齐 |
+| S | `crates/dtnext-social/src/lib.rs` | `sent_request_targets`：非好友 && 目标收件箱仍有我，ts 升序去重 |
+| S | `contracts/endpoints.json` + `generated.rs` | 请求体清空、envelope plain、type_source client、布局两字段 |
+| S | `tools/contract-gen/src/main.rs` | delta 规则改为「delta envelope 恰 1；plain/init 至多 1」；布局校验比 wire 名 |
+| C | `crates/dtnext-rules/src/user_profile.rs` | `buy_ap` 先判阈值溢出再判额度；flag=true 跳过每日额度；新增 `flag()` |
+
+**验证**：S 独立探针 39 项 + QA 复核 69 项；C 探针 70 项 + QA 复核全绿（真实档 853→988、二买 result:1、SIGKILL 后仍 result:1、864+135=999 恰好允许、diamond=0 双 400）。契约 310/348/309/348 不变，build 0 warning。
+
+**延迟（release，回环 HTTP，40 次）**：getFriendList p50 0.80 / p95 1.39ms；getFriendAndRequestSendList p50 0.54 / p95 0.92ms；buyAp p50 0.58 / p95 1.22ms。
+
+**教训**：
+
+1. **手拼 JSON 的字段集错误要靠客户端类兜底**：`type-map.json` 早就写对了 envelope 与字段，实现却绕过去手拼；把「布局声明」和「生成器校验」连起来，才能让这类错误在 CI 阶段失败而不是靠审计发现。
+2. **生成器的校验规则比校验强度更值得推敲**：放宽「非 delta envelope 的 delta 个数」看似放水，实际是承认现网 4 个 plain 端点本就声明 playerDataDelta；但 delta envelope 仍严格恰 1，且布局比对从 Rust 参数名换成 wire 名才是真契约。
+3. **冷却记录不是待办事项**：申请冷却表 `request_log` 里仍有记录，不代表对方收件箱还有申请；`requestSendIdList` 必须与收件箱交叉判定并排除已是好友。
+4. **数据驱动的开关要成对消费**：`BuyApTimeNoLimitFlag`（次数）与 `ApBuyThreshold`（上限）必须一起读；只改其一会出现「不限次但能买到 1080 理智」或「卡在 999 但每天只能买 10 次」。
+5. **并行切片要按文件隔离**：S 碰 net/social/contracts/contract-gen，C 只碰一个 rules 文件，QA 只写 tmp/qa；写作用域不重叠才能三条流水线同时跑而无需加锁。
