@@ -1317,11 +1317,15 @@ async fn handle(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let now = clock.server_time_seconds();
-            let (friend_num, clear_red_dot) = state.social().update(|social| {
-                let friend_num = social.process_request(&uid, &friend_id, action, now) as i64;
+            let (processed, clear_red_dot) = state.social().update(|social| {
+                let processed = social.process_request(&uid, &friend_id, action, now);
                 let clear_red_dot = social.requests(&uid).is_empty();
-                (friend_num, clear_red_dot)
+                (processed, clear_red_dot)
             });
+            let friend_num = match processed {
+                Ok(count) => count as i64,
+                Err(reject) => return Ok(social_reject(&reject)),
+            };
             if !clear_red_dot {
                 return Ok(json_ok(
                     dtnext_contract::response::process_friend_request_body(
@@ -1385,7 +1389,9 @@ async fn handle(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
-            let applied = state.social().update(|social| social.set_star(&uid, &id_list));
+            let applied = state
+                .social()
+                .update(|social| social.set_star(&uid, &id_list, dtnext_social::MAX_STAR_FRIENDS));
             Ok(json_ok(dtnext_contract::response::set_star_friend_list_body(
                 0,
                 &json_serialize(&applied),
