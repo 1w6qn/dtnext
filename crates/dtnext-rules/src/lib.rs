@@ -157,7 +157,9 @@ pub use gacha::{
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data, MedalRewardOutcome};
 pub use medal_progress::{
-    apply_battle_medals, record_battle_stats, refresh_medals, BattleMedalStats, MedalRefresh,
+    apply_battle_counters, apply_battle_medal_vals, apply_battle_medals, record_battle_stats,
+    refresh_medals,
+    BattleMedalOutcome, BattleMedalStats, MedalRefresh,
 };
 pub use reslock::{
     apply_reslock, assert_reslockable, lock_consumable, lock_inventory, unlock_consumable,

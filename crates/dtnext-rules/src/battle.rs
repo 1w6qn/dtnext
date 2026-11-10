@@ -190,8 +190,12 @@ pub struct StandardBattleFinishOutcome {
     pub squad: Value,
     /// 悖论模拟（干员密录）关卡通关后写入的 troop.addon 进度条目；非手册关卡为 None。
     pub addon: Option<ParadoxAddon>,
-    /// 本场战斗新达成的勋章 id（单场战斗统计类；WAL 重放单独记 op）。
+    /// 本场战斗新达成的勋章 id（单场战斗统计类 + 累计型跨过目标；WAL 重放单独记 op）。
     pub medals: Vec<String>,
+    /// 本场累计型勋章的计数增量 (counter_key, delta)（WAL 重放补记账）。
+    pub medal_counters: Vec<(String, i64)>,
+    /// 本场累计型勋章达成时冻结的 (medal_id, progress, target)（WAL 重放恢复 val）。
+    pub medal_vals: Vec<(String, i64, i64)>,
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -1488,7 +1492,7 @@ pub fn battle_finish(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info) = battle_stats_payload(&report);
-    outcome.medals = crate::medal_progress::record_battle_stats(
+    let medal_outcome = crate::medal_progress::record_battle_stats(
         state,
         package,
         now,
@@ -1499,6 +1503,9 @@ pub fn battle_finish(
             extra_info: &extra_info,
         },
     )?;
+    outcome.medals = medal_outcome.achieved;
+    outcome.medal_counters = medal_outcome.counters;
+    outcome.medal_vals = medal_outcome.vals;
     Ok(outcome)
 }
 

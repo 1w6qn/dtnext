@@ -21,6 +21,8 @@
 //!     PassStageWithSimpleCountLess / PassStageWithSimpleTokenCountMore / ...Less / ...Max）由战斗
 //!     结算时按解密战报的 stats.enemyStats 与 stats.extraBattleInfo 即时判定（达成型）；存档没有
 //!     这两路统计，所以这里不参与回算；
+//!   - 累计型战斗统计章（TotalSimpleTokenCount / PassStageKilledTotal）按「存档基线 + 战斗结算
+//!     累计」跨场推进：结算时把增量写进 `dnExt.medal.counters.<key>`，刷新时再与目标位比较；
 //!   - 其余模板（肉鸽、沙盒、累计代币等）保持存档原值不动，避免误判。
 //!
 //! 限时获得类模板（`GotCharsBeforeTime` / `GotItemBeforeTime`）比对「获得时间 ≤ 参数里的截止时间」：
@@ -517,6 +519,25 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}"))
             }
         }
+        "TotalSimpleTokenCount" => {
+            // param = [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]；同活动同统计键共享累计量。
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            let stat = param.get(1).map(String::as_str).unwrap_or("");
+            if activity.is_empty() || stat.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}|{stat}"))
+            }
+        }
+        "PassStageKilledTotal" => {
+            // param = [通关门槛, 关卡清单, 敌人清单, 目标击杀数]；关卡清单首段即活动 id。
+            let activity = stage_spec_activity(param.get(1).map(String::as_str).unwrap_or(""));
+            if activity.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}"))
+            }
+        }
         _ => None,
     }
 }
@@ -639,6 +660,14 @@ fn counter_progress(
         progress: base.saturating_add(counter_value(state, &key)),
         target,
     })
+}
+
+/// 把进度条型回算结果摊平成 (进度, 目标)（`evaluate_progress` 的返回形状）。
+fn progress_pair(derived: Derived) -> Option<(i64, i64)> {
+    match derived {
+        Derived::Progress { progress, target } => Some((progress, target)),
+        Derived::Flag(_) => None,
+    }
 }
 
 static FURNI_INDEX: Mutex<Option<(usize, Arc<crate::furniture::FurnitureIndex>)>> = Mutex::new(None);
@@ -1198,6 +1227,16 @@ fn evaluate_progress(
                 .count() as i64;
             Some((hits, param_num(param, 2, 0)))
         }
+        "TotalSimpleTokenCount" => {
+            // param = [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]：累计触发次数达目标。
+            counter_progress(ctx, state, template, param, param_num(param, 2, 0))
+                .and_then(progress_pair)
+        }
+        "PassStageKilledTotal" => {
+            // param = [通关门槛, 关卡清单, 敌人清单, 目标击杀数]：累计击杀清单内敌人达目标。
+            counter_progress(ctx, state, template, param, param_num(param, 3, 0))
+                .and_then(progress_pair)
+        }
         _ => None,
     }
 }
@@ -1439,6 +1478,11 @@ const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "PassStageWithSimpleTokenCountMax",
 ];
 
+/// 累计型战斗统计模板：进度 = 存档基线 + 战斗结算累计（跨场累加，不按单场判定）。
+///
+/// 目标位来自 unlockParam：TotalSimpleTokenCount 取 param[2]，PassStageKilledTotal 取 param[3]。
+const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &["TotalSimpleTokenCount", "PassStageKilledTotal"];
+
 /// 一场战斗的统计载荷（解密战报 battleData.stats 的两路计数）。
 pub struct BattleMedalStats<'a> {
     /// 本场关卡 id（战报结算的关卡）。
@@ -1458,6 +1502,19 @@ fn split_stat_list(text: &str) -> Vec<String> {
         .filter(|item| !item.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// 关卡清单首段的所属活动 id（`act34side_01;act34side_ex01` → `act34side`）。
+fn stage_spec_activity(spec: &str) -> String {
+    let first = spec
+        .split(';')
+        .map(str::trim)
+        .find(|item| !item.is_empty())
+        .unwrap_or("");
+    let base = first.split('#').next().unwrap_or(first);
+    base.rsplit_once('_')
+        .map(|(prefix, _)| prefix.to_string())
+        .unwrap_or_default()
 }
 
 /// JSON 数值读数（数字/数字字符串；布尔 true 记 1；其它记 0）。
@@ -1584,19 +1641,108 @@ fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalSta
     }
 }
 
-/// 战斗结算后按战报统计点亮单场战斗类勋章，返回本场新达成的勋章 id。
+/// 一场战斗的勋章结算结果：新达成的勋章 id + 累计计数增量。
 ///
-/// 只处理达成型模板（官方存档里这些章的 val 为空，fts 是达成时间）；已达成的章直接跳过，
-/// 因此重复结算/旧存档不会回退。调用方负责把返回的 id 写进 WAL（重放补写 fts）。
+/// 两者都要写进 WAL：重放时用 id 补 fts，用计数器增量复现累计进度。
+#[derive(Debug, Default)]
+pub struct BattleMedalOutcome {
+    /// 本场新达成的勋章 id（单场达成型 + 累计型跨过目标）。
+    pub achieved: Vec<String>,
+    /// 累计计数增量：(counter_key, delta)，同一计数器键只记一次。
+    pub counters: Vec<(String, i64)>,
+    /// 累计型勋章达成时的 (medal_id, progress, target)：重放恢复被冻结的 val（崩溃丢失帧）。
+    pub vals: Vec<(String, i64, i64)>,
+}
+
+/// 存档条目里官方冻结的目标位（`val[0][1]`）；缺省/非法时返回 None。
+fn saved_target(state: &mut PlayerState, medal_id: &str) -> Option<i64> {
+    state
+        .get(&["medal", "medals", medal_id])
+        .and_then(|value| value.get("val").cloned())
+        .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
+        .and_then(|first| first.as_array().and_then(|pair| pair.get(1).cloned()))
+        .and_then(|value| value.as_i64())
+        .filter(|value| *value > 0)
+}
+
+/// 存档条目里的当前进度（`val[0][0]`）。
+fn saved_progress(state: &mut PlayerState, medal_id: &str) -> i64 {
+    state
+        .get(&["medal", "medals", medal_id])
+        .and_then(|value| value.get("val").cloned())
+        .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
+        .and_then(|first| first.as_array().and_then(|pair| pair.first().cloned()))
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0)
+        .max(0)
+}
+
+/// 累计型模板的目标位（内容包口径；仅在存档没有冻结目标时使用）。
+fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
+    let target = match template {
+        // [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]
+        "TotalSimpleTokenCount" => param_num(param, 2, 0),
+        // [通关门槛, 关卡清单, 敌人清单, 目标击杀数]
+        "PassStageKilledTotal" => param_num(param, 3, 0),
+        _ => 0,
+    };
+    (target > 0).then_some(target)
+}
+
+/// 累计型模板本场的计数增量：返回 (计数器键, 增量)；本场不适用时 None。
+///
+/// 语义依据内容包 `MedalPerData.GetMethod` 官方文案：TotalSimpleTokenCount 是「活动期间累计
+/// 触发某战场统计 N 次」（param[3] 是**排除**的关卡清单，如「不包含教学关」）；PassStageKilledTotal
+/// 是「累计击杀清单内敌人 N 个」（param[1] 为计入关卡清单，param[0] 为通关门槛）。
+fn cumulative_battle_delta(
+    template: &str,
+    param: &[String],
+    stats: &BattleMedalStats<'_>,
+) -> Option<(String, i64)> {
+    let key = counter_key(template, param)?;
+    match template {
+        "TotalSimpleTokenCount" => {
+            let excluded = split_stat_list(param.get(3).map(String::as_str).unwrap_or(""));
+            if excluded.iter().any(|id| id == stats.stage_id) {
+                return None;
+            }
+            let stat = param.get(1).map(String::as_str).unwrap_or("");
+            if stat.is_empty() {
+                return None;
+            }
+            let delta = token_stat_value(stats.extra_info, &[stat.to_string()]);
+            (delta > 0).then_some((key, delta))
+        }
+        "PassStageKilledTotal" => {
+            if stats.complete_state < param_num(param, 0, 2).max(2) {
+                return None;
+            }
+            if !stage_in_spec(param.get(1).map(String::as_str).unwrap_or(""), stats.stage_id) {
+                return None;
+            }
+            let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            let delta = enemy_stat_value(stats.enemy_stats, &enemies, "");
+            (delta > 0).then_some((key, delta))
+        }
+        _ => None,
+    }
+}
+
+/// 战斗结算后按战报统计结算勋章，返回本场新达成的 id 与累计计数增量。
+///
+/// 单场统计族（达成型）在本场满足条件即点亮；累计族（TotalSimpleTokenCount /
+/// PassStageKilledTotal）先把本场增量记账进 `dnExt.medal.counters.<key>`，再按「存档基线 +
+/// 计数器」判是否跨过目标（目标位优先沿用存档冻结值）。已达成的章直接跳过，因此重复结算/
+/// 旧存档不会回退。调用方负责把返回值写进 WAL（重放补 fts 与计数器）。
 pub fn record_battle_stats(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     stats: &BattleMedalStats<'_>,
-) -> Result<Vec<String>, RuleError> {
-    let mut achieved = Vec::new();
+) -> Result<BattleMedalOutcome, RuleError> {
+    let mut out = BattleMedalOutcome::default();
     if stats.complete_state < 2 {
-        return Ok(achieved);
+        return Ok(out);
     }
     let defs = medal_defs(pkg);
     for def in defs.iter() {
@@ -1611,9 +1757,88 @@ pub fn record_battle_stats(
         }
         ensure_medal_entry(state, &def.id)?;
         state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
-        achieved.push(def.id.clone());
+        out.achieved.push(def.id.clone());
     }
-    Ok(achieved)
+    // 累计族：先冻结基线（首次见到某计数器键时取存档里同族最高进度），再按本场增量记账。
+    let derived = additive_baselines(state, &defs);
+    let baselines = freeze_baselines(state, &defs, derived);
+    let mut seen: HashSet<String> = HashSet::new();
+    for def in defs.iter() {
+        if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str()) {
+            continue;
+        }
+        let Some((key, delta)) = cumulative_battle_delta(&def.template, &def.params, stats) else {
+            continue;
+        };
+        if seen.insert(key.clone()) {
+            bump_counter(state, &key, delta);
+            out.counters.push((key, delta));
+        }
+    }
+    if out.counters.is_empty() {
+        return Ok(out);
+    }
+    // 跨过目标的累计族勋章：val 写真实进度（不夹到目标位），目标位优先沿用存档冻结值。
+    for def in defs.iter() {
+        if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str())
+            || entry_done(state, &def.id)
+        {
+            continue;
+        }
+        let Some(key) = counter_key(&def.template, &def.params) else {
+            continue;
+        };
+        let Some(target) =
+            saved_target(state, &def.id).or_else(|| cumulative_target(&def.template, &def.params))
+        else {
+            continue;
+        };
+        let base = baselines.get(&key).copied().unwrap_or(0);
+        let progress = base
+            .saturating_add(counter_value(state, &key))
+            .max(saved_progress(state, &def.id));
+        if progress < target {
+            continue;
+        }
+        ensure_medal_entry(state, &def.id)?;
+        state.set_value(
+            &["medal", "medals", def.id.as_str(), "val"],
+            json!([[progress, target]]),
+        )?;
+        state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
+        out.vals.push((def.id.clone(), progress, target));
+        out.achieved.push(def.id.clone());
+    }
+    Ok(out)
+}
+
+/// WAL 重放：按战斗结算记下的累计增量补记账（每条 WAL 只重放一次，因此是幂等的）。
+pub fn apply_battle_counters(state: &mut PlayerState, counters: &[(String, i64)]) {
+    for (key, delta) in counters {
+        bump_counter(state, key, *delta);
+    }
+}
+
+/// WAL 重放：恢复累计型勋章达成时被冻结的 `val`（崩溃丢帧时 fts 与 val 要一起补）。
+///
+/// 只前移不后退：重放重试/快照已包含更高进度时保持原值。
+pub fn apply_battle_medal_vals(
+    state: &mut PlayerState,
+    vals: &[(String, i64, i64)],
+) -> Result<(), RuleError> {
+    for (medal_id, progress, target) in vals {
+        if *target <= 0 || *progress < *target {
+            continue;
+        }
+        ensure_medal_entry(state, medal_id)?;
+        if *progress > saved_progress(state, medal_id) {
+            state.set_value(
+                &["medal", "medals", medal_id.as_str(), "val"],
+                json!([[progress, target]]),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// WAL 重放：按战斗结算记下的勋章 id 补写 fts（已是达成态则跳过，幂等）。
