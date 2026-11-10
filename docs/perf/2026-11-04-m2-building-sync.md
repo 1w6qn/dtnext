@@ -6048,3 +6048,49 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 4. **链头判定 = `PreMissionIds` 空**，播种时链头必须 `state=2`，否则客户端看不到任何可做任务；链中 `state=1` 等确认后再推进。
 5. **先校准再写死断言**：先前探针记录「WEEKLY 链头 19 条」，本轮实测 13 条（701→706、707、708→712、713、714、715、716→717、718→719、720→722、723→724、725→728、729→731、732），
    差异来自把「全部 Missions 里 PreMissionIds 空的 WEEKLY」与「weekly_g_7 里的链头」混记；断言写死前先用内容包探针输出真值。
+## 第一百一十切片：勋章模板回算扩展（危机合约族 5 个模板 81 枚）
+
+**动机**：mission 面清完后，`medal_progress.rs` 仍只覆盖 23 个 `template`（内容包 1679 枚勋章共 175 个标签）。
+未覆盖里最大的一族是危机合约（`CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5 = 81 枚），进度此前恒 0。
+
+**数据（勋章表 `MedalList.UnlockParam` 实测）**：
+
+| 模板 | 枚数 | `unlockParam` 形状 | 判定依据（存档字段） |
+| --- | --- | --- | --- |
+| `CrisisV2NodeSome` | 25 | `[season, "<mapId>^<nodeKey>;…", target]` | `permanent.{challenge,runePack,reward.<id>.state}` / `temporary.<mapId>.challenge`，`state ≥ 1` |
+| `CrisisV2DimScoreTotal` | 15 | `[season, "level_<mapId>", "0;1;2;3;4;5", 300/600/620]` | `sum(permanent.scoreSingle)`，目标恒 1 |
+| `CrisisV2DimScoreSome` | 5 | `[season, mapId, "0;1;2;3;4;5", 100]` | `max(permanent.scoreSingle)`，目标恒 1 |
+| `CrisisTaskSome` | 24 | `[season, "normalTask_1;…", 1 或 8]` | `permanent.challenge.taskList.<id>.fts > 0` |
+| `CrisisUnlockPermRuneSome` | 12 | `[season, "char_hp_3;enemy_hp_3;…", 4]` | 清单内 `permanent.rune.<id>` 等级 ≥ 1 的条数 |
+
+**语义与实现**：
+
+| 语义块 | 参考实现（DoctorateTs） | 本仓实现 |
+| --- | --- | --- |
+| 节点达成 | `crisis-v2.ts collectCompletedV2NodeIds`：挑战/指标集/奖励节点 state ≥ 1 即完成 | `load_crisis_v2` 收集 `permanent_challenge/rune_pack/reward_done` 与 `temporary.<map>.challenge` |
+| 主测试地识别 | 参考读外置 `data/crisisV2` 目录按季取 map | `crisis_v2_permanent_maps`：扫勋章表 `CrisisV2NodeSome` 节点，`pack_*`/`reward_*` 前缀保留在主测试地（1_1→`crisis_v2_01-01` … 5_1→05-01） |
+| 分数 | `crisis-v2-score.ts computeV2BattleScore` 六维求和与 `scoreSingle` 历史最高 | `json_dims` + `sum/max`；主测试地 `permanent.scoreSingle`、轮换图 `temporary.<map>.scoreTotal` |
+| V1 任务/词条 | `crisis-v1-claims.ts`：任务 `fts`、词条首次解锁 +1 | `load_crisis_v1`：`tasks_done`(fts>0) / `rune_levels`(≥1 计数) |
+
+**验证（真实官服存档种子 + 冻结 1760000000，39 项断言全绿）**：
+
+| 组 | 内容 |
+| --- | --- |
+| A | 官服存档原样：81 枚 done 与存档全对拍——0 差异 / 0 缺失 / 0 虚构 / 0 回退；已达成 `val` 逐字节不变；二次 syncData 稳定；stderr 0 |
+| B | 合成档（`medal.medals` 清空 + 两赛季危机状态）：present 12 / absent 10 全部符合（610≥600 通过、620 未达、4/7 条词条通过、`pack` 2/8 部分不算）；超额进度 3/1、7/1 保留；fts=now；kill -9 重启后逐字节稳定、两次 stderr 0 |
+| C | 删 `crisis` 与 `crisisV2` 分区后同步：81 枚一枚都不建条目 |
+| D | 延迟：release 回环 HTTP 40 次，syncData p50 23.31 / p95 26.48ms |
+
+注：A-C 合计 39 项断言，PERF 段不计入。
+
+**延迟（release，回环 HTTP，40 次）**：syncData p50 23.31 / p95 26.48ms（切片109 为 21.27 / 32.00，无回退）。
+
+**教训**：
+
+1. **先拿存档当 oracle，再写回算**：`CrisisUnlockPermRuneSome` 的直觉口径是「词条升到 3 级」，官服存档 11 枚已达成样本按 ≥ 1 数出来是 6/5/4/6/4、按 = 3 数是 0-2 —— 一次对拍就否掉了直觉；
+   81 枚全对拍 0 差异才是可提交的证据。
+2. **不要为勋章去读外置数据目录**：参考实现读 `data/crisisV2` 的 map 配置，我们改成从勋章表自身的节点清单反推主测试地（`pack_*`/`reward_*` 前缀是判别式），
+   少一份活动配置依赖、也不会因为赛季配置缺失而把 25 枚勋章全判成未达成。
+3. **「单局分数」与「累加分数」要分清**：`scoreSingle` 是各维历史最高（单局），`scoreTotal` 是总分维度列表；`DimScoreTotal` 要「单局六维求和」，用 `scoreTotal` 会随次数膨胀、门槛失效。
+4. **只有达成项才建条目**：勋章引擎既有规则（`progress >= target` 才落 `medal.medals`）必须保住 —— 否则真实存档会在下次同步冒出半程进度，客户端勋章界面会出现「凭空进度」。
+5. **超额进度保留**：参考实现用 max 口径（节点 3 个/目标 1 记 3/1、任务 7/8 记 7/1），我们沿用「只增不减」，与存档里已有的 `[[progress,target]]` 逐字节一致。
