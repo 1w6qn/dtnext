@@ -3,7 +3,8 @@
 //!
 //! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts：
 //! - setDefaultSkill：索引 -1 或指向已解锁技能；越界/未解锁/实例不存在一律空增量；
-//! - upgradeSkill：AllSkillLvlup[target-2] 的 LvlUpCost 逐档累计扣费，target 必须 > 当前等级；
+//! - upgradeSkill：AllSkillLvlup 逐档累计 LvlUpCost 扣费，target 必须 > 当前等级，且每档须满足
+//!   该档 UnlockCond.Phase 的精英化前置（2/3/4 级需 PHASE_0，5/6/7 级需 PHASE_1，即 E0 最高 4 级）；
 //! - changeCharSkin：皮肤必须在 skin_table.CharSkins 且属于该干员；默认皮 #1 与精英化皮 #2
 //!   （evolvePhase >= 2）免持有校验，其余必须在 skin.characterSkins 里；
 //! - changeCharTemplate：模板必须登记在 char_patch_table.Infos[charId].TmplIds；首次切到某模板
@@ -114,19 +115,28 @@ pub(crate) fn set_char_value(
     )?)
 }
 
-/// 读 AllSkillLvlup[target-2].LvlUpCost 并把 from_level→target_level 各档材料累加。
-fn skill_costs(
+/// 技能升级计划：逐档材料 + 每档目的等级的精英化前置。
+struct SkillUpgradePlan {
+    costs: Vec<CharCostItem>,
+    /// (目的等级, 需要的精英化档位)；取自 AllSkillLvlup[level-2].UnlockCond.Phase。
+    phase_needs: Vec<(i64, i64)>,
+}
+
+/// 读 AllSkillLvlup[from_level-1..target_level-1]：累加各档 LvlUpCost，并收集每档
+/// 目的等级的精英化前置（数据实测：升到 2/3/4 级需 PHASE_0，升到 5/6/7 级需 PHASE_1）。
+fn skill_upgrade_plan(
     package: &Package,
     char_id: &str,
     from_level: i64,
     target_level: i64,
-) -> Option<Vec<CharCostItem>> {
+) -> Option<SkillUpgradePlan> {
     let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
     let levels = record.list("AllSkillLvlup")?;
     if target_level < 2 || (target_level - 2) as usize >= levels.len() {
         return None;
     }
     let mut merged: Vec<CharCostItem> = Vec::new();
+    let mut phase_needs: Vec<(i64, i64)> = Vec::new();
     for level in from_level..target_level {
         if level < 1 {
             continue;
@@ -134,6 +144,13 @@ fn skill_costs(
         let Some(entry) = levels.table((level - 1) as usize) else {
             continue;
         };
+        // 该档的 UnlockCond.Phase 是「升到目的等级 level+1」所需的精英化档位。
+        let phase_need = entry
+            .table("UnlockCond")
+            .and_then(|cond| cond.i64("Phase"))
+            .unwrap_or(0)
+            .max(0);
+        phase_needs.push((level + 1, phase_need));
         let Some(costs) = entry.list("LvlUpCost") else {
             continue;
         };
@@ -156,7 +173,10 @@ fn skill_costs(
             }
         }
     }
-    Some(merged)
+    Some(SkillUpgradePlan {
+        costs: merged,
+        phase_needs,
+    })
 }
 
 /// 材料是否足额（GOLD 走 status.gold，其余走 inventory）。
@@ -247,13 +267,23 @@ pub fn upgrade_skill(
         return Ok(CharOutcome::empty(char_inst_id));
     }
     // 上限校验提前做：AllSkillLvlup 长度 = 可升级档位数（6 → 最高 7 级）。
-    let Some(costs) = skill_costs(package, &char_id, current, target_level) else {
+    let Some(plan) = skill_upgrade_plan(package, &char_id, current, target_level) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    if !costs_affordable(state, &costs) {
+    // 精英化前置：逐档校验目的等级的 UnlockCond.Phase。数据实测（2.7.71）：
+    // 技能 2/3/4 级需 PHASE_0，5/6/7 级需 PHASE_1 ⇒ E0 干员最高只能升到 4 级。
+    let evolve_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
+    if plan
+        .phase_needs
+        .iter()
+        .any(|(_, need)| evolve_phase < *need)
+    {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    pay_costs(state, &costs)?;
+    if !costs_affordable(state, &plan.costs) {
+        return Ok(CharOutcome::empty(char_inst_id));
+    }
+    pay_costs(state, &plan.costs)?;
     set_char_value(
         state,
         char_inst_id,
