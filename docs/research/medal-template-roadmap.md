@@ -8,9 +8,9 @@
 | --- | --- |
 | 勋章总数 | 1679 |
 | 不同 `Template` | 175 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | 55（第一百一十七 +2、第一百一十九 +14、第一百二十 +4）；另有「集齐章」独立通路 |
-| 已支持模板覆盖的勋章 | **1432（85.3%）**（含集齐章 80） |
-| 未支持：有 `Template` 的勋章 | **167（118 个模板）** |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | 56（第一百二十三切片 +`SimpleTokenCountMoreInManyStages`）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1433（85.4%）**（含集齐章 80） |
+| 未支持：有 `Template` 的勋章 | **166（117 个模板）** |
 | `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
 
 已达成样本数（真实存档）是「能否对拍」的强信号：某族有已达成样本，就有 oracle 可校准；全 0 则只能靠参考实现/官服 Lua 与字段语义推断。
@@ -36,6 +36,8 @@
 4. ~~`RecalRuneStageScoreSome` 16 枚~~ **已完成（第一百二十切片）**。
 5. **部分完成（第一百二十切片）**：`TotalCheckinCount` 3、`CampaignsDiamondLimit` 1 已实现；`FullPotentialOverflow` 1、`PermUpgrade` 1 无数据源，跳过。
 6. **活动 120 枚 / rlv2-sbv 89 枚**：等待活动计数器与 rlv2 端点；~~空模板 80 枚~~ **已完成（第一百二十一 切片）**。
+7. ~~`SimpleTokenCountMoreInManyStages` 1 枚~~ **已完成（第一百二十三切片）**：`extraBattleInfo` 键名含统计名求和 ≥ 阈值、`val=[]`。
+8. **第一百二十三切片（medal 事件驱动/回算误点亮修正）**：`PassStageSome` 活动章改事件驱动（`activity_table.BasicInfo` 窗口内通关才累加）、`CharPotential` 满潜判据改 `potentialRank>=param[1]`、`JoinGameDays` 改 1-based UTC+8 日历日差、集齐章补 `pendingFinished` 事件通道；真实档首同步误点亮从 15 枚压到 0（`JoinGameDays` 时间驱动单列，dual-clock 验证）。`CrisisUseAssist`/`CrisisV2UseAssist` 17 枚仍阻塞（危机战斗走 `crisis.rs` 自有结算内核 + 外部 `data/crisis*` 赛季映射）。
 
 ## 4. 复核命令（可重跑）
 

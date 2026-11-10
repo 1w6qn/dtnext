@@ -152,7 +152,7 @@
 - 判据与数据源：① `CrisisStageScoreBeforeTime` —— 档案 `crisis.permanent.point` 是该赛季历史最高单场风险，官方在事件时刻用 `now()<=param[3]` 判窗口，回算等价为「point≥18 且同步时刻 ≤ deadline」；**不能**用 `pointList`（领奖时间戳，实测比勋章 `fts` 晚 26~53 秒）。② `RecalRuneStageScoreSome` 参数 `[seasonId, stageId, threshold]`，读 `recalRune.seasons.<season>.stage.<stage>.record`。③ `TotalCheckinCount` 进度 = `max(checkIn.showCount, 冻结基线 + 签到事件计数器)`，签到成功与 WAL 重放各 bump 一次（与切片 119 的 WAL 顺序修复呼应）。④ `CampaignsDiamondLimit` 要求 `campaignsV2` 分区存在 + 参战记录（`instances` 任一 `maxKills>0` 或 `campaignCurrentFee>0`）+ `campaignTotalFee>=1800`。
 - 跳过 14 枚：`CrisisTempClearSome` 12（param 的 `rg1..rg13` 是任务组列表且参考 handler 不使用；真实进度来自「当日 `challenge.taskList` 全部领取」事件，本仓不写 dailyTask、`v1_challenge_reward_task` 从不写 fts ⇒ 事件不可触发）、`FullPotentialOverflow` 1、`PermUpgrade` 1（无数据源）。
 - 验证：真实档 32 枚逐枚 `{val,fts,rts}` 零差异、首同步 delta 无 medal；危机三态、复刻 8/15/0 三档、战役三态、签到 359→360 + 二次不重复 + SIGKILL 重放不双计（30 项断言全绿）。
-- 系统性偏差（重要）：当前 HEAD 回算真实档会补亮 16 枚官服未点亮的章（`PassStageSome` 14 + `CharPotential` 1 + `JoinGameDays` 1 + 集齐章 `stage_complete_02`）。这说明「回算式补算」与官服「事件驱动」在时间/条件上有系统差异，后续切片应逐族对拍而不是假设回算=官方。
+- 系统性偏差（重要，第一百二十三切片已逐族修正）：修前实测真实档首同步有 **15 枚**差异（不是 16/17）：`PassStageSome` **13** + `CharPotential` 1 + `JoinGameDays` 1；其中 12 枚被点亮 `fts`、3 枚只被改写 `val`，`stage_complete_02` 自第一百二十一 切片后已不再补建。逐族根因与修法见「细节 13」：PassStageSome 是事件驱动（官方只在活动期按通关事件累加，活动外复刻/重打不推进）、CharPotential 是潜能换算判据错误、JoinGameDays 是时间驱动（官方按登录日历日差推进，真实档 1729/1825 是 2025-04 导入冻结值而非反例）。这说明「回算式补算」与官服「事件驱动」在时间/条件上有系统差异，后续切片仍需逐族对拍而不是假设回算=官方。
 - 覆盖变化：引擎模板 51 → **55**，覆盖 1320 → **1352** 枚（80.5%）。
 ### 11) 集齐章（`PreMedalIdList`，空 `Template` 80 枚）事件驱动（第一百二十一 切片）
 
@@ -162,7 +162,31 @@
 - 验证：真实档 80 枚逐键与官服一致（17 达成、`stage_complete_02` null、63 未达成）；删前置章 `fts` 后同轮点亮且 `fts==now`；后续 syncData 逐字节稳定、delta 无 medal；SIGKILL 重启一致、stderr 空（26 项断言全绿）。
 - 覆盖变化：集齐章 80 枚进入可达成通路，覆盖 1352 → **1432** 枚（85.3%）。
 - 已知边界：曾被旧逻辑补发过的存档不回滚（符合官服「已达成不动」）；WAL 重放不补发集齐章（未构造历史 WAL 用例）。
-## 遗留 / 未验证
+### 12) mission 引擎数据口径对齐（第一百二十二切片）
+
+- 动机：mission 路由判定此前已 OK（切片 108/109），但**引擎口径**与官服存档仍有多处偏差：目标位靠猜、HasChar 漏判精英阶段/职业筛选恒失败、事件与领取把超额进度夹回 target、周期奖励档位表不随期替换、SUB 关卡条件解锁链不常驻、特勤干员两桶无条件播种。
+- 目标位 `target_of`：官方 `progress[0].target` 既不是恒 1 也不是「Param 里最大正整数」，而是按模板参数位取值。用内容包 1208 条任务参数 + 真实官服档 477 条任务节点全量对拍重写后 **0 差异**（HasChar/HasRoom=Param[1]、HasEquipment=Param[3]、`CompleteStage` 分支 0/2=Param[2]、分支 3/4=Param[1]、`StageWithAssistChar`/`NormalGacha`=Param[2]、`DiyComfort`=Param[1]…）；播种（SUB/周期/特勤周任务）、链式推进与回算共用同一口径。旧实现「最大正整数」会把 `sub_163` 的 target 写成 5000（官方 2）。
+- 回算模板：`HasChar` 补 `Param[2]` 精英阶段门槛并返回真实命中数；**`Profession` 是 int 枚举**（`enum__Torappu_ProfessionCategory`，Amiya=32=CASTER），旧实现按字符串读恒空 ⇒ 带职业筛选的 HasChar 任务此前**永远无法完成**；`HasRoom`/`HasEquipment` 返回真实计数（`guide_54`=2/2、`sub_20004`=4）。
+- 事件与领取不夹取：真实档已领取条目存在 `value>target`（`sub_11`=2/1、`guide_34`=12/1、`guide_64`=13000/5000、`guide_66`=22795/500），事件累加不再 `.min(target)`、领取写 `max(value,target)`、回算只增不减。
+- 周期刷新：跨天/跨周把 `missionRewards.rewards.DAILY/WEEKLY` **整表替换**为当期奖励组档位 id（值 0），旧期 id 不保留（真实档 DAILY 恰为当期 `reward_daily_g_70` 10 个 id、WEEKLY 13 个）；手动兑换只接受当期组档位（旧期 id 防刷）。
+- 解锁链：内容包 1208 条任务的 `UnlockCondition` **只有 `StageCondition` 一种**（59 条：SUB 14 / GUIDE 45）。链中任务在「前置已领、关卡条件后满足」时会永久卡 state=1，故每次关卡通关补扫 state 1→2，并补跑 SUB 组解锁（参考实现 `onStageCleared→syncSubMissions`），组头索引缓存避免每次扫全表。
+- 特勤干员播种（裁决）：`SPECIAL_OPERATOR` / `SPECIAL_OPERATOR_WEEKLY` 只在玩家**拥有对应特勤干员**（`NodeUnlockMissionData.Value.MissionGroup` = 特勤干员 charId，命中 `troop.chars[].charId`）时播种，周任务另需 `ConstData.WeeklyTaskBoardUnlock`（main_03-08）已通关；真实官服档两个特勤干员都没有、也确实没有这两个桶 ⇒ 官方并非登录无条件播种（参考实现 init 全量补种是私服便利）。已存在的旧桶不删（不回滚纪律）。
+- 裁决 Q6（`progress` 29 项重复）：保留归一化。硬证据：DoctorateTs 自身注释 `mission/logic.ts:1144-1149` 承认「原实现每次 init 都 push → `1.json` 已出现 29 份重复条目」；29 项只出现在 `state∈{1,2}` 的 11 个节点，477 条已领取节点 progress 长度全为 1；三个参考实现都只读 `progress[0]`。
+- 遗留 2（ACTIVITY 盲发）：**按证据保留**。`activity_table.MissionData.CountEndTs` 3673/3701 为 -1，任务无窗口/进度字段；客户端 `ActivityMissionCheckRequest` 只带 `{missionIds,activityId}` 不上报进度，收紧必须与活动播种+进度通道（需新端点）一起落地，否则 98% 会被永久拒绝且不解决「未完成也发奖」。
+- 验证：`tmp/slice-mission/probe.mjs` **87 断言全绿**（真实档首同步 oracle 18：missionGroups 270/OPENSERVER/MAIN/SUB 零差异、DAILY/WEEKLY 换当期组、档位表整表替换、无 SO 两桶、二次同步逐字节稳定；领取/链式/兑档/超额/幂等/SIGKILL WAL 20；跨天+3 天周末组/跨周 12；SO 门控 7；回算 7；解锁 sweep+事件不夹取 5；批量/自动/组/多组/活动 13）。门禁 build 0 warning、contract 310/348/309/348；syncData p50 未回退、battleFinish +0.5ms（解锁 sweep + SUB 同步，组头已缓存）。
+
+### 13) 勋章事件驱动修正（第一百二十三切片）
+
+- 动机：第一百二十切片记录的系统性偏差「回算真实档会补亮官服未点亮的章」修前实测为 **15 枚**（不是 16/17）：`PassStageSome` 13 + `CharPotential` 1 + `JoinGameDays` 1（12 枚点亮 fts、3 枚仅改写 val；`stage_complete_02` 已被切片 121 门控）。
+- `PassStageSome`（13 枚）：官服只在**活动期间按通关事件**累加进度，活动结束后在主线/别传（retro 档案）复刻重打不再推进；存档 `dungeon.stages` 是历史累计状态，登录回算会把活动外通关补齐（`13d5_06` 官服 3/8 而 8 关全 state=3、`13side_07` 6/10 而 10/10、`22side_08` 6/8 而 7/8）。修法：回算路径退出；活动窗口取内容包 `activity_table.BasicInfo.<actId>.{StartTime,EndTime}`，`battleFinish` 在本场关卡命中清单且处在窗口内时把「清单内达标关卡数」写回 `val`（半程进度进 WAL op210 `vals`，达标写 `fts`）；活动外不复现，已有 `val` 冻结语义保留。
+- `CharPotential`（1 枚）：官方 `getMethod` 文案「提升潜能至满级」= `potentialRank >= unlockParam[1]`；旧实现 `rank+1` 把 rank4 的 `char_286_cast3` 误计（`medal_growth_potential_03` 官服 0/2、本仓 1/2）。交叉验证 `_01` 三人 rank5 → 官服 3/3、`_02` ethan rank5 → 1/2。
+- `JoinGameDays`（1 枚）：官方在 `syncData` 推进「加入游戏天数」（内嵌 Lua `rules/medal.lua:15-30,45-160`：日历日差、只推进存档已有条目、`fts>0` 不改、不凭空建条目），且用 **1-based 日历日差**（官服档 `joingame_01..05` 的 fts 反推：UTC+8 日差 99/364/729/1094/1459，+1 == 目标 100/365/730/1095/1460，5/5 命中；elapsed floor 全差 1）。真实档 `val=[[1729,1825]]` 是 2025-04 导入时的冻结值（latest medal fts=2025-01-22，之后私有服未再推进），不是「官方不推进」的反例；冻结时钟 1760000000 下该章点亮属时间驱动差异（dual-clock 1744900000 下 1812/1825 不点亮）。
+- 集齐章事件丢失（QA4 M1）：`battleFinish` / 干员密录直写 `fts` 的路径把新达成 id 落 `dnExt.medal.pendingFinished`，`refresh_medals` 启动并入 `newly_finished`、结算后清空（中途 Err 保留重试）；WAL op210 重放臂同样落 pending。补 QA4 §5-2：集齐章点亮后插入 `newly_finished` 并结算到不动点（防嵌套前置）。
+- 覆盖扩展：`SimpleTokenCountMoreInManyStages` 1 枚落地（`extraBattleInfo` 键名含统计名求和 ≥ 阈值、`val=[]` 与官服样本一致）；引擎模板 55 → **56**、覆盖 1432 → **1433** 枚（85.4%）。
+- 保留（有证据）：`CrisisUseAssist` 12 + `CrisisV2UseAssist` 5（危机战斗走 `crisis.rs` 自己的 `battle_finish`、不经标准内核；V1 赛季→关卡映射在外部 `data/crisis*`，scope 内无法稳定映射）；`FullPotentialOverflow` 1（隐藏特殊节点反馈章，无字段/事件源）；`PermUpgrade` 1（肉鸽局内「印象固化」计数，rlv2 未实现）。`medalFinish` 达成本事件时机保留现状（`battleFinish`/`finishNormalGacha` 响应契约无 `pushMessage` 字段，改时机需扩契约形状；仅 2 枚带奖励组，syncData 补推一轮内可见）。
+- 验证：`tmp/medal-align/probe.mjs` **54 断言全绿**——真实档首同步（1760000000）PassStageSome 13 + CharPotential 1 零差异、694 枚已达成逐字节不变、`stage_complete_02` 不补发；dual-clock 1744900000 下事件族零差异、JoinGameDays 1812/1825 不点亮；M1 live/WAL 双路径 + SIGKILL 恢复；活动窗口内 1/10→2/10→10/10 点亮、窗口外不推进；rewardMedal items+medalFinish+rts、重复空发；累计族 SIGKILL 重放不翻倍。qa4 `probe_rev.mjs` 22 PASS / 1 FAIL（唯一 FAIL 是原缺陷证据断言 B5，B4 已转 PASS）。
+
+
 
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。

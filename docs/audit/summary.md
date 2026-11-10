@@ -447,7 +447,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 审计面：medal 判定不变（仍 **147/80/24/10/14 = 275**）；本切片补勋章引擎模板覆盖 4 个族。
 - 判据：`CrisisStageScoreBeforeTime` 用 `point≥18` + 同步时刻 ≤ deadline（不用 pointList 领奖时间）；`RecalRuneStageScoreSome` 读 recalRune record；`TotalCheckinCount` 取 `max(showCount, 冻结基线+计数器)`；`CampaignsDiamondLimit` 需分区+参战记录+`campaignTotalFee>=1800`。跳过 `CrisisTempClearSome` 12（依赖本仓不写的事件）与 2 枚无源章。
 - 验证：真实档 32 枚零差异、危机/复刻/战役三态、签到双计防护与 SIGKILL 重放（30 项断言全绿）。
-- 重要偏差：当前 HEAD 回算真实档会补亮 16 枚官服未点亮章（`PassStageSome` 14 + `CharPotential` 1 + `JoinGameDays` 1 + `stage_complete_02`），说明「回算=官方」不成立，后续需逐族对拍。
+- 重要偏差（第一百二十三切片已逐族修正）：修前实测真实档首同步有 **15 枚**差异（不是 16/17）：`PassStageSome` 13 + `CharPotential` 1 + `JoinGameDays` 1；12 枚点亮 `fts`、3 枚仅改写 `val`，`stage_complete_02` 自第一百二十一 切片后已不补建。根因：PassStageSome 官服事件驱动（活动期通关才累加）、CharPotential 潜能换算判据错（官方「满潜」= `potentialRank>=5`，旧实现 `rank+1`）、JoinGameDays 时间驱动（官方登录按日历日差推进，真实档 1729/1825 是导入冻结值）。修法与验证见「四之四十」。
 - 覆盖：引擎模板 51 → **55**，覆盖 1320 → **1352** 枚（80.5%）。
 
 ## 四之三十八、第一百二十一 切片（集齐章 `PreMedalIdList` 事件驱动）
@@ -457,6 +457,43 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 修法：`refresh_medals` 记录本轮首次点亮集合，第二轮逐枚门控「任一前置章本轮首次点亮」；修掉原实现每次 syncData 补建 `stage_complete_02` 的偏差。
 - 验证：真实档 80 枚逐键对拍一致 + relight 同轮点亮 + 稳定/重启/缺前置不点亮（26 项断言全绿）。
 - 覆盖：1352 → **1432** 枚（85.3%）；剩余 118 模板 167 枚（活动 120、rlv2/sbv 89 中的剩余部分等）。
+
+## 四之三十九、第一百二十二切片（mission 引擎数据口径对齐）
+
+- 审计面：mission 判定不变（仍 8/8 OK）；本切片修的是**引擎口径**（判定依据从「猜」改为内容包+真实档对拍）。
+- 目标位：`target_of` 按模板参数位取 target（内容包 1208 条参数 + 真实档 477 条节点 **0 差异**），播种/链式/回算共用；旧「最大正整数」会把 `sub_163` 写成 5000（官方 2）。
+- 回算：`HasChar` 补精英阶段门槛并返回计数；`Profession` 是 int 枚举（旧实现按字符串读恒空 ⇒ 带职业筛选任务永不完成）；`HasRoom`/`HasEquipment` 计数口径。
+- 事件/领取不夹取：真实档已领取条目存在 `value>target`（`guide_66`=22795/500 等），事件 `+=`、领取 `max(value,target)`、回算只增不减。
+- 周期：`rewards.DAILY/WEEKLY` 整表替换为当期奖励组档位 id（真实档形状），旧期 id 不保留；兑换只接受当期组。
+- 解锁链：内容包 `UnlockCondition` 只有 `StageCondition`（59 条），通关后补扫 state1→2 + 补跑 SUB 组解锁（组头索引缓存）。
+- 特勤干员播种：两桶改为按「拥有对应特勤干员」播种（真实档无 SO 干员也无这两桶）；旧桶不删。
+- ACTIVITY 盲发按证据保留（`CountEndTs` 3673/3701 为 -1、无进度源；收紧需与活动播种+新端点一起落地）。
+- 验证：87 断言全绿；build 0 warning；contract 310/348/309/348；syncData 无回退、battleFinish +0.5ms（解锁 sweep）。
+
+## 四之四十、第一百二十三切片（勋章事件驱动与回算误点亮逐族修正）
+
+- 审计面：medal 判定不变（仍 2/2 OK）；本切片修**回算误点亮**与**事件丢失**。
+- 修前真实档首同步实测 **15 枚**差异（不是 16/17）：`PassStageSome` 13 + `CharPotential` 1 + `JoinGameDays` 1（12 枚点亮 fts、3 枚仅改写 val；`stage_complete_02` 已由切片 121 门控）。
+- `PassStageSome`：官服活动期按通关事件累加、活动外复刻/重打不推进（真实档 13d5_06=3/8 而 8 关全 state=3）。改事件驱动，窗口取 `activity_table.BasicInfo.StartTime/EndTime`，半程进度进 WAL op210 `vals`。
+- `CharPotential`：「满潜」= `potentialRank>=param[1]`（旧 `rank+1` 误计 rank4；`_01/_02/_03` 三枚官服 val 交叉验证）。
+- `JoinGameDays`：官方 syncData 按 **1-based UTC+8 日历日差**推进（官服 `joingame_01..05` fts 5/5 证据），只推进存档已有条目；真实档 1729/1825 是 2025-04 导入冻结值。
+- 集齐章事件丢失（QA4 M1）：直写 fts 路径落 `dnExt.medal.pendingFinished`，refresh 并入 `newly_finished` 后清空，WAL 重放臂同样落 pending；补嵌套前置不动点。
+- 覆盖扩展：`SimpleTokenCountMoreInManyStages` 1 枚；模板 55→56、覆盖 1432→**1433**（85.4%）。
+- 保留：`CrisisUseAssist`/`CrisisV2UseAssist` 17（危机自带结算内核+外部赛季映射）、`FullPotentialOverflow`/`PermUpgrade` 2（无数据源）、`medalFinish` 事件时机（完成事件端点契约无 pushMessage）。
+- 验证：54 断言全绿（真实档 PassStageSome 13 + CharPotential 1 零差异、694 枚已达成不变、dual-clock 双口径、M1 live/WAL/SIGKILL、活动窗口内外）；qa4 反向探针 B4 转 PASS。
+
+## 四之四十一、第一百二十四切片（解锁/条件链门控）
+
+- 审计面：条件链读写两侧系统盘点（26 行证据表见 `tmp/slice-unlock/NOTES.md`）。
+- **BUG 已修（免费源石）**：`finishStoryStage` 只查关卡存在 → 任意一关可置 state=3 并白拿 4002×1。改为要求 `StageData.IsStoryOnly==true`（208 关，不用 `st_` 前缀以免误杀活动剧情关），奖励改读 `StageDropInfo.DisplayDetailRewards` DropType∈{1,8}（197/208 剧情关恰为 4002×1，`spst_*` 走 getCowLevelReward 不重复发）。
+- **DEV 已修（未开放关卡可玩）**：`battleStart`/`finishStoryStage` 增加 `stage_table.StageValidInfo` 开放窗口门，只拒绝「窗口整段仍在未来」的关（未上线活动/新章节/突袭关），拒绝口径与 UnlockCondition 一致（result=1、不扣理智、不转凭证、不写档、不落 WAL）；**有意不校验 EndTs**（私服「已结束活动仍可游玩」定位，Lead 裁决保留）。
+- **DEV 已修（解锁链免理智次数）**：解锁链新条目 `noCostCnt` 恒 0（旧照抄参考实现 noCostByMarker 写 1 ⇒ 每关多一次免理智；真实档 276 个「已解锁未打过」条目里 271 个为 0）。
+- **DEV 已修（非法 state/重复首通）**：`completeState` 边界按 CS 枚举收敛（`PlayerBattleRank` 无 4、`PlayerStageState` 0..3），落档夹到 3、首通只看首次 3 星、`completeTimes` 只按 2/3 累加——旧实现会把 state 写成 4 并可用 3/4 星交替反复触发首通奖励。
+- **DEV 已修（剧情回顾绕过）**：`unlockStoryByCoin` 按 `StoryReviews[group].InfoUnlockDatas[].UnLockType` 门控，只允许 `USE_ITEM`（132 条）并按数据 `CostItemId/Count` 扣（实测恒事相碎片×1）；旧实现任意剧情 1 碎片可解，绕过 STAGE_CLEAR/BY_START_TIME 进度。shard live/WAL 重放同源传 package。
+- 保留：模组任务引擎 MISSING（`uniequip_table.MissionList` 978 条 + 存档 `equipment.missions` 无写入点 ⇒ 新模组永不解锁，建议单独切片）、storyreview 播种 MISSING、tower 困难解锁（无数据字段/证据）、`getCowLevelReward` 的 `[1,1]` 变体。
+- 验证：47 断言全绿（真实档 dungeon/storyreview/diamond 逐字节不变、身份/奖励/幂等/WAL、窗口放行拒绝、解锁链 noCostCnt、cs=4 边界、storyreview 门控、UnlockCondition 枚举口径不回退）；build 0 warning、contract 310/348/309/348。
+
+
 
 ## 五、未覆盖路由（35 条，下一轮审计）
 

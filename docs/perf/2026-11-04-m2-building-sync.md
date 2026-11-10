@@ -6284,3 +6284,36 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **回算式 ≠ 事件驱动**：真实档回算会补亮 16 枚官服没有的章（PassStageSome 14 等），以及集齐章 `stage_complete_02`；凡是官服「事件触发」的路径，回算都要加「本轮是否发生该事件」的门控，否则导入存档就多出勋章。
 4. **同文件并行要靠门控串行**：三个切片都要改 `medal_progress.rs`，采用「一个改、另一个只读准备/写探针」的错峰；让第二个 teammate 先产出精确补丁计划，等第一个提交后落码，反而比同时硬改省时间。
 5. **探针必须自清 case 目录**：复用 case 目录会带着旧 WAL 重放，第二次复跑假失败（46/46 → 36/46），QA 复跑时踩到过一次。
+## 第一百二十二 / 一百二十三 / 一百二十四 切片：mission 引擎口径 / 勋章事件驱动 / 解锁条件链（四并行 + QA5）
+
+**动机**：用户要求「四并行以 D:/develop/ref 参考实现为语义参考，先把已实现路由打磨到与官服一致，重点 mission/medal/解锁条件链，不新增端点」。本轮开 4 个 teammate：mission-align（task-1）、medal-align（task-2）、unlock-chain（task-3）、qa-oracle（task-4 基线 + task-5 终验），Lead 负责裁决/评审/文档/提交。
+
+**关键判据（内容包 > 官服存档 > 参考实现）**：
+
+| 面 | 修前 → 修后 | 证据 |
+| --- | --- | --- |
+| mission 目标位 | 「Param 最大正整数」→ 按模板参数位表，真实档 477 节点 **0 差异** | 内容包 1208 条 param + 真实档 progress |
+| mission 回算/事件 | 计数口径 + 不夹 target（真实档 value>target：guide_66=22795/500） | 真实档已领取节点 |
+| mission 周期 | 档位表不换期 → **整表替换当期组**（DAILY 10 / WEEKLY 13 id） | 真实档 rewards.DAILY/WEEKLY 恰为当期组 |
+| 特勤干员播种 | 无条件 +63 → 按「拥有 SO 干员」门控（真实档 0 桶） | NodeUnlockMissionData.Value.MissionGroup=charId |
+| medal 回算误点亮 | 真实档首同步 15 枚差异 → PassStageSome 13 + CharPotential 1 零差异（JoinGameDays 时间驱动单列） | 真实档 fts/val/rts 逐枚对拍 |
+| medal PassStageSome | 回算 → 活动窗口内事件驱动 | activity_table.BasicInfo 窗口 + 真实档部分进度 |
+| JoinGameDays | elapsed/86400 → **1-based UTC+8 日历日差** | 官服 joingame_01..05 的 fts 5/5 |
+| 集齐章事件 | 直写 fts 事件丢失 → `dnExt.medal.pendingFinished` + refresh 并入 | QA4 M1 复现（battleFinish 前置章） |
+| finishStoryStage | 任意关可置 state=3 白拿 4002 → IsStoryOnly + DisplayDetailRewards | 208 剧情关数据 + CS 请求类型 |
+| 关卡开放窗口 | 未上线活动关可打 → StageValidInfo 只拦「整段未来」 | 2701 关窗口实测（act55side_09=2026-11） |
+| completeState=4 | 落档 state=4 + 可反复首通 → 收敛 0..3 | CS PlayerBattleRank/PlayerStageState 枚举 |
+| 解锁链 noCostCnt | 标记启发式写 1 → 恒 0 | 真实档 276 个未打条目 271 个为 0 |
+| storyreview 解锁 | 任意剧情 1 碎片 → 只允许 USE_ITEM + 数据成本 | InfoUnlockDatas.UnLockType 实测分布 |
+
+**验证（全部 fresh 复跑）**：mission 87 断言、medal 54 断言、unlock 47 断言全绿；qa5 反向探针（基线 14 FAIL → 修复后 0 FAIL）+ 双时钟 oracle + M1 三臂（live / SIGKILL-WAL / 二次 sync）+ 跨切片旧探针回归。门禁：`cargo build --workspace --all-targets` 0 warning、release 通过、`scripts/contract.ps1 -Check` = **310 endpoints / 348 service codes / 309 covered / 348 type mappings**（不新增端点/不改契约）。
+
+**延迟**（release，本机，与基线二进制同机对比）：syncData p50 基线 21.3–23.2ms → 当前 20.3–25.7ms（噪声内）；battleFinish p50 2.92–3.16ms → 3.66ms（+0.5ms，解锁 sweep + SUB 同步，组头索引已缓存）；勋章回算在 syncData 内，模板数 55→56 未见可测回退。
+
+**教训**：
+
+1. **「回算=官方」必须逐族证伪**：勋章 PassStageSome 的官服 val 是「活动期快照」（13d5_06=3/8 而 8 关全 state=3），登录回算必然越界；而 JoinGameDays 恰好相反（官方确实在登录推进，真实档冻结是导入快照）。同名「回算差异」结论可以相反，必须逐族用 fts/val 形状判定。
+2. **时间驱动族要有双时钟**：同一份存档在 1760000000（2025-10）与 1744900000（2025-04≈导入时点）下的正确结果不同；只跑一个时钟会把「正常推进」误判成「误点亮」。
+3. **事件丢失与事件越界是一对**：medal 121 的「不回溯补发」门控把事件束紧后，必须同时给直写 fts 的路径落 pending，否则最后一张前置章由战斗点亮时集齐章永久不结算（QA4 M1）。
+4. **测试数据不是权威，代码注释才是线索**：progress 29 项重复、JoinGameDays 1729/1825、noCostCnt=1 都曾像「官服形状」，实际是参考实现/导入运行的 artifact；DoctorateTs 自己的修复注释（logic.ts:1144-1149）反证了这一点。
+5. **共享内核要配跨切片回归**：unlock 改了 battleStart/battleFinish 的枚举与窗口语义，仅跑本条流探针不够，必须回归训练场/剿灭/活动/悖论模拟等复用标准内核的旧探针（qa5 执行）。
