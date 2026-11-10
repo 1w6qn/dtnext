@@ -4543,14 +4543,25 @@ impl ShardWorker {
         }
     }
 
-    /// 记下本场战斗新达成的勋章（WAL op=210）。勋章已在战斗结算里写进存档，
-    /// 这条记录只为崩溃恢复按 id 补写 fts。
-    fn log_battle_medals(&mut self, ts: i64, uid: &str, medal_ids: &[String]) {
-        if medal_ids.is_empty() {
+    /// 记下本场战斗的勋章结算结果（WAL op=210）：新达成 id + 累计计数增量 + 冻结的目标进度。
+    /// 勋章与计数器已在战斗结算里写进存档，这条记录只为崩溃恢复补写 fts、计数器与 val。
+    fn log_battle_medals(
+        &mut self,
+        ts: i64,
+        uid: &str,
+        medal_ids: &[String],
+        counters: &[(String, i64)],
+        vals: &[(String, i64, i64)],
+    ) {
+        if medal_ids.is_empty() && counters.is_empty() && vals.is_empty() {
             return;
         }
-        let payload = serde_json::to_vec(&serde_json::json!({ "medalIds": medal_ids }))
-            .unwrap_or_default();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "medalIds": medal_ids,
+            "counters": counters,
+            "vals": vals,
+        }))
+        .unwrap_or_default();
         self.log_record(ts, uid, OP_MEDAL_BATTLE_ACHIEVE, &payload);
     }
 
@@ -8489,7 +8500,13 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_CAMPAIGN_V2_BATTLE_FINISH, &payload);
-            self.log_battle_medals(now, uid, &outcome.medals);
+            self.log_battle_medals(
+                now,
+                uid,
+                &outcome.medals,
+                &outcome.medal_counters,
+                &outcome.medal_vals,
+            );
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -8650,7 +8667,13 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_QUEST_BATTLE_FINISH, &payload);
-            self.log_battle_medals(now, uid, &outcome.medals);
+            self.log_battle_medals(
+                now,
+                uid,
+                &outcome.medals,
+                &outcome.medal_counters,
+                &outcome.medal_vals,
+            );
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -8809,7 +8832,13 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_CHAR_BUILD_ADDON_FINISH, &payload);
-            self.log_battle_medals(now, uid, &outcome.medals);
+            self.log_battle_medals(
+                now,
+                uid,
+                &outcome.medals,
+                &outcome.medal_counters,
+                &outcome.medal_vals,
+            );
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -9205,7 +9234,13 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_RUNE_BATTLE_FINISH, &payload);
-            self.log_battle_medals(now, uid, &outcome.medals);
+            self.log_battle_medals(
+                now,
+                uid,
+                &outcome.medals,
+                &outcome.medal_counters,
+                &outcome.medal_vals,
+            );
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -9586,7 +9621,13 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_VEC_BREAK_OFFENSE_FINISH, &payload);
-            self.log_battle_medals(now, uid, &outcome.medals);
+            self.log_battle_medals(
+                now,
+                uid,
+                &outcome.medals,
+                &outcome.medal_counters,
+                &outcome.medal_vals,
+            );
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -12514,6 +12555,45 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
+            let counters: Vec<(String, i64)> = payload
+                .get("counters")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|row| {
+                            let row = row.as_array()?;
+                            let key = row.first()?.as_str()?.to_string();
+                            let delta = row.get(1)?.as_i64()?;
+                            Some((key, delta))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let vals: Vec<(String, i64, i64)> = payload
+                .get("vals")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|row| {
+                            let row = row.as_array()?;
+                            Some((
+                                row.first()?.as_str()?.to_string(),
+                                row.get(1)?.as_i64()?,
+                                row.get(2)?.as_i64()?,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            dtnext_rules::apply_battle_counters(state, &counters);
+            if let Err(err) = dtnext_rules::apply_battle_medal_vals(state, &vals) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay battle medal vals failed; skipping"
+                );
+            }
             match dtnext_rules::apply_battle_medals(state, &medal_ids, record.ts) {
                 Ok(applied) if !applied.is_empty() => {
                     // 同 syncData 重放：补状态但不推，推送时机只在 live 结算/同步响应里。
