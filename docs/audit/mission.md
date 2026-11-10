@@ -1,6 +1,6 @@
 # mission / medal 族审计（mission 6 + medal 2 = 8 条）
 
-> 范围：已实现路由里任务确认与勋章两条族的语义对齐（第一百零八切片）。审计方法/判据/纪律见 [README.md](README.md)。
+> 范围：已实现路由里任务确认与勋章两条族的语义对齐（第一百零八切片）；第一百零九切片补上任务播种与周期刷新（遗留 #1）。审计方法/判据/纪律见 [README.md](README.md)。
 > 内容包探针 `crates/dtnext-data/examples/tmp_activity_mission_probe.rs`、`tmp_group_probe.rs`、`tmp_enum_probe.rs`、`tmp_arkhub_probe.rs` 用完已删。
 
 ## 摘要
@@ -56,11 +56,29 @@
 - 修法：`reward_medal` 返回 `MedalRewardOutcome{items,finished}`（finished=本次写入 rts）；shard 在 finished 时组 
   `[{"path":"medalFinish","payload":{"idList":[medalId]}}]` 走契约 response 新增的 `pushMessage` 字段（与 addonStory/unlock 同款通用信封通道）。
 
+### 4) 任务播种与周期刷新（第一百零九切片，遗留 #1 → 已修）
+
+- 现象：旧 `reset_periodic` 用自造 dnExt 键 `mission.dailyDay/weeklyWeek` 判跨天/跨周，且 `reset_bucket` 只重置桶内**已有**条目——
+  新号（任务桶为空）不播种、跨天换任务组后旧组条目残留，`SPECIAL_OPERATOR` 与 `SPECIAL_OPERATOR_WEEKLY` 桶永远不存在。
+- 参考语义（DoctorateTs `mission/logic.ts` init/dailyRefresh/weeklyRefresh、`user/status.ts` refreshTime）：
+  init 幂等补 `SPECIAL_OPERATOR`（`NodeUnlockMissionData` 全部键，`state=1`、`progress=[]`）与 `SPECIAL_OPERATOR_WEEKLY`（`SoCharMissionGroupInfo` 当期组，
+  gate 是 `ConstData.WeeklyTaskBoardUnlock` 关卡已通关）；dailyRefresh 删旧组条目、按当期组整桶重建（链头 `state=2`、链中 1）；
+  weeklyRefresh 播种全部 `type=WEEKLY` 任务、整体重建特勤周任务桶，并清零点数与里程碑标记；唯一驱动是 `status.lastRefreshTs`（04:00 边界）。
+- 修法：`mission.rs` 删除 dnExt 日/周键，新增 `daily_period_groups`（一次取任务组与奖励组，星期几按 UTC+8）、`seed_target`（模板参数推目标）、`seed_node`、
+  `reseed_group_bucket`（整桶重建 + changed 判定）、`reseed_daily`、`reseed_weekly`、`special_operator_board_unlocked`、`active_special_operator_weekly_ids`、
+  `seed_special_operator_weekly`（未解锁清桶 / 重置整建 / 否则只补缺失）、`seed_special_operator`、`last_refresh_ts`；`reset_periodic` 改为以 `status.lastRefreshTs`
+  判 day/week 并写回 now。
+- 数据：`DailyMissionPeriodInfo` 12 期（冻结 1760000000 期 → `daily_g_66`/`reward_daily_g_66`，29 条）；`Missions` 1208 条（WEEKLY 32 条、13 条链）；
+  `SoCharMissionGroupInfo` 2 组（当期 `soWeekTask_g_1` 3 条）；`NodeUnlockMissionData` 60 条。
+- 验证：58 项断言全绿（首同步播种/目标多重集、任务板未解锁清桶、同日不重建且只补缺失、跨天换组、跨周重建、链式解锁、kill -9 不重复播种、stderr 0）；
+  syncData p50 21.27 / p95 32.00ms。
+- 仍未做：`ACTIVITY` 桶不播种（官方初始为空）；`status.lastOnlineTs` 不随刷新更新。
+
 ## 遗留 / 未验证
 
-1. **任务播种**：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
-   并刷新日常/周常任务组；我们只在确认领取时按需创建 state 条目，不做登录播种。影响：客户端任务列表里可能看不到这些任务（真实存档 ACTIVITY 桶为空、SPECIAL_OPERATOR 桶不存在）。
-   未做原因：官方存档 shape 里这两类桶是否常驻无直接证据（抓包里只见领取请求），播种会往 syncData 增量里加数据；留待有真机/抓包证据再定。
+1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
+   并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
+   当前已按内容包数据 + 参考语义实现（ACTIVITY 桶仍保持「按需创建」，官方初始为空，见切片108）。
 2. **活动任务完成度**：兜底领取与参考实现一致，不校验进度（只防重复），即客户端传未完成任务 id 也会发奖。官方服务端应校验 
    `mission.missions.ACTIVITY.<id>.progress`，但参考实现与抓包都未体现该字段；按「先对齐参考语义」保留，风险记在此处。
 3. **medalFinish 推送时机**：只在 rewardMedal 领取生效时推；勋章进度达成（fts 点亮）时是否也推 medalFinish（参考 medal.ts:214 在 `_settleCollectionMedals` 推）

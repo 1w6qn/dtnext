@@ -12,8 +12,13 @@
 //! - 领取：progress 全满且 state != 3 → state=3、progress 拉满、发任务奖励；
 //!   DAILY/WEEKLY 额外累加 PeriodicalPoint 并按当期档位自动兑换里程碑奖励；
 //!   之后把同链的下一个任务置为进行中（state=2）并立即回算一次；
-//! - 每日/每周重置（本地 04:00 边界）：DAILY/WEEKLY 桶内任务 progress 归零、
-//!   按解锁条件置 2/1，点数与里程碑领取标记清零；重置时间戳记在 dnExt（不下发客户端）；
+//! - 播种：SPECIAL_OPERATOR 桶按 SpecialOperatorTable.NodeUnlockMissionData 补齐
+//!   （state=1、progress 空），特勤干员周任务板解锁后按 SoCharMissionGroupInfo 当前生效组
+//!   补齐 SPECIAL_OPERATOR_WEEKLY（链头 state=2）；
+//! - 每日/每周刷新（本地 04:00 边界，锚是官方 `status.lastRefreshTs`，对齐参考实现 refreshTime）：
+//!   跨天整桶重建 DAILY 为当前周期的任务组、跨周整桶重建 WEEKLY（全部 WEEKLY 类型任务）
+//!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数与里程碑领取标记，
+//!   并把 lastRefreshTs 推进到 now（客户端可见）；
 //! - SUB 新手任务组按 missionGroup 初始化（首任务 state=2，其余 state=1），
 //!   带 unlockCondition/PreMissionIds 的组在条件满足后解锁；
 //! - 未实现的 template 不做回算（保持存档原值），由后续切片的触发点补推进。
@@ -23,7 +28,7 @@ use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
-use serde_json::json;
+use serde_json::{json, Map, Value};
 
 use crate::grant::{grant_rewards, merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
@@ -59,10 +64,13 @@ pub const MISSION_STATE_CLAIMED: i64 = 3;
 const DAILY_RESET_OFFSET_SECS: i64 = 4 * 3600;
 /// 新手任务组（SUB 桶为空时初始化）。
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
-/// dnExt 里记录上次重置的日/周序号。
-const DAILY_RESET_KEY: [&str; 2] = ["mission", "dailyDay"];
-const WEEKLY_RESET_KEY: [&str; 2] = ["mission", "weeklyWeek"];
 const SUB_SYNCED_KEY: [&str; 2] = ["mission", "subSynced"];
+/// 普通周任务桶名（MissionType 枚举名）。
+const WEEKLY_MISSION_TYPE: &str = "WEEKLY";
+/// 特勤干员周任务桶名（独立于 MissionGroups 周期组，来自 SoCharMissionGroupInfo）。
+const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
+/// 官方周期锚：`status.lastRefreshTs`（秒）。参考实现 refreshTime 以它为日/周/月刷新基准。
+const LAST_REFRESH_PATH: [&str; 2] = ["status", "lastRefreshTs"];
 
 /// 任务定义（领取与进度引擎所需的全部字段）。
 #[derive(Debug, Clone, Default)]
@@ -208,16 +216,19 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
     })
 }
 
-/// 当前生效的每日奖励组 id（按时间窗 + 星期几；查不到返回空串）。
-pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
+/// 每日任务周期（时间窗 + 星期几）当前生效的 (任务组 id, 奖励组 id)。
+///
+/// 数据：`DailyMissionPeriodInfo[]`，每项 `{StartTime, EndTime, PeriodList[{Period[], MissionGroupId, RewardGroupId}]}`；
+/// `Period` 是星期列表（1=周一 .. 7=周日）。同一天既有任务组也有奖励组（两者 id 不同）。
+fn daily_period_groups(pkg: &Package, now: i64) -> (String, String) {
     let Some(root) = pkg.root_record(MISSION_TABLE, "clz_Torappu_MissionTable") else {
-        return String::new();
+        return (String::new(), String::new());
     };
     let Some(list) = root.list("DailyMissionPeriodInfo") else {
-        return String::new();
+        return (String::new(), String::new());
     };
     // 1970-01-01 是周四；1=周一 .. 7=周日。星期几必须按服务器本地时区（UTC+8）算，
-    // 否则本地 00:00-08:00 期间会用到前一天的奖励组。
+    // 否则本地 00:00-08:00 期间会用到前一天的周期。
     let local_day = (now + 8 * 3600).div_euclid(86400);
     let weekday = (local_day + 3).rem_euclid(7) + 1;
     for i in 0..list.len() {
@@ -235,13 +246,25 @@ pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
             let Some(days) = entry.list("Period") else { continue };
             let hit = (0..days.len()).any(|k| days.i64(k) == Some(weekday));
             if hit {
-                return entry.str("RewardGroupId").unwrap_or("").to_string();
+                return (
+                    entry.str("MissionGroupId").unwrap_or("").to_string(),
+                    entry.str("RewardGroupId").unwrap_or("").to_string(),
+                );
             }
         }
     }
-    String::new()
+    (String::new(), String::new())
 }
 
+/// 当前生效的每日任务组 id（`MissionGroups` 的键；查不到返回空串）。
+pub fn daily_mission_group(pkg: &Package, now: i64) -> String {
+    daily_period_groups(pkg, now).0
+}
+
+/// 当前生效的每日奖励组 id（按时间窗 + 星期几；查不到返回空串）。
+pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
+    daily_period_groups(pkg, now).1
+}
 /// 当前生效的每周奖励组 id：在时间窗覆盖 now 的配置里取 BeginTime 最大的一组
 ///（同一组的多档配置共享同一窗口；历史窗口可能重叠，不能按字典序取）。
 pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
@@ -1417,46 +1440,248 @@ fn reset_rewards_flags(state: &mut PlayerState, bucket: &str) -> Result<bool, Ru
     Ok(changed)
 }
 
-fn reset_bucket(state: &mut PlayerState, pkg: &Package, bucket: &str) -> Result<usize, RuleError> {
-    let Some(ids) = state.object_keys(&["mission", "missions", bucket]) else {
-        reset_rewards_flags(state, bucket)?;
+/// 种子任务的目标值（新播种任务在存档里还没有 progress，`refresh_mission` 只沿用已有目标位）。
+///
+/// 下标来自内容包实测（日常/周常/特勤周常组用到的模板族）：
+/// `CompleteStageAnyType` 的 Param[2] 是要求星数而不是次数，不能取「最大数字」。
+fn seed_target(meta: &MissionDef) -> i64 {
+    let index = match meta.template.as_str() {
+        "CompleteStageAnyType"
+        | "StageWithEnemyKill"
+        | "EnemyKillInAnyStage"
+        | "UpgradeChar"
+        | "ReceiveSocialPoint"
+        | "BuyShopItem"
+        | "GainIntimacy"
+        | "ManufactureItem"
+        | "DeliveryOrder"
+        | "RecoverCharBaseAp"
+        | "VisitBuilding"
+        | "CostAp"
+        | "Rlv2SettleGame" => Some(1usize),
+        "NormalGacha" | "StageWithAssistChar" | "CompleteMainStage" => Some(2),
+        _ => None,
+    };
+    if let Some(value) = index
+        .and_then(|i| meta.param.get(i))
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+    {
+        if value > 0 {
+            return value;
+        }
+    }
+    // 未知模板：取 Param 里最大正整数（这类模板的参数形状都是「模式, 目标[, …]」）。
+    meta.param
+        .iter()
+        .filter_map(|raw| raw.trim().parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .max()
+        .unwrap_or(1)
+}
+
+/// 新播种任务的节点：链头（无前置）state=2 可见可做，链中 state=1 隐藏。
+fn seed_node(meta: &MissionDef) -> Value {
+    let state = if meta.pre_mission_ids.is_empty() {
+        MISSION_STATE_ACTIVE
+    } else {
+        MISSION_STATE_LOCKED
+    };
+    json!({
+        "state": state,
+        "progress": [{ "target": seed_target(meta), "value": 0 }],
+    })
+}
+
+/// 整桶重建为初始态（官方周期刷新语义：换组即替换整桶，旧组条目随之删除）。
+fn reseed_group_bucket(
+    state: &mut PlayerState,
+    pkg: &Package,
+    bucket: &str,
+    mission_ids: &[String],
+) -> Result<usize, RuleError> {
+    let mut rebuilt = Map::new();
+    for id in mission_ids {
+        let Some(meta) = meta_of(pkg, id) else { continue };
+        rebuilt.insert(id.clone(), seed_node(&meta));
+    }
+    let rebuilt = Value::Object(rebuilt);
+    let changed = state.get(&["mission", "missions", bucket]).as_ref() != Some(&rebuilt);
+    state.set_value(&["mission", "missions", bucket], rebuilt)?;
+    Ok(usize::from(changed))
+}
+
+/// 每日任务播种：换成当前周期的任务组（参考实现 dailyRefresh：删旧组、按链头状态重建）。
+fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+    let group = daily_mission_group(pkg, now);
+    if group.is_empty() {
+        // 数据缺当期周期：不动存档，避免把日常任务整桶清空。
+        return Ok(0);
+    }
+    let ids = load_group(pkg, &group)
+        .map(|group| group.mission_ids)
+        .unwrap_or_default();
+    reseed_group_bucket(state, pkg, "DAILY", &ids)
+}
+
+/// 每周任务播种：`MissionTable.Missions` 里全部 WEEKLY 类型任务（参考实现不按组过滤）。
+fn reseed_weekly(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
         return Ok(0);
     };
-    let mut touched = 0;
-    for mission_id in ids {
-        let Some(meta) = meta_of(pkg, &mission_id) else { continue };
-        let progress = progress_of(state, &meta);
-        let target = progress.first().map(|(target, _)| *target).unwrap_or(1).max(1);
-        let node_state = if is_unlocked(state, pkg, &mission_id) {
-            MISSION_STATE_ACTIVE
-        } else {
-            MISSION_STATE_LOCKED
-        };
-        if set_node(state, &meta, node_state, target, 0)? {
-            touched += 1;
+    let mut ids = Vec::new();
+    for id in keys {
+        let Some(meta) = meta_of(pkg, &id) else { continue };
+        if meta.ty == WEEKLY_MISSION_TYPE {
+            ids.push(id);
         }
-        // 周期重置同时清掉任务组奖励的领取标记（组织内任务已回到未领取）。
-        mark_group(state, &meta, 0)?;
     }
-    if reset_rewards_flags(state, bucket)? {
+    reseed_group_bucket(state, pkg, WEEKLY_MISSION_TYPE, &ids)
+}
+
+/// 特勤干员任务板是否已解锁：`SpecialOperatorTable.ConstData.WeeklyTaskBoardUnlock`（实测 main_03-08）。
+fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bool {
+    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
+        return true;
+    };
+    let Some(const_data) = root.table("ConstData") else {
+        return true;
+    };
+    let Some(stage_id) = const_data.str("WeeklyTaskBoardUnlock") else {
+        return true;
+    };
+    let stage_state = state
+        .get_i64(&["dungeon", "stages", stage_id, "state"])
+        .unwrap_or(0);
+    let times = state
+        .get_i64(&["dungeon", "stages", stage_id, "completeTimes"])
+        .unwrap_or(0);
+    times > 0 || stage_state >= 2
+}
+
+/// 当前生效的特勤干员周任务 id：`MissionTable.SoCharMissionGroupInfo` 按 StartTs/EndTs 过滤。
+fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec<String> {
+    let Some(keys) = pkg.keys(MISSION_TABLE, "SoCharMissionGroupInfo") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in keys {
+        let Some(rec) = pkg.record(MISSION_TABLE, "SoCharMissionGroupInfo", &key) else {
+            continue;
+        };
+        let start = rec.i64("StartTs").unwrap_or(0);
+        let end = rec.i64("EndTs").unwrap_or(i64::MAX);
+        if now < start || now > end {
+            continue;
+        }
+        let Some(list) = rec.list("MissionIds") else {
+            continue;
+        };
+        for i in 0..list.len() {
+            let Some(id) = list.str(i) else { continue };
+            if meta_of(pkg, id).is_some() {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// 特勤干员周任务播种 / 周重置（任务板未解锁时清空该桶，对齐参考实现）。
+fn seed_special_operator_weekly(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    reset: bool,
+) -> Result<usize, RuleError> {
+    if !special_operator_board_unlocked(state, pkg) {
+        if state
+            .get(&["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE])
+            .is_some_and(|value| value.as_object().is_some_and(|map| !map.is_empty()))
+        {
+            state.set_value(
+                &["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE],
+                json!({}),
+            )?;
+            return Ok(1);
+        }
+        return Ok(0);
+    }
+    let ids = active_special_operator_weekly_ids(pkg, now);
+    if reset {
+        return reseed_group_bucket(state, pkg, SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE, &ids);
+    }
+    let mut touched = 0;
+    for id in ids {
+        if state
+            .get(&["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE, id.as_str()])
+            .is_some()
+        {
+            continue;
+        }
+        let Some(meta) = meta_of(pkg, &id) else { continue };
+        state.set_value(
+            &["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE, id.as_str()],
+            seed_node(&meta),
+        )?;
         touched += 1;
     }
     Ok(touched)
 }
 
-fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+/// 特勤干员任务播种（`SpecialOperatorTable.NodeUnlockMissionData`，幂等、不覆盖已有条目）。
+fn seed_special_operator(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    let Some(keys) = pkg.keys(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_MISSION_FIELD) else {
+        return Ok(0);
+    };
     let mut touched = 0;
-    let day = day_index(now);
-    let last_day = crate::ext::ext_get_i64(state, &DAILY_RESET_KEY).unwrap_or(0);
-    if last_day < day {
-        touched += reset_bucket(state, pkg, "DAILY")?;
-        crate::ext::ext_set_i64(state, &DAILY_RESET_KEY, day)?;
+    for id in keys {
+        if state
+            .get(&["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id.as_str()])
+            .is_some()
+        {
+            continue;
+        }
+        state.set_value(
+            &["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id.as_str()],
+            json!({ "state": MISSION_STATE_LOCKED, "progress": [] }),
+        )?;
+        touched += 1;
     }
-    let week = week_index(now);
-    let last_week = crate::ext::ext_get_i64(state, &WEEKLY_RESET_KEY).unwrap_or(0);
-    if last_week < week {
-        touched += reset_bucket(state, pkg, "WEEKLY")?;
-        crate::ext::ext_set_i64(state, &WEEKLY_RESET_KEY, week)?;
+    Ok(touched)
+}
+
+/// 上一次周期刷新时间（官方字段 `status.lastRefreshTs`；0 = 从未刷新）。
+fn last_refresh_ts(state: &mut PlayerState) -> i64 {
+    state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
+}
+
+/// 周期刷新（对齐参考实现 refreshTime）：以 `status.lastRefreshTs` 为锚判定跨天/跨周，
+/// 跨天重建日常任务桶与日常奖励领取标记，跨周重建周常 + 特勤干员周任务桶并清周奖励标记，
+/// 最后把锚点推进到 now（客户端可见，且与买理智额度等其它以该字段判定的逻辑一致）。
+fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+    let last = last_refresh_ts(state);
+    let day_due = last <= 0 || day_index(last) != day_index(now);
+    let week_due = last <= 0 || week_index(last) != week_index(now);
+    let mut touched = 0;
+    if day_due {
+        touched += reseed_daily(state, pkg, now)?;
+        if reset_rewards_flags(state, "DAILY")? {
+            touched += 1;
+        }
+    }
+    if week_due {
+        touched += reseed_weekly(state, pkg)?;
+        touched += seed_special_operator_weekly(state, pkg, now, true)?;
+        if reset_rewards_flags(state, "WEEKLY")? {
+            touched += 1;
+        }
+    } else {
+        touched += seed_special_operator_weekly(state, pkg, now, false)?;
+    }
+    touched += seed_special_operator(state, pkg)?;
+    if last != now {
+        state.set_i64(&LAST_REFRESH_PATH, now)?;
+        touched += 1;
     }
     Ok(touched)
 }

@@ -1525,6 +1525,26 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已验证 66 项断言：开局条件（8-16/14-19 未通关时非精英二阿米娅被拒且 `ap` 不变、E2 扣 21/24；已通关 `isNotPass` 短路；拒绝后换编队可开战只扣一次）、
 > 保护期（frozen 1715000000 下 `main_14-01` 不扣理智且 `isApProtect=1`，窗口外 1760000000 正常扣 21）、战力提示、kill -9 重启后 `ap/startTimes` 保持。
 > battleStart 延迟 p50 0.50 / p95 1.04–1.22ms。审计 battle 面 37/27/4/1/7（合计 137/82/24/10/14 = 267）。
+> **第一百零九切片（任务播种与周期刷新语义：SPECIAL_OPERATOR / 特勤周任务 / DAILY 换组 / WEEKLY 全量 + `status.lastRefreshTs` 锚）**
+>
+> 切片108 的取舍里写了「任务不做登录播种」，本轮补上：参考实现 `MissionManager.init` 每次登录幂等补 `SPECIAL_OPERATOR`（`SpecialOperatorTable.NodeUnlockMissionData` 60 条，
+> `{state:1, progress:[]}`）与 `SPECIAL_OPERATOR_WEEKLY`（`MissionTable.SoCharMissionGroupInfo` 当期组，gate 是 `SpecialOperatorTable.ConstData.WeeklyTaskBoardUnlock`
+> 关卡 `completeTimes>0||state>=2`），`status.refreshTime` 则按 `status.lastRefreshTs` 判 day/week（04:00 边界）触发 dailyRefresh/weeklyRefresh。
+> 旧实现 `reset_periodic` 用自造的 dnExt `dailyDay/weeklyWeek` 判定，且 `reset_bucket` 只重置**已有**条目：新号桶为空时不播种、跨天换组后旧组条目残留，
+> 特勤两桶永不出现。
+>
+> 改为官方语义：`reset_periodic` 以 `status.lastRefreshTs` 为锚（判完写回 now，客户端可见）；跨天整桶重建 DAILY 为 `DailyMissionPeriodInfo` 当期组，
+> 跨周整桶重建 WEEKLY（`Missions` 里全部 `type=WEEKLY`，周常没有周期组表，`WeeklyRewards` 只是里程碑）并整体重建 SO_WEEKLY；同时清 `dailyPoint/weeklyPoint`
+> 与 `rewards.<bucket>` 领取标记。播种节点：链头（`PreMissionIds` 空）`state=2`、链中 1，`progress[0].target` 按模板参数推——
+> `CompleteStageAnyType` 的 `Param[2]` 是星数不是次数，取 `Param[1]`；`NormalGacha`/`StageWithAssistChar` 取 `Param[2]`；未知模板兜底取最大正整数。
+> `DailyMissionPeriodInfo` 同时给任务组（`MissionGroupId`）与奖励组（`RewardGroupId`），本轮把 `daily_reward_group` 拆成 `daily_period_groups` 一次取出，星期几按 UTC+8。
+>
+> 数据实测：`daily_g_66` 29 条（`daily_6601..6629`，13 条链）、`weekly_g_7` 32 条（13 条链）、当期特勤周任务 3 条（`soWeekTask_1/2/3`，目标 500/1000/1）。
+>
+> 验证 58 项断言全绿：首同步四桶条数与目标多重集精确匹配（DAILY 29 / WEEKLY 32 / SO 60 / SO_WEEKLY 3）、`lastRefreshTs` 推进、任务板未解锁时 SO_WEEKLY 空桶、
+> 同日二次同步不重建且 SO_WEEKLY 只补缺失、跨天（+1 天，纯 WAL 重放）DAILY 换组归零而 WEEKLY 逐字节不变、跨周（+7 天）WEEKLY 与 SO_WEEKLY 重建且点数清零、
+> 链头确认后下一任务解锁、再 kill -9 不重复播种、四次运行 stderr 均 0 字节；syncData p50 21.27 / p95 32.00ms。审计计数不变（mission 面 8 条已全 OK，播种属实现缺口而非判定变更），
+> 但 [mission.md](../audit/mission.md) 的遗留 #1 已标「已修」。
 > **第一百零八切片（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）**
 >
 > mission 6 条与 medal 2 条此前属「未覆盖路由」，本轮逐条核对（审计见 `docs/audit/mission.md`）。三条硬缺口：

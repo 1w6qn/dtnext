@@ -5994,3 +5994,57 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 4. **推送通道与 delta 并列**：`pushMessage` 是响应顶层数组、不是 playerDataDelta 内的键；只有「领取生效」才推，重复领取推空数组。
 5. **验证预期要按协议实际形状写**：本轮踩过三处——无推送是 `[]` 而非 undefined、TKT_GACHA 入 `status.gachaTicket` 而非 inventory、
    VOUCHER_PICK 属 consumable（`consumable.<id>[""].count`）；先按物品类型枚举（1 CHAR/3 MATERIAL/9 TKT_GACHA/15 FURN/27 ACTIVITY_ITEM/28 VOUCHER_PICK）核对存放位置再断言。
+## 第一百零九切片：任务播种与周期刷新语义（SPECIAL_OPERATOR / 特勤周任务 / DAILY 换组 / WEEKLY 全量 + `status.lastRefreshTs`）
+
+**动机**：切片108 遗留「任务不做登录播种」。参考实现里 `MissionManager.init` 与 `status.refreshTime` 的播种/刷新是登录必做项；旧实现 `reset_periodic`
+用自造 dnExt 键 `mission.dailyDay/weeklyWeek` 判跨天/跨周、`reset_bucket` 只重置**已有**条目 → 新号（任务桶为空）不播种、跨天换组后旧组条目残留、
+`SPECIAL_OPERATOR` 与 `SPECIAL_OPERATOR_WEEKLY` 桶永远不存在，客户端任务列表为空或停留在旧组。
+
+**数据（内容包 `data/pkg/7b477e…` 实测）**：
+
+| 表 | 条数 | 关键字段/结构 |
+| --- | --- | --- |
+| mission_table.DailyMissionPeriodInfo | 12 期 | `{StartTime, EndTime, PeriodList[{Period[星期], MissionGroupId, RewardGroupId}]}`；冻结 1760000000 落在 1754337600..1769284799 → `daily_g_66`/`reward_daily_g_66`（周末 `daily_g_67`） |
+| mission_table.Missions | 1208 | 按 Type：MAIN 94 / DAILY 696 / WEEKLY 32 / GUIDE 72 / SUB 274 / RETRO 34 / SPECIAL_OPERATOR_WEEKLY 6 |
+| mission_table.MissionGroups | — | `daily_g_66` 29 条（`daily_6601..6629`，13 条链）、`weekly_g_7` 32 条（13 条链：701→706、707、708→712、713、714、715、716→717、718→719、720→722、723→724、725→728、729→731、732） |
+| mission_table.SoCharMissionGroupInfo | 2 组 | `soWeekTask_g_1` 1752566400..1783886399 → `soWeekTask_1/2/3`（目标 500/1000/1，全链头）；`soWeekTask_g_2` 1783886400.. 换 `*_rogue6` |
+| special_operator_table.NodeUnlockMissionData | 60 | dict，键即任务 id（`mcnist_t_evolve_1`），Type=10 SPECIAL_OPERATOR，条目无 Rewards |
+| special_operator_table.ConstData | — | `WeeklyTaskBoardUnlock = "main_03-08"`（任务板解锁 gate） |
+
+**语义与实现**：
+
+| 语义块 | 参考实现（DoctorateTs） | 本仓实现 |
+| --- | --- | --- |
+| 周期锚 | `user/status.ts refreshTime`：`checkNew(status.lastRefreshTs, ts, day/week)`（04:00 边界）→ emit refresh，末尾 `lastRefreshTs=ts` | `reset_periodic` 读 `status.lastRefreshTs` 判 `day_due/week_due`，完成后写回 now（删掉 dnExt 日/周键） |
+| 日常刷新 | `logic.ts dailyRefresh`：删当前组外条目、按 `dailyMissionPeriodInfo` 当期组整桶重建（链头 `state=2`、链中 1） | `reseed_daily` → `daily_period_groups`（任务组 + 奖励组一次取，星期几按 UTC+8）→ `reseed_group_bucket` 整桶重建 |
+| 周常刷新 | `logic.ts weeklyRefresh`：播种 `Missions` 中**全部** `type=WEEKLY`（不按组过滤），清 `weeklyPoint` 与 `rewards.WEEKLY` | `reseed_weekly` 扫描 1208 键取 `ty==WEEKLY` → 整桶重建；`reset_rewards_flags` 清点数与标记 |
+| 特勤周任务 | `seedSpecialOperatorWeeklyMissions`：`SoCharMissionGroupInfo` 当期组，板未解锁置 `{}`；重置整建、否则只补缺失 | `special_operator_board_unlocked` + `active_special_operator_weekly_ids` + `seed_special_operator_weekly(reset)` |
+| 特勤任务 | `seedSpecialOperatorMissions`：`NodeUnlockMissionData` 全部键，仅缺则补 `{state:1, progress:[]}` | `seed_special_operator`（幂等、不覆盖） |
+| 目标值 | `_seedInitialProgress` 由模板 init 推 target | `seed_target`：`CompleteStageAnyType` 取 `Param[1]`（`Param[2]` 是星数）、`NormalGacha`/`StageWithAssistChar` 取 `Param[2]`、未知模板兜底最大正整数 |
+
+**验证（真实存档种子 + 冻结 1760000000，58 项断言全绿）**：
+
+| 组 | 内容 |
+| --- | --- |
+| A | 首同步（清空任务桶 + `lastRefreshTs=0`）→ DAILY 29 / WEEKLY 32 / SPECIAL_OPERATOR 60 / SO_WEEKLY 3 条；链头 `state=2`、目标多重集精确匹配（DAILY 29 个、WEEKLY 32 个）、`lastRefreshTs=now`、点数与里程碑标记清零、只生成 4 个周期桶 + SUB |
+| B | `main_03-08` 未通关 → SO_WEEKLY 空桶，DAILY/SO 不受影响 |
+| C | 同日二次同步（`lastRefreshTs=now`）不重建；SO_WEEKLY 只补缺失、已有条目进度 300 保留 |
+| D | 跨天重启（同目录 +1 天，纯 WAL 重放）→ DAILY 归零换组重建、WEEKLY 逐字节不变、`lastRefreshTs` 推进 |
+| E | 跨周（+7 天）→ WEEKLY 32 条归零重建、`weeklyPoint` 与里程碑标记清零、SO_WEEKLY 重建、DAILY 同步换组 |
+| F | `confirmMission` 链头后 `state=3`，下一任务解锁 `state=2` |
+| G | 再 kill -9 重启 → DAILY 内容不变、不重复播种、四次运行 stderr 均 0 字节 |
+
+注：七组合计 58 项断言，PERF 段不计入。
+
+**延迟（release，回环 HTTP，40 次）**：syncData p50 21.27 / p95 32.00ms。
+
+**教训**：
+
+1. **周期刷新的锚是存档字段，不是自造键**：旧实现把「上次重置日/周」记在 dnExt —— 客户端看不见、与买理智额度等按 `status.lastRefreshTs` 判日界的逻辑还会打架。
+   官方把锚放在 `status.lastRefreshTs` 并每请求推进，照它做不仅省一个键，还顺手让日界判定同源。
+2. **「周常没有周期组」**：DAILY 有 `DailyMissionPeriodInfo` 的组轮换表，WEEKLY 没有——`WeeklyRewards` 只是里程碑档位；所以周常刷新要播种 `Missions` 里**全部** `type=WEEKLY`，不能按组过滤。
+3. **目标值不能取参数里的最大数字**：`CompleteStageAnyType` 的 `Param` 是 `["0","1","2"]`（模式、次数、**星数**），早先按「最大正整数」推目标会把 `daily_6601` 写成 2 星而不是 1 次；
+   真实存档里 `daily_5801..5804` 的 target 恰好等于 `Param[1]`，是这次最硬的对照。
+4. **链头判定 = `PreMissionIds` 空**，播种时链头必须 `state=2`，否则客户端看不到任何可做任务；链中 `state=1` 等确认后再推进。
+5. **先校准再写死断言**：先前探针记录「WEEKLY 链头 19 条」，本轮实测 13 条（701→706、707、708→712、713、714、715、716→717、718→719、720→722、723→724、725→728、729→731、732），
+   差异来自把「全部 Missions 里 PreMissionIds 空的 WEEKLY」与「weekly_g_7 里的链头」混记；断言写死前先用内容包探针输出真值。
