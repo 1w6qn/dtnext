@@ -328,6 +328,20 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   B 未知 id 与坏 secret 等协议边界）；confirmMission 0.52/0.75ms、setCustomData 0.40/0.49ms。
 - 计数：新增 mission 面 **8** 条判定 **8/0/0/0/0**；总览合计 **137/82/24/10/14 = 267** → **145/82/24/10/14 = 275**，未覆盖 43 → 35 条。
 - 遗留（已记入 mission.md）：任务不做登录播种；活动任务只防重复不校验进度（与参考一致）；勋章进度达成（fts 点亮）仍不推 medalFinish；`setCustomData` index 校验严于参考。
+## 四之二十六、第一百零九切片已修（任务播种与周期刷新语义：SPECIAL_OPERATOR / 特勤周任务 / DAILY 换组 / WEEKLY 全量）
+
+- 审计面：第一百零八切片遗留 #1「任务不做登录播种」（见 [mission.md](mission.md) 细节 4）。判定计数不变——mission 面 8 条此前已全 OK，本轮补的是参考实现里登录必做的**实现缺口**。
+- 参考语义（DoctorateTs `mission/logic.ts` init/dailyRefresh/weeklyRefresh、`user/status.ts` refreshTime）：init 幂等补 `SPECIAL_OPERATOR`（`NodeUnlockMissionData` 60 条，`state=1`/`progress=[]`）
+  与 `SPECIAL_OPERATOR_WEEKLY`（`SoCharMissionGroupInfo` 当期组，gate 为 `ConstData.WeeklyTaskBoardUnlock` 关卡已通关）；dailyRefresh 删旧组、按当期组整桶重建（链头 `state=2`）；
+  weeklyRefresh 播种全部 `type=WEEKLY` 并整体重建特勤周任务桶，同时清点数与里程碑标记；驱动锚是 `status.lastRefreshTs`（04:00 边界）。
+- 旧实现问题：自造 dnExt `mission.dailyDay/weeklyWeek` 判周期，`reset_bucket` 只重置**已有**条目 → 新号不播种、跨天换组后旧组残留、特勤两桶永不出现。
+- 修法：`mission.rs` 改为以 `status.lastRefreshTs` 为锚（判完写回 now，客户端可见）；新增 `daily_period_groups`（任务组+奖励组一次取，星期几按 UTC+8）、`seed_target`/`seed_node`、
+  `reseed_group_bucket`/`reseed_daily`/`reseed_weekly`、`special_operator_board_unlocked`/`active_special_operator_weekly_ids`/`seed_special_operator_weekly`/`seed_special_operator`。
+  目标值取模板 `Param[1]`（`CompleteStageAnyType` 的 `Param[2]` 是星数）、`NormalGacha`/`StageWithAssistChar` 取 `Param[2]`、未知模板兜底最大正整数；链头 = `PreMissionIds` 空。
+- 数据实测：`daily_g_66` 29 条 / `weekly_g_7` 32 条（13 条链）/ 当期特勤周任务 3 条（目标 500/1000/1）/ `NodeUnlockMissionData` 60 条 / `Missions` 1208 条。
+- 验证：真实存档种子 + 冻结 1760000000，58 项断言全绿（首同步四桶条数与目标多重集、任务板未解锁清桶、同日只补缺失、跨天换组且 WEEKLY 不变、跨周重建与点数清零、
+  链式解锁、kill -9 重放不重复播种、四次运行 stderr 0）；syncData p50 21.27 / p95 32.00ms。
+- 仍未做：`ACTIVITY` 桶不播种（官方初始为空）；`status.lastOnlineTs` 不随刷新更新。
 ## 五、未覆盖路由（35 条，下一轮审计）
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。

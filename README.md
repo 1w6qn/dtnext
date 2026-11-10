@@ -2059,6 +2059,29 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release，回环 HTTP）：confirmMission p50 0.52 / p95 0.75ms；setCustomData p50 0.40 / p95 0.49ms。
   - 取舍：领取判重继续用 `state=3`（官方存档无 `confirmed` 字段，真实存档 1190 枚勋章/数千任务全用 state/rts 表达，行为等价）；
     活动任务与特勤干员任务的 `state` 条目按需创建（官方初始桶可能为空，参考实现在 init 播种，我们只在确认时落，未播种已在审计记为遗留）。
+- 第一百零九切片：任务播种与周期刷新语义（SPECIAL_OPERATOR / 特勤周任务 / DAILY 换组 / WEEKLY 全量 + `status.lastRefreshTs` 锚）
+  - 动机：切片108 遗留「任务不做登录播种」。参考实现里 `MissionManager.init` 与 `status.refreshTime` 的播种/刷新是登录必做项；旧实现 `reset_periodic`
+    只重置桶内**已有**条目（不换组、不播种），新号（桶为空）或跨天换任务组后客户端任务列表为空/停留在旧组，`SPECIAL_OPERATOR` 与 `SPECIAL_OPERATOR_WEEKLY` 桶永不出现。
+  - 参考语义（DoctorateTs `app/game/modules/mission/logic.ts`、`user/status.ts`）：init 幂等补 `SPECIAL_OPERATOR`（`NodeUnlockMissionData` 全部键，`state=1`、`progress=[]`）
+    与 `SPECIAL_OPERATOR_WEEKLY`（`SoCharMissionGroupInfo` 当期组，gate 是 `ConstData.WeeklyTaskBoardUnlock` 关卡已通关 `completeTimes>0||state>=2`）；
+    `dailyRefresh` 删旧组条目、按当期组整桶重建（链头 `state=2`、链中 1）；`weeklyRefresh` 播种**全部** `type=WEEKLY` 任务、整体重建特勤周任务桶，并清零点数与里程碑标记；
+    唯一驱动是 `refreshTime()` 读 `status.lastRefreshTs` 判 day/week（04:00 边界）后把该字段推进到 now。
+  - 数据实测：`DailyMissionPeriodInfo` 12 期（冻结 1760000000 周四落在 1754337600..1769284799 → `daily_g_66`/`reward_daily_g_66`，周末 `daily_g_67`，共 29 条 `daily_6601..6629`）；
+    `WEEKLY` 32 条 `weekly_701..732`（13 条链：701→706、707、708→712、713、714、715、716→717、718→719、720→722、723→724、725→728、729→731、732）；
+    `SoCharMissionGroupInfo` 2 组（当期 `soWeekTask_g_1`：`soWeekTask_1/2/3`，目标 500/1000/1，全链头）；`special_operator_table.NodeUnlockMissionData` 60 条；
+    `Missions` 1208 条（MAIN 94 / DAILY 696 / WEEKLY 32 / GUIDE 72 / SUB 274 / RETRO 34 / SPECIAL_OPERATOR_WEEKLY 6）。
+  - 目标推导：链头 = `PreMissionIds` 空；目标值取模板 `Param[1]`（`CompleteStageAnyType` 的 `Param[2]` 是**星数**，取最大数字会把 1 次通关写成 2 星要求），
+    `NormalGacha`/`StageWithAssistChar` 取 `Param[2]`；未知模板兜底取 `Param` 最大正整数。
+  - 实现：`mission.rs` 删掉 dnExt 的 `dailyDay/weeklyWeek` 键，新增 `daily_period_groups`（同时返回任务组与奖励组，星期几按 UTC+8）、`seed_target`/`seed_node`/
+    `reseed_group_bucket`/`reseed_daily`/`reseed_weekly`/`special_operator_board_unlocked`/`active_special_operator_weekly_ids`/`seed_special_operator_weekly`/
+    `seed_special_operator`/`last_refresh_ts`；`reset_periodic` 改为以 `status.lastRefreshTs` 判跨天/跨周并写回 now（该字段客户端可见，与买理智额度等日界判定同源）。
+  - 验证（真实存档种子 + 冻结 1760000000，58 项断言全绿）：A 首同步（清空任务桶 + `lastRefreshTs=0`）→ DAILY 29 / WEEKLY 32 / SPECIAL_OPERATOR 60 / SO_WEEKLY 3 条，
+    链头 `state=2`、DAILY 与 WEEKLY 目标多重集精确匹配（29 与 32 个）、`lastRefreshTs=now`、点数与里程碑标记清零；B 未通关 `main_03-08` → SO_WEEKLY 空桶；
+    C 同日二次同步不重建、SO_WEEKLY 只补缺失不覆盖已有进度；D 跨天重启（+1 天，纯 WAL 重放）DAILY 归零换组重建、WEEKLY 逐字节不变；E 跨周（+7 天）WEEKLY 32 条归零重建、
+    `weeklyPoint` 与里程碑标记清零；F `confirmMission` 链头后 `state=3` 且下一任务解锁 `state=2`；G 再 kill -9 重启不重复播种；四次运行 stderr 均 0 字节。
+  - 延迟（release，回环 HTTP，40 次）：syncData p50 21.27 / p95 32.00ms。
+  - 取舍：不实现参考实现每请求 60s 的刷新节流（我们本来就每次请求现算，成本已含在 syncData 里）；`status.lastOnlineTs` 未随刷新更新（社交面是否依赖未验证，先不动）；
+    ACTIVITY 桶仍按需创建（官方初始为空，见切片108）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
