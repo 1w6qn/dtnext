@@ -344,9 +344,18 @@ pub fn addon_story_unlock(
     let Some(medal_id) = story_unlock_medal(package, char_id, story_id) else {
         return Ok(None);
     };
+    let already = state
+        .get_i64(&["medal", "medals", medal_id.as_str(), "fts"])
+        .unwrap_or(-1)
+        > 0;
     state.set_value(
         &["medal", "medals", medal_id.as_str()],
         json!({ "id": medal_id, "val": [], "fts": now, "rts": -1 }),
     )?;
+    // 干员密录勋章是「事件直写 fts」的路径之一：落 pending，下一轮 syncData 的
+    // refresh_medals 才能把它当作集齐章前置章的达成事件结算（QA4 §4 M1）。
+    if !already {
+        crate::medal_progress::mark_pending_finished(state, std::slice::from_ref(&medal_id));
+    }
     Ok(Some(medal_id))
 }
