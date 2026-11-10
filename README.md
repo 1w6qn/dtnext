@@ -2082,6 +2082,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 延迟（release，回环 HTTP，40 次）：syncData p50 21.27 / p95 32.00ms。
   - 取舍：不实现参考实现每请求 60s 的刷新节流（我们本来就每次请求现算，成本已含在 syncData 里）；`status.lastOnlineTs` 未随刷新更新（社交面是否依赖未验证，先不动）；
     ACTIVITY 桶仍按需创建（官方初始为空，见切片108）。
+- 第一百一十切片：勋章模板回算扩展——危机合约族 5 个模板 81 枚（引擎模板覆盖 23 → 28）
+  - 动机：mission 面清完后，`medal_progress` 仍只覆盖 23 个模板，内容包 1679 枚勋章共 175 个 `template` 标签，未覆盖里数量最多的整族就是危机合约：
+    `CrisisV2NodeSome` 25、`CrisisTaskSome` 24、`CrisisV2DimScoreTotal` 15、`CrisisUnlockPermRuneSome` 12、`CrisisV2DimScoreSome` 5，合计 81 枚进度恒 0。
+  - 语义（参考 DoctorateTs `medal/handlers/crisis.ts`、`crisis/crisis-v2.ts collectCompletedV2NodeIds`、`crisis/crisis-v2-score.ts computeV2BattleScore`、`crisis/crisis-v1-claims.ts:136-160`）：
+    节点族以存档 `state ≥ 1` 为达成（`ACTIVED` 待领也算），主测试地节点在 `crisisV2.seasons.<season>.permanent.{challenge,runePack,reward.<id>.state}`、轮换图在 `.temporary.<mapId>.challenge`；
+    主测试地 mapId 不读外置 `data/crisisV2` 目录，而由勋章表里只可能出现在主测试地的 `pack_*/reward_*` 前缀节点反推（实测 1_1→`crisis_v2_01-01` … 5_1→`crisis_v2_05-01`）。
+    分数族比「单局六维之和」与「单维历史最高」：`CrisisV2DimScoreTotal` 门槛 300/600/620（目标恒 1），`CrisisV2DimScoreSome` 门槛 100，取 `permanent.scoreSingle`（轮换图取 `temporary.<map>.scoreTotal`）。
+    `CrisisTaskSome` 看 `permanent.challenge.taskList.<id>.fts > 0`；`CrisisUnlockPermRuneSome` 数的是**清单内已解锁（等级 ≥ 1）的词条条数**，不是升到 3 级——官服存档实证：已达成样本 6/5/4/6/4 全 ≥ 4、未达成样本 0。
+  - 实现：`Ctx` 增 `crisis_v2/crisis_v1/crisis_perm_maps`，新增 `load_crisis_v2`/`load_crisis_v1`/`crisis_v2_permanent_maps` 与五个 `evaluate_progress` 分支；
+    新条目仍只在 `progress >= target` 时创建（不给真实存档凭空补半程条目），`fts>0` 的已达成勋章不改 `val`，超额进度保留（如节点 3 个/目标 1 → `val=[[3,1]]`）。
+  - 验证（真实官服存档 + 冻结 1760000000，39 项断言全绿）：A 官服档 81 枚 done 全部对拍（0 差异 / 0 缺失 / 0 虚构 / 0 回退，已达成 `val` 逐字节不变、二次同步稳定）；
+    B 合成档（`medal.medals` 清空 + 构造两赛季危机状态）present 12 / absent 10 全部符合（含 610 ≥ 600 通过、620 未达、目标 4/7 条词条通过、`pack` 2/8 部分不算），超额进度 3/1、7/1 保留，kill -9 重启后逐字节稳定；
+    C 删掉 `crisis` 与 `crisisV2` 分区 → 81 枚一枚都不建条目（不凭空造进度）；四组运行 stderr 均 0 字节。
+  - 延迟（release，回环 HTTP，40 次）：syncData p50 23.31 / p95 26.48ms。
+  - 取舍：只回算**可从存档回算**的模板；`TotalSimpleTokenCount` / `PassStageWithSimpleToken*` / `PassStageKilled` 等依赖战斗过程累积（存档无记录、需在战斗结算时记账）的族不在本轮；
+    剩下的大头是 `Rlv2*/Sbv2*/Sbv3*` 肉鸽/沙盒族（多为每模板 1-3 枚），需要各自的分区状态语义。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

@@ -346,3 +346,20 @@ V2 静态数据：loadCrisisV2Season() 从 data/crisisV2/<season>.json 读 {info
 12. V2 battleFinish 计分中 dimension 索引越界/非法数据的行为（scoreCurrent[b] 未做防御，undefined dimension 会产生 NaN/异常键）。
 13. getSnapshot 的客户端用途与空对象是否导致 UI 报错（参考实现交付即空，风险低但未真机验证）。
 14. 参考实现 docs/ 的 11_crisis 文档把 V1 说成完整官服实现，与代码不符，不可作为契约依据。
+
+## 12. 本仓实现现状（第一百一十切片，2026-11）
+
+> 本节记录 DN 侧已落地的危机相关勋章回算；§11 的各项「未确认」仍然有效，凡未真机验证的按【推断】标注。
+
+1. **勋章模板覆盖**（`crates/dtnext-rules/src/medal_progress.rs`）：危机合约族 5 个模板、共 81 枚已可回算——
+   `CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5（§11 第 11 条的一半答案：DN 确实有对应模板，本轮补上）。
+2. **读的存档字段**（全部由已实现的 crisis/crisisV2 端点写出，不读外置活动配置）：
+   `crisisV2.seasons.<season>.permanent.{state,scoreSingle,scoreTotal,rune,exRunes,runePack,challenge,reward}`、`.temporary.<mapId>.{scoreTotal,rune,challenge}`；
+   `crisis.season.<season>.permanent.{rune,challenge.taskList}`。节点达成一律按 `state ≥ 1`（`ACTIVED` 待领也算），与 `collectCompletedV2NodeIds` 一致。
+3. **主测试地 mapId 的推导**：不读 `data/crisisV2`（DN 无该目录约定），改为扫勋章表 `CrisisV2NodeSome` 节点清单——`pack_` / `reward_` 前缀节点只出现在主测试地；
+   实测得到 1_1→`crisis_v2_01-01`、2_1→02-01、3_1→03-01、4_1→04-01、5_1→05-01。若将来赛季结构变化（主测试地也带 `pack_` 以外前缀），此推导需重新核对。
+4. **分数口径**：`CrisisV2DimScoreTotal` 用主测试地 `permanent.scoreSingle` 六维之和比门槛（300/600/620，目标恒 1），`CrisisV2DimScoreSome` 用 `max(scoreSingle)` ≥ 100；
+   轮换图节点/分数走 `temporary.<mapId>`。【推断】「单局六维之和」取自 `crisis-v2-score.ts computeV2BattleScore` 与官服存档对拍（81 枚 0 差异），未在真机逐局复核。
+5. **V1 词条口径**：`CrisisUnlockPermRuneSome` 数「清单内 `permanent.rune.<id>` 等级 ≥ 1 的条数」而非等级 = 3；官服存档已达成样本 6/5/4/6/4 全 ≥ 4、未达成样本 0，11 枚全部吻合。
+6. **未做**：`CrisisUseAssist` / `CrisisTempClearSome` / `CrisisStageScoreBeforeTime`（存档无直接计数或需战斗明细，待定）；V2 `CrisisV2UseAssist` 同理。
+   勋章引擎仍不推送「进度达成」的 medalFinish（见 `docs/audit/mission.md` 遗留 3）。

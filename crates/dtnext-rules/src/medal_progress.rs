@@ -155,6 +155,12 @@ struct Ctx {
     baselines: HashMap<String, i64>,
     /// 已拥有家具的去重主题数（BuildingGotFurnitureThemeCount；惰性计算）。
     themes: Option<i64>,
+    /// 危机合约 V2 赛季快照（crisisV2.seasons；CrisisV2* 勋章用；惰性加载）。
+    crisis_v2: Option<HashMap<String, CrisisV2Season>>,
+    /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
+    crisis_v1: Option<HashMap<String, CrisisV1Season>>,
+    /// V2 赛季 id → 主测试地地图 id（由勋章节点清单里的 pack_/reward_ 前缀推导）。
+    crisis_perm_maps: HashMap<String, String>,
 }
 
 fn load_stages(state: &mut PlayerState) -> HashMap<String, i64> {
@@ -262,6 +268,148 @@ fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
             .and_then(Value::as_i64)
             .unwrap_or(-1);
         out.insert(season_id, (permanent, temporary));
+    }
+    out
+}
+
+
+/// 危机合约 V2 一个赛季里本仓需要回算的部分。
+#[derive(Default, Clone)]
+struct CrisisV2Season {
+    /// 主测试地单局各维历史最高分（`permanent.scoreSingle`）。
+    score_single: Vec<i64>,
+    /// 常驻地已达成（state ≥ 1）的挑战节点键 / 指标集键 / 奖励节点键。
+    permanent_challenge: HashSet<String>,
+    rune_pack: HashSet<String>,
+    reward_done: HashSet<String>,
+    /// 轮换地图 id → 该图历史最高各维分（`temporary.<mapId>.scoreTotal`）。
+    temp_scores: HashMap<String, Vec<i64>>,
+    /// 轮换地图 id → 已达成挑战节点键（`temporary.<mapId>.challenge`）。
+    temp_challenge: HashMap<String, HashSet<String>>,
+}
+
+/// 危机合约 V1 一个赛季里本仓需要回算的部分。
+#[derive(Default, Clone)]
+struct CrisisV1Season {
+    /// 已领取的常驻任务 id（`permanent.challenge.taskList.<id>.fts > 0`）。
+    tasks_done: HashSet<String>,
+    /// 永久词条 id → 已解锁等级（`permanent.rune`；0/1/2/3）。
+    rune_levels: HashMap<String, i64>,
+}
+
+fn json_dims(value: Option<&Value>) -> Vec<i64> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| items.iter().map(|item| item.as_i64().unwrap_or(0)).collect())
+        .unwrap_or_default()
+}
+
+/// 节点类记录（值为数字或 `{state}`）里 state ≥ 1 的键集合。
+fn collect_state_keys(entries: Option<&Value>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Some(Value::Object(entries)) = entries else {
+        return out;
+    };
+    for (key, value) in entries {
+        let state = value
+            .get("state")
+            .and_then(Value::as_i64)
+            .or_else(|| value.as_i64())
+            .unwrap_or(0);
+        if state >= 1 {
+            out.insert(key.clone());
+        }
+    }
+    out
+}
+
+/// 危机合约 V2 存档快照：赛季 id → 常驻地分数/节点、轮换地图分数/节点。
+fn load_crisis_v2(state: &mut PlayerState) -> HashMap<String, CrisisV2Season> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(seasons)) = state.get(&["crisisV2", "seasons"]) else {
+        return out;
+    };
+    for (season_id, entry) in seasons {
+        let permanent = entry.get("permanent");
+        let mut season = CrisisV2Season {
+            score_single: json_dims(permanent.and_then(|p| p.get("scoreSingle"))),
+            permanent_challenge: collect_state_keys(permanent.and_then(|p| p.get("challenge"))),
+            rune_pack: collect_state_keys(permanent.and_then(|p| p.get("runePack"))),
+            reward_done: collect_state_keys(permanent.and_then(|p| p.get("reward"))),
+            ..Default::default()
+        };
+        // 旧档可能只有 scoreTotal（两数组在官服档里基本同形），缺 scoreSingle 时兜底。
+        if season.score_single.is_empty() {
+            season.score_single = json_dims(permanent.and_then(|p| p.get("scoreTotal")));
+        }
+        if let Some(Value::Object(temp)) = entry.get("temporary") {
+            for (map_id, map) in temp {
+                season
+                    .temp_scores
+                    .insert(map_id.clone(), json_dims(map.get("scoreTotal")));
+                season
+                    .temp_challenge
+                    .insert(map_id.clone(), collect_state_keys(map.get("challenge")));
+            }
+        }
+        out.insert(season_id, season);
+    }
+    out
+}
+
+/// 危机合约 V1 存档快照：赛季 id → 常驻任务完成集合、永久词条等级。
+fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV1Season> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(seasons)) = state.get(&["crisis", "season"]) else {
+        return out;
+    };
+    for (season_id, entry) in seasons {
+        let permanent = entry.get("permanent");
+        let mut season = CrisisV1Season::default();
+        // 任务与词条都挂在 permanent.challenge / permanent.rune 下（不是 season 顶层）。
+        if let Some(Value::Object(tasks)) = permanent
+            .and_then(|p| p.get("challenge"))
+            .and_then(|c| c.get("taskList"))
+        {
+            for (task_id, task) in tasks {
+                if task.get("fts").and_then(Value::as_i64).unwrap_or(0) > 0 {
+                    season.tasks_done.insert(task_id.clone());
+                }
+            }
+        }
+        if let Some(Value::Object(runes)) = permanent.and_then(|p| p.get("rune")) {
+            for (rune_id, level) in runes {
+                season
+                    .rune_levels
+                    .insert(rune_id.clone(), level.as_i64().unwrap_or(0));
+            }
+        }
+        out.insert(season_id, season);
+    }
+    out
+}
+
+/// V2 赛季 id → 主测试地地图 id：指标集（pack_）与奖励节点（reward_）只存在于主测试地，
+/// 勋章节点清单里出现这两类键的节点前缀即该赛季的主测试地。
+fn crisis_v2_permanent_maps(defs: &[MedalDef]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for def in defs {
+        if def.template != "CrisisV2NodeSome" {
+            continue;
+        }
+        let season_id = def.params.first().map(String::as_str).unwrap_or("");
+        let nodes = def.params.get(1).map(String::as_str).unwrap_or("");
+        if season_id.is_empty() || nodes.is_empty() {
+            continue;
+        }
+        for node in nodes.split(';') {
+            let Some((map_id, key)) = node.split_once('^') else {
+                continue;
+            };
+            if key.starts_with("pack_") || key.starts_with("reward_") {
+                out.entry(season_id.to_string()).or_insert_with(|| map_id.to_string());
+            }
+        }
     }
     out
 }
@@ -920,6 +1068,127 @@ fn evaluate_progress(
                 Some((ctx.claimed.len() as i64, param_num(param, 0, 0)))
             }
         }
+
+        "CrisisV2NodeSome" => {
+            // param = [赛季 id, 分号分隔的节点清单（<地图 id>^<节点键>）, 目标节点数]。
+            // 「达成」按存档 state ≥ 1 计（ACTIVED 待领取也算，与参考实现阈值一致）：
+            // 主测试地在 permanent.{challenge,runePack,reward}，轮换测试地在 temporary.<map>.challenge。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let nodes = param.get(1).map(String::as_str).unwrap_or("");
+            if season_id.is_empty() || nodes.is_empty() {
+                return None;
+            }
+            if ctx.crisis_v2.is_none() {
+                ctx.crisis_v2 = Some(load_crisis_v2(state));
+            }
+            let Some(season) = ctx.crisis_v2.as_ref().and_then(|map| map.get(season_id)) else {
+                return None;
+            };
+            let permanent_map = ctx.crisis_perm_maps.get(season_id).map(String::as_str);
+            let mut hits = 0i64;
+            let mut listed = 0i64;
+            for node in nodes.split(';').filter(|node| !node.is_empty()) {
+                listed += 1;
+                let Some((map_id, key)) = node.split_once('^') else {
+                    continue;
+                };
+                let done = if permanent_map == Some(map_id) {
+                    season.permanent_challenge.contains(key)
+                        || season.rune_pack.contains(key)
+                        || season.reward_done.contains(key)
+                } else {
+                    season
+                        .temp_challenge
+                        .get(map_id)
+                        .is_some_and(|done| done.contains(key))
+                };
+                if done {
+                    hits += 1;
+                }
+            }
+            Some((hits, param_num(param, 2, listed)))
+        }
+        "CrisisV2DimScoreTotal" | "CrisisV2DimScoreSome" => {
+            // param = [赛季 id, 主测试地关卡 id（level_ 前缀）, 维度表, 分数门槛]；目标恒 1。
+            // DimScoreTotal = 「单局各维之和 ≥ 门槛」，用主测试地 scoreSingle（各维历史最高）
+            // 之和近似；DimScoreSome = 「任一维历史最高 ≥ 门槛」。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let raw_map = param.get(1).map(String::as_str).unwrap_or("");
+            let map_id = raw_map.strip_prefix("level_").unwrap_or(raw_map);
+            let need = param.get(3).and_then(|raw| raw.trim().parse::<i64>().ok());
+            if season_id.is_empty() || map_id.is_empty() {
+                return None;
+            }
+            let Some(need) = need else {
+                return None;
+            };
+            if need <= 0 {
+                return None;
+            }
+            if ctx.crisis_v2.is_none() {
+                ctx.crisis_v2 = Some(load_crisis_v2(state));
+            }
+            let Some(season) = ctx.crisis_v2.as_ref().and_then(|map| map.get(season_id)) else {
+                return None;
+            };
+            let permanent_map = ctx.crisis_perm_maps.get(season_id).map(String::as_str);
+            let dims = if permanent_map == Some(map_id) {
+                Some(&season.score_single)
+            } else {
+                season.temp_scores.get(map_id)
+            };
+            let Some(dims) = dims else {
+                return None;
+            };
+            let reached = if template == "CrisisV2DimScoreTotal" {
+                dims.iter().sum::<i64>()
+            } else {
+                dims.iter().copied().max().unwrap_or(0)
+            };
+            Some((i64::from(reached >= need), 1))
+        }
+        "CrisisTaskSome" => {
+            // param = [赛季 id, 分号分隔的常驻任务 id 清单, 目标任务数]；
+            // 完成 = permanent.challenge.taskList.<id>.fts > 0。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let tasks = param.get(1).map(String::as_str).unwrap_or("");
+            if season_id.is_empty() || tasks.is_empty() {
+                return None;
+            }
+            if ctx.crisis_v1.is_none() {
+                ctx.crisis_v1 = Some(load_crisis_v1(state));
+            }
+            let Some(season) = ctx.crisis_v1.as_ref().and_then(|map| map.get(season_id)) else {
+                return None;
+            };
+            let hits = tasks
+                .split(';')
+                .filter(|task| !task.is_empty())
+                .filter(|task| season.tasks_done.contains(*task))
+                .count() as i64;
+            Some((hits, param_num(param, 2, 0)))
+        }
+        "CrisisUnlockPermRuneSome" => {
+            // param = [赛季 id, 分号分隔的 3 级词条 id 清单, 目标词条数]；
+            // 解锁 = permanent.rune.<id> 等级 ≥ 1（官服档实证：进度 = 清单内已解锁数）。
+            let season_id = param.first().map(String::as_str).unwrap_or("");
+            let runes = param.get(1).map(String::as_str).unwrap_or("");
+            if season_id.is_empty() || runes.is_empty() {
+                return None;
+            }
+            if ctx.crisis_v1.is_none() {
+                ctx.crisis_v1 = Some(load_crisis_v1(state));
+            }
+            let Some(season) = ctx.crisis_v1.as_ref().and_then(|map| map.get(season_id)) else {
+                return None;
+            };
+            let hits = runes
+                .split(';')
+                .filter(|rune| !rune.is_empty())
+                .filter(|rune| season.rune_levels.get(*rune).copied().unwrap_or(0) >= 1)
+                .count() as i64;
+            Some((hits, param_num(param, 2, 0)))
+        }
         _ => None,
     }
 }
@@ -1026,6 +1295,9 @@ pub fn refresh_medals(
         no_mistake: None,
         item_times: None,
         crisis_points: None,
+        crisis_v2: None,
+        crisis_v1: None,
+        crisis_perm_maps: crisis_v2_permanent_maps(&defs),
         baselines: freeze_baselines(state, &defs, derived_baselines),
         themes: None,
     };

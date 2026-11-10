@@ -74,6 +74,23 @@
   syncData p50 21.27 / p95 32.00ms。
 - 仍未做：`ACTIVITY` 桶不播种（官方初始为空）；`status.lastOnlineTs` 不随刷新更新。
 
+### 5) 勋章模板回算扩展：危机合约族 5 个模板 81 枚（第一百一十切片）
+
+- 动机：mission 面清完后勋章引擎仍只覆盖 23 个 `template`，内容包 1679 枚勋章共 175 个 `template` 标签，未覆盖里最大的一族是危机合约；
+  这 81 枚（`CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5）此前进度恒 0。
+- 口径（参考 DoctorateTs `medal/handlers/crisis.ts`、`crisis/crisis-v2.ts`、`crisis/crisis-v2-score.ts`、`crisis/crisis-v1-claims.ts:136-160`，并用官服存档对拍校准）：
+  - `CrisisV2NodeSome`：`unlockParam=[season, "<mapId>^<nodeKey>;…", target]`，达成 = 存档 `state ≥ 1`；
+    主测试地节点在 `crisisV2.seasons.<season>.permanent.{challenge,runePack,reward.<id>.state}`，轮换图在 `.temporary.<mapId>.challenge`；
+    主测试地 mapId 由勋章表里只可能出现在主测试地的 `pack_*`/`reward_*` 节点反推（1_1→`crisis_v2_01-01` … 5_1→05-01），不依赖外置 `data/crisisV2` 目录。
+  - `CrisisV2DimScoreTotal`：门槛 300/600/620（目标恒 1），比「单局六维之和」；`CrisisV2DimScoreSome` 比 `max(scoreSingle)` ≥ 100；主测试地取 `permanent.scoreSingle`、轮换图取 `temporary.<map>.scoreTotal`。
+  - `CrisisTaskSome`：完成 = `permanent.challenge.taskList.<id>.fts > 0`。
+  - `CrisisUnlockPermRuneSome`：清单内 `permanent.rune.<id>` 等级 ≥ 1 的条数（参考实现「首次解锁 +1」；官服档实证不是「等级 = 3」——已达成样本 6/5/4/6/4 全 ≥ 4、未达成样本 0）。
+- 修法：`medal_progress.rs` 的 `Ctx` 增 `crisis_v2/crisis_v1/crisis_perm_maps`，新增 `load_crisis_v2`/`load_crisis_v1`/`crisis_v2_permanent_maps` 与五个 `evaluate_progress` 分支；
+  新条目仍只在 `progress >= target` 时创建，`fts>0` 的不改 `val`，超额进度保留（3/1、7/1）。
+- 验证：39 项断言全绿（A 官服档 81 枚 done 全对拍 0 差异/0 缺失/0 虚构/0 回退、已达成 `val` 逐字节不变；B 合成档 present 12/absent 10 与超额进度、kill -9 稳定；
+  C 删 `crisis`/`crisisV2` 分区后不建条目；四组 stderr 0）；syncData p50 23.31 / p95 26.48ms。
+- 沿用口径：勋章进度只增不减、已达成冻结、只补达成项 —— 与切片之前的引擎规则一致，本切片只扩模板。
+
 ## 遗留 / 未验证
 
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），

@@ -328,6 +328,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   B 未知 id 与坏 secret 等协议边界）；confirmMission 0.52/0.75ms、setCustomData 0.40/0.49ms。
 - 计数：新增 mission 面 **8** 条判定 **8/0/0/0/0**；总览合计 **137/82/24/10/14 = 267** → **145/82/24/10/14 = 275**，未覆盖 43 → 35 条。
 - 遗留（已记入 mission.md）：任务不做登录播种；活动任务只防重复不校验进度（与参考一致）；勋章进度达成（fts 点亮）仍不推 medalFinish；`setCustomData` index 校验严于参考。
+
 ## 四之二十六、第一百零九切片已修（任务播种与周期刷新语义：SPECIAL_OPERATOR / 特勤周任务 / DAILY 换组 / WEEKLY 全量）
 
 - 审计面：第一百零八切片遗留 #1「任务不做登录播种」（见 [mission.md](mission.md) 细节 4）。判定计数不变——mission 面 8 条此前已全 OK，本轮补的是参考实现里登录必做的**实现缺口**。
@@ -342,6 +343,20 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：真实存档种子 + 冻结 1760000000，58 项断言全绿（首同步四桶条数与目标多重集、任务板未解锁清桶、同日只补缺失、跨天换组且 WEEKLY 不变、跨周重建与点数清零、
   链式解锁、kill -9 重放不重复播种、四次运行 stderr 0）；syncData p50 21.27 / p95 32.00ms。
 - 仍未做：`ACTIVITY` 桶不播种（官方初始为空）；`status.lastOnlineTs` 不随刷新更新。
+
+## 四之二十七、第一百一十切片（勋章模板回算：危机合约族 81 枚）
+
+- 审计面：mission 6 + medal 2 的判定**不变**（仍 **145/82/24/10/14 = 275**，未覆盖 35）；本切片补的是勋章引擎的**模板覆盖**，属实现缺口而非路由判定变更。
+  详见 [mission.md](mission.md) 细节 5。
+- 现状：`crates/dtnext-rules/src/medal_progress.rs` 原覆盖 23 个 `template`；内容包 1679 枚勋章共 175 个标签，未覆盖里最大的一族是危机合约——
+  `CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5（81 枚进度恒 0）。
+- 口径（参考 DoctorateTs `medal/handlers/crisis.ts`、`crisis/crisis-v2.ts`、`crisis/crisis-v2-score.ts`、`crisis/crisis-v1-claims.ts:136-160`，官服存档对拍校准）：
+  节点族达成 = 存档 `state ≥ 1`（主测试地 `permanent.{challenge,runePack,reward.<id>.state}`、轮换图 `temporary.<map>.challenge`，主测试地 mapId 由 `pack_*`/`reward_*` 节点反推）；
+  分数族比「单局六维之和」（`DimScoreTotal` 门槛 300/600/620）与 `max(scoreSingle)`（`DimScoreSome` 100）；`CrisisTaskSome` 看 `taskList.<id>.fts > 0`；
+  `CrisisUnlockPermRuneSome` 数「清单内等级 ≥ 1 的词条条数」（官服已达成样本 6/5/4/6/4 全 ≥ 4，未达成 0；按「等级 = 3」会全部误判）。
+- 验证：39 项断言全绿——A 官服存档 81 枚 done 全对拍 0 差异/0 缺失/0 虚构/0 回退、已达成 `val` 逐字节不变、二次同步稳定；
+  B 合成档 present 12 / absent 10、超额进度保留（3/1、7/1）、kill -9 后逐字节稳定；C 删 `crisis`/`crisisV2` 分区后 81 枚不建条目；四组 stderr 均 0 字节；syncData p50 23.31 / p95 26.48ms。
+- 仍未做：`TotalSimpleTokenCount`/`PassStageWithSimpleToken*`/`PassStageKilled` 等依赖战斗过程累积的族（需在结算时记账）；`Rlv2*/Sbv2*/Sbv3*` 肉鸽/沙盒族需要各自分区语义。
 ## 五、未覆盖路由（35 条，下一轮审计）
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。

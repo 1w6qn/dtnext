@@ -1545,6 +1545,27 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 同日二次同步不重建且 SO_WEEKLY 只补缺失、跨天（+1 天，纯 WAL 重放）DAILY 换组归零而 WEEKLY 逐字节不变、跨周（+7 天）WEEKLY 与 SO_WEEKLY 重建且点数清零、
 > 链头确认后下一任务解锁、再 kill -9 不重复播种、四次运行 stderr 均 0 字节；syncData p50 21.27 / p95 32.00ms。审计计数不变（mission 面 8 条已全 OK，播种属实现缺口而非判定变更），
 > 但 [mission.md](../audit/mission.md) 的遗留 #1 已标「已修」。
+> **第一百一十切片（勋章模板回算：危机合约族 5 个模板 81 枚）**
+>
+> mission 面清完后，`crates/dtnext-rules/src/medal_progress.rs` 仍只覆盖 23 个模板，内容包 1679 枚勋章共 175 个 `template` 标签，未覆盖里最大的一族是危机合约：
+> `CrisisV2NodeSome` 25、`CrisisTaskSome` 24、`CrisisV2DimScoreTotal` 15、`CrisisUnlockPermRuneSome` 12、`CrisisV2DimScoreSome` 5（合计 81 枚，旧引擎进度恒 0）。
+> 口径全部取自已实现端点写出的存档字段，不新增端点、不依赖外置 `data/crisisV2` 目录：
+>
+> - 节点族 `CrisisV2NodeSome`：`unlockParam = [season, "<mapId>^<nodeKey>;…", target]`，达成 = 存档 `state ≥ 1`（`ACTIVED` 待领也算）；
+>   主测试地节点在 `crisisV2.seasons.<season>.permanent.{challenge,runePack,reward.<id>.state}`，轮换图在 `.temporary.<mapId>.challenge`。
+>   主测试地 mapId 由勋章表反推——`pack_*`（指标集）与 `reward_*` 节点只存在于主测试地，扫该赛季 `CrisisV2NodeSome` 节点清单即可（实测 1_1→`crisis_v2_01-01`、2_1→02-01、3_1→03-01、4_1→04-01、5_1→05-01）。
+> - 分数族 `CrisisV2DimScoreTotal` / `CrisisV2DimScoreSome`：前者比「单局六维之和」≥ 门槛（300/600/620，目标恒 1），后者比 `max(scoreSingle)` ≥ 100；
+>   主测试地取 `permanent.scoreSingle`，轮换图取 `temporary.<mapId>.scoreTotal`。
+> - `CrisisTaskSome`：`[season, "normalTask_1;…", target]`，完成 = `permanent.challenge.taskList.<id>.fts > 0`。
+> - `CrisisUnlockPermRuneSome`：`[season, 3 级词条 id 清单, target 4]`，计数 = **清单内 `permanent.rune.<id>` 等级 ≥ 1 的条数**。
+>   参考实现是「首次解锁 +1」，官服存档实证同口径：已达成样本条数 6/5/4/6/4 全 ≥ 4，未达成样本 0（若按「等级 = 3」统计只有 0-2 条，会全部误判）。
+>
+> 实现：`Ctx` 增 `crisis_v2/crisis_v1/crisis_perm_maps` 三字段，新增 `json_dims`/`collect_state_keys`/`load_crisis_v2`/`load_crisis_v1`/`crisis_v2_permanent_maps` 与五个 `evaluate_progress` 分支；
+> 新条目仍只在 `progress >= target` 时才创建（避免给真实存档凭空补半程条目），`fts>0` 的已达成勋章不再改 `val`，超额进度保留（节点 3 个/目标 1 → `val=[[3,1]]`）。
+>
+> 验证 39 项断言全绿：A 官服存档（81 枚）done 全对拍 0 差异 / 0 缺失 / 0 虚构 / 0 回退，已达成 `val` 逐字节不变、二次同步稳定；
+> B 合成档 present 12 / absent 10（610 ≥ 600 通过、620 未达、4/7 条词条通过、`pack` 2/8 部分不算）与超额进度保留，kill -9 重启后逐字节稳定；C 删 `crisis`/`crisisV2` 分区后 81 枚不建条目；
+> syncData p50 23.31 / p95 26.48ms。本轮是引擎模板覆盖扩展，路由判定计数不变（参 [summary.md](../audit/summary.md) 四之二十七）。
 > **第一百零八切片（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）**
 >
 > mission 6 条与 medal 2 条此前属「未覆盖路由」，本轮逐条核对（审计见 `docs/audit/mission.md`）。三条硬缺口：
