@@ -929,7 +929,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/shop/getVoucherSkinGoodList", path: "/shop/getVoucherSkinGoodList", method: Method::Post, request: Some("GetVoucherSkinGoodListRequest"), response: "VoucherSkinGetGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopVoucherSkinGoodList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/shop/useVoucherSkin", path: "/shop/useVoucherSkin", method: Method::Post, request: Some("VoucherSkinUseRequest"), response: "VoucherSkinUseResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopUseVoucherSkin), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/deleteFriend", path: "/social/deleteFriend", method: Method::Post, request: Some("DeleteFriendRequest"), response: "DeleteFriendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::DeleteFriend), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/social/getFriendAndRequestSendList", path: "/social/getFriendAndRequestSendList", method: Method::Post, request: Some("GetFriendAndRequestSendListRequest"), response: "GetFriendAndRequestSendListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendAndRequestSendList), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendList", path: "/social/getFriendList", method: Method::Post, request: Some("GetFriendListRequest"), response: "GetFriendListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendList), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/social/getFriendRequestList", path: "/social/getFriendRequestList", method: Method::Post, request: Some("GetFriendRequestListRequest"), response: "GetFriendRequestListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetFriendRequestList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/social/getSortListInfo", path: "/social/getSortListInfo", method: Method::Post, request: Some("GetSortListInfoRequest"), response: "GetSortListInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetSortListInfo), auth: true, client_surface: true, client_types: true },
@@ -6240,17 +6240,14 @@ pub mod request {
     /// /social/getFriendAndRequestSendList 的请求体（GetFriendAndRequestSendListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFriendAndRequestSendListRequest {
-        pub id_list: Option<Vec<String>>,
     }
 
     impl GetFriendAndRequestSendListRequest {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                id_list: body.string_list(&["idList"])?,
-            })
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
         }
     }
 
@@ -9074,12 +9071,10 @@ pub mod response {
     }
 
     /// /social/getFriendAndRequestSendList 的响应体（成功状态 200）。
-    pub fn get_friend_and_request_send_list_body(friends: &[u8], friend_alias: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn get_friend_and_request_send_list_body(friends_list: &[u8], request_send_id_list: &[u8]) -> Vec<u8> {
         body(&[
-            ("friends", Part::Json(friends)),
-            ("friendAlias", Part::Json(friend_alias)),
-            ("resultIdList", Part::Json(result_id_list)),
-            ("playerDataDelta", Part::Delta(delta)),
+            ("friendsList", Part::Json(friends_list)),
+            ("requestSendIdList", Part::Json(request_send_id_list)),
         ])
     }
 
