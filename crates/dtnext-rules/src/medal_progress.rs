@@ -195,6 +195,8 @@ struct Ctx {
     themes: Option<i64>,
     /// 危机合约 V2 赛季快照（crisisV2.seasons；CrisisV2* 勋章用；惰性加载）。
     crisis_v2: Option<HashMap<String, CrisisV2Season>>,
+    /// 集成战略各主题快照（rlv2.outer；Rlv2* 静态勋章用；惰性加载）。
+    rlv2: Option<HashMap<String, Rlv2Theme>>,
     /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
     crisis_v1: Option<HashMap<String, CrisisV1Season>>,
     /// V2 赛季 id → 主测试地地图 id（由勋章节点清单里的 pack_/reward_ 前缀推导）。
@@ -215,6 +217,17 @@ impl Ctx {
         let window = activity_window(pkg, activity_id);
         self.activity_windows.insert(activity_id.to_string(), window);
         window
+    }
+
+    /// 集成战略主题快照（惰性加载一次）。
+    fn rlv2_theme(&mut self, state: &mut PlayerState, theme: &str) -> Option<Rlv2Theme> {
+        if self.rlv2.is_none() {
+            self.rlv2 = Some(load_rlv2(state));
+        }
+        self.rlv2
+            .as_ref()
+            .and_then(|themes| themes.get(theme))
+            .cloned()
     }
 }
 
@@ -327,6 +340,91 @@ fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
     out
 }
 
+
+/// 集成战略（rlv2）一个主题里本仓需要回算的部分。
+#[derive(Default, Clone)]
+struct Rlv2Theme {
+    /// `record.stageCnt` 各关通关次数合计（Rlv2PassNode）。
+    stage_sum: i64,
+    /// `record.endingCnt` 常规/实践者列表两模式下已达成结局 id 的去重并集（Rlv2EndingCollect）。
+    ending_modes: HashSet<String>,
+    /// `collect.relic` 里 state == 2（已收藏）的收藏品数（Rlv2CollectRelic）。
+    relics_owned: i64,
+    /// `monthTeam.reward` 的委托报酬键数（Rlv2GetTeamReward）。
+    team_rewards: i64,
+    /// `bp.point` 源流堆栈累积点数（Rlv2BpLevel；等级由内容表 milestones 阈值换算）。
+    bp_point: i64,
+}
+
+/// 集成战略各主题快照：`rlv2.outer.<theme>.*`（官方 PlayerRlv2Outer 的只读回算）。
+fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
+    let mut out = HashMap::new();
+    let Some(Value::Object(themes)) = state.get(&["rlv2", "outer"]) else {
+        return out;
+    };
+    for (theme, entry) in themes {
+        let mut row = Rlv2Theme::default();
+        if let Some(Value::Object(counts)) = entry.get("record").and_then(|v| v.get("stageCnt")) {
+            for value in counts.values() {
+                row.stage_sum += value.as_i64().unwrap_or(0);
+            }
+        }
+        if let Some(Value::Object(modes)) = entry.get("record").and_then(|v| v.get("endingCnt")) {
+            for mode in ["NORMAL", "MONTH_TEAM"] {
+                if let Some(Value::Object(endings)) = modes.get(mode) {
+                    row.ending_modes.extend(endings.keys().cloned());
+                }
+            }
+        }
+        if let Some(Value::Object(relics)) = entry.get("collect").and_then(|v| v.get("relic")) {
+            for item in relics.values() {
+                let relic_state = item
+                    .get("state")
+                    .and_then(Value::as_i64)
+                    .or_else(|| item.as_i64());
+                if relic_state == Some(2) {
+                    row.relics_owned += 1;
+                }
+            }
+        }
+        if let Some(Value::Object(rewards)) = entry.get("monthTeam").and_then(|v| v.get("reward")) {
+            row.team_rewards = rewards.len() as i64;
+        }
+        row.bp_point = entry
+            .get("bp")
+            .and_then(|v| v.get("point"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        out.insert(theme.clone(), row);
+    }
+    out
+}
+
+/// 源流堆栈点数 → 等级：`roguelike_topic_table.details.<theme>.milestones[].{level,tokenNum}`
+/// 里 tokenNum 不超过该点数的最高 level（官服档校验：奖励键数 == 换算等级，155/170/155/140）。
+fn rlv2_bp_level(pkg: &Package, theme: &str, point: i64) -> i64 {
+    if point <= 0 {
+        return 0;
+    }
+    let Some(detail) = pkg.record("roguelike_topic_table", "Details", theme) else {
+        return 0;
+    };
+    let Some(milestones) = detail.list("Milestones") else {
+        return 0;
+    };
+    let mut level = 0;
+    for index in 0..milestones.len() {
+        let Some(item) = milestones.table(index) else {
+            continue;
+        };
+        let threshold = item.i64("TokenNum").unwrap_or(-1);
+        let candidate = item.i64("Level").unwrap_or(-1);
+        if threshold >= 0 && threshold <= point && candidate > level {
+            level = candidate;
+        }
+    }
+    level
+}
 
 /// 危机合约 V2 一个赛季里本仓需要回算的部分。
 #[derive(Default, Clone)]
@@ -1523,6 +1621,59 @@ fn evaluate_progress(
                 .and_then(|value| value.as_i64())?;
             Some((point, target))
         }
+        "Rlv2PassNode" => {
+            // param = [主题, 节点数]。进度 = record.stageCnt 各关通关次数合计
+            //（官服档 val 是达成时冻结值，当前合计只会更大；主题不存在 = 不处理）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let row = ctx.rlv2_theme(state, theme)?;
+            Some((row.stage_sum, target))
+        }
+        "Rlv2EndingCollect" => {
+            // param = [主题, 结局种数]；官服文案限定「常规行动或实践者列表下」，
+            // 因此只并集 NORMAL 与 MONTH_TEAM 两个模式的 endingCnt（EASY/CHALLENGE/HARD 不计）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let row = ctx.rlv2_theme(state, theme)?;
+            Some((row.ending_modes.len() as i64, target))
+        }
+        "Rlv2CollectRelic" => {
+            // param = [主题, 收藏品数]；进度 = collect.relic 里 state == 2（已收进编目）的件数。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let row = ctx.rlv2_theme(state, theme)?;
+            Some((row.relics_owned, target))
+        }
+        "Rlv2GetTeamReward" => {
+            // param = [主题, 次数]；进度 = monthTeam.reward 的键数（不同实践者列表各一次）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let row = ctx.rlv2_theme(state, theme)?;
+            Some((row.team_rewards, target))
+        }
+        "Rlv2BpLevel" => {
+            // param = [主题, 等级]；进度 = bp.point 按内容表 milestones 的 tokenNum 阈值换算出的等级。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let row = ctx.rlv2_theme(state, theme)?;
+            let level = rlv2_bp_level(pkg, theme, row.bp_point);
+            Some((level, target))
+        }
         "CharFavorCount" => {
             let need = param_num(param, 1, 200);
             let mut hits = 0;
@@ -2126,6 +2277,7 @@ pub fn refresh_medals(
         crisis_points: None,
         crisis_v2: None,
         crisis_v1: None,
+        rlv2: None,
         crisis_perm_maps: crisis_v2_permanent_maps(&defs),
         baselines: freeze_baselines(state, &defs, derived_baselines),
         themes: None,
