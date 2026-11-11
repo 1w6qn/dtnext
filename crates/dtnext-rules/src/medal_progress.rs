@@ -1447,6 +1447,19 @@ fn evaluate(
             .map(|(progress, target)| Derived::Progress { progress, target }),
     }
 }
+/// 生息演算 V2（沙洲遗闻）主题分区：`sandboxPerm.template.SANDBOX_V2.<主题>`。
+/// 本仓未实现 sbv 玩法路由，该分区只可能来自导入档；缺失时返回 None（不建勋章条目）。
+fn sandbox_v2_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
+    state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme])
+}
+
+/// 生息演算 V2 全部主题分区（跨主题聚合类模板用）；缺失时返回空对象。
+fn sandbox_v2_topics(state: &mut PlayerState) -> Value {
+    state
+        .get(&["sandboxPerm", "template", "SANDBOX_V2"])
+        .unwrap_or_else(|| json!({}))
+}
+
 /// 单个模板 → 当前进度/目标（进度条类）。返回 None 表示该模板本轮不处理。
 fn evaluate_progress(
     pkg: &Package,
@@ -1673,6 +1686,209 @@ fn evaluate_progress(
             let row = ctx.rlv2_theme(state, theme)?;
             let level = rlv2_bp_level(pkg, theme, row.bp_point);
             Some((level, target))
+        }
+        "Sbv2UpgradeBase" => {
+            // param = [主题, 目标等级]；进度 = 驻扎地等级 base.baseLv（客户端 BaseInfo.baseLv）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v2_topic(state, theme)?;
+            let level = topic
+                .get("base")
+                .and_then(|base| base.get("baseLv"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            Some((level, target))
+        }
+        "Sbv2FinishQuest" => {
+            // param = [主题, 主线条件 id]；getMethod 是「完成全部主线剧情」，达成即 1/1，
+            // 因此看 quest.complete（已完成任务 id）是否含该条件 id（兼容任务组前缀 `id_`）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let cond = param.get(1).map(String::as_str).unwrap_or("");
+            if theme.is_empty() || cond.is_empty() {
+                return None;
+            }
+            let topic = sandbox_v2_topic(state, theme)?;
+            let complete = topic
+                .get("quest")
+                .and_then(|quest| quest.get("complete"))
+                .and_then(Value::as_array);
+            let done = complete.is_some_and(|list| {
+                list.iter().filter_map(Value::as_str).any(|id| {
+                    id == cond || (id.len() > cond.len() && id.starts_with(cond) && id.as_bytes()[cond.len()] == b'_')
+                })
+            });
+            Some((i64::from(done), 1))
+        }
+        "Sbv2UnlockCook" => {
+            // param = [主题, 菜谱数]；进度 = cook.book 的键数（已解锁的食品调和配方）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v2_topic(state, theme)?;
+            let count = topic
+                .get("cook")
+                .and_then(|cook| cook.get("book"))
+                .and_then(Value::as_object)
+                .map(|book| book.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
+        }
+        "Sbv2PlaceBuilding" => {
+            // param = [主题, 建筑 id]；getMethod 指「摆放作战中心」，判指定建筑是否已放在
+            // 主地图任一节点（main.stage.node[*].building[].key）；参数为空时退化为「任一建筑」。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let building_id = param.get(1).map(String::as_str).unwrap_or("");
+            if theme.is_empty() {
+                return None;
+            }
+            let topic = sandbox_v2_topic(state, theme)?;
+            let nodes = topic
+                .get("main")
+                .and_then(|main| main.get("stage"))
+                .and_then(|stage| stage.get("node"))
+                .and_then(Value::as_object);
+            let placed = nodes.is_some_and(|nodes| {
+                nodes.values().any(|node| {
+                    node.get("building").and_then(Value::as_array).is_some_and(|list| {
+                        list.iter().any(|item| {
+                            let key = item.get("key").and_then(Value::as_str).unwrap_or("");
+                            building_id.is_empty() || key == building_id
+                        })
+                    })
+                })
+            });
+            Some((i64::from(placed), 1))
+        }
+        "Sbv2PassRiftLevel" => {
+            // param = [主题, 难度 id]；getMethod 指「完成一次难度等级3的百变陌域探索」。
+            // riftInfo.difficultyLvMax 形如 {"hunt_dungeon_1":7,"random_dungeon_1":7}：键是陌域地图 id、
+            // 值是最高通关难度等级（第一百四十五切片实测 D:/develop/ref/LocalArknights/user.json）。
+            // 参数只给难度等级（difficulty_3），故按「任一陌域地图的最高难度 >= 目标等级」判定。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let difficulty = param.get(1).map(String::as_str).unwrap_or("");
+            if theme.is_empty() {
+                return None;
+            }
+            let need = difficulty
+                .rsplit("_")
+                .next()
+                .and_then(|tail| tail.parse::<i64>().ok());
+            let topic = sandbox_v2_topic(state, theme)?;
+            let levels = topic
+                .get("riftInfo")
+                .and_then(|rift| rift.get("difficultyLvMax"))
+                .and_then(Value::as_object);
+            let done = levels.is_some_and(|map| match need {
+                Some(need) => map.values().filter_map(Value::as_i64).any(|level| level >= need),
+                None => !map.is_empty(),
+            });
+            Some((i64::from(done), 1))
+        }
+        "Sbv2CatchAnimal" => {
+            // param = [主题, 目标只数, 分号分隔的动物 id 清单]；进度 = build.animal 里已捕获的动物
+            // 只数之和（参数清单是 sandbox_1_animal_*，与节点上待捕的 enemy_* 不是同一套 id）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let wanted: Vec<&str> = param
+                .get(2)
+                .map(String::as_str)
+                .unwrap_or("")
+                .split(";")
+                .filter(|id| !id.is_empty())
+                .collect();
+            let topic = sandbox_v2_topic(state, theme)?;
+            let mut caught = 0i64;
+            if let Some(book) = topic
+                .get("build")
+                .and_then(|build| build.get("animal"))
+                .and_then(Value::as_object)
+            {
+                for (id, count) in book {
+                    if !wanted.is_empty() && !wanted.contains(&id.as_str()) {
+                        continue;
+                    }
+                    caught += count.as_i64().unwrap_or(0);
+                }
+            }
+            Some((caught, target))
+        }
+        "Sbv2UnlockTech" => {
+            // param = [主题, 科技节点数]；进度 = tech.unlock 的长度（已点亮技术脉络节点）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v2_topic(state, theme)?;
+            let count = topic
+                .get("tech")
+                .and_then(|tech| tech.get("unlock"))
+                .and_then(Value::as_array)
+                .map(|list| list.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
+        }
+        "Sbv2SurviveDays" => {
+            // param = [主题, 模式, 天数]；getMethod 是「单局险途测试演算生存 6 日」，
+            // 模式为 challenge 时只统计 status.isChallenge 的局，跨主题取最长存活 main.game.day。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let mode = param.get(1).map(String::as_str).unwrap_or("");
+            let target = param_num(param, 2, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topics = sandbox_v2_topics(state);
+            let mut best = 0i64;
+            let mut matched = false;
+            if let Some(topics) = topics.as_object() {
+                for topic in topics.values() {
+                    if mode == "challenge"
+                        && topic
+                            .get("status")
+                            .and_then(|status| status.get("isChallenge"))
+                            .and_then(Value::as_bool)
+                            != Some(true)
+                    {
+                        continue;
+                    }
+                    matched = true;
+                    let day = topic
+                        .get("main")
+                        .and_then(|main| main.get("game"))
+                        .and_then(|game| game.get("day"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    best = best.max(day);
+                }
+            }
+            if !matched {
+                return None;
+            }
+            Some((best, target))
+        }
+        "Sbv2KillBoss" => {
+            // param = [主题, 首领数]；进度 = base.bossKill 的长度（使生命值归零的无主地区块数）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v2_topic(state, theme)?;
+            let count = topic
+                .get("base")
+                .and_then(|base| base.get("bossKill"))
+                .and_then(Value::as_array)
+                .map(|list| list.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
         }
         "CharFavorCount" => {
             let need = param_num(param, 1, 200);
