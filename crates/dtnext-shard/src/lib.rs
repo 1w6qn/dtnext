@@ -6126,14 +6126,15 @@ impl ShardWorker {
         player.story_review_mark_acce_known_response()
     }
 
-    /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc；WAL op=103）。
+    /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc / 事件驱动补建条目；WAL op=103）。
     fn story_review_read(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "storyId": story_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_STORY_REVIEW_READ, &payload);
+        let package = self.package.clone();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_read_response(story_id)
+        player.story_review_read_response(now, story_id, package.as_deref())
     }
 
     /// 模块 #10：/storyreview/unlockStoryByCoin（先写 WAL，再扣碎片解锁；WAL op=104）。
@@ -15181,7 +15182,12 @@ fn apply_record(
                 .get("storyId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::read_story(state, story_id) {
+            if let Err(err) = dtnext_rules::read_story(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                record.ts,
+                story_id,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18454,8 +18460,13 @@ impl PlayerWorker {
     }
 
     /// 模块 #10：/storyreview/readStory 的规则处理（readCount + delta）。
-    fn story_review_read_response(&mut self, story_id: &str) -> ShardResult {
-        let read_count = dtnext_rules::read_story(&mut self.player, story_id)
+    fn story_review_read_response(
+        &mut self,
+        now: i64,
+        story_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let read_count = dtnext_rules::read_story(&mut self.player, package, now, story_id)
             .map_err(ShardError::from)?;
         tracing::info!(story_id, read_count, "readStory");
         let part = self.take_delta_part();

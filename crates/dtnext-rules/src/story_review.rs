@@ -3,8 +3,13 @@
 //! 语义按参考实现 app/game/modules/storyreview/storyreview-manager.ts 与 modules/story/：
 //! - markStoryAcceKnown：写 storyreview.tags.knownStoryAcceleration = 1，只回增量；
 //! - readStory：由 storyId 推导所属回顾组，命中组内 story 后 rc += 1，响应带新的 readCount；
-//! - unlockStoryByCoin：组存在且该 story 尚未解锁时，推入 {id, uts, rc:0} 并消耗 1 个
-//!   STORY_REVIEW_COIN（参考实现经 gainItem.use 扣费，余额不足由我们显式 400）；
+//!   组内没有该条目（服务端尚未播种）但内容包 StoryReviews 有配置时，补建组/条目
+//!   （{id, uts=now, rc:1}）并返回 1——这是「推剧情后回顾里没有条目」的事件驱动补齐路径，
+//!   只在客户端显式上报阅读时发生，不在登录/同步时回算历史进度；USE_ITEM 条目除外
+//!   （只能经 unlockStoryByCoin 扣碎片解锁，防止改包客户端白嫖付费剧情）；
+//! - unlockStoryByCoin：该 story 尚未解锁时，推入 {id, uts, rc:0} 并消耗 1 个
+//!   STORY_REVIEW_COIN（参考实现经 gainItem.use 扣费，余额不足由我们显式 400）；存档里没有
+//!   该组时按内容包补建最小组（USE_ITEM 组往往从未被播种，若不补建则碎片解锁永远不可达）；
 //! - rewardGroup：rts > 0 视为已领取，否则写 rts = now 并发放 StoryReviewTable[groupId].Rewards；
 //! - trailReward：从 StoryReviewMetaTable.MiniActTrialData.MiniActTrialDataMap[groupId] 取
 //!   RewardList，过滤请求里命中且未在存档 trailRewards 中的条目后发放并登记；
@@ -57,6 +62,66 @@ fn groups_mut(review: &mut Value) -> &mut Map<String, Value> {
 /// 写回整个 storyreview 分区。
 fn write_review(state: &mut PlayerState, review: Value) -> Result<bool, RuleError> {
     Ok(state.set_value(&["storyreview"], review)?)
+}
+
+/// 在内容包 `StoryReviews[group].InfoUnlockDatas[]` 里查 storyId 所属的回顾组。
+///
+/// 真实官服档的回顾组只在玩家解锁过该组内容后才出现，组 key 不能仅靠 storyId 前缀猜
+/// （如 `main_7_level_...` 属于 `main_7`，而 `1stact_level_...` 属于 `1stact`）；
+/// 这里以内容包为准遍历组表，保证补建/补齐落在正确的组上。
+fn package_story_group(package: &Package, story_id: &str) -> Option<String> {
+    let keys = package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER)?;
+    for group_id in keys {
+        let Some(record) =
+            package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id.as_str())
+        else {
+            continue;
+        };
+        let Some(list) = record.list("InfoUnlockDatas") else {
+            continue;
+        };
+        for index in 0..list.len() {
+            let Some(entry) = list.table(index) else {
+                continue;
+            };
+            if entry.str("StoryId") == Some(story_id) {
+                return Some(group_id);
+            }
+        }
+    }
+    None
+}
+
+/// 取/建回顾组（最小形状与真实官服档一致：`rts=-1` + 空 stories；trailRewards 按需再建）。
+fn ensure_group<'a>(
+    groups: &'a mut Map<String, Value>,
+    group_id: &str,
+) -> Option<&'a mut Map<String, Value>> {
+    if !groups.contains_key(group_id) {
+        groups.insert(
+            group_id.to_string(),
+            json!({ "rts": -1, "stories": [] }),
+        );
+    }
+    groups.get_mut(group_id).and_then(Value::as_object_mut)
+}
+
+/// 若组内还没有该 storyId，则追加条目；返回是否新增。
+fn seed_story(group: &mut Map<String, Value>, story_id: &str, now: i64, rc: i64) -> bool {
+    let stories = group
+        .entry("stories")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let Some(stories) = stories.as_array_mut() else {
+        return false;
+    };
+    if stories
+        .iter()
+        .any(|story| story.get("id").and_then(Value::as_str) == Some(story_id))
+    {
+        return false;
+    }
+    stories.push(json!({ "id": story_id, "uts": now, "rc": rc }));
+    true
 }
 
 /// 由 storyId 推导所属回顾组 key（与参考实现同口径）。
@@ -185,33 +250,54 @@ pub fn mark_story_acce_known(state: &mut PlayerState) -> Result<bool, RuleError>
     write_review(state, review)
 }
 
-/// /storyreview/readStory：命中组内 story 后 rc += 1，返回新的阅读次数。
-pub fn read_story(state: &mut PlayerState, story_id: &str) -> Result<Option<i64>, RuleError> {
+/// /storyreview/readStory：命中组内 story 后 rc += 1，返回新的阅读次数；
+/// 条目缺失但内容包有配置时补建组/条目（事件驱动播种，禁止登录期回算）。
+pub fn read_story(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    story_id: &str,
+) -> Result<Option<i64>, RuleError> {
     let mut review = review_value(state);
-    let group_key = {
-        let groups = groups_mut(&mut review);
-        group_key_of(story_id, groups)
-    };
     let mut new_rc = None;
     {
         let groups = groups_mut(&mut review);
-        let Some(Value::Object(group)) = groups.get_mut(&group_key) else {
-            return Ok(None);
-        };
-        let Some(Value::Array(stories)) = group.get_mut("stories") else {
-            return Ok(None);
-        };
-        for story in stories.iter_mut() {
-            let Some(object) = story.as_object_mut() else {
-                continue;
-            };
-            if object.get("id").and_then(Value::as_str) != Some(story_id) {
-                continue;
+        let group_key = group_key_of(story_id, groups);
+        if let Some(Value::Object(group)) = groups.get_mut(&group_key) {
+            if let Some(Value::Array(stories)) = group.get_mut("stories") {
+                for story in stories.iter_mut() {
+                    let Some(object) = story.as_object_mut() else {
+                        continue;
+                    };
+                    if object.get("id").and_then(Value::as_str) != Some(story_id) {
+                        continue;
+                    }
+                    let count = object.get("rc").and_then(Value::as_i64).unwrap_or(0) + 1;
+                    object.insert("rc".to_string(), json!(count));
+                    new_rc = Some(count);
+                    break;
+                }
             }
-            let count = object.get("rc").and_then(Value::as_i64).unwrap_or(0) + 1;
-            object.insert("rc".to_string(), json!(count));
-            new_rc = Some(count);
-            break;
+        }
+    }
+    if new_rc.is_none() {
+        let Some(package) = package else {
+            return Ok(None);
+        };
+        let Some(group_key) = package_story_group(package, story_id) else {
+            return Ok(None);
+        };
+        // USE_ITEM 条目只能走 unlockStoryByCoin 扣碎片解锁：readStory 不得代偿，
+        // 否则改包客户端可用「上报已阅读」白嫖付费剧情（与碎片解锁的门控对称）。
+        if coin_story(package, &group_key, story_id).is_some() {
+            return Ok(None);
+        }
+        let groups = groups_mut(&mut review);
+        let Some(group) = ensure_group(groups, &group_key) else {
+            return Ok(None);
+        };
+        if seed_story(group, story_id, now, 1) {
+            new_rc = Some(1);
         }
     }
     let Some(count) = new_rc else {
@@ -292,7 +378,7 @@ pub fn unlock_story_by_coin(
     };
     {
         let groups = groups_mut(&mut review);
-        let Some(Value::Object(group)) = groups.get_mut(&group_key) else {
+        let Some(group) = ensure_group(groups, &group_key) else {
             return Ok(None);
         };
         let stories = group
