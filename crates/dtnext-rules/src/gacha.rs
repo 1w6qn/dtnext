@@ -18,6 +18,12 @@
 //! - 限定池：gacha.limit[poolId].{leastFree,poolCnt,recruitedFreeChar}；leastFree 按自然日
 //!   从 freeGacha 表刷新（DN 扩展 freeDay 记日序）；每次抽卡 poolCnt+1；累计 300 抽后可领
 //!   当期 UP 六星一次（getFreeChar），领取不入保底计数。
+//! - 联动井：LinkageParam 解码进 PoolInfo；抽卡按 gacha.linkage[poolId][ruleId] 推进
+//!   must6/must6Count/must6Char（老式 guaranteeTarget6Count=120 仅一次；新式
+//!   LINKAGE_LOOP6_NEW5 用 loopTarget6Count 循环，命中目标后清零重计）；getPoolDetail
+//!   透传外部详情表里的官方规则文案（缺文案的池按参数补一条兜底）。
+//! - ATTAIN：首井计数 gacha.attain[poolId].attain6Count 在六星入队时推进，上限
+//!   DynMeta.attainRare6Num（官方「首次 6★ 必为下列干员之一」的计数位）。
 //! - 定选（SINGLE）：gacha.single[poolId].{singleEnsureCnt,singleEnsureUse,singleEnsureChar}；
 //!   150 抽必得第一名 UP 六星、300 抽必得第二名；提前抽到 UP 六星即清零重计。
 //! - 自选池：choosePoolUp 写 gacha[子结构][poolId].upChar（字典 {稀有度:干员[]}）；
@@ -50,7 +56,7 @@ pub const GACHA_DETAIL_FILE: &str = "data/gacha/gacha_detail_table.json";
 
 /// 合成玉道具 id（Diamond 抽卡消耗）。
 const DIAMOND_SHARD_ID: &str = "4003";
-/// 限定池 300 抽赠送门槛。
+/// 定选（SINGLE）池 150/300 抽必得计数门槛（getFreeChar 的限定井门槛已改为内容包 freeCount）。
 const LIMIT_FREE_THRESHOLD: i64 = 300;
 /// 一次性五星保底默认抽数。
 const DEFAULT_MAX_CNT: i64 = 10;
@@ -224,6 +230,19 @@ pub struct PoolInfo {
     pub sub_6_rarity_char_id: String,
     /// ATTAIN 池六星数量（DynMeta.attainRare6Num）。
     pub attain_rare_6_num: i64,
+}
+
+/// 联动池 120 井的静态参数（内容包 LinkageParam 解码 + 详情 UP 六星回退）。
+#[derive(Debug, Clone)]
+struct LinkageWell {
+    /// `gacha.linkage[poolId][ruleId]` 的 ruleId（LinkageRuleId）。
+    rule_id: String,
+    /// 井抽数：老式 guaranteeTarget6Count / 新式 loopTarget6Count。
+    threshold: i64,
+    /// 必得六星：guaranteeTarget6Char 优先，老式（该字段为空）回退详情 UP 六星。
+    target: String,
+    /// 新式循环井：命中后计数重置、继续累计（每 N 抽都能再井一次）。
+    looping: bool,
 }
 
 /// freeGacha 表的一行（限定池每日免费次数）。
@@ -837,6 +856,191 @@ fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> Result<(), RuleE
     Ok(())
 }
 
+/// 解析联动井参数；非联动池、参数缺失或目标干员不在当前内容包时返回 None。
+fn linkage_well(
+    package: &Package,
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+) -> Option<LinkageWell> {
+    if pool.rule_type != "LINKAGE" || pool.linkage_rule_id.is_empty() {
+        return None;
+    }
+    let (threshold, looping) = if pool.loop_target_6_count > 0 {
+        (pool.loop_target_6_count, true)
+    } else if pool.guarantee_target_6_count > 0 {
+        (pool.guarantee_target_6_count, false)
+    } else {
+        return None;
+    };
+    let mut target = pool.guarantee_target_6_char.clone();
+    if target.is_empty() {
+        target = tables
+            .up_list(state, "LINKAGE", &pool.pool_id, SIX_STAR)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+    }
+    if target.is_empty() || !char_exists(package, &target) {
+        return None;
+    }
+    Some(LinkageWell {
+        rule_id: pool.linkage_rule_id.clone(),
+        threshold,
+        target,
+        looping,
+    })
+}
+
+/// 读联动井账本（缺省视为「未命中目标、计数满格」）。
+fn linkage_read(state: &mut PlayerState, pool: &PoolInfo, well: &LinkageWell) -> (bool, String, i64) {
+    let pool_id = pool.pool_id.as_str();
+    let rule_id = well.rule_id.as_str();
+    let must6 = state
+        .get(&["gacha", "linkage", pool_id, rule_id, "must6"])
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true);
+    let mut char_id = state
+        .get_str(&["gacha", "linkage", pool_id, rule_id, "must6Char"])
+        .unwrap_or_default();
+    if char_id.is_empty() {
+        char_id = well.target.clone();
+    }
+    let count = state
+        .get_i64(&["gacha", "linkage", pool_id, rule_id, "must6Count"])
+        .unwrap_or(well.threshold);
+    (must6, char_id, count)
+}
+
+/// 本抽是否触发联动井（返回必得六星）。
+fn linkage_force_target(
+    package: &Package,
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    ordinal: i64,
+) -> Option<String> {
+    let well = linkage_well(package, tables, state, pool)?;
+    let (must6, char_id, count) = linkage_read(state, pool, &well);
+    if well.looping {
+        // 循环井按剩余抽数推进：剩 1 抽时下一抽必得。
+        if count <= 1 {
+            return Some(char_id);
+        }
+        return None;
+    }
+    if must6 && ordinal >= well.threshold {
+        return Some(well.target.clone());
+    }
+    None
+}
+
+/// 抽后推进联动井账本（官方字段 gacha.linkage[poolId][ruleId]）。
+fn finish_linkage(
+    package: &Package,
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    ordinal: i64,
+    char_id: &str,
+) -> Result<(), RuleError> {
+    let Some(well) = linkage_well(package, tables, state, pool) else {
+        return Ok(());
+    };
+    let pool_id = pool.pool_id.as_str();
+    let rule_id = well.rule_id.as_str();
+    if !state.contains(&["gacha", "linkage", pool_id, rule_id]) {
+        state.set_value(
+            &["gacha", "linkage", pool_id, rule_id, "next5"],
+            Value::Bool(false),
+        )?;
+        state.set_value(
+            &["gacha", "linkage", pool_id, rule_id, "next5Char"],
+            Value::String(String::new()),
+        )?;
+        state.set_value(
+            &["gacha", "linkage", pool_id, rule_id, "must6"],
+            Value::Bool(true),
+        )?;
+        state.set_value(
+            &["gacha", "linkage", pool_id, rule_id, "must6Char"],
+            Value::String(well.target.clone()),
+        )?;
+        state.set_i64(
+            &["gacha", "linkage", pool_id, rule_id, "must6Count"],
+            well.threshold,
+        )?;
+        state.set_i64(
+            &["gacha", "linkage", pool_id, rule_id, "must6Level"],
+            SIX_STAR,
+        )?;
+    }
+    if char_id == well.target {
+        if well.looping {
+            state.set_value(
+                &["gacha", "linkage", pool_id, rule_id, "must6"],
+                Value::Bool(true),
+            )?;
+            state.set_value(
+                &["gacha", "linkage", pool_id, rule_id, "must6Char"],
+                Value::String(well.target.clone()),
+            )?;
+            state.set_i64(
+                &["gacha", "linkage", pool_id, rule_id, "must6Count"],
+                well.threshold,
+            )?;
+        } else {
+            state.set_value(
+                &["gacha", "linkage", pool_id, rule_id, "must6"],
+                Value::Bool(false),
+            )?;
+            state.set_value(
+                &["gacha", "linkage", pool_id, rule_id, "must6Char"],
+                Value::String(String::new()),
+            )?;
+            state.set_i64(&["gacha", "linkage", pool_id, rule_id, "must6Count"], 0)?;
+        }
+        return Ok(());
+    }
+    if well.looping {
+        let (_, _, count) = linkage_read(state, pool, &well);
+        state.set_i64(
+            &["gacha", "linkage", pool_id, rule_id, "must6Count"],
+            (count - 1).max(1),
+        )?;
+        return Ok(());
+    }
+    let (must6, _, _) = linkage_read(state, pool, &well);
+    if must6 {
+        state.set_i64(
+            &["gacha", "linkage", pool_id, rule_id, "must6Count"],
+            (well.threshold - ordinal).max(0),
+        )?;
+    }
+    Ok(())
+}
+
+/// ATTAIN 池首井计数推进：六星入队时 +1，上限 DynMeta.attainRare6Num。
+fn advance_attain_count(
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    rank: i64,
+) -> Result<(), RuleError> {
+    if !matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") {
+        return Ok(());
+    }
+    if pool.attain_rare_6_num <= 0 || rank != SIX_STAR {
+        return Ok(());
+    }
+    let path = ["gacha", "attain", pool.pool_id.as_str(), "attain6Count"];
+    let used = state.get_i64(&path).unwrap_or(0);
+    if used >= pool.attain_rare_6_num {
+        return Ok(());
+    }
+    state.set_i64(&path, used + 1)?;
+    Ok(())
+}
+
 /// 确定性随机源（splitmix64；与公开招募同口径）。
 struct Rng {
     state: u64,
@@ -1200,6 +1404,7 @@ fn pull_one(
         advance_limit_cnt(state, pool_id)?;
     }
     let pity = read_pity(state, pool_id);
+    let ordinal = pity.cnt + 1;
     let detail = tables
         .detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
@@ -1210,12 +1415,14 @@ fn pull_one(
             (rank, char_id.to_string())
         }
         None => {
-            let rank = if force_six || ensure.is_some() {
+            let linkage_target = linkage_force_target(package, tables, state, &pool, ordinal);
+            let rank = if force_six || ensure.is_some() || linkage_target.is_some() {
                 SIX_STAR
             } else {
                 roll_rank(rng, detail, &pity)
             };
-            let char_id = choose_char(rng, tables, state, &pool, rank, ensure.as_deref())?;
+            let ensure_char = ensure.as_deref().or(linkage_target.as_deref());
+            let char_id = choose_char(rng, tables, state, &pool, rank, ensure_char)?;
             (rank, char_id)
         }
     };
@@ -1230,6 +1437,8 @@ fn pull_one(
         pity.avail = false;
     }
     write_pity(state, pool_id, &pity)?;
+    advance_attain_count(state, &pool, rank)?;
+    finish_linkage(package, tables, state, &pool, ordinal, &char_id)?;
     let classic = matches!(
         pool.rule_type.as_str(),
         "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
@@ -1328,6 +1537,70 @@ pub fn ten_advanced_gacha(
     Ok(out)
 }
 
+/// getPoolDetail 的井参数兜底：联动/ATTAIN 池的外部详情缺少官方规则文案时，
+/// 按内容包参数补一条 TEXT/ATTAIN_CHAR，保证客户端能看到井规则（现网数据已自带，
+/// 此处只兜底数据缺口，不覆盖官方文案）。
+fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
+    let is_linkage = pool.rule_type == "LINKAGE";
+    let is_attain = matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN");
+    if !is_linkage && !is_attain {
+        return;
+    }
+    let Some(object) = detail.as_object_mut() else {
+        return;
+    };
+    let list = object
+        .entry("gachaObjList".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let Some(list) = list.as_array_mut() else {
+        return;
+    };
+    if is_linkage {
+        let threshold = if pool.loop_target_6_count > 0 {
+            pool.loop_target_6_count
+        } else {
+            pool.guarantee_target_6_count
+        };
+        if threshold <= 0 {
+            return;
+        }
+        let has_rule = list.iter().any(|entry| {
+            entry.get("gachaObject").and_then(Value::as_str) == Some("TEXT")
+                && entry
+                    .get("param")
+                    .and_then(Value::as_str)
+                    .map(|text| text.contains("寻访"))
+                    .unwrap_or(false)
+        });
+        if has_rule {
+            return;
+        }
+        let text = if pool.loop_target_6_count > 0 {
+            format!("每累计{threshold}次寻访必定能获得当期联动6星干员，每次获得后重新累计次数。")
+        } else {
+            format!("前{threshold}次寻访必定能够获得当期联动6星干员，仅限一次。")
+        };
+        list.push(json!({
+            "gachaObject": "TEXT",
+            "type": 5,
+            "imageType": 0,
+            "param": text,
+        }));
+        return;
+    }
+    let has_attain = list
+        .iter()
+        .any(|entry| entry.get("gachaObject").and_then(Value::as_str) == Some("ATTAIN_CHAR"));
+    if !has_attain {
+        list.push(json!({
+            "gachaObject": "ATTAIN_CHAR",
+            "type": 0,
+            "imageType": 0,
+            "param": "首次获得的6★干员必为以下干员之一（仅限一次）",
+        }));
+    }
+}
+
 /// 卡池详情（/gacha/getPoolDetail）：补 gachaObjGroups、合并玩家自选 UP。
 pub fn pool_detail(
     tables: Option<&GachaTables>,
@@ -1343,6 +1616,7 @@ pub fn pool_detail(
         .detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
+    ensure_pool_rule_detail(&pool, &mut out);
     let object = out
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
