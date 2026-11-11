@@ -8318,6 +8318,10 @@ impl ShardWorker {
         let shop = self.shop.clone();
         let package = self.package.clone();
         let path = self.pay_orders_path.clone();
+        // 私服免支付（fake）模式改为配置门控：默认 shop_free_cash=false 走 real 模式
+        // （只认已支付订单），配置开启时保留免支付便利；异常礼包仍由 buy_cash_good
+        // 的 fail-closed 校验拦截（CS_6 等不可售）。先复制出来，避免与 player_mut 借用冲突。
+        let fake_mode = self.shop_free_cash;
         let uid_num = uid.parse::<i64>().unwrap_or(0);
         let default_pay = dtnext_rules::PayTables::default();
         let default_shop = dtnext_rules::ShopTables::default();
@@ -8340,7 +8344,7 @@ impl ShardWorker {
                 &mut orders,
                 uid_num,
                 order_id,
-                true,
+                fake_mode,
             )
             .map_err(ShardError::from)?;
             let part = player.take_delta_part();

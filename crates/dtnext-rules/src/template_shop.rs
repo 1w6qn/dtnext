@@ -6,15 +6,22 @@
 //! - 表内 shopGroup/shopGood/progressGoods 存在字典与数组两种序列化形态
 //!   （shop_act42sre 为数组形态），加载期统一归一为字典形态后响应与查找同形；
 //! - getGoodList 返回归一后的商店配置 + allPriceDict（[{startTime,maxPrice}]，
-//!   maxPrice = 购全店一次的货币总额），nextSyncTime 固定 -1；货币不足购全店时
-//!   按参考实现「只补差」把 tshop 币（及存在时的活动币）抬到总额；
-//! - buyGood 校验限购/PROGRESS 档位/余额后扣币、记 tshop.{shopId}.info 购买次数、
-//!   PROGRESS 写 progressInfo[progressGoodId].{order,count}，再经 grant_rewards
-//!   按 ItemBundle 入账；业务失败（未知商店/商品、非法 count、超限购、档位不足、
-//!   余额不足）回 {result:1,itemList:[]} 且零副作用；
-//! - 重放不查静态表：top-up 记录目标币值、购买记录价格/档位/物品，重放直接落档。
+//!   maxPrice = 购全店一次的货币总额），nextSyncTime 固定 -1；**读端点不补币、不写档**
+//!   （参考实现「只补差把 tshop 币抬到总额」是私服便利，会造成免费货币漏洞，已去掉）；
+//! - buyGood 先校验营业窗口与分组解锁，再校验限购/PROGRESS 档位/余额后扣币、
+//!   记 tshop.{shopId}.info 购买次数、PROGRESS 写 progressInfo[progressGoodId].{order,count}，
+//!   再经 grant_rewards 按 ItemBundle 入账；业务失败（商店未营业/阶段未解锁/未知商品、
+//!   非法 count、超限购、档位不足、余额不足）回 {result:1,itemList:[]} 且零副作用；
+//! - 营业窗口：内容包 `activity_table.BasicInfo.TemplateShopId` → 活动
+//!   [StartTime, RewardEndTime] 优先（115/327 条活动登记了模板商店 id）；内容包没有的
+//!   商店（sandbox_1/2）回退外置表 startTime/endTime（end=-1 = 无期限），窗口外拒绝购买；
+//! - 分组解锁：外置表 `preGroup` + `lockDesc`（「购买完前一阶段解锁新奖励」）要求前一组
+//!   商品买完才可买下一组（实测仅 sandbox_1/2 的 13 个组使用）；组 startTime 未到同样拒绝；
+//! - 重放不查静态表：购买记录价格/档位/物品由 WAL 记录，重放直接落档。
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -33,6 +40,9 @@ const ARKHUB_SHOP_ID: &str = "shop_act1arkhub";
 const ACT53_SHOP_ID: &str = "shop_act53side";
 /// 商品列表同步时间（参考实现固定 -1）。
 const NEXT_SYNC_TIME: i64 = -1;
+/// 活动表：模板商店的营业窗口以内容包活动时间为准（外置表 startTime/endTime 仅兜底）。
+const ACTIVITY_TABLE: &str = "activity_table";
+const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 
 /// 模板商店静态表（加载期归一为字典形态）。
 #[derive(Debug, Clone, Default)]
@@ -375,7 +385,12 @@ impl TemplateShopTables {
         let Some(shop) = self.shops.get(shop_id) else {
             return Ok(BuyOutcome::rejected());
         };
-        let Some((group, good)) = find_good(shop, good_id) else {
+        // 营业窗口：内容包 activity_table.BasicInfo.TemplateShopId → 活动 [StartTime, RewardEndTime]
+        // 优先；内容包没有该商店（sandbox_*）时回退外置表 startTime/endTime。
+        if !shop_open(shop_id, shop, package, now) {
+            return Ok(BuyOutcome::rejected());
+        }
+        let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
         let mut root = tshop_root(state);
@@ -384,6 +399,11 @@ impl TemplateShopTables {
             let mut items: Vec<RewardBundle> = Vec::new();
             let mut progress = None;
             let entry = shop_entry(&mut root, shop_id);
+            // 分组解锁（外置表 groupExtraData/lockDesc：「购买完前一阶段解锁新奖励」，
+            // 内容包实测仅 sandbox_1/sandbox_2 的 13 个组带 preGroup）+ 组开放时间。
+            if !group_unlocked(entry, shop, group_id, now) {
+                return Ok(BuyOutcome::rejected());
+            }
             let shop_coin = entry.get("coin").and_then(Value::as_i64).unwrap_or(0);
             let mut coin_after_fee = effective_coin(state, shop_id, shop_coin);
             let bought = bought_count(entry, good_id);
@@ -528,19 +548,160 @@ impl TemplateShopTables {
     }
 }
 
-/// 在全部 shopGroup 中定位商品与其所在分组。
-fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a Value, &'a Value)> {
+/// 在全部 shopGroup 中定位商品与其所在分组（返回 分组 id、分组、商品）。
+fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, &'a Value)> {
     let groups = shop.get("shopGroup")?.as_object()?;
-    for group in groups.values() {
+    for (group_id, group) in groups {
         let good = group
             .get("shopGood")
             .and_then(Value::as_object)
             .and_then(|goods| goods.get(good_id));
         if let Some(good) = good {
-            return Some((group, good));
+            return Some((group_id.as_str(), group, good));
         }
     }
     None
+}
+
+/// 活动 TemplateShopId → 营业窗口（内容包 `activity_table.BasicInfo`，按内容包指针缓存）。
+///
+/// BasicInfo 是 `{Key, Value: clz_Torappu_ActivityTable_BasicData}` 字典；BasicData 给出
+/// `Id/StartTime/EndTime/RewardEndTime/TemplateShopId`（本内容包 327 条里 115 条有
+/// TemplateShopId）。模板商店（活动商店）跟随**奖励兑换截止** `RewardEndTime` 关闭
+/// （晚于活动 EndTime）；同一商店可因复刻出现多期窗口，任一覆盖 now 即营业。
+struct ShopWindows {
+    windows: HashMap<String, Vec<(i64, i64)>>,
+}
+
+static SHOP_WINDOWS: Mutex<Option<(usize, Arc<ShopWindows>)>> = Mutex::new(None);
+
+fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
+    let package = package?;
+    let key = package as *const Package as usize;
+    if let Some((cached, index)) = SHOP_WINDOWS.lock().unwrap().as_ref() {
+        if *cached == key {
+            return Some(Arc::clone(index));
+        }
+    }
+    let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+    let list = root.list("BasicInfo")?;
+    let mut windows: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else { continue };
+        let Some(value) = entry.table("Value") else { continue };
+        let Some(shop_id) = value
+            .str("TemplateShopId")
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let start = value.i64("StartTime").unwrap_or(0);
+        if start <= 0 {
+            continue;
+        }
+        let end = match value.i64("RewardEndTime").unwrap_or(0) {
+            0 => value.i64("EndTime").unwrap_or(0),
+            end => end,
+        };
+        windows
+            .entry(shop_id.to_string())
+            .or_default()
+            .push((start, end));
+    }
+    let index = Arc::new(ShopWindows { windows });
+    *SHOP_WINDOWS.lock().unwrap() = Some((key, Arc::clone(&index)));
+    Some(index)
+}
+
+/// 商店当前是否在营业窗口内（内容包优先，外置表兜底；end<=0 表示无期限）。
+fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
+    if let Some(index) = shop_windows(package) {
+        if let Some(list) = index.windows.get(shop_id) {
+            return list
+                .iter()
+                .any(|(start, end)| now >= *start && (*end <= 0 || now <= *end));
+        }
+    }
+    let start = shop.get("startTime").and_then(Value::as_i64).unwrap_or(0);
+    let end = shop.get("endTime").and_then(Value::as_i64).unwrap_or(-1);
+    if start > 0 && now < start {
+        return false;
+    }
+    if end > 0 && now > end {
+        return false;
+    }
+    true
+}
+
+/// 分组解锁：组自身 `startTime` 未到 → 未解锁；`preGroup` 指向的前一组必须已「买完」。
+///
+/// 数据语义：`groupExtraData.lockDesc` = 「购买完前一阶段解锁新奖励」，`preGroup` 指向前一组
+/// （内容包实测仅 sandbox_1（9 组）/sandbox_2（4 组）使用；活动商店 32 家全部没有 preGroup）。
+fn group_unlocked(
+    entry: &Map<String, Value>,
+    shop: &Value,
+    group_id: &str,
+    now: i64,
+) -> bool {
+    let Some(groups) = shop.get("shopGroup").and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(group) = groups.get(group_id) else {
+        return false;
+    };
+    if let Some(start) = group.get("startTime").and_then(Value::as_i64) {
+        if start > 0 && now < start {
+            return false;
+        }
+    }
+    let Some(pre) = group
+        .get("preGroup")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return true;
+    };
+    let Some(pre_group) = groups.get(pre) else {
+        return false;
+    };
+    group_purchased_out(entry, pre_group)
+}
+
+/// 前一阶段是否已买完：NORMAL 商品需买满 `availCount`（>0 时）；PROGRESS 商品需走完全部档位
+/// （我们的档位记录：order 从 1 起、买满 L 档后 order=L 且 extra>=1）。
+fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
+    let Some(goods) = group.get("shopGood").and_then(Value::as_object) else {
+        return false;
+    };
+    let tiers = group.get("progressGoods").and_then(Value::as_object);
+    for (good_id, good) in goods {
+        let progress_id = good
+            .get("progressGoodId")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let is_progress =
+            good.get("goodType").and_then(Value::as_str) == Some("PROGRESS") && !progress_id.is_empty();
+        if is_progress {
+            let total = tiers
+                .and_then(|map| map.get(progress_id))
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            if total == 0 {
+                return false;
+            }
+            let (order, extra) = progress_state(entry, progress_id);
+            if order < total as i64 || extra <= 0 {
+                return false;
+            }
+        } else {
+            let avail = good.get("availCount").and_then(Value::as_i64).unwrap_or(0);
+            if avail > 0 && bought_count(entry, good_id) < avail {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// 已购次数（tshop.{shopId}.info）。
