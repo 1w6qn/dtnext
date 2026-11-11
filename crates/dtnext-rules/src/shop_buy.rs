@@ -403,7 +403,54 @@ fn month_index(now: i64) -> i64 {
     year * 100 + month
 }
 
-/// 资质/高级/通用凭证区每月 1 日 04:00（本地时区）的惰性轮转。
+/// 从 `shop.LS.curShopId`（`lggShdShopnumber<N>`）反推存档所在月份。
+///
+/// 官方商店编号公式（参考实现 `logic/low-high.ts` / DoctoratePy）：
+/// `N = (year - 2019) * 12 + month - 4`（month 1-based）。反解：
+/// `year = 2019 + (N + 3) / 12`、`month = (N + 3) % 12 + 1`。
+/// 例：69 → 2025-01，19 → 2020-11，88 → 2026-08。用于「首次见到存档且没有月键」时
+/// 判断它是否已经跨月，避免把当月存档的购买记录误清。
+fn ls_shop_month(state: &mut PlayerState) -> Option<i64> {
+    let shop_id = state
+        .get(&["shop", "LS", "curShopId"])
+        .and_then(|value| value.as_str().map(str::to_string))?;
+    let digits = shop_id.strip_prefix("lggShdShopnumber")?;
+    let n: i64 = digits.parse().ok()?;
+    if n < 1 {
+        return None;
+    }
+    let m = n + 3;
+    let year = 2019 + m / 12;
+    let month = m % 12 + 1;
+    Some(year * 100 + month)
+}
+
+/// 采购凭证区（ES）的月度轮换项：官方 `ES_xShdShopMonth*` 分区的模组数据块每月月初
+/// 重置兑换次数为 4（PRTS 采购凭证区）。同区 Perm（常驻）/Temp（信物批次）是不定期轮换，
+/// 没有固定周期 → 只清 `ES_xShdShopMonth` 前缀的购买记录（数据驱动，不硬编码 item id）。
+fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> {
+    let Some(info) = state.get(&["shop", "ES", "info"]).filter(Value::is_array) else {
+        return Ok(false);
+    };
+    let list = info.as_array().expect("info was filtered to array");
+    let kept: Vec<Value> = list
+        .iter()
+        .filter(|entry| {
+            !entry
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with("ES_xShdShopMonth"))
+        })
+        .cloned()
+        .collect();
+    if kept.len() == list.len() {
+        return Ok(false);
+    }
+    state.set_value(&["shop", "ES", "info"], Value::Array(kept))?;
+    Ok(true)
+}
+
+/// 凭证区每月 1 日 04:00（本地时区）的惰性轮转。
 ///
 /// 官方语义（PRTS 采购中心/凭证交易所，2026-11 实读）：
 /// - 资质凭证区（`shop.LS`）：「除运营通过公告声明的特殊情况外，资质凭证区每月 1 日 4:00
@@ -416,20 +463,49 @@ fn month_index(now: i64) -> i64 {
 /// - 通用凭证区（`shop.CLASSIC`）：「中坚寻访凭证/十连中坚寻访凭证每月 1 日 4:00 清除购买记录
 ///   和刷新库存」→ 清 `shop.CLASSIC.progressInfo`（该区阶梯商品走 progressInfo）；
 ///   招聘合同随常驻中坚寻访池轮换，不按月清（`info` 保留）。
+/// - 采购凭证区（`shop.ES`）：只有 `ES_xShdShopMonth*`（模组数据块）按「每月月初刷新重置
+///   兑换次数为 4 次」清月度购买记录；Perm/Temp/批次商品官方「不定期追加和刷新」且没有
+///   批次数据 → 保留。
 ///
-/// 采购凭证区（ES）/情报凭证区（REP）/寻访参数模型（EPGS）的官方周期是「批次 / 不定期追加 /
-/// 无限库存」，内容包与外置表都没有批次清单 → 不做月度轮转（NOTES 记录保留）。
+/// 情报凭证区（REP）/寻访参数模型（EPGS）的官方周期是「活动批次 / 无限库存」，内容包与外置表
+/// 都没有批次清单 → 不做月度轮转（NOTES 记录保留）。
 ///
 /// 重置月份记在 dnExt（服务端专用，不下发客户端），同一时刻重复调用幂等，WAL 重放按记录
-/// 时间戳重算也一致；节点不存在时跳过，避免给未参与购买的存档凭空建空节点。
+/// 时间戳重算也一致。首次见到没有月键的存档时先按 `shop.LS.curShopId` 反推存档月份：
+/// 同月或无法判定只记基线不清档（旧实现无条件清 LS.info，真实档首同步就会丢购买历史）；
+/// 只有能证明已跨月才按官方月初重置。时钟回拨（月键晚于当前月）一律不动档。
 pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
     let month = month_index(now);
-    let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]).unwrap_or(0);
-    if stored == month {
+    let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]);
+    if stored == Some(month) {
         return Ok(false);
     }
-    state.set_value(&["shop", "LS", "info"], json!([]))?;
-    // HS/CLASSIC 只在存档里已有该商店节点时重置（不凭空建空节点，减少首同步 delta）。
+    if let Some(stored) = stored {
+        if stored > month {
+            // 时钟回拨 / 更早时间戳的重放：不清档，等时间追平后再按跨月处理。
+            return Ok(false);
+        }
+    } else {
+        match ls_shop_month(state) {
+            // 同月：只记基线。真实档/导入档首次同步不应丢当月购买记录。
+            Some(save_month) if save_month == month => {
+                crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
+                return Ok(true);
+            }
+            // 存档月份确实落后：按官方跨月重置继续走下面的清档分支。
+            Some(_) => {}
+            // 无 curShopId / 无法解析：无法判定，保守只记基线。
+            None => {
+                crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
+                return Ok(true);
+            }
+        }
+    }
+    // —— 真正的月度重置（普通跨月，或首次见到已跨月的存档）——
+    // 各分区只在存档里已有对应节点时清（不凭空建空节点，减少首同步 delta）。
+    if state.get(&["shop", "LS", "info"]).is_some() {
+        state.set_value(&["shop", "LS", "info"], json!([]))?;
+    }
     if state.get(&["shop", "HS"]).is_some() {
         if state.get(&["shop", "HS", "info"]).is_some() {
             state.set_value(&["shop", "HS", "info"], json!([]))?;
@@ -443,6 +519,7 @@ pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, R
     {
         state.set_value(&["shop", "CLASSIC", "progressInfo"], json!({}))?;
     }
+    reset_es_month_purchases(state)?;
     crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
     Ok(true)
 }
@@ -460,9 +537,10 @@ pub fn buy_store_good(
     let count = positive_count(count)?;
     if matches!(
         kind,
-        ShopListKind::Low | ShopListKind::High | ShopListKind::Classic
+        ShopListKind::Low | ShopListKind::High | ShopListKind::Classic | ShopListKind::Extra
     ) {
         // 凭证区：先做每月 1 日 04:00 重置，再校验限购/阶梯档位（否则上月买满后永久不可买）。
+        // Extra 只在该入口顺带清 ES 的月度模组数据块记录（其余 ES 商品不定期轮换，不清）。
         refresh_monthly_shop(state, now)?;
     }
     if kind == ShopListKind::Social {
