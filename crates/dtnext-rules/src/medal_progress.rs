@@ -795,6 +795,92 @@ pub fn record_checkin(state: &mut PlayerState) {
     bump_counter(state, "TotalCheckinCount", 1);
 }
 
+/// 事件侧定向结算：在事件发生的同一个响应里点亮累计型勋章（第一百三十一切片 Phase 1）。
+///
+/// 只处理指定 `template` 族的累计型勋章（当前调用方：公开招募完成 → `RecruitCount`）：
+/// 读 `dnExt` 冻结基线 + 计数器，对 `fts <= 0` 且进度已达目标的章写 `val=[[progress,target]]`
+/// （目标沿用存档已有值，与 `refresh_medals` 同口径）和 `fts=now`，并把新达成 id 落
+/// `pendingFinished`（集齐章要等下一轮 syncData 才结算，但事件不能丢）。
+///
+/// 返回「带非空 MedalRewardGroup」的新达成 id：官服只在这类章完成时推 medalFinish
+/// （`dts-perf-base-r2 lua/server/rules/medal.lua:143-177`），调用方据此组装 pushMessage。
+/// 重放路径确定性重算时 `fts > 0` 直接跳过，天然幂等。
+pub fn settle_event_counter_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    template: &str,
+) -> Result<Vec<String>, RuleError> {
+    let defs = medal_defs(pkg);
+    let derived = additive_baselines(state, &defs);
+    let baselines = freeze_baselines(state, &defs, derived);
+    let mut lit: Vec<String> = Vec::new();
+    let mut pushed: Vec<String> = Vec::new();
+    for def in defs.iter() {
+        if def.template != template {
+            continue;
+        }
+        let Some(key) = counter_key(&def.template, &def.params) else {
+            continue;
+        };
+        let current = state.get(&["medal", "medals", def.id.as_str()]);
+        let fts = current
+            .as_ref()
+            .and_then(|value| value.get("fts"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if fts > 0 {
+            continue;
+        }
+        let existing_target = current
+            .as_ref()
+            .and_then(|value| value.get("val"))
+            .and_then(Value::as_array)
+            .and_then(|val| val.first())
+            .and_then(Value::as_array)
+            .and_then(|first| first.get(1))
+            .and_then(Value::as_i64);
+        let target = match existing_target {
+            Some(value) if value > 0 => value,
+            _ => param_num(&def.params, 0, 0),
+        };
+        if target <= 0 {
+            continue;
+        }
+        let saved_progress = current
+            .as_ref()
+            .and_then(|value| value.get("val"))
+            .and_then(Value::as_array)
+            .and_then(|val| val.first())
+            .and_then(Value::as_array)
+            .and_then(|first| first.first())
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0);
+        let base = baselines.get(&key).copied().unwrap_or(0);
+        let progress = base
+            .saturating_add(counter_value(state, &key))
+            .max(saved_progress);
+        if progress < target {
+            continue;
+        }
+        ensure_medal_entry(state, &def.id)?;
+        state.set_value(
+            &["medal", "medals", def.id.as_str(), "val"],
+            json!([[progress, target]]),
+        )?;
+        state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
+        lit.push(def.id.clone());
+        if def.has_reward_group {
+            pushed.push(def.id.clone());
+        }
+    }
+    if !lit.is_empty() {
+        mark_pending_finished(state, &lit);
+    }
+    Ok(pushed)
+}
+
 /// 事件累计类模板的进度：存档基线 + dnExt 计数器。
 fn counter_progress(
     ctx: &Ctx,

@@ -6365,12 +6365,24 @@ impl ShardWorker {
         }
         let char_get =
             serde_json::to_vec(&serde_json::Value::Object(char_get)).unwrap_or_default();
+        // 本次招募首次点亮的累计型勋章（带奖励组才推）：官服在完成事件同一响应里弹 medalFinish，
+        // 这里与 syncData 的 reward-group 口径一致；重放路径不发响应、不推。
+        let push_message = if outcome.finished_medals.is_empty() {
+            b"[]".to_vec()
+        } else {
+            serde_json::to_vec(&serde_json::json!([{
+                "path": "medalFinish",
+                "payload": { "idList": outcome.finished_medals },
+            }]))
+            .unwrap_or_else(|_| b"[]".to_vec())
+        };
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::finish_normal_gacha_body(
                 0,
                 &char_get,
+                &push_message,
                 part.as_bytes(),
             )),
             gzip: false,
