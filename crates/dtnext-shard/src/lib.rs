@@ -1675,6 +1675,7 @@ pub enum ShardRequest {
         now: i64,
         stage_id: String,
         rune: Vec<String>,
+        used_assist: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/battleFinish（WAL op=166）。
@@ -1724,6 +1725,7 @@ pub enum ShardRequest {
         now: i64,
         map_id: String,
         rune_slots: Vec<String>,
+        used_assist: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/battleFinish（WAL op=177）。
@@ -4150,8 +4152,8 @@ fn run_shard(
                 let out = worker.crisis_get_info(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisBattleStart { uid, now, stage_id, rune, reply } => {
-                let out = worker.crisis_battle_start(&uid, now, &stage_id, rune);
+            ShardRequest::CrisisBattleStart { uid, now, stage_id, rune, used_assist, reply } => {
+                let out = worker.crisis_battle_start(&uid, now, &stage_id, rune, used_assist);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisBattleFinish { uid, now, reply } => {
@@ -4186,8 +4188,8 @@ fn run_shard(
                 let out = worker.crisis_v2_get_info(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisV2BattleStart { uid, now, map_id, rune_slots, reply } => {
-                let out = worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots);
+            ShardRequest::CrisisV2BattleStart { uid, now, map_id, rune_slots, used_assist, reply } => {
+                let out = worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots, used_assist);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2BattleFinish {
@@ -7561,13 +7563,25 @@ impl ShardWorker {
         now: i64,
         stage_id: &str,
         rune: Vec<String>,
+        used_assist: bool,
     ) -> ShardResult {
         let tables = self.crisis.clone().unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let out = dtnext_rules::v1_battle_start(&mut player.player, &tables, now, stage_id, &rune);
+        let out = dtnext_rules::v1_battle_start(
+            &mut player.player,
+            &tables,
+            now,
+            stage_id,
+            &rune,
+            used_assist,
+        );
         let part = player.take_delta_part();
         let payload =
-            serde_json::to_vec(&serde_json::json!({ "stageId": stage_id, "rune": rune }))
+            serde_json::to_vec(&serde_json::json!({
+                "stageId": stage_id,
+                "rune": rune,
+                "usedAssist": used_assist,
+            }))
                 .unwrap_or_default();
         self.log_record(now, uid, OP_CRISIS_BATTLE_START, &payload);
         tracing::info!(stage_id, total_risks = out.total_risks, "crisis battleStart");
@@ -7785,16 +7799,25 @@ impl ShardWorker {
         now: i64,
         map_id: &str,
         rune_slots: Vec<String>,
+        used_assist: bool,
     ) -> ShardResult {
         let tables = self.crisis.clone().unwrap_or_default();
         {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::v2_battle_start(&mut player.player, &tables, now, map_id, &rune_slots)
+            dtnext_rules::v2_battle_start(
+                &mut player.player,
+                &tables,
+                now,
+                map_id,
+                &rune_slots,
+                used_assist,
+            )
                 .map_err(ShardError::from)?;
         }
         let payload = serde_json::to_vec(&serde_json::json!({
             "mapId": map_id,
             "runeSlots": rune_slots,
+            "usedAssist": used_assist,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_CRISIS_V2_BATTLE_START, &payload);
@@ -11796,7 +11819,18 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            let _ = dtnext_rules::v1_battle_start(state, tables, record.ts, stage_id, &rune);
+            let used_assist = payload
+                .get("usedAssist")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let _ = dtnext_rules::v1_battle_start(
+                state,
+                tables,
+                record.ts,
+                stage_id,
+                &rune,
+                used_assist,
+            );
         }
         OP_CRISIS_BATTLE_FINISH => {
             if let Some(tables) = crisis {
@@ -11917,9 +11951,18 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::v2_battle_start(state, tables, record.ts, map_id, &rune_slots)
-            {
+            let used_assist = payload
+                .get("usedAssist")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if let Err(err) = dtnext_rules::v2_battle_start(
+                state,
+                tables,
+                record.ts,
+                map_id,
+                &rune_slots,
+                used_assist,
+            ) {
                 tracing::warn!(error = %err, "replay crisisV2 battleStart failed");
             }
         }

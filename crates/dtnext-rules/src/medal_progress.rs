@@ -619,6 +619,15 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}|{stat}"))
             }
         }
+        // —— 危机合约助战族（第一百三十七切片）：按赛季分桶。 ——
+        "CrisisUseAssist" | "CrisisV2UseAssist" => {
+            let season = param.first().map(String::as_str).unwrap_or("");
+            if season.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{season}"))
+            }
+        }
         _ => None,
     }
 }
@@ -878,6 +887,16 @@ pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) {
 /// 勋章 TotalCheckinCount：每次真实签到成功 +1（lib.rs 的 checkIn 响应与 WAL 重放调用）。
 pub fn record_checkin(state: &mut PlayerState) {
     bump_counter(state, "TotalCheckinCount", 1);
+}
+
+/// 勋章 CrisisUseAssist / CrisisV2UseAssist：危机合约结算确认「使用助战」时按赛季 +1。
+///
+/// 计数器键 `模板|赛季`：V1/V2 各自独立；refresh_medals 按「存档基线 + 该计数器」回算进度。
+pub fn record_crisis_assist(state: &mut PlayerState, template: &str, season_id: &str) {
+    let Some(key) = counter_key(template, &[season_id.to_string()]) else {
+        return;
+    };
+    bump_counter(state, &key, 1);
 }
 
 /// 事件侧定向结算：在事件发生的同一个响应里点亮累计型勋章（第一百三十一切片 Phase 1）。
@@ -1645,6 +1664,12 @@ fn evaluate_progress(
         "ActVecBreakV2SimpleEventAtLeast" => {
             // param = [活动, 未解析参数位(1/3), 统计键, 目标累计数]
             counter_progress(ctx, state, template, param, param_num(param, 3, 0))
+                .and_then(progress_pair)
+        }
+        // —— 危机合约助战族（第一百三十七切片）：进度 = 存档基线 + dnExt 计数器。 ——
+        "CrisisUseAssist" | "CrisisV2UseAssist" => {
+            // param = [赛季 id, 使用助战通关目标次数]
+            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
         "CrisisStageScoreBeforeTime" => {
