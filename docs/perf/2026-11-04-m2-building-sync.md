@@ -6586,3 +6586,34 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. 校验可以改，契约与 WAL 不要动：只换校验集合，请求形状、op207 载荷、重放路径全不变。
 4. 错误文案要带具体 id：未知战备补给: act3break_01 让关卡 id 被拒这件事在日志里自解释。
 5. 改错一侧不要做兼容分支：同时接受关卡 id 会把错误语义固化进存档，以后更难清。
+## 第一百三十九切片（/gacha/buyRecruitSlot 招募位解锁条件）
+
+### 动机
+
+- economy 审计 D6 记「招募位不受办公室等级约束、`slotId<=existing` 可无限扩建」。查内容包 `gamedata_const.normalRecruitLockedString` 直接找到硬证据（4 条文案 = 4 个招募位）。
+
+### 数据判据
+
+| 槽位 | 解锁文案（内容包） | 服务端条件 |
+|---|---|---|
+| 0 / 1 | 通关0-2后解锁 | `dungeon.stages["main_00-02"].state >= 2` |
+| 2 | 人力办公室2级后解锁 | `building.roomSlots[*]` 中 `roomId=="HIRE"` 的 `level >= 2` |
+| 3 | 人力办公室3级后解锁 | 同上 `level >= 3` |
+| >=4 | — | 400「招募位已达上限」 |
+
+### 实现
+
+- `crates/dtnext-rules/src/recruit.rs`：`MAX_RECRUIT_SLOTS=4`、`RECRUIT_UNLOCK_STAGE="main_00-02"`、`RECRUIT_SLOT_HIRE_LEVEL=[2,3]`；`hire_room_level` 扫 `building.roomSlots` 取 HIRE 最高等级；`check_recruit_slot_unlock` 在 live 路径（`tags.is_none()`）执行，重放路径（`tags` 带记录值）跳过。
+- 未改：WAL op112 载荷 `{slotId,tags}`、契约、响应信封。
+
+### 验证
+
+- `tmp/s139/probe.mjs` **78 断言全绿**：真实档四槽全可买；0-2 未通关拒前两槽且不建槽；无办公室拒后两槽；办公室 2 级放开槽 2、3 级放开槽 3；乱序（跳过前两槽直接买槽 2）与越界槽 4 拒；缺 `slotId`/负数 400；kill -9 WAL 重放与 200ms 快照模式均保持；stderr 空。
+- 延迟（release，40 次）buyRecruitSlot p50 0.72ms / p95 4.07ms。
+
+### 教训
+
+1. 解锁条件的权威证据常藏在 `gamedata_const` 的「文案表」里：`normalRecruitLockedString` 是客户端提示语，但它按槽位一一列出条件，等价于一张解锁表。
+2. 「不扣费」不是缺陷：审计把「不查等级、不扣费」并列为问题，实际官方扩展招募位本就免费；核实一处后要拆开原判定，不要整条照修。
+3. 重放路径不要重复做「时变校验」：建筑等级/关卡状态在重放时刻可能已变，校验要么基于记录值，要么直接跳过。
+4. 有连续校验就够，不要额外发明编号规则：客户端只会按顺序点亮槽位，服务端保留 `slotId<=existing` 即可。

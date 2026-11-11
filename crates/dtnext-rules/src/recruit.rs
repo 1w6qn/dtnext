@@ -544,13 +544,44 @@ pub fn cancel_normal_gacha(
     Ok(tags)
 }
 
-/// 购买招募位（只把槽位置为空闲；越界 400）。
+/// 招募位上限（内容包 `gamedata_const.normalRecruitLockedString` 恰好 4 条：
+/// 前两条「通关 0-2 后解锁」、后两条「人力办公室 2 / 3 级后解锁」）。
+const MAX_RECRUIT_SLOTS: i64 = 4;
+/// 解锁前两个招募位所需的通关关卡（0-2）。
+const RECRUIT_UNLOCK_STAGE: &str = "main_00-02";
+/// 解锁第 3 / 第 4 个招募位所需的办公室（HIRE）等级。
+const RECRUIT_SLOT_HIRE_LEVEL: [i64; 2] = [2, 3];
+
+/// 办公室（HIRE）当前等级：取所有 HIRE 房间槽位的最高等级（未建为 0）。
+fn hire_room_level(state: &mut PlayerState) -> i64 {
+    let Some(slots) = state.get(&["building", "roomSlots"]) else {
+        return 0;
+    };
+    let Some(map) = slots.as_object() else {
+        return 0;
+    };
+    map.values()
+        .filter(|slot| slot.get("roomId").and_then(Value::as_str) == Some("HIRE"))
+        .map(|slot| slot.get("level").and_then(Value::as_i64).unwrap_or(0))
+        .max()
+        .unwrap_or(0)
+}
+
+/// 购买招募位（把槽位置为空闲；越界或未满足解锁条件 400）。
+///
+/// 解锁条件来自内容包 `gamedata_const.normalRecruitLockedString`（4 条，与 4 个招募位一一对应）：
+/// 前两个招募位要求通关 0-2（`dungeon.stages[main_00-02].state >= 2`），第 3 / 第 4 个分别要求
+/// 人力办公室 2 / 3 级。`tags` 为 `Some` 表示 WAL 重放（记录值），此时跳过校验直接套用，
+/// 避免重放时建筑等级/关卡状态与记录时刻不一致导致重放失败。
 pub fn buy_recruit_slot(
     state: &mut PlayerState,
     package: &Package,
     slot_id: i64,
     tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
+    if tags.is_none() {
+        check_recruit_slot_unlock(state, slot_id)?;
+    }
     let existing = state
         .object_keys(&["recruit", "normal", "slots"])
         .map(|keys| keys.len() as i64)
@@ -568,6 +599,30 @@ pub fn buy_recruit_slot(
     }
 }
 
+/// 校验招募位是否已解锁（内容包规则：0/1 通关 0-2；2/3 办公室 2/3 级）。
+fn check_recruit_slot_unlock(state: &mut PlayerState, slot_id: i64) -> Result<(), RuleError> {
+    if slot_id >= MAX_RECRUIT_SLOTS {
+        return Err(RuleError::bad_request(format!("招募位已达上限: {slot_id}")));
+    }
+    if slot_id < 2 {
+        let cleared = state
+            .get_i64(&["dungeon", "stages", RECRUIT_UNLOCK_STAGE, "state"])
+            .unwrap_or(0)
+            >= 2;
+        if !cleared {
+            return Err(RuleError::bad_request(format!("通关 0-2 后解锁招募位: {slot_id}")));
+        }
+        return Ok(());
+    }
+    let need = RECRUIT_SLOT_HIRE_LEVEL[(slot_id - 2) as usize];
+    let level = hire_room_level(state);
+    if level < need {
+        return Err(RuleError::bad_request(format!(
+            "人力办公室 {need} 级后解锁招募位: {slot_id}（当前 {level} 级）"
+        )));
+    }
+    Ok(())
+}
 /// 开始招募：写槽位状态并消耗 1 张招聘许可，返回刷新出的 tags。
 pub fn normal_gacha(
     state: &mut PlayerState,
