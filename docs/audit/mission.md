@@ -256,6 +256,16 @@
 - 验证：`tmp/s144/probe.mjs` **54 断言全绿**——真实档 1190 枚零差异（5 枚已达成逐字节不变、`skill_06` 保持 `[[134,200]]`）；删条目重建 5 枚点亮 `[[134,1..100]]`、134<200/300 不建；全员 7 级 317 人一次点亮 06/07 且 kill -9 重启不变；进化 E1 不亮、E2 点亮 `[[1,1]]`；`sixStar` point=7/15 分别点亮对应两枚；无奖励组不推 `medalFinish`。PERF syncData p50 22ms / p95 36ms。
 - 未验证：`GainSixStarGroupPoint` 只读 `point`，不校验 `rewards/state`（官方是否要求领奖未证实）；官方 `val` 是事件时点冻结值，回算会写当前总数（达成状态一致、数值可能超目标）。
 
+### 22) 集成战略静态族勋章 5 模板 28 枚（第一百四十四切片）
+
+- 范围：`Rlv2PassNode` 4 枚（medal_rogue_1..4_02，参数 `[rogue_N, 200]`）、`Rlv2EndingCollect` 6 枚（medal_rogue_1..6_03 与同族，参数 `[主题, 2]`）、`Rlv2CollectRelic` 6 枚（..._07，参数 `[主题, 100]`）、`Rlv2GetTeamReward` 6 枚（..._09，参数 `[主题, 3]`）、`Rlv2BpLevel` 6 枚（medal_rogue_1..4_10 + rogue_3/4_03，参数 `[主题, 65]`）。
+- 数据源：`rlv2.outer.<theme>`——`record.stageCnt`（关卡→通关次数）、`record.endingCnt.<mode>.<endingId>`、`collect.relic.<relicId>.state`、`monthTeam.reward`、`bp.point`（源流堆栈累计点数）。本仓尚无 rlv2 玩法端点写这些分区，本切片属「引擎侧先就绪 + 导入档回算」。
+- 语义：`Rlv2PassNode` 进度 = `stageCnt` 各值合计（重复通关累计；官服 `val` 211/226/201/215 是达成时冻结值，当前合计只更大）；`Rlv2EndingCollect` = NORMAL + MONTH_TEAM 两模式结局 id 去重并集（GetMethod「常规行动或实践者列表/月度小队下」，EASY/CHALLENGE/HARD 不计）；`Rlv2CollectRelic` = `collect.relic` 里 `state==2` 件数；`Rlv2GetTeamReward` = `monthTeam.reward` 键数；`Rlv2BpLevel` = 按 `roguelike_topic_table.Details.<theme>.Milestones[].{Level,TokenNum}` 取 tokenNum ≤ `bp.point` 的最高 Level。
+- 官服对拍锚点：rogue_1..4 的 `bp.reward` 键数 155/170/155/140 与按 `bp.point` 55000/61000/55000/49000 换算出的等级逐枚相等 ⇒ `point` 是累计点数、阈值换算口径正确；20 枚已达成章 `fts>0` 全部冻结、rogue_5/6 八枚在存档无数据。
+- 实现：`crates/dtnext-rules/src/medal_progress.rs`——`Rlv2Theme` 快照 + `load_rlv2`（一次读 `rlv2.outer` 全部主题）+ `rlv2_bp_level` + `evaluate_progress` 五分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 验证：`tmp/s144/probe.mjs` **99 断言全绿**——真实档勋章分区逐字节不变（`JoinGameDays` 随冻结时钟推进，单列断言）、20 枚已达成逐字节一致、rogue_5/6 不建条目、二次同步稳定；零进度整分区不变；半程/恰好达标逐项分界（199/200 节点、NORMAL+MONTH_TEAM 2/3 结局且 EASY/CHALLENGE 不计、state==1 不计 99/100 收藏品、2/3 委托、18600→64 级 / 19000→65 级）；既有条目半程只改 val 不点亮、到目标点亮；kill -9 重启保持；无奖励组不推 `medalFinish`。PERF syncData p50 18-21ms / p95 21-26ms（三次 fresh 复跑）。
+- 未验证：BP 等级不校验 `MaxBpLevel`/赛季上限；`stageCnt` 合计口径未与官服事件流逐笔对拍（只有冻结 val 的兼容性证据）；本仓 rlv2 端点写入分区后需真机回归「进度推进 → 勋章点亮」链路。
+
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。

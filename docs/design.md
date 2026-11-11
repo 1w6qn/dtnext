@@ -1657,6 +1657,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 真实档给了很强的对拍锚点：`troop.chars` 317 人里 `mainSkillLvl>=7` 恰 134，与官服 `medal_growth_skill_06` 的 `val=[[134,200]]` 精确吻合——说明官服写的是「达成时的进度值」且不夹目标，与引擎既有框架一致。验证 54 项断言：真实档 1190 枚零差异、删条目重建 5 枚 `[[134,1..100]]`、全员 7 级点亮 06/07、进化 E1/E2 分界、sixStar point 7/15 分界、kill -9 稳定；syncData 22ms。
 
+> **第一百四十四切片（集成战略静态族勋章 5 模板 28 枚）
+>
+> `docs/research/medal-batch3-feasibility.md` A 档 TOP5 的第 2 项。这批勋章的特殊之处是：数据源（`rlv2.outer`）由尚未实现的 rlv2 玩法端点写入，但引擎侧只需要读现存分区做纯回算——先落地不会制造假进度（分区不在时进度为 0、半程不建条目），导入官服档与将来端点写入后会自动生效。
+>
+> 等级换算是本切片唯一的「非直读」：`bp.point` 只是累计点数，等级要按内容表 `roguelike_topic_table.Details.<theme>.Milestones[].{Level,TokenNum}` 的 tokenNum 阈值求。官服档给了精确 oracle：rogue_1..4 的 `bp.reward` 键数 155/170/155/140 与换算等级逐枚相等，说明 `point` 是累计点数、等级 = 阈值不超过 point 的最高 Level。
+>
+> 结局口径来自 GetMethod 文案（「常规行动或实践者列表/月度小队下」）：只并 `endingCnt.NORMAL` 与 `endingCnt.MONTH_TEAM` 的结局 id 去重，EASY/CHALLENGE/HARD 不计。验证 99 项断言：真实档零差异（20 枚冻结、rogue_5/6 不建）、零进度整分区不变、五个模板各自的半程/恰好达标分界（199/200 节点、2/3 结局、99/100 收藏品、2/3 委托、64/65 级）、既有条目半程只更新 val、kill -9 重启保持；syncData p50 18-21ms。
+
 >> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
 >
 > 参与 P2 勋章调研时发现的真错：`change_buff` 用 `stage_table` 校验 `buffList` 的每个元素，而客户端的 `activatedBuff` 存的是战备 rune id——`VecBreakV2SquadBuffItemModel` 拿到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示，`changeBuffList` 就是写这份列表的端点。也就是说旧实现会把客户端的所有合法请求 400 掉，端点实际不可用。

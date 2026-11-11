@@ -2314,6 +2314,13 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 实现：`crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支——`CharSkillCount` 数 `mainSkillLvl>=need` 的干员数；`CharEvolvePhase` 按 `charId`（不是 `instId`）找任一 `evolvePhase>=need`，进度 1/1；`GainSixStarGroupPoint` 读 `dungeon.sixStar.groups.<group>.point`（分别缺失不建条目）。复用「半程不建条目 / 不夹目标 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。
   - 验证：`tmp/s144/probe.mjs` **54 断言全绿**——真实档 1190 枚零差异、已达成 5 枚逐字节不变、未达成 `skill_06` 保持 `[[134,200]]`；删条目重建 5 枚点亮 `val=[[134,1..100]]`（进度不夹目标）、134<200/300 不建；全员 7 级 317 人点亮 06/07 且 kill -9 重启不变；进化 E1 不亮、E2 点亮 `[[1,1]]`；`sixStar` point=7/15 分别点亮对应两枚；无奖励组不推 `medalFinish`。PERF syncData p50 22ms / p95 36ms。
   - 取舍/未验证：`GainSixStarGroupPoint` 只读 `point`，不校验 `rewards`/`state`（官方是否要求领奖未证实）；官方 `val` 是事件时点冻结值，回算会写当前总数（达成状态一致，数值可能超过目标）。
+- 第一百四十四切片：集成战略静态族勋章 5 模板 28 枚（`Rlv2PassNode` 4 + `Rlv2EndingCollect` 6 + `Rlv2CollectRelic` 6 + `Rlv2GetTeamReward` 6 + `Rlv2BpLevel` 6）。
+  - 动机：勋章盘点（`docs/research/medal-batch3-feasibility.md`）A 档 TOP5 第 2 项。这 5 个模板只读 `rlv2.outer` 现存分区即可回算，零事件、零新增落盘；本仓尚未实现 rlv2 玩法端点，但引擎侧先落地后，导入官服档与将来端点写入的分区都会自动生效。
+  - 数据：28 枚参数均为 `[主题, 目标]`（主题 rogue_1..rogue_6，目标 200/2/100/3/65）。BP 等级需内容表换算：`roguelike_topic_table.Details.<theme>.Milestones[].{Level,TokenNum}`，取 tokenNum ≤ `bp.point` 的最高 Level。硬 oracle：rogue_1..4 的 `bp.reward` 键数恰为 155/170/155/140，与按 `bp.point`(55000/61000/55000/49000) 换算出的等级逐一相等。
+  - 实现：`medal_progress.rs` 新增 `Rlv2Theme` 快照 + `load_rlv2`（`stageCnt` 合计 / `endingCnt` 的 NORMAL+MONTH_TEAM 去重并集 / `collect.relic` 里 state==2 件数 / `monthTeam.reward` 键数 / `bp.point`）+ `rlv2_bp_level` 阈值换算，`evaluate_progress` 五个分支；复用「半程不建条目 / 进度只增不减 / fts>0 冻结」框架；无事件、无 WAL、无契约改动。
+  - 验证：`tmp/s144/probe.mjs` **99 断言全绿**——真实档勋章分区逐字节不变（仅 `JoinGameDays` 随冻结时钟推进，单列断言）、20 枚已达成冻结、rogue_5/6 8 枚不建条目、二次同步稳定；零进度整分区不变；199→200 节点 / 2→3 结局 / 99→100 收藏品 / 2→3 委托 / 64→65 级的逐项分界；既有条目半程只改 val 不点亮、到目标点亮；kill -9 重启保持；无奖励组不推 `medalFinish`。PERF syncData p50 18-21ms / p95 21-26ms（三次 fresh 复跑）。
+  - 取舍/未验证：`Rlv2PassNode` 按 `stageCnt` 合计（重复通关也计），与官服「通过 200 个节点」的累计口径一致（达成时 val 211/226/201/215 是冻结值，当前合计只会更大）；`Rlv2EndingCollect` 只并 NORMAL+MONTH_TEAM（官服 GetMethod「常规行动或实践者/月度小队下」，EASY/CHALLENGE/HARD 不计）；BP 等级不校验 `MaxBpLevel` 上限；本仓尚不写 rlv2 分区，纯导入档/将来端点回算。
+
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
