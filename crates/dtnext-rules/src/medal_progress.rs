@@ -1453,18 +1453,13 @@ fn sandbox_v2_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
     state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme])
 }
 
-/// 生息演算 V2 全部主题分区（跨主题聚合类模板用）；缺失时返回空对象。
-fn sandbox_v2_topics(state: &mut PlayerState) -> Value {
-    state
-        .get(&["sandboxPerm", "template", "SANDBOX_V2"])
-        .unwrap_or_else(|| json!({}))
-}
 
 /// 生息演算 V3（重启锚点）主题分区：`sandboxPerm.template.SANDBOX_V3.<主题>`。
 /// 本仓未实现 sbv 玩法路由，该分区只可能来自导入档；缺失时返回 None（不建勋章条目）。
 fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
     state.get(&["sandboxPerm", "template", "SANDBOX_V3", theme])
 }
+
 /// 单个模板 → 当前进度/目标（进度条类）。返回 None 表示该模板本轮不处理。
 fn evaluate_progress(
     pkg: &Package,
@@ -1708,23 +1703,20 @@ fn evaluate_progress(
             Some((level, target))
         }
         "Sbv2FinishQuest" => {
-            // param = [主题, 主线条件 id]；getMethod 是「完成全部主线剧情」，达成即 1/1，
-            // 因此看 quest.complete（已完成任务 id）是否含该条件 id（兼容任务组前缀 `id_`）。
+            // param = [主题, 主线条件 id]；getMethod 是「完成全部主线剧情」，达成即 1/1。
+            // Sbv2 的 quest.complete 存的是任务行 id（真实官服档 49 项里精确含 mainline3c），
+            // 与参数完全同名，故精确相等即可；不存在 mainline3c_* 族，前缀匹配会放宽口径。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let cond = param.get(1).map(String::as_str).unwrap_or("");
             if theme.is_empty() || cond.is_empty() {
                 return None;
             }
             let topic = sandbox_v2_topic(state, theme)?;
-            let complete = topic
+            let done = topic
                 .get("quest")
                 .and_then(|quest| quest.get("complete"))
-                .and_then(Value::as_array);
-            let done = complete.is_some_and(|list| {
-                list.iter().filter_map(Value::as_str).any(|id| {
-                    id == cond || (id.len() > cond.len() && id.starts_with(cond) && id.as_bytes()[cond.len()] == b'_')
-                })
-            });
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(cond)));
             Some((i64::from(done), 1))
         }
         "Sbv2UnlockCook" => {
@@ -1770,10 +1762,11 @@ fn evaluate_progress(
             Some((i64::from(placed), 1))
         }
         "Sbv2PassRiftLevel" => {
-            // param = [主题, 难度 id]；getMethod 指「完成一次难度等级3的百变陌域探索」。
-            // riftInfo.difficultyLvMax 形如 {"hunt_dungeon_1":7,"random_dungeon_1":7}：键是陌域地图 id、
-            // 值是最高通关难度等级（第一百四十五切片实测 D:/develop/ref/LocalArknights/user.json）。
-            // 参数只给难度等级（difficulty_3），故按「任一陌域地图的最高难度 >= 目标等级」判定。
+            // param = [主题, 难度 id]；getMethod 指「完成一次难度等级 3 的百变陌域探索」。
+            // riftInfo.difficultyLvMax 的键是陌域地图 id、值是最高通关难度等级；内容表
+            // riftDifficultyData.difficulty_3={riftId:"random_dungeon_1",difficultyLevel:3}，
+            // 而 hunt_difficulty_3 属于狩猎陌域（hunt_dungeon_1），与百变陌域不是同一体系。
+            // 故只统计 random_dungeon_* 地图的最高难度，hunt_dungeon_* 不计入。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let difficulty = param.get(1).map(String::as_str).unwrap_or("");
             if theme.is_empty() {
@@ -1789,14 +1782,21 @@ fn evaluate_progress(
                 .and_then(|rift| rift.get("difficultyLvMax"))
                 .and_then(Value::as_object);
             let done = levels.is_some_and(|map| match need {
-                Some(need) => map.values().filter_map(Value::as_i64).any(|level| level >= need),
-                None => !map.is_empty(),
+                Some(need) => map
+                    .iter()
+                    .filter(|(id, _)| id.starts_with("random_dungeon_"))
+                    .filter_map(|(_, level)| level.as_i64())
+                    .any(|level| level >= need),
+                None => map.keys().any(|id| id.starts_with("random_dungeon_")),
             });
             Some((i64::from(done), 1))
         }
         "Sbv2CatchAnimal" => {
-            // param = [主题, 目标只数, 分号分隔的动物 id 清单]；进度 = build.animal 里已捕获的动物
-            // 只数之和（参数清单是 sandbox_1_animal_*，与节点上待捕的 enemy_* 不是同一套 id）。
+            // param = [主题, 目标只数, 分号分隔的动物 id 清单]。已捕获动物有两个落点：
+            // ① main.stage.node[*].animal[].enemy[]——兽栏已放入的猎获动物（官方真实档 1002.json
+            //    HOME 节点含 sandbox_1_animal_7 count=1，且该档 _09 已达成）；
+            // ② build.animal——背包里的动物道具库存（同上真实档 6 键值全 0）。
+            // 官方没有「累计捕捉数」字段，两者之和只是下界；点亮门槛 1 时足够。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -1809,15 +1809,40 @@ fn evaluate_progress(
                 .split(";")
                 .filter(|id| !id.is_empty())
                 .collect();
+            let in_wanted = |id: &str| wanted.is_empty() || wanted.contains(&id);
             let topic = sandbox_v2_topic(state, theme)?;
             let mut caught = 0i64;
+            if let Some(nodes) = topic
+                .get("main")
+                .and_then(|main| main.get("stage"))
+                .and_then(|stage| stage.get("node"))
+                .and_then(Value::as_object)
+            {
+                for node in nodes.values() {
+                    let Some(animals) = node.get("animal").and_then(Value::as_array) else {
+                        continue;
+                    };
+                    for animal in animals {
+                        let Some(enemies) = animal.get("enemy").and_then(Value::as_array) else {
+                            continue;
+                        };
+                        for enemy in enemies {
+                            let id = enemy.get("id").and_then(Value::as_str).unwrap_or("");
+                            if !in_wanted(id) {
+                                continue;
+                            }
+                            caught += enemy.get("count").and_then(Value::as_i64).unwrap_or(0);
+                        }
+                    }
+                }
+            }
             if let Some(book) = topic
                 .get("build")
                 .and_then(|build| build.get("animal"))
                 .and_then(Value::as_object)
             {
                 for (id, count) in book {
-                    if !wanted.is_empty() && !wanted.contains(&id.as_str()) {
+                    if !in_wanted(id) {
                         continue;
                     }
                     caught += count.as_i64().unwrap_or(0);
@@ -1842,42 +1867,40 @@ fn evaluate_progress(
             Some((count, target))
         }
         "Sbv2SurviveDays" => {
-            // param = [主题, 模式, 天数]；getMethod 是「单局险途测试演算生存 6 日」，
-            // 模式为 challenge 时只统计 status.isChallenge 的局，跨主题取最长存活 main.game.day。
+            // param = [主题, 模式, 天数]；getMethod 是「单局险途测试演算生存 6 日」。
+            // 险途最佳天数在 challenge.best.day（客户端 History.day；官方伪档 99999、真实档无
+            // 险途记录时为 null）；当前进行中的险途局才读 main.game.day。
+            // summary.SANDBOX_V2.<主题>.day/inChallenge 只是镜像，不作主来源。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let mode = param.get(1).map(String::as_str).unwrap_or("");
             let target = param_num(param, 2, 0);
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topics = sandbox_v2_topics(state);
-            let mut best = 0i64;
-            let mut matched = false;
-            if let Some(topics) = topics.as_object() {
-                for topic in topics.values() {
-                    if mode == "challenge"
-                        && topic
-                            .get("status")
-                            .and_then(|status| status.get("isChallenge"))
-                            .and_then(Value::as_bool)
-                            != Some(true)
-                    {
-                        continue;
-                    }
-                    matched = true;
-                    let day = topic
-                        .get("main")
-                        .and_then(|main| main.get("game"))
-                        .and_then(|game| game.get("day"))
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0);
-                    best = best.max(day);
-                }
-            }
-            if !matched {
-                return None;
-            }
-            Some((best, target))
+            let topic = sandbox_v2_topic(state, theme)?;
+            let history_best = topic
+                .get("challenge")
+                .and_then(|challenge| challenge.get("best"))
+                .and_then(|best| best.get("day"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let running = if mode == "challenge"
+                && topic
+                    .get("status")
+                    .and_then(|status| status.get("isChallenge"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            {
+                topic
+                    .get("main")
+                    .and_then(|main| main.get("game"))
+                    .and_then(|game| game.get("day"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            Some((history_best.max(running), target))
         }
         "Sbv2KillBoss" => {
             // param = [主题, 首领数]；进度 = base.bossKill 的长度（使生命值归零的无主地区块数）。
@@ -1918,20 +1941,42 @@ fn evaluate_progress(
             Some((level.max(0), target))
         }
         "Sbv3QuestFinish" => {
-            // param = [主题, 主线终点任务 id]；quest.complete 含该任务即视为完成全部主线
-            // （Sbv3 主线任务 id 形如 mainline4_7，见内容表 sandbox_perm_table 的 questId）。
+            // param = [主题, 主线终点任务 id]；getMethod 是「完成全部主线剧情」。
+            // Sbv3 的 quest.complete 存的是 questLine id（客户端默认档为 mainline1..4），不是任务 id；
+            // 内容表 sandbox_perm_table 的 questData[<任务 id>].questLine 给出映射（如
+            // mainline4_7.questLine=mainline4）。本仓数据层暂无字典嵌套读取器，故用「任务 id 去掉
+            // 末段数字得 line id」的等价推导；同时也接受服务端直接写入任务 id 的形态，并兼容
+            // pending 中该任务 state>=1（COMPLETED）的中间态。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let quest = param.get(1).map(String::as_str).unwrap_or("");
-            if theme.is_empty() {
+            if theme.is_empty() || quest.is_empty() {
                 return None;
             }
+            let line = quest
+                .rsplit_once('_')
+                .filter(|(_, tail)| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
+                .map(|(line, _)| line)
+                .unwrap_or(quest);
             let topic = sandbox_v3_topic(state, theme)?;
-            let done = topic
-                .get("quest")
-                .and_then(|quest| quest.get("complete"))
+            let group = topic.get("quest");
+            let complete_done = group
+                .and_then(|group| group.get("complete"))
                 .and_then(Value::as_array)
-                .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(quest)));
-            Some((i64::from(done), 1))
+                .is_some_and(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .any(|id| id == quest || id == line)
+                });
+            let pending_done = group
+                .and_then(|group| group.get("pending"))
+                .and_then(Value::as_array)
+                .is_some_and(|list| {
+                    list.iter().any(|item| {
+                        item.get("id").and_then(Value::as_str) == Some(quest)
+                            && item.get("state").and_then(Value::as_i64).unwrap_or(0) >= 1
+                    })
+                });
+            Some((i64::from(complete_done || pending_done), 1))
         }
         "Sbv3GainCookbook" => {
             // param = [主题, 食谱数]；进度 = inventory.cookbook 的长度（已解锁食谱）。
@@ -1962,6 +2007,37 @@ fn evaluate_progress(
                 .and_then(|base| base.get("debris"))
                 .and_then(Value::as_array)
                 .map(|list| list.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
+        }
+        "Sbv3DeployBuilding" => {
+            // param = [主题, 建筑类型, 数量]；getMethod「累计部署 3 个装饰建筑」。
+            // base.building 的键是已摆放建筑的 itemId（值是该建筑的坐标/朝向列表）；
+            // 官方类型来自内容表 baseTrapData[].trapType（DECORATION=5，客户端
+            // SandboxV3BaseTrapType.DECORATION）。本仓数据层暂无内容包嵌套字典读取器，
+            // 故按内容表现有命名约定「装饰建筑 itemId 以 <主题>_building_base_decoration
+            // 开头」判定；未知类型一律不处理（fail-closed，避免误判）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let kind = param.get(1).map(String::as_str).unwrap_or("");
+            let target = param_num(param, 2, 0);
+            if theme.is_empty() || target <= 0 || kind != "DECORATION" {
+                return None;
+            }
+            let prefix = format!("{theme}_building_base_decoration");
+            let topic = sandbox_v3_topic(state, theme)?;
+            let count = topic
+                .get("base")
+                .and_then(|base| base.get("building"))
+                .and_then(Value::as_object)
+                .map(|building| {
+                    let mut hits = 0i64;
+                    for id in building.keys() {
+                        if id.starts_with(&prefix) {
+                            hits += 1;
+                        }
+                    }
+                    hits
+                })
                 .unwrap_or(0);
             Some((count, target))
         }
