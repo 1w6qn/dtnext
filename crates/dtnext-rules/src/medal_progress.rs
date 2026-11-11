@@ -1623,6 +1623,93 @@ fn evaluate_progress(
             };
             Some((total_fee, target))
         }
+        "ActivityUnlockSiracusaArea" => {
+            // param = [分号分隔的区域 id 清单, 目标数量]；`siracusaMap.area` 里值 > 0 的区域
+            // 视为已解锁（真实档 9/9，与官服 val=[[9,9]] 零差异）。
+            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() {
+                return None;
+            }
+            let target = match param_num(param, 1, 0) {
+                value if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            let Some(Value::Object(area)) = state.get(&["siracusaMap", "area"]) else {
+                return None;
+            };
+            let progress = wanted
+                .iter()
+                .filter(|id| area.get(id.as_str()).and_then(Value::as_i64).unwrap_or(0) > 0)
+                .count() as i64;
+            Some((progress, target))
+        }
+        "ActivityLikeOperaComment" => {
+            // param = [目标点赞数]；进度 = `siracusaMap.opera.like` 的键数（真实档 10/10）。
+            let target = param_num(param, 0, 0);
+            if target <= 0 {
+                return None;
+            }
+            let Some(Value::Object(like)) = state.get(&["siracusaMap", "opera", "like"]) else {
+                return None;
+            };
+            Some((like.len() as i64, target))
+        }
+        "ActivityTechTreeActive" => {
+            // param = [分号分隔的 tech 组件清单, 目标数量]；`deepSea.techTrees` 已激活的组件求交。
+            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() {
+                return None;
+            }
+            let target = match param_num(param, 1, 0) {
+                value if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            let Some(Value::Object(trees)) = state.get(&["deepSea", "techTrees"]) else {
+                return None;
+            };
+            let progress = wanted.iter().filter(|id| trees.contains_key(id.as_str())).count() as i64;
+            Some((progress, target))
+        }
+        "ActivityTreasureGain" => {
+            // param = [分号分隔的宝箱 id 清单（带 `_rep` 后缀）, 目标数量]；`deepSea.treasures`
+            // 的键是去掉 `_rep` 的基名（真实档 42 键 → 36 个基名，与 val=[[36,36]] 零差异）。
+            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() {
+                return None;
+            }
+            let target = match param_num(param, 1, 0) {
+                value if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            let Some(Value::Object(treasures)) = state.get(&["deepSea", "treasures"]) else {
+                return None;
+            };
+            let progress = wanted
+                .iter()
+                .filter(|id| {
+                    let base = id.strip_suffix("_rep").unwrap_or(id.as_str());
+                    treasures.contains_key(base)
+                })
+                .count() as i64;
+            Some((progress, target))
+        }
+        "CharmUnlock" => {
+            // param = [分号分隔的标志物 id 清单, 目标数量]；`charm.charms` 已收集标志物求交
+            // （真实档 48/48，与 val=[[48,48]] 零差异）。
+            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() {
+                return None;
+            }
+            let target = match param_num(param, 1, 0) {
+                value if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            let Some(Value::Object(charms)) = state.get(&["charm", "charms"]) else {
+                return None;
+            };
+            let progress = wanted.iter().filter(|id| charms.contains_key(id.as_str())).count() as i64;
+            Some((progress, target))
+        }
         _ => None,
     }
 }
