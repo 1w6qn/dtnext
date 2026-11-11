@@ -2270,6 +2270,12 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 实现：全部落在 `crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支（约 100 行），复用既有「进度只增不减 / 不夹目标 / 半程不建条目 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。
   - 验证：`tmp/s135/probe.mjs` **50 断言全绿**——A 真实档 6 枚（含两枚未达成的 `act*break_055`）逐字节不变、勋章总数不变、二次同步稳定；B 自走车 18 件半程不建条目 → 21 件点亮 `[[21,20]]` → 34 件一次点亮两枚；C 角色卡片 7 人点亮第一枚 `[[7,7]]`、10 人第二枚 `[[10,10]]`、缺 `card` 分区不 panic；D 核心突破 5/12 半程不建条目、12/12 截止前点亮 `[[12,12]]`、截止后不再建；E kill -9 重启结果保持、stderr 空；G 已有半程条目按新进度更新且未达标不补 `fts`；H 截止时间边界（`now==deadline` 生效、`+1` 不生效）。PERF syncData p50 39.18 / p95 66.11ms（机器负载波动，功能无额外全表扫描）。
   - 取舍/未验证：`ActivityFinishCharCardTask` 与 `GainCarAccessories` 的官服 val 是事件时点冻结值，回算在新档上会写入「当前总数」（超过目标），与官服 val 形状有差异但达成状态一致（真实档因 `fts>0` 冻结而零差异）；`ActVecBreakV2PassStageBeforeTime` 的截止时间不可验真（存档无首通时间戳），截止后一律不点亮属保守口径。
+- 第一百三十六切片：/activity/vecBreakV2/changeBuffList 校验对象修正（关卡 id → 战备 rune id）。
+  - 动机：参与 P2 勋章调研时发现一处**真错**——`change_buff` 把 `buffList` 的每个元素当关卡 id 用 `stage_table` 校验（`vec_break.rs` 旧实现），而客户端 `activatedBuff` 的元素是 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 的 **rune id**（`VecBreakV2SquadBuffItemModel` 按 `battleBuffDict` 反查展示），`changeBuffList` 正是写这份列表的端点 ⇒ 客户端发合法 rune id 会被我们 400，端点实际不可用。
+  - 数据：三个赛季的 `BattleBuffDict` 各有 16 个 rune（`act3break_rune01..16`、`act2break_rune01..16`、`act1break_rune01..16`），与 `unlockParam` 里 `act3break_rune01..08` 是同一套 id。
+  - 实现：`crates/dtnext-rules/src/vec_break.rs` 新增 `season_buff_ids`（`season_detail` → `BattleBuffDict` 键）与常量 `BATTLE_BUFF_FIELD`；`change_buff` 改为按赛季 rune 集合逐项校验（错误文案「未知战备补给: …」），整表覆盖语义、WAL op207、契约均不变。
+  - 验证：`tmp/s136/probe.mjs` **22 断言全绿**——A rune01/02 落档、整表覆盖、空列表清空；B 未知 rune/关卡 id/未知活动/部分非法整体拒绝均 400 且不改档；C 旧赛季 rune 合法、跨赛季 rune 拒绝；D kill -9 后 WAL 重放保持、两次启动 stderr 空；E snapshot>0 快照模式也保持；PERF changeBuffList p50 0.38 / p95 0.77ms。
+  - 取舍：不做法「同时接受关卡 id」的兼容分支——旧行为是错的那一侧；`defend_finish` 首通把 stage_id push 进 `activatedBuff` 的旧建模（参考实现同错）本轮未动，已记入审计 WEAK 待单独裁决。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

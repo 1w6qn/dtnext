@@ -8,7 +8,7 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| battle（战斗/关卡/危机/活动） | 76 | 37 | 27 | 4 | 1 | 7 |
+| battle（战斗/关卡/危机/活动） | 76 | 38 | 26 | 4 | 1 | 7 |
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
@@ -16,7 +16,7 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **167** | **88** | **24** | **15** | **14** |
+| **合计** | **308** | **168** | **87** | **24** | **15** | **14** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -584,6 +584,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 口径裁决：两族官服 val 是**事件时点冻结值**（`[[7,7]]`/`[[10,10]]`、`[[20,20]]`/`[[30,30]]`），静态计数为 10/34，说明官方在达成瞬间写值冻结；本仓只有快照，口径定为「保证达成判定正确、不复刻事件时点数值」，真实档靠 `fts>0` 冻结实现零差异。`ActivityFinishCharCardTask` 用「所有 taskRing.state==3」而非 task.state==2（后者只得 7，与第二枚矛盾）。`ActVecBreakV2PassStageBeforeTime` 目标位 = 12 关清单长度，`now > deadline` 直接不处理。
 - 验证：`tmp/s135/probe.mjs` **50 断言全绿**（真实档 6 枚零差异 / 三模板半程→达标→幂等 / 已有半程条目更新 / 缺分区不 panic / 截止边界 / kill -9 保持）；PERF syncData p50 39.18 / p95 66.11ms。
 - 引擎模板 71 → **74**、覆盖 1447 → **1453 枚（86.5%）**；判定计数不变（medal 面仍 8/0/0/0/0，总览 308 = 167/88/24/15/14，未覆盖 0）。
+## 四之五十四、第一百三十六切片（`/activity/vecBreakV2/changeBuffList` 校验对象修正）
+
+- 审计面：battle 面 `activity` 组的 `changeBuffList`（原判定 WEAK「写激活 buff（未深挖）」）。参与 P2 勋章调研时发现这是一处**真错**：旧实现按 `stage_table` 关卡 id 校验 `buffList`，而客户端 `activatedBuff` 的元素是战备 rune id（`VecBreakV2SquadBuffItemModel` 按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查），`changeBuffList` 正是写这份列表的端点 ⇒ 客户端所有合法请求都会被 400。
+- 证据：三赛季 `BattleBuffDict` 各 16 个 rune（`actNbreak_rune01..16`），与 `act3break_055` 勋章参数 `act3break_rune01..08` 同一套 id；契约 wire `{activityId, buffList}` 未变。
+- 修法：`vec_break.rs` 新增 `season_buff_ids`（`season_detail` → `BattleBuffDict` 键）+ 常量 `BATTLE_BUFF_FIELD`；`change_buff` 改按本赛季 rune 集合逐项校验（「未知战备补给: …」），整表覆盖语义、WAL op207、契约均不变。不做法「同时接受关卡 id」的兼容分支——旧行为是错的那一侧。
+- 验证：`tmp/s136/probe.mjs` **22 断言全绿**（落档/整表覆盖/空列表清空/未知 rune、关卡 id、未知活动、部分非法整体拒绝且不改档/旧赛季合法跨赛季拒绝/kill -9 WAL 重放/快照模式/stderr 空）；PERF changeBuffList p50 0.38 / p95 0.77ms。
+- 计数：battle `37/27/4/1/7` → **38/26/4/1/7**；总览合计 **308 = 168/87/24/15/14**（OK+1、WEAK−1）。未动项：`defend_finish` 首通仍把 `stage_id` push 进 `activatedBuff`（旧建模，参考实现同错），记 WEAK 待单独裁决。
+- 附带研究结论（[medal-p2 调研](../research/activity-medal-implementation.md)）：`ActivityHoldTaichi`（`medal_activity_16d5_02`）**无法用现有战报实现**——`charStats` 无坐标/地块，晦明之印是关卡 tile（`stage_table.TileInfo`），布局只在 level AB 资源；`ActVecBreakV2PassStageWithBuff`（`act3break_055`）可做但需在 `offense_start` marker 快照 `activatedBuff` 并写 dnExt，留待下一轮。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

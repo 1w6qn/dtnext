@@ -1605,7 +1605,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
-> **第一百三十五切片（活动/沙盒勋章 P2 三模板：角色卡片 / 自走车装备 / 核心突破限时）
+> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
+>
+> 参与 P2 勋章调研时发现的真错：`change_buff` 用 `stage_table` 校验 `buffList` 的每个元素，而客户端的 `activatedBuff` 存的是战备 rune id——`VecBreakV2SquadBuffItemModel` 拿到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示，`changeBuffList` 就是写这份列表的端点。也就是说旧实现会把客户端的所有合法请求 400 掉，端点实际不可用。
+>
+> 数据侧三个赛季的 `BattleBuffDict` 各有 16 个 rune（`actNbreak_rune01..16`），与活动勋章 `unlockParam` 里的 `act3break_rune01..08` 同一套 id；实现改为按赛季 rune 集合逐项校验（`season_buff_ids`），整表覆盖、WAL op207 与契约保持不变。旧口径「同时兼容关卡 id」不做——错的是旧的那一侧。
+>
+> 验证 22 项断言：合法 rune 落档与整表覆盖、空列表清空、未知 rune / 关卡 id / 未知活动 / 部分非法整体拒绝（400 且不改档）、旧赛季 rune 合法而跨赛季 rune 拒绝、kill -9 WAL 重放与快照模式均保持；延迟 p50 0.38ms。`defend_finish` 首通把 stage_id 写进 `activatedBuff` 的旧建模本轮未动（审计记 WEAK，待单独裁决）。
+>> **第一百三十五切片（活动/沙盒勋章 P2 三模板：角色卡片 / 自走车装备 / 核心突破限时）
 >
 > 活动勋章余下的「可回算但口径要裁决」的三模板（6 枚）在本轮落地。共同特征是**官服 val 是事件时点冻结值**：`ActivityFinishCharCardTask` 官服两枚 `[[7,7]]`/`[[10,10]]`、`GainCarAccessories` 两枚 `[[20,20]]`/`[[30,30]]`，而当前存档里的静态计数分别是 10 与 34——说明官方是在「第 7/第 10 名角色完成」「收集到第 20/30 件」的瞬间写值并冻结。本仓只有当前快照，回算只能给出「现在的总数」，因此口径定为：**保证达成判定正确，不追求复刻事件时点数值**；真实档这两族全部 `fts>0`，引擎的「已达成不再改写 val」正好让真实档零差异。
 >
