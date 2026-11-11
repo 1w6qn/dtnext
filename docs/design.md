@@ -1605,7 +1605,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
-> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
+> **第一百三十九切片（/gacha/buyRecruitSlot 招募位解锁条件：0-2 通关 + 办公室 2/3 级，上限 4）
+>
+> 内容包 `gamedata_const.normalRecruitLockedString` 给出四条解锁文案，恰好对应四个招募位：`通关0-2后解锁` ×2、`人力办公室2级后解锁`、`人力办公室3级后解锁`。这既证明「招募位上限 4、受办公室等级约束」是数据驱动，也证明扩展招募位不收费（审计原判「不扣费」不成立为缺陷）。
+>
+> 实现：`recruit.rs` 新增 `MAX_RECRUIT_SLOTS=4`、`RECRUIT_UNLOCK_STAGE="main_00-02"`、`RECRUIT_SLOT_HIRE_LEVEL=[2,3]` 与 `hire_room_level`（取 `building.roomSlots` 中 `roomId=="HIRE"` 的最高 `level`）；live 路径校验越界 → 400、0/1 槽要求 `dungeon.stages[main_00-02].state>=2`、2/3 槽要求办公室等级，原有「槽位必须连续」保留。WAL 重放路径（`tags` 携带记录值）跳过新校验——重放时建筑等级与关卡状态可能已与记录时刻不同，校验会误伤重放。
+>
+> 验证 78 项断言：真实档四槽全可买；0-2 未通关、无办公室、越界、乱序、负数/缺字段全部拒绝；办公室 2/3 级逐级放开；kill -9 重放与快照模式保持；延迟 p50 0.72ms。
+>> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
 >
 > 参与 P2 勋章调研时发现的真错：`change_buff` 用 `stage_table` 校验 `buffList` 的每个元素，而客户端的 `activatedBuff` 存的是战备 rune id——`VecBreakV2SquadBuffItemModel` 拿到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示，`changeBuffList` 就是写这份列表的端点。也就是说旧实现会把客户端的所有合法请求 400 掉，端点实际不可用。
 >

@@ -9,14 +9,14 @@
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
 | battle（战斗/关卡/危机/活动） | 76 | 38 | 26 | 4 | 1 | 7 |
-| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 29 | 16 | 9 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **168** | **87** | **24** | **15** | **14** |
+| **合计** | **308** | **169** | **87** | **23** | **15** | **14** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -592,6 +592,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s136/probe.mjs` **22 断言全绿**（落档/整表覆盖/空列表清空/未知 rune、关卡 id、未知活动、部分非法整体拒绝且不改档/旧赛季合法跨赛季拒绝/kill -9 WAL 重放/快照模式/stderr 空）；PERF changeBuffList p50 0.38 / p95 0.77ms。
 - 计数：battle `37/27/4/1/7` → **38/26/4/1/7**；总览合计 **308 = 168/87/24/15/14**（OK+1、WEAK−1）。未动项：`defend_finish` 首通仍把 `stage_id` push 进 `activatedBuff`（旧建模，参考实现同错），记 WEAK 待单独裁决。
 - 附带研究结论（[medal-p2 调研](../research/activity-medal-implementation.md)）：`ActivityHoldTaichi`（`medal_activity_16d5_02`）**无法用现有战报实现**——`charStats` 无坐标/地块，晦明之印是关卡 tile（`stage_table.TileInfo`），布局只在 level AB 资源；`ActVecBreakV2PassStageWithBuff`（`act3break_055`）可做但需在 `offense_start` marker 快照 `activatedBuff` 并写 dnExt，留待下一轮。
+## 四之五十五、第一百三十九切片（`/gacha/buyRecruitSlot` 招募位解锁条件）
+
+- 审计面：economy 面 D6（原判定 DEV「不受办公室等级约束、可无限扩建」）。
+- 证据：内容包 `gamedata_const.normalRecruitLockedString` 恰好 4 条——`["通关0-2后解锁","通关0-2后解锁","人力办公室2级后解锁","人力办公室3级后解锁"]`，与 4 个招募位一一对应：上限 4；前两槽靠通关 `main_00-02` 解锁；第 3/4 槽分别靠办公室（`HIRE`）2/3 级。同时说明**扩展招募位不收费**，原判「不扣费」不成立为缺陷。
+- 修法：`recruit.rs` 新增 `MAX_RECRUIT_SLOTS=4`、`RECRUIT_UNLOCK_STAGE="main_00-02"`、`RECRUIT_SLOT_HIRE_LEVEL=[2,3]` 与 `hire_room_level`（取 `building.roomSlots[*].roomId=="HIRE"` 的最高 `level`）；`buy_recruit_slot` 在 `tags.is_none()`（live）时走 `check_recruit_slot_unlock`：越界 → 400「招募位已达上限」，0/1 要求 `dungeon.stages[main_00-02].state>=2`，2/3 要求办公室等级达标；原有「槽位必须连续」校验保留。WAL 重放（`tags` 为 `Some`）跳过新校验，避免重放时建筑等级/关卡状态与记录时刻不一致导致重放失败。
+- 验证：`tmp/s139/probe.mjs` **78 断言全绿**（真实官服档 4 槽全部可买 / 0-2 未通关拒前两槽 / 无办公室拒后两槽 / 办公室 2 级放开第 3 槽、3 级放开第 4 槽 / 乱序与越界拒且不建槽 / 缺 `slotId`、负数 400 / kill -9 WAL 重放与 200ms 快照模式均保持 / stderr 空）；PERF buyRecruitSlot p50 0.72ms / p95 4.07ms。
+- 计数：economy `28/16/10/9/3` → **29/16/9/9/3**；总览合计 **308 = 169/87/23/15/14**（OK+1、DEV−1）。
+
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

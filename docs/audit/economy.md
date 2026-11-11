@@ -5,7 +5,7 @@
 
 ## 摘要
 
-- 结论：**OK 28 / WEAK 16 / DEV 10 / BUG 9 / MISSING 3**（合计 66；第一百零三/一百零四切片修 D1/D2 后按表逐行重算，表头此前未更新）。
+- 结论：**OK 29 / WEAK 16 / DEV 9 / BUG 9 / MISSING 3**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6 后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
   抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
@@ -46,7 +46,7 @@ TOP 10 需要修的问题（按严重度）：
 | /gacha/cancelNormalGacha | 参考实现 | recruit.rs:536-545 | OK | 清空槽位、重刷 tags；不返还许可（与官服一致，未验证） |
 | /gacha/syncNormalGacha | 参考实现 | recruit.rs:517-533 | OK | state=2 且 realFinishTs<=now → state=3 |
 | /gacha/boostNormalGacha | 官方：消耗 1 个加急许可立即完成 | recruit.rs:599+ | OK | state=2 时置 realFinishTs=now、state=3 并扣 7002 |
-| /gacha/buyRecruitSlot | prts 公开招募：办公室等级决定招募位上限（最多 4） | recruit.rs:548-569 | DEV | 不查办公室等级、不扣费、可按 existing+1 无限扩建（细节 D6） |
+| /gacha/buyRecruitSlot | `gamedata_const.normalRecruitLockedString` 4 条解锁文案 | recruit.rs:548+ | OK | 4 槽上限；前两槽要求通关 0-2、后两槽要求办公室 2/3 级（第一百三十九切片，修前只校验 `slotId<=existing` 可无限扩建） |
 | /gacha/refreshTags | prts 公开招募：办公室联络次数（12h/次，上限 3） | recruit.rs:11,506-514 | OK | 仅 HIRE 房间有干员进驻且剩余次数>0 才刷新 |
 
 ### shop（34）
@@ -195,10 +195,11 @@ TOP 10 需要修的问题（按严重度）：
 - 修法：PoolInfo 加 \`linkage_rule/guarantee_target6_count\`；抽卡时按规则推进 \`gacha.linkage[pool][rule]\`（含 must6/must6Char 命中即发）与 \`gacha.attain[pool].attain6Count\`；
   \`getPoolDetail\` 下发对应字段。先做 120 井（must6/must6Count/must6Char），next5 与 must6Level 待证后再补。
 
-### D6（DEV）：/gacha/buyRecruitSlot 不受办公室等级约束
+### D6（DEV，**第一百三十九切片已修**）：/gacha/buyRecruitSlot 不受办公室等级约束
 - 证据：\`recruit.rs:548-569\` 只校验 \`0<=slotId<=existing\`，缺失槽位按空槽补建，不查 \`building\` 办公室等级、不扣任何资源。
 - 官方：prts「公开招募」——"升级基建办公室，可将招募位上限最多扩展至 4 个"；联络次数上限 3、12h 恢复 1 次。
 - 修法：从 \`building.rooms\`（MEETING/HIRE 房间等级）或内容包 \`building_data\` 取办公室等级→招募位上限；\`slotId>=上限\` → 400。
+- **修复（第一百三十九切片）**：内容包 `gamedata_const.normalRecruitLockedString = ["通关0-2后解锁","通关0-2后解锁","人力办公室2级后解锁","人力办公室3级后解锁"]` 恰好 4 条、与 4 个招募位一一对应 ⇒ 上限 4、前两槽靠通关 0-2 解锁、后两槽靠办公室等级 2/3，且**不收费**（原判「不扣费」不是缺陷，是官服行为）。实现：`recruit.rs` 加 `MAX_RECRUIT_SLOTS=4` / `RECRUIT_UNLOCK_STAGE="main_00-02"` / `RECRUIT_SLOT_HIRE_LEVEL=[2,3]`；`slot_id>=4` → 400，`0/1` 要求 `dungeon.stages[main_00-02].state>=2`，`2/3` 要求 `building.roomSlots[*].roomId=="HIRE"` 的最高 `level>=2/3`（`hire_room_level`）；WAL 重放（`tags` 为 `Some`）跳过校验，避免重放时建筑等级/关卡状态与记录时刻不一致导致重放失败。验证 `tmp/s139/probe.mjs` **78 断言全绿**（真实档四槽全可买 / 0-2 未通关拒 / 无办公室拒后两槽 / 办公室 2·3 级逐级放开 / 乱序与越界拒 / kill -9 重放与快照模式保持 / P50 0.72ms）。
 
 ### M2（MISSING）：GP 礼包目录/月卡/等级/自选礼包
 - 证据：\`data/shop/GPGoodList.json\` 只有 weeklyGroup 4 / monthlyGroup 4 / oneTimeGP 4，\`monthlySub/levelGP/chooseGroup\` 均 0；

@@ -2276,6 +2276,11 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 实现：`crates/dtnext-rules/src/vec_break.rs` 新增 `season_buff_ids`（`season_detail` → `BattleBuffDict` 键）与常量 `BATTLE_BUFF_FIELD`；`change_buff` 改为按赛季 rune 集合逐项校验（错误文案「未知战备补给: …」），整表覆盖语义、WAL op207、契约均不变。
   - 验证：`tmp/s136/probe.mjs` **22 断言全绿**——A rune01/02 落档、整表覆盖、空列表清空；B 未知 rune/关卡 id/未知活动/部分非法整体拒绝均 400 且不改档；C 旧赛季 rune 合法、跨赛季 rune 拒绝；D kill -9 后 WAL 重放保持、两次启动 stderr 空；E snapshot>0 快照模式也保持；PERF changeBuffList p50 0.38 / p95 0.77ms。
   - 取舍：不做法「同时接受关卡 id」的兼容分支——旧行为是错的那一侧；`defend_finish` 首通把 stage_id push 进 `activatedBuff` 的旧建模（参考实现同错）本轮未动，已记入审计 WEAK 待单独裁决。
+- 第一百三十九切片：`/gacha/buyRecruitSlot` 按内容包解锁文案补招募位条件（0-2 通关 + 办公室 2/3 级，上限 4）。
+  - 动机：economy 审计 D6 记「招募位不受办公室等级约束、可无限扩建」。查内容包找到硬证据：`gamedata_const.normalRecruitLockedString` 恰好 4 条——`["通关0-2后解锁","通关0-2后解锁","人力办公室2级后解锁","人力办公室3级后解锁"]`，与 4 个招募位一一对应，说明上限 4、前两槽靠通关 0-2、后两槽靠办公室等级；同时也说明**扩展招募位不收费**（原判「不扣费」不是缺陷）。
+  - 实现：`crates/dtnext-rules/src/recruit.rs` 新增 `MAX_RECRUIT_SLOTS=4` / `RECRUIT_UNLOCK_STAGE="main_00-02"` / `RECRUIT_SLOT_HIRE_LEVEL=[2,3]` 与 `hire_room_level`（取 `building.roomSlots[*].roomId=="HIRE"` 的最高 `level`）；`buy_recruit_slot` 在 live 路径校验越界、关卡 `state>=2`、办公室等级，原有「槽位必须连续」校验保留，WAL 重放（`tags` 有记录值）跳过新校验避免重放受后续建筑变化影响。
+  - 验证：`tmp/s139/probe.mjs` **78 断言全绿**——真实档 4 槽全可买；0-2 未通关拒前两槽且不建槽；无办公室拒后两槽、办公室 2 级放开第 3 槽、3 级放开第 4 槽；乱序买槽 2 与越界槽 4 拒；缺 `slotId`/负数 400；kill -9 WAL 重放与 200ms 快照模式均保持；stderr 空。PERF buyRecruitSlot p50 0.72 / p95 4.07ms。
+  - 取舍：改编号卡同级「顺序」语义——官服客户端只会按顺序点亮，服务端保留 `slotId<=existing` 的连续性校验，不做跳号。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
