@@ -1695,6 +1695,15 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 验证用「干净 HEAD vs 定稿」双口径：frozen 响应逐字节等价 4/4 PASS；realtime 交错 B/A/A/B 的服务端 CPU/请求 723.6µs → 604.2µs（−16.5%，两对同向），syncData p99 −21%，真实时钟 buildingSync gzip p50 −11.7%。frozen 口径下 BodyCache 命中直接返回缓存字节，对本轮优化不敏感——这既是测量方法问题，也是「先想清楚优化在不在关键路径上」的问题。
 
+> **第一百五十二切片（官服存档全分区对拍：首同步不再洗掉商店购买记录、tower 奖励周期语义按官服口径）
+>
+> 第一百五十一切片把 oracle 换成了官服存档，但只验了 medal 分区。这一轮把对拍面扩大到**全部 60 个存档分区**：同一个官服档 seed 进来，`frozen_time` 设成抓取时刻，跑一次 `/account/syncData` 后与官服文件逐键 deep-diff。修复前 55 个分区逐字节一致（mission/building/troop/inventory 全对），只有 5 个分区 55 条差异——于是问题被精确压到 shop（47 条）与 tower（4 条）两处。
+>
+> shop 的 47 条差异不是语义缺口，而是**我们的轮转逻辑把官服档当成跨月**：`refresh_monthly_shop` 用 `shop.LS.curShopId` 反推存档月份（`N=(year-2019)*12+month-4`），官服档 `lggShdShopnumber90` 被算成 2026-10，于是首同步就清掉了 HS.info 31 条。调研用官方 `getLowGoodList` 抓包（2026-11-08 返回 `number91`、`shopEndTime=2026-12-01 03:59:59+08`）证明：编号是服务端**在列表请求时**按当前时间生成、syncData/登录不推进，存档 90 只代表该账号 11 月后没开过这个区。修法因此是「删掉反推 + 首见只记基线 + 轮转移到列表端点」，并且把月度重置从「整块清数组」改成「只归零当月商品编号的 progress key」——官服档 HS.info 31 条里有 30 条是 `count=0` 的常驻皮肤结构项（新号模板 `defaultSyncData.json` 就带 HS/CLASSIC 各 29 条），整块清空等于洗掉玩家的常驻购买记录。
+>
+> tower 的 4 条差异暴露的是三个方向相反的错误：`period.items` 官方是**本周期已入库累计数**（参考实现 `tower.py` `items += reward`、客户端 `ZoneHomeClimbTowerToDoModel` 用 items/limit 画进度条），我们当成剩余额度还在周期开始预置 60/24；`cur` 是 0 基，且锚点是赛季内第一个 16 日 04:00 边界（season1 2022-12-15 12:00 与 season7 2024-12-05 10:00 都是中途开赛，直接用 `StartTs` 会多 1，官服两档都是 cur=1）；`outer.squad` 无编队时官方省略字段，我们预建了 `[]`。
+>
+> 验证：全分区差异 55 → 4（只剩 JoinGameDays、pushFlags、status 两条时间驱动），shop 与 tower 分区首同步逐字节一致；`tmp/s152/verify.mjs` 37 断言 + `tmp/s152/verify-tower.mjs` 18 断言覆盖跨月列表轮转、当月 key 归零/旧 key 保留、syncData 只读、真实档导入不丢记录、扫荡累计封顶与满额零发放。教训：**把对拍面从「一个分区」扩到「全部分区」是性价比最高的验证升级**——55 个分区逐字节一致既证明了既有实现，也把剩余差异压缩到可以逐条根因分析的两处；而「读端点不改存档」这类看似保守的设计，一旦带上了时间推断，就会在首同步就产生不可逆的数据删除。
 > **第一百五十一切片（官服存档对拍修正勋章口径：家具集齐主题数、标志物/自走车退出回算、Sbv3 base 不回退 summary）
 >
 > 这一轮换掉了 oracle：前几轮用「真实档零差异」验证，但真实档上相关勋章多为 `fts>0`，引擎直接跳过回算，错误口径完全被冻结掩盖；参考存档的数值又不具备 oracle 资格。用户授权的 checkin 云端账号抓到官服真实存档（971,634B、medal 1204 枚、48 枚已达成）后，验证方式变成「把官服档 seed 进来 → 删掉 `medal` 分区 → 让引擎重算 → 与官服逐枚对比」，5 枚「官服未达成而本仓点亮」的确定性误达成一次暴露。

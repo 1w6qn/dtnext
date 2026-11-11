@@ -735,6 +735,17 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s151/probe.mjs` 28 断言全绿（A 原样导入零差异、B 删分区重算恰少 5 枚、C 半程条目逐字节保留、D 集齐主题数 4）+ `tmp/s151/probe-real.mjs` 5 断言全绿（真实档 1190 枚只剩 JoinGameDays 推进）；build 0 warning、contract 310/348/309/348。
 - 方法论教训：「真实档零差异」对 `fts>0` 冻结章是弱检查，错误口径被冻结完全掩盖；必须用「带真进度的官服档 + 删档重算」暴露确定性误达成。删档实验会连带丢 `dnExt` 计数器基线（18 枚计数器族无法重建），对拍时要区分「实验固有损失」与「回归」。
 
+## 四之七十二、第一百五十二切片（官服存档全分区对拍：首同步不清档 + tower 奖励周期语义）
+
+- 性质：非审计切片（无路由判定变化），审计计数不变 **308 = 175/93/18/9/13**；但首次把对拍面从 medal 扩到**全部 60 个存档分区**，并修掉两处会在首同步产生不可逆数据删除/口径错误的实现。
+- 方法：官服存档（`tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/syncData.json`，971,594B / 60 分区 / 抓取 2026-11-11T17:52:58Z）作 `seed_save`，`frozen_time`=抓取时刻，跑 `/account/syncData` 后逐分区 deep-diff（`tmp/s152/probe.mjs`，配置必须用 `--config` 传入否则会静默用默认 shards/auth_mode）。
+- 结果：修复前 60 分区中 55 个**逐字节一致**（mission/building/troop/inventory 等），仅 5 个分区 55 条差异：medal 1（JoinGameDays 时间）、pushFlags 1、status 2（时间）、shop 47（HS.info 31 被清）、tower 4。修复后**总差异 4 条纯时间驱动**，shop/tower 与官服逐字节一致，二次同步幂等。
+- 根因 A（shop 首同步清档）：`refresh_monthly_shop` 用 `shop.LS.curShopId` 反推存档月份（`N=(year-2019)*12+month-4`），官服 `lggShdShopnumber90` 被判跨月 ⇒ 清 HS.info 31 条。调研 [shop-monthly-rotation-notes.md](docs/research/shop-monthly-rotation-notes.md) 用官方 `getLowGoodList` 抓包（2026-11-08 返回 `number91`、`shopEndTime=2026-12-01 03:59:59+08`）+ 参考实现 `DoctoratePy/server/shop.py:216-320` 证明编号只在列表请求时生成、syncData 不推进，90 是「落后一期」。修法：删反推、首见存档只记基线不清档；轮转移到 `shop_list`（Low/High/Classic/Extra）与购买端点。
+- 根因 B（tower period）：`items` 官方=本周期已入库累计数（`DoctoratePy/server/tower.py:122/507-523`、客户端 `ZoneHomeClimbTowerToDoModel`、PRTS），旧实现当剩余额度并预置 60/24；`cur` 0 基且锚点=赛季内第一个 16 日 04:00 边界（官服 season_12 cur=2、season_1/7 mid-cycle 档 cur=1）；无编队不预建 `outer.squad`。实现改为 `take=min(pending, limit-used)`/`used+=take`/周期 `items={}`/锚点 cur/不写 squad（[tower-period-semantics.md](docs/research/tower-period-semantics.md)）。
+- 附带修正：信用商店首见存档按 `shop.SOCIAL.curShopId=SOCIALYYYYMMDD` 判同日，不再无条件清 `SOCIAL.info`；HS/CLASSIC 月度重置从「整块清数组」改为「只归零当月 progress key（`12*(year-2019)-5+month`）」，常驻皮肤结构项与旧 key 保留。
+- 验证：`tmp/s152/verify.mjs` 37 断言（首同步逐字节、跨月列表轮转与首次列表 delta 形状、当月 AAA90 归零/旧 AAA17·OLD1 保留、syncData 只读、真实档 1.json 保留 LS 14/HS 34/ES 22/CLASSIC 8、kill -9 重启、轮转后 SIGKILL 由 WAL op=212 重放补回）+ `tmp/s152/verify-tower.mjs` 18 断言（period 逐字节、跨期清空、扫荡累计封顶、满额零发放、squad 不预建）；build 0 warning、contract 310/348/309/348。
+- 残留（记 WEAK）：HS 寻访/加急/模组数据块的 `info.count` 归零缺商品级数据；CLASSIC 中坚凭证 ladder 无当月编号规律；tower 旧档「剩余额度」形状的 `items` 会被读成已入库满额（至多等到下一奖励周期）；赛季结束后 termTs/cur 无官服样本。
+
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**
