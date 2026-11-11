@@ -496,6 +496,11 @@ pub fn evolve_char(
     if dest_evolve_phase <= current_phase || dest_evolve_phase < 1 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
+    // 相位必须逐级递进（客户端只发 current+1）：允许直跳会跳过中间相位材料，
+    // 例如 E0 满级直接请求 E2，只付精二 EvolveCost/EvolveGoldCost，白嫖精一。
+    if dest_evolve_phase != current_phase + 1 {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
@@ -635,6 +640,10 @@ pub fn upgrade_char_level_max_use_item(
     let Some(max_level) = phase_max_level(package, &char_id, phase) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
+    // 已满级不应再消耗满级券（客户端不显示入口，但服务端必须幂等拒绝，防白扣道具）。
+    if char_i64(&char, "level").unwrap_or(1) >= max_level {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
     state.inventory_add(item_id, -1)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
