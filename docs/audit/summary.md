@@ -600,6 +600,29 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s139/probe.mjs` **78 断言全绿**（真实官服档 4 槽全部可买 / 0-2 未通关拒前两槽 / 无办公室拒后两槽 / 办公室 2 级放开第 3 槽、3 级放开第 4 槽 / 乱序与越界拒且不建槽 / 缺 `slotId`、负数 400 / kill -9 WAL 重放与 200ms 快照模式均保持 / stderr 空）；PERF buyRecruitSlot p50 0.72ms / p95 4.07ms。
 - 计数：economy `28/16/10/9/3` → **29/16/9/9/3**；总览合计 **308 = 169/87/23/15/14**（OK+1、DEV−1）。
 
+## 四之五十六、第一百三十七切片（危机合约助战勋章 `CrisisUseAssist` 12 + `CrisisV2UseAssist` 5）
+
+- 审计面：medal 面「需战斗事件」的最后一组——危机族 17 枚 `*UseAssist`（参数 `[rune_season_<n>_1 / crisis_v2_season_<n>_1, 目标次数]`）。
+- 数据源突破：客户端 `CrisisV1/V2BattleStartRequest` 继承 `CrisisStartBattleBaseRequest`，含 `squad`/`assistFriend`，而契约只声明 `stageId`/`rune`（V2 `mapId`/`runeSlots`）⇒ 与 V2 battleFinish 同一先例，从 raw body 只读 `assistFriend`（非 null / 非空串），不改契约形状。
+- 实现：`net/server.rs::battle_assist_used`；`crisis.rs` 写进 v1Pending/v2Pending（WAL start payload 带 `usedAssist`）；V1 finish 有 pending 即计数、V2 仅 `completeState>=3` 计数；`medal_progress.rs::record_crisis_assist` 落 `dnExt.medal.counters`（键 `模板|赛季`），evaluate 目标取 `param[1]`，沿用基线 + 只增不减 + `fts>0` 冻结。
+- 验证：`tmp/s137/probe.mjs` **171 断言全绿**（真实档 17 枚逐枚零差异、4 次不亮/5 次点亮/6 次冻结、未用助战不亮、V2 失败战不计数、kill -9 不翻倍、两次 sync 稳定）；PERF syncData avg 16.9ms。
+- 已知偏差（WEAK）：V1 无战报，带助战失败战也 +1（官方条件含通关）；V2 2 星不计；`assistFriend` 未抓真实包。
+- 计数：medal/mission 面判定不变（8/0/0/0/0），总览合计 **308 = 169/87/23/15/14**；引擎模板 74 → 76、覆盖 1453 → 1470 枚。
+
+## 四之五十七、第一百三十八切片（活动勋章 `ActVecBreakV2PassStageWithBuff` 1 枚 + 开战战备快照）
+
+- 语义：12 个核心突破关全部首通，且**首通那一场**携带的战备补给都在允许的 8 个 rune 内（参数 `[门槛, 12 关清单, 目标数, 允许 rune 清单]`）。
+- 难点：客户端 `activatedBuff` 是 `BattleBuffDict` 的 rune id、只保留最新一份，battleStart/finish 都不带列表 ⇒ 开战快照。
+- 实现：`vec_break.rs` 在 `offense_start` 把 `activatedBuff ∩ season_buff_ids` 写进 dnExt marker（顺带过滤 `defend_finish` 注入的 stageId 脏元素），首通（首次 3 星）落逐关快照 `dnExt.vecBreak.medalClear.<stageId>`（永不下发）；`medal_progress.rs` 逐关判 subset；WAL start/finish payload 带 `buffSnapshot`/`firstClear`/`medal_clear_snapshot`，旧 WAL 缺字段不回填。
+- 验证：`tmp/s138/probe.mjs` **54 断言全绿**（真实档首同步零变更、12 关 `[[12,12]]`、重复通关不计数、非法 rune 不可补救、半程不建条目、坏档不 panic、kill -9 重放不翻倍、dnExt 不泄漏、存档脏元素保留）；12 关首通 57ms。
+- 未验证（WEAK）：只信开战快照（战报 buff 口径未证）；「完成」按首次 3 星；旧档不回算；模板不校验活动窗口。
+- 计数：引擎模板 76 → **77**、覆盖 1470 → **1471 枚（87.6%）**；未支持 226 → **208 枚 / 97 模板**；判定计数不变。
+
+## 四之五十八、本轮附带调研（未改代码）：`CrisisTempClearSome` 12 枚判定「不做」
+
+- 结论：忠实实现不可行，且无法从现有端点事件回算。证据见 [mission.md](mission.md) 细节 20：内容包 12 枚只有 `unlockParam=[赛季, "rg1..rg13", "10"]`、无任务条件；官服档 `temporary.challenge.taskList` 只保留最后一天 `dailyTask_N`（rts 与 pointList["8"] 逐秒相等）、12 枚 `fts` 全 -1；2.7.71 客户端已无 V1 协议/UI 入口；Lua/参考实现均无权威实现（DoctorateTs 把 `permanent.normalTask` 当每日任务属错误建模）。
+- 处理：维持跳过；已导入官服档的既有 `val` 由 `fts>0` 冻结，不会回退。
+
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

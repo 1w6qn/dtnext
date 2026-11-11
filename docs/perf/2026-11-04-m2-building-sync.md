@@ -6617,3 +6617,46 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 2. 「不扣费」不是缺陷：审计把「不查等级、不扣费」并列为问题，实际官方扩展招募位本就免费；核实一处后要拆开原判定，不要整条照修。
 3. 重放路径不要重复做「时变校验」：建筑等级/关卡状态在重放时刻可能已变，校验要么基于记录值，要么直接跳过。
 4. 有连续校验就够，不要额外发明编号规则：客户端只会按顺序点亮槽位，服务端保留 `slotId<=existing` 即可。
+
+## 第一百三十七 / 一百三十八切片：危机助战勋章与矢量突破战备快照
+
+### 动机
+
+[]()medal 面「需战斗事件」的最后一组：危机族 `CrisisUseAssist` 12 枚 + `CrisisV2UseAssist` 5 枚，以及活动族 `ActVecBreakV2PassStageWithBuff` 1 枚。前者的数据源是每条危机战斗请求里的 `assistFriend`，后者的数据源是开战瞬间的 `activatedBuff` —— 都不是战报字段，必须在**请求侧**取。
+
+### 数据判据
+
+| 族 | 参数形状（内容包 medal_table） | 计数口径 |
+| --- | --- | --- |
+| `CrisisUseAssist` | `[rune_season_<n>_1, "5"]` | 该赛季危机战斗携带助战且结算成功一次 +1 |
+| `CrisisV2UseAssist` | `[crisis_v2_season_<n>_1, "5"]` | 同上，且 V2 需 3 星（`completeState>=3`） |
+| `ActVecBreakV2PassStageWithBuff` | `[门槛, 12 关清单, 目标数, 允许 rune 清单]` | 12 关各自**首通那场**的 rune 集合 ⊆ 允许清单 |
+
+### 实现
+
+| 位置 | 改动 |
+| --- | --- |
+| `crates/dtnext-net/src/server.rs` | 新增 `fn battle_assist_used(body: &[u8]) -> bool`：raw JSON 只读 `assistFriend`（Null/缺失/空串 → false）；两处 crisis battleStart 收 body |
+| `ShardRequest::CrisisBattleStart/CrisisV2BattleStart` | 各加 `used_assist: bool` |
+| `crates/dtnext-rules/src/crisis.rs` | `v1_battle_start`/`v2_battle_start` 把 `usedAssist` 写进 pending；V1 finish 有 pending 即计数、V2 settle 仅 cleared 计数 |
+| `crates/dtnext-rules/src/medal_progress.rs` | `counter_key` 两个新模板按 `模板|赛季` 分桶；`pub fn record_crisis_assist`；`evaluate_progress` 目标取 `param[1]` |
+| `crates/dtnext-rules/src/vec_break.rs` | `fn buff_snapshot`（`activatedBuff ∩ season_buff_ids` 白名单，滤掉 `defend_finish` 注入的 stageId 脏元素）、`fn record_medal_clear`（每关只写第一条）、`record_medal_clear` 入 `dnExt.vecBreak.medalClear.<stageId>` |
+| `medal_progress.rs` | 新分支 `ActVecBreakV2PassStageWithBuff`：逐关 `stored_medal_clear ⊆ allowed` 才计数 |
+| `crates/dtnext-shard/src/lib.rs` | crisis start 透传 `usedAssist` 并进 WAL；vecBreak start/finish payload 带 `buffSnapshot` / `firstClear` / `medalClearSnapshot`，重放读回 |
+
+### 验证
+
+| 组 | 断言 | 覆盖 |
+| --- | --- | --- |
+| 137 | 171 | 真实档 17 枚逐枚 `{val,fts,rts}` 零差异（4 枚未达成保持 null）；4 次不亮 / 5 次点亮 / 6 次冻结；未用助战不亮；V2 失败战不计数；kill -9 重放不翻倍；两次 sync 稳定 |
+| 138 | 54 | 真实档首同步零变更；12 关全首通 `[[12,12]]`；重复通关不计数；带非法 rune 的第 12 关不点亮且重打不可补救；半程不建条目；坏/缺快照不 panic；dnExt 不泄漏；存档脏元素保留（证明过滤在快照侧） |
+
+延迟：`syncData` 均值 16.9 ms（137 档）／23–28 ms（138 档）；`battleStart` +1 字段无感；12 关连续首通 57 ms。
+
+### 教训
+
+1. **未在契约里声明的继承字段，用 raw body 只读取值**：`assistFriend` 在客户端基类里，契约没写；沿用 V2 battleFinish 先例取一个 bool，比扩契约稳（扩契约会把「客户端可能不发」变成硬失败）。
+2. **「当前值 ≠ 当时的输入」时就要快照**：`activatedBuff` 只保留最新一份，若在 finish 时才读，玩家中途换 buff 就会污染历史首通。
+3. **快照要和白名单求交**：存档里 `activatedBuff` 混着 `defend_finish` 写进去的 stageId，直接当 rune 计数会造出假元素。
+4. **同一模板族的口径可能不同**：V1 没有战报、只能「有 pending 即计数」，V2 有战报星级、必须 3 星；两者写在同一段代码里会互相带错。
+5. **两侧探针都要自清 case 目录**：137 的 171 条断言里有 12 条读真实档，若 case 目录复用上一轮生成的 `state.redb`，真实档断言会被污染成假通过。

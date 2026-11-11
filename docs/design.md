@@ -1605,7 +1605,22 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
-> **第一百三十九切片（/gacha/buyRecruitSlot 招募位解锁条件：0-2 通关 + 办公室 2/3 级，上限 4）
+> **第一百三十七切片（危机合约助战勋章 `CrisisUseAssist` 12 + `CrisisV2UseAssist` 5）
+>
+> 危机战斗此前完全不记录「是否使用助战」，所以 17 枚 `*UseAssist` 章无源。客户端 `CrisisV1/V2BattleStartRequest` 继承 `CrisisStartBattleBaseRequest`（含 `assistFriend`），但契约只声明了 `stageId`/`rune`（V2 为 `mapId`/`runeSlots`）——沿用 V2 battleFinish 的 raw-body 先例，从原始 JSON 只读该继承字段，不改契约形状。
+>
+> 计数落在 `dnExt.medal.counters`（键 `模板|赛季`），勋章引擎按「存档基线 + 计数器」回算，目标取 `param[1]`，已完成冻结。V1 无战报可判通关，只要 pending 存在就计数（与参考实现同口径，属已知偏差）；V2 只在 `completeState>=3` 计数。WAL start payload 带 `usedAssist`，重放可复现、kill -9 不翻倍。
+>
+> 验证 171 项断言：真实官服档 17 枚逐枚零差异、4 次不亮/5 次点亮/6 次冻结、未用助战不亮、V2 失败战不计数、重启稳定；syncData 16.9ms。
+>
+> **第一百三十八切片（活动勋章 `ActVecBreakV2PassStageWithBuff` + 开战战备快照）
+>
+> `act3break_055` 的条件是「12 个核心突破关全部首通，且首通那场携带的战备补给都在允许的 8 个 rune 内」。难点在数据可得性：客户端 `activatedBuff` 存的是 `BattleBuffDict` 的 rune id、只保留最新一份，battleStart/finish 都不带 buff 列表 ⇒ 必须在开战瞬间快照。
+>
+> 实现把 `activatedBuff ∩ BattleBuffDict`（过滤 `defend_finish` 注入的 stageId）写进 `offense_start` 的 dnExt marker，首通（首次 3 星）时落逐关快照 `dnExt.vecBreak.medalClear.<stageId>`（永不下发）；勋章引擎按 `[门槛, 12 关清单, 目标数, 允许 rune 清单]` 逐关判定 subset 并计数。WAL start/finish payload 带 `buffSnapshot`/`firstClear`/`medal_clear_snapshot`，旧 WAL 缺字段时跳过不回填。
+>
+> 验证 54 项断言：12 关全首通 `[[12,12]]`、重复通关不计数、非法 rune 首通不可补救、半程不建条目、坏档不 panic、kill -9 重放补回且不翻倍、存档脏元素保留证明过滤在快照侧；12 关首通 57ms。
+>> **第一百三十九切片（/gacha/buyRecruitSlot 招募位解锁条件：0-2 通关 + 办公室 2/3 级，上限 4）
 >
 > 内容包 `gamedata_const.normalRecruitLockedString` 给出四条解锁文案，恰好对应四个招募位：`通关0-2后解锁` ×2、`人力办公室2级后解锁`、`人力办公室3级后解锁`。这既证明「招募位上限 4、受办公室等级约束」是数据驱动，也证明扩展招募位不收费（审计原判「不扣费」不成立为缺陷）。
 >
