@@ -327,7 +327,7 @@
 - /charRotation/setCurrent
 - /charRotation/updatePreset
 
-## reslock (4)
+## reslock (4) — 已审：2 OK / 2 WEAK（见 [misc.md](misc.md)）
 
 - /reslock/lockConsumable
 - /reslock/lockInventory
@@ -368,7 +368,7 @@
 - /businessCard/editNameCard
 - /businessCard/getOtherPlayerNameCard
 
-## admin (2)
+## admin (2) — 已审：0 OK / 2 WEAK（见 [misc.md](misc.md)）
 
 - /admin/cheat
 - /admin/getVersion
@@ -424,15 +424,15 @@
 
 - /mailCollection/getList
 
-## templateTrap (1)
+## templateTrap (1) — 已审：1 OK（见 [misc.md](misc.md)）
 
 - /templateTrap/setTrapSquad
 
-## performanceStory (1)
+## performanceStory (1) — 已审：1 OK（见 [misc.md](misc.md)）
 
 - /performanceStory/startStory
 
-## survey (1)
+## survey (1) — 已审：0 OK / 1 WEAK（见 [misc.md](misc.md)）
 
 - /survey/startSurvey
 

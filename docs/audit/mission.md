@@ -188,9 +188,25 @@
 
 
 
+### 14) medalFinish 完成事件即时推送（Phase 1：公开招募 2 枚奖励组章，第一百三十一切片）
+
+- 动机：细节 3 / 遗留 3 记录「官服在勋章完成事件瞬间推、本仓在下次 syncData 回算时补推」，toast 迟一拍；Phase 1 按 `docs/research/medal-finish-push-spec.md` §11 先把成本最小的招募族落到完成事件上。
+- 数据：内容包 1679 枚勋章里只有 2 枚同时是「累计型」且带非空 `MedalRewardGroup`——`medal_player_recruitcount_03`（300 次，reward group `default`）与 `_05`（1000 次）。
+- 实现：`medal_progress::settle_event_counter_medals(state, pkg, now, "RecruitCount")` 做**事件内定向结算**——读 `dnExt` 冻结基线 + 计数器，只对 `fts <= 0` 且进度达标的章写 `val=[[progress,target]]`（目标沿用存档已有值）与 `fts=now`，并把新达成 id 落 `pendingFinished`（集齐章事件不能丢）；返回「带奖励组」的 id。`recruit::finish_normal_gacha` 在 `record_recruit` 之后调用，`FinishOutcome` 增 `finished_medals`；shard 组装 `[{"path":"medalFinish","payload":{"idList":[...]}}]` 交给 `finish_normal_gacha_body`。WAL op115 payload 不变（重放确定性重算，`fts>0` 自动跳过、不推）。
+- 契约：`/gacha/finishNormalGacha` 的 `response_layout.fields` 在 `char_get` 后加 `{name:push_message,wire:pushMessage,kind:json,source:compat}`，重新生成后计数不变（310/348/309/348）。
+- 验证：`tmp/slice-medal-push/probe.mjs` **23 断言全绿**——基线 299 的 `_03` 一次招募后 `val=[[300,300]]/fts=冻结时间/rts=-1` 且同响应 push 恰一条；`_05`（基线 999）同理；已全达成、第二次招募、syncData 补推均为空；未同步直接 finish 也能事件内冻结基线；无奖励组章点亮只写状态不推送；真实档招募不改变任何勋章；kill -9 重启后保持、stderr 空。
+- 遗留：Phase 2（12 个 battleFinish 里已有 `outcome.medals` 的 5 个端点加推）以真机抓包为门槛；Phase 3（计数器模板通用定向结算）暂缓；断连丢 toast 不重放（状态已落档，与既有口径一致）。
+
+### 15) 活动/沙盒可回算勋章 5 模板（第一百三十二切片）
+
+- 动机：`docs/research/activity-medal-implementation.md` 把 118 个未支持模板逐个判定为「可回算 6 / 需事件 12 / 无数据源 46」+ 相邻 2 个可回算；先做真实档能零差异对拍的 5 个模板（5 枚）。
+- 数据与语义（`medal_progress.rs::evaluate_progress`）：`ActivityUnlockSiracusaArea` 数 `siracusaMap.area` 值 > 0 的清单区域（9/9）；`ActivityLikeOperaComment` 数 `siracusaMap.opera.like` 键数（10/10）；`ActivityTechTreeActive` 清单求交 `deepSea.techTrees`（5/5）；`ActivityTreasureGain` 参数 36 个全部带 `_rep`，先归一成基名再求交 `deepSea.treasures`（存档 42 键 = 36 基名 + 6 个 `_rep` 变体，36/36）；`CharmUnlock` 求交 `charm.charms`（48/48）。目标位取参数数量，缺省回退清单长度。
+- 验证：`tmp/slice-medal-area/probe.mjs` **55 断言全绿**——真实档 5 枚 `{val,fts,rts}` 逐字节不变 + 勋章键集不增不减；半程档只增不减（5/9、3/10、3/5、30/36、40/48）且不提前点亮；条目缺失但分区已满时按达成补建 `val=[[目标,目标]]`、`fts=冻结时间`；kill -9 重放保持；stderr 空。
+- 未做（有证据地保留）：`ActivityFinishCharCardTask`（按 task state==2 得 7、按 taskRing.state==3 得 10，正好对应两枚官服 val，需口径裁决）、`GainCarAccessories`（回算 34 会超官服事件时点 20/30）、`ActVecBreakV2PassStageBeforeTime`（缺首通时间戳，只能近似）；需事件族 12 模板/20 枚与无数据源 46 模板/81 枚见调研文档 §8 优先级。
+- 引擎模板 56 → **61**，覆盖 1344 → 1349 枚（+集齐章 80 = 1429，85.1%）；审计判定计数不变（medal 面仍 147/80/24/10/14 = 275）。
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
    当前已按内容包数据 + 参考语义实现（ACTIVITY 桶仍保持「按需创建」，官方初始为空，见切片108）。
 2. **活动任务完成度**：兜底领取与参考实现一致，不校验进度（只防重复），即客户端传未完成任务 id 也会发奖。第一百二十九切片已调研（见「细节 0」与 `docs/research/activity-mission-spec.md`）：官方按活动懒维护进度、本仓缺播种与推进通道，收紧领取必须与 Phase 2 一起落地，故暂不动，风险保持。
-3. **medalFinish 推送时机**：第一百一十六切片已补「首次达成」推送，但口径收紧为「只有带 `MedalRewardGroup` 的勋章」（内容包 1679 枚仅 2 枚）；且官服在完成事件瞬间推、本仓在下次 `syncData` 回算时补推，battleFinish 路径不推，时机差未真机对照。
+3. **medalFinish 推送时机**：第一百一十六切片已补「首次达成」推送，但口径收紧为「只有带 `MedalRewardGroup` 的勋章」（内容包 1679 枚仅 2 枚）；**第一百三十一切片**已把公开招募族改为「完成事件同响应推送」（见「细节 14」），其余 7 个无达成数据的 battleFinish 端点仍不推（Phase 2 待真机抓包确认），断连丢 toast 不重放。
 4. `/medal/setCustomData` 的 index 校验（1..999 数字串）严于参考实现（直接存）；客户端正常只发已存在索引，未见反例。

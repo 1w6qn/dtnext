@@ -2242,6 +2242,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 - 第一百三十切片：medalFinish 事件时机与推送信封可行性（只做调研，不落代码）。
   - 结论：`pushMessage` 是 `PlayerDeltaResponse`/`PlayerInitResponse` 基类字段，12 个 battleFinish 与 `FinishNormalGacha`/`BuildingSettle*`/`CheckIn`/`UpgradeChar|Skill`/`GetRewardMedal` 的真实响应类都支持；生成器加 `{name:push_message,wire:pushMessage,kind:json,source:compat}` 即可，无需改生成器；当前 310 端点里只有 `/medal/rewardMedal`、`/charBuild/addonStory/unlock` 声明 push，`syncData` 是手工拼。
   - 官方口径无一手抓包、来源互相冲突（Lua 只对 rewardPending 推，Express 额外推集齐章），因此本轮不实现；`docs/research/medal-finish-push-spec.md` §11 已固化 Phase1 实现清单（2 枚招募奖励组章在 `/gacha/finishNormalGacha` 即时推，契约 1 字段 + 1 调用点 + 定向结算 RecruitCount），下一轮按清单执行。
+- 第一百三十一切片：medalFinish 完成事件即时推送（Phase 1：公开招募 2 枚奖励组章）。
+  - 动机：第一百一十六切片把「首次达成推 medalFinish」的通道做出来了，但只在下次 `syncData` 回算时补推（toast 迟一拍），遗留清单要求按事件时机推送。`docs/research/medal-finish-push-spec.md` 已确认信封可行（`pushMessage` 是响应基类字段、生成器零改动），本轮落 Phase 1。
+  - 对象：内容包 1679 枚里只有 2 枚同时是累计型且带非空 `MedalRewardGroup`——`medal_player_recruitcount_03`（300 次）/`_05`（1000 次），事件端点 `/gacha/finishNormalGacha`。
+  - 实现：`medal_progress::settle_event_counter_medals(state,pkg,now,"RecruitCount")` 事件内定向结算（读冻结基线 + 计数器，只对 `fts<=0` 且达标的章写 `val=[[progress,target]]`/`fts=now`，新达成 id 落 `pendingFinished` 保证集齐章事件不丢，返回带奖励组的 id）；`recruit::FinishOutcome` 增 `finished_medals`；shard 组装 `[{"path":"medalFinish","payload":{"idList":[...]}}]`；契约 `/gacha/finishNormalGacha` 增 `pushMessage`（计数不变 310/348/309/348）。WAL op115 payload 不变——重放确定性重算且 `fts>0` 自动跳过，不推。
+  - 验证：`tmp/slice-medal-push/probe.mjs` **23 断言全绿**（基线 299 的 `_03` 一次招募后 `[[300,300]]`/`fts=冻结时间`/`rts=-1` 且同响应 push 恰一条；`_05` 基线 999 同理；已达成/二次招募/syncData 补推均为空；未同步直接 finish 也能事件内冻结基线；无奖励组章只写状态不推；真实档招募不改变勋章；kill -9 重启保持、stderr 空；build 0 warning、contract -Check 通过）。
+  - 遗留：Phase 2（5 个已有 `outcome.medals` 的 battleFinish 加推）以真机抓包为门槛；Phase 3 计数器模板通用结算暂缓；断连丢 toast 不重放。
+- 第一百三十二切片：活动/沙盒可回算勋章 5 模板（叙拉古 / 深海 / 多索雷斯）。
+  - 动机：`docs/research/activity-medal-implementation.md` 把剩余 118 个未支持模板逐个判定为「可回算 / 需事件 / 无数据源」，其中 6 个活动模板 + 2 个相邻模板能只读存档回算；本轮先做真实档可零差异对拍的 5 个（5 枚勋章），事件族与 rlv2/sbv 留后续切片。
+  - 语义与数据：`ActivityUnlockSiracusaArea` 数 `siracusaMap.area` 里值 > 0 的区域（9/9）；`ActivityLikeOperaComment` 数 `siracusaMap.opera.like` 键数（10/10）；`ActivityTechTreeActive` 求交 `deepSea.techTrees`（5/5）；`ActivityTreasureGain` 把参数里的 `_rep` 后缀归一成基名后求交 `deepSea.treasures`（36/36；存档 42 键 = 36 基名 + 6 个 `_rep` 变体）；`CharmUnlock` 求交 `charm.charms`（48/48）。实现全部落在 `medal_progress.rs` 的 `evaluate_progress` 分支，约 120 行，无事件、无 WAL、无契约改动。
+  - 验证：`tmp/slice-medal-area/probe.mjs` **55 断言全绿**——真实档 5 枚逐字节不变、勋章键集不增不减；半程档只增不减（5/9、3/10、3/5、30/36、40/48）且不提前点亮；条目缺失但分区已满时按达成补建 `val=[[目标,目标]]`/`fts=冻结时间`；kill -9 重放保持；两次启动 stderr 空；build 0 warning、contract 不变。
+  - 取舍：`ActivityFinishCharCardTask`（两种口径 7/10 对应两枚官服 val）与 `GainCarAccessories`（回算 34 会超官服 20/30 的事件时点）暂不做，等口径裁决；`ActVecBreakV2PassStageBeforeTime` 缺首通时间戳只能近似，也不做。
+- 第一百三十三切片：misc 族 9 路由审计（reslock / admin / templateTrap / performanceStory / survey），未覆盖归零。
+  - 动机：`docs/audit/roster.md` 最后剩余的 9 条未覆盖路由；其中 5 条在 `battle.md` 已有逐行判定（复核维持原判），`reslock` 4 条是唯一还没审过的游戏语义面。
+  - 结论：**OK 4 / WEAK 5 / DEV 0 / BUG 0 / MISSING 0**，0 代码改动。`reslock/lockInventory`、`unlockInventory` OK——存入资格 578 件与客户端 `canReslock` 同源、归零保留与官服库存惯例一致（真实档 inventory 296/400、consumable 36/45 为 count:0）、SIGKILL WAL 重放全绿；`lockConsumable`/`unlockConsumable` WEAK（官方 reslock 容器无样本，ts 复制与缺失实例重建语义未取证）。
+  - 发现（未改代码）：契约元数据缺口——`contracts/type-map.json` 的 reslock lockInventory/lockConsumable、templateTrap、performanceStory 条目与 `endpoints.json` 不一致（envelope 误 plain / 类型 null），运行时以 endpoints.json 为准；被拒 reslock 请求先写 WAL 后校验（4×400 → wal 33→449B，重启 warn skip，与助战同模式，记 R1）。
+  - 验证：`tmp/slice-misc/probe.mjs` **87 断言全绿**（真实档种子 + frozen 1760000000；A 22/B 17/C 15/D 12/E 9/F 8/G 4），文档 `docs/audit/misc.md`（162 行）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

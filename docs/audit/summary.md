@@ -15,9 +15,10 @@
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
-| **合计** | **304** | **165** | **86** | **24** | **15** | **14** |
+| misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
+| **合计** | **308** | **167** | **88** | **24** | **15** | **14** |
 
-（304 含 4 条跨模块重复判定；未覆盖的 6 条见第五节。）
+（308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -546,12 +547,39 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 结论：`pushMessage` 是 `PlayerDeltaResponse`/`PlayerInitResponse` 基类字段，12 个 battleFinish 变体与 gacha/checkin/charBuild/medal 相关响应类都支持；生成器加 `{name:push_message,wire:pushMessage,kind:json,source:compat}` 即可，无需改生成器，310 端点仅 `/medal/rewardMedal`、`/charBuild/addonStory/unlock` 已声明 push。
 - 阻塞点：官方无一手抓包，Lua 移植只对 rewardPending（2 枚招募奖励组章）推、Express 额外推集齐章与 addonStory，口径冲突 ⇒ 本轮只固化 `docs/research/medal-finish-push-spec.md` §11 Phase1 清单（`/gacha/finishNormalGacha` 完成事件即时推 2 枚，契约 1 字段 + 1 调用点 + 定向结算 `RecruitCount`），下一轮执行。
 
+## 四之四十八、第一百三十一切片（medalFinish 完成事件即时推送，Phase 1 公开招募）
+
+- 审计面：medal 面遗留「推送时机」（历史遗留 #3）收敛第一步——`pushMessage` 仅在 `syncData` 回算时补推，toast 迟一拍；按 `docs/research/medal-finish-push-spec.md` §11 Phase1 落到事件侧。
+- 对象：内容包 1679 枚中「累计型 + 非空 `MedalRewardGroup`」仅 2 枚（`medal_player_recruitcount_03` 300 次 / `_05` 1000 次），事件端点 `/gacha/finishNormalGacha`。
+- 实现：`medal_progress::settle_event_counter_medals(state,pkg,now,"RecruitCount")` 事件内定向结算（冻结基线 + 计数器 → 仅 `fts<=0` 且达标者写 `val=[[progress,target]]`/`fts=now`，新达成 id 落 `pendingFinished`，返回带奖励组 id）；`recruit::FinishOutcome` 增 `finished_medals`；shard 组装 `[{"path":"medalFinish","payload":{"idList":[...]}}]`；契约 `finishNormalGacha` 增 `pushMessage`（310/348/309/348 不变）。WAL op115 payload 不变，重放重算且 `fts>0` 跳过、不推。
+- 验证：`tmp/slice-medal-push/probe.mjs` **23 断言全绿**（基线 299 一次招募 → `[[300,300]]`/`fts=1760000000`/`rts=-1` 且同响应 push 恰一条；`_05` 基线 999；已达成/二次招募/syncData 均无 push；未同步直接 finish 也冻结基线；无奖励组章只写状态；真实档零差异；SIGKILL 保持）。
+- 判定计数不变（medal 面仍 147/80/24/10/14 = 275）；遗留 #3 改指向「细节 14」，Phase 2（5 个已有 `outcome.medals` 的 battleFinish 加推）待真机抓包。
+## 四之四十九、第一百三十二切片（活动/沙盒可回算勋章 5 模板）
+
+- 审计面：medal 面「活动/沙盒模板」第一步。按 [activity-medal-implementation.md](../research/activity-medal-implementation.md) 的精确判定（未支持 118 模板 / 255 枚 / 已达成 108；其中 `Act*`/`Activity*` 64 / 109 / 36，可回算 6 / 8 / 6），先落真实档可零差异对拍的 5 个模板。
+- 实现：`medal_progress.rs::evaluate_progress` 新增 5 个分支——`ActivityUnlockSiracusaArea`（`siracusaMap.area` 值 > 0 计数）、`ActivityLikeOperaComment`（`opera.like` 键数）、`ActivityTechTreeActive`（求交 `deepSea.techTrees`）、`ActivityTreasureGain`（参数 `_rep` 归一后求交 `deepSea.treasures`）、`CharmUnlock`（求交 `charm.charms`）；约 120 行，无事件/WAL/契约改动。
+- 验证：`tmp/slice-medal-area/probe.mjs` **55 断言全绿**（真实档 5 枚逐字节不变 + 键集不变；半程档 5/9、3/10、3/5、30/36、40/48 只增不减且不点亮；缺失条目按达成补建 [[目标,目标]]/`fts=冻结时间`；kill -9 保持；stderr 空）。
+- 引擎模板 56 → **61**、覆盖 1344 → **1349** 枚（+集齐章 80 = 1429，85.1%）；判定计数不变（medal 面仍 147/80/24/10/14 = 275）。保留：`ActivityFinishCharCardTask` / `GainCarAccessories` 待 val 口径裁决，`ActVecBreakV2PassStageBeforeTime` 缺首通时间戳。
+
+## 四之五十、第一百三十二切片配套调研（活动/沙盒勋章模板可行性）
+
+- 产出 [activity-medal-implementation.md](../research/activity-medal-implementation.md)（332 行）+ 过程证据：逐模板判定表（可回算 / 需事件 / 无数据源）、精确口径纠正 roadmap 漂移（旧 166/117 → 实测 118 模板 / 255 枚）、按数据源分组与优先级 P0-P3、rlv2/sbv 单列（39 / 89 / 53，玩法与写盘均未实现）、`ActivityFinishCharCardTask` 双口径（7 vs 10）与 `GainCarAccessories`（34 vs 20/30）的裁决请求。
+- 结论：P0 已由四之四十九落地；P1 需事件族 10 模板 / 18 枚（复用战报管线，补 `totalHeal` 透传与累计键）；P2 4 模板 / 6 枚（口径与落盘件）；P3 46 模板 / 81 枚无数据源，不造桩。
+## 四之五十一、第一百三十三切片（misc 族 9 路由审计：reslock / admin / templateTrap / performanceStory / survey）
+
+- 审计面：`roster.md` 剩余未覆盖的 9 条路由全部审完，新建 [misc.md](misc.md)（162 行）。判定 **OK 4 / WEAK 5 / DEV 0 / BUG 0 / MISSING 0**，0 代码改动。
+- reslock 4（新增面）：`lockInventory`/`unlockInventory` OK（资格 578 件与客户端 `canReslock` 同源、归零保留与官服库存惯例一致、SIGKILL WAL 重放全绿）；`lockConsumable`/`unlockConsumable` WEAK（官方 reslock 容器无样本，ts 复制/缺失实例重建语义未取证）。
+- 复核 5（battle.md 已判）：`templateTrap`/`performanceStory` OK、`survey`/`admin/cheat`/`admin/getVersion` WEAK，维持原判。
+- 验证：`tmp/slice-misc/probe.mjs` **87 断言全绿**（A 22 / B 17 / C 15 / D 12 / E 9 / F 8 / G 4）。
+- 计数：新增 misc 面 4 条（2 OK / 2 WEAK），总览合计 304 → **308 = 167/88/24/15/14**；未覆盖 6 → **0**。发现契约元数据缺口 1 项（type-map.json 与 endpoints.json 不一致，未改契约）、WAL 垃圾记录模式 1 项（被拒 reslock 先写后校验，与助战同模式，记 R1）。
 ## 五、未覆盖路由
 
-`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 9 条，其中 3 条与已覆盖族重复判定，净 6 条）。
-`storyreview` 5 条已由切片128 审计覆盖（2 OK / 3 WEAK，见 [storyreview.md](storyreview.md)）；`charBuild` 24 条已由切片129 审计覆盖（14 OK / 5 WEAK / 5 BUG 已修，见 [charbuild.md](charbuild.md)），均不再计入未覆盖。
-`mission` 6 与 `medal` 2 已由第一百零八切片覆盖（见 [mission.md](mission.md)）。
+**未覆盖：0 条。**
 
+`reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
+`storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG 已修）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
+
+剩余动作只有 `misc.md` 记录的契约元数据缺口（`type-map.json` 的 reslock/templateTrap/performanceStory 条目与 `endpoints.json` 不一致，运行时不受影响）与 reslock consumable 的 ts 语义待样本。
 ## 六、审计纪律与已知局限
 
 - 只读：审计不改代码/契约/数据；内容包探针跑完即删（见各文件末尾）。
