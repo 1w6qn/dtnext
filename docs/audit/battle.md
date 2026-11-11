@@ -62,10 +62,10 @@
 | /tower/battleFinish | 契约 drop/isNewRecord/trap/reward | RULES/tower.rs:777-871 | OK | 第一百零六切片：drop 累计层报酬、isNewRecord 比 best/hardBest、reward 区间与 trap 均已回；offer/show 恒空（客户端不消费，见 DEV-7） |
 | /tower/recruit | DetailConst.charRecruitTimes=2 | RULES/tower.rs:1009 | OK | 显式轮次，修参考实现只增不减 |
 | /tower/chooseSubGodCard | detailConst | RULES/tower.rs:1059 | OK | 幂等 |
-| /tower/settleGame | 契约 ts | RULES/tower.rs:1095-1207 | WEAK | 结算时合并领层奖（幂等）+ 第一百零六切片按本期剩余额度入库 tally，失败也清空对局（参考语义） |
+| /tower/settleGame | 契约 ts | RULES/tower.rs:1095-1207 | WEAK | 结算时合并领层奖（幂等）+ 第一百零六切片按本期额度入库 tally、第一百五十二切片改「已入库累计」口径（`take=min(pending, limit-used)`），失败也清空对局（参考语义） |
 | /tower/layerReward | 契约 items | RULES/tower.rs:1210-1282 | OK | 只允许已通关层或 best 内层 |
 | /tower/seasonMissonsAward | MissionData/MissionGroup | RULES/tower.rs:1285-1319 | OK | 达标才发、hasRecv 幂等 |
-| /tower/sweepGame | canSweep/canSweepHard；SweepCostCount | RULES/tower.rs:1322-1393 | OK | 第一百零六切片：扫荡报酬按周期额度入库（原先不入库）；itemId 缺省不扣扫荡费保留「代理卡」语义（官方无对应卡池，见 DEV-8） |
+| /tower/sweepGame | canSweep/canSweepHard；SweepCostCount | RULES/tower.rs:1322-1393 | OK | 第一百零六切片：扫荡报酬按周期额度入库（原先不入库）、第一百五十二切片改累计口径封顶；itemId 缺省不扣扫荡费保留「代理卡」语义（官方无对应卡池，见 DEV-8） |
 
 ### crisis（11）
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
@@ -182,6 +182,14 @@
 
 ### DEV-8 tower sweepGame 扫荡不入库 / 免扣费（**报酬入库已修，扣费语义保留**）
 证据：RULES/tower.rs 原先扫荡只返回区间不把报酬写库存；itemId 缺省不 deduct。修复（第一百零六切片）：`sweep_tally` 逐层累加 `DisplayDropInfo` 后按本期剩余额度入库（与 settleGame 同一份周期额度），同时校出并修掉「settle 后首次 sweep 双发」；**扣费**仍只在 itemId 提供时扣 `SweepCostCount`——官方内容包无对应代理卡物品，itemId 缺省即「代理卡」语义，属有意保留（审计原判定如此，非漏实现）。
+
+### 第一百五十二切片：tower 奖励周期语义按官服存档修正（period.items / cur / outer.squad）
+
+证据：官服档（`tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/syncData.json`，2026-11-11）`season.period={termTs:1794772799,items:{},cur:2,len:4}`、`outer` 无 `squad`；真实档 season_7 `period.items={token1:60,token2:24},cur:1`。语义依据：参考实现 `D:/develop/ref/DoctoratePy/server/tower.py:122-123`（`items.setdefault(token,0)`）与 `:507-523`（结算 `items[token] += reward[token]`）、客户端 `ZoneHomeClimbTowerToDoModel`（用 items/limit 画进度条 ⇒ items 是已获得数）、PRTS 保全派驻（每周期可入库 60/24，达上限不再获得；周期清理记录不计入），详见 [tower-period-semantics.md](docs/research/tower-period-semantics.md)。
+
+修正三处：① `period.items` 改为「本周期已入库累计数」——掉落 `reward = min(reward+gain, limit-used)`，结算/扫荡 `take=min(pending, limit-used)` 后写 `used+take`，周期刷新清空为 `{}`（不再预置 60/24）；② `cur` 改 0 基并换锚点：赛季内第一个「16 日 04:00」边界，`season1`（2022-12-15 12:00）与 `season7`（2024-12-05 10:00）中途开赛不再多 1；③ `ensure_tower_value` 不再预建 `outer.squad=[]`（官方无编队时省略字段，只在 `/tower/initCard` 写）。
+
+验证：首同步 tower 分区与官服逐字节一致（period 三字段 + 无 squad），跨期清空 items、扫荡累计封顶、满额零发放、二次同步幂等——`tmp/s152/verify-tower.mjs` 18 断言；官服档全 60 分区 diff 55→4（tower 4→0）。残留：本仓旧档若带旧「剩余额度」形状的 items（60/24）会被读成已入库满额（至多等到下一奖励周期）。
 
 ### DEV-9 rune battleFinish 无计分
 证据：SHARD:9079-9098 score/from/to 传 0。修法：从解密 battleData 读符文分（或 activity 表契约字段），写 activity 分数并映射响应 score/from/to。

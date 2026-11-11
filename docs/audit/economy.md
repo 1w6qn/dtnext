@@ -5,7 +5,7 @@
 
 ## 摘要
 
-- 结论：**OK 32 / WEAK 22 / DEV 7 / BUG 3 / MISSING 2**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区后按表逐行重算）。
+- 结论：**OK 32 / WEAK 22 / DEV 7 / BUG 3 / MISSING 2**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
   抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
@@ -140,10 +140,12 @@ TOP 10 需要修的问题（按严重度）：
   - 采购凭证区（ES）：「模组数据块每月月初刷新重置兑换次数为 4 次」，ES 信物「不定期追加和刷新」（无批次表）；
   - 寻访参数模型（EPGS）：无限库存（`avail=-1`）；情报凭证区（REP）：按活动批次补货（无固定周期）。
 - 数据源结论：内容包 63 张表无 `shop_table`，`shop_client_table` 14 个容器与 `item_table.ShopRelateInfoList` 只有开售排期/分组，**没有任何「限购周期/重置时刻」字段** ⇒ 无法逐商品数据化，只能按全局规则 + goodId 前缀族（`ES_xShdShopMonth*`）实现。
-- 旧实现问题（已修）：`shop.rs:1-11` 自述"读端点不写存档，刷新留给写端点/后台任务"，但全仓无任何轮转；且旧 `refresh_monthly_shop` 在存档没有月键时会无条件清 `shop.LS.info` —— 导入真实档首同步就丢 14 条购买历史。
-- 修法（第一百五十切片，`shop_buy.rs`）：`dnExt.shop.lsResetMonth` 基线 + 惰性轮转；基线缺失时按 `shop.LS.curShopId`（`lggShdShopnumber<N>`，`N=(year-2019)*12+month-4`）反推存档月份，同月只记基线、落后才清、无法反推保守不清；跨月清 `shop.LS.info`、`shop.HS.info`+`progressInfo`、`shop.CLASSIC.progressInfo`、ES 的 `ES_xShdShopMonth*` 条目；`buy_store_good` 的触发点从 Low|High|Classic 扩到 Extra。时钟回拨 no-op，WAL 重放按记录时间戳重算一致。
-- 验证：`tmp/s150/probe.mjs` 241 断言（真实档同月首同步 LS 14/HS 34/ES 22/CLASSIC 8 逐字节不变、跨月按官方重置、ES 22→11、04:00 前后 1s 边界、回拨 no-op、kill -9 重放不翻倍）。
-- 剩余（记为 WEAK/无数据源，不发明语义）：HS 合同/信物/T4 的卡池轮换（按月近似，R2）、ES 信物批次、REP 批次；`getGoodPurchaseState` 不触发轮转（该端点无 now，正常客户端先 syncData）。
+- 旧实现问题（已修，第一百五十切片）：`shop.rs:1-11` 自述"读端点不写存档，刷新留给写端点/后台任务"，但全仓无任何轮转；且旧 `refresh_monthly_shop` 在存档没有月键时会无条件清 `shop.LS.info` —— 导入真实档首同步就丢 14 条购买历史。
+- 首同步误清（第一百五十二切片修正）：官服存档对拍发现 `refresh_monthly_shop` 用 `shop.LS.curShopId` 反推存档月份（`N=(year-2019)*12+month-4`）会把官服档 `lggShdShopnumber90`（2026-10 周期）判成「跨月」⇒ 首同步清掉 `HS.info` 31 条（shop 分区 47 条差异）。调研 [shop-monthly-rotation-notes.md](docs/research/shop-monthly-rotation-notes.md)（官方 2026-11-08 `getLowGoodList` 抓包返回 `number91`、`shopEndTime=2026-12-01 03:59:59+08`；参考实现 `DoctoratePy/server/shop.py:216-320`）证明编号由服务端在列表请求时按当前时间生成、syncData/登录不推进，存档 90 只是「落后一期」。修法：删除反推函数，首见存档一律只记 `dnExt.shop.lsResetMonth` 基线、不清档；轮转从 syncData 移到商店列表端点（Low/High/Classic/Extra）与购买端点。
+- 重置范围按官方「商品粒度」（第一百五十二切片）：HS/CLASSIC **不整块清** `info`——官服档 HS.info 31 = 30 条 `count=0` 常驻皮肤结构项（`HS_31xxx`，`goodEndTime=-1`）+ `HS_2086 count=1`；CLASSIC.info 30 条 `KS_6xxx` 皮肤；官方新号模板 `defaultSyncData.json` 就带 HS/CLASSIC 各 29 条 count=0。改为 `reset_scoped_progress`：只把 `progressInfo` 里 key 数字后缀 = 当月商品编号（`12*(year-2019)-5+month`，2026-11=90，官方抓包 `HS_3091.progressGoodId=AAA90`）的条目归零（count=0/order=1），旧月 key 保留；LS 仍清 `info`；ES 仍只清 `ES_xShdShopMonth*`。
+- 信用商店日轮（第一百五十二切片）：首见存档按 `shop.SOCIAL.curShopId`（`SOCIALYYYYMMDD`，可信当日锚点）判同日，不再无条件清 `SOCIAL.info`（官服档 3 条当日记录保留）。
+- 验证（第一百五十二切片）：官服档首同步 shop 分区逐字节一致（HS.info 31 / SOCIAL.info 3 / progressInfo 保留），全分区 diff 55→4（余 4 条纯时间驱动）；真实档 1.json 导入保留 LS 14 / HS 34 / ES 22 / CLASSIC 8；跨月列表端点清 LS.info、当月 AAA90 归零、旧 key 保留、syncData 只读、首次列表响应 delta 带轮转改动；`tmp/s152/verify.mjs` 37 断言（含列表端点轮转后 SIGKILL 由 WAL op=212 `OP_SHOP_REFRESH_MONTHLY` 重放补回、二次同步幂等）。已知缺口：轮转不推进 `LS.curShopId/curGroupId`（服务端列表体仍来自 `data/shop` 静态夹具，推进编号但不换 goodList 会更不一致；当期商品数据源到位后再补，见 shop-monthly-rotation-notes §4.1）。
+- 剩余（记为 WEAK/无数据源，不发明语义）：HS 寻访/加急/模组数据块的 `info.count` 归零缺商品级数据（目前只按 progress key 月份后缀）；CLASSIC 中坚寻访凭证 ladder key 无当月编号规律；HS 合同/信物/T4 随常驻池轮换、ES 信物批次、REP 批次无数据源；`getGoodPurchaseState` 不触发轮转（该端点无 now，正常客户端先 syncData）。
 
 ### B2（BUG）：/templateShop/getGoodList 补币写档
 - 证据：\`template_shop.rs:72\` 注释"商品列表：归一配置 + allPriceDict + nextSyncTime，必要时补足商店币"；
