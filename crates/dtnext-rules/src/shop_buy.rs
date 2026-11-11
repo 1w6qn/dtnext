@@ -527,7 +527,9 @@ pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, R
         // 特定时机递增，不代表存档所在月。据此判「已跨月」会在导入当天把 HS.info 的 31 条
         // 当月购买记录洗成 []（2026-11-12 官服存档对拍，shop 分区 47 条差异）。
         crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
-        return Ok(true);
+        // 只播种基线、没有改动任何商店数据：返回 false，列表端点就不必写 WAL
+        // （重放一条空轮转也只是重复播种基线，属无意义日志；QA12 S1）。
+        return Ok(false);
     }
     // —— 真正的月度重置（普通跨月，或首次见到已跨月的存档）——
     // 各分区只在存档里已有对应节点时清（不凭空建空节点，减少首同步 delta）。
