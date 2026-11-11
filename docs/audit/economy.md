@@ -5,14 +5,13 @@
 
 ## 摘要
 
-- 结论：**OK 30 / WEAK 19 / DEV 7 / BUG 8 / MISSING 2**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3 后按表逐行重算）。
+- 结论：**OK 32 / WEAK 22 / DEV 7 / BUG 3 / MISSING 2**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
   抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
 
 TOP 10 需要修的问题（按严重度）：
-1. \`/shop/buyLowGood\` 等 7 个 buy 端点：**限购/购买记录永不重置**。资质凭证区官方「每月 1 日 4:00 清空购买记录并重置库存」（prts 采购中心/凭证交易所），
-   我们 \`shop.rs:1-11\` 明说"读端点不写档，刷新留给写端点/后台任务"，但全仓无任何轮转实现 → 玩家首月买满后永久不可再买。
+1. ~~\`/shop/buyLowGood\` 等 7 个 buy 端点：限购/购买记录永不重置~~（**第一百五十切片已修 LS/HS/CLASSIC/ES 四区**：按 PRTS 原文做惰性月度轮转，见细节 B1；REP 与 ES 信物批次官方无固定周期、内容包无批次表，保持不重置并记 WEAK）。
 2. \`/templateShop/getGoodList\`：**读端点凭空补币并写档**。\`template_shop.rs:97-101\` 当 \`coin < total\` 直接把商店币抬到"购全店总额"并落档 → 免费货币漏洞。
 3. \`/pay/confirmOrder\` + \`/shop/buyCashGood\`：**首充倍率口径错**。\`shop_buy.rs:636-644\` 首次购买按 \`diamondNum*2+plusNum\` 发，忽略 \`doubleCount\` 字段数值；
    夹具中 CS_1 \`diamondNum=1,doubleCount=3\`（少发 1）、CS_6 \`diamondNum=99999,doubleCount=99999\`（若可售则**超发 99999 源石**）。
@@ -53,18 +52,18 @@ TOP 10 需要修的问题（按严重度）：
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
 | /shop/buyCashGood | 夹具 data/shop/CashGoodList.json（6 条） | shop_buy.rs:606-651 | BUG | 首充按 ×2 而非 doubleCount（细节 B3）；默认 free_cash=false 一律拒绝 |
-| /shop/buyClassicGood | 官服：轮换商店按时段 | shop_buy.rs:380-605 | BUG | 购买记录永不重置（细节 B1） |
-| /shop/buyEPGSGood | 活动商店现金币 | shop_buy.rs:380-605 | BUG | 同上；EPGS 静态 48 条 |
-| /shop/buyExtraGood | 官服：活动时间窗 | shop_buy.rs:380-605,534-538 | WEAK | 第一百四十一切片后按原始窗口拒绝过期（顺移已删）；限购/购买记录重置语义仍无官方数据 |
+| /shop/buyClassicGood | 官服：通用凭证区中坚凭证每月 1 日 4:00 清除购买记录 | shop_buy.rs:380-605,477-525 | WEAK | 第一百五十切片：`progressInfo` 按月清；`info`（招聘合同）官方随常驻中坚池轮换、无数据源不清（详 B1） |
+| /shop/buyEPGSGood | 活动商店现金币；EPGS（寻访参数模型）无限库存 | shop_buy.rs:380-605 | OK | 第一百五十切片复核：EPGS 商品 `avail=-1` 无限库存，本就不需要轮转（旧 BUG 判定前提有误）；静态 48 条 |
+| /shop/buyExtraGood | 官服：活动时间窗 + ES 模组数据块每月月初重置 4 次 | shop_buy.rs:380-605,428-451,534-538 | WEAK | 第一百四十一切片按原始窗口拒绝过期；第一百五十切片顺带按月清 `ES_xShdShopMonth*` 条目；ES 信物批次无数据源不重置 |
 | /shop/buyFurniGood | 夹具 294 件（家具币/源石） | shop_buy.rs:680-722 | OK | 先校验限购/余额后扣费发货 |
 | /shop/buyFurniGroup | 参考实现：组购买全成或全败 | shop_buy.rs:724-786 | OK | 组内逐件校验，失败零副作用（优于参考实现） |
 | /shop/buyGPGood | 内容包 ShopGPDataDict 880 / ShopUnlockDict 880 | shop_buy.rs:842-870 | WEAK | 默认拒绝（无支付回调）；启用 free_cash 时按静态 12 礼包发，礼包目录不全（M2） |
 | /shop/buyGPGoodWithTicket | 券面价==礼包价（参考实现） | shop_buy.rs:872-918 | WEAK | 校验思路正确，但礼包来源仍是静态夹具 |
 | /shop/buyGachaSkinGood | 参考实现缺失；内容包无盲盒商品 | shop_buy.rs:837-840 | MISSING | 无盲盒池数据 → 一律拒绝（当前数据下无副作用，但语义整块缺失） |
-| /shop/buyHighGood | 官服：高级凭证区轮换 | shop_buy.rs:380-605 | BUG | 限购永不重置；progressGood 档位按参考实现 |
+| /shop/buyHighGood | 官服：高级凭证区寻访/中坚凭证、加急许可、模组数据块每月 1 日 4:00 刷新 | shop_buy.rs:380-605,477-525 | WEAK | 第一百五十切片按月清 `info`+`progressInfo`；合同/信物/T4 官方随常驻池轮换、本轮按月近似（R2） |
 | /shop/buyLMTGSGood | 内容包 LimitedShopSchedule 27 条 | shop_buy.rs:380-620；limited_shop.rs | OK | 第一百零四切片已改为当期池商品/代币（自动生成 + 静态当期前缀合并），购买与列表同源（D2 已修） |
-| /shop/buyLowGood | prts：资质凭证区每月 1 日 4:00 清空购买记录并重置库存 | shop_buy.rs:380-605 | BUG | 同上（细节 B1） |
-| /shop/buyRepGood | 官服：采购凭证区周期库存 | shop_buy.rs:380-605 | BUG | 同上 |
+| /shop/buyLowGood | prts：资质凭证区每月 1 日 4:00 清空购买记录并重置库存 | shop_buy.rs:380-605,477-525 | OK | 第一百五十切片：`shop.LS.info` 月度惰性清空（基线反推 + 幂等 + 重放一致，详 B1） |
+| /shop/buyRepGood | 官服：采购凭证区按活动批次补货 | shop_buy.rs:380-605 | WEAK | 批次不定期且内容包无批次表 → 不做轮转（无证据，不发明语义）；当前静态表买后不可补 |
 | /shop/buySkinGood | 夹具 159 皮肤；价格 18（源石） | shop_buy.rs:788-836 | WEAK | 价格/折扣来自夹具未核；已拥有检查在实现内（参考实现无） |
 | /shop/buySocialGood | 官方信用商店每日刷新 | shop_buy.rs:380-479,510-544 | OK | 第一百零三切片：按日期种子生成当日商品 + 每日重置 + 合同总量按信物数（D1 已修） |
 | /shop/checkForbidden | CS PlayerCheckForbiddenResult | shop.rs:310-320 | OK | 回 {gacha:[],shop:[]} |
@@ -133,14 +132,18 @@ TOP 10 需要修的问题（按严重度）：
 - 修法（按性价比）：先补三类内容包读取——① LimitedShopSchedule（限定商店）② ShopGPDataDict/ShopUnlockDict（礼包目录+解锁）
   ③ TabDisplayData/RecommendList（现金商店展示）；静态表仅保留"价格×库存"这类内容包没有的字段，并在加载期与内容包做交集校验。
 
-### B1（BUG）：商店购买记录/限购永不重置（涉及 buyLow/buyHigh/buyClassic/buyRep/buyEPGS/buyExtra 7 条 + Social）
-- 官方依据：prts「采购中心/凭证交易所」→ 资质凭证区「每月 1 日 4:00 清空一次购买记录，并重置所有物品的库存」。
-  进度：资质凭证区（Low）月度重置已在第八十六切片实现，信用商店（Social）每日重置已在第一百零三切片实现；其余凭证区（HS/Classic/Rep/EPGS/Extra）的周期仍待补。
-- 我们：\`shop.rs:1-11\` 自述"读端点不写存档（参考实现跨日/跨月刷新会写档，本层不做，刷新留给写端点/后台任务）"；
-  \`grep -n "refresh|reset|轮转" crates/dtnext-rules/src/shop*.rs\` 无任何周期轮转实现；\`record_purchase\`（\`shop_buy.rs:196-234\`）只累加 \`shop.<store>.info[].count\`。
-- 复现：\`buyLowGood\` 买满某商品后，跨月再买仍被判超限（\`exceeds_avail\` \`shop_buy.rs:188-193\`）。
-- 修法：在分片加"商店周期"惰性轮转——首次访问/购买时比较 \`dnExt/shopCycle[store]\` 与当前周期键（Low/High/Classic/Rep/EPGS 用月，Social 用日，Extra 用活动窗口），
-  周期变了就清 \`shop.<store>.info\` 与 \`progressInfo\`（记住已购皮肤等不可清字段），再写新周期键；WAL 记"轮转事件"保证重放一致。
+### B1（BUG，第一百五十切片已修 LS/HS/CLASSIC/ES 四区，余 REP 降 WEAK）：商店购买记录/限购永不重置
+- 官方依据（PRTS 采购中心/凭证交易所原文，2026-11 实读）：
+  - 资质凭证区（LS）：「除运营公告的特殊情况外，资质凭证区每月 1 日 4:00 清空一次购买记录，并重置所有物品的库存」；
+  - 高级凭证区（HS）：「寻访凭证/十连寻访凭证、中坚寻访凭证/十连中坚寻访凭证、加急许可和模组数据块的刷新时间：每月 1 日 4:00」；其余常驻标准寻访合同、职业信物、T4 材料「随常驻标准寻访池同步更换刷新」；
+  - 通用凭证区（CLASSIC）：「中坚寻访凭证/十连中坚寻访凭证每月 1 日 4:00 清除购买记录和刷新库存」；
+  - 采购凭证区（ES）：「模组数据块每月月初刷新重置兑换次数为 4 次」，ES 信物「不定期追加和刷新」（无批次表）；
+  - 寻访参数模型（EPGS）：无限库存（`avail=-1`）；情报凭证区（REP）：按活动批次补货（无固定周期）。
+- 数据源结论：内容包 63 张表无 `shop_table`，`shop_client_table` 14 个容器与 `item_table.ShopRelateInfoList` 只有开售排期/分组，**没有任何「限购周期/重置时刻」字段** ⇒ 无法逐商品数据化，只能按全局规则 + goodId 前缀族（`ES_xShdShopMonth*`）实现。
+- 旧实现问题（已修）：`shop.rs:1-11` 自述"读端点不写存档，刷新留给写端点/后台任务"，但全仓无任何轮转；且旧 `refresh_monthly_shop` 在存档没有月键时会无条件清 `shop.LS.info` —— 导入真实档首同步就丢 14 条购买历史。
+- 修法（第一百五十切片，`shop_buy.rs`）：`dnExt.shop.lsResetMonth` 基线 + 惰性轮转；基线缺失时按 `shop.LS.curShopId`（`lggShdShopnumber<N>`，`N=(year-2019)*12+month-4`）反推存档月份，同月只记基线、落后才清、无法反推保守不清；跨月清 `shop.LS.info`、`shop.HS.info`+`progressInfo`、`shop.CLASSIC.progressInfo`、ES 的 `ES_xShdShopMonth*` 条目；`buy_store_good` 的触发点从 Low|High|Classic 扩到 Extra。时钟回拨 no-op，WAL 重放按记录时间戳重算一致。
+- 验证：`tmp/s150/probe.mjs` 241 断言（真实档同月首同步 LS 14/HS 34/ES 22/CLASSIC 8 逐字节不变、跨月按官方重置、ES 22→11、04:00 前后 1s 边界、回拨 no-op、kill -9 重放不翻倍）。
+- 剩余（记为 WEAK/无数据源，不发明语义）：HS 合同/信物/T4 的卡池轮换（按月近似，R2）、ES 信物批次、REP 批次；`getGoodPurchaseState` 不触发轮转（该端点无 now，正常客户端先 syncData）。
 
 ### B2（BUG）：/templateShop/getGoodList 补币写档
 - 证据：\`template_shop.rs:72\` 注释"商品列表：归一配置 + allPriceDict + nextSyncTime，必要时补足商店币"；

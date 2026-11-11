@@ -6765,3 +6765,42 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **`ensure_*` 补缺省键会让「无操作」产生 delta**：写回前先问「这次真的改了什么」，没有迁移就不写，真实档空调用才能逐字节零差异。
   4. **重放复用同一函数是最好的修复红利**：不改 WAL 格式、不改 shard 接线，kill -9 重放的 `shop.coin` 自动不翻倍；改重放臂才是需要额外验证的高危路径。
   5. **取证切片发现的问题必须当轮闭环**：146 只记录不修（保持取证零产品改动），149 立刻修复并回归，避免「已知坏点清单」长期挂着。
+
+## 第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES + 真实档首同步不再误清购买历史）
+
+- 范围：只改 `crates/dtnext-rules/src/shop_buy.rs`（+96/−9）；探针 `tmp/s150/probe.mjs` 241 断言；shard/WAL/契约/内容包零改动。
+- 性能：抢购购买路径 `buyGood` p50 1.4-2.8ms / p95 2.5-4.7ms（本机并发构建下）；真实档首同步（同月）`shop` 分区逐字节不变，不产生额外 delta。
+- 动机：economy 审计 B1 是「玩家首月买满后永久不可再买」的可见经济缺陷；同时旧 `refresh_monthly_shop` 无月键时无条件清 `shop.LS.info`，导入真实档首同步会丢 14 条购买历史。
+- 难点与裁决：内容包与 `shop_client_table`/`item_table` 都没有限购周期字段（只有开售排期），所以周期只能来自官方公告（PRTS）+ 全局规则，商品族靠 goodId 前缀（`ES_xShdShopMonth*`）识别；**无数据的批次（ES 信物、REP）宁可不重置，也不发明周期**。
+- 教训：
+  1. **「读端点不写档」的设计原则会漏掉时间驱动的存档维护**：`shop.rs` 开头写着轮转留给写端点，但写端点也没有，于是全仓无轮转；时间驱动的分区维护必须有明确 owner（本轮选写端点 + 惰性）。
+  2. **首见存档的迁移必须区分「不知道」和「知道已过期」**：无月键时用 `curShopId` 反推月份，同月只记基线、无法解析也保守不清——否则导入档首同步就丢历史（旧实现正是这么丢的）。
+  3. **清除必须按数据形状限定范围**：ES 只删 `ES_xShdShopMonth*` 条目而不是整个 `shop.ES.info`（Perm/Temp/批次商品的不定期轮换没有周期，全清会把不该清的信物记录也清掉）。
+  4. **审计结论要区分「数据源缺失」与「实现偷懒」**：EPGS 的「永不重置」旧判 BUG，实际官方是无限库存（`avail=-1`），前提就不成立；B1 里只有 LS/HS/CLASSIC/ES 四处是真缺实现。
+  5. **时钟回拨要显式 no-op**：月键晚于当前月时不清档、等时间追平，否则测试/回放里一次时钟抖动就能清空玩家购买记录。
+
+## 性能优化轮（building/sync 结算与编码快路径，2026-11，响应逐字节等价）
+
+- 范围：`crates/dtnext-rules/src/trading.rs`、`crates/dtnext-state/src/{lib.rs,slots.rs}`（+264/−69）；不上新端点、不改契约、不新增依赖。
+- 动机：`/building/sync` 每玩家每秒下发完整 building（identity 192,103B → gzip 29,502B），服务端成本约 956µs/请求（tick 310 + encode 357 + gzip 289，含临时 PROF 打点）；gzip 已是 `flate2 + zlib-rs` 的 `Compression::fast()`，能省的只有「每秒都跑的结算与编码」。
+- 剖面（`DTNEXT_PROF` 门控的 eprintln 打点，跑完全部剥除）：tick 里 `accrue_trading` 131µs（3 间贸易站，每间整对象 `state.get` 克隆 + `next`/`stock` 重建 15-25µs）、`accrue_passive` 148µs（labor 1-7 / chap 33 / favor 91-144）、`accrue_training`/`meeting` 各十几 µs；encode 357µs；gzip 289µs。handler 层 `pre_us`（鉴权/header/body）12µs、shard 线程内 1021µs，服务端 HTTP 框架开销约 7µs，其余是客户端/loopback 时间 ⇒ 优化指标不能用 HTTP p50，要用「服务端 CPU/请求」与 bench rps。
+- 改动（保留，全部输出等价）：
+  1. `accrue_trading` 标量快路径：`state.get_i64/get_f64` 读 `state`/`level`/`buff.speed`/`stockLimit`/`next.maxPoint`/`processPoint`/`lastUpdateTime`，`array_len` 只扫原始字节数库存长度；`progressed < maxPoint` 或库存已满时只写 `next.processPoint` + `lastUpdateTime`（缺 `order` 键补 -1），要生成订单才回落 `accrue_trading_slot_objects`（旧整对象逻辑）；`next.speed` 与旧实现同口径按需写回。
+  2. `PlayerState::array_len`（`dtnext-state/src/lib.rs`）：沿路径只扫原始字节数数组元素，不构造 `serde_json::Value`。
+  3. `write_i64` 两位一组 LUT（`DIGIT_PAIRS[200]`）：同一文本、少一半除法，热路径是时间戳这类 10 位整数。
+  4. 对象编码缓存 `,"key":` 前缀（`Entry.head`）：首条去掉前导逗号，其余直接整段 extend，省一次 `push(b',')` + 一次 `extend(key_json)` 的拆分。
+  5. `encoded_eq` 补 `Int`/`Float` 等值快路径：整值浮点与整数相遇时按数值判等，避免走「两边各编码一遍」的慢分支。
+- 主动撤掉的两项（写进教训，别重复踩）：
+  1. **值归一**（整值浮点存成 `Val::Int`）：会让所有 `get_i64` 从 `None` 变 `Some`，等于改业务语义。QA10 用它在真实档复现会客室 `MEETING.slot_36.speed` 220→160（`ap`/`level`/`comfort` 都走 `get_i64`，默认值兜底被真实值替换后整条计算路径变了）。
+  2. **整值浮点写整数文本**：省约 10% 编码时间，但真实档一轮 1344 处 wire 字面量漂移（`220.0`→`220`），JSON 语义等价却让「响应逐字节等价」这条最硬的回归门失效——收益远小于验证强度。
+- 验证（干净 HEAD ADDE475F vs 定稿 3F451F35）：
+  - frozen 响应**逐字节等价 4/4 PASS**：buildingSync body 192,103B（gzip wire 29,502B）、syncData body 1,318,456B（gzip wire 231,084B）两侧完全相同；`MEETING.slot_36` 等结构化字段逐字段一致。
+  - realtime `-Rate 1000` 交错 B/A/A/B（10s 预热丢弃 + 30s 测量，分母=完成请求）：**服务端 CPU/请求 723.6µs → 604.2µs（−16.5%）**，两对方向一致（−6.6% / −25.5%）；同轮 syncData p99 21,879µs → 17,263µs（−21%）；rps 999-1000、failed 全 0。
+  - probe-single 真实时钟（20 样本，1.05s 间隔）p50：buildingSync gzip 13.44→11.87ms（−11.7%）、identity 7.10→5.86ms（−17.5%）；syncData gzip 47.86→39.35ms（−17.8%）、identity 19.94→18.97ms（−4.8%）；p95 在噪声内。
+  - 质量门：`cargo build --workspace --all-targets` 0 warning、release 构建成功、`contract.ps1 -Check` 310 endpoints/348 service codes/309 covered/348 type mappings、`git diff --check` 干净。
+- 教训：
+  1. **frozen 口径测不出在线优化**：`building_sync_response` 有 `(ts,version)` 级 BodyCache，frozen 时钟下每个请求都命中缓存、直接返回字节，tick/编码根本不在关键路径（frozen 表观 ±8% 是噪声）。测收益必须先确认优化点在不在被测路径上。
+  2. **「输出等价」是可以自己验证的硬指标**：任何编码/结算优化，先用「干净 HEAD vs 优化版响应逐字节相同」当门；不满足就不是等价变换，要么撤掉、要么单独裁决。
+  3. **别用 JSON 语义等价换字节变化**：`220.0` 与 `220` 在 JSON 层等价，但 wire 字面量一变，逐字节回归门就废了；省 10% 编码时间不值。
+  4. **改状态值类型比改编码危险得多**：`Val::Float`→`Val::Int` 的编码结果一样，但 `as_i64` 的 `None`/`Some` 会改业务分支；这类「看起来只是存储形式」的改动必须按语义改动评审。
+  5. **剖析打点要门控且最终剥除**：`DTNEXT_PROF` 环境变量门控 + 最终 `git checkout` 剥除，既不影响生产路径，也避免脏代码混进提交。
