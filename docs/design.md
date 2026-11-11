@@ -1605,6 +1605,24 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
+> **第一百三十切片（medalFinish 推送时机与信封可行性：只调研，不落代码）
+>
+> `pushMessage` 是 `PlayerDeltaResponse` / `PlayerInitResponse` 的基类字段（不是个别响应特有）：12 个 battleFinish 变体与 `FinishNormalGacha`、`BuildingSettle*`、`CheckIn`、`UpgradeChar|Skill`、`GetRewardMedal` 的真实响应类都继承它；客户端 `BattleFinishIndexState` 会显式消费 `pushMessage` 里的 medalFinish toast，`MedalToastTrigger` 对任意勋章 id 生效（不要求有奖励组）。契约侧 310 端点仅 `/medal/rewardMedal` 与 `/charBuild/addonStory/unlock` 声明了 push，`syncData` 是 shard 手工拼；生成器已支持 `{name:push_message,wire:pushMessage,kind:json,source:compat}`，补字段无需改生成器，`-Check` 与计数不变。
+>
+> 阻塞点不在信封而在**口径**：官方无一手抓包，Lua 移植按「rewardPending（仅 2 枚带 MedalRewardGroup 的招募章）」在 syncData 推，Express 额外推集齐章与 addonStory，两者相互冲突；本仓现状是混合口径（syncData 只推奖励组、addonStory 推 396 枚无奖励组）。因此本轮只固化调研与实现清单（`docs/research/medal-finish-push-spec.md` §11）：Phase1 在 `/gacha/finishNormalGacha` 完成事件即时推那 2 枚（契约 1 字段 + 1 调用点 + 定向结算 `RecruitCount`），Phase2 再评估给 5 个已有 `outcome.medals` 的 battleFinish 端点加推；live 推、WAL 重放不推（先例 `lib.rs:11442` 附近），带推送响应不进 body cache。
+>
+> **第一百二十九切片（charBuild 24 条路由审计 + 5 处条件链修复）
+>
+> `charBuild` 是审计未覆盖族里最大的一块（24 条）。逐条对拍后判定 **OK 14 / WEAK 5 / BUG 5 / DEV 0 / MISSING 0**，5 个 BUG 全部在 rules 层修掉：① `addonStage` 悖论模拟门控——`mem_` 关卡只允许经该入口开战，且必须持有干员、达 `HandbookStageData.UnlockParam[AWAKE]` 的精英化阶段/等级、已过 `StageGetTime`（修前任意玩家可直开 316 个 `mem_` 关白嫖首通奖励并写 `troop.addon`）；② `evolveChar` 强制逐阶（E0 直跳 E2 只付精二材料）；③ `completeUpgradeSpecialization` 要求训练室在训实例 `state==2` 且请求技能 == `targetSkill`（修前空训练位可零材料结算任意技能）；④ `changeCharTemplate` 补 `char_patch_table.UnlockConds`（数据实测仅阿米娅两条：`main_08-16` / `main_14-20` PASS）；⑤ `upgradeCharLevelMaxUseItem` 满级先拒绝、不扣券。
+>
+> 顺带确认一条「数据 > 参考实现」的边界：`battle_start` 的 `addon_stage` 标志与普通入口互斥（`addon_stage != paradox.is_some()` 即拒绝），所以普通 `/quest/battleStart` 打 `mem_` 关也一并被堵；`addonStage` 传非 `mem_` 关会退化成普通开战（仍走全量校验，记为 WEAK）。
+>
+> **第一百二十八切片（storyreview 播种与解锁链语义对齐）
+>
+> 真实官服档的 `storyreview` 是 58 组 / 906 条，而我们此前完全没有写入点：`readStory` 对未入档条目只回空、不落档，`UnlockStoryGroup` 类勋章（21 枚）因此没有进度源。关键证据是 `finishStoryStage` 的 `story_table.storyId` 与 `StoryReviews.InfoUnlockDatas[].StoryId` **零重叠**，所以「通关即写回顾」不成立；官服条目 `uts` 成对同秒的形状指向「通关时按关批量写入」，而 `USE_ITEM`（132 条）只能由碎片解锁。
+>
+> 实现选择事件驱动：`package_story_group` 用内容包 `InfoUnlockDatas` 反查组（不靠 storyId 前缀猜组），`read_story` 未命中且内容包有配置时补建最小组 `{rts:-1,stories:[]}` 并幂等追加 `{id,uts,rc:1}`，`USE_ITEM` 条目拒绝播种（防改包白嫖）；`unlock_story_by_coin` 在组缺失时按内容包补建（旧实现「组必须存在」使 `USE_ITEM` 组永远不可达）。WAL op 103 先写后处理、重放用 `record.ts` 作 `uts`，与首写逐字节一致。登录期不做回算、不按关反补——宁可少补，不补出没看过的剧情。
+>
 > **第一百二十七切片（模组 uniequip 任务引擎：从战报推进 MissionList 978 条）**
 >
 > `equip.rs` 的解锁链路一直缺「任务进度写入点」：`equipment.missions` 只读不写 ⇒ `uniequip_table.MissionList` 978 条任务永不完成、新模组永不解锁（audit MISSING）。新增 `equipment_mission.rs`（30/32 模板、962/978 条任务，98.4%）：按内容包 `MissionList[].Template/ParamList` 分三类——SUM（累计统计，超目标不夹取）、FIELD（满足条件的场次）、ONCE（指定关卡三星 + 非助战干员上场 + 统计阈值）；统计来自解密战报 `battleData.stats`（`totalDamage`、`charAdvancedStats`、`charStats`、`skillTrigStats`、`extraBattleInfo`），击杀类改读逐干员 `KILL_COUNT,<charId>`（比参考实现的「全队击杀代理」更贴 `Desc`）；缺统计 fail-closed 不推进，不写未命中/未拥有/已完成/**已解锁模组**（真实档 329 已解锁模组而 `equipment.missions={}`）条目。WAL 新增 op **211**（payload 本场 `{missionId,value,target}` 增量，5 个标准结算 route 与 op210 同款），live/replay 共用 `apply_advances`。跳过 `EquipmentDeployCharOrder`/`EquipmentDeployOneNoEvac` 16 条（依赖「第一位部署」顺序，战报无 wire 字段，不伪造）。

@@ -2,7 +2,7 @@
 
 > 范围：310 条 `implemented` 路由的语义比对（不新增端点、不改契约形状，只对齐行为）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
-> 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md`，路由清单见 `roster.md`。
+> 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md`，路由清单见 `roster.md`。
 
 ## 一、总体结论
 
@@ -11,11 +11,13 @@
 | battle（战斗/关卡/危机/活动） | 76 | 37 | 27 | 4 | 1 | 7 |
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 28 | 16 | 10 | 9 | 3 |
 | building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
-| session（账号/社交/邮件/邀请/名片） | 58 | 27 | 28 | 1 | 0 | 2 |
+| session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
-| **合计** | **275** | **147** | **80** | **24** | **10** | **14** |
+| storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
+| charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
+| **合计** | **304** | **165** | **86** | **24** | **15** | **14** |
 
-（275 含 4 条跨模块重复判定；未覆盖的 35 条见第五节。）
+（304 含 4 条跨模块重复判定；未覆盖的 6 条见第五节。）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -524,7 +526,30 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 
 
-`charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。
+## 四之四十五、第一百二十八切片（storyreview 播种与解锁链语义对齐）
+
+- 审计面：未覆盖族 `storyreview` 5 条（现补 [storyreview.md](storyreview.md)，判定 2 OK / 3 WEAK）；此前 `readStory` 对未入档条目只回空、不落档，`UnlockStoryGroup` 类 21 枚勋章没有进度源。
+- 证据：真实官服档 58 组 / 906 条；`finishStoryStage` 的 `story_table.storyId` 与 `StoryReviews.InfoUnlockDatas[].StoryId` **零重叠**（通关不能当播种入口）；官方 `uts` 成对同秒=通关时按关写入；`USE_ITEM`（132 条）只能碎片解锁；`CharStoryUnlock` 源是 `troop.addon.story.fts`，与 storyreview 无关。
+- 修法：`package_story_group` 按内容包 `InfoUnlockDatas` 反查组；`read_story` 未命中且有配置时补建最小组并幂等追加 `{id,uts,rc:1}`（`USE_ITEM` 拒绝播种）；`unlock_story_by_coin` 组缺失时补建；不做登录期回算/按关反补。WAL op102–106 先写后处理、重放用 `record.ts` 保 `uts`。
+- 验证：`tmp/slice-storyreview/probe.mjs` **22 断言全绿**（真实档 58 组 906 条逐字节不变、播种幂等、`USE_ITEM` 门控、碎片补组后 `medal_hidden_13mini_01` 0/6→1/6、`STAGE_CLEAR` 反例、SIGKILL 重放不双写）。
+- 未验证：BY_START_TIME 活动组仍靠首次 `readStory` 入档；官服写入时机是「通关按关」，本实现为事件代理口径（WEAK）。
+
+## 四之四十六、第一百二十九切片（charBuild 24 条路由审计 + 5 处条件链修复）
+
+- 审计面：`charBuild` 24 条（新增 [charbuild.md](charbuild.md)），判定 **OK 14 / WEAK 5 / BUG 5（全修） / DEV 0 / MISSING 0**——24 条均有真实实现，5 个 BUG 都是「条件链可绕过/跳过中间消耗」。
+- 修复：① `addonStage` 悖论模拟门控（`mem_` 只能走 addon 入口，且持有干员 + `AWAKE` 阶段/等级 + `StageGetTime`，堵 316 关直开白嫖首通）；② `evolveChar` 逐阶（E0 直跳 E2 只付精二材料）；③ `completeUpgradeSpecialization` 校验训练室在训实例 `state==2` 且技能一致（堵零材料专精）；④ `changeCharTemplate` 校验 `char_patch_table.UnlockConds`（阿米娅 `main_08-16`/`main_14-20`）；⑤ `upgradeCharLevelMaxUseItem` 满级先拒、不扣券。
+- 验证：`tmp/slice-charbuild/probe.mjs` **34 断言全绿**（真实档 `troop.chars`/`building.rooms` 逐字节不变、跳阶/模板/专精/持有/AWAKE/直开门控正反例、SIGKILL WAL 重放）。
+- WEAK 未修：`addonStage` 传非 `mem_` 关退化为普通开战（无害）；`setCharVoiceLan`/`batchSetCharVoiceLan`/skinSp 缺枚举与持有校验（需改 shard 签名，P2）；`upgradeChar` 满级仍耗经验卡。
+
+## 四之四十七、第一百三十切片（medalFinish 推送信封调研，不落代码）
+
+- 结论：`pushMessage` 是 `PlayerDeltaResponse`/`PlayerInitResponse` 基类字段，12 个 battleFinish 变体与 gacha/checkin/charBuild/medal 相关响应类都支持；生成器加 `{name:push_message,wire:pushMessage,kind:json,source:compat}` 即可，无需改生成器，310 端点仅 `/medal/rewardMedal`、`/charBuild/addonStory/unlock` 已声明 push。
+- 阻塞点：官方无一手抓包，Lua 移植只对 rewardPending（2 枚招募奖励组章）推、Express 额外推集齐章与 addonStory，口径冲突 ⇒ 本轮只固化 `docs/research/medal-finish-push-spec.md` §11 Phase1 清单（`/gacha/finishNormalGacha` 完成事件即时推 2 枚，契约 1 字段 + 1 调用点 + 定向结算 `RecruitCount`），下一轮执行。
+
+## 五、未覆盖路由
+
+`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 9 条，其中 3 条与已覆盖族重复判定，净 6 条）。
+`storyreview` 5 条已由切片128 审计覆盖（2 OK / 3 WEAK，见 [storyreview.md](storyreview.md)）；`charBuild` 24 条已由切片129 审计覆盖（14 OK / 5 WEAK / 5 BUG 已修，见 [charbuild.md](charbuild.md)），均不再计入未覆盖。
 `mission` 6 与 `medal` 2 已由第一百零八切片覆盖（见 [mission.md](mission.md)）。
 
 ## 六、审计纪律与已知局限
