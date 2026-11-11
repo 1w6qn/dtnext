@@ -1460,6 +1460,11 @@ fn sandbox_v2_topics(state: &mut PlayerState) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
+/// 生息演算 V3（重启锚点）主题分区：`sandboxPerm.template.SANDBOX_V3.<主题>`。
+/// 本仓未实现 sbv 玩法路由，该分区只可能来自导入档；缺失时返回 None（不建勋章条目）。
+fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
+    state.get(&["sandboxPerm", "template", "SANDBOX_V3", theme])
+}
 /// 单个模板 → 当前进度/目标（进度条类）。返回 None 表示该模板本轮不处理。
 fn evaluate_progress(
     pkg: &Package,
@@ -1885,6 +1890,124 @@ fn evaluate_progress(
             let count = topic
                 .get("base")
                 .and_then(|base| base.get("bossKill"))
+                .and_then(Value::as_array)
+                .map(|list| list.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
+        }
+        "Sbv3BaseUpgrade" => {
+            // param = [主题, 目标等级]；进度 = base.level。summary.SANDBOX_V3.<主题>.baseLv 是进局时
+            // 同步出来的副本（参考实现 V3createGame 写它），base.level 缺失时回退到该副本。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v3_topic(state, theme)?;
+            let mut level = topic
+                .get("base")
+                .and_then(|base| base.get("level"))
+                .and_then(Value::as_i64)
+                .unwrap_or(-1);
+            if level < 0 {
+                level = state
+                    .get(&["sandboxPerm", "summary", "SANDBOX_V3", theme, "baseLv"])
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0);
+            }
+            Some((level.max(0), target))
+        }
+        "Sbv3QuestFinish" => {
+            // param = [主题, 主线终点任务 id]；quest.complete 含该任务即视为完成全部主线
+            // （Sbv3 主线任务 id 形如 mainline4_7，见内容表 sandbox_perm_table 的 questId）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let quest = param.get(1).map(String::as_str).unwrap_or("");
+            if theme.is_empty() {
+                return None;
+            }
+            let topic = sandbox_v3_topic(state, theme)?;
+            let done = topic
+                .get("quest")
+                .and_then(|quest| quest.get("complete"))
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(quest)));
+            Some((i64::from(done), 1))
+        }
+        "Sbv3GainCookbook" => {
+            // param = [主题, 食谱数]；进度 = inventory.cookbook 的长度（已解锁食谱）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v3_topic(state, theme)?;
+            let count = topic
+                .get("inventory")
+                .and_then(|inventory| inventory.get("cookbook"))
+                .and_then(Value::as_array)
+                .map(|list| list.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
+        }
+        "Sbv3ClearDebris" => {
+            // param = [主题, 地块数]；进度 = base.debris 的长度（每条是一个已清理地块坐标）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v3_topic(state, theme)?;
+            let count = topic
+                .get("base")
+                .and_then(|base| base.get("debris"))
+                .and_then(Value::as_array)
+                .map(|list| list.len() as i64)
+                .unwrap_or(0);
+            Some((count, target))
+        }
+        "Sbv3PassDungeon" => {
+            // param = [主题, 次数, 难度下限]；getMethod「累计建设 N 次待开发区」。进度 =
+            // dungeon.difficulty.difficulty_<n> 中 state>=2（已通关）且 n >= 难度下限的个数。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let min_level = param.get(2).and_then(|value| value.parse::<i64>().ok()).unwrap_or(0);
+            let topic = sandbox_v3_topic(state, theme)?;
+            let mut cleared = 0i64;
+            if let Some(map) = topic
+                .get("dungeon")
+                .and_then(|dungeon| dungeon.get("difficulty"))
+                .and_then(Value::as_object)
+            {
+                for (id, entry) in map {
+                    let level = id
+                        .rsplit("_")
+                        .next()
+                        .and_then(|tail| tail.parse::<i64>().ok())
+                        .unwrap_or(min_level);
+                    if level < min_level {
+                        continue;
+                    }
+                    if entry.get("state").and_then(Value::as_i64).unwrap_or(0) >= 2 {
+                        cleared += 1;
+                    }
+                }
+            }
+            Some((cleared, target))
+        }
+        "Sbv3TechUnlock" => {
+            // param = [主题, 节点数]；进度 = tech.unlock 的长度（已点亮统筹系统节点）。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let topic = sandbox_v3_topic(state, theme)?;
+            let count = topic
+                .get("tech")
+                .and_then(|tech| tech.get("unlock"))
                 .and_then(Value::as_array)
                 .map(|list| list.len() as i64)
                 .unwrap_or(0);
