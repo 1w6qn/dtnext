@@ -297,7 +297,7 @@
 - /mail/receiveMail
 - /mail/removeAllReceivedMail
 
-## storyreview (5)
+## storyreview (5) — 已审：2 OK / 3 WEAK（见 [storyreview.md](storyreview.md)）
 
 - /storyreview/markStoryAcceKnown
 - /storyreview/readStory

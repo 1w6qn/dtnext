@@ -51,6 +51,9 @@
 | building | [building.md](building.md) | 67 | 47/10/8/0/2 |
 | session | [session.md](session.md) | 58 | 29/26/1/0/2 |
 | mission | [mission.md](mission.md) | 8 | 8/0/0/0/0 |
+| storyreview | [storyreview.md](storyreview.md) | 5 | 2/3/0/0/0 |
+| charBuild | [charbuild.md](charbuild.md) | 24 | 14/5/0/5/0 |
+| **合计** | — | **304** | **165/86/24/15/14** |
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 

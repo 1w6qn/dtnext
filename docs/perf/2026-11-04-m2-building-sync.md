@@ -6343,3 +6343,48 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 2. **「请求里有字段」≠「字段可用」**：crisisV2 的 `battleLog` 虽在契约里，但它是 Journal（无星级）；计分权威是继承字段 `data`（契约未声明）——从原始 body 只读提取，避免改契约形状。
 3. **配置门控要覆盖所有入口**：pay 的 fake 模式与 shop 的 free_cash 是两条独立路径，只修 `/shop/buyCashGood` 会留下默认配置超发入口；安全默认（real）应成为缺省。
 4. **MISSING 的补齐要 fail-closed**：模组任务引擎对缺失统计/未拥有/已解锁模组一律不写条目，首同步 `equipment` 保持 `{}`；宁可少推进也不凭空造进度。
+
+## 第一百二十八 / 一百二十九 / 一百三十切片（storyreview 播种、charBuild 审计、medalFinish 信封调研）
+
+### 动机
+
+- `storyreview` 是审计里最后一块「有路由、无写入点」的解锁链族：`readStory` 对未入档条目只回空，`UnlockStoryGroup`（21 枚勋章）没有进度源。
+- `charBuild` 24 条路由长期落在「审计未覆盖」清单里，是条件链（持有/精英化/训练状态/模板解锁）最集中的一族。
+- `medalFinish` 事件时机在前两轮都因「完成事件端点契约没有 `pushMessage`」搁置，本轮要确认信封是否真的缺。
+
+### 数据与证据
+
+| 事实 | 值 | 来源 |
+|---|---|---|
+| 真实档 storyreview 规模 | 58 组 / 906 条 | `D:/develop/DoctorateTs/data/user/databases/1.json` |
+| `story_table.storyId` ∩ `StoryReviews.InfoUnlockDatas[].StoryId` | 0 | 内容包实测（2.7.71） |
+| `USE_ITEM` 剧情条数 | 132（只能碎片解锁） | `StoryReviews` 全表扫描 |
+| 悖论模拟关卡 | 316 关，全部恰一条 `AWAKE` 条件 + `StageGetTime` | `handbook_info_table.HandbookStageData` |
+| `char_patch_table.UnlockConds` | 仅阿米娅 2 条（`main_08-16` / `main_14-20` PASS） | 同上 |
+| 客户端 push 基类 | `PlayerDeltaResponse` / `PlayerInitResponse` 字段 `pushMessage` | 2.7.71 C# 反编译 |
+
+### 实现
+
+| 切片 | 改动 | 关键点 |
+|---|---|---|
+| 128 | `story_review.rs`（+130/-?）、`shard/lib.rs`（+21） | `package_story_group` 按内容包反查组；`read_story` 事件驱动补建 `{id,uts,rc:1}`；`USE_ITEM` 拒绝播种；`unlock_story_by_coin` 组缺失补建；WAL op103 先写、重放用 `record.ts` |
+| 129 | `battle.rs`（+94）、`char_growth.rs`（+9）、`char_ops.rs`（+41）、`specialization.rs`（+21/-4） | addonStage 悖论门控（持有/AWAKE/开放时间/入口互斥）；逐阶精英化；专精训练状态机；模板 `UnlockConds`；满级券不扣 |
+| 130 | 无代码，新增 `docs/research/medal-finish-push-spec.md` | 12 个 battleFinish 与 gacha/checkin/charBuild 响应类均支持 `pushMessage`；生成器零改动；官方口径无抓包 ⇒ 只固化 Phase1 清单 |
+
+### 验证
+
+| 探针 | 断言 | 覆盖 |
+|---|---|---|
+| `tmp/slice-storyreview/probe.mjs` | 22 | 真实档 58 组 906 条逐字节不变；播种幂等 / 未知 id / `USE_ITEM` 门控 / 已存在条目 rc+1；碎片补组后勋章 0/6→1/6；`STAGE_CLEAR` 反例；SIGKILL 重放不双写 |
+| `tmp/slice-charbuild/probe.mjs` | 34 | 真实档 `troop.chars`/`building.rooms` 不变；跳阶拒绝；模板解锁正反例；专精正反例；持有/AWAKE/直开门控；SIGKILL 重放 |
+| `tmp/qa5/probe_rev.mjs` | ≥20（独立） | 两条线的反向用例（QA5） |
+
+延迟：`readStory` 未命中时遍历 491 组 / 2061 条，单次 <1ms（阅读事件路径，不在热循环）；`battleStart` / `evolveChar` / `completeUpgradeSpecialization` 未新增数据加载开销（复用既有 `Package` 缓存）。质量门：`cargo build --workspace --all-targets` 0 warning、release 构建通过、`contract.ps1 -Check` = 310 endpoints / 348 service codes / 309 covered / 348 type mappings。
+
+### 教训
+
+1. **「路由不写档」不等于「官方不写档」**：storyreview 的写入时机只能从真实档 `uts` 形状倒推（成对同秒=通关时按关写），本实现退一步用 `readStory` 事件代理；宁可少补，也不能在登录期回算补出没看过的剧情。
+2. **条件链要按「写侧入口」逐个审**：addonStage/evolve/specialize/changeCharTemplate 这类入口一旦漏校验，损失是材料与首通奖励（白嫖），比读侧判定错误更直接；本轮 5 个 BUG 全部属于此类。
+3. **WAL 重放必须存事件时间而不是重算**：storyreview 的 `uts` 若在重放时取 `now`，重启后档内形状就会漂移；重放一律用 `record.ts`。
+4. **「先拒后扣」是防白嫖的统一顺序**：满级券、跳阶、空训练位三处都改成「判定不通过直接返回、不触库存/不写状态」，避免失败路径留下半扣。
+5. **信封可行性 ≠ 语义正确性**：medalFinish 的 `pushMessage` 三个响应基类都支持、生成器也零成本，但官方到底在哪些事件推、推哪些勋章没有一手证据（Lua 与 Express 口径冲突），所以只调研不落代码——工具能力齐备不代表可以猜口径。
