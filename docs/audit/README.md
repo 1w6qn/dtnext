@@ -46,7 +46,7 @@
 
 | 面 | 文件 | 覆盖 | OK/WEAK/DEV/BUG/MISSING |
 | --- | --- | --- | --- |
-| battle | [battle.md](battle.md) | 76 | 37/27/4/1/7 |
+| battle | [battle.md](battle.md) | 76 | 38/26/4/1/7 |
 | economy | [economy.md](economy.md) | 66 | 28/16/10/9/3 |
 | building | [building.md](building.md) | 67 | 47/10/8/0/2 |
 | session | [session.md](session.md) | 58 | 29/26/1/0/2 |
@@ -54,7 +54,7 @@
 | storyreview | [storyreview.md](storyreview.md) | 5 | 2/3/0/0/0 |
 | charBuild | [charbuild.md](charbuild.md) | 24 | 14/5/0/5/0 |
 | misc | [misc.md](misc.md) | 4 | 2/2/0/0/0 |
-| **合计** | — | **308** | **167/88/24/15/14** |
+| **合计** | — | **308** | **168/87/24/15/14** |
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 

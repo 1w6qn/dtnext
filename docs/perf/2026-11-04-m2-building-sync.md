@@ -6547,3 +6547,42 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **目标位可能不在参数里**：`ActVecBreakV2PassStageBeforeTime` 参数只有 `[活动, 门槛, 关卡清单, deadline]`，目标就是清单长度；按「param 尾部即目标」的惯例写会拿 deadline 当目标。
 4. **过期条件要返回 None 而不是 0**：返回 `(0, target)` 会把已有 val 改小（违反「只增不减」的下游假设）；返回 None 才是「本轮不处理」。
 5. **探针不必总是打战斗**：这三族全是 syncData 回算，一个只用 HTTP syncData 的探针就能覆盖全部边界，比带 AES 战报的探针快一个量级。
+## 第一百三十六切片（vector-break changeBuffList 校验对象：关卡 id → 战备 rune id）
+
+### 动机
+
+- 参与活动勋章 P2 调研时发现一处真错：crates/dtnext-rules/src/vec_break.rs 的 change_buff 用 stage_table 校验 buffList 的每个元素，而客户端 activatedBuff 的元素是战备 rune id（VecBreakV2SquadBuffItemModel 按 activity_table.TypeActVecBreakV2Data[赛季].BattleBuffDict 反查展示），changeBuffList 就是写这份列表的端点。按旧校验，客户端发来的每个合法 rune 都会被 400，端点真实不可用。
+
+### 数据判据
+
+| 赛季 | BattleBuffDict rune 数 | id 形态 | 参照 |
+|---|---|---|---|
+| act1break / act2break / act3break | 各 16 | actNbreak_rune01..16 | 勋章 act3break_055 的 unlockParam 用 act3break_rune01..08，同一套 id |
+
+### 实现
+
+- crates/dtnext-rules/src/vec_break.rs：新增常量 BATTLE_BUFF_FIELD = "BattleBuffDict" 与 fn season_buff_ids(package, activity_id) 返回 Vec<String>（season_detail → BattleBuffDict 键集合）；change_buff 改为按本赛季 rune 集合逐项 trim 后匹配，未知项 RuleError::bad_request；仍整表覆盖 write_activated_buff。
+- 未改：WAL op207 载荷、契约 {activityId, buffList}、响应信封；defend_finish 首通把 stage_id push 进 activatedBuff 的旧建模保留（审计记 WEAK）。
+
+### 验证
+
+- tmp/s136/probe.mjs 22 断言全绿（Node 24 自起服务，frozen_time=1791000000 落在 act3break 窗口内，seed 删 activity 分区）：
+
+| 组 | 覆盖 |
+|---|---|
+| A | 合法 rune01/02 落档、第二次整表覆盖清旧值、空列表清空、stderr 空 |
+| B | 未知 rune、关卡 id（旧行为会接受）、未知活动、部分非法整体拒绝，均 400 且不改档 |
+| C | 旧赛季 rune 合法；跨赛季 rune 拒绝 |
+| D | kill -9 重启（snapshot=0 纯 WAL 重放）后两赛季 activatedBuff 保持、stderr 空 |
+| E | snapshot_interval_ms=200 快照模式重启后保持 |
+| F | PERF 40 次 |
+
+延迟（release，同进程 40 次）changeBuffList p50 0.38ms / p95 0.77ms。
+
+### 教训
+
+1. 字段语义要看客户端拿它去查什么表：activatedBuff 名字像关卡与 buff 混用，唯一能定性的是客户端用它去 BattleBuffDict 反查；服务端自造的按 stage_table 校验不但错，还把端点变成必 400。
+2. 参考实现同错也要按数据修：DoctorateTs 的 vecBreak 同样只做存在性校验，若以参考实现能跑为准就会放过这个真错。
+3. 校验可以改，契约与 WAL 不要动：只换校验集合，请求形状、op207 载荷、重放路径全不变。
+4. 错误文案要带具体 id：未知战备补给: act3break_01 让关卡 id 被拒这件事在日志里自解释。
+5. 改错一侧不要做兼容分支：同时接受关卡 id 会把错误语义固化进存档，以后更难清。

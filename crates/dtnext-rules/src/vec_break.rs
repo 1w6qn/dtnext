@@ -26,6 +26,8 @@ const BASIC_INFO_CONTAINER: &str = "BasicInfo";
 const OFFENSE_FIELD: &str = "OffenseStageDict";
 const HARD_FIELD: &str = "HardStageDict";
 const DEFENSE_FIELD: &str = "DefenseBasicDict";
+/// 可选战备补给（键是 rune id；客户端 activatedBuff 的元素按这张表查）。
+const BATTLE_BUFF_FIELD: &str = "BattleBuffDict";
 const PLAYER_ACTIVITY_ROOT: &str = "VEC_BREAK_V2";
 
 /// 赛季配置投影：赛季 id + 三类关卡（核心突破带层号）。
@@ -186,6 +188,18 @@ fn season_detail<'a>(package: &'a Package, activity_id: &str) -> Option<Record<'
         .into_iter()
         .find(|(key, _)| key == activity_id)
         .map(|(_, value)| value)
+}
+
+/// 赛季可选战备补给 id 清单（BattleBuffDict 的键）。客户端 activatedBuff 的元素是这些
+/// rune id，不是关卡 id：VecBreakV2SquadBuffItemModel 按 battleBuffDict 反查展示。
+fn season_buff_ids(package: &Package, activity_id: &str) -> Vec<String> {
+    let Some(detail) = season_detail(package, activity_id) else {
+        return Vec::new();
+    };
+    dict_entries(detail, BATTLE_BUFF_FIELD)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect()
 }
 
 fn basic_info_start(package: &Package, activity_id: &str) -> Option<i64> {
@@ -444,7 +458,10 @@ pub struct VecBreakStart {
     pub wrote: bool,
 }
 
-/// /activity/vecBreakV2/changeBuffList：校验赛季与增益关卡后整表覆盖 activatedBuff。
+/// /activity/vecBreakV2/changeBuffList：校验赛季与战备补给后整表覆盖 activatedBuff。
+///
+/// 元素是 BattleBuffDict 的 rune id（第一百三十六切片修正：旧实现按 stage_table 关卡校验，
+/// 会把客户端合法的 rune id 全部拒掉）。
 pub fn change_buff(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -455,9 +472,13 @@ pub fn change_buff(
     if !known_activity(package, activity_id) {
         return Err(RuleError::bad_request(format!("未知活动: {activity_id}")));
     }
+    let allowed = package
+        .map(|package| season_buff_ids(package, activity_id))
+        .unwrap_or_default();
     for buff in buff_list {
-        if !known_stage(package, buff.trim()) {
-            return Err(RuleError::bad_request(format!("未知关卡: {buff}")));
+        let id = buff.trim();
+        if !allowed.iter().any(|known| known == id) {
+            return Err(RuleError::bad_request(format!("未知战备补给: {buff}")));
         }
     }
     write_activated_buff(state, activity_id, buff_list)

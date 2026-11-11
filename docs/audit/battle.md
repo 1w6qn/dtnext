@@ -6,7 +6,7 @@
 
 ## 一、结论先行
 
-统计：**OK 37 / WEAK 27 / DEV 4 / BUG 1 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 38 / WEAK 26 / DEV 4 / BUG 1 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
 2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。第一百零七切片补齐 `stageStartConds`（8-16/14-19 需精英二阿米娅，按 `IsNotPass` 只在未通关时校验）、`apProtectZoneInfo`（新主线开放期理智保护，回 `isApProtect/inApProtectPeriod`）与 `notifyPowerScoreNotEnoughIfFailed`；仍未实现：`unlockStagesObject`、无条件关卡播种（有意不做）。
@@ -118,7 +118,7 @@
 | /activity/arcade/battleFinish | 契约仅 playerDataDelta | SHARD:8995-8998 | WEAK | 空 delta（契约无字段，合规但无小游戏结算） |
 | /activity/football/battleStart | 契约开战 7 字段 | SHARD:8900-8944 | WEAK | 走 mini_battle_start，关卡不在 stage_table 时仅最小骨架 |
 | /activity/football/battleFinish | 契约 enemyScore/selfScore/isNewRecord/milestone* | SHARD:9001-9024 | MISSING | 固定 0 分、不写档不发奖；activity_table 无 TypeActFootballData |
-| /activity/vecBreakV2/changeBuffList | TypeActVecBreakV2Data | RULES/vec_break.rs:448 | WEAK | 写激活 buff（未深挖） |
+| /activity/vecBreakV2/changeBuffList | TypeActVecBreakV2Data.BattleBuffDict | RULES/vec_break.rs:463+ | OK | 写激活 buff；按赛季 `BattleBuffDict` 的 rune id 校验（第一百三十六切片，修前按 stage_table 关卡 id 校验会 400 掉合法请求） |
 | /activity/vecBreakV2/setDefend | 同上 | RULES/vec_break.rs:467 | WEAK | 写防守编队 |
 | /activity/vecBreakV2/defendBattleStart | 同上 | RULES/vec_break.rs:486 | WEAK | marker 机制防并局 |
 | /activity/vecBreakV2/defendBattleFinish | 契约 msBefore/msAfter/finTs | RULES/vec_break.rs:578 | WEAK | 未验证毫秒分/里程碑发放（时间不足） |
@@ -236,3 +236,10 @@
 - `/quest/saveBattleReplay`：`write_replay` 已写 `dungeon.stages[stageId].hasBattleReplay=1`（live 与 WAL 重放共用；基线实测 0→1）。回归：保存后标记=1、`getBattleReplay` 回读、未知 battleId 400 不覆盖、覆盖写后标记仍 1、SIGKILL 重放一致。
 - `/recalRune/battleFinish`：已拒收空/坏 `data`（400 且不消费 pending、不写 record）；只有 `completeState==3` 计分，record 单调不减（5→8 不回退），cs=2 建 state=0/record=0 条目。本轮只回归。
 - `/quest/unlockStageFog`：协议边界（CS 响应无字段、PlayerDungeon 无迷雾持久字段、参考实现同为 no-op），维持 OK 判定，不改。
+
+## 第一百三十六切片修正：`/activity/vecBreakV2/changeBuffList` 校验对象
+
+- 证据：客户端 `activatedBuff` 的元素是**战备 rune id**——`VecBreakV2SquadBuffItemModel` 取到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示；`changeBuffList` 正是写这份列表的端点（契约 wire `{activityId, buffList}`）。内容包三个赛季的 `BattleBuffDict` 各有 16 个 rune（`act1break_rune01..16` / `act2break_rune01..16` / `act3break_rune01..16`），与活动勋章 `unlockParam` 里的 `act3break_rune01..08` 同一套 id。
+- 修法：`RULES/vec_break.rs` 新增 `season_buff_ids`（`season_detail` → `BattleBuffDict` 键集合）与常量 `BATTLE_BUFF_FIELD`；`change_buff` 由 `known_stage(stage_table)` 改为按本赛季 rune 集合逐项校验（错误文案「未知战备补给: …」），仍整表覆盖 `write_activated_buff`，WAL op207 与契约不变。修前会把客户端所有合法请求 400 掉 ⇒ 由 WEAK 改判 OK。
+- 验证：`tmp/s136/probe.mjs` **22 断言全绿**（合法 rune 落档与整表覆盖 / 空列表清空 / 未知 rune、关卡 id、未知活动、部分非法整体拒绝且不改档 / 旧赛季 rune 合法而跨赛季拒绝 / kill -9 WAL 重放 / 快照模式保持 / stderr 空）；PERF changeBuffList p50 0.38 / p95 0.77ms。
+- 未动项（记 WEAK，待单独裁决）：`defend_finish` 首通仍把 `stage_id` push 进 `activatedBuff`——按新证据这是把关卡 id 混进 rune 列表的旧建模（参考实现同错），改动会影响后续 buff 判定口径，需先确认官服 defend 流程再改。
