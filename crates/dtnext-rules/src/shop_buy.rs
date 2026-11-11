@@ -154,6 +154,22 @@ fn field_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
+/// 采购凭证区（Extra）静态商品窗口：`goodStartTime/goodEndTime` 有限值才校验，
+/// `-1`/缺失表示无期限（数据实测 17 条里 16 条 goodEndTime=-1）。
+fn extra_good_window_open(good: &Value, now: i64) -> bool {
+    if let Some(start) = field_i64(good, "goodStartTime") {
+        if start > 0 && now < start {
+            return false;
+        }
+    }
+    if let Some(end) = field_i64(good, "goodEndTime") {
+        if end > 0 && now > end {
+            return false;
+        }
+    }
+    true
+}
+
 /// 在 `goodList` / `goods` 数组中按 goodId 找商品。
 fn find_good_list_good(table: &Value, list_key: &str, good_id: &str) -> Option<Value> {
     table
@@ -403,12 +419,25 @@ fn month_index(now: i64) -> i64 {
     year * 100 + month
 }
 
-/// 资质凭证区（`shop.LS`）每月 1 日 04:00（本地时区）清空购买记录并重置库存。
+/// 资质/高级/通用凭证区每月 1 日 04:00（本地时区）的惰性轮转。
 ///
-/// 官方语义（PRTS 采购中心 / 凭证交易所）：除公告的特殊情况外，资质凭证区每月 1 日
-/// 04:00 清空一次购买记录，并重置所有物品的库存——即把 `shop.LS.info` 的已购计数清零。
-/// 其余凭证区没有周期性重置。重置月份记在 dnExt（服务端专用，不下发客户端），
-/// 因此同一时刻重复调用幂等，WAL 重放按记录时间戳重算也一致。
+/// 官方语义（PRTS 采购中心/凭证交易所，2026-11 实读）：
+/// - 资质凭证区（`shop.LS`）：「除运营通过公告声明的特殊情况外，资质凭证区每月 1 日 4:00
+///   清空一次购买记录，并重置所有物品的库存」→ 清 `shop.LS.info`；
+/// - 高级凭证区（`shop.HS`）：「寻访凭证/十连寻访凭证、中坚寻访凭证/十连中坚寻访凭证、
+///   加急许可和模组数据块的刷新时间：每月 1 日 4:00」→ 清 `shop.HS.info`（含模组数据块的
+///   限购计数）与 `shop.HS.progressInfo`（寻访/加急阶梯的已购档位）。
+///   其余商品（常驻标准寻访合同、职业信物、T4 材料）官方是「随常驻标准寻访池同步更换刷新」，
+///   本仓未接卡池轮换，先按月度同口径近似（已知近似：同一合同每月可再买一次，见 NOTES 风险 R2）；
+/// - 通用凭证区（`shop.CLASSIC`）：「中坚寻访凭证/十连中坚寻访凭证每月 1 日 4:00 清除购买记录
+///   和刷新库存」→ 清 `shop.CLASSIC.progressInfo`（该区阶梯商品走 progressInfo）；
+///   招聘合同随常驻中坚寻访池轮换，不按月清（`info` 保留）。
+///
+/// 采购凭证区（ES）/情报凭证区（REP）/寻访参数模型（EPGS）的官方周期是「批次 / 不定期追加 /
+/// 无限库存」，内容包与外置表都没有批次清单 → 不做月度轮转（NOTES 记录保留）。
+///
+/// 重置月份记在 dnExt（服务端专用，不下发客户端），同一时刻重复调用幂等，WAL 重放按记录
+/// 时间戳重算也一致；节点不存在时跳过，避免给未参与购买的存档凭空建空节点。
 pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
     let month = month_index(now);
     let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]).unwrap_or(0);
@@ -416,6 +445,20 @@ pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, R
         return Ok(false);
     }
     state.set_value(&["shop", "LS", "info"], json!([]))?;
+    // HS/CLASSIC 只在存档里已有该商店节点时重置（不凭空建空节点，减少首同步 delta）。
+    if state.get(&["shop", "HS"]).is_some() {
+        if state.get(&["shop", "HS", "info"]).is_some() {
+            state.set_value(&["shop", "HS", "info"], json!([]))?;
+        }
+        if state.get(&["shop", "HS", "progressInfo"]).is_some() {
+            state.set_value(&["shop", "HS", "progressInfo"], json!({}))?;
+        }
+    }
+    if state.get(&["shop", "CLASSIC"]).is_some()
+        && state.get(&["shop", "CLASSIC", "progressInfo"]).is_some()
+    {
+        state.set_value(&["shop", "CLASSIC", "progressInfo"], json!({}))?;
+    }
     crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
     Ok(true)
 }
@@ -431,8 +474,11 @@ pub fn buy_store_good(
     count: i64,
 ) -> Result<BuyOutcome, RuleError> {
     let count = positive_count(count)?;
-    if kind == ShopListKind::Low {
-        // 资质凭证区：先做每月重置，再校验限购（否则上月买满后永久不可买）。
+    if matches!(
+        kind,
+        ShopListKind::Low | ShopListKind::High | ShopListKind::Classic
+    ) {
+        // 凭证区：先做每月 1 日 04:00 重置，再校验限购/阶梯档位（否则上月买满后永久不可买）。
         refresh_monthly_shop(state, now)?;
     }
     if kind == ShopListKind::Social {
@@ -496,6 +542,11 @@ pub fn buy_store_good(
     let Some(good) = find_good_list_good(table, "goodList", good_id) else {
         return Ok(BuyOutcome::rejected());
     };
+    if kind == ShopListKind::Extra && !extra_good_window_open(&good, now) {
+        // 采购凭证区（Extra）：静态窗口已过期/未开始 → 拒绝（列表也不再顺移窗口，
+        // 见 shop.rs::list_body；`goodEndTime=-1`/缺失表示无期限，可买）。
+        return Ok(BuyOutcome::rejected());
+    }
     let Some((item_id, item_ty, item_count)) = good_item(&good) else {
         return Ok(BuyOutcome::rejected());
     };
@@ -726,6 +777,12 @@ pub fn buy_cash_good(
     let Some(good) = good else {
         return Ok(BuyOutcome::rejected());
     };
+    // fail-closed：异常/测试礼包（如夹具 CS_6 diamondNum=doubleCount=99999）一律不可售。
+    // 加载期已在 ShopTables::from_dir 过滤一次，这里再复核一遍（覆盖 /pay/confirmOrder 的
+    // 历史订单与其它表源注入的 goodId），避免 99999 源石超发。
+    if !crate::shop::cash_good_sellable(good) {
+        return Ok(BuyOutcome::rejected());
+    }
     let Some(raw_id) = field_str(good, "goodId") else {
         return Ok(BuyOutcome::rejected());
     };

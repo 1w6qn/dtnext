@@ -117,7 +117,12 @@ pub struct ShopTables {
 
 impl ShopTables {
     /// 从目录加载 12 份静态售卖表；文件缺失按空对象处理（列表退化为空），整文件非法才报错。
+    ///
+    /// 现金礼包表在加载期做 fail-closed 过滤：夹具里混有测试礼包（`CS_6`
+    /// `diamondNum=doubleCount=99999`、「给你们的小礼物」），若可售会一次发放 99999 源石。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
+        let mut cash = load_file(dir, FILE_CASH)?;
+        sanitize_cash_goods(&mut cash);
         Ok(Self {
             low: load_file(dir, FILE_LOW)?,
             high: load_file(dir, FILE_HIGH)?,
@@ -127,7 +132,7 @@ impl ShopTables {
             epgs: load_file(dir, FILE_EPGS)?,
             rep: load_file(dir, FILE_REP)?,
             skin: load_file(dir, FILE_SKIN)?,
-            cash: load_file(dir, FILE_CASH)?,
+            cash,
             gp: load_file(dir, FILE_GP)?,
             furni: load_file(dir, FILE_FURNI)?,
             social: load_file(dir, FILE_SOCIAL)?,
@@ -234,7 +239,11 @@ impl ShopTables {
             ShopListKind::Extra => {
                 let mut out = self.extra.clone();
                 ensure_array(&mut out, "goodList");
-                shift_expired_windows(&mut out, now);
+                // 注意：这里**不做**窗口顺移。Extra（采购凭证区）静态数据是旧批次
+                // （goodId 前缀 ES_xShdShopnumber2_*，绝大多数 goodEndTime=-1=无期限，
+                // 仅个别有限窗口已过期）；顺移会把历史限时商品改写成「now+90 天」重新常驻在售。
+                // 官方该区按「批次」追加/轮换（PRTS 采购凭证区信物刷新记录 01→05），批次数据
+                // 内容包没有，本轮不做轮换；过期条目由下方购买侧按原始窗口拒绝。
                 let last_click = state.get_i64(&["shop", "ES", "lastClick"]).unwrap_or(0);
                 set_field(&mut out, "lastClick", json!(last_click));
                 set_field(&mut out, "newFlag", json!([]));
@@ -330,6 +339,55 @@ impl ShopTables {
     }
 }
 
+/// 现金礼包是否可售（fail-closed 校验，加载期过滤 + 购买前复核共用）。
+///
+/// 官方档位（PRTS 采购中心「源石交易所」充值表，2026-11 实读）：
+/// `￥6=1(+2)、￥30=6(+6)、￥98=20(+20)、￥198=40(+40)、￥328=66(+66)、￥648=130(+130)`；
+/// 非首充为 `diamondNum + plusNum`（￥30=6+1=7、￥98=20+4=24……）。因此：
+/// - `diamondNum` 是单档基础量，官方最大 130；夹具里的 `CS_6 diamondNum=99999`
+///   （doubleCount 也是 99999、「给你们的小礼物」）是测试礼包，必须不可售；
+/// - `doubleCount` 是**首充总量**（￥30 档 12 = 6+6，而不是 6+6+1），只允许 0（无首充翻倍）、
+///   `2*diamondNum`，或 6 元档已知特例（官方 1+2=3、数据 CS_1 `diamondNum=1,doubleCount=3`）。
+pub(crate) fn cash_good_sellable(good: &Value) -> bool {
+    let diamonds = good.get("diamondNum").and_then(value_i64).unwrap_or(0);
+    let plus = good.get("plusNum").and_then(value_i64).unwrap_or(0);
+    let double = good.get("doubleCount").and_then(value_i64).unwrap_or(0);
+    // 单档基础量与赠送量上限：官方最大 130/55，留一个数量级余量但仍拒绝 99999 这类测试值。
+    const MAX_CASH_DIAMONDS: i64 = 1_000;
+    const MAX_CASH_BONUS: i64 = 1_000;
+    if diamonds <= 0 || diamonds > MAX_CASH_DIAMONDS {
+        return false;
+    }
+    if plus < 0 || plus > MAX_CASH_BONUS {
+        return false;
+    }
+    if double < 0 {
+        return false;
+    }
+    if double > 0 {
+        let doubled = diamonds.saturating_mul(2);
+        if double != doubled && !(diamonds == 1 && double == 3) {
+            return false;
+        }
+    }
+    true
+}
+
+/// JSON 整数（整数或整值浮点）。
+fn value_i64(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|f| f.round() as i64))
+}
+
+/// 现金礼包表：剔除不可售的异常/测试条目（`goodList` 里逐项过滤，其余字段不动）。
+fn sanitize_cash_goods(cash: &mut Value) {
+    let Some(goods) = cash.get_mut("goodList").and_then(Value::as_array_mut) else {
+        return;
+    };
+    goods.retain(cash_good_sellable);
+}
+
 fn load_file(dir: &Path, name: &str) -> Result<Value, RuleError> {
     let path = dir.join(name);
     let bytes = match std::fs::read(&path) {
@@ -371,6 +429,10 @@ fn set_field(value: &mut Value, key: &str, field: Value) {
 }
 
 /// 过期静态窗口整体顺移（参考实现 `_keepStaticGoodsOpen`：客户端按 start+14 天算剩余）。
+///
+/// 只顺移「有限的已过期窗口」（`end > 0 && end < now`）：`goodEndTime = -1`（数据里表示
+/// 无期限/未配置）不能被当成「1970 年过期」而伪造成 now+90 天 —— 那会给原本没有窗口的
+/// 商品凭空造一个常驻窗口（Extra 17 条里 16 条 goodEndTime=-1，旧实现全部被顺移）。
 fn shift_expired_windows(value: &mut Value, now: i64) {
     let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
         return;
@@ -380,12 +442,9 @@ fn shift_expired_windows(value: &mut Value, now: i64) {
         let Some(end) = map.get("goodEndTime").and_then(Value::as_i64) else {
             continue;
         };
-        if end < now {
+        if end > 0 && end < now {
             map.insert("goodStartTime".to_string(), json!(now - 60));
-            map.insert(
-                "goodEndTime".to_string(),
-                json!(now + 90 * 86_400),
-            );
+            map.insert("goodEndTime".to_string(), json!(now + 90 * 86_400));
         }
     }
 }
