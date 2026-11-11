@@ -1204,4 +1204,8 @@ pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
 /// vals:[[id,progress,target],...]}；重放补写 medal.medals[id].fts/val 与 dnExt.medal.counters）。
 pub const OP_MEDAL_BATTLE_ACHIEVE: u16 = 210;
 
+/// 战斗结算推进的模组（uniequip）任务 (missionId,value,target) 列表
+/// （payload `{missions:[[id,value,target],...]}`；重放写 `equipment.missions`）。
+pub const OP_EQUIP_MISSION_PROGRESS: u16 = 211;
+
 

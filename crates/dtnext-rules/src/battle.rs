@@ -207,6 +207,9 @@ pub struct StandardBattleFinishOutcome {
     pub medal_counters: Vec<(String, i64)>,
     /// 本场累计型勋章达成时冻结的 (medal_id, progress, target)（WAL 重放恢复 val）。
     pub medal_vals: Vec<(String, i64, i64)>,
+    /// 本场推进的模组（uniequip）任务 (missionId, value, target)：WAL op 211 重放补写
+    /// `equipment.missions`（见 crate::equipment_mission）。
+    pub equip_missions: Vec<crate::equipment_mission::EquipMissionAdvance>,
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -1544,6 +1547,27 @@ pub fn battle_finish(
     outcome.medals = medal_outcome.achieved;
     outcome.medal_counters = medal_outcome.counters;
     outcome.medal_vals = medal_outcome.vals;
+    // 模组（uniequip）解锁任务：按本场战报统计推进在场（非助战）干员所属模组的未完成任务。
+    // 只在本场确实推进时写 `equipment.missions`；结果同时交给 shard 记 WAL op 211 以便崩溃重放。
+    if complete_state >= 2 {
+        if let Some(stats) = report
+            .get("battleData")
+            .and_then(|value| value.get("stats"))
+        {
+            let advances = crate::equipment_mission::record_battle_progress(
+                state,
+                package,
+                &crate::equipment_mission::EquipBattleInput {
+                    stage_id: &stage.stage_id,
+                    complete_state,
+                    squad: &squad,
+                    assist_inst: pending.get("assistFriend").and_then(Value::as_str),
+                    stats,
+                },
+            )?;
+            outcome.equip_missions = advances;
+        }
+    }
     Ok(outcome)
 }
 

@@ -18,6 +18,7 @@ pub mod credit_shop;
 pub mod crisis;
 pub mod diy;
 pub mod equip;
+pub mod equipment_mission;
 pub mod ext;
 pub mod formula_unlock;
 pub mod furniture;
@@ -111,6 +112,10 @@ pub use depot::{
     full_potential_count, material_info_json, material_pool, plan_char_voucher,
     plan_material_voucher, use_full_potential, use_option_voucher, voucher_gacha,
     voucher_info, voucher_seed, VoucherInfo, VoucherItem, VoucherRng, VoucherTable,
+};
+pub use equipment_mission::{
+    apply_equip_mission_progress, record_battle_progress as record_equip_mission_progress,
+    EquipBattleInput, EquipMissionAdvance,
 };
 pub use performance_story::{performance_story_ids, start_story};
 pub use pay::{

@@ -84,6 +84,7 @@ use persist::{
     OP_SQUAD_FORMATION, OP_CHANGE_SQUAD_NAME, OP_UNLOCK_HIDE_STAGE, OP_FINISH_STORY_STAGE,
     OP_GET_MAINLINE_CACHE, OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_RECORD_REWARDS,
     OP_RESLOCK, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM, OP_EDIT_NAME_CARD, OP_CHECK_IN,
+    OP_EQUIP_MISSION_PROGRESS,
     OP_TEAM_COLLECTION_REWARD,
     OP_STORY_REVIEW_MARK_ACCE_KNOWN, OP_STORY_REVIEW_READ, OP_STORY_REVIEW_UNLOCK_BY_COIN,
     OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD, OP_FINISH_STORY,
@@ -4582,6 +4583,28 @@ impl ShardWorker {
         self.log_record(ts, uid, OP_MEDAL_BATTLE_ACHIEVE, &payload);
     }
 
+    /// 记下本场战斗推进的模组（uniequip）任务（WAL op=211）：
+    /// payload `{missions:[[missionId,value,target],...]}`；重放写 `equipment.missions`。
+    fn log_equip_missions(
+        &mut self,
+        ts: i64,
+        uid: &str,
+        missions: &[dtnext_rules::EquipMissionAdvance],
+    ) {
+        if missions.is_empty() {
+            return;
+        }
+        let rows: Vec<serde_json::Value> = missions
+            .iter()
+            .map(|mission| {
+                serde_json::json!([mission.mission_id, mission.value, mission.target])
+            })
+            .collect();
+        let payload = serde_json::to_vec(&serde_json::json!({ "missions": rows }))
+            .unwrap_or_default();
+        self.log_record(ts, uid, OP_EQUIP_MISSION_PROGRESS, &payload);
+    }
+
     fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -8552,6 +8575,7 @@ impl ShardWorker {
                 &outcome.medal_counters,
                 &outcome.medal_vals,
             );
+            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -8719,6 +8743,7 @@ impl ShardWorker {
                 &outcome.medal_counters,
                 &outcome.medal_vals,
             );
+            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -8884,6 +8909,7 @@ impl ShardWorker {
                 &outcome.medal_counters,
                 &outcome.medal_vals,
             );
+            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -9286,6 +9312,7 @@ impl ShardWorker {
                 &outcome.medal_counters,
                 &outcome.medal_vals,
             );
+            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -9673,6 +9700,7 @@ impl ShardWorker {
                 &outcome.medal_counters,
                 &outcome.medal_vals,
             );
+            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -12663,6 +12691,35 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay battle medal vals failed; skipping"
+                );
+            }
+        }
+        OP_EQUIP_MISSION_PROGRESS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let advances: Vec<dtnext_rules::EquipMissionAdvance> = payload
+                .get("missions")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|row| {
+                            let row = row.as_array()?;
+                            Some(dtnext_rules::EquipMissionAdvance {
+                                mission_id: row.first()?.as_str()?.to_string(),
+                                value: row.get(1)?.as_i64()?,
+                                target: row.get(2)?.as_i64()?,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::apply_equip_mission_progress(state, &advances) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay equip mission progress failed; skipping"
                 );
             }
         }
