@@ -2208,6 +2208,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - **DEV 剧情回顾绕过**：unlockStoryByCoin 按 `StoryReviews[group].InfoUnlockDatas[].UnLockType` 只允许 USE_ITEM（132 条）并按数据 CostItemId/Count 扣（恒事相碎片×1）；shard live/WAL 重放同源传 package。
   - 保留：模组任务引擎 MISSING（`uniequip_table.MissionList` 978 条无写入点，建议单独切片）、storyreview 播种 MISSING、tower 困难解锁无数据字段。
   - 验证：`tmp/slice-unlock/probe.mjs` **47 断言全绿**（真实档 dungeon/storyreview/diamond 逐字节不变、身份/奖励/幂等/WAL、窗口放行拒绝、noCostCnt、cs=4 边界、storyreview 门控、UnlockCondition 口径不回退）；build 0 warning、contract 310/348/309/348。
+- 第一百二十五切片：economy 剩余项（异常礼包双入口防护 / pay 免支付配置门控 / templateShop 窗口与分组解锁 / 凭证区月度轮转 / Extra 过期窗口）。
+  - 动机：audit 的 P0 列表部分已在更早切片修复（templateShop 只读、首充 doubleCount、LS 月度重置、saveBattleReplay、recalRune），本轮先回归验证再修**剩余**：异常礼包超发、pay 绕过、templateShop 无窗口/解锁校验、HS/CLASSIC 不轮转、Extra 过期窗口顺移。
+  - 异常礼包 fail-closed：夹具 `CS_6`（diamondNum=doubleCount=99999）为测试礼包，加载期从 `getCashGoodList` 剔除 + `buy_cash_good` 购买/发货前复核（`diamondNum∈1..=1000`、`doubleCount∈{0,2×diamondNum}` 或特例 `(1,3)`）；`/shop/buyCashGood` 与 `/pay/confirmOrder` 同源拦截。**pay 免支付 fake 模式**原硬编码 `true`（默认配置可发 99999 源石）→ 改为受 `shop_free_cash` 配置门控（默认 real，未支付订单拒发；开启保留私服便利但仍受礼包拦截）。
+  - 首充口径（PRTS 源石交易所原文）：`doubleCount` = 首充到手总量（￥6=3、￥30=12、￥648=260），非首充 `diamondNum+plusNum`；audit 初稿「doubleCount+plusNum」被否。
+  - templateShop/buyGood 补营业窗口（内容包 `activity_table.BasicInfo.TemplateShopId → [StartTime, RewardEndTime]` 权威，外置表兜底，同商店复刻多期任一覆盖）与 `preGroup` 分组解锁（前一组买完才解锁）；窗口外/未解锁 `result:1` 零副作用。
+  - 凭证区轮转（PRTS 原文）：LS（既有）+ **HS.info/HS.progressInfo**、**CLASSIC.progressInfo** 每月 1 日 04:00 惰性轮转（dnExt 月键、幂等、WAL 重放一致、节点不存在不建空节点）；采购 ES/情报 REP 批次缺数据保留。**Extra** 列表不再把过期窗口顺移到 now±90 天（`goodEndTime=-1` 无期限），购买侧按原始窗口拒绝。
+  - 验证：`tmp/slice-economy-p0/probe.mjs` **55 断言全绿**；真实档首同步差异仅 `shop.LS/HS/CLASSIC` 跨月轮转 + SOCIAL 日刷新（`tshop` 逐字节不变）；build 0 warning、contract 310/348/309/348。
+- 第一百二十六切片：crisisV2 战报验证计分（battle 剩余项；crisisV1 奖励保留）。
+  - 证据：客户端 `CrisisV2BattleFinishRequest : CommonFinishBattleRequest, IFinishBattleWithLog`——`data` 是 AES 战报（含 `completeState`，与 quest/recalRune 同源），`battleLog` 只是 `BattleLogger.Journal` 的 base64+zip（只有 WIN/LOSE/击杀数，**无星级**，不能计分）。
+  - 改前：`v2_battle_finish(state,tables,now)` 不接收战报，非通关也计分；QA6 基线实测「垃圾 battleLog → 200 且 scoreSingle 被写」、`runeCount` 恒 `[0,0]`。
+  - 修法：net 从原始 body 只读提取 `data`（契约零改动）→ shard 透传 → rules **先验后算**：缺/坏 data 400 且**不消费 `v2Pending`**（可重试）；只有 `completeState>=3` 才计分；合法非通关消费上下文不写分；`runeCount=[n,n]`（非空 runeId 数）；WAL op177 增 `cleared`（旧记录缺省=旧行为）。
+  - crisisV1 三兑奖：外置 `data/crisis` 无 reward/items、内容包 `crisis_table` 无 challenge 奖励定义、参考实现也只写时间戳 ⇒ **保留只写时间戳**（数据源缺失，不臆造）。
+  - 验证：`tmp/slice-battle-p0/probe.mjs` **43 断言全绿**（cs=3 计分与独立复算、cs=2 不计分、坏/缺 data 400+pending 保留、SIGKILL 重放、saveReplay/recalRune 回归）；build 0 warning、contract 不变。
+- 第一百二十七切片：模组（uniequip）任务引擎——MissionList 978 条可推进、模组解锁链路打通。
+  - 动机：`equip.rs` 只读 `equipment.missions`，全仓无写入点 ⇒ `uniequip_table.MissionList` 978 条任务永远不完成、新模组永远解锁不了（audit MISSING）。
+  - 实现：新增 `equipment_mission.rs`——内容包 978 条 / 32 模板 → **30 模板 / 962 条（98.4%）**（SUM 8 族累计、FIELD 8 族场次、ONCE 14 族指定关三星+干员上场+统计阈值）；战报统计 `totalDamage/charAdvancedStats/charStats/skillTrigStats/extraBattleInfo`（逐干员 `KILL_COUNT` 归因）；SUM 超目标不夹取、缺统计 fail-closed、不写未命中/未拥有/已完成/**已解锁模组**条目（真实档 329 已解锁模组而 `equipment.missions={}` 的实证）。
+  - WAL：新增 op **211** `OP_EQUIP_MISSION_PROGRESS`（payload `{missions:[[id,value,target]]}`，5 个标准结算 route 与 op210 同款），live/replay 共用 `apply_advances`、旧 WAL 兼容。
+  - 跳过 2 模板 16 条（`EquipmentDeployCharOrder`/`EquipmentDeployOneNoEvac`，依赖「第一位部署」顺序，战报无 wire 字段，不伪造）。
+  - 验证：`tmp/slice-equip-mission/probe.mjs` **37 断言全绿**（真实档 equipment 仍 `{}`、SUM/FIELD/ONCE/击杀正反例、演习/失败/缺统计不推进、op211 SIGKILL 重放不丢不重、两任务完成→`unlockEquipment` 成功扣 ItemCost）；build 0 warning、contract 不变。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

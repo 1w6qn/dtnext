@@ -210,3 +210,29 @@
 - **契约 envelope 待验**：trainingGround 两端点契约 envelope=plain 但布局含 playerDataDelta；需实机抓包确认 body 是否包 delta（SHARD 用 tower_bytes 拼接）。
 - **官服口径待证**：2 星是否算首通（影响首通奖）；unlockCondition→state 映射；危机 V1 是否应校验通关。已标"待证"，未臆造。
 - 临时探针已删除；本轮未修改任何代码/契约/其他文档。
+
+## 细节（2026-11 第二轮：crisisV2 战报验证计分 / crisisV1 奖励保留 / P0 已修项复核）
+
+> 依据：官方客户端 CS（`CrisisV2BattleFinishRequest : CommonFinishBattleRequest, IFinishBattleWithLog`）、
+> 契约 `CrisisV2BattleFinishRequest.battle_log`、外置 `data/crisis*` 与内容包 `crisis_table`/`crisis_v2_table`、真实档。
+> 探针：`tmp/slice-battle-p0/probe.mjs`（43 断言全绿，含独立复算脚本 `expected-score.js`）。
+
+### DEV（已修）：`/crisisV2/battleFinish` 忽略战报、非通关也计分
+
+- 证据：`CommonFinishBattleRequest` 有 `data`/`battleData`（其中 `data` 是 AES-128-CBC 战报，含 `completeState`，与 quest battleFinish/recalRune 同源）；`battleLog` 是 `BattleLogger.Journal` 的 base64+zip，`Journal.Metadata` 只有 `gameResult(NOT_YET/WIN/LOSE)/killedEnemiesCnt/remainingLifePoint/stageId`，**没有 completeState/星级**（LocalArknights `rlv2.java:2360 parseBattleLog` 实证格式）。
+- 改前：`v2_battle_finish(state,tables,now)` 不接收战报，主测试地 `scoreSingle` 直接按 battleStart 的 `runeSlots` 写；QA6 基线实测「垃圾 battleLog → HTTP 200 且 scoreSingle 被写」、响应 `runeCount` 恒 `[0,0]`。
+- 修法：net 从原始 body 只读提取 `data`（契约未声明的继承字段，不改契约形状）→ shard 透传 → rules **先验后算**：缺/坏 `data` 一律 400 且**不消费 `crisisV2.pendingBattle`**（客户端可重试）；只有 `completeState >= 3`（`PlayerBattleRank.COMPLETE`）才写 `scoreSingle/runePack/challenge/reward`；合法非通关（cs=2）结算即消费 pending、不写分、`scoreCurrent=[0×6]`；`runeCount` 两元都填「本局 runeSlots 中非空 runeId 数」；`battleLog` 只透传记录（不参与判定、不引入 zip 依赖，避免把二星按 WIN 误判为三星）。
+- WAL：op=177 payload 增 `cleared`；旧记录缺字段 → `None` → 按旧行为计分（兼容）。
+- 验证：cs=3 → `scoreSingle=[40,0,0,0,0,0]`（`expected-score.js` 按 cc1 独立复算一致）、`runeCount=[2,2]`；cs=2 不计分；坏 data 400 + pending 保留 + 正确载荷可结算；已结算再 finish 400；SIGKILL 重放 scoreSingle 一致；真实档首同步 crisis/crisisV2 分区逐字节不变。
+
+### MISSING（保留，数据源缺失）：crisisV1 三兑奖端点只写时间戳、不发奖
+
+- 外置 `data/crisis/cc0..cc12.json` 全部无 `reward/items` 字段（`seasonInfo[].permStageGroup[].stageChallengeInfo` 全为 `[]`）；内容包 `crisis_table` 的 `CrisisClientData.SeasonInfo` 只有 `SeasonId/StartTs/EndTs/Name/CrisisRuneCoinUnlockItem/PermBgm/MedalGroupId/BgmHardPoint/PermBgmHard`，没有 challenge 任务/积分奖励定义；参考实现 `crisis-v1-claims.ts` 也只写时间戳。
+- 裁决：**保留现状（只写 rts/pointList 时间戳、items 恒空）**，不臆造奖励；后续需补「危机合约挑战任务/积分奖励表」再接 `grant_rewards` + WAL 幂等。
+- 探针固化行为（Point/All/Task 三端点写时间戳、items=[]、库存不变），防止未来误改。
+
+### P0 已修项复核（本轮只加回归探针）
+
+- `/quest/saveBattleReplay`：`write_replay` 已写 `dungeon.stages[stageId].hasBattleReplay=1`（live 与 WAL 重放共用；基线实测 0→1）。回归：保存后标记=1、`getBattleReplay` 回读、未知 battleId 400 不覆盖、覆盖写后标记仍 1、SIGKILL 重放一致。
+- `/recalRune/battleFinish`：已拒收空/坏 `data`（400 且不消费 pending、不写 record）；只有 `completeState==3` 计分，record 单调不减（5→8 不回退），cs=2 建 state=0/record=0 条目。本轮只回归。
+- `/quest/unlockStageFog`：协议边界（CS 响应无字段、PlayerDungeon 无迷雾持久字段、参考实现同为 no-op），维持 OK 判定，不改。

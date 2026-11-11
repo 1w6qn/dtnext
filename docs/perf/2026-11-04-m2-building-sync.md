@@ -6317,3 +6317,29 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **事件丢失与事件越界是一对**：medal 121 的「不回溯补发」门控把事件束紧后，必须同时给直写 fts 的路径落 pending，否则最后一张前置章由战斗点亮时集齐章永久不结算（QA4 M1）。
 4. **测试数据不是权威，代码注释才是线索**：progress 29 项重复、JoinGameDays 1729/1825、noCostCnt=1 都曾像「官服形状」，实际是参考实现/导入运行的 artifact；DoctorateTs 自己的修复注释（logic.ts:1144-1149）反证了这一点。
 5. **共享内核要配跨切片回归**：unlock 改了 battleStart/battleFinish 的枚举与窗口语义，仅跑本条流探针不够，必须回归训练场/剿灭/活动/悖论模拟等复用标准内核的旧探针（qa5 执行）。
+
+## 第一百二十五 / 一百二十六 / 一百二十七 切片：economy 剩余项 / crisisV2 战报计分 / 模组任务引擎（三并行 + QA6）
+
+**背景**：继续按审计优先级推进已实现路由对齐（不新增端点）。audit P0 列表经核对部分已被更早切片修复（templateShop 只读、首充 doubleCount、LS 月度重置、saveBattleReplay、recalRune），本轮先回归再修剩余，并补 audit MISSING 的模组任务引擎。
+
+| 流 | 修前 → 修后 | 证据 |
+| --- | --- | --- |
+| economy 异常礼包 | CS_6 双入口可发 99999 源石 → 两入口 fail-closed（加载期剔除 + 购买/发货前复核） | 夹具 CS_6 99999、官方最高档 130；qa6 实测 pay 路径默认配置可超发 |
+| economy pay fake | `pay_confirm_order` 硬编码 fake=true → 受 `shop_free_cash` 配置门控（默认 real 拒未支付） | qa6 默认配置 `/pay/confirmOrder` 实测超发 |
+| economy 首充 | ×2 近似（已修）→ 口径裁决 `doubleCount` = 首充总量、不叠加 plusNum | PRTS 源石交易所充值表（￥6=3、￥30=12、￥648=260）；audit 初稿被否 |
+| economy templateShop | 无窗口/解锁校验 → 内容包活动窗口 + `preGroup` 解锁 | `activity_table.BasicInfo.TemplateShopId` 115 条、外置表 preGroup 13 组 |
+| economy 凭证区 | HS/CLASSIC 永不轮转、Extra 过期窗口顺移常驻 → 月键惰性轮转 + 原始窗口校验 | PRTS 凭证交易所「每月 1 日 4:00」；Extra 17 条里 16 条 goodEndTime=-1 |
+| battle crisisV2 | 忽略战报、非通关也计分、runeCount [0,0] → AES `data` 验 `completeState>=3` 才计分、坏/缺 400 且 pending 保留、runeCount 实填、WAL `cleared` 兼容 | CS `CommonFinishBattleRequest.data` vs `BattleLogger.Journal`；qa6 垃圾 battleLog 计分实证 |
+| battle crisisV1 | 只写时间戳（无奖励数据源）→ 保留 + 证据记录 | 外置 data/crisis 无 reward、内容包 crisis_table 无 challenge 奖励、参考实现同样只写时间戳 |
+| equip mission | `equipment.missions` 无写入点、新模组永不解锁 → 30/32 模板、962/978 条任务可推进 + op211 WAL | 内容包 uniequip MissionList 978/32；真实档 329 已解锁模组而 equipment={}；CS battleData.stats 字段 |
+
+**验证（fresh 复跑）**：实现者探针 economy **55**、battle **43**、equip **37** 断言全绿；QA6 反向探针 **52 断言 / 0 FAIL**；跨切片回归 qa5-reverse **102/0**、medal-align 54/0、slice-mission 87/0、slice-unlock 47/47、medal4/5/6 全绿；跨轮次硬回归 medal/mission 分区 sha 与 QA5 一致。门禁：build --workspace --all-targets **0 warning**、release、contract **310/348/309/348 不变**、`git diff --check` 干净、静态审阅 19/0。
+
+**延迟**：getGoodList（真实档、dev 种子）p50 0.76 / p95 1.17ms；syncData 本轮无代码回退——机器负载下绝对阈值曾触发一次 slice-mission 延迟断言，立即单跑 31.22ms 通过，并以基线二进制交替对照（同种子 20 次 p50 baseline 41.49/42.06 vs HEAD 37.60/43.90）证明为环境负载。battleFinish 新增模组任务统计解析与 op211 写入，均在既有毫秒级结算预算内（无独立阈值）。
+
+**教训**：
+
+1. **先核实审计时效**：audit/summary 写于更早时点，P0 六项中 4 项已被后续切片修复；不核对 HEAD 就排期会重复劳动。修正做法：先把「已修项回归断言」与「待修项硬证据」分开，再动手。
+2. **「请求里有字段」≠「字段可用」**：crisisV2 的 `battleLog` 虽在契约里，但它是 Journal（无星级）；计分权威是继承字段 `data`（契约未声明）——从原始 body 只读提取，避免改契约形状。
+3. **配置门控要覆盖所有入口**：pay 的 fake 模式与 shop 的 free_cash 是两条独立路径，只修 `/shop/buyCashGood` 会留下默认配置超发入口；安全默认（real）应成为缺省。
+4. **MISSING 的补齐要 fail-closed**：模组任务引擎对缺失统计/未拥有/已解锁模组一律不写条目，首同步 `equipment` 保持 `{}`；宁可少推进也不凭空造进度。

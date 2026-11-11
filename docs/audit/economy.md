@@ -153,7 +153,7 @@ TOP 10 需要修的问题（按严重度）：
 - 证据：\`shop_buy.rs:636-644\`：\`first_purchase && double_count > 0 → diamonds*2+plus\`；\`data/shop/CashGoodList.json\`：
   CS_1 \`{price:6,diamondNum:1,doubleCount:3}\`、CS_2 \`{30,6,12}\`、CS_3 \`{98,20,40}\`、CS_6 \`{520,99999,99999,"给你们的小礼物"}\`。
   → CS_1 少发 1（3 vs 2）；CS_6 若在售则多发 99999；CS_2/3/4/5 恰好 2×所以看不出问题。
-- 修法：直接以 \`doubleCount\` 作为首购总量（\`amount = doubleCount + plusNum\`，\`doubleCount<=0\` 时 \`diamondNum+plus\`），
+- 修法：直接以 \`doubleCount\` 作为首购总量（\`amount = doubleCount\`，不叠加 plusNum；**本文末「2026-11 第二轮」已用 PRTS 源石交易所原文证实「doubleCount 即首充到手总量」**）、\`doubleCount<=0\` 时 \`diamondNum+plus\`，
   并在加载期断言 \`doubleCount ∈ {0, diamondNum*2}\`、剔除"测试礼包"（CS_6 这类 \`diamondNum>1000\` 的条目）。
   参考实现 \`misc.ts:269-274\` 同样只把 doubleCount 当布尔，属参考实现简化，不能作为口径。
 
@@ -221,9 +221,34 @@ TOP 10 需要修的问题（按严重度）：
    标注「待证」。若后续拿到 wiki 段落，D1/B1 的周期键实现需按官方刷新时刻（04:00 UTC+8）对齐。
 3. **参考夹具数值**：\`data/shop/*.json\`、\`AllProductList.json\`、\`templateShop.json\` 均自述/推断与参考实现同源、数值不可信；
    本审计只核对形状与明显异常（CS_1 doubleCount=3、CS_6 diamondNum=99999），未逐商品对照官服价格表。
-4. **首充语义**：\`doubleCount\` 究竟是"首购总量"还是"首购额外赠送"未 100% 证实；从 CS_2~CS_5 = 2×diamondNum 判断"总量"更可能，
-   但 CS_1=3 例外 → B3 修法建议先确认官方 6 元档首充发放数（2 颗还是 3 颗）。
+4. **首充语义（已证实）**：PRTS 采购中心「源石交易所」充值表（2026-11 实读）证实 `doubleCount` 是"首购到手总量"（￥6=1+2=3、￥30=6+6=12、￥648=130+130=260），非首充为 `diamondNum+plusNum`；CS_1=3 与官方 ￥6 档吻合，不是异常样本。详见文末「2026-11 第二轮」B3。
 5. **pay 并发**：\`data/pay/orders.json\` 由分片在请求路径 load/modify/save（\`lib.rs:8159-8250\`），未加锁；单分片内串行无碍，多分片同文件并发写有丢单风险（待证部署形态：是否每分片独立文件）。
 6. **charRotation**：4 条路由无内容包/官方数据可对照，判定依据仅为参考实现与 CS 契约（推断），字段同步集合可能与官服有差。
 7. **公招 finish 划词**：\`RecruitRarityTable/SpecialTagRarityTable\` 使用方式与官方"划词"算法的等价性未逐例验证（本族只做了 OK/待证标记）。
 8. **限定十连券**：\`LimitTenGachaItem\` 26 条含 \`EndTime\`，但客户端 useTkt 与 itemId 的组合方式未在 CS 契约中确认 → D 修复前先用客户端实测一次"限定十连券十连"请求。
+
+## 细节（2026-11 第二轮：economy 剩余项修复）
+
+> 依据：PRTS 采购中心「源石交易所 / 凭证交易所」原文（2026-11 实读）+ 内容包 `activity_table.BasicInfo` + 真实档。
+> 探针：`tmp/slice-economy-p0/probe.mjs`（55 断言全绿，端口 18700+）。
+
+### B2（已修）：`/templateShop/getGoodList` 只读 + `buyGood` 营业窗口/分组解锁
+
+- 读端点只返回静态配置 + `allPriceDict`，**不补币、不写档**（参考实现「补足到购全店总额」是私服便利，会造成免费货币漏洞；commit 56a6612 已去掉，本轮回归验证：真实档首同步与连续两次读端点 `tshop` 分区逐字节不变）。
+- `buyGood` 补营业窗口：内容包 `activity_table.BasicInfo.<actId>.Value.TemplateShopId`（327 条里 115 条登记，如 `act3mainss → shop_act3mainss`）→ 窗口取 `[StartTime, RewardEndTime]`（商店跟随奖励兑换截止关闭；同商店复刻多期任一覆盖即营业）；内容包没有的 `sandbox_1/2` 回退外置表 `startTime/endTime`（`end=-1` = 无期限）。
+- 分组解锁：外置表 `shopGroup.preGroup` + `groupExtraData.lockDesc`「购买完前一阶段解锁新奖励」（实测仅 sandbox_1 的 9 组 / sandbox_2 的 4 组使用）——前一组 NORMAL 商品买满 `availCount` 且 PROGRESS 商品走完全部档位才解锁下一组；组自身 `startTime` 未到同样拒绝。
+- 窗口外/未解锁：`{result:1, itemList:[]}` 零副作用。探针覆盖 sandbox_2 未开放、`shop_act16mini` 窗口过期拒绝、`shop_act3mainss` 窗口内成功、sandbox_1 阶段二前置未买完拒绝/买完后可买。
+
+### B3（已修 + 口径裁决）：首充 `doubleCount` = 首充到手总量；异常礼包双入口 fail-closed
+
+- PRTS「源石交易所」充值表实证：￥6 首充 1+2=**3**/非首充 1、￥30 首充 6+6=**12**/非 7、￥98 40/24、￥198 80/50、￥328 132/90、￥648 260/185 ⇒ `amount = doubleCount`（首充）/ `diamondNum + plusNum`（非首充），**不能**写 `doubleCount + plusNum`（audit 初稿建议会把 ￥30 档多给 1 颗，已否）。夹具 `CS_1={1, doubleCount:3, plusNum:0}` 与官方 ￥6 档吻合，不是异常样本。
+- 异常礼包（`CS_6 diamondNum=doubleCount=99999`「给你们的小礼物」为测试礼包）：加载期 `sanitize_cash_goods` 从 `getCashGoodList` 剔除 + `buy_cash_good` 购买/发货前复核（`diamondNum∈1..=1000`、`plusNum∈0..=1000`、`doubleCount∈{0, 2×diamondNum}` 或已知特例 `diamondNum==1 && doubleCount==3`），`/shop/buyCashGood` 与 `/pay/confirmOrder` 双入口同源拦截。
+- **pay 免支付 fake 模式改配置门控**：`shard::pay_confirm_order` 原硬编码 `fake_mode=true`（默认配置下 `/pay/confirmOrder` 可发 99999 源石），改为 `self.shop_free_cash`——默认 `shop_free_cash=false` 走 real 模式（只认已支付订单），开启时保留私服免支付便利但仍受异常礼包拦截。
+
+### B1/D3（部分已修 + 证据保留）：凭证区月度轮转与 Extra 过期窗口
+
+- PRTS 凭证交易所原文：资质凭证区（LS）「每月 1 日 4:00 清空购买记录并重置所有物品库存」；高级凭证区（HS）「寻访凭证/十连、中坚寻访凭证/十连、加急许可、模组数据块 每月 1 日 4:00 刷新」；通用凭证区（CLASSIC）「中坚寻访凭证/十连 每月 1 日 4:00 清除购买记录和刷新库存」。
+- 实现：存档月键惰性轮转（`dnExt.shop.lsResetMonth`，UTC+8 04:00 边界，幂等、WAL 重放按记录时间戳重算一致、节点不存在不建空节点）；本轮补 HS 的 `info`（含模组数据块限购）+ `progressInfo`、CLASSIC 的 `progressInfo`，触发点 syncData + 购买前。
+- **D3 已修**：Extra（采购凭证区）列表不再把过期窗口顺移到 `now±90 天`——`shift_expired_windows` 只处理「有限的已过期窗口」（`end>0 && end<now`），`goodEndTime=-1` 视为无期限；购买侧按原始 `goodStartTime/goodEndTime` 拒绝过期/未开始商品（`-1` 可买），WAL 重放同路径。
+- 保留（证据不足，不复现）：HS 池内合同/信物/T4 材料官方「随常驻标准寻访池轮换」（本轮按月清 info 近似，已知副作用：同一合同跨月可再买一次）；采购凭证区（ES）/情报凭证区（Rep）官方按批次/复刻活动补货，内容包与外置表无批次清单（静态表为 2019–2021 旧批次）；寻访参数模型（EPGS）无限库存无需轮转。
+- 探针：跨月 LS/HS 记录清空 + HS.progressInfo 复位 + 同商品可再买、同月购买记录保留/重启幂等、SIGKILL 重放 shop 分区逐字节一致；Extra 列表窗口与静态表逐条一致、过期商品拒绝零副作用、`-1` 可买。

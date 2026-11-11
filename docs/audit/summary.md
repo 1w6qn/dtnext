@@ -36,12 +36,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ### P0：可见错误 / 可被利用（下一轮优先）
 
-1. `templateShop/getGoodList` 读端点把商店币抬到「购全店总额」并写档（`template_shop.rs:97-101`）——免费货币漏洞。
-2. 首充倍率改用 `doubleCount`（`shop_buy.rs:636-644`），并剔除夹具里的测试礼包 `CS_6`（diamondNum=99999）。
-3. 商店 7 个 buy 端点的限购/购买记录按官方「每月 1 日 4:00」惰性轮转（清 info/progressInfo + 记 WAL 轮转事件）。
-4. `saveBattleReplay` 成功后写 `hasBattleReplay=1`（`battle.rs:1110`）；`unlockStageFog` 不再空操作。
-5. `recalRune/battleFinish` 空战报即通关（`recal_rune.rs:460-496`）——解密失败拒收，只有 completeState>=3 计分。
-6. `crisisV2/battleFinish` 忽略 battleLog 且不校验通关，需解析 stats 后计分。
+> **状态更新（2026-11 第二/三轮修正后）**：1、2、4、5 已在更早切片修复（第八十六/一百一十六等；本轮回归探针固化）；3 部分修复（资质 LS/高级 HS/通用 CLASSIC 月度轮转已补，采购 ES/情报 REP 批次缺数据保留）；6 本轮修复（crisisV2 战报验证计分）。逐项状态见行内标注与「四之四十三」。
+
+1. ~~`templateShop/getGoodList` 读端点把商店币抬到「购全店总额」并写档（`template_shop.rs:97-101`）——免费货币漏洞。~~ **已修（commit 56a6612；本轮回归：真实档首同步/两次 getGoodList `tshop` 逐字节不变）**
+2. ~~首充倍率改用 `doubleCount`（`shop_buy.rs:636-644`），并剔除夹具里的测试礼包 `CS_6`（diamondNum=99999）。~~ **已修（口径裁决：doubleCount=首充总量，不叠加 plusNum；本轮补 CS_6 双入口 fail-closed + pay fake 模式配置门控）**
+3. ~~商店 7 个 buy 端点的限购/购买记录按官方「每月 1 日 4:00」惰性轮转（清 info/progressInfo + 记 WAL 轮转事件）。~~ **部分已修（LS 既有；本轮补 HS/CLASSIC；采购 ES/情报 REP 缺批次数据保留，见「四之四十二」）**
+4. ~~`saveBattleReplay` 成功后写 `hasBattleReplay=1`（`battle.rs:1110`）；`unlockStageFog` 不再空操作。~~ **已修（`hasBattleReplay` live/replay 同函数写入；`unlockStageFog` 经证据改判协议边界 no-op 正确）**
+5. ~~`recalRune/battleFinish` 空战报即通关（`recal_rune.rs:460-496`）——解密失败拒收，只有 completeState>=3 计分。~~ **已修（缺/坏 data 400 且不消费 pending、cs=3 才计分、record 单调；本轮回归）**
+6. ~~`crisisV2/battleFinish` 忽略 battleLog 且不校验通关，需解析 stats 后计分。~~ **已修（以 `data` AES 战报校验 completeState>=3 才计分、runeCount 实填、WAL `cleared` 兼容；crisisV1 奖励因数据源缺失保留，见「四之四十三」）**
+
 
 ### P1：数据源缺失（成块补，别逐条补）
 
@@ -490,12 +493,36 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - **DEV 已修（解锁链免理智次数）**：解锁链新条目 `noCostCnt` 恒 0（旧照抄参考实现 noCostByMarker 写 1 ⇒ 每关多一次免理智；真实档 276 个「已解锁未打过」条目里 271 个为 0）。
 - **DEV 已修（非法 state/重复首通）**：`completeState` 边界按 CS 枚举收敛（`PlayerBattleRank` 无 4、`PlayerStageState` 0..3），落档夹到 3、首通只看首次 3 星、`completeTimes` 只按 2/3 累加——旧实现会把 state 写成 4 并可用 3/4 星交替反复触发首通奖励。
 - **DEV 已修（剧情回顾绕过）**：`unlockStoryByCoin` 按 `StoryReviews[group].InfoUnlockDatas[].UnLockType` 门控，只允许 `USE_ITEM`（132 条）并按数据 `CostItemId/Count` 扣（实测恒事相碎片×1）；旧实现任意剧情 1 碎片可解，绕过 STAGE_CLEAR/BY_START_TIME 进度。shard live/WAL 重放同源传 package。
-- 保留：模组任务引擎 MISSING（`uniequip_table.MissionList` 978 条 + 存档 `equipment.missions` 无写入点 ⇒ 新模组永不解锁，建议单独切片）、storyreview 播种 MISSING、tower 困难解锁（无数据字段/证据）、`getCowLevelReward` 的 `[1,1]` 变体。
+- 保留/已修后续：**模组任务引擎已由第一百二十七切片补上**（`uniequip_table.MissionList` 978 条 → 30 模板/962 条可推进，op211 WAL；见「四之四十四」）；storyreview 播种仍 MISSING、tower 困难解锁（无数据字段/证据）、`getCowLevelReward` 的 `[1,1]` 变体。
 - 验证：47 断言全绿（真实档 dungeon/storyreview/diamond 逐字节不变、身份/奖励/幂等/WAL、窗口放行拒绝、解锁链 noCostCnt、cs=4 边界、storyreview 门控、UnlockCondition 枚举口径不回退）；build 0 warning、contract 310/348/309/348。
 
 
 
-## 五、未覆盖路由（35 条，下一轮审计）
+## 四之四十二、第一百二十五切片（economy 剩余项：异常礼包/首充口径/templateShop 窗口/凭证区轮转）
+
+- 审计面：economy 判定按表逐行重算不变；本切片修 audit P0 的**剩余部分**（1/2 已由更早切片修复，本轮补防护；3 补 HS/CLASSIC；新增 D3）。
+- **异常礼包双入口 fail-closed**：夹具 `CS_6`（diamondNum=doubleCount=99999，测试礼包）加载期剔除 + `buy_cash_good` 购买/发货前复核（`diamondNum∈1..=1000`、`doubleCount∈{0,2×diamondNum}` 或特例 `(1,3)`）；`/shop/buyCashGood` 与 `/pay/confirmOrder` 同源拦截。pay 的免支付 fake 模式改受 `shop_free_cash` 配置门控（默认 real，未 paid 订单拒发）。
+- **首充口径裁决**：PRTS 源石交易所原文证明 `doubleCount` = 首充到手总量（￥6=3、￥30=12、￥648=260；非首充 `diamondNum+plusNum`），audit 初稿「doubleCount+plusNum」被否。
+- **templateShop/getGoodList 只读回归** + **buyGood 营业窗口/分组解锁**：窗口以内容包 `activity_table.BasicInfo.TemplateShopId → [StartTime, RewardEndTime]` 权威（115 条），外置表兜底；`preGroup` 前一组买完才解锁；窗口外/未解锁 `result:1` 零副作用。
+- **凭证区轮转**：LS（既有）+ 本轮 HS（info/progressInfo）、CLASSIC（progressInfo）每月 1 日 04:00 惰性轮转（dnExt 月键、幂等、WAL 一致）；ES/REP 批次缺数据保留；**D3**：Extra 列表不再顺移过期窗口（`goodEndTime=-1` 无期限），购买侧按原始窗口拒绝。
+- 验证：`tmp/slice-economy-p0/probe.mjs` **55 断言全绿**（双入口 CS_6、CS_1/2 首充、pay 两配置、窗口/解锁、跨月轮转+SIGKILL、Extra 窗口）；真实档首同步预期差异仅 `shop.LS/HS/CLASSIC` 跨月轮转与 SOCIAL 日刷新，`tshop` 逐字节不变；build 0 warning、contract 310/348/309/348。
+
+## 四之四十三、第一百二十六切片（crisisV2 战报验证计分；crisisV1 奖励保留）
+
+- 审计面：battle 判定按表重算后 1 条 BUG 与 1 条 DEV 收口（`hasBattleReplay`/`recalRune` 已在更早切片修复，本轮回归）。
+- **DEV 已修 crisisV2**：客户端 `CommonFinishBattleRequest.data` 是 AES 战报（含 completeState），`battleLog` 只是 BattleLogger.Journal（无星级，不能计分）；net 从原始 body 提取 `data` 透传（契约形状不变），rules 先验后算：缺/坏 data 400 且不消费 `v2Pending`，仅 `completeState>=3` 计分，合法非通关消费上下文不写分；`runeCount` 按非空 runeId 数；WAL 增 `cleared` 兼容旧记录。
+- **MISSING 保留 crisisV1 兑奖**：外置 `data/crisis` 无 reward/items、内容包 `crisis_table` 无 challenge 奖励定义、参考实现也只写时间戳 ⇒ 保留「只写时间戳、items 恒空」，不臆造（后续需补奖励表）。
+- 验证：`tmp/slice-battle-p0/probe.mjs` **43 断言全绿**（cs=3 计分与独立复算、cs=2 不计分、坏/缺 data 400+pending 保留、已结算再 finish 400、SIGKILL 重放、saveReplay/recalRune 回归、真实档 crisis/crisisV2 不变）；build 0 warning、contract 不变。
+
+## 四之四十四、第一百二十七切片（模组 uniequip 任务引擎：MissionList 978 条可推进）
+
+- 审计面：解锁/条件链遗留 MISSING「模组任务引擎」收口——`equipment.missions` 此前全仓无写入点，新模组永远解锁不了。
+- 实现：内容包 `uniequip_table.MissionList` 978 条 / 32 模板 → **30 模板 / 962 条（98.4%）**（SUM 8 族 358 条、FIELD 8 族 119 条、ONCE 14 族 485 条）；战报统计 `totalDamage/charAdvancedStats/charStats/skillTrigStats/extraBattleInfo`（逐干员 `KILL_COUNT` 归因）在标准战斗结算推进未完成任务，SUM 不夹取、FIELD 计场次、ONCE 要求指定关三星+干员上场+统计阈值；缺统计 fail-closed，不写未命中/未拥有/已完成/已解锁模组条目（真实档 329 已解锁模组而 `equipment.missions={}` 的证据）。
+- WAL：新增 op **211** `OP_EQUIP_MISSION_PROGRESS`（payload `{missions:[[id,value,target]]}`，5 个标准结算 route 与 op210 同款），live/replay 共用 `apply_advances`、旧 WAL 兼容。
+- 跳过 2 模板 16 条（`EquipmentDeployCharOrder`/`EquipmentDeployOneNoEvac`，依赖「第一位部署干员」顺序，战报无 wire 字段，不伪造）。
+- 验证：`tmp/slice-equip-mission/probe.mjs` **37 断言全绿**（真实档首同步 equipment 仍 `{}`、SUM/FIELD/ONCE/击杀正反例、演习/失败/缺统计不推进、op211 SIGKILL 重放不丢不重、两任务完成→`unlockEquipment` 成功扣 ItemCost、已解锁模组不推进）；build 0 warning、contract 不变。
+
+
 
 `charBuild` 24、`storyreview` 5、`reslock` 4、`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1（合计 38 条，其中 3 条与已覆盖族重复判定，已扣除）。
 `mission` 6 与 `medal` 2 已由第一百零八切片覆盖（见 [mission.md](mission.md)）。
