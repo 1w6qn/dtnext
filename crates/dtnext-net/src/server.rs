@@ -3983,11 +3983,29 @@ async fn handle(
             else {
                 return Ok(bad_request());
             };
+            // 客户端 `CrisisV2BattleFinishRequest` 继承 `CommonFinishBattleRequest`，请求体里除
+            // 契约声明的 `battleLog` 外还会有 `data`（AES 加密战报，与 quest battleFinish /
+            // recalRune 同格式，含 completeState）与 `battleData`。契约暂未声明这两个继承字段，
+            // 这里从原始 body 只读提取（不改契约形状），供 shard/rules 做通关校验。
+            let raw: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            let battle_data = raw
+                .get("data")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let battle_log = raw
+                .get("battleLog")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .or_else(|| _req.battle_log.clone())
+                .unwrap_or_default();
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleFinish {
                 uid: uid_for_shard,
                 now,
+                battle_data,
+                battle_log,
                 reply,
             })
             .await;
