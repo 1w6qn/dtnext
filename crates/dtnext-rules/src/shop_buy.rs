@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::grant::{grant_rewards, merge_item, RewardBundle};
 use crate::item::{is_consumable_type, status_field};
-use crate::shop::{bought_count, skin_exists, ShopListKind, ShopTables};
+use crate::shop::{bought_count, good_window_open, skin_exists, ShopListKind, ShopTables};
 use crate::{GrantedItem, RuleError};
 
 /// 购买结果：`accepted = false` 表示业务拒绝（200 + result:1 / 纯空增量），未写任何存档。
@@ -152,22 +152,6 @@ fn field_i64(value: &Value, key: &str) -> Option<i64> {
 
 fn field_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
-}
-
-/// 采购凭证区（Extra）静态商品窗口：`goodStartTime/goodEndTime` 有限值才校验，
-/// `-1`/缺失表示无期限（数据实测 17 条里 16 条 goodEndTime=-1）。
-fn extra_good_window_open(good: &Value, now: i64) -> bool {
-    if let Some(start) = field_i64(good, "goodStartTime") {
-        if start > 0 && now < start {
-            return false;
-        }
-    }
-    if let Some(end) = field_i64(good, "goodEndTime") {
-        if end > 0 && now > end {
-            return false;
-        }
-    }
-    true
 }
 
 /// 在 `goodList` / `goods` 数组中按 goodId 找商品。
@@ -500,6 +484,11 @@ pub fn buy_store_good(
         let Some(good) = find_good_list_good(table, "goodList", good_id) else {
             return Ok(BuyOutcome::rejected());
         };
+        // 切片 141（D3）：过期/未开始的静态窗口一律拒绝；列表侧已不下发这些条目，
+        // 这里防直接按 goodId 购买绕过。`goodEndTime=-1`/缺失=无期限。
+        if !good_window_open(&good, now) {
+            return Ok(BuyOutcome::rejected());
+        }
         if let Some(progress_good_id) = field_str(&good, "progressGoodId") {
             if !progress_good_id.is_empty() {
                 let outcome = buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
@@ -542,9 +531,9 @@ pub fn buy_store_good(
     let Some(good) = find_good_list_good(table, "goodList", good_id) else {
         return Ok(BuyOutcome::rejected());
     };
-    if kind == ShopListKind::Extra && !extra_good_window_open(&good, now) {
-        // 采购凭证区（Extra）：静态窗口已过期/未开始 → 拒绝（列表也不再顺移窗口，
-        // 见 shop.rs::list_body；`goodEndTime=-1`/缺失表示无期限，可买）。
+    if kind == ShopListKind::Extra && !good_window_open(&good, now) {
+        // 采购凭证区（Extra）：静态窗口已过期/未开始 → 拒绝（与 shop.rs::retain_open_goods
+        // 同口径；`goodEndTime=-1`/缺失表示无期限，可买）。
         return Ok(BuyOutcome::rejected());
     }
     let Some((item_id, item_ty, item_count)) = good_item(&good) else {

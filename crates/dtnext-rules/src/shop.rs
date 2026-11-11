@@ -7,6 +7,8 @@
 //! - 列表响应 = 静态表 + 存档已购（REP availCount 抬升、Social charPurchase/costSocialPoint 合并、
 //!   Extra lastClick 回填）+ 统一补齐 CS 响应类字段（避免客户端 null 解引用）；
 //! - 读端点不写存档（参考实现跨日/跨月刷新会写档，本层不做，刷新留给写端点/后台任务）；
+//! - D3（切片 141）：静态商品按原始 `goodStartTime/goodEndTime` 过滤，过期窗口不再顺移成
+//!   `now±N 天`；缺官方在售数据的旧条目过期即不下发（与购买侧同一口径）。
 //! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
 //! - `checkForbidden` 按 CS `PlayerCheckForbiddenResult` 回 `{gacha:[],shop:[]}`（参考实现字段名错误，不采用）。
 
@@ -223,10 +225,11 @@ impl ShopTables {
                     self.classic.clone()
                 };
                 ensure_array(&mut out, "goodList");
-                // 参考实现 buildHighGoodList/buildClassicGoodList 对静态条目同样做窗口顺移：
-                // 静态 goodEndTime 停留在数据版本当时（实测 19/19、3/3 已过期），
-                // 客户端会按 start+14 天算剩余，过期即禁买。
-                shift_expired_windows(&mut out, now);
+                // 切片 141（D3）：静态窗口保持原始值，只过滤未开始/已过期的条目；
+                // 不再像参考实现那样把过期窗口顺移成 now-60..now+90 天。
+                // 高凭/通用凭证区的官方在售清单不在内容包里（见 tmp/s142/NOTES.md），
+                // 这里只能按静态表真实窗口 fail-closed；过期历史商品不再以假窗口常驻。
+                retain_open_goods(&mut out, now);
                 if !out
                     .as_object()
                     .is_some_and(|map| map.get("progressGoodList").is_some_and(Value::is_object))
@@ -239,11 +242,12 @@ impl ShopTables {
             ShopListKind::Extra => {
                 let mut out = self.extra.clone();
                 ensure_array(&mut out, "goodList");
-                // 注意：这里**不做**窗口顺移。Extra（采购凭证区）静态数据是旧批次
-                // （goodId 前缀 ES_xShdShopnumber2_*，绝大多数 goodEndTime=-1=无期限，
-                // 仅个别有限窗口已过期）；顺移会把历史限时商品改写成「now+90 天」重新常驻在售。
+                // 切片 141（D3）：这里**不做**窗口顺移。Extra（采购凭证区）静态数据是旧批次
+                // （goodId 前缀 ES_xShdShopnumber2_*，16/17 条 goodEndTime=-1=无期限，1 条有限
+                // 窗口已过期）；顺移会把历史限时商品改写成「now+90 天」重新常驻在售。
                 // 官方该区按「批次」追加/轮换（PRTS 采购凭证区信物刷新记录 01→05），批次数据
-                // 内容包没有，本轮不做轮换；过期条目由下方购买侧按原始窗口拒绝。
+                // 内容包没有，本轮不做轮换；过期条目在这里过滤，购买侧按原始窗口拒绝。
+                retain_open_goods(&mut out, now);
                 let last_click = state.get_i64(&["shop", "ES", "lastClick"]).unwrap_or(0);
                 set_field(&mut out, "lastClick", json!(last_click));
                 set_field(&mut out, "newFlag", json!([]));
@@ -428,25 +432,39 @@ fn set_field(value: &mut Value, key: &str, field: Value) {
     }
 }
 
-/// 过期静态窗口整体顺移（参考实现 `_keepStaticGoodsOpen`：客户端按 start+14 天算剩余）。
+/// 商品时间窗是否仍然开放：`goodStartTime/startTime` 未到或 `goodEndTime/endTime` 已过 → false。
 ///
-/// 只顺移「有限的已过期窗口」（`end > 0 && end < now`）：`goodEndTime = -1`（数据里表示
-/// 无期限/未配置）不能被当成「1970 年过期」而伪造成 now+90 天 —— 那会给原本没有窗口的
-/// 商品凭空造一个常驻窗口（Extra 17 条里 16 条 goodEndTime=-1，旧实现全部被顺移）。
-fn shift_expired_windows(value: &mut Value, now: i64) {
+/// `-1`/`0`/缺失表示该侧无期限（静态表用 `goodEndTime=-1` 表示无期限或未配置，不能当成
+/// 1970 年过期）。切片 141（D3）删除参考实现 `_keepStaticGoodsOpen` 的窗口顺移：过期条目
+/// 直接不下发，避免历史限时商品以 `now±N 天` 的假窗口永久常驻。列表与购买共用本判定。
+pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
+    let start = good
+        .get("goodStartTime")
+        .and_then(value_i64)
+        .or_else(|| good.get("startTime").and_then(value_i64));
+    if let Some(start) = start {
+        if start > 0 && now < start {
+            return false;
+        }
+    }
+    let end = good
+        .get("goodEndTime")
+        .and_then(value_i64)
+        .or_else(|| good.get("endTime").and_then(value_i64));
+    if let Some(end) = end {
+        if end > 0 && now > end {
+            return false;
+        }
+    }
+    true
+}
+
+/// 列表投影：过滤掉窗口未开始/已结束的商品（`goodList` 不存在的形状原样返回）。
+fn retain_open_goods(value: &mut Value, now: i64) {
     let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
         return;
     };
-    for good in goods {
-        let Some(map) = good.as_object_mut() else { continue };
-        let Some(end) = map.get("goodEndTime").and_then(Value::as_i64) else {
-            continue;
-        };
-        if end > 0 && end < now {
-            map.insert("goodStartTime".to_string(), json!(now - 60));
-            map.insert("goodEndTime".to_string(), json!(now + 90 * 86_400));
-        }
-    }
+    goods.retain(|good| good_window_open(good, now));
 }
 
 /// REP：`availCount` 抬到已购数量，避免客户端 `RemainCount = availCount - 已购` 为负。
