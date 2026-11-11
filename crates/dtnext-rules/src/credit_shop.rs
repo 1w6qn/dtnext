@@ -158,13 +158,26 @@ pub fn social_prefix(now: i64) -> String {
 /// 每日重置：跨日时清空 shop.SOCIAL.info 并把 curShopId 指向当天。
 ///
 /// 幂等：日序号相同直接返回 false；序号记在 dnExt.shop.socialDay，重启/重放确定。
+///
+/// 首次见到存档（没有 dnExt 日序号）时先看 `shop.SOCIAL.curShopId`：官服每次下发列表都会
+/// 把它写成 `SOCIAL<yyyymmdd>`（官方存档实测 `SOCIAL20261111`），所以它是可信的「存档当日」
+/// 锚点。当天一致 ⇒ 只补基线、不清档；否则才按跨日清档。旧实现无条件先清空，导入官服存档
+/// 时会把当天已购记录（3 条）洗掉（2026-11-12 官服存档对拍，shop 分区 SOCIAL.info 差异）。
 pub fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
     let day = day_index(now);
     if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {
         return Ok(false);
     }
+    let today = social_prefix(now);
+    let saved_shop = state
+        .get(&["shop", "SOCIAL", "curShopId"])
+        .and_then(|value| value.as_str().map(str::to_string));
+    if saved_shop.as_deref() == Some(today.as_str()) {
+        crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
+        return Ok(true);
+    }
     state.set_value(&["shop", "SOCIAL", "info"], json!([]))?;
-    state.set_value(&["shop", "SOCIAL", "curShopId"], json!(social_prefix(now)))?;
+    state.set_value(&["shop", "SOCIAL", "curShopId"], json!(today))?;
     crate::ext::ext_set_i64(state, &DAY_KEY, day)?;
     Ok(true)
 }
