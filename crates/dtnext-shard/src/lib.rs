@@ -1726,7 +1726,17 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/battleFinish（WAL op=177）。
-    CrisisV2BattleFinish { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    ///
+    /// `battle_data` 是客户端 `CommonFinishBattleRequest.data`（AES 战报，含 completeState）；
+    /// `battle_log` 是 `IFinishBattleWithLog.battleLog`（BattleLogger.Journal 的 base64+zip，
+    /// 只有 gameResult/击杀数等，**不是计分源**，仅透传给规则层记录/后续使用）。
+    CrisisV2BattleFinish {
+        uid: String,
+        now: i64,
+        battle_data: String,
+        battle_log: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisisV2/getSnapshot（WAL op=178）。
     CrisisV2GetSnapshot { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
     /// 模块 #20：/crisisV2/getGoodList（WAL op=179）。
@@ -4179,8 +4189,15 @@ fn run_shard(
                 let out = worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisV2BattleFinish { uid, now, reply } => {
-                let out = worker.crisis_v2_battle_finish(&uid, now);
+            ShardRequest::CrisisV2BattleFinish {
+                uid,
+                now,
+                battle_data,
+                battle_log,
+                reply,
+            } => {
+                let out =
+                    worker.crisis_v2_battle_finish(&uid, now, &battle_data, &battle_log);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2GetSnapshot { uid, now, reply } => {
@@ -7755,28 +7772,51 @@ impl ShardWorker {
         ))
     }
 
-    /// 模块 #20：/crisisV2/battleFinish（计分 + 节点置待领取）。
-    fn crisis_v2_battle_finish(&mut self, uid: &str, now: i64) -> ShardResult {
+    /// 模块 #20：/crisisV2/battleFinish（校验战报通关后计分 + 节点置待领取）。
+    ///
+    /// `battle_data`（`CommonFinishBattleRequest.data`）是唯一计分依据：缺/坏一律由规则层
+    /// 400 拒收（且不消费 v2Pending，客户端可重试）；`battle_log`（BattleLogger.Journal 的
+    /// base64+zip）只透传、不参与判定（它没有 completeState/星级，见 crisis.rs 注释）。
+    fn crisis_v2_battle_finish(
+        &mut self,
+        uid: &str,
+        now: i64,
+        battle_data: &str,
+        battle_log: &str,
+    ) -> ShardResult {
         let tables = self.crisis.clone().unwrap_or_default();
         let out = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::v2_battle_finish(&mut player.player, &tables, now)
-                .map_err(ShardError::from)?
+            dtnext_rules::v2_battle_finish(
+                &mut player.player,
+                &tables,
+                now,
+                Some(battle_data),
+                Some(battle_log),
+            )
+            .map_err(ShardError::from)?
         };
         let map_id = serde_json::to_vec(&out.map_id).unwrap_or_default();
         let rune_ids = serde_json::to_vec(&out.rune_ids).unwrap_or_default();
         let score_record = serde_json::to_vec(&out.score_record).unwrap_or_default();
         let score_current = serde_json::to_vec(&out.score_current).unwrap_or_default();
+        let rune_count = serde_json::to_vec(&out.rune_count).unwrap_or_default();
+        // WAL payload 增加 cleared（live 的通关判定落盘，重放不重新解密战报）。
+        // 旧记录没有该字段 → 重放按旧行为计分（兼容）。
         let payload = serde_json::to_vec(&serde_json::json!({
             "mapId": out.map_id,
             "runeSlots": out.rune_slots,
+            "cleared": out.cleared,
         }))
         .unwrap_or_default();
         let part = self.tower_part(uid);
         self.log_record(now, uid, OP_CRISIS_V2_BATTLE_FINISH, &payload);
         tracing::info!(
             map_id = %out.map_id,
+            cleared = out.cleared,
             new_record = out.is_new_record,
+            rune_count = ?out.rune_count,
+            battle_log_len = battle_log.len(),
             "crisisV2 battleFinish"
         );
         Self::tower_bytes(response::crisis_v2_battle_finish_body(
@@ -7786,7 +7826,7 @@ impl ShardWorker {
             out.is_new_record,
             &score_record,
             &score_current,
-            b"[0,0]",
+            &rune_count,
             b"[]",
             b"[]",
             now,
@@ -11844,7 +11884,13 @@ fn apply_record(
         }
         OP_CRISIS_V2_BATTLE_FINISH => {
             if let Some(tables) = crisis {
-                if let Err(err) = dtnext_rules::v2_battle_finish(state, tables, record.ts) {
+                // 新 WAL payload 带 cleared（live 的战报判定）；旧记录缺该字段 → None →
+                // 规则层按旧行为计分（兼容，见 crisis.rs v2_battle_finish_replay）。
+                let cleared = record_payload(record)
+                    .and_then(|payload| payload.get("cleared").and_then(serde_json::Value::as_bool));
+                if let Err(err) =
+                    dtnext_rules::v2_battle_finish_replay(state, tables, record.ts, cleared)
+                {
                     tracing::warn!(error = %err, "replay crisisV2 battleFinish failed");
                 }
             }

@@ -856,6 +856,15 @@ pub struct CrisisV2Finish {
     pub is_new_record: bool,
     pub score_record: [i64; 6],
     pub score_current: [i64; 6],
+    /// 响应 `runeCount`（`List<int>` 两元）：本局所选非空 runeId 的数量。
+    ///
+    /// 语义口径：客户端 `CrisisV2SettleViewModel` 用两元 `runeCountOld/runeCountCurrent`
+    /// 展示「词条数 旧→新」，历史读数两者同源（`CrisisV2AchievementHistoryState` 把同一个
+    /// `selectSeason.runeCount` 同时写进 old/current）。本仓不持久化「解锁词条数」，
+    /// 故两元都填本局实际携带的非空词条数（不伪造增长）。
+    pub rune_count: [i64; 2],
+    /// 本局是否通过战报校验为「通关」（completeState >= COMPLETE=3）。
+    pub cleared: bool,
 }
 
 /// 获取危机合约 V2 信息：补齐玩家赛季记录后返回整份静态 info。
@@ -897,6 +906,9 @@ pub fn v2_battle_start(
     {
         let _ = ensure_v2_season(&mut root, &season_id);
     }
+    // 战斗数据 AES 锚点（客户端用「开始战斗时」的 pushFlags.status 加密，与 quest battleFinish
+    // 同口径）。battleFinish 解密战报时优先用它，防中途 syncData 刷新导致 key 漂移。
+    let login_time = crate::tower::login_time_of(state);
     let _ = ext_set(
         state,
         &["crisis", "v2Pending"],
@@ -906,17 +918,100 @@ pub fn v2_battle_start(
             "seasonId": season_id,
             "runeSlots": rune_slots,
             "ts": now,
+            "loginTime": login_time,
         }),
     );
     let _ = store_crisis_v2(state, &root);
     Ok(())
 }
 
-/// /crisisV2/battleFinish：计分、写最高分、把挑战/指标集/奖励节点标为待领取。
+/// 通关判定档位（`Torappu.PlayerBattleRank.COMPLETE = 3`）：只有 3 星/完整通关才计分。
+const CRISIS_V2_COMPLETE_RANK: i64 = 3;
+
+/// 解析危机合约 V2 战报：返回客户端 `completeState`（`PlayerBattleRank`）。
+///
+/// 战报就是 `CommonFinishBattleRequest.data`：与 quest `battleFinish` / recalRune 同一份
+/// AES-128-CBC 加密载荷（key = md5("pM6Umv*^hVQuB6t&" + 登录时间戳)，hex 末 32 位为 IV）。
+/// 锚点优先用 battleStart 快照（`crisis.v2Pending.loginTime`），回退当前 pushFlags.status
+/// （进程重启重放后快照可能缺失或漂移）；两种锚点都解不出即视为坏战报。
+fn v2_report_rank(state: &mut PlayerState, data: &str, pending_login: i64) -> Option<i64> {
+    if pending_login > 0 {
+        if let Ok(report) = crate::tower::decrypt_battle_data(data, pending_login) {
+            if let Some(rank) = report.get("completeState").and_then(Value::as_i64) {
+                return Some(rank);
+            }
+        }
+    }
+    let anchor = crate::tower::login_time_of(state);
+    let report = crate::tower::decrypt_battle_data(data, anchor).ok()?;
+    report.get("completeState").and_then(Value::as_i64)
+}
+
+/// /crisisV2/battleFinish：先用战斗数据校验通关，再计分/写档。
+///
+/// 官方请求 `CrisisV2BattleFinishRequest` 继承 `CommonFinishBattleRequest`（`data` 是客户端
+/// AES 加密战报，含 `completeState`）并额外带 `battleLog`（`IFinishBattleWithLog`：
+/// base64+zip 的 `BattleLogger.Journal`，`journal.metadata` 只有 NOT_YET/WIN/LOSE、击杀数、
+/// 剩余生命等，**没有 completeState/星级** ⇒ 不能作为「是否三星通关」的判据，也不参与计分）。
+/// 因此本仓以 **`data`** 为唯一计分依据（与 quest battleFinish / recalRune 同源）：
+/// - 缺 data / 解密失败 / 解析失败 → 400 拒收，**不消费 v2Pending**（客户端可用正确载荷重试）；
+/// - `completeState >= 3`（`PlayerBattleRank.COMPLETE`）→ 正常计分并写最高分；
+/// - 合法战报但未通关（completeState 1/2）→ 消费上下文、**不写** score/runePack/challenge/
+///   reward，响应回存档现有 scoreRecord + 0 分 scoreCurrent（isNewRecord=false）。
+///
+/// `battle_log` 仅用于日志（长度），不参与判定；保留形参是为了让 net→shard 的透传链路
+/// 与客户端请求形态一致，后续若要接 Journal 解析（需 zip 依赖）无需再改签名。
 pub fn v2_battle_finish(
     state: &mut PlayerState,
     tables: &CrisisTables,
     now: i64,
+    battle_data: Option<&str>,
+    battle_log: Option<&str>,
+) -> Result<CrisisV2Finish, RuleError> {
+    let pending = ext_get(state, &["crisis", "v2Pending"])
+        .filter(|value| json_str(value, "kind") == PENDING_V2)
+        .ok_or_else(|| RuleError::bad_request("危机合约V2战斗上下文与当前赛季不匹配"))?;
+    let data = battle_data.map(str::trim).unwrap_or("");
+    if data.is_empty() {
+        return Err(RuleError::bad_request("危机合约V2战斗数据缺失"));
+    }
+    let pending_login = json_i64(&pending, "loginTime");
+    let Some(rank) = v2_report_rank(state, data, pending_login) else {
+        tracing::warn!(
+            battle_log_len = battle_log.map(str::len).unwrap_or(0),
+            "crisisV2 battleFinish 战报解密失败（battleLog 仅透传、不参与计分）"
+        );
+        return Err(RuleError::bad_request("危机合约V2战斗数据解密失败"));
+    };
+    if battle_log.map(str::len).unwrap_or(0) > 0 {
+        tracing::info!(
+            battle_log_len = battle_log.map(str::len).unwrap_or(0),
+            rank,
+            "crisisV2 battleFinish 收到 battleLog（Journal，非计分源）"
+        );
+    }
+    v2_settle(state, tables, now, rank >= CRISIS_V2_COMPLETE_RANK)
+}
+
+/// /crisisV2/battleFinish 的 WAL 重放：不重新解密战报，按 payload 记录的通关判定结算。
+///
+/// 兼容性：旧 WAL 记录没有 `cleared` 字段（None）→ 按旧行为计分；新记录 Some(true/false)
+/// 与 live 同源（live 的通关判定已落进 WAL payload，重放不再依赖客户端战报）。
+pub fn v2_battle_finish_replay(
+    state: &mut PlayerState,
+    tables: &CrisisTables,
+    now: i64,
+    cleared: Option<bool>,
+) -> Result<CrisisV2Finish, RuleError> {
+    v2_settle(state, tables, now, cleared.unwrap_or(true))
+}
+
+/// V2 结算主体（live 与 WAL 重放共用；`cleared` 决定是否计分/写档）。
+fn v2_settle(
+    state: &mut PlayerState,
+    tables: &CrisisTables,
+    now: i64,
+    cleared: bool,
 ) -> Result<CrisisV2Finish, RuleError> {
     let info = tables
         .v2_info()
@@ -951,14 +1046,17 @@ pub fn v2_battle_finish(
         .cloned()
         .unwrap_or_else(|| json!({}));
     let scored = compute_v2_score(&detail, &rune_slots);
+    let rune_count = scored.rune_ids.iter().filter(|id| !id.is_empty()).count() as i64;
     let mut outcome = CrisisV2Finish {
         map_id: map_id.clone(),
         rune_slots: rune_slots.clone(),
         rune_ids: scored.rune_ids.clone(),
-        score_current: scored.current,
+        score_current: if cleared { scored.current } else { [0; 6] },
+        rune_count: [rune_count, rune_count],
+        cleared,
         ..Default::default()
     };
-    {
+    if cleared {
         let season = ensure_v2_season(&mut root, &season_id);
         if permanent {
             season["permanent"]["state"] = json!(1);
@@ -1061,8 +1159,24 @@ pub fn v2_battle_finish(
         if outcome.is_new_record {
             root["newRecordTs"] = json!(now);
         }
+        let _ = store_crisis_v2(state, &root);
+    } else {
+        // 未通关：不写 score/runePack/challenge/reward（也不补建赛季记录），
+        // scoreRecord 回存档现值；响应 scoreCurrent 全 0、isNewRecord=false。
+        let record = if permanent {
+            root.get("seasons")
+                .and_then(|seasons| seasons.get(&season_id))
+                .and_then(|season| season.get("permanent"))
+                .and_then(|permanent| permanent.get("scoreSingle"))
+        } else {
+            root.get("seasons")
+                .and_then(|seasons| seasons.get(&season_id))
+                .and_then(|season| season.get("temporary"))
+                .and_then(|temporary| temporary.get(&map_id))
+                .and_then(|map| map.get("scoreTotal"))
+        };
+        outcome.score_record = six_array(record);
     }
-    let _ = store_crisis_v2(state, &root);
     Ok(outcome)
 }
 
