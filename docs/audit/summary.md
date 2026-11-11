@@ -664,6 +664,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s144/probe.mjs` 99 断言全绿（真实档勋章分区逐字节不变、零进度不建、五模板半程/达标分界、既有条目只更新 val、SIGKILL 持久、无奖励组不推）；syncData p50 18-21ms/p95 21-26ms（三次 fresh 复跑）。
 - 覆盖：引擎模板 80 → **85**、覆盖 1486 → **1514 枚（90.2%）**、未支持 193 → **165 枚 / 89 模板**。
 
+## 四之六十四、第一百四十五切片（生息演算 Sbv2 静态勋章 9 模板 10 枚）
+
+- 审计面：medal 判定不变（mission 面仍 8/0/0/0/0）；本切片补勋章引擎模板覆盖，依据 `docs/research/medal-batch3-feasibility.md` B 档沙盒族（只读 `sandboxPerm.template.SANDBOX_V2` 现存分区、零事件、零新增落盘）。
+- 模板：`Sbv2UpgradeBase`（base.baseLv）、`Sbv2FinishQuest`（quest.complete 精确匹配）、`Sbv2UnlockCook`（cook.book 键数）、`Sbv2PlaceBuilding`（node.building）、`Sbv2PassRiftLevel`（difficultyLvMax 值 >= 参数难度）、`Sbv2CatchAnimal`（build.animal 已捕获库存）、`Sbv2UnlockTech`（tech.unlock）、`Sbv2SurviveDays`（main.game.day，challenge 门槛）、`Sbv2KillBoss`（base.bossKill）。
+- 字段 oracle：参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `sandboxPerm.template.SANDBOX_V2.sandbox_1`（127 节点/baseLv 8/bossKill 17/cook.book 53/tech.unlock 54/quest.complete 含 mainline3c/build.animal 满仓/riftInfo.difficultyLvMax 两张图各 7），补上了真实档分区为空时的口径校准。
+- 跳过：`Sbv2BattleFinishWithChar`（无按干员战斗计数）与 `Sbv2PassRiftCount`（riftInfo 无探索次数，参考实现求和会误点亮）按无数据源处理，不伪造进度。
+- 验证：临时 Rust example 探针 61 断言全绿（真实档 26 枚沙盒章零差异、全场变更仅 JoinGameDays、九模板正反例、无分区不 panic、二次同步稳定、半程条目只改 val）；syncData release first 28.9ms/steady 14.1ms（debug 284/183ms）。
+- 覆盖：引擎模板 85 → **94**、覆盖 1514 → **1524 枚（90.8%）**、未支持 165 → **155 枚 / 89 → 80 模板**。
+
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

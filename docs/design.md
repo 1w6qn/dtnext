@@ -1665,6 +1665,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 结局口径来自 GetMethod 文案（「常规行动或实践者列表/月度小队下」）：只并 `endingCnt.NORMAL` 与 `endingCnt.MONTH_TEAM` 的结局 id 去重，EASY/CHALLENGE/HARD 不计。验证 99 项断言：真实档零差异（20 枚冻结、rogue_5/6 不建）、零进度整分区不变、五个模板各自的半程/恰好达标分界（199/200 节点、2/3 结局、99/100 收藏品、2/3 委托、64/65 级）、既有条目半程只更新 val、kill -9 重启保持；syncData p50 18-21ms。
 
+> **第一百四十五切片（生息演算 Sbv2 静态勋章 9 模板 10 枚）
+>
+> 沙盒族的关键难点是「本仓不写 sandboxPerm，真实档该分区为空」，但参考存档 `D:/develop/ref/LocalArknights/user.json` 带完整 `sandboxPerm.template.SANDBOX_V2.sandbox_1`：127 个节点、baseLv 8、bossKill 17、cook.book 53、tech.unlock 54、quest.complete 含 `mainline3c`、build.animal 满仓、`riftInfo.difficultyLvMax` 为 `{"hunt_dungeon_1":7,"random_dungeon_1":7}`。它不能当勋章 val 的 oracle（该存档 1570 枚章全是 `val=[]` 的占位），但足以逐字段校准读取口径。
+>
+> 两个口径被实证推翻：`Sbv2PassRiftLevel` 的参数 `difficulty_3` 不是 `difficultyLvMax` 的键（键是陌域地图 id、值是最高通关难度），要解析出 3 后与值比较；`Sbv2CatchAnimal` 的参数 id 是 `sandbox_1_animal_17;sandbox_1_animal_7`，与节点上待捕的 `enemy_*` 不是同一套命名空间，正确来源是 `build.animal` 的已捕获库存。`Sbv2PassRiftCount` 找不到探索次数（`riftInfo` 只有 teamLv/fixFinish/reserveTimes/difficultyLvMax），与 `Sbv2BattleFinishWithChar` 一起按「无数据源」跳过，不伪造进度。
+>
+> 验证 61 项断言：真实档 26 枚沙盒章零差异（全场变更只有时间驱动的 JoinGameDays）、九个模板各自的正反例与不夹目标、无 sandboxPerm 分区不 panic、二次同步稳定、半程条目只改 val 不点亮。
+
 >> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
 >
 > 参与 P2 勋章调研时发现的真错：`change_buff` 用 `stage_table` 校验 `buffList` 的每个元素，而客户端的 `activatedBuff` 存的是战备 rune id——`VecBreakV2SquadBuffItemModel` 拿到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示，`changeBuffList` 就是写这份列表的端点。也就是说旧实现会把客户端的所有合法请求 400 掉，端点实际不可用。

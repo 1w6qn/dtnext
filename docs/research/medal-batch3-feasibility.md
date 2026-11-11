@@ -4,6 +4,8 @@
 > 代码基线：HEAD 72f2f3b（slices 137–139 已提交）。内容包：`data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793`。
 > 真实档：`D:/develop/DoctorateTs/data/user/databases/1.json`（52 个顶层分区，导入官服档）。
 
+> **实施状态（第一百四十五切片）**：§「下一批候选排序」第 ③ 项沙盒族的 Sbv2 子集已落地——9 模板 10 枚（`Sbv2UpgradeBase` / `Sbv2FinishQuest` / `Sbv2UnlockCook` / `Sbv2PlaceBuilding` / `Sbv2PassRiftLevel` / `Sbv2CatchAnimal` / `Sbv2UnlockTech` / `Sbv2SurviveDays` / `Sbv2KillBoss`），只读 `sandboxPerm.template.SANDBOX_V2`；引擎支持模板 85→94、覆盖 1514→**1524（90.8%）**、未支持 165→**155 枚 / 80 模板**。字段 oracle 来自 `D:/develop/ref/LocalArknights/user.json`（真实档该分区为空）。`Sbv2BattleFinishWithChar`（无按干员战斗计数）与 `Sbv2PassRiftCount`（riftInfo 无探索次数）按无数据源跳过。
+
 > **实施状态（第一百四十四切片）**：§「下一批候选排序」第 ② 项的静态子集已落地——集成战略静态族 5 模板 28 枚（`Rlv2PassNode` 4 / `Rlv2EndingCollect` 6 / `Rlv2CollectRelic` 6 / `Rlv2GetTeamReward` 6 / `Rlv2BpLevel` 6），只读 `rlv2.outer` 现存分区、零事件；引擎支持模板 80→85、覆盖 1486→**1514（90.2%）**、未支持 193→**165 枚 / 89 模板**。硬 oracle：rogue_1..4 的 `bp.reward` 键数 155/170/155/140 与按 `bp.point` 经 `roguelike_topic_table.Milestones[].tokenNum` 换算的等级逐枚相等。该族余下 61 枚（`Rlv2PassZone`/`Rlv2Recruit`/`Rlv2EndingWithModeGrade` 等）仍需 rlv2 局内路由先把分区写出来。
 
 > **实施状态（第一百四十三切片）**：本文档 §「下一批候选排序」第 ① 项已落地——成长静态族 3 模板 15 枚（`CharSkillCount` 7 / `CharEvolvePhase` 2 / `GainSixStarGroupPoint` 6），引擎支持模板 77→80、覆盖 1453→1486（88.5%）、未支持 208→193 枚 / 94 模板；真实档 `mainSkillLvl>=7` 恰 134 与官服 `medal_growth_skill_06` 的 `val=[[134,200]]` 精确吻合。剩余候选保持本文档排序（rlv2 静态族 28 枚、沙盒族需补 `sandboxPerm`、活动路由族不做）。
@@ -222,7 +224,7 @@
 
 ### 3.4 候选 4：沙盒族 B 类 23 模板 / 26 枚（随 sbv 玩法切片）
 
-- 收益：Sbv2 11/12（9 已达成）、Sbv3 10/10（0）、沙中之火 3（3 已达成）；依赖 `sandboxPerm.template.SANDBOX_V2/SANDBOX_3/SANDBOX`。
+- 状态（第一百四十五切片）：Sbv2 子集已完成 9 模板 10 枚（`Sbv2BattleFinishWithChar` / `Sbv2PassRiftCount` 因无数据源跳过）；剩余 Sbv3 10/10（真实档无、参考存档 `LocalArknights/user.json` 有 `SANDBOX_V3.sandbox_2` 样本）与沙中之火 3 枚（无存档数据源）。
 - 成本 M–L：本仓没有 sandboxPerm 的结构解析与写入方，真实档 `sandboxPerm.template.SANDBOX_V2` 为空；参考实现 `handlers/sandbox.ts` 有 23 个处理函数可作字段线索，但**无法实档对拍**。建议与生息演算玩法切片一起做，独立成批性价比低。
 - 断言点（届时）：真实档零差异（9+3 已达成冻结、空分区不建条目）；构造 `sandboxPerm.template.SANDBOX_V2` 数据逐模板点亮；二次 sync 幂等。
 

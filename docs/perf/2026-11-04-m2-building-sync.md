@@ -6708,3 +6708,16 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **冻结语义会掩盖阈值错误**：20 枚已达成章 `fts>0` 直接跳过回算，真实档必然零差异；必须用合成存档打 199/200、64/65 这种恰好分界，才能证明阈值换算写对了。
   4. **模式口径写在 GetMethod 文案里**：「常规行动或实践者列表/月度小队下」直接排除了 EASY/CHALLENGE/HARD；不要因为存档里 EASY 结局更多就扩大计数范围。
   5. **探针必须自清 `log_dir`**：分片状态（WAL/快照）按 uid 存在 `log_dir` 下，跨轮复用同一 tag 目录会让第二轮直接加载上一轮已物化状态，掩盖「首次同步」行为。
+
+## 第一百四十五切片（生息演算 Sbv2 静态勋章 9 模板 10 枚）
+
+- 动机：勋章盘点 B 档沙盒族里「只读导入档分区即可回算」的部分。真实档 `sandboxPerm.template.SANDBOX_V2` 为空（Sbv2 12 枚里 9 枚是已达成冻结值），但参考存档 `D:/develop/ref/LocalArknights/user.json` 带完整 Sbv2 分区，可当字段 oracle。
+- 数据：`base.baseLv` / `quest.complete`（精确含 `mainline3c`）/ `cook.book` / `main.stage.node[*].building[].key` / `riftInfo.difficultyLvMax`（键是陌域地图 id、值是最高通关难度）/ `build.animal`（参数 id 是 `sandbox_1_animal_*`）/ `tech.unlock` / `main.game.day` + `status.isChallenge` / `base.bossKill`。
+- 实现：`medal_progress.rs` 两个读取器 `sandbox_v2_topic` / `sandbox_v2_topics` + `evaluate_progress` 九分支；`Sbv2PassRiftCount` 与 `Sbv2BattleFinishWithChar` 按无数据源跳过；无事件、无 WAL、无契约改动。
+- 验证：临时 Rust example 探针 **61 断言全绿**（真实档 26 枚沙盒章零差异、全场变更仅 `medal_player_joingame_06`；九模板半程/达标正反例；`build.animal` 不夹目标；无分区不 panic；二次同步稳定；半程条目只改 val）；release 构建 syncData first 28.86ms / steady 14.08ms（debug 构建 first 284ms / steady 183ms）。
+- 教训：
+  1. **真实档分区为空不等于没有 oracle**：参考实现仓里的 `LocalArknights/user.json`、`OpenBachelorS/data/sandbox_tmpl.json` 都是带真实字段结构的存档样本，虽然勋章 `val` 不可用，但读取口径可以逐字段校准——比只靠参考实现猜测可靠得多。
+  2. **参数命名空间是语义证据**：`Sbv2CatchAnimal` 的参数是 `sandbox_1_animal_*`，节点上待捕的却是 `enemy_*`，这一条就推翻了参考实现「扫节点 enemy 计数」的口径；看参数值长什么样，比看参考实现代码更快定位正确数据源。
+  3. **字段形状要先打印再写代码**：`difficultyLvMax` 的键不是 `difficulty_3` 而是 `hunt_dungeon_1`/`random_dungeon_1`，值才是难度等级；不先 dump 结构就按参考实现的 `contains_key` 写，会得到一个永不点亮的章。
+  4. **无数据源的枚数要敢跳过**：`Sbv2PassRiftCount` 找不到探索次数，强行用键数或值求和都会误点亮；按「不做 + 记录原因」处理，比留一个假实现干净。
+  5. **Rust example 探针足够做引擎级验证**：直接 `Package::open` + `PlayerState::from_save_str` + `refresh_medals`，不用起服务/端口，编译一次后反复合成存档；缺点是首次 `cargo run` 要 280ms 级。

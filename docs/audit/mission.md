@@ -266,6 +266,16 @@
 - 验证：`tmp/s144/probe.mjs` **99 断言全绿**——真实档勋章分区逐字节不变（`JoinGameDays` 随冻结时钟推进，单列断言）、20 枚已达成逐字节一致、rogue_5/6 不建条目、二次同步稳定；零进度整分区不变；半程/恰好达标逐项分界（199/200 节点、NORMAL+MONTH_TEAM 2/3 结局且 EASY/CHALLENGE 不计、state==1 不计 99/100 收藏品、2/3 委托、18600→64 级 / 19000→65 级）；既有条目半程只改 val 不点亮、到目标点亮；kill -9 重启保持；无奖励组不推 `medalFinish`。PERF syncData p50 18-21ms / p95 21-26ms（三次 fresh 复跑）。
 - 未验证：BP 等级不校验 `MaxBpLevel`/赛季上限；`stageCnt` 合计口径未与官服事件流逐笔对拍（只有冻结 val 的兼容性证据）；本仓 rlv2 端点写入分区后需真机回归「进度推进 → 勋章点亮」链路。
 
+### 23) 生息演算 Sbv2 静态勋章 9 模板 10 枚（第一百四十五切片）
+
+- 范围：medal_sandbox_1_02/03/05/06/07/09/10/11/12/125，对应 `Sbv2UpgradeBase` / `Sbv2FinishQuest` / `Sbv2UnlockCook` / `Sbv2PlaceBuilding` / `Sbv2PassRiftLevel` / `Sbv2CatchAnimal` / `Sbv2UnlockTech` / `Sbv2SurviveDays` / `Sbv2KillBoss`。
+- 数据源：`sandboxPerm.template.SANDBOX_V2.<主题>`（主题 `sandbox_1`）。真实档 `D:/develop/DoctorateTs/data/user/databases/1.json` 的该分区为空（Sbv2 12 枚里 9 枚是已达成冻结值）；字段级 oracle 来自参考存档 `D:/develop/ref/LocalArknights/user.json`（127 个节点、baseLv=8、bossKill 17、cook.book 53、tech.unlock 54、quest.complete 含 `mainline3c`、build.animal 满仓、riftInfo.difficultyLvMax 为 `{"hunt_dungeon_1":7,"random_dungeon_1":7}`）与 `D:/develop/ref/OpenBachelorS/data/sandbox_tmpl.json:6592`。
+- 语义：`Sbv2UpgradeBase` 进度 = `base.baseLv`；`Sbv2FinishQuest` 判 `quest.complete` 精确含参数（实证元素即 `mainline3c`，不做过宽前缀）；`Sbv2UnlockCook` = `cook.book` 键数；`Sbv2PlaceBuilding` 扫 `main.stage.node[*].building[].key` 是否命中参数建筑 id；`Sbv2PassRiftLevel` 解析参数 `difficulty_3` 的等级 3，判任一地图的 `difficultyLvMax` 值 >= 3；`Sbv2CatchAnimal` = `build.animal` 里参数清单动物 id 的只数和（清单为空时统计全部）；`Sbv2UnlockTech` = `tech.unlock` 长度；`Sbv2SurviveDays` = 各主题 `main.game.day` 的最大值（`challenge` 模式只统计 `status.isChallenge==true` 的局，无匹配主题返回 None）；`Sbv2KillBoss` = `base.bossKill` 长度。
+- 跳过：`Sbv2BattleFinishWithChar` 1 枚（参数 `[sandbox_1, char_4023_rfalcn, 10]`，存档无按干员战斗计数）；`Sbv2PassRiftCount` 1 枚（`riftInfo` 只有 teamLv/fixFinish/reserveTimes/difficultyLvMax，没有探索次数；`difficultyLvMax` 只有 hunt/random 两张图、键数最大 2，参考实现按值求和会把一次高难度通关当成多次探索，按「无数据源」跳过）。
+- 实现：`crates/dtnext-rules/src/medal_progress.rs`——`sandbox_v2_topic`（按主题取分区）/`sandbox_v2_topics`（取全部主题，缺失回 `{}`）两个读取器 + `evaluate_progress` 九分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 验证：临时 Rust example 探针（`crates/dtnext-rules/examples/tmp_s145_probe.rs`，跑完已删）**61 断言全绿**——真实档 26 枚沙盒章逐条零差异、勋章总数 1190、全场变更 id 仅 `medal_player_joingame_06`；九个模板的半程/达标正反例、`build.animal` 不夹目标且节点 `enemy_*` 不计、无分区不 panic、二次同步稳定、既有半程条目只改 val 不点亮；syncData release first 28.9ms / steady 14.1ms（debug 构建 284/183ms）。
+- 未验证：`Sbv2SurviveDays` 是否应读 `summary.<topic>.day` / `inChallenge`（现取 `main.game.day` 与 `status.isChallenge`，参考存档两者一致）；`Sbv2CatchAnimal` 取已捕获库存与参考实现读节点口径不同（参数命名空间决定了前者）；`Sbv2PlaceBuilding` 只认 `node.building`，不认 `build.book` 的图纸存量。
+
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
