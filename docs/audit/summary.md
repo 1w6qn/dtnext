@@ -673,6 +673,37 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：临时 Rust example 探针 61 断言全绿（真实档 26 枚沙盒章零差异、全场变更仅 JoinGameDays、九模板正反例、无分区不 panic、二次同步稳定、半程条目只改 val）；syncData release first 28.9ms/steady 14.1ms（debug 284/183ms）。
 - 覆盖：引擎模板 85 → **94**、覆盖 1514 → **1524 枚（90.8%）**、未支持 165 → **155 枚 / 89 → 80 模板**。
 
+## 四之六十五、第一百四十六切片（危机 V1 兑奖 / V1·V2 商店取证：无权威数据源，维持 MISSING）
+
+- 审计面：`/crisis/*Claim*` 三个 V1 兑奖端点与 V1/V2 的 `getGoodList` / `buy`。
+- 结论：V1 兑奖「只写时间戳不发奖」与 V1/V2 商店「恒空」都是**数据源缺失**，不是实现偷懒——内容包 63 张表无危机商品表、整包 323 个文件扫描 `good_rs_`/`good_cs_` **0 命中**、`data/crisis*` 无 `price`/`availCount`/`itemSupplyTime`；唯一危机商品目录来自无授权抓包仓库（`ref/opendoctoratepy-ex-public/data/shop/shop.json`），按取证口径不采用。
+- 证据探针：`tmp/s146/probe.mjs` **119 断言全绿**（D 组 25 内容包取证 / A 组 20 真实档首同步零差异 + 列表恒空只读 / B 组 40 三个兑奖 `items` 恒空、`buy` 只记购买、非法 body 400、kill -9 不双记 / C 组 34 V2 `confirmMissions` 发奖、幂等、未知任务 fail-closed、kill -9 不双发）；syncData p50 24.4ms / p95 28.4ms。
+- 附带发现（BUG-1，已由第一百四十九切片修复）：`crisisV2 confirmMissions` 的币 bundle 被重复 push 进 `grant` 管线，响应币数翻倍（600 vs 实到 300）且 inventory 多出 300 假币。
+- `crates/dtnext-rules/src/crisis.rs` 本轮零改动；判定计数不变（battle 38/26/4/1/7）。
+
+## 四之六十六、第一百四十七切片（生息演算 Sbv3 静态勋章 6 模板 6 枚）
+
+- 审计面：medal 判定不变（mission 面仍 8/0/0/0/0）；依据 `docs/research/medal-batch3-feasibility.md` B 档沙盒族，只读 `sandboxPerm.template.SANDBOX_V3` 现存分区。
+- 数据源：真实档该分区为空；字段 oracle = 参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `SANDBOX_V3.sandbox_2`（`base.level=12`、`base.debris` 43、`inventory.cookbook` 21、`tech.unlock` 57、`dungeon.difficulty_0..5` 全 `state=2`、`quest.complete` 为 questLine id `mainline1..4`）。
+- 模板：`Sbv3BaseUpgrade` / `Sbv3QuestFinish` / `Sbv3GainCookbook` / `Sbv3ClearDebris` / `Sbv3PassDungeon` / `Sbv3TechUnlock`；跳过 `Sbv3BattleTaskCount` / `Sbv3ElectricScore` / `Sbv3DungeonKillEnemyType`（只有当前局 `current.save`，需事件驱动）。
+- 验证：临时 Rust example 探针（跑完已删）覆盖六模板正反例；与第一百四十八切片合并后 **54 断言全绿**；release syncData first 35.9ms / steady 15.9ms。
+- 覆盖：引擎模板 94 → **100**、覆盖 1524 → **1530 枚（91.1%）**、未支持 155 → **149 枚 / 74 模板**。
+
+## 四之六十七、第一百四十八切片（沙盒勋章语义按官方存档修正 + Sbv3 装饰建筑）
+
+- 触发：QA9（`tmp/qa9/REPORT.md`，独立探针 173 断言）+ `docs/research/sandbox-v2v3-medal-semantics.md`，用官方客户端类、官方真实抓包 `1002.json`、内容表三方对拍，指出第一百四十五切片 4 处 Sbv2 口径错误与 Sbv3 主线判定错误。
+- 修正：① `Sbv2SurviveDays` 改读 `challenge.best.day` 与「当前挑战局 `main.game.day`」的较大值；② `Sbv2PassRiftLevel` 只认 `random_dungeon_*`（`hunt_dungeon_*` 是狩猎陌域）；③ `Sbv2CatchAnimal` 并入 `main.stage.node[*].animal[].enemy[]`（兽栏）与 `build.animal`（库存）两处；④ `Sbv2FinishQuest` 精确匹配；⑤ `Sbv3QuestFinish` 按 questLine 语义（`quest.complete` 存 line id，任务 id 去末段数字映射，兼容 `pending`）；⑥ 新增 `Sbv3DeployBuilding`（装饰建筑计数）。
+- 验证：探针 **54 断言全绿**——真实档 1190 枚零差异、官方真实抓包 `1002.json` 勋章分区逐字节不变且 `medal_sandbox_1_09` 保持已达成、险途 99999/6 天分界、`hunt_dungeon_1=7` 不亮 / `random_dungeon_1=3` 亮、兽栏 `animal_7` 亮而清单外 `animal_99` 不计、任务前缀不亮而精确 id 亮、Sbv3 line/pending 亮、装饰建筑 2/3 分界；release 54/0、build 0 warning、contract 310/348/309/348。
+- 覆盖：引擎模板 100 → **101**、覆盖 1530 → **1531 枚（91.2%）**、未支持 149 → **148 枚 / 73 模板**；剩余 Sbv3 4 枚（3 模板）只能事件驱动。
+- 教训：真实档 `fts>0` 冻结会完全隐藏错误口径，必须用「带真进度的官方抓包 + 参考存档删条目重算」才能暴露；审计文档的语义描述必须与代码同步。
+
+## 四之六十八、第一百四十九切片（危机 V2 confirmMissions 重复发币修复，BUG-1）
+
+- 审计面：battle 面 `/crisisV2/confirmMissions`（第一百四十六切片取证发现 BUG-1，判定仍为 OK）。
+- 根因：币 bundle 先 `coin += count`，又被 `others.push(bundle)` 送进 `grant_rewards`；`grant_rewards` 对未知物品类型走默认 `state.inventory_add`（`grant.rs:109-111`）⇒ 同一份币写两次。响应把合成币条目与发放结果按 id+type 合并成 600，而 `shop.coin` 只 +300、`inventory` 多 300 个假币。
+- 修法：`crates/dtnext-rules/src/crisis.rs::v2_confirm_missions`（+7/−2）——`CRISIS_V2_COIN_TYPE` bundle 只累加 `coin`、不进 `others`；响应组装保持单条聚合币（多笔币合成一条 600）；`store_crisis_v2` 改 `claimed` 门控（无节点迁移不写回、不产生 delta）。`shard/lib.rs`、WAL 格式、契约均未改。
+- 验证：`tmp/s149/probe.mjs` **106 断言全绿**（F 30 / N 11 / M 23 / O 28 / K 14；Lead 独立 fresh 复跑 106/0）——单币响应 300 且 `shop.coin` +300、`inventory` 无假币、响应 == 状态增量、状态差异恰 5 路径、二次调用幂等；两笔 300 聚合单条 600；真实档空调用 `rewards=[]`/delta 空/逐字节零差异；`getInfo`/`getSnapshot`/`getGoodList`/`buyGood` 回归；kill -9 WAL 重放不双发；PERF syncData p50 31.8ms / p95 33.2ms。
+- 判定计数不变（battle 38/26/4/1/7）；教训：同一份奖励「记档」与「发放」必须二选一，两个通道都写就是双发；「无变化」的写回也要门控，否则 `ensure_*` 的缺省键会伪造 delta。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

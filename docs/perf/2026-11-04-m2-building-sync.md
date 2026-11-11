@@ -6721,3 +6721,47 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **字段形状要先打印再写代码**：`difficultyLvMax` 的键不是 `difficulty_3` 而是 `hunt_dungeon_1`/`random_dungeon_1`，值才是难度等级；不先 dump 结构就按参考实现的 `contains_key` 写，会得到一个永不点亮的章。
   4. **无数据源的枚数要敢跳过**：`Sbv2PassRiftCount` 找不到探索次数，强行用键数或值求和都会误点亮；按「不做 + 记录原因」处理，比留一个假实现干净。
   5. **Rust example 探针足够做引擎级验证**：直接 `Package::open` + `PlayerState::from_save_str` + `refresh_medals`，不用起服务/端口，编译一次后反复合成存档；缺点是首次 `cargo run` 要 280ms 级。
+
+## 第一百四十六切片（危机 V1 兑奖 · V1/V2 商店取证：维持 MISSING，附带修 BUG-1）
+
+- 范围：只读取证 + 固化基线，探针 `tmp/s146/probe.mjs` 119 断言（D 内容包 25 / A 真实档 20 / B V1 兑奖与商店 40 / C V2 confirmMissions 34）。
+- 结果：V1 三兑奖 `items` 恒空、V1/V2 `getGoodList` 恒空，两处均无权威奖励/商品目录（63 张表无危机商品表、整包 323 文件扫 `good_rs_`/`good_cs_` 零命中）⇒ 维持 MISSING；V2 `confirmMissions` 有发奖，但币 bundle 被重复计入（见第一百四十九切片）。
+- 性能：syncData p50 24.4ms / p95 28.4ms（debug 构建，探针服务端）。
+- 教训：
+  1. **MISSING 的定案证据要扫整包，不要只扫疑似表**：`good_rs_`/`good_cs_` 在 323 个文件里 0 命中，比逐表猜测更能定案；「这张表里没有」与「整个数据包里都没有」是两种强度的结论。
+  2. **无授权抓包里的完整目录不能当权威数据源**：结构再完整也只是别人的抓包，采用它就等于把「推测」写成「官方口径」，将来无法回溯。
+  3. **取证切片也要写探针**：把「现在的行为」固化成断言，否则半年后重查要从零开始；基线探针同时是后续修复的回归网。
+  4. **顺手发现的缺陷不要吞下去**：BUG-1（响应 600 / 实到 300）在取证时只做记录不做修改是对的（保持取证切片零产品改动），但必须立刻转成修复切片，否则取证报告就成了「已知坏点清单」。
+
+## 第一百四十七切片（生息演算 Sbv3 静态勋章 6 模板 6 枚）
+
+- 范围：`crates/dtnext-rules/src/medal_progress.rs`（`sandbox_v3_topic` + `evaluate_progress` 六分支），探针为临时 Rust example（跑完已删）。
+- 数据：真实档 `sandboxPerm.template.SANDBOX_V3` 为空；字段 oracle 用参考存档 `SANDBOX_V3.sandbox_2`（`base.level=12`、`debris` 43、`cookbook` 21、`tech.unlock` 57、`difficulty_0..5` 全 2 星、`quest.complete` 只有 questLine id）。
+- 性能：release syncData first 35.9ms / steady 15.9ms；54 断言（与第一百四十八切片合并）。
+- 教训：
+  1. **同一数据域的第二半（Sbv3）不要照抄第一半（Sbv2）的字段名**：`base.baseLv` 变 `base.level`、`cook.book` 变 `inventory.cookbook`，先 dump 结构再写分支。
+  2. **questLine id 与任务 id 是两个命名空间**：`quest.complete` 存 `mainline4`，勋章参数却是 `mainline4_7`，不做映射就永远不亮（下一轮被 QA9 抓到）。
+  3. **数据层缺嵌套字典读取器是硬边界**：`baseTrapData[].trapType` 读不到时，先用「命名约定 + 注释标注」落地，别为了一个字段改数据层 ABI。
+  4. **没有终身字段的模板要敢写「不做」**：`current.save` 只覆盖当前局，强行回算会造出假进度；记录跳过原因比塞一个假实现干净。
+
+## 第一百四十八切片（沙盒勋章语义按官方存档修正）
+
+- 范围：只改 `medal_progress.rs`（+138/−62）：Sbv2 四处修正 + Sbv3 questLine + 新增 `Sbv3DeployBuilding`；探针 54 断言（真实档 + 官方真实抓包 `1002.json` + 参考档删条目重算 + 12 组合成正反例）。
+- 性能：release syncData first 35.9ms / steady 15.9ms；单次回算无热点。
+- 教训：
+  1. **`fts>0` 冻结会完整掩盖错误回算**：真实档沙盒分区为空、10 枚已达成全部直接跳过，旧口径「零差异」跑绿毫无意义；必须用「带真进度的官方抓包」或「删条目重算」才能暴露。
+  2. **同一档案字段可以同时是「证据」和「陷阱」**：`build.animal` 满仓让旧实现看起来能跑，但官方真实档该项全 0、进度在兽栏 `node.animal` —— 参考存档是结构 oracle，不是语义 oracle。
+  3. **同名不同域要显式区分**：`hunt_dungeon_1`（狩猎陌域）与 `random_dungeon_1`（百变陌域）在同一个 `difficultyLvMax` 字典里，混算就会误点亮。
+  4. **前置数据缺失要 fail-closed**：`Sbv3DeployBuilding` 参数 kind 不是 `DECORATION` 直接返回 None、不建条目，比「猜一个计数」安全。
+  5. **审计文档与代码必须同轮同步**：`mission.md` 的旧口径描述会诱导下一轮照着错的口径修，修正切片就该顺手改文档（本轮细节 23 补修正说明、细节 24/25 重写）。
+
+## 第一百四十九切片（危机 V2 confirmMissions 重复发币修复）
+
+- 范围：`crates/dtnext-rules/src/crisis.rs`（+7/−2）；探针 `tmp/s149/probe.mjs` 106 断言。
+- 性能：syncData p50 31.8ms / p95 33.2ms（探针服务端，真实档 seed）。
+- 教训：
+  1. **「记档」与「发放」必须二选一**：`shop.coin` 已经记了币，再把同一 bundle 交给通用发放管线就是双写；通用管线的默认分支对未知类型 `inventory_add`，错误会静默变成库存里的假物品。
+  2. **响应合并逻辑会放大错误**：合成条目与发放结果按 id+type 合并，把「写两次」放大成「客户端看到 600」，比单看状态更早暴露——先看响应数字，再对状态。
+  3. **`ensure_*` 补缺省键会让「无操作」产生 delta**：写回前先问「这次真的改了什么」，没有迁移就不写，真实档空调用才能逐字节零差异。
+  4. **重放复用同一函数是最好的修复红利**：不改 WAL 格式、不改 shard 接线，kill -9 重放的 `shop.coin` 自动不翻倍；改重放臂才是需要额外验证的高危路径。
+  5. **取证切片发现的问题必须当轮闭环**：146 只记录不修（保持取证零产品改动），149 立刻修复并回归，避免「已知坏点清单」长期挂着。

@@ -2327,6 +2327,28 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 实现：`crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 九个分支 + `sandbox_v2_topic` / `sandbox_v2_topics` 读取器；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。沙盒分区本仓不写，属纯导入档与将来 sbv 端点回算。
   - 验证：`crates/dtnext-rules/examples/tmp_s145_probe.rs`（临时 Rust example 探针）**61 断言全绿**——A 真实档 26 枚沙盒章逐条零差异、勋章总数 1190、全场变更 id 仅 `medal_player_joingame_06`（时间驱动）；B 逐模板正反例（baseLv 1/2、quest 精确匹配、cook 19/20、建筑命中/未命中、rift 难度 2/3 与 hunt 7、`build.animal` 清单命中/未命中/不夹目标且节点 `enemy_*` 不计、tech 53/54、challenge 6 天、boss 3/6 与 125、无分区不 panic、二次同步稳定、半程条目只改 val）；syncData release first 28.9ms / steady 14.1ms（debug 构建 284/183ms）。
   - 取舍/未验证：`Sbv2BattleFinishWithChar`（携带红隼战斗 10 次）与 `Sbv2PassRiftCount`（完成 3 次陌域探索）跳过——前者存档无按干员战斗计数，后者 `riftInfo` 只有 `teamLv`/`fixFinish`/`reserveTimes`/`difficultyLvMax`、没有探索次数字段（参考实现把 `difficultyLvMax` 值求和会误点亮，该字段只有 hunt/random 两张图、键数也到不了 3）；`Sbv2CatchAnimal` 与参考实现口径不同（参数 id 是 `sandbox_1_animal_*`，节点上待捕的是 `enemy_*`，故取已捕获库存）；`Sbv2SurviveDays` 是否应取 `summary.<topic>.day`/`inChallenge` 待调研确认。
+- 第一百四十六切片：危机合约 V1 兑奖 / V1·V2 商店取证（维持 MISSING，无权威数据源）。
+  - 结论：V1 三个兑奖端点只写时间戳、`items` 恒空；V1/V2 `getGoodList` 恒空、`buy` 只记购买——两处都是**数据源缺失**而非实现偷懒。63 张表无危机商品表、整包 323 个文件扫 `good_rs_`/`good_cs_` 零命中、`data/crisis*` 无 `price`/`availCount`；唯一目录来自无授权抓包，按取证口径不采用。
+  - 基线：`tmp/s146/probe.mjs` **119 断言全绿**（内容包取证 25 / 真实档首同步零差异 20 / V1 兑奖与商店 40 / V2 `confirmMissions` 34，含 kill -9 重放不双记）；syncData p50 24.4ms / p95 28.4ms。
+  - 附带发现 BUG-1（已由第一百四十九切片修复）：V2 `confirmMissions` 的币 bundle 重复入 `grant` 管线，响应 600 而实到 300、inventory 多 300 假币。`crisis.rs` 本轮零改动。
+- 第一百四十七切片：生息演算 Sbv3 静态勋章 6 模板 6 枚（`Sbv3BaseUpgrade` / `Sbv3QuestFinish` / `Sbv3GainCookbook` / `Sbv3ClearDebris` / `Sbv3PassDungeon` / `Sbv3TechUnlock`）。
+  - 动机：接第一百四十五切片，沙盒族 B 档的 Sbv3 半区。真实档 `sandboxPerm.template.SANDBOX_V3` 为空；字段 oracle 取自参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `SANDBOX_V3.sandbox_2`——`base.level=12`、`base.debris` 43 条、`inventory.cookbook` 21、`tech.unlock` 57、`dungeon.difficulty_0..5` 全 `state=2`、`quest.complete` 是 questLine id（`mainline1..4`）。
+  - 语义：`Sbv3BaseUpgrade` 读 `base.level`（缺失回退 `summary.SANDBOX_V3.<主题>.baseLv`）；`Sbv3GainCookbook` 数 `inventory.cookbook`；`Sbv3ClearDebris` 数 `base.debris`；`Sbv3PassDungeon` 数 `dungeon.difficulty.difficulty_<n>` 中 `state>=2` 且 `n>=param[2]` 的个数；`Sbv3TechUnlock` 数 `tech.unlock`；`Sbv3QuestFinish` 按 questLine 语义判定（修正见第一百四十八切片）。
+  - 实现：`crates/dtnext-rules/src/medal_progress.rs` 新增 `sandbox_v3_topic` 读取器 + `evaluate_progress` 六分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。沙盒分区本仓不写，属纯导入档与将来 sbv 端点回算。
+  - 验证：临时 Rust example 探针（`crates/dtnext-rules/examples/tmp_s147_probe.rs`，跑完已删）覆盖 Sbv3 六模板正反例；与第一百四十八切片合并后共 **54 断言全绿**，release syncData first 35.9ms / steady 15.9ms。
+  - 取舍：`Sbv3BattleTaskCount` / `Sbv3ElectricScore` / `Sbv3DungeonKillEnemyType`（2 枚）没有终身静态字段（`current.save` 只覆盖当前局，见 `docs/research/sandbox-v2v3-medal-semantics.md`），只能事件计数，暂不做。
+
+- 第一百四十八切片：沙盒勋章语义按官方存档修正（Sbv2 四处 + Sbv3 两处，并补 `Sbv3DeployBuilding`）。
+  - 动机：QA9（`tmp/qa9/REPORT.md`）与 `docs/research/sandbox-v2v3-medal-semantics.md` 用官方客户端类、官方真实抓包 `1002.json`、内容表三方独立对拍，指出第一百四十五切片的 4 处口径错误与 Sbv3 主线判定错误。
+  - 修正：① `Sbv2SurviveDays` 改读 `challenge.best.day`（历史最佳险途天数）与「当前险途局 `main.game.day`」的较大值，不再跨主题扫 `main.game.day`；② `Sbv2PassRiftLevel` 只认 `random_dungeon_*` 陌域的最高难度（`hunt_dungeon_*` 是狩猎陌域，与百变陌域不是同一体系），修掉「任一键 >= 等级」的误点亮；③ `Sbv2CatchAnimal` 并入 `main.stage.node[*].animal[].enemy[]`（兽栏已放入的猎获动物）与 `build.animal`（道具库存）两边计数，修掉只读库存的漏计（官方真实档 `build.animal` 全 0、`node.animal` 有 `animal_7` count=1）；④ `Sbv2FinishQuest` 收紧为精确匹配（不再吃 `mainline3c_*` 前缀）；⑤ `Sbv3QuestFinish` 改为 questLine 语义（`quest.complete` 存 line id，任务 id 去掉末段数字即 line，同时兼容 `pending` 完成态）；⑥ 新增 `Sbv3DeployBuilding`（数 `base.building` 里的装饰建筑；内容表 `baseTrapData[].trapType==DECORATION` 的 itemId 在现内容包均以 `<主题>_building_base_decoration` 开头）。
+  - 验证：探针 **54 断言全绿**——真实档 1190 枚零差异（唯一变更 `medal_player_joingame_06` 时间驱动）；官方真实抓包 `D:/develop/DoctorateTs/reference/tmp/account/syncData/1002.json`（含 Sbv2 真实进度）勋章分区逐字节不变、`medal_sandbox_1_09` 保持已达成；险途 99999/当前局 6 天分界、`hunt_dungeon_1=7` 不点亮而 `random_dungeon_1=3` 点亮、兽栏 `animal_7` 点亮而清单外 `animal_99` 不计、任务前缀不点亮而精确 id 点亮、Sbv3 line id 与 pending 完成态均点亮、2/3 个装饰建筑分界。
+  - 说明：`Sbv3DeployBuilding` 的类型映射依赖内容表嵌套字典（`baseTrapData`），本仓数据层暂无该读取器，故按现有 itemId 命名约定判定并在代码注释标注；其余模板均为只读导入档回算，无事件、无 WAL、无契约改动。
+
+- 第一百四十九切片：危机合约 V2 `/crisisV2/confirmMissions` 重复发币修复（BUG-1，第一百四十六切片取证发现）。
+  - 问题：`bundles` 里的商店币 bundle 既累加到 `crisisV2.shop.coin`，又被 push 进 `others` 交给 `grant_rewards` ⇒ 同一份币发两次：`shop.coin` +300（正确）、`inventory` 多出 300 个 `CRISIS_SHOP_COIN_V2` 假物品、响应 `items` 合并后 600（客户端展示与实际存档不一致）。
+  - 修法：`crates/dtnext-rules/src/crisis.rs::v2_confirm_missions` 分流时把 `CRISIS_V2_COIN_TYPE` bundle 只累加到 `coin`、不再进 `others`（响应仍合成单条 `CRISIS_SHOP_COIN_V2`，数值 == `shop.coin` 增量；多笔币聚合为一条）；同时 `store_crisis_v2` 改为 `claimed` 门控，消除真实档空调用因 `ensure_crisis_v2_root` 补缺省键产生的 delta。`shard` 与 WAL 格式不变（重放复用同一函数）。
+  - 验证：`tmp/s149/probe.mjs` **106 断言全绿**（单币响应 300 + `shop.coin` +300 + `inventory` 无假币 + 响应==状态增量 + 状态差异恰 5 路径 + 二次幂等；多任务两笔 300 聚合单条 600；真实档空调用 `rewards=[]`/delta 空/逐字节零差异；`getInfo`/`getSnapshot`/`getGoodList`/`buyGood` 回归；kill -9 WAL 重放不双发）；PERF syncData p50 31.8ms / p95 33.2ms。
+  - 未验证：官方响应里商店币是否应作为 `items` 条目下发（无 live 抓包）；历史存档里已写入的假币不自动清理；`getInfo` 仍会补 `currentSeason`。
 
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、

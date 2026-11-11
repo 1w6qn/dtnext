@@ -6,7 +6,7 @@
 
 ## 一、结论先行
 
-统计：**OK 38 / WEAK 26 / DEV 4 / BUG 1 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 38 / WEAK 26 / DEV 4 / BUG 1 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
 2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。第一百零七切片补齐 `stageStartConds`（8-16/14-19 需精英二阿米娅，按 `IsNotPass` 只在未通关时校验）、`apProtectZoneInfo`（新主线开放期理智保护，回 `isApProtect/inApProtectPeriod`）与 `notifyPowerScoreNotEnoughIfFailed`；仍未实现：`unlockStagesObject`、无条件关卡播种（有意不做）。
@@ -243,3 +243,13 @@
 - 修法：`RULES/vec_break.rs` 新增 `season_buff_ids`（`season_detail` → `BattleBuffDict` 键集合）与常量 `BATTLE_BUFF_FIELD`；`change_buff` 由 `known_stage(stage_table)` 改为按本赛季 rune 集合逐项校验（错误文案「未知战备补给: …」），仍整表覆盖 `write_activated_buff`，WAL op207 与契约不变。修前会把客户端所有合法请求 400 掉 ⇒ 由 WEAK 改判 OK。
 - 验证：`tmp/s136/probe.mjs` **22 断言全绿**（合法 rune 落档与整表覆盖 / 空列表清空 / 未知 rune、关卡 id、未知活动、部分非法整体拒绝且不改档 / 旧赛季 rune 合法而跨赛季拒绝 / kill -9 WAL 重放 / 快照模式保持 / stderr 空）；PERF changeBuffList p50 0.38 / p95 0.77ms。
 - 未动项（记 WEAK，待单独裁决）：`defend_finish` 首通仍把 `stage_id` push 进 `activatedBuff`——按新证据这是把关卡 id 混进 rune 列表的旧建模（参考实现同错），改动会影响后续 buff 判定口径，需先确认官服 defend 流程再改。
+
+## 第一百四十六切片取证：危机 V1 兑奖 / V1·V2 商店维持 MISSING + V2 confirmMissions 发币缺陷
+
+- 审计面：`/crisis/*Claim*`（3 个 V1 兑奖端点）、V1/V2 `getGoodList` 与 `buy`、V2 `confirmMissions`。
+- V1 兑奖：三端点只把 `rts`/`pointList` 时间戳写成 now、`items` 恒空（`RULES/crisis.rs:446-539`）。**维持 MISSING（无奖励数据）**：内容表无危机奖励表，唯一候选目录来自无授权抓包，不采用；不扣玩家资源，无经济风险。
+- V1/V2 商店：`getGoodList` 恒空、`buy` 只累加购买计数（不扣币不发货）。**维持 MISSING（无商品目录）**：63 张表无危机商品表、整包 323 个文件扫 `good_rs_`/`good_cs_` **0 命中**、`data/crisis*` 无 `price`/`availCount`/`itemSupplyTime`/`progressGoodId`。
+- V2 `confirmMissions`：**维持 OK（确实发奖）**，但取证发现 BUG-1——币 bundle 同时被 push 进 `others`，`grant_rewards` 又发一次：响应币数翻倍（实测 600，实到 300），`inventory` 多出 300 假币。修复与回归见第一百四十九切片。
+- 基线探针：`tmp/s146/probe.mjs` **119 断言全绿**（真实档首同步零差异、列表恒空且只读、三兑奖 `items` 恒空、`buy` 只记购买、非法 body 400、kill -9 不双记、`confirmMissions` 未知任务 fail-closed、重放不双发）；syncData p50 24.4ms / p95 28.4ms。
+- 修复（第一百四十九切片）：币只记 `crisisV2.shop.coin`、不进 `grant_rewards`，响应保持单条聚合币，`store_crisis_v2` 改 `claimed` 门控；`tmp/s149/probe.mjs` **106 断言全绿**（单币 300/多币 600 单条/无假币/二次幂等/真实档空调用零差异/kill -9 重放不双发，Lead 独立复跑 106/0）。
+- 判定计数不变：**OK 38 / WEAK 26 / DEV 4 / BUG 1 / MISSING 7**（V2 `confirmMissions` 的缺陷同轮修复，不改变最终判定）。
