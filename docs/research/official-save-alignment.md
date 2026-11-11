@@ -98,7 +98,7 @@
 ## 五、验证与残留
 
 - `tmp/s152/probe.mjs`：全分区 diff **55 → 4**（仅 4 条时间驱动），shop/tower 逐字节一致，二次同步 identical。
-- `tmp/s152/verify.mjs`（37 断言）：首同步 shop 逐字节（HS.info 31 / SOCIAL.info 3 / progressInfo 保留）、SIGKILL 重启保持、跨月列表轮转（LS.info 清空、当月 AAA90 归零、旧 AAA17/OLD1 保留、syncData 只读、ES 无月度条目不动、首次列表响应 200 且 delta 带 LS.info=[] 与 HS 当月阶梯归零）、同月幂等、真实档 1.json 保留 LS 14/HS 34/ES 22/CLASSIC 8、列表端点轮转后 SIGKILL 由 WAL op=212（`OP_SHOP_REFRESH_MONTHLY`）重放补回且二次同步幂等。
+- `tmp/s152/verify.mjs`（40 断言）：首同步 shop 逐字节（HS.info 31 / SOCIAL.info 3 / progressInfo 保留）、SIGKILL 重启保持、跨月列表轮转（LS.info 清空、当月 AAA90 归零、旧 AAA17/OLD1 保留、syncData 只读、ES 无月度条目不动、首次列表响应 200 且 delta 带 LS.info=[] 与 HS 当月阶梯归零）、同月幂等、真实档 1.json 保留 LS 14/HS 34/ES 22/CLASSIC 8、列表端点轮转后 SIGKILL 由 WAL op=212（`OP_SHOP_REFRESH_MONTHLY`）重放补回且二次同步幂等。
 - `tmp/s152/verify-tower.mjs`（18 断言）：官方 period 逐字节不变、无 squad、跨期 items 清空且 cur/termTs 对齐、扫荡累计（inventory 增量 ≥ 已入库数，含不计额度的周期清理记录）、剩余 5 时补到 60 封顶、满额 items 不变。
 
 残留（记 WEAK，不发明语义）：
