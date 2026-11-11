@@ -5,7 +5,7 @@
 
 ## 摘要
 
-- 结论：**OK 29 / WEAK 16 / DEV 9 / BUG 9 / MISSING 3**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6 后按表逐行重算）。
+- 结论：**OK 30 / WEAK 19 / DEV 7 / BUG 8 / MISSING 2**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3 后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
   抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
@@ -16,9 +16,9 @@ TOP 10 需要修的问题（按严重度）：
 2. \`/templateShop/getGoodList\`：**读端点凭空补币并写档**。\`template_shop.rs:97-101\` 当 \`coin < total\` 直接把商店币抬到"购全店总额"并落档 → 免费货币漏洞。
 3. \`/pay/confirmOrder\` + \`/shop/buyCashGood\`：**首充倍率口径错**。\`shop_buy.rs:636-644\` 首次购买按 \`diamondNum*2+plusNum\` 发，忽略 \`doubleCount\` 字段数值；
    夹具中 CS_1 \`diamondNum=1,doubleCount=3\`（少发 1）、CS_6 \`diamondNum=99999,doubleCount=99999\`（若可售则**超发 99999 源石**）。
-4. \`/gacha/getFreeChar\`：**井参数硬编码 300**，不读内容包 \`LimitParam{hasFreeChar,freeCount,limitedCharId}\`；目标取详情 UP 列表第一个而非 \`limitedCharId\`；
+4. \`/gacha/getFreeChar\`：**井参数硬编码 300**（**第一百四十切片复核为陈旧结论：早已数据化，现判 OK**），不读内容包 \`LimitParam{hasFreeChar,freeCount,limitedCharId}\`；目标取详情 UP 列表第一个而非 \`limitedCharId\`；
    老限定池 \`freeCount=0\` 也会发井 → 多送限定六星。
-5. \`/gacha/advancedGacha\`（联动/ATTAIN 池）：**联动池 120 井与 attain6Count 整块未实现**。
+5. \`/gacha/advancedGacha\`（联动/ATTAIN 池）：**联动池 120 井与 attain6Count 整块未实现**（**第一百四十切片已修主语义**：老式/循环式 120 井 + ATTAIN 计数，next5/must6Level 待证）。
    内容包 \`LinkageParam.guaranteeTarget6Count=120\`、\`LinkageRuleId=LINKAGE_R6_01\`，存档 \`gacha.linkage[poolId][ruleId].{next5,next5Char,must6,must6Char,must6Count,must6Level}\` 与 \`gacha.attain[poolId].attain6Count\` 全仓 0 引用。
 6. \`/shop/getLMTGSGoodList\` + \`buyLMTGSGood\`：**限定商店用 2021 年静态夹具**（5 条 \`LIMITED_23_0_1_*\`，价 \`LMTGS_COIN_2301\`），
    内容包 \`shop_client_table.LimitedShopSchedule\`（27 条，按池给 \`LMTGSId/StartTime/EndTime\`）0 引用 → 当前期限定商店/币种对不上。
@@ -36,11 +36,11 @@ TOP 10 需要修的问题（按严重度）：
 ### gacha（12）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /gacha/advancedGacha | 官方概率公示（2019-04-30）；内容包 LinkageParam/Guarantee5* | crates/dtnext-rules/src/gacha.rs:723-745,1076 | MISSING | 非联动池概率/保底正确；联动/ATTAIN 池专属语义缺失（见细节 D5） |
+| /gacha/advancedGacha | 官方概率公示（2019-04-30）；内容包 LinkageParam/Guarantee5* | gacha.rs:723-745,1076;:860-1050,1388-1441 | WEAK | 非联动池概率/保底正确；第一百四十切片补老式/循环式 120 井与 ATTAIN 计数（D5 主语义已修），\`next5/next5Char/must6Level\` 只保留字段不推进 |
 | /gacha/tenAdvancedGacha | gacha_table.LimitTenGachaItem 26 条 | gacha.rs:1115-1154,872 | DEV | 固定扣 TKT_GACHA_10，限定十连券（按池+EndTime）未识别 |
 | /gacha/getPoolDetail | 外置详情表 data/gacha/gacha_detail_table.json | gacha.rs:1157-1219 | WEAK | 详情表缺该池直接 500（无回退）；\`gachaObjGroups\` 恒 null、井参数不下发 |
 | /gacha/choosePoolUp | 参考实现 + 存档 upChar 结构 | gacha.rs:1240-1268 | WEAK | 只校验干员"存在"，不校验"该池可选"；越界自选在抽卡时被过滤（:764-771）但响应仍成功 |
-| /gacha/getFreeChar | 内容包 LimitParam{hasFreeChar,freeCount,limitedCharId} | gacha.rs:54,1272-1307 | DEV | 阈值固定 300；目标取 UP 第一个；\`freeCount=0\` 老池仍可领（细节 D4） |
+| /gacha/getFreeChar | 内容包 LimitParam{hasFreeChar,freeCount,limitedCharId} | gacha.rs:54,1726+ | OK | 第一百四十切片复核：42802c2 起已按 \`freeCount/limitedCharId/hasFreeChar\` 数据化（原判 DEV 是陈旧结论）；阈值/freeCount=0 老池/重复领取均有探针锁定 |
 | /gacha/normalGacha | 存档 recruit 结构 + 7001 | recruit.rs:571-597 | OK | 开招写 state=2/时长/selectTags，扣 1 招聘许可 |
 | /gacha/finishNormalGacha | 参考实现 RecruitRarityTable/SpecialTagRarityTable | recruit.rs | OK | 划词结果校正 selectTags.pick 后发干员（随机结果进 WAL，可重放） |
 | /gacha/cancelNormalGacha | 参考实现 | recruit.rs:536-545 | OK | 清空槽位、重刷 tags；不返还许可（与官服一致，未验证） |
@@ -55,7 +55,7 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/buyCashGood | 夹具 data/shop/CashGoodList.json（6 条） | shop_buy.rs:606-651 | BUG | 首充按 ×2 而非 doubleCount（细节 B3）；默认 free_cash=false 一律拒绝 |
 | /shop/buyClassicGood | 官服：轮换商店按时段 | shop_buy.rs:380-605 | BUG | 购买记录永不重置（细节 B1） |
 | /shop/buyEPGSGood | 活动商店现金币 | shop_buy.rs:380-605 | BUG | 同上；EPGS 静态 48 条 |
-| /shop/buyExtraGood | 官服：活动时间窗 | shop_buy.rs:380-605 | BUG | 同上 + 过期窗口被顺移常驻（细节 B1/D3） |
+| /shop/buyExtraGood | 官服：活动时间窗 | shop_buy.rs:380-605,534-538 | WEAK | 第一百四十一切片后按原始窗口拒绝过期（顺移已删）；限购/购买记录重置语义仍无官方数据 |
 | /shop/buyFurniGood | 夹具 294 件（家具币/源石） | shop_buy.rs:680-722 | OK | 先校验限购/余额后扣费发货 |
 | /shop/buyFurniGroup | 参考实现：组购买全成或全败 | shop_buy.rs:724-786 | OK | 组内逐件校验，失败零副作用（优于参考实现） |
 | /shop/buyGPGood | 内容包 ShopGPDataDict 880 / ShopUnlockDict 880 | shop_buy.rs:842-870 | WEAK | 默认拒绝（无支付回调）；启用 free_cash 时按静态 12 礼包发，礼包目录不全（M2） |
@@ -74,11 +74,11 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/getCashGoodPurchaseResult | CS 契约 | shop.rs:301-309 | OK | 回固定结构 |
 | /shop/getClassicGoodList | 官服轮换/时间窗 | shop.rs:193-212 | DEV | 静态 3+8 条，窗口顺移后常驻（D3） |
 | /shop/getEPGSGoodList | 活动时间窗 | shop.rs:228-233 | DEV | 静态 48 条，不校验活动开关 |
-| /shop/getExtraGoodList | 活动时间窗 | shop.rs:213-221 | DEV | 过期窗口顺移 now+90 天 → 历史限时商品常驻（D3） |
+| /shop/getExtraGoodList | 活动时间窗 | shop.rs:242-254,435-460 | WEAK | 第一百四十一切片：按商品自身窗口过滤（不再顺移 now+90 天）；活动开关仍未校验 |
 | /shop/getFurniGoodList | 夹具 294 件/15 组 | shop.rs:258-264 | WEAK | 形状补全正确，数值未核 |
 | /shop/getGPGoodList | 内容包 ShopGPDataDict 880/TabDisplayData 183 | shop.rs:252-257 | MISSING | 只下发静态 12 礼包；月卡/等级/自选组为空（细节 M2） |
 | /shop/getGoodPurchaseState | CS 契约 + 参考实现 | shop.rs:280-300 | OK | 按请求桶名判 1/-1，未知桶忽略 |
-| /shop/getHighGoodList | 高级凭证区轮换 | shop.rs:193-212 | DEV | 静态 19+53 条 + 窗口顺移；不按官方时段轮换（D3） |
+| /shop/getHighGoodList | 高级凭证区轮换 | shop.rs:221-241,435-460 | DEV | 第一百四十一切片：只过滤过期窗口，仍无官方时段轮换数据（静态 19+53 条 + 夹具窗口） |
 | /shop/getLMTGSGoodList | LimitedShopSchedule 27 条 | shop.rs:244-252；limited_shop.rs | OK | 第一百零四切片：按当期 LIMITED 池生成 7 件商品（UP 六星/五星 + 历史限定六星），静态表只留当期池前缀（D2 已修） |
 | /shop/getLowGoodList | prts 凭证交易所 | shop.rs:183-192 | DEV | 静态 28 条，无每月重置投影（D3） |
 | /shop/getRepGoodList | 采购凭证区周期库存 | shop.rs:234-240 | DEV | 静态 20 条；availCount 抬升不解决刷新 |
@@ -174,18 +174,22 @@ TOP 10 需要修的问题（按严重度）：
   \`gacha_table.GachaPoolClient[].LMTGSID\` 也逐池给出币种（\`LIMITED_14_0_1→LMTGS_COIN_1401\`，probe 实测）。
 - 修法：加载期用 LimitedShopSchedule + 当前开池列表生成当期 5 件（goodId/商品/币种），按 EndTime 过滤；静态表只作 fallback。
 
-### D3（DEV）：过期时间窗被顺移 → 历史限时商品常驻在售
+### D3（DEV，**第一百四十一切片已修**）：过期时间窗被顺移 → 历史限时商品常驻在售
 - 证据：\`shop.rs:355-373 shift_expired_windows\`：\`end<now → goodStartTime=now-60, goodEndTime=now+90*86400\`；用于 High/Classic/Extra 列表（\`:203,:216\`）。
   注释自述这是参考实现 \`_keepStaticGoodsOpen\`。
 - 影响：官服已下架的限时商品（高级凭证区轮换、活动商店旧货）在我们这里永久可买 → 经济/口径偏差。
 - 修法：删除顺移；商品数据换成内容包/官方周期数据后按 \`startTime/endTime\` 过滤；缺数据的旧条目直接不下发。
-
+- 修法：删除顺移；商品数据换成内容包/官方周期数据后按 \`startTime/endTime\` 过滤；缺数据的旧条目直接不下发。
+### D4（DEV，**第一百四十切片改判：陈旧结论，现为 OK**）：/gacha/getFreeChar 井参数硬编码
+- 代价（fail-closed）：内容包 63 张表没有 \`shop_table\`，High/Classic/Extra 没有官方商品清单与周期（\`shop_client_table\` 只有展示/解锁/礼包/GP/LMTGS 档期，\`item_table.ShopRelateInfoList\` 只有 StartTs）⇒ 冻结 1760000000 时高级区与资质凭证区变空（真实档 high 19→0、classic 3→0、extra 17→16、low 28→28）。数值仍来自夹具。
+- 验证 \`tmp/s142/probe.mjs\` **66 断言全绿**（Lead 独立 fresh 复跑一致）：过期不下发、窗口内与静态表逐项一致、同天两次逐字节一致、过期直购拒绝、合法购买扣费发货、\`now==end\` 边界、kill -9 持久；high 0.67-0.76/0.90-0.95ms、extra 0.41-0.47/0.56-0.62ms。
 ### D4（DEV）：/gacha/getFreeChar 井参数硬编码
 - 证据：\`gacha.rs:54 LIMIT_FREE_THRESHOLD=300\`；\`:1284\` 仅判 \`rule_type=="LIMITED"\`；\`:1287-1290\` 取 \`up_list(...SIX_STAR).first()\` 作为目标。
   内容包 \`GachaPoolClient[].LimitParam\`（Base64 内嵌）字段名实测为 \`{hasFreeChar, freeCount, limitedCharId, version}\`（如 LIMITED_14_0_1 \`limitedCharId=char_391_rosmon\`），我们 0 引用。
 - 影响：① 老限定池 \`freeCount=0/hasFreeChar=false\` 也被按 300 发井；② 目标六星取 UP 列表第一个，\`limitedCharId\` 不同时会发错干员。
 - 修法：加载期解码 LimitParam（复用 dtnext-data 的 JObject Base64 + flatbuffers 读取），\`freeCount/hasFreeChar/limitedCharId\` 进 PoolInfo；
   \`claim_free_char\` 用 \`freeCount\` 做阈值、\`limitedCharId\` 做目标、\`hasFreeChar=false\` 直接拒。
+### D5 / M1（MISSING，**第一百四十切片已修**）：联动池 120 井、ATTAIN 计数、LinkageRuleId 账本整块缺失
 
 ### D5 / M1（MISSING）：联动池 120 井、ATTAIN 计数、LinkageRuleId 账本整块缺失
 - 证据：内容包 \`LINKAGE_17_0_1.LinkageRuleId=LINKAGE_R6_01\`、\`LinkageParam.guaranteeTarget6Count=120\`（probe 实测）；
@@ -195,6 +199,8 @@ TOP 10 需要修的问题（按严重度）：
 - 修法：PoolInfo 加 \`linkage_rule/guarantee_target6_count\`；抽卡时按规则推进 \`gacha.linkage[pool][rule]\`（含 must6/must6Char 命中即发）与 \`gacha.attain[pool].attain6Count\`；
   \`getPoolDetail\` 下发对应字段。先做 120 井（must6/must6Count/must6Char），next5 与 must6Level 待证后再补。
 
+- **修复（第一百四十切片）**：\`gacha.rs\` 新增 \`LinkageWell\` 与 \`linkage_well\`/\`linkage_read\`/\`linkage_force_target\`/\`finish_linkage\`/\`advance_attain_count\`；\`pull_one\` 先算 \`ordinal=pity.cnt+1\`，到 120 抽强制目标 6★（老式 \`guaranteeTarget6Count\` 命中收尾、新式 \`loopTarget6Count\` 命中后 \`count\` 重置），抽后推进 \`gacha.linkage\`/\`gacha.attain\` 账本；旧档 \`must6Count = 120 - gacha.normal[pool].cnt\` 逐池吻合。\`getPoolDetail\` 透传井参数（缺文案兜底）。shard/net/契约零改动（recorded 回放复用同一账本函数）。
+- 验证 \`tmp/s140/probe.mjs\` **116 断言全绿**：真实档 gacha 全量零差异、119 不强制/120 强制 \`char_456_ash\`、循环井重置、ATTAIN 上限、\`getFreeChar\` 门槛、kill -9 不翻倍；getPoolDetail 0.52/0.60ms、advancedGacha 0.56/0.71ms。**仍缺**：\`next5/next5Char/must6Level\` 只保留字段不推进（无证据）；ATTAIN 不强制定名单干员。
 ### D6（DEV，**第一百三十九切片已修**）：/gacha/buyRecruitSlot 不受办公室等级约束
 - 证据：\`recruit.rs:548-569\` 只校验 \`0<=slotId<=existing\`，缺失槽位按空槽补建，不查 \`building\` 办公室等级、不扣任何资源。
 - 官方：prts「公开招募」——"升级基建办公室，可将招募位上限最多扩展至 4 个"；联络次数上限 3、12h 恢复 1 次。
@@ -218,6 +224,7 @@ TOP 10 需要修的问题（按严重度）：
 
 1. **内容包字段语义**：\`LimitParam\` 的 \`hasFreeChar/freeCount\` 与 \`LinkageParam.guaranteeTarget6Count\` 是 Base64 内嵌 flatbuffers，只确认了字段名与字面值（120、char_391_rosmon 等），
    未逐位解码验证默认值语义（如 freeCount=0 表示"无井"还是"未配置"）→ 修 D4/M1 前建议先写一次性解码探针核对 3~5 个池。
+   ——**第一百四十切片已解**：\`LimitParam\` 三字段与 \`LinkageParam.guaranteeTarget6Count/loopTarget6Count/guaranteeTarget6Char\` 均已解码并对拍官服档（\`must6Count=120-cnt\` 逐池吻合），\`freeCount=0\` 表示老池无井（\`hasFreeChar=false\` 同步出现）。
 2. **官方周期细节**：资质凭证区每月 1 日 4:00 重置已由 prts 证实；采购凭证区/信用商店的精确刷新时刻与商品池规则本轮未取到 wiki 正文（prts 页面为 JS 分节，载荷不完整），
    标注「待证」。若后续拿到 wiki 段落，D1/B1 的周期键实现需按官方刷新时刻（04:00 UTC+8）对齐。
 3. **参考夹具数值**：\`data/shop/*.json\`、\`AllProductList.json\`、\`templateShop.json\` 均自述/推断与参考实现同源、数值不可信；

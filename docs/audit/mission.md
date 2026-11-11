@@ -247,6 +247,15 @@
 - 证据：内容包 12 枚只有 `unlockParam=[赛季, "rg1..rg13", "10"]` 与 GetMethod，无任务条件；官服档 `crisis.season.<s>.temporary.challenge.taskList` 只保留最后一天 `dailyTask_N`（形状 `{fts,rts}`），4_1/6_1 的 `dailyTask.rts` 与 `temporary.pointList["8"]` 逐秒相等，12 枚 `val[0][0]=0..7/10` 且 `fts` 全 -1——官方只留累计天数、无逐日明细。
 - 数据源查无：`data/crisis/cc*.json` 的 tempStageGroup 全空、无 `dailyTask`/`rgN`；schema 只有 8 个危机类；2.7.71 客户端已无 V1 协议/UI 入口；Lua/OpenBachelorS/opendoctoratepy 均无实现（DoctorateTs 的 `crisis-v1-claims.ts` 把 `permanent.normalTask` 当每日任务属错误建模）。本仓全仓 `grep dailyTask/CrisisTempClearSome = 0`，`v1_challenge_reward_task` 要求 `fts>=0` 而全仓无代码写该 `fts`，新赛季调用是 no-op。
 - 若将来要做，需先自建「每日轮换任务定义 + temporary 每日状态 + dailyTask 领取写入 + dnExt 按赛季+游戏日去重计数」，且无权威来源、无真机可验。导入的官服档里既有 `val` 由 `fts>0` 冻结，不会回退。
+### 21) 成长静态族勋章 3 模板 15 枚（第一百四十三切片）
+
+- 范围：`CharSkillCount` 7 枚（`medal_growth_skill_01..07`，参数 `[目标, 7]`，目标 1/25/60/75/100/200/300）、`CharEvolvePhase` 2 枚（`medal_rogue_5_12`=char_4195_radian、`medal_rogue_6_12`=char_4230_mcnist，参数 `[charId, "2"]`）、`GainSixStarGroupPoint` 6 枚（`medal_stage_sixstarpoint_01/015/02/025/03/035`，参数 `[main_15/16/17, 7 或 15]`）。
+- 语义：`CharSkillCount` 数 `troop.chars[*].mainSkillLvl>=param[1]` 的干员数；`CharEvolvePhase` 按 **charId**（不是 instId）找任一 `evolvePhase>=param[1]`，进度 1/1；`GainSixStarGroupPoint` 读 `dungeon.sixStar.groups.<group>.point`（客户端 `PlayerSixStar.groups → PlayerSixStarMilestone.point`），分区/群缺失不建条目。
+- 官服对拍锚点：真实档 `troop.chars` 317 人、`mainSkillLvl>=7` 恰 **134**，与官服 `medal_growth_skill_06` 的 `val=[[134,200]]` 精确吻合 ⇒ 官服写「达成时的进度值」且**不夹目标**，与引擎既有框架一致。
+- 实现：`crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支，复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 验证：`tmp/s144/probe.mjs` **54 断言全绿**——真实档 1190 枚零差异（5 枚已达成逐字节不变、`skill_06` 保持 `[[134,200]]`）；删条目重建 5 枚点亮 `[[134,1..100]]`、134<200/300 不建；全员 7 级 317 人一次点亮 06/07 且 kill -9 重启不变；进化 E1 不亮、E2 点亮 `[[1,1]]`；`sixStar` point=7/15 分别点亮对应两枚；无奖励组不推 `medalFinish`。PERF syncData p50 22ms / p95 36ms。
+- 未验证：`GainSixStarGroupPoint` 只读 `point`，不校验 `rewards/state`（官方是否要求领奖未证实）；官方 `val` 是事件时点冻结值，回算会写当前总数（达成状态一致、数值可能超目标）。
+
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
