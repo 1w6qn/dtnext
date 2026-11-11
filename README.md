@@ -2276,6 +2276,16 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 实现：`crates/dtnext-rules/src/vec_break.rs` 新增 `season_buff_ids`（`season_detail` → `BattleBuffDict` 键）与常量 `BATTLE_BUFF_FIELD`；`change_buff` 改为按赛季 rune 集合逐项校验（错误文案「未知战备补给: …」），整表覆盖语义、WAL op207、契约均不变。
   - 验证：`tmp/s136/probe.mjs` **22 断言全绿**——A rune01/02 落档、整表覆盖、空列表清空；B 未知 rune/关卡 id/未知活动/部分非法整体拒绝均 400 且不改档；C 旧赛季 rune 合法、跨赛季 rune 拒绝；D kill -9 后 WAL 重放保持、两次启动 stderr 空；E snapshot>0 快照模式也保持；PERF changeBuffList p50 0.38 / p95 0.77ms。
   - 取舍：不做法「同时接受关卡 id」的兼容分支——旧行为是错的那一侧；`defend_finish` 首通把 stage_id push 进 `activatedBuff` 的旧建模（参考实现同错）本轮未动，已记入审计 WEAK 待单独裁决。
+- 第一百三十七切片：危机合约助战勋章 `CrisisUseAssist` 12 + `CrisisV2UseAssist` 5（17 枚）。
+  - 动机：勋章盘点里危机族还剩 17 枚 `*UseAssist` 未支持，卡在「危机战斗不记录是否用助战」。查客户端 `CrisisV1/V2BattleStartRequest` 继承 `CrisisStartBattleBaseRequest`（含 `squad` / `assistFriend`），但契约只声明 `stageId`/`rune`（V2 为 `mapId`/`runeSlots`）——于是按 V2 battleFinish 的 raw body 先例，从原始 JSON 里只读该继承字段，不动契约。
+  - 实现：`crates/dtnext-net/src/server.rs` 新增 `battle_assist_used`（`assistFriend` 非 null / 非空串）并在两条 crisis battleStart 传参；`crisis.rs` 把它写进 v1Pending/v2Pending（WAL start payload 同步带 `usedAssist`，重放可复现）；V1 finish 只要有 pending 就计数（V1 无战报可判通关，与参考实现一致），V2 只在 `completeState>=3` 通关时计数；`medal_progress.rs` 新增 `record_crisis_assist`（`dnExt.medal.counters`，键 `模板|赛季`）与两个 evaluate 分支（目标取 `param[1]`），沿用「基线 + 计数器、只增不减、fts>0 冻结」。
+  - 验证：`tmp/s137/probe.mjs` **171 断言全绿**——真实官服档 17 枚 `{val,fts,rts}` 逐枚零差异（4 枚不存在保持 null）；构造种子当前赛季 4 次不亮 / 5 次点亮 `[[5,5]]` fts=frozen / 6 次冻结；未用助战不亮；V2 失败战不计数；kill -9 重启不翻倍；两次 sync 稳定；stderr 空。PERF syncData avg 16.9ms。
+  - 取舍：V1「带助战但失败」也 +1（官方条件含通关，但 V1 无战报，属已知偏差）；V2 `completeState=2` 不计（严格按 3 星）。
+- 第一百三十八切片：活动勋章 `ActVecBreakV2PassStageWithBuff`（`act3break_055`，1 枚）+ 开战战备快照。
+  - 语义：12 个核心突破关（`act3break_01..12`）全部首通、且**首通那一场**携带的战备补给都在允许的 8 个 rune（`act3break_rune01..08`）内。客户端 `activatedBuff` 元素是 `activity_table.TypeActVecBreakV2Data[赛季].BattleBuffDict` 的 rune id，且只保留最新一份；battleStart/finish 请求都不带 buff 列表 ⇒ 只能在开战时快照。
+  - 实现：`vec_break.rs` 在 `offense_start` 把 `activatedBuff ∩ BattleBuffDict` 写进 dnExt marker（过滤 `defend_finish` 注入的 stageId 脏元素），首通（首次 3 星）时落逐关快照 `dnExt.vecBreak.medalClear.<stageId>`（永不下发）；`medal_progress.rs` 新增分支按参数 `[门槛, 12 关清单, 目标数, 允许 rune 清单]` 逐关判定 subset；`shard/lib.rs` 的 start/finish WAL payload 带 `buffSnapshot`/`firstClear`/`medal_clear_snapshot`，重放走同一逻辑（旧 WAL 无快照则跳过不回填）。
+  - 验证：`tmp/s138/probe.mjs` **54 断言全绿**——真实档首同步目标章不存在且 storyreview 逐字节不变、二次同步稳定、dnExt 不泄漏；12 关全首通 `val=[[12,12]]`、重复通关不重复计数；第 12 关带 `act3break_rune09` 不点亮且重打不可补救；仅 5 关不建半程条目；坏/缺快照不 panic；kill -9 后 WAL 重放补回首通记录且不翻倍；存档 `activatedBuff` 脏元素保留（证明过滤在快照侧）。PERF 12 关首通 57ms。
+  - 取舍：只信开战快照（战报内 buff 口径未证实）；「完成」按首次 3 星；旧档/活动前首通不回算；模板不校验活动窗口（内容包参数无活动 id）。
 - 第一百三十九切片：`/gacha/buyRecruitSlot` 按内容包解锁文案补招募位条件（0-2 通关 + 办公室 2/3 级，上限 4）。
   - 动机：economy 审计 D6 记「招募位不受办公室等级约束、可无限扩建」。查内容包找到硬证据：`gamedata_const.normalRecruitLockedString` 恰好 4 条——`["通关0-2后解锁","通关0-2后解锁","人力办公室2级后解锁","人力办公室3级后解锁"]`，与 4 个招募位一一对应，说明上限 4、前两槽靠通关 0-2、后两槽靠办公室等级；同时也说明**扩展招募位不收费**（原判「不扣费」不是缺陷）。
   - 实现：`crates/dtnext-rules/src/recruit.rs` 新增 `MAX_RECRUIT_SLOTS=4` / `RECRUIT_UNLOCK_STAGE="main_00-02"` / `RECRUIT_SLOT_HIRE_LEVEL=[2,3]` 与 `hire_room_level`（取 `building.roomSlots[*].roomId=="HIRE"` 的最高 `level`）；`buy_recruit_slot` 在 live 路径校验越界、关卡 `state>=2`、办公室等级，原有「槽位必须连续」校验保留，WAL 重放（`tags` 有记录值）跳过新校验避免重放受后续建筑变化影响。
