@@ -1414,8 +1414,9 @@ pub fn v2_confirm_missions(
     let mut others: Vec<RewardBundle> = Vec::new();
     for bundle in bundles {
         if bundle.item_type == CRISIS_V2_COIN_TYPE {
+            // 商店币只记到 shop.coin，绝不能再交 grant 管线：否则它会走 inventory_add
+            // 造出客户端不认识的 CRISIS_SHOP_COIN_V2 物品，并与下方响应条目重复计数。
             coin = coin.saturating_add(bundle.count);
-            others.push(bundle);
         } else {
             others.push(bundle);
         }
@@ -1426,7 +1427,11 @@ pub fn v2_confirm_missions(
         shop["coin"] = json!(current.saturating_add(coin));
     }
     outcome.changed = claimed;
-    let _ = store_crisis_v2(state, &root);
+    // 没有任何节点真正迁移时不写回：guide 层的 ensure_* 会补齐 currentSeason 等缺省键，
+    // 对真实档的空调用也应保持零副作用（不产生 delta、不落 WAL）。
+    if claimed {
+        let _ = store_crisis_v2(state, &root);
+    }
     if !others.is_empty() {
         // 商店币单独合成响应条目，其余交给统一发放管线。
         let mut items = Vec::new();
