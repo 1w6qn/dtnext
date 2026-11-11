@@ -1922,6 +1922,38 @@ fn evaluate_progress(
                 .count() as i64;
             Some((progress, wanted.len() as i64))
         }
+        "ActVecBreakV2PassStageWithBuff" => {
+            // param = [通关门槛, 分号分隔的核心突破关卡清单, 目标数量, 分号分隔的允许补给 rune 清单]；
+            // 语义「活动期间 3★ 完成全部核心突破关，且首通时携带的战备补给都在允许集合内」。
+            // 本仓在 vec_break 进攻首通时把开战瞬间的 activatedBuff 快照写进
+            // dnExt.vecBreak.medalClear.<stageId>，这里只做集合判定：
+            // - 缺记录（旧档 / 非 vecBreak 路径通关）= 未达成，不回算；
+            // - 快照越界 = 该关永久不计（重打不是首通，官服同样不可补救）。
+            let mut index = 0usize;
+            while index < param.len() && param[index].trim().parse::<i64>().is_err() {
+                index += 1;
+            }
+            let wanted = split_stat_list(param.get(index + 1).map(String::as_str).unwrap_or(""));
+            let allowed = split_stat_list(param.get(index + 3).map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() || allowed.is_empty() {
+                return None;
+            }
+            let target = match param_num(param, index + 2, 0) {
+                value if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            let progress = wanted
+                .iter()
+                .filter(|id| {
+                    crate::vec_break::stored_medal_clear(state, id)
+                        .map(|snapshot| {
+                            snapshot.iter().all(|rune| allowed.iter().any(|known| known == rune))
+                        })
+                        .unwrap_or(false)
+                })
+                .count() as i64;
+            Some((progress, target))
+        }
         _ => None,
     }
 }

@@ -180,6 +180,10 @@ const PENDING_OFFENSE: &str = "pendingOffense";
 const MILESTONE: &str = "milestone";
 const DEFEND_STAGES: &str = "defendStages";
 const ACTIVATED_BUFF: &str = "activatedBuff";
+/// 开战瞬间的战备补给快照（写进 pendingOffense 标记与 WAL payload，永不下发）。
+const BUFF_SNAPSHOT: &str = "buffSnapshot";
+/// 勋章专用记录键：`dnExt.vecBreak.medalClear.<stageId>` = 首通时携带的补给快照。
+const MEDAL_CLEAR: &str = "medalClear";
 
 fn season_detail<'a>(package: &'a Package, activity_id: &str) -> Option<Record<'a>> {
     let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
@@ -349,6 +353,63 @@ fn write_activated_buff(
     write_season(state, activity_id, node)
 }
 
+/// 当前赛季 activatedBuff 的快照，按 BattleBuffDict 白名单过滤。
+///
+/// defend_finish 的首通分支会把 stageId 误写进 activatedBuff（参考实现的错误建模，本切片
+/// 不动写侧），过滤后保证勋章只看合法 rune；白名单缺失（无内容包）时返回空快照。
+fn buff_snapshot(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    activity_id: &str,
+) -> Vec<String> {
+    let allowed = package
+        .map(|package| season_buff_ids(package, activity_id))
+        .unwrap_or_default();
+    let node = read_season(state, activity_id);
+    node.get(ACTIVATED_BUFF)
+        .and_then(Value::as_array)
+        .map(|buffs| {
+            buffs
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|id| allowed.iter().any(|known| known == id))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 记录「该关首通时携带的战备补给快照」，供勋章 ActVecBreakV2PassStageWithBuff 判定。
+///
+/// 落服务端私有分区 dnExt（永不下发）：`vecBreak.medalClear.<stageId>` = [rune...]。
+/// 只写第一条（不覆盖、不回算），保证 WAL 重放与重复结算幂等。
+fn record_medal_clear(
+    state: &mut PlayerState,
+    stage_id: &str,
+    snapshot: &[String],
+) -> Result<(), RuleError> {
+    if stage_id.is_empty() || ext_get(state, &["vecBreak", MEDAL_CLEAR, stage_id]).is_some() {
+        return Ok(());
+    }
+    ext_set(state, &["vecBreak", MEDAL_CLEAR, stage_id], json!(snapshot))?;
+    Ok(())
+}
+
+/// 读勋章用的首通补给快照；无记录（未首通 / 旧档 / 非本路径通关）返回 None。
+pub fn stored_medal_clear(state: &mut PlayerState, stage_id: &str) -> Option<Vec<String>> {
+    match ext_get(state, &["vecBreak", MEDAL_CLEAR, stage_id]) {
+        Some(Value::Array(items)) => Some(
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn ensure_defend_entry<'a>(node: &'a mut Value, stage_id: &str) -> &'a mut Value {
     if !node.get(DEFEND_STAGES).map(Value::is_object).unwrap_or(false) {
         node[DEFEND_STAGES] = json!({});
@@ -456,6 +517,8 @@ pub struct VecBreakStart {
     pub outcome: StandardBattleStartOutcome,
     pub activity_id: String,
     pub wrote: bool,
+    /// 开战瞬间的 activatedBuff 快照（已按 BattleBuffDict 白名单过滤；驻防开战为空）。
+    pub buff_snapshot: Vec<String>,
 }
 
 /// /activity/vecBreakV2/changeBuffList：校验赛季与战备补给后整表覆盖 activatedBuff。
@@ -543,6 +606,7 @@ pub fn defend_start(
         outcome: mini.outcome,
         activity_id: activity_id.to_string(),
         wrote,
+        buff_snapshot: Vec::new(),
     })
 }
 
@@ -581,18 +645,25 @@ pub fn offense_start(
         battle_id,
     )?;
     let wrote = mini.wrote;
+    // 勋章快照在开战落档后立即取：客户端只在开战前设置 activatedBuff。
+    let snapshot = if wrote {
+        buff_snapshot(state, package, &resolved)
+    } else {
+        Vec::new()
+    };
     if wrote {
         put_marker(
             state,
             &resolved,
             PENDING_OFFENSE,
-            json!({ "stageId": stage_id, "ts": now }),
+            json!({ "stageId": stage_id, "buffSnapshot": &snapshot, "ts": now }),
         )?;
     }
     Ok(VecBreakStart {
         outcome: mini.outcome,
         activity_id: resolved,
         wrote,
+        buff_snapshot: snapshot,
     })
 }
 
@@ -766,6 +837,8 @@ pub struct OffenseMilestone {
     pub ms_after: i64,
     pub gain: i64,
     pub best_show_ts: Option<i64>,
+    /// 本场首通写入 dnExt 的补给快照（None = 非首通，未写）。
+    pub medal_clear_snapshot: Option<Vec<String>>,
 }
 
 /// /activity/vecBreakV2/battleFinish：标准内核结算后按 prevState<2 记首通里程碑。
@@ -774,8 +847,9 @@ pub fn offense_milestone(
     package: Option<&Package>,
     now: i64,
     context: &OffenseContext,
+    first_clear: bool,
 ) -> Result<OffenseMilestone, RuleError> {
-    take_marker(state, PENDING_OFFENSE)?;
+    let marker = take_marker(state, PENDING_OFFENSE)?;
     if context.activity_id.is_empty() || context.stage_id.is_empty() {
         // 无上下文（重复结算/凭证过期）：不判里程碑，但仍回报当前点数。
         let point = if context.activity_id.is_empty() {
@@ -791,6 +865,26 @@ pub fn offense_milestone(
             ..Default::default()
         });
     }
+    // 勋章：首通时把开战瞬间的补给快照写进 dnExt（ActVecBreakV2PassStageWithBuff 判定用）。
+    // 标记里的快照优先（开战时刻口径）；标记缺失时回退当前 activatedBuff。
+    let medal_clear_snapshot = if first_clear {
+        let snapshot = marker
+            .as_ref()
+            .and_then(|(_, marker)| marker.get(BUFF_SNAPSHOT))
+            .and_then(Value::as_array)
+            .map(|buffs| {
+                buffs
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| buff_snapshot(state, package, &context.activity_id));
+        record_medal_clear(state, &context.stage_id, &snapshot)?;
+        Some(snapshot)
+    } else {
+        None
+    };
     let mut node = read_season(state, &context.activity_id);
     let ms_before = milestone_point(&node);
     let (gain, _time_limited) = milestone_gain(
@@ -814,6 +908,7 @@ pub fn offense_milestone(
         ms_after,
         gain,
         best_show_ts,
+        medal_clear_snapshot,
     })
 }
 
@@ -845,6 +940,7 @@ pub fn start_marker_replay(
     kind: &str,
     stage_id: &str,
     squad: Option<&Value>,
+    buff_snapshot: Option<&[String]>,
     now: i64,
 ) -> Result<(), RuleError> {
     let key = if kind == "defend" {
@@ -852,10 +948,13 @@ pub fn start_marker_replay(
     } else {
         PENDING_OFFENSE
     };
-    let marker = match squad {
+    let mut marker = match squad {
         Some(squad) => json!({ "stageId": stage_id, "squad": squad, "ts": now }),
         None => json!({ "stageId": stage_id, "ts": now }),
     };
+    if let (Some(snapshot), Some(map)) = (buff_snapshot, marker.as_object_mut()) {
+        map.insert(BUFF_SNAPSHOT.to_string(), json!(snapshot));
+    }
     put_marker(state, activity_id, key, marker)
 }
 
@@ -905,11 +1004,20 @@ pub fn defend_finish_replay(
 pub fn offense_milestone_replay(
     state: &mut PlayerState,
     activity_id: &str,
+    stage_id: &str,
+    first_clear: bool,
+    buff_snapshot: Option<&[String]>,
     gain: i64,
     ms_after: i64,
     best_show_ts: Option<i64>,
 ) -> Result<(), RuleError> {
     take_marker(state, PENDING_OFFENSE)?;
+    // 首通快照记录必须先于 gain 短路：里程碑 +0 的首通同样要落勋章判定数据。
+    if first_clear && !activity_id.is_empty() {
+        if let Some(snapshot) = buff_snapshot {
+            record_medal_clear(state, stage_id, snapshot)?;
+        }
+    }
     if activity_id.is_empty() || gain <= 0 {
         return Ok(());
     }

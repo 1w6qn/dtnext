@@ -9490,12 +9490,16 @@ impl ShardWorker {
         outcome: &dtnext_rules::StandardBattleStartOutcome,
         squad: &serde_json::Value,
         activity_id: &str,
+        buff_snapshot: Option<&[String]>,
     ) -> Vec<u8> {
         let base = Self::battle_start_payload(outcome, squad, false, None, false);
         let mut payload: serde_json::Value =
             serde_json::from_slice(&base).unwrap_or_else(|_| serde_json::json!({}));
         if let Some(map) = payload.as_object_mut() {
             map.insert("activityId".to_string(), serde_json::json!(activity_id));
+            if let Some(snapshot) = buff_snapshot {
+                map.insert("buffSnapshot".to_string(), serde_json::json!(snapshot));
+            }
         }
         serde_json::to_vec(&payload).unwrap_or_default()
     }
@@ -9526,7 +9530,7 @@ impl ShardWorker {
         };
         if started.wrote {
             let payload =
-                Self::vec_break_start_payload(&started.outcome, squad, &started.activity_id);
+                Self::vec_break_start_payload(&started.outcome, squad, &started.activity_id, None);
             self.log_record(now, uid, OP_VEC_BREAK_DEFEND_START, &payload);
         }
         let part = self.tower_part(uid);
@@ -9623,8 +9627,12 @@ impl ShardWorker {
             .map_err(ShardError::from)?
         };
         if started.wrote {
-            let payload =
-                Self::vec_break_start_payload(&started.outcome, squad, &started.activity_id);
+            let payload = Self::vec_break_start_payload(
+                &started.outcome,
+                squad,
+                &started.activity_id,
+                Some(&started.buff_snapshot),
+            );
             self.log_record(now, uid, OP_VEC_BREAK_OFFENSE_START, &payload);
         }
         let part = self.tower_part(uid);
@@ -9675,6 +9683,7 @@ impl ShardWorker {
                     package.as_deref(),
                     now,
                     &context,
+                    outcome.first_clear,
                 )
                 .map_err(ShardError::from)?
             } else {
@@ -9688,6 +9697,7 @@ impl ShardWorker {
                     package.as_deref(),
                     now,
                     &empty,
+                    false,
                 )
                 .map_err(ShardError::from)?
             };
@@ -9726,6 +9736,7 @@ impl ShardWorker {
                 "vecBreakGain": milestone.gain,
                 "vecBreakMsAfter": milestone.ms_after,
                 "bestShowTs": milestone.best_show_ts,
+                "buffSnapshot": &milestone.medal_clear_snapshot,
             }))
             .unwrap_or_default();
             self.log_record(now, uid, OP_VEC_BREAK_OFFENSE_FINISH, &payload);
@@ -12898,6 +12909,20 @@ fn apply_record(
                 .get("isReplay")
                 .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
                 .unwrap_or(false);
+            // 进攻开战把勋章快照写进 payload；旧 WAL（字段缺失）重放时跳过勋章记录。
+            let buff_snapshot: Option<Vec<String>> = if record.op == OP_VEC_BREAK_OFFENSE_START {
+                payload
+                    .get("buffSnapshot")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+            } else {
+                None
+            };
             let package = package.map(|value| &**value);
             if let Err(err) = dtnext_rules::standard_battle_start_replay(
                 state,
@@ -12933,6 +12958,7 @@ fn apply_record(
                 kind,
                 stage_id,
                 marker_squad,
+                buff_snapshot.as_deref(),
                 record.ts,
             ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak marker failed");
@@ -13122,6 +13148,24 @@ fn apply_record(
                 .get("activityId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let first_clear = payload
+                .get("firstClear")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            // 首通勋章快照（旧 WAL 无该字段 = 不回填，宁可少判定也不写错快照）。
+            let buff_snapshot: Option<Vec<String>> = payload
+                .get("buffSnapshot")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                });
             let gain = payload
                 .get("vecBreakGain")
                 .and_then(serde_json::Value::as_i64)
@@ -13136,6 +13180,9 @@ fn apply_record(
             if let Err(err) = dtnext_rules::vec_break_offense_milestone_replay(
                 state,
                 activity_id,
+                stage_id,
+                first_clear,
+                buff_snapshot.as_deref(),
                 gain,
                 ms_after,
                 best_show_ts,
