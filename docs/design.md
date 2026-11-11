@@ -1605,6 +1605,16 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
+> **第一百三十四切片（活动/矢量突破勋章 10 模板：事件族 P1）
+>
+> 审计后剩余的 118 个未支持模板里，有 10 个（18 枚）不需要任何新路由：它们在内容包 `medal_table.medalList[].unlockParam` 里参数完整，统计源就在战斗结算拿到的 `battleData.stats`（`enemyStats` / `extraBattleInfo` / `totalHeal`）。本轮把这批「只需事件」的模板一次落完，勋章引擎支持的模板从 61 提到 71、覆盖枚数 1429 → 1447。
+>
+> 参数位是这一批最容易写错的地方：4 个单场 Flag 模板的 `param[0]` 是**活动 id**，不是既有单场族的「门槛」，所以 `battle_template_done` 必须先在函数头按模板分流到 `activity_flag_done`，不能复用通用 gate/stage 解析；两种布局分别是 `[活动,门槛,关卡,统计键,目标]`（`ActivityPassStageWithSimpleTokenCountMore`、`ActVecBreakV2LevelSimpleEventAtLeast`）与 `[关卡,统计键,目标]` / `[关卡,敌人,计数类型,目标]`（`ActVecBreakV2PassStageWithSkillUsed` / `...WithEnemyKilled`，`param[0]` 退回关卡 id）。6 个累计模板的 `counter_key` 统一是 `模板|活动[|统计键]`，`cumulative_battle_delta` 增加 `package` 与 `now` 两参，用 `activity_cumulative_gate` 做三重门控：关卡属于该活动（`stage_activity_id` 前缀，回退 `stage_table.ZoneId` → `activity_table.ZoneToActivity`）、活动窗口覆盖 `now`、`completeState>=2`。
+>
+> 统计口径按参考实现对齐：`ActivityKilledTotal` 只累计 `HP_ZERO`（`DoctoratePy/server/mission.py:877` 同口径，不混 `ENCOUNTER`/`FALLDOWN`），`ActivityBattleHeal` 用 `battleData.stats.totalHeal`（为此 `battle_stats_payload` 由二元组改三元组、`BattleMedalStats` 增 `total_heal` 字段），其余活动统计键走 `extraBattleInfo` 的复合键求和。
+>
+> 验证按「每个活动一个独立冻结时钟」组织（活动的 `StageValidInfo` 开放窗口常常窄于活动窗口）：A act35side/frozen 1756500000、B act3break/1791500000、C act1break/1748000000、D act48side/1768000000、E 窗口外 1770000000、F 真实档 1760000000 共 63 项断言全绿；D 同时是全切片的反例面——非活动关同数据不计数、20 杀不建半程条目、50 杀才补 `[[50,50]]`。已知偏差：`ActivityCutTree`/`ActivityConfinementTotal`/`Act25SideSimpleEventAtLeast` 的关卡已从现内容包移除，只能静态核对（记 WEAK）；`ActVecBreakV2SimpleEventAtLeast` 的 `param[1]` 含义未明已忽略；Flag 族不做活动窗口门控。
+>
 > **第一百三十三切片（misc 族 9 路由审计：reslock / admin / templateTrap / performanceStory / survey）
 >
 > 这是审计阶段最后一批未覆盖路由，判完未覆盖归零。其中 5 条（templateTrap/performanceStory/survey/admin×2）在 `battle.md` 第八节已有判定，本轮复核维持原判，只有 `reslock` 4 条是新面。
