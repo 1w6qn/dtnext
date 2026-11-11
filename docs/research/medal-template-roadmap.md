@@ -7,11 +7,14 @@
 | 项 | 数量 |
 | --- | --- |
 | 勋章总数 | 1679 |
-| 不同 `Template` | 175 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | 56（第一百二十三切片 +`SimpleTokenCountMoreInManyStages`）；另有「集齐章」独立通路 |
-| 已支持模板覆盖的勋章 | **1433（85.4%）**（含集齐章 80） |
-| 未支持：有 `Template` 的勋章 | **166（117 个模板）** |
+| 不同 `Template` | 174 |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | **61**（第一百三十二切片 +5 个活动/沙盒可回算模板）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1429（85.1%）**（含集齐章 80） |
+| 未支持：有 `Template` 的勋章 | **250（113 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
 | `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
+
+
+> 实施状态（第一百三十二切片）：§3.1 可回算族里的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）与相邻 `CharmUnlock` 已落地，真实档 5 枚零差异；`ActivityFinishCharCardTask` / `GainCarAccessories` 仍待口径裁决，`ActVecBreakV2PassStageBeforeTime` 缺首通时间戳。剩余未支持 113 模板 / 250 枚中，46 模板 / 81 枚无数据源（卡在未实现玩法路由），39 / 89 属 rlv2/sbv 待独立切片。
 
 已达成样本数（真实存档）是「能否对拍」的强信号：某族有已达成样本，就有 oracle 可校准；全 0 则只能靠参考实现/官服 Lua 与字段语义推断。
 
@@ -19,7 +22,7 @@
 
 | 分组 | 枚数 | 官服档已达成 | 主要模板（枚数） | 数据来源与可行性 |
 | --- | --- | --- | --- | --- |
-| 活动/沙盒/联机（`Act*` / `Activity*`） | 120 | 40 | `ActMultiV3StageStar` 6、`GainSixStarGroupPoint` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算 |
+| 活动/沙盒/联机（`Act*` / `Activity*`） | 109 | 36 | `ActMultiV3StageStar` 6、`GainSixStarGroupPoint` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算 |
 | 肉鸽/沙盒（`Rlv2*` / `Sbv2*` / `Sbv3*`） | 89 | 53 | `Rlv2EndingWithModeGrade` 10、`Rlv2EndingCollect` 6、`Rlv2PassZone` 6、`Rlv2Recruit` 6 … | **阻塞**：rlv2（37 端）/roguelike 端点未实现，存档里没有本仓写入的分区；先用官服档对拍收益低（本仓玩家不会有进度） |
 | `Template` 为空（集齐章） | 0 | 17 | — | **已完成（第一百二十一 切片）**：这 80 枚与内容包 `PreMedalIdList` 非空集合 1:1 重合（不是活动映射）；官方在前置章全部达成事件时结算（fts 与最后前置章 fts 逐秒相等，17/17），登录不回溯（`stage_complete_02` 至今 fts=-1） |
 | 单场战斗统计（`PassStageWith*` / `PassStoryStageSome`） | 6 | 2 | `PassStageWithReedResidue` 3、`PassStageWithDeadInLess` 2、`PassStageWithoutBossShield` 1 | 第一百一十九切片已实现 **39/45 枚（14 模板）**；剩余 3 模板 6 枚跳过——参考实现是占位、无战报统计键 wire 证据（DeadInLess 真实档已达成 2 枚保持原状） |

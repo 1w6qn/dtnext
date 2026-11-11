@@ -1605,6 +1605,30 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 条件链审计此前只看「读侧」（关卡解锁判定），这一轮补「写侧」：技能升级需要按目标档位校验干员精英化阶段。数据口径来自 `character_table` 的 `AllSkillLvlup.UnlockCond`——5/6/7 级要求 `PHASE_1`，2/3/4 级无门槛，没有任何档位要求 `PHASE_2`（参考实现注释写「7 级需精二」，与数据不符，以数据为准）。
 >
 > 同时把条件链的读写两侧全部对拍了一遍：`battleStart` 的 `UnlockCondition`（PASS=2 / COMPLETE=3，含 `#f#` 与活动关）、`finishStoryStage` 的锚点解锁（`st_* → main_*`，`state`/`noCostCnt` 幂等）、`campaignV2` 关卡闸门、无条件关不播种等；49 项断言中只有技能档位一处真实缺陷，其余 0 差异。
+> **第一百三十三切片（misc 族 9 路由审计：reslock / admin / templateTrap / performanceStory / survey）
+>
+> 这是审计阶段最后一批未覆盖路由，判完未覆盖归零。其中 5 条（templateTrap/performanceStory/survey/admin×2）在 `battle.md` 第八节已有判定，本轮复核维持原判，只有 `reslock` 4 条是新面。
+>
+> reslock 的实质是「物品锁进容器」：可锁资格直接读内容包 `item_table.Items[].CanReslock`（578 件，与客户端 `ItemRepoUtil` 同源），锁/取是在 `inventory` 与 `reslock.inventory` 之间搬数量，消耗品还要搬 `ts`。真实存档里 inventory 296/400、consumable 36/45 都是 `count:0` 的残留条目——说明官服就是「归零保留条目、客户端按 num>0 过滤」，参考实现删零是简化，本仓跟随官服。
+>
+> 两处保留 WEAK 是因为没有 oracle：官方 reslock 容器在真实档里整块缺失，`ts` 复制还是取当前时间、解锁时实例缺失该不该按 reslock.ts 重建，都没有样本可对拍；契约元数据（`type-map.json`）里 reslock 的 envelope 也被误标 plain，运行时以 `endpoints.json` 的 delta 为准，本轮只记录不改契约。
+>
+> **第一百三十二切片（活动/沙盒可回算勋章：叙拉古 / 深海 / 多索雷斯 5 模板）
+>
+> 未支持的 118 个模板里，绝大多数要么挂在还没实现的玩法路由上（活动商店/剧情/多人/卫戍…），要么需要局内事件；真正「只读当前存档就能回算、且真实档能零差异对拍」的只有 6 个活动模板 + 2 个相邻模板。本轮先落 5 个：叙拉古的 `siracusaMap.area`/`opera.like`、深海的 `deepSea.techTrees`/`treasures`、多索雷斯的 `charm.charms`。
+>
+> 语义上一个容易踩的坑是参数与存档的命名不对称：`ActivityTreasureGain` 的 36 个参数全部带 `_rep` 后缀，而 `deepSea.treasures` 的键是去掉后缀的基名（另有 6 个 `_rep` 变体作为独立键存在，不能当重复项），所以必须先归一求交。其余四个都是「清单对键集求交 / 值 > 0 计数」，目标位取参数里的数量，缺省回退清单长度。
+>
+> 进度语义完全复用既有回算框架：已达成（`fts>0`）永不改写，存档已有但未达成的条目按「只增不减、不夹目标」更新 `val`，存档没有条目的只在进度到目标时才补建——所以真实档 5 枚零差异，且不会给新号凭空补半程条目。
+>
+> **第一百三十一切片（medalFinish 完成事件即时推送：Phase 1 公开招募）
+>
+> 第一百一十六切片只做了「syncData 回算补推」的通道，toast 总要等下一次同步；`docs/research/medal-finish-push-spec.md` 确认信封侧没有障碍（`pushMessage` 是 `PlayerDeltaResponse`/`PlayerInitResponse` 基类字段，客户端 `MedalToastTrigger` 对任意勋章 id 生效，生成器加一个 `compat` 字段即可），真正的阻塞是「官方到底在哪些事件推」没有一手证据。所以先做证据最硬的一族：内容包 1679 枚里同时满足「累计型 + 非空 `MedalRewardGroup`」的只有公开招募的 `medal_player_recruitcount_03/_05` 两枚，且它们的事件（`finishNormalGacha`）在服务端是确定性可达的。
+>
+> 实现是事件内定向结算而不是跑整轮 `refresh_medals`：`settle_event_counter_medals` 只碰指定模板族的候选，读 `dnExt` 里已冻结的基线 + 计数器，对 `fts<=0` 且进度达标的章写 `val=[[progress,target]]` 与 `fts=now`，并把 id 记进 `dnExt.medal.pendingFinished`——后者是集齐章的输入，事件侧点亮如果不落标记，集齐章就永远等不到「前置章首次点亮」这个事件。返回值只包含带奖励组的 id，shard 据此组装 push。
+>
+> 重放口径沿用既有先例：WAL op115 的 payload 一个字段都不加，重放时对同一状态确定性重算，`fts>0` 的章直接跳过，因此既不会重复点亮也不会推送（重放路径本身不发响应）。断连场景下 toast 会丢但 `fts` 已落档，与既有实现一致。
+>
 > **第一百三十切片（medalFinish 推送时机与信封可行性：只调研，不落代码）
 >
 > `pushMessage` 是 `PlayerDeltaResponse` / `PlayerInitResponse` 的基类字段（不是个别响应特有）：12 个 battleFinish 变体与 `FinishNormalGacha`、`BuildingSettle*`、`CheckIn`、`UpgradeChar|Skill`、`GetRewardMedal` 的真实响应类都继承它；客户端 `BattleFinishIndexState` 会显式消费 `pushMessage` 里的 medalFinish toast，`MedalToastTrigger` 对任意勋章 id 生效（不要求有奖励组）。契约侧 310 端点仅 `/medal/rewardMedal` 与 `/charBuild/addonStory/unlock` 声明了 push，`syncData` 是 shard 手工拼；生成器已支持 `{name:push_message,wire:pushMessage,kind:json,source:compat}`，补字段无需改生成器，`-Check` 与计数不变。

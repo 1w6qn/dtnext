@@ -6388,3 +6388,71 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **WAL 重放必须存事件时间而不是重算**：storyreview 的 `uts` 若在重放时取 `now`，重启后档内形状就会漂移；重放一律用 `record.ts`。
 4. **「先拒后扣」是防白嫖的统一顺序**：满级券、跳阶、空训练位三处都改成「判定不通过直接返回、不触库存/不写状态」，避免失败路径留下半扣。
 5. **信封可行性 ≠ 语义正确性**：medalFinish 的 `pushMessage` 三个响应基类都支持、生成器也零成本，但官方到底在哪些事件推、推哪些勋章没有一手证据（Lua 与 Express 口径冲突），所以只调研不落代码——工具能力齐备不代表可以猜口径。
+
+## 第一百三十一切片（medalFinish 完成事件即时推送：Phase 1 公开招募）
+
+### 动机
+
+- 「首次达成推 medalFinish」的通道在第一百一十六切片就有，但只在下次 `syncData` 回算时补推；`docs/research/medal-finish-push-spec.md` 已证明信封可行、成本低，因此按 spec §11 先把招募族改成完成事件同响应推送。
+
+### 数据与证据
+
+| 事实 | 值 | 来源 |
+|---|---|---|
+| 1679 枚勋章中「累计型 + 非空 MedalRewardGroup」 | 仅 2 枚（`medal_player_recruitcount_03/_05`） | 内容包 `medal_table.MedalList` 全表扫描 |
+| `pushMessage` 基类 | `PlayerDeltaResponse` / `PlayerInitResponse` | 2.7.71 C# 反编译；客户端 `MedalToastTrigger.cs:76` 对任意 id 生效 |
+| 契约改动量 | 1 个 `compat` 字段（生成器无需改） | 现有 `/medal/rewardMedal`、`/charBuild/addonStory/unlock` 先例 |
+
+### 实现
+
+| 文件 | 改动 |
+|---|---|
+| `crates/dtnext-rules/src/medal_progress.rs` | 新增 `settle_event_counter_medals(state,pkg,now,template)`：冻结基线 + 计数器 → 只结算 `fts<=0` 且达标的章（写 `val=[[progress,target]]`、`fts=now`），新达成 id 落 `pendingFinished`，返回带奖励组 id |
+| `crates/dtnext-rules/src/recruit.rs` | `FinishOutcome` 增 `finished_medals`；`finish_normal_gacha` 在 `record_recruit` 后结算 |
+| `crates/dtnext-shard/src/lib.rs` | `recruit_finish` 组装 `medalFinish` push 并传入响应（重放路径不变、不推） |
+| `contracts/endpoints.json` + `generated.rs` | `/gacha/finishNormalGacha` 响应加 `pushMessage`（`finish_normal_gacha_body` 多一个 `&[u8]` 参数） |
+
+### 验证
+
+`tmp/slice-medal-push/probe.mjs` **23 断言全绿**：A 基线 299 的 `_03` 一次招募 → `val=[[300,300]]`、`fts=冻结时间`、`rts=-1`，同响应 push 恰一条、delta 含勋章修改；第二次招募/syncData 均不重复推、两次同步勋章区逐字节一致；SIGKILL 重启保持且 stderr 空。B `_05`（基线 999）同理；C 全达成无 push；D 未同步直接 finish 也能事件内冻结基线；E 无奖励组章点亮只写状态不推；F 真实档招募不改变任何勋章。
+
+开销：事件路径只多一次 `medal_defs` 缓存查表 + 10 枚 `RecruitCount` 候选遍历（缓存命中后为纯内存比较），未单独压测 `finishNormalGacha`；`syncData` 路径不变。质量门：`cargo build --workspace --all-targets` 0 warning、release 通过、`contract.ps1 -Check` = 310 endpoints / 348 service codes / 309 covered / 348 type mappings。
+
+### 教训
+
+1. **推送要落在「能确定性判断达标」的事件上**：招募完成是服务端唯一能自己算清楚的奖励组章事件，所以先做它；其余 battleFinish 端点没有达成数据，硬推只能造假。
+2. **事件侧点亮必须落 `pendingFinished`**：集齐章的输入是「前置章本轮首次点亮」，事件路径写了 `fts` 却不落标记，集齐章就永久不结算（QA4 M1 的同一个坑）。
+3. **重放口径优先于响应**：WAL payload 零改动、重放确定性重算 + `fts>0` 跳过，既保证状态一致又天然不重复推送；新增字段反而会带来旧 WAL 兼容负担。
+4. **契约加推送字段的成本已经很低**：生成器支持 `compat` json 字段后，加 `pushMessage` 只是 1 个字段 + 1 个 `&[u8]` 参数，计数不变，不需要新机制。
+## 第一百三十二切片（活动/沙盒可回算勋章 5 模板）
+
+### 动机
+
+- 剩余 118 个未支持勋章模板里，`activity-medal-implementation.md` 判定出 6 个活动模板 + 2 个相邻模板可以只读存档回算；本轮先落真实档可零差异对拍的 5 个（5 枚）。
+
+### 数据判据
+
+| 模板 | 存档源 | 参数形态 | 真实档 |
+|---|---|---|---|
+| `ActivityUnlockSiracusaArea` | `siracusaMap.area` 值 > 0 计数 | `[9 个 area; 9]` | 9/9 |
+| `ActivityLikeOperaComment` | `siracusaMap.opera.like` 键数 | `[10]` | 10/10 |
+| `ActivityTechTreeActive` | `deepSea.techTrees` 求交 | `[tech_1..5; 5]` | 5/5 |
+| `ActivityTreasureGain` | `deepSea.treasures` 求交（参数 `_rep` 归一） | `[36 个 *_rep; 36]` | 36/36 |
+| `CharmUnlock` | `charm.charms` 求交 | `[48 个标志物; 48]` | 48/48 |
+
+### 实现
+
+- 全部落在 `crates/dtnext-rules/src/medal_progress.rs` 的 `evaluate_progress` match 分支（约 120 行），复用既有「目标位沿用存档 / 只增不减 / 达成才建条目 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。
+
+### 验证
+
+`tmp/slice-medal-area/probe.mjs` **55 断言全绿**：A 真实档 5 枚 `{val,fts,rts}` 逐字节不变、勋章键集不增不减、二次同步稳定、stderr 空；B 半程档只增不减（5/9、3/10、3/5、30/36、40/48）且不提前点亮、二次同步稳定；C 条目缺失但分区已满 → 5 枚全部按达成补建 `val=[[目标,目标]]`/`fts=1760000000`，kill -9 重启后不变、stderr 空。质量门：`cargo build --workspace --all-targets` 0 warning、release 通过、`contract.ps1 -Check` 310/348/309/348。
+
+延迟（release，用例 C 同进程 40 次）：`syncData` p50 28.54ms / p95 32.72ms（比第一百一十六切片的 22.7ms 略高，量级相同，属机器负载波动；本轮新增分支只读一个分区对象，未做额外全表扫描）。
+
+### 教训
+
+1. **参数命名与存档键可能不对称**：`ActivityTreasureGain` 参数全带 `_rep`、存档键是基名（且另存 6 个 `_rep` 变体），不归一就会把已达成的真实档算成 0。
+2. **「真实档零差异」对已达成勋章是弱检查**：`fts>0` 直接跳过回算，真实档 5 枚全达成，只测 A 会漏掉计算逻辑本身错（首轮 treasure 分支就是靠合成的「半程档/补建档」才暴露）。
+3. **合成档要按真实存档的形状造**：第一次把 treasures 造成 `_rep` 键，等于把「错误假设」写进测试，失败信息指向实现而非测试；先 dump 真实键形状再写种子。
+4. **半程与补建要分开测**：半程条目走「更新已有 val」，缺失条目走「达成才建」，两条路径的边界（`current.is_none() && progress < target`）必须各有一组断言。
