@@ -60,9 +60,14 @@ pub struct FurnitureInfo {
 }
 
 /// 家具 id → Excel 信息。
+///
+/// 除逐件信息外，还维护「主题 → 内容包里该主题的家具件数」，供勋章
+/// `BuildingGotFurnitureThemeCount` 统计「完整收集的主题数」用（官服口径，见
+/// `medal_progress::furniture_theme_count`）。
 #[derive(Debug, Clone, Default)]
 pub struct FurnitureIndex {
     map: HashMap<String, FurnitureInfo>,
+    theme_totals: HashMap<String, i64>,
 }
 
 impl FurnitureIndex {
@@ -92,6 +97,30 @@ impl FurnitureIndex {
         self.get(furniture_id).and_then(|info| info.theme_id.as_deref())
     }
 
+    /// 某主题在内容包里的家具件数（未知主题返回 0）。
+    pub fn theme_total(&self, theme_id: &str) -> i64 {
+        self.theme_totals.get(theme_id).copied().unwrap_or(0)
+    }
+
+    /// 「完整收集」的主题数：拥有的该主题家具件数 ≥ 内容包里该主题的件数。
+    ///
+    /// 官服口径（medal_build_furniset_01/02/03）：真实存档拥有 142 件家具、覆盖 13 个主题，
+    /// 但集齐的只有 4 个（furniM_set_basicRoom 15/15、furni_set_photoStudio 19/19、
+    /// furni_set_snowVenue 18/18、furni_set_warehouse 12/12），官服勋章 val 恰为
+    /// [[4,5]]/[[4,10]]；按「去重主题数」（13）回算会误点亮（2026-11-12 官服存档对拍）。
+    pub fn complete_theme_count<'a>(&self, owned_ids: impl Iterator<Item = &'a str>) -> i64 {
+        let mut owned: HashMap<&str, i64> = HashMap::new();
+        for furniture_id in owned_ids {
+            if let Some(theme) = self.theme(furniture_id) {
+                *owned.entry(theme).or_insert(0) += 1;
+            }
+        }
+        owned
+            .into_iter()
+            .filter(|(theme, count)| *count >= self.theme_total(theme))
+            .count() as i64
+    }
+
     /// 分解产物 (itemId, count)：未知家具回退 `30012 × 2`（参考实现口径）。
     pub fn product(&self, furniture_id: &str) -> (String, i64) {
         match self.get(furniture_id) {
@@ -112,8 +141,21 @@ impl FurnitureIndex {
     }
 
     /// 插入一条索引（测试/探针构造合成索引用；生产路径只走 [`load_furniture_index`]）。
+    ///
+    /// 同 id 覆盖时同步扣减旧主题计数，保证 `theme_total` 与索引内容一致。
     pub fn insert(&mut self, furniture_id: impl Into<String>, info: FurnitureInfo) {
-        self.map.insert(furniture_id.into(), info);
+        let furniture_id = furniture_id.into();
+        if let Some(previous) = self.map.get(&furniture_id) {
+            if let Some(theme) = previous.theme_id.as_deref() {
+                if let Some(count) = self.theme_totals.get_mut(theme) {
+                    *count = (*count - 1).max(0);
+                }
+            }
+        }
+        if let Some(theme) = info.theme_id.as_deref() {
+            *self.theme_totals.entry(theme.to_string()).or_insert(0) += 1;
+        }
+        self.map.insert(furniture_id, info);
     }
 }
 
@@ -149,7 +191,7 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
                 });
             }
         }
-        index.map.insert(
+        index.insert(
             key.to_string(),
             FurnitureInfo {
                 comfort: value.i64("Comfort").unwrap_or(0),

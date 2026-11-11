@@ -26,7 +26,8 @@
 //!   - 事件累计类模板（公开招募次数 / 制造产出次数 / 加工站配方族次数 / 活动代币消耗）由业务路径
 //!     把累计量写进服务端专用分区 `dnExt.medal.counters.<key>`，刷新时用「存档最高进度基线 +
 //!     计数器」还原真实累计值（官方只在事件发生时累加，存档里没有总量字段）；
-//!   - 家具主题数（BuildingGotFurnitureThemeCount）按「已拥有家具去重 ThemeId 数」回算；
+//!   - 家具主题数（BuildingGotFurnitureThemeCount）按「集齐的主题数」回算（拥有的该主题件数
+//!     ≥ 内容包该主题件数；官服存档对拍＝4 个集齐主题，不是去重主题数 13）；
 //!   - 回收站产出次数（BuildingRecycleProductCount）的计数器已就绪，但本仓尚未实现回收站
 //!     （RECYCLE 房间）的生产结算，等该功能落地后由 accrual 调 `record_recycle` 接入；
 //!   - 单场战斗统计类章（PassStageKilled / PassStageKilledLess / PassStageWithSimpleCountMore /
@@ -191,7 +192,7 @@ struct Ctx {
     crisis_points: Option<HashMap<String, (i64, i64)>>,
     /// 事件累计类模板的存档基线（同一模板族里存档 val 的最高进度）。
     baselines: HashMap<String, i64>,
-    /// 已拥有家具的去重主题数（BuildingGotFurnitureThemeCount；惰性计算）。
+    /// 已集齐（完整收集）的家具主题数（BuildingGotFurnitureThemeCount；惰性计算）。
     themes: Option<i64>,
     /// 危机合约 V2 赛季快照（crisisV2.seasons；CrisisV2* 勋章用；惰性加载）。
     crisis_v2: Option<HashMap<String, CrisisV2Season>>,
@@ -1129,19 +1130,18 @@ fn furniture_index(pkg: &Package) -> Arc<crate::furniture::FurnitureIndex> {
     index
 }
 
-/// 已拥有家具的去重主题数（勋章 BuildingGotFurnitureThemeCount，参考实现 inventory FURN 口径）。
+/// 已「集齐」的家具主题数（勋章 BuildingGotFurnitureThemeCount）。
+///
+/// 官服口径是「完整收集的主题数」而不是「拥有家具的去重主题数」：真实存档拥有 142 件家具、
+/// 覆盖 13 个主题，但集齐的只有 4 个（15/15、19/19、18/18、12/12），官服
+/// medal_build_furniset_02/03 的 val 恰为 [[4,5]]/[[4,10]]；旧口径按 13 会误点亮这两枚
+/// （2026-11-12 官服存档对拍）。
 fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
     let index = furniture_index(pkg);
     let Some(Value::Object(owned)) = state.get(&["building", "furniture"]) else {
         return 0;
     };
-    let mut themes: HashSet<String> = HashSet::new();
-    for furniture_id in owned.keys() {
-        if let Some(theme) = index.theme(furniture_id) {
-            themes.insert(theme.to_string());
-        }
-    }
-    themes.len() as i64
+    index.complete_theme_count(owned.keys().map(String::as_str))
 }
 
 /// 单个模板的回算结果：带进度条的模板写 `val`，只有达成标记的模板（Flag）只点 `fts`。
@@ -1919,25 +1919,24 @@ fn evaluate_progress(
             Some((count, target))
         }
         "Sbv3BaseUpgrade" => {
-            // param = [主题, 目标等级]；进度 = base.level。summary.SANDBOX_V3.<主题>.baseLv 是进局时
-            // 同步出来的副本（参考实现 V3createGame 写它），base.level 缺失时回退到该副本。
+            // param = [主题, 目标等级]；进度 = 主题档的 base.level。
+            //
+            // 不能回退到 summary.SANDBOX_V3.<主题>.baseLv：官服真实档（2026-11-12 抓包）里
+            // SANDBOX_V3.sandbox_2 整档为 null、summary.baseLv=1，而该勋章 val 是 [[0,5]]
+            // ⇒ 官方只认主题档里的 base.level（无档 = 0），summary 是进局快照、不是勋章口径。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v3_topic(state, theme)?;
-            let mut level = topic
-                .get("base")
-                .and_then(|base| base.get("level"))
-                .and_then(Value::as_i64)
-                .unwrap_or(-1);
-            if level < 0 {
-                level = state
-                    .get(&["sandboxPerm", "summary", "SANDBOX_V3", theme, "baseLv"])
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or(0);
-            }
+            let level = sandbox_v3_topic(state, theme)
+                .and_then(|topic| {
+                    topic
+                        .get("base")
+                        .and_then(|base| base.get("level"))
+                        .and_then(Value::as_i64)
+                })
+                .unwrap_or(0);
             Some((level.max(0), target))
         }
         "Sbv3QuestFinish" => {
@@ -2434,43 +2433,19 @@ fn evaluate_progress(
             Some((progress, target))
         }
         "CharmUnlock" => {
-            // param = [分号分隔的标志物 id 清单, 目标数量]；`charm.charms` 已收集标志物求交
-            // （真实档 48/48，与 val=[[48,48]] 零差异）。
-            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
-            if wanted.is_empty() {
-                return None;
-            }
-            let target = match param_num(param, 1, 0) {
-                value if value > 0 => value,
-                _ => wanted.len() as i64,
-            };
-            let Some(Value::Object(charms)) = state.get(&["charm", "charms"]) else {
-                return None;
-            };
-            let progress = wanted.iter().filter(|id| charms.contains_key(id.as_str())).count() as i64;
-            Some((progress, target))
+            // param = [分号分隔的标志物 id 清单, 目标数量]；官服语义是**活动期内新解锁**的标志物数，
+            // 不是拥有量：真实存档 `charm.charms` 恰好 48 键 = 清单全部 id（值全为 1），官服 val
+            // 却是 [[1,48]] fts=-1（2026-11-12 官服存档对拍）。按拥有量回算会把这两枚一律点亮，
+            // 属于确定性误达成。存档里没有「获得时间」、本仓也没有解锁标志物的事件端点 ⇒
+            // 无法重算，退出回算保留存档原值（等有事件源再按活动窗口累加）。
+            None
         }
         "GainCarAccessories" => {
-            // param = [分号分隔的自走车装备 id 清单, 目标数量]；`car.accessories` 已收集装备求交。
-            // 真实档官服 val 是事件时点冻结值（[[20,20]] / [[30,30]]），当前存档已收集 34 件，
-            // 回算按 34 写；已达成条目因 `fts>0` 冻结不受影响，新档会一次点亮两枚且 val 超过目标
-            // （引擎口径「进度不夹到目标」，与官服 val 形状的差异记 WEAK）。
-            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
-            if wanted.is_empty() {
-                return None;
-            }
-            let Some(Value::Object(accessories)) = state.get(&["car", "accessories"]) else {
-                return None;
-            };
-            let target = match param_num(param, 1, 0) {
-                value if value > 0 => value,
-                _ => wanted.len() as i64,
-            };
-            let progress = wanted
-                .iter()
-                .filter(|id| accessories.contains_key(id.as_str()))
-                .count() as i64;
-            Some((progress, target))
+            // param = [分号分隔的自走车装备 id 清单, 目标数量]；官服语义同为**活动期内新获取**，
+            // 不是拥有量：真实存档 `car.accessories` 已有清单全部 34 件，官服 val 却是
+            // [[0,20]]/[[0,30]] fts=-1（2026-11-12 官服存档对拍）。按拥有量回算会把两枚点亮。
+            // 存档没有获取时间、本仓也没有自走车装备获取事件 ⇒ 退出回算保留存档原值。
+            None
         }
         "ActivityFinishCharCardTask" => {
             // param = [目标角色数]；进度 = `siracusaMap.card` 里「全部任务环 state==3」的角色数
