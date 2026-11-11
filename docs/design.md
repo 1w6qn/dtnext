@@ -1673,6 +1673,27 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 验证 61 项断言：真实档 26 枚沙盒章零差异（全场变更只有时间驱动的 JoinGameDays）、九个模板各自的正反例与不夹目标、无 sandboxPerm 分区不 panic、二次同步稳定、半程条目只改 val 不点亮。
 
+> **第一百四十九切片（危机 V2 confirmMissions 重复发币修复）
+>
+> 第一百四十六切片的取证探针抓到一处真实经济缺陷：同一份商店币既累加 `crisisV2.shop.coin`，又被塞进 `grant_rewards` —— 后者的未知类型默认分支走 `inventory_add`，于是币在库存里凭空多出一份，响应条目再与发放结果按 id+type 合并，客户端看到 600 而存档只 +300。修法是把「记档」与「发放」两个通道拆开：币只走 `shop.coin`，响应仍合成一条币条目（数值等于增量），其余奖励照旧走统一发放管线。
+>
+> 同轮还修掉一个隐性的副作用：`store_crisis_v2` 原来无条件写回，`ensure_crisis_v2_root` 会补齐 `currentSeason` 等缺省键，导致对真实档的空调用也产生 delta。改成 `claimed` 门控后，「没有节点迁移」的调用真正零副作用。WAL 格式与 shard 接线未动——重放复用同一个函数，所以修复自动覆盖重放路径（kill -9 后 `shop.coin` 不翻倍）。
+>
+> 验证 106 断言：单币/多币/仅币三条路径、响应与状态增量一致、无假币残留、真实档空调用逐字节零差异、四个相邻端点回归、SIGKILL 重放幂等。
+> **第一百四十七切片（生息演算 Sbv3 静态勋章 6 模板 6 枚）
+>
+> 与 Sbv2 同源：数据源 `sandboxPerm.template.SANDBOX_V3` 由本仓未实现的 sbv 玩法端点写入，引擎侧只读现存分区纯回算，缺失时不建条目、不制造假进度。参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `sandbox_2` 把字段钉死：`base.level=12`、`base.debris` 43 条、`inventory.cookbook` 21、`tech.unlock` 57、`dungeon.difficulty_0..5` 全 `state=2`、`quest.complete` 只有 questLine id（`mainline1..4`）。`Sbv3ClearDebris` 目标 43 与 `base.debris` 长度 43 精确相等，`Sbv3GainCookbook`（21/10）、`Sbv3PassDungeon`（6/3）、`Sbv3TechUnlock`（57/30）都是「远超目标」的组合，可同时验证不夹目标与不误点亮。
+>
+> 未实现的 3 个模板（`Sbv3BattleTaskCount` / `Sbv3ElectricScore` / `Sbv3DungeonKillEnemyType`）在存档里只有当前局字段（`current.save`），没有终身计数，按「不做 + 记录原因」处理。
+
+> **第一百四十八切片（沙盒勋章语义按官方存档修正：Sbv2 四处 + Sbv3 两处）
+>
+> 第一百四十五切片用「参考存档字段结构」推出 Sbv2 口径，方向对但四处细节错，QA9 与沙盒语义调研用更强证据（官方客户端类、官方真实抓包 `1002.json`、内容表）逐条推翻：险途最佳成绩在 `challenge.best.day` 而不是 `main.game.day`；`difficultyLvMax` 的 `hunt_dungeon_*` 是狩猎陌域、不能与百变陌域混算；已捕获动物在 `node.animal`（兽栏）而库存 `build.animal` 在真实档全 0；`quest.complete` 是行 id 集合、`mainline3c_*` 前缀不存在。
+>
+> Sbv3 的主线判定也换了语义：`quest.complete` 存 questLine id（客户端默认档只有 `mainline1..4`），勋章参数却是任务 id（`mainline4_7`），必须映射到 line；同时补上 `Sbv3DeployBuilding`（装饰建筑计数）。这条修正线的价值不在新增覆盖，而在纠正「看起来能跑、真实档恰好冻结」的假对齐——真实档 `fts>0` 的章会跳过回算，错误口径只有在官方真实抓包上重算才暴露。
+>
+> 验证 54 断言：真实档零差异、官方真实抓包 `1002.json` 勋章分区逐字节不变（`medal_sandbox_1_09` 保持已达成）、险途/陌域/兽栏/任务/Sbv3 line/装饰建筑的逐项正反例。
+
 >> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
 >
 > 参与 P2 勋章调研时发现的真错：`change_buff` 用 `stage_table` 校验 `buffList` 的每个元素，而客户端的 `activatedBuff` 存的是战备 rune id——`VecBreakV2SquadBuffItemModel` 拿到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示，`changeBuffList` 就是写这份列表的端点。也就是说旧实现会把客户端的所有合法请求 400 掉，端点实际不可用。

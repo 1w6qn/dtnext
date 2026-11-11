@@ -275,6 +275,30 @@
 - 实现：`crates/dtnext-rules/src/medal_progress.rs`——`sandbox_v2_topic`（按主题取分区）/`sandbox_v2_topics`（取全部主题，缺失回 `{}`）两个读取器 + `evaluate_progress` 九分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
 - 验证：临时 Rust example 探针（`crates/dtnext-rules/examples/tmp_s145_probe.rs`，跑完已删）**61 断言全绿**——真实档 26 枚沙盒章逐条零差异、勋章总数 1190、全场变更 id 仅 `medal_player_joingame_06`；九个模板的半程/达标正反例、`build.animal` 不夹目标且节点 `enemy_*` 不计、无分区不 panic、二次同步稳定、既有半程条目只改 val 不点亮；syncData release first 28.9ms / steady 14.1ms（debug 构建 284/183ms）。
 - 未验证：`Sbv2SurviveDays` 是否应读 `summary.<topic>.day` / `inChallenge`（现取 `main.game.day` 与 `status.isChallenge`，参考存档两者一致）；`Sbv2CatchAnimal` 取已捕获库存与参考实现读节点口径不同（参数命名空间决定了前者）；`Sbv2PlaceBuilding` 只认 `node.building`，不认 `build.book` 的图纸存量。
+- **语义修正（第一百四十八切片，见「细节 25」）**：本节 4 处口径随后被官方真实抓包 `1002.json`、官方客户端类与内容表推翻——`Sbv2SurviveDays` 应读 `challenge.best.day`、`Sbv2PassRiftLevel` 只认 `random_dungeon_*`、`Sbv2CatchAnimal` 应合并兽栏 `node.animal`、`Sbv2FinishQuest` 应精确匹配；`sandbox_v2_topics` 已删除。
+
+### 24) 生息演算 Sbv3 静态勋章 7 模板 7 枚（第一百四十七/一百四十八切片）
+
+- 范围：medal_sandbox_2_03/04/06/08/09/10/11，对应 `Sbv3BaseUpgrade` / `Sbv3QuestFinish` / `Sbv3GainCookbook` / `Sbv3ClearDebris` / `Sbv3PassDungeon` / `Sbv3TechUnlock` / `Sbv3DeployBuilding`。
+- 数据源：`sandboxPerm.template.SANDBOX_V3.<主题>`（主题 `sandbox_2`）。真实档该分区为空；字段级 oracle 来自参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `SANDBOX_V3.sandbox_2`——`base.level=12`、`base.debris` 43 条、`inventory.cookbook` 21、`tech.unlock` 57、`dungeon.difficulty_0..5` 全 `state=2`、`quest.complete` 为 questLine id（`mainline1..4`）；另可回退 `summary.SANDBOX_V3.<主题>.baseLv`。
+- 语义：`Sbv3BaseUpgrade` = `base.level`（缺失回退 `summary.baseLv`）；`Sbv3QuestFinish` 按 questLine 语义判主线完成（参数是任务 id 如 `mainline4_7`，`quest.complete` 存 line id `mainline4`；任务 id 去掉末段数字得 line，line 命中即计，另兼容 `quest.pending` 中同 id 且 `state>=1`）；`Sbv3GainCookbook` = `inventory.cookbook` 键数；`Sbv3ClearDebris` = `base.debris` 条数；`Sbv3PassDungeon` = `dungeon.difficulty.difficulty_<n>` 中 `state>=2` 且 `n >= param[2]` 的关卡数；`Sbv3TechUnlock` = `tech.unlock` 长度；`Sbv3DeployBuilding` = `base.building` 里装饰建筑个数（参数 `[主题,"DECORATION",目标]`，`kind!=DECORATION` 返回 None）。
+- 装饰建筑识别：内容表 `sandbox_perm_table.json` 的 `baseTrapData[].trapType==5 (DECORATION)` 是权威口径，但该表只备份 `BasicInfo(2)`/`ItemData(632)` 两个索引、`questData`/`baseTrapData` 在嵌套字典里，本仓数据层 `Record` 无嵌套字典读取器 ⇒ 暂按 itemId 前缀 `<主题>_building_base_decoration` 判定（现内容包 20 个 DECORATION item 全部命中该前缀），代码注释已标注。
+- 跳过：`Sbv3BattleTaskCount` 2_05、`Sbv3ElectricScore` 2_07、`Sbv3DungeonKillEnemyType` 2_12/2_125（共 3 模板 4 枚）——存档只有当前局 `current.save` 字段（`battleTaskCount`/`electricScore`/`killEnemyType`），没有终身静态计数，只能事件驱动，按「不做」记录。
+- 实现：`crates/dtnext-rules/src/medal_progress.rs`——`sandbox_v3_topic` 读取器 + `evaluate_progress` 七分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 验证：临时 Rust example 探针（`crates/dtnext-rules/examples/tmp_s147_probe.rs`，跑完已删）**54 断言全绿**（与「细节 25」共用）；真实档 1190 枚零差异、不造 Sbv3 条目；参考档删条目重算 12/21/43/6/57 保持 `fts=-1`（未达标）、line id 与 pending 完成态点亮、2/3 装饰建筑分界、缺分区不 panic；release syncData first 35.9ms / steady 15.9ms。
+
+### 25) 沙盒勋章语义修正（第一百四十八切片，QA9 对拍）
+
+- 触发：QA9（`tmp/qa9/REPORT.md`，173 断言探针）+ `docs/research/sandbox-v2v3-medal-semantics.md`，证据分级：官方客户端类（`PlayerSandboxV2*.cs`）、官方真实抓包 `D:/develop/DoctorateTs/reference/tmp/account/syncData/1002.json`（含 Sbv2 真实进度）、内容表 `sandbox_perm_table.json`/`sandbox_table.json`。
+- 修正 ① `Sbv2SurviveDays`：改读 `challenge.best.day`（历史最佳险途天数），并只取 `param[0]` 主题；进度 = `max(challenge.best.day, status.isChallenge ? main.game.day : 0)`。旧实现跨主题扫 `main.game.day`，在官方档（`challenge.best.day=99999`、`main.game.day=1`）上永远不计。
+- 修正 ② `Sbv2PassRiftLevel`：只统计 `riftInfo.difficultyLvMax` 中 `random_dungeon_*` 键的值（百变陌域），`hunt_dungeon_*`（狩猎陌域）不计；难度等级仍从参数 `difficulty_3` 解析。内容表 `difficulty_3.riftId=random_dungeon_1`、`hunt_difficulty_3.riftId=hunt_dungeon_1` 是两套地图。
+- 修正 ③ `Sbv2CatchAnimal`：进度 = `main.stage.node[*].animal[].enemy[]` 里命中参数清单的 `count` 之和 + `build.animal` 里命中清单的存量（兽栏已放入 + 道具库存两处）；旧实现只读 `build.animal`，官方真实档该项全 0 而 `node.animal` 有 `sandbox_1_animal_7 count=1`（`medal_sandbox_1_09` 已达成）。
+- 修正 ④ `Sbv2FinishQuest`：`quest.complete` 精确匹配参数（去掉 `starts_with("参数_")` 前缀推断；内容数据无 `mainline3c_*` 这样的子任务）。
+- 修正 ⑤ `Sbv3QuestFinish`：见「细节 24」questLine 映射（原实现直接判 `quest.complete` 是否含任务 id，官方档只有 line id ⇒ 永远不亮）。
+- 新增 ⑥ `Sbv3DeployBuilding`（2_10，1 枚）：见「细节 24」。
+- 回归：真实档 1190 枚零差异（唯一变更 `medal_player_joingame_06`）、官方真实抓包 `1002.json` 勋章分区逐字节不变且 `medal_sandbox_1_09` 保持已达成；`cd /d D:\develop\DoctorateNext && .\scripts\env.ps1; cargo build --release -p dtnext-bin` 后 54 断言全绿；contract 310/348/309/348。
+- 教训：真实档 `fts>0` 冻结会把错误的回算口径完全隐藏（真实档 Sbv2 分区为空、10 枚已达成），必须用「带真进度的官方抓包 / 参考存档 + 删条目重算」才能暴露；`docs/audit/mission.md` 的语义描述必须与代码同步，否则下一轮还会照着旧口径修。
+- 未验证：`Sbv3DeployBuilding` 依赖 itemId 命名约定而非内容表 trapType；`Sbv2CatchAnimal` 是否应去重（同一动物多节点重复捕获）；`challenge.best.day` 与「当前挑战局天数」取 max 在跨局场景是否等价（无真机验证）。
 
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
