@@ -315,6 +315,7 @@ pub fn v1_battle_start(
     now: i64,
     stage_id: &str,
     runes: &[String],
+    used_assist: bool,
 ) -> CrisisBattleStart {
     let mut total = 0i64;
     if let Some(stage) = tables
@@ -340,6 +341,7 @@ pub fn v1_battle_start(
             "stageId": stage_id,
             "rune": runes,
             "totalRisks": total,
+            "usedAssist": used_assist,
             "ts": now,
         }),
     );
@@ -355,6 +357,11 @@ pub fn v1_battle_finish(
     let mut root = read_crisis(state);
     let pending = ext_get(state, &["crisis", "v1Pending"])
         .filter(|value| json_str(value, "kind") == PENDING_V1);
+    let used_assist = pending
+        .as_ref()
+        .and_then(|value| value.get("usedAssist"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let score = pending
         .as_ref()
         .and_then(|value| value.get("totalRisks"))
@@ -369,6 +376,10 @@ pub fn v1_battle_finish(
     } else {
         season_id
     };
+    // 勋章 CrisisUseAssist：本场确认使用助战（参考实现在 battleFinish 派发该事件）。
+    if pending.is_some() && used_assist && !season.is_empty() {
+        crate::medal_progress::record_crisis_assist(state, "CrisisUseAssist", &season);
+    }
     let mut before = -1i64;
     let after = if !season.is_empty() {
         let season_value = ensure_v1_season(&mut root, &season);
@@ -894,6 +905,7 @@ pub fn v2_battle_start(
     now: i64,
     map_id: &str,
     rune_slots: &[String],
+    used_assist: bool,
 ) -> Result<(), RuleError> {
     let info = tables
         .v2_info()
@@ -919,6 +931,7 @@ pub fn v2_battle_start(
             "runeSlots": rune_slots,
             "ts": now,
             "loginTime": login_time,
+            "usedAssist": used_assist,
         }),
     );
     let _ = store_crisis_v2(state, &root);
@@ -1041,6 +1054,16 @@ fn v2_settle(
         })
         .unwrap_or_default();
     let _ = ext_remove(state, &["crisis", "v2Pending"]);
+    // 勋章 CrisisV2UseAssist：仅「使用助战 + 战报确认通关」计数（官方条件是通关）。
+    if cleared
+        && pending
+            .get("usedAssist")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        && !pending_season.is_empty()
+    {
+        crate::medal_progress::record_crisis_assist(state, "CrisisV2UseAssist", &pending_season);
+    }
     let detail = child(info, "mapDetailDataMap")
         .and_then(|map| map.get(&map_id))
         .cloned()

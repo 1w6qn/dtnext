@@ -3773,11 +3773,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let used_assist = battle_assist_used(&body);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBattleStart {
                 uid: uid_for_shard,
                 now,
                 stage_id: req.stage_id,
                 rune: req.rune,
+                used_assist,
                 reply,
             })
             .await;
@@ -3967,11 +3969,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let used_assist = battle_assist_used(&body);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleStart {
                 uid: uid_for_shard,
                 now,
                 map_id: req.map_id,
                 rune_slots: req.rune_slots,
+                used_assist,
                 reply,
             })
             .await;
@@ -5870,6 +5874,22 @@ fn mail_type_text(value: &serde_json::Value) -> Option<String> {
         serde_json::Value::String(text) if !text.is_empty() => Some(text.clone()),
         serde_json::Value::Number(num) => Some(num.to_string()),
         _ => None,
+    }
+}
+
+/// 危机合约战斗请求里的「是否使用助战」（`assistFriend` 非 null / 非空串）。
+///
+/// 客户端 `CrisisV1/V2BattleStartRequest` 继承 `CrisisStartBattleBaseRequest`（含 `squad` /
+/// `assistFriend`），但契约只声明了 `stageId` / `rune`（V2 为 `mapId` / `runeSlots`）——
+/// 与 V2 battleFinish 的 raw body 提取同法，从原始 JSON 只读取该继承字段，不改契约形状。
+fn battle_assist_used(body: &[u8]) -> bool {
+    let Ok(raw) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    match raw.get("assistFriend") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
     }
 }
 
