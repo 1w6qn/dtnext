@@ -1480,6 +1480,49 @@ fn evaluate_progress(
                 .count() as i64;
             Some((hits, param_num(param, 0, 0)))
         }
+        "CharSkillCount" => {
+            // param = [目标人数, 技能等级]（官服文案「拥有 N 名技能等级 Rank7 的干员」）。
+            // 进度 = mainSkillLvl >= 等级的干员数；upgradeSkill 会写该字段，syncData 回算即推进。
+            let target = param_num(param, 0, 0);
+            let need = param_num(param, 1, 7);
+            if target <= 0 {
+                return None;
+            }
+            let hits = ctx
+                .chars
+                .iter()
+                .filter(|entry| entry.get("mainSkillLvl").and_then(Value::as_i64).unwrap_or(0) >= need)
+                .count() as i64;
+            Some((hits, target))
+        }
+        "CharEvolvePhase" => {
+            // param = [干员 id, 精英化阶段]：注意 param[0] 是干员而不是目标数量
+            //（参考实现按 parseInt 解析会得到 NaN，这里按数据语义）。
+            let char_id = param.first().map(String::as_str).unwrap_or("");
+            let need = param_num(param, 1, 2);
+            if char_id.is_empty() {
+                return None;
+            }
+            let hit = ctx.chars.iter().any(|entry| {
+                entry.get("charId").and_then(Value::as_str) == Some(char_id)
+                    && entry.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0) >= need
+            });
+            Some((i64::from(hit), 1))
+        }
+        "GainSixStarGroupPoint" => {
+            // param = [章节组（main_15/16/17）, 积分目标]；数据源 dungeon.sixStar.groups.<group>.point
+            //（客户端 PlayerSixStarMilestone.point）。官方六星里程碑计点由通关事件累加，
+            // 本仓暂不实现计点写入，故该模板只服务导入档 / 已有点数的存档。
+            let group = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if group.is_empty() || target <= 0 {
+                return None;
+            }
+            let point = state
+                .get(&["dungeon", "sixStar", "groups", group, "point"])
+                .and_then(|value| value.as_i64())?;
+            Some((point, target))
+        }
         "CharFavorCount" => {
             let need = param_num(param, 1, 200);
             let mut hits = 0;
