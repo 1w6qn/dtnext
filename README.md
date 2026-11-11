@@ -2364,6 +2364,14 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 验证：干净 HEAD（ADDE475F）vs 定稿（3F451F35）**frozen 响应逐字节等价 4/4 PASS**（buildingSync 192,103B / gzip 29,502B、syncData 1,318,456B / gzip 231,084B 完全一致）；realtime `-Rate 1000` 交错 B/A/A/B（10s 预热 +30s 测量，分母=完成请求）**服务端 CPU/请求 723.6µs → 604.2µs（−16.5%，两对方向一致 −6.6%/−25.5%）**，同轮 syncData p99 21.9ms → 17.3ms（−21%）；真实时钟 probe-single p50：buildingSync gzip 13.44→11.87ms（−11.7%）、identity 7.10→5.86ms（−17.5%）、syncData gzip 47.86→39.35ms（−17.8%）。failed 全 0，无残留进程。
   - 结论/教训：frozen 口径下 `BodyCache` 命中会直接返回缓存字节，本轮 tick/编码优化不在关键路径（表观 ±8% 是噪声），**realtime 才反映收益**；性能优化要先建立「逐字节等价」门再谈快慢，凡是会改 wire 字节或状态值类型的「优化」都要单独裁决；剖析打点必须环境变量门控并最终剥除。
 
+- 第一百五十一切片：用官服真实存档对拍修正勋章回算三处口径（家具「集齐主题数」、标志物/自走车装备退出回算、Sbv3 base 不再回退 summary）。
+  - 动机：前几轮「真实档零差异」有两个盲区——真实档相关勋章 `fts>0` 会直接跳过回算（错误口径不暴露）、参考存档数值不可当 oracle。用户授权的 checkin 云端账号（zhu1w6qn / uid 230847132）抓到官服真实存档（971,634B、medal 1204 枚 / 48 枚已达成），用「seed 导入 → 删掉 medal 分区 → 重算 → 逐枚对拍」暴露 5 枚确定性误达成。
+  - 修正 ① 家具勋章 `BuildingGotFurnitureThemeCount`：官服口径是「集齐的主题数」。官服档拥有 142 件家具、覆盖 13 个主题，但集齐的只有 4 个（15/15、19/19、18/18、12/12），官服 val 恰为 `[[4,5]]`/`[[4,10]]`；旧实现数去重主题数（13）⇒ 误点亮。`FurnitureIndex` 增 `theme_totals` 与 `complete_theme_count()`，按「拥有件数 ≥ 内容包该主题件数」计数。
+  - 修正 ② `CharmUnlock` / `GainCarAccessories` 退出回算：官服档 `charm.charms` 恰好 48 键 = 参数清单、值全 1，官服 val 却是 `[[1,48]]` fts=-1；`car.accessories` 已有清单全部 34 件，官服 val `[[0,20]]`/`[[0,30]]` ⇒ 官方口径是「活动期内新获取事件计数」，不是拥有量；本仓没有获得时间/事件源，回算只能造出误达成。两条活动（act12side 2021-08、act20side 2022-08）窗口均已关闭。
+  - 修正 ③ `Sbv3BaseUpgrade` 去掉 `summary.SANDBOX_V3.<主题>.baseLv` 回退：官服档 `SANDBOX_V3.sandbox_2=null`、`summary.baseLv=1`，官服 val 却是 `[[0,5]]` ⇒ 只认主题档 `base.level`（无档 = 0）。
+  - 验证：`tmp/s151/probe.mjs` **28 断言全绿**（A 原样导入 1204 枚零差异，唯一差异 `joingame_08` 是官服 19 天前最后一次同步的进度停滞；B 删分区重算相对旧输出恰少 5 枚误达成、无新增漏达成/val 回退；C 5 条半程条目逐字节保留；D 集齐主题数 = 4）；`tmp/s151/probe-real.mjs` **5 断言全绿**（真实档 `1.json` 1190 枚只剩 JoinGameDays 时间推进：`joingame_06` 新达成、`joingame_07` 新增），本切片不改任何已达成章。覆盖：引擎模板 101 → **99**、覆盖 1531 → **1528 枚（91.0%）**、未支持 148 → **151 枚 / 75 模板**。
+  - 方法论：抓档链路（checkin 云端 `GameSession.login` + 5 个只读 CGI）、对拍脚本与三处口径的证据链见新增 [official-save-medal-recalc.md](docs/research/official-save-medal-recalc.md)；这套「官服存档 → seed 导入 → 删分区重算 → 逐条对拍」可直接复用到 mission / charBuild / 解锁链。
+
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
