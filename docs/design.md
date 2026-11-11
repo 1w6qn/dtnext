@@ -1694,6 +1694,15 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 保留的改动都是**输出等价变换**：trading 走标量叶子快路径（只有真要生成订单才回落对象级逻辑）、`array_len` 扫原始字节、`write_i64` 两位 LUT、对象编码前缀缓存、`encoded_eq` 的 Int/Float 等价判定。撤掉了两项「看起来更划算」的：整值浮点归一成整数叶子（会让 `get_i64` 从 `None` 变 `Some`，QA10 用它复现了会客室 speed 220→160 的语义回归）、整值浮点写整数文本（1344 处 wire 字面量漂移，语义等价但让逐字节回归门失效）。
 >
 > 验证用「干净 HEAD vs 定稿」双口径：frozen 响应逐字节等价 4/4 PASS；realtime 交错 B/A/A/B 的服务端 CPU/请求 723.6µs → 604.2µs（−16.5%，两对同向），syncData p99 −21%，真实时钟 buildingSync gzip p50 −11.7%。frozen 口径下 BodyCache 命中直接返回缓存字节，对本轮优化不敏感——这既是测量方法问题，也是「先想清楚优化在不在关键路径上」的问题。
+
+> **第一百五十一切片（官服存档对拍修正勋章口径：家具集齐主题数、标志物/自走车退出回算、Sbv3 base 不回退 summary）
+>
+> 这一轮换掉了 oracle：前几轮用「真实档零差异」验证，但真实档上相关勋章多为 `fts>0`，引擎直接跳过回算，错误口径完全被冻结掩盖；参考存档的数值又不具备 oracle 资格。用户授权的 checkin 云端账号抓到官服真实存档（971,634B、medal 1204 枚、48 枚已达成）后，验证方式变成「把官服档 seed 进来 → 删掉 `medal` 分区 → 让引擎重算 → 与官服逐枚对比」，5 枚「官服未达成而本仓点亮」的确定性误达成一次暴露。
+>
+> 三处口径都靠官服数值直接证伪：家具勋章数的是**集齐的主题数**（官服档拥有 142 件家具、覆盖 13 个主题，集齐只有 4 个，官服 val 恰为 `[[4,5]]`/`[[4,10]]`），不是去重主题数；`CharmUnlock` / `GainCarAccessories` 数的是**活动窗口内新获取事件**（官服档持满 48 个标志物 / 34 件装备，官服 val 却是 `[[1,48]]`/`[[0,20]]`/`[[0,30]]`），拥有量口径必然误达成，而存档没有获得时间、本仓也没有对应事件端点，只能退出回算；`Sbv3BaseUpgrade` 只认主题档 `base.level`（官服 `SANDBOX_V3.sandbox_2=null`、`summary.baseLv=1`，官服 val 却是 `[[0,5]]`），`summary` 回退是错的。
+>
+> 验证：`tmp/s151/probe.mjs` 28 断言（原样导入 1204 枚零差异、删分区重算恰少 5 枚误达成、半程条目逐字节保留、集齐主题数 = 4）+ `tmp/s151/probe-real.mjs` 5 断言（真实档 1190 枚只剩 JoinGameDays 时间推进）。教训：**验证 oracle 的强度决定结论的强度**——「真实档零差异」对已冻结的章是弱检查，必须用带真进度的官服档做「删档重算」；而参照实现的字段结构只能提示线索，不能替代官服数值。
+
 > **第一百四十七切片（生息演算 Sbv3 静态勋章 6 模板 6 枚）
 >
 > 与 Sbv2 同源：数据源 `sandboxPerm.template.SANDBOX_V3` 由本仓未实现的 sbv 玩法端点写入，引擎侧只读现存分区纯回算，缺失时不建条目、不制造假进度。参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `sandbox_2` 把字段钉死：`base.level=12`、`base.debris` 43 条、`inventory.cookbook` 21、`tech.unlock` 57、`dungeon.difficulty_0..5` 全 `state=2`、`quest.complete` 只有 questLine id（`mainline1..4`）。`Sbv3ClearDebris` 目标 43 与 `base.debris` 长度 43 精确相等，`Sbv3GainCookbook`（21/10）、`Sbv3PassDungeon`（6/3）、`Sbv3TechUnlock`（57/30）都是「远超目标」的组合，可同时验证不夹目标与不误点亮。

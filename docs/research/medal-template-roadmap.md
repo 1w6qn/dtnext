@@ -8,9 +8,9 @@
 | --- | --- |
 | 勋章总数 | 1679 |
 | 不同 `Template` | 174 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | **101**（第一百四十七切片 +7 个生息演算 Sbv3 模板，第一百四十五切片 +9 个 Sbv2；另有集齐章独立通路）；另有「集齐章」独立通路 |
-| 已支持模板覆盖的勋章 | **1531（91.2%）**（含集齐章 80） |
-| 未支持：有 `Template` 的勋章 | **148（73 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | **99**（第一百五十一 切片把 `CharmUnlock` / `GainCarAccessories` 移出「支持」：官服口径是活动期内新获取事件、本仓无事件源；此前 101 = 第一百四十七切片 +7 个 Sbv3 / 第一百四十五切片 +9 个 Sbv2）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1528（91.0%）**（含集齐章 80；第一百五十一 切片 −3 枚：家具集齐口径修正不影响覆盖，`CharmUnlock` 1 枚 + `GainCarAccessories` 2 枚退出回算） |
+| 未支持：有 `Template` 的勋章 | **151（75 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
 | `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
 
 
@@ -23,6 +23,7 @@
 > 实施状态（第一百四十七切片）：生息演算 **Sbv3** 静态族 6 模板 6 枚落地（`Sbv3BaseUpgrade` / `Sbv3QuestFinish` / `Sbv3GainCookbook` / `Sbv3ClearDebris` / `Sbv3PassDungeon` / `Sbv3TechUnlock`），支持模板 94→100、覆盖 1524→**1530（91.1%）**、未支持 155→**149 枚 / 74 模板**；字段 oracle = 参考存档 `SANDBOX_V3.sandbox_2`（`base.level=12`、`debris` 43、`cookbook` 21、`tech.unlock` 57、`difficulty_0..5` 全 2 星、`quest.complete` 只有 questLine id）。`Sbv3BattleTaskCount` / `Sbv3ElectricScore` / `Sbv3DungeonKillEnemyType` 只有当前局字段，暂不做。
 >
 > 实施状态（第一百四十八切片）：沙盒勋章语义按官方存档修正（Sbv2 四处 + Sbv3 两处）+ 补 `Sbv3DeployBuilding`（+1 模板 1 枚），支持模板 100→**101**、覆盖 1530→**1531（91.2%）**、未支持 149→**148 枚 / 73 模板**；修正依据为 QA9 + 官方真实抓包 `1002.json` + 内容表（详见 `docs/audit/mission.md` 细节 25）。剩余 Sbv3 4 枚（3 模板）只能事件驱动。
+> 实施状态（第一百五十一 切片）：官服真实存档对拍（971,634B / 1204 枚）发现 5 枚确定性误达成，修正三条口径——`BuildingGotFurnitureThemeCount` 改「集齐主题数」（官服 13 主题中集齐 4 个 == `[[4,5]]`/`[[4,10]]`）、`CharmUnlock` / `GainCarAccessories` 退出回算（官服持满清单却 `[[1,48]]`/`[[0,20]]`，口径是活动期内新获取事件）、`Sbv3BaseUpgrade` 去掉 `summary.baseLv` 回退（官服 `sandbox_2=null`/`summary.baseLv=1` 而 val `[[0,5]]`）。未支持 148 → **151 枚 / 75 模板**，支持模板 101 → 99。
 > 实施状态（第一百三十四切片）：§3.1「需事件族」P1 的 10 个模板 18 枚已落地（4 个单场 Flag + 6 个累计模板，参数位与活动窗口门控见 `medal_progress.rs::activity_flag_done` / `activity_cumulative_gate`），活动 / 矢量突破族从 109 枚降到 91 枚；其中 3 枚（`ActivityCutTree` / `ActivityConfinementTotal` / `Act25SideSimpleEventAtLeast`）的活动关卡已从现内容包移除，只能静态核对。
 >
 > 实施状态（第一百三十二切片）：§3.1 可回算族里的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）与相邻 `CharmUnlock` 已落地，真实档 5 枚零差异；`ActivityFinishCharCardTask` / `GainCarAccessories` 仍待口径裁决，`ActVecBreakV2PassStageBeforeTime` 缺首通时间戳。剩余未支持 113 模板 / 250 枚中，46 模板 / 81 枚无数据源（卡在未实现玩法路由），39 / 89 属 rlv2/sbv 待独立切片。
@@ -33,7 +34,7 @@
 
 | 分组 | 枚数 | 官服档已达成 | 主要模板（枚数） | 数据来源与可行性 |
 | --- | --- | --- | --- | --- |
-| 活动/沙盒/联机（`Act*` / `Activity*`） | 76 | 28 | `ActMultiV3StageStar` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 第一百三十四切片已实现「需事件」P1 的 10 模板 18 枚（战报 `enemyStats`/`extraBattleInfo`/`totalHeal` + `dnExt` 累计键）；活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算。第一百三十八切片实现 `ActVecBreakV2PassStageWithBuff` 1 枚（开战 `activatedBuff` 快照 + 首通 subset 判定）；`ActivityHoldTaichi` 经调研无法用现有战报实现（charStats 无地块/坐标，晦明之印是关卡 tile） |
+| 活动/沙盒/联机（`Act*` / `Activity*`） | 79 | 28 | `ActMultiV3StageStar` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 第一百三十四切片已实现「需事件」P1 的 10 模板 18 枚（战报 `enemyStats`/`extraBattleInfo`/`totalHeal` + `dnExt` 累计键）；活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算。第一百三十八切片实现 `ActVecBreakV2PassStageWithBuff` 1 枚（开战 `activatedBuff` 快照 + 首通 subset 判定）；`ActivityHoldTaichi` 经调研无法用现有战报实现（charStats 无地块/坐标，晦明之印是关卡 tile）。**第一百五十一 切片**按官服存档把 `CharmUnlock`（1 枚）与 `GainCarAccessories`（2 枚）退回未支持：官服口径是活动期内新获取事件，只读存档无法区分获得时间 |
 | 肉鸽/沙盒（`Rlv2*` / `Sbv2*` / `Sbv3*`） | 44 | 25 | `Rlv2EndingWithModeGrade` 10、`Rlv2PassZone` 6、`Rlv2Recruit` 6 … | 第一百四十四切片实现 **5 个静态模板 28 枚**（只读 `rlv2.outer`：`stageCnt` 合计 / `endingCnt` NORMAL+MONTH_TEAM 并集 / `collect.relic` state==2 / `monthTeam.reward` 键数 / `bp.point` 经 milestones 阈值换算等级）；**第一百四十五切片实现 9 个 Sbv2 静态模板 10 枚**（只读 `sandboxPerm.template.SANDBOX_V2`，字段 oracle 来自参考存档 `LocalArknights/user.json`，跳过 `Sbv2BattleFinishWithChar` 无按干员战斗计数与 `Sbv2PassRiftCount` 无探索次数）。**第一百四十七/一百四十八切片实现 7 个 Sbv3 静态模板 7 枚**（`base.level` / questLine / `cookbook` / `debris` / `difficulty` / `tech.unlock` / `base.building` 装饰建筑；同轮按官方真实抓包修正 Sbv2 四处口径）。剩余 44 枚含 Sbv3 4 枚 3 模板（只有当前局字段），其余仍需 rlv2 局内路由先写分区 |
 | `Template` 为空（集齐章） | 0 | 17 | — | **已完成（第一百二十一 切片）**：这 80 枚与内容包 `PreMedalIdList` 非空集合 1:1 重合（不是活动映射）；官方在前置章全部达成事件时结算（fts 与最后前置章 fts 逐秒相等，17/17），登录不回溯（`stage_complete_02` 至今 fts=-1） |
 | 单场战斗统计（`PassStageWith*` / `PassStoryStageSome`） | 6 | 2 | `PassStageWithReedResidue` 3、`PassStageWithDeadInLess` 2、`PassStageWithoutBossShield` 1 | 第一百一十九切片已实现 **39/45 枚（14 模板）**；剩余 3 模板 6 枚跳过——参考实现是占位、无战报统计键 wire 证据（DeadInLess 真实档已达成 2 枚保持原状） |
@@ -55,7 +56,7 @@
 
 9. ~~活动需事件族 10 模板 18 枚~~ **已完成（第一百三十四切片）**：4 个单场 Flag + 6 个累计（`ActivityKilledTotal`/`ActivityBattleHeal`/`ActivityCutTree`/`ActivityConfinementTotal`/`Act25SideSimpleEventAtLeast`/`ActVecBreakV2SimpleEventAtLeast`），活动/矢量突破族 109 → 91 枚；未支持 250 → **232 枚 / 103 模板**。
 
-10. ~~活动/沙盒 P2 三模板 6 枚~~ **已完成（第一百三十五切片）**：`ActivityFinishCharCardTask`（ring.state==3 计数）、`GainCarAccessories`（清单与 `car.accessories` 求交）、`ActVecBreakV2PassStageBeforeTime`（清单关数 + 截止时间门控）；活动族 91 → 83 枚，未支持 232 → **226 枚 / 100 模板**。剩余 P2：`ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff`（调研中）。
+10. ~~活动/沙盒 P2 三模板 6 枚~~ **已完成（第一百三十五切片）**：`ActivityFinishCharCardTask`（ring.state==3 计数）、`GainCarAccessories`（清单与 `car.accessories` 求交）、`ActVecBreakV2PassStageBeforeTime`（清单关数 + 截止时间门控）；活动族 91 → 83 枚，未支持 232 → **226 枚 / 100 模板**。剩余 P2：`ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff`（调研中）。**后续修正**：第一百五十一 切片按官服存档把 `GainCarAccessories` 退回不回算（拥有量 ≠ 活动期内获取数）。
 11. ~~危机合约 `*UseAssist` 17 枚~~ **已完成（第一百三十七切片）**：危机 battleStart 从 raw body 读 `assistFriend`（契约未声明该继承字段），V1 pending 即可计数、V2 仅 3 星计数，dnExt 计数器按 `模板|赛季` 分桶；真实档 17 枚零差异。`CrisisTempClearSome` 12 枚同轮专调判定「无数据源、不做」。
 12. ~~`ActVecBreakV2PassStageWithBuff` 1 枚~~ **已完成（第一百三十八切片）**：`offense_start` 快照 `activatedBuff ∩ BattleBuffDict` 写 dnExt，首次 3 星落逐关快照，勋章引擎逐关判 subset；`ActivityHoldTaichi` 判定「不可用现有战报实现」（无坐标/地块），保持跳过。
 

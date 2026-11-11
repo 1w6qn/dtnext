@@ -7,6 +7,7 @@
 > 数据源：内容包 `data/pkg/7b477ef3…`（`medal_table.MedalList`、`activity_table.BasicInfo`）；真实官服存档 `D:/develop/DoctorateTs/data/user/databases/1.json`；参考实现 `D:/develop/DoctorateTs/app/game/modules/medal/handlers/`；本仓 `crates/dtnext-rules/src/medal_progress.rs`；战报样本 `D:/develop/DoctorateTs/data/battledata.json`。
 >
 > **实施状态（第一百三十五切片，2026-11-11）**：P2 的 3 个只读存档模板已落地（`ActivityFinishCharCardTask` 2 枚、`GainCarAccessories` 2 枚、`ActVecBreakV2PassStageBeforeTime` 2 枚，见 `docs/audit/mission.md` 细节 17）；口径为「官服 val 是事件时点冻结值，回算只保证达成正确」。P2 剩余 `ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff` 调研中。
+> **修正（第一百五十一 切片，2026-11-12）**：`CharmUnlock` 与 `GainCarAccessories` 的「按拥有量回算」结论被官服真实存档推翻——官服档持满 48 个标志物 / 34 件自走车装备，官服勋章 val 仍是 `[[1,48]]` / `[[0,20]]` / `[[0,30]]`（`fts=-1`）⇒ 官方口径是**活动窗口内的获得事件计数**，不是拥有量；两条活动窗口（act12side 2021-08、act20side 2022-08）早已关闭，本仓也没有对应事件端点，故两个模板已退出回算（保留存档原值）。详见 [official-save-medal-recalc.md](official-save-medal-recalc.md)。
 >> **实施状态（第一百三十二切片，2026-11-11）**：§1.2 P0 的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）+ 相邻 `CharmUnlock` 已落地（5 模板 5 枚，真实档零差异，`tmp/slice-medal-area/probe.mjs` 55 断言）；`ActivityFinishCharCardTask` / `GainCarAccessories` 待 val 口径裁决，需事件族与无数据源族仍按 §8 优先级待做。
 >
 > 证据标记：**[读码]** 本仓/参考实现源码或内容包字段直读；**[统计]** 脚本对 excel + 真实存档的统计；**[实测]** 战报/存档样本直接观测；**[推断]** 未验证假设。

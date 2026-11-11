@@ -300,6 +300,18 @@
 - 教训：真实档 `fts>0` 冻结会把错误的回算口径完全隐藏（真实档 Sbv2 分区为空、10 枚已达成），必须用「带真进度的官方抓包 / 参考存档 + 删条目重算」才能暴露；`docs/audit/mission.md` 的语义描述必须与代码同步，否则下一轮还会照着旧口径修。
 - 未验证：`Sbv3DeployBuilding` 依赖 itemId 命名约定而非内容表 trapType；`Sbv2CatchAnimal` 是否应去重（同一动物多节点重复捕获）；`challenge.best.day` 与「当前挑战局天数」取 max 在跨局场景是否等价（无真机验证）。
 
+### 26) 官服真实存档对拍修正勋章口径（第一百五十一 切片）
+
+- 触发：用户授权的 checkin 云端账号（zhu1w6qn / uid 230847132）抓取官服真实存档（971,634B、60 分区、medal 1204 枚 / 48 枚 `fts>0`），以「seed 导入 → 删除 `medal.medals` → 重算 → 逐枚对比」对拍；抓档链路与脚本见 `docs/research/official-save-medal-recalc.md`。
+- 结果：修复前重算 35 枚已达成，其中 5 枚官服未达成（误点亮）；修复后 30 枚，与旧输出相差恰好这 5 枚，无新增漏达成、无 val 回退。官服原样导入（case A）1204 枚只有 `medal_player_joingame_08` 的进度差 19 天（官服档抓取前 19 天最后一次同步，JoinGameDays 自那时停滞），其余逐字节一致。
+- 修正 ① `BuildingGotFurnitureThemeCount`（`medal_build_furniset_01..05`）：官服口径「集齐的主题数」= 拥有的该主题家具件数 ≥ 内容包该主题件数。官服档 142 件家具 / 13 个主题，集齐 4 个（`furniM_set_basicRoom` 15/15、`furni_set_photoStudio` 19/19、`furni_set_snowVenue` 18/18、`furni_set_warehouse` 12/12），官服 val `[[4,5]]`/`[[4,10]]`；旧实现数去重主题数 13 ⇒ 两枚误点亮。实现：`furniture.rs::FurnitureIndex` 增 `theme_totals` / `theme_total()` / `complete_theme_count()`，`furniture_theme_count` 改为调用它（`insert()` 同步维护主题总数）。
+- 修正 ② `CharmUnlock`（`medal_activity_12side_11`）与 `GainCarAccessories`（`medal_activity_20side_05/055`）退出回算：官服档 `charm.charms` 恰好 48 键且与参数清单完全一致、值全 1，官服 val 却是 `[[1,48]]` `fts=-1`；`car.accessories` 已有清单全部 34 件，官服 val `[[0,20]]`/`[[0,30]]`。⇒ 官方口径是「活动期内新获取事件计数」，不是拥有量；存档无获得时间，本仓也无解锁标志物/获取自走车装备的端点，回算只能造误达成。两条活动窗口（`act12side` 1627963200–1629748799、`act20side` 1660190400–1661975999）均已关闭，窗口门控也只能做到「不回算」。实现：两个分支直接 `None`，保留存档原值、待有事件源再按窗口累加。
+- 修正 ③ `Sbv3BaseUpgrade`（`medal_sandbox_2_03`）：去掉 `summary.SANDBOX_V3.<主题>.baseLv` 回退。官服档 `SANDBOX_V3.sandbox_2=null`、`summary.baseLv=1`，官服 val 却是 `[[0,5]]` ⇒ 只认主题档 `base.level`（无档按 0）；旧回退会把 0 写成 1（case A 的第二个差异，修复后消失）。
+- 验证：`tmp/s151/probe.mjs` **28 断言全绿**（A 原样导入：id 集合/custom 不变、唯一差异 `joingame_08` 只涨进度；B 删分区重算：相对旧输出恰少 5 枚、0 误达成、无新增漏达成、已达成 val 不回退；C 5 条半程条目逐字节保留、额外条目全部 `fts>0`；D `furniset_01` 回算 `val=[[4,1]]` 且点亮；全 case stderr 空）；`tmp/s151/probe-real.mjs` **5 断言全绿**（真实档 `1.json` 1190 枚：无删除、唯一新增 `medal_player_joingame_07`、共有差异只有 `joingame_06` 的时间门槛新达成、二次同步逐字节相同）。
+- 覆盖：引擎模板 101 → **99**、覆盖 1531 → **1528 枚（91.0%）**、未支持 148 → **151 枚 / 75 模板**。删档实验里 18 枚「官服已达成而未重建」是实验固有损失（删 `medals` 会连 `dnExt` 计数器基线一起丢，计数器族无法从存档反推历史），修复前后一致，不属回归。
+- 教训：验证 oracle 的强度决定结论强度——「真实档零差异」对 `fts>0` 已冻结的章是弱检查；必须用「带真进度的官服档 + 删档重算」才能暴露确定性误达成。另：字段结构相似的参考实现只能给线索，口径裁决要官服数值。
+- 未验证/后续：只有 1 个官服样本（level 60 小号），高等级/活动进行中的窗口内行为未验证；「半程不建条目」口径不变（官服有 `[[4,5]]` 这类半程条目，我们仍不凭空补建）；`CharmUnlock` / `GainCarAccessories` 真正支持需先有对应事件端点（本轮不新增端点）。
+
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
