@@ -215,6 +215,15 @@
 - 未验证（WEAK）：`ActivityCutTree`、`ActivityConfinementTotal`、`Act25SideSimpleEventAtLeast` 的活动关卡已从现内容包 `stage_table` 移除，无法开战，只做静态核对（与已测 `ActivityKilledTotal` 共用 `battle_info_stat` 分支）；`ActVecBreakV2SimpleEventAtLeast` 的 `param[1]`（1/3）含义未明已忽略；Flag 族不做活动窗口门控（与既有单场族一致）。
 - 引擎模板 61 → **71**，覆盖 1429 → **1447** 枚（86.2%）；审计判定计数不变（medal/mission 面仍 8/0/0/0/0）。
 
+### 17) 活动/沙盒勋章 P2 三模板 6 枚（第一百三十五切片）
+
+- 动机：第一百三十二/一百三十四切片落完「可回算 5 枚」与「需事件 P1 18 枚」后，[activity-medal-implementation.md](../research/activity-medal-implementation.md) 的 P2 还剩三个只读存档的模板；本轮按「官服 val 是事件时点冻结值、回算只保证达成正确」的口径落地。
+- 数据：`medal_activity_21side_10/105`（`ActivityFinishCharCardTask`，参数 `[7]`/`[10]`，真实档 val `[[7,7]]`/`[[10,10]]`）、`medal_activity_20side_05/055`（`GainCarAccessories`，参数 `[34 件自走车装备清单, 20/30]`，val `[[20,20]]`/`[[30,30]]`）、`medal_activity_act1break_055/act2break_055`（`ActVecBreakV2PassStageBeforeTime`，参数 `[活动, 3, 12 关清单, deadline]`，真实档无条目）。
+- 语义：`ActivityFinishCharCardTask` 进度 = `siracusaMap.card` 中「所有 taskRing.state==3」的角色数（真实档 10；用 `task.state==2` 口径只得 7，与第二枚官服 val 矛盾）；`GainCarAccessories` 进度 = 清单与 `car.accessories` 求交（真实档 34）；`ActVecBreakV2PassStageBeforeTime` 进度 = 清单内 `dungeon.stages[state] >= 门槛` 的关数，**目标 = 清单关数**（数据无目标位），`now > deadline` 时返回 None（过期不可达，且不改小已有 val）。
+- 实现：`crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支（约 100 行），复用「进度只增不减 / 不夹目标 / 半程不建条目 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。
+- 验证：`tmp/s135/probe.mjs` **50 断言全绿**——A 真实档 6 枚零差异 + 勋章总数不变；B 自走车 18 件半程不建 → 21 件 `[[21,20]]` → 34 件两枚一次点亮；C 卡片 7 人 `[[7,7]]`、10 人 `[[10,10]]`、缺分区不 panic；D 核心突破 5/12 不建、12/12 截止前 `[[12,12]]`、截止后不建；E kill -9 保持；G 已有半程条目更新且未达标不补 fts；H 截止边界。PERF syncData p50 39.18 / p95 66.11ms。
+- 未验证（WEAK）：两族官服 val 为事件时点冻结值，新档回算会写入当前总数（超过目标），达成状态一致但 val 形状不同；`ActVecBreakV2PassStageBeforeTime` 的 deadline 不可验真（存档无首通时间戳），截止后一律不点亮属保守口径。
+- 引擎模板 71 → **74**、覆盖 1447 → **1453 枚（86.5%）**；审计判定计数不变。
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
