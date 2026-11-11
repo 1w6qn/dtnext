@@ -305,6 +305,11 @@ fn generate_order(
 }
 
 /// 推进所有在岗贸易站的订单时间模型（对应参考实现 _accrueTrading）。
+///
+/// 每 tick 走「只读写标量叶子」的快路径：房间对象（stock 队列 + next）的
+/// serde_json 克隆/重建约 15-25µs/间，而绝大多数 tick 只推进 processPoint 与
+/// lastUpdateTime。只有真的需要生成新订单（进度到阈值且库存未满）时才回落到
+/// 对象级慢路径，最终状态与旧实现一致。
 pub fn accrue_trading(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -316,91 +321,164 @@ pub fn accrue_trading(
     };
     let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
     for slot_id in slots {
-        let Some(room) = state.get(&["building", "rooms", "TRADING", &slot_id]) else {
-            continue;
-        };
-        let Some(obj) = room.as_object() else {
-            continue;
-        };
-        if obj.get("state").and_then(Value::as_i64) != Some(1) {
+        let slot = slot_id.as_str();
+        if state.get_i64(&["building", "rooms", "TRADING", slot, "state"]) != Some(1) {
             continue;
         }
         let level = state
-            .get_i64(&["building", "roomSlots", &slot_id, "level"])
+            .get_i64(&["building", "roomSlots", slot, "level"])
             .unwrap_or(1);
-        let buff_speed = obj
-            .get("buff")
-            .and_then(|buff| buff.get("speed"))
-            .and_then(Value::as_f64)
+        let buff_speed = state
+            .get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"])
             .unwrap_or(0.0);
-        let stored_limit = obj
-            .get("stockLimit")
-            .and_then(Value::as_i64)
+        let stored_limit = state
+            .get_i64(&["building", "rooms", "TRADING", slot, "stockLimit"])
             .unwrap_or(2)
             .max(1);
         // 库存上限归 changeSaleSolution（solutionCount）所有：站级只做上限保护。
         // 逐 tick 重写成 order_limit(level) 会把玩家刚设置的方案数冲掉。
         let limit = stored_limit.min(constants.order_limit(level)).max(1);
         // 订单队列是时间模型的必要组成：缺 stock（旧存档/半成品）时不补单，保持原样。
-        let Some(stock_value) = obj.get("stock").and_then(Value::as_array) else {
+        let Some(stock_len) = state.array_len(&["building", "rooms", "TRADING", slot, "stock"])
+        else {
             continue;
         };
-        let mut stock: Vec<Value> = stock_value.clone();
-        let Some(mut next) = obj.get("next").and_then(Value::as_object).cloned() else {
+        let Some(max_point) =
+            state.get_i64(&["building", "rooms", "TRADING", slot, "next", "maxPoint"])
+        else {
             // 旧存档没有时间模型：不做静态补单（官方存档都带 next）。
             continue;
         };
-        let mut max_point = next.get("maxPoint").and_then(Value::as_i64).unwrap_or(0);
         if max_point <= 0 {
             continue;
         }
-        let mut process_point = next
-            .get("processPoint")
-            .and_then(Value::as_f64)
+        let process_point = state
+            .get_f64(&["building", "rooms", "TRADING", slot, "next", "processPoint"])
             .unwrap_or(0.0);
-        let last_update = obj
-            .get("lastUpdateTime")
-            .and_then(Value::as_i64)
+        let last_update = state
+            .get_i64(&["building", "rooms", "TRADING", slot, "lastUpdateTime"])
             .unwrap_or(now);
-        let strategy = obj
-            .get("strategy")
-            .and_then(Value::as_str)
-            .unwrap_or("O_GOLD")
-            .to_string();
         let eff_speed = (1.0 + buff_speed).max(0.01);
-        let mut changed = false;
-        if next.get("speed").and_then(Value::as_f64) != Some(eff_speed) {
-            next.insert("speed".to_string(), json!(eff_speed));
-            changed = true;
-        }
         let elapsed = now.saturating_sub(last_update);
         if elapsed > 0 {
-            // 时间推进一定会改 processPoint，mark 脏以便落盘。
-            changed = true;
-            process_point += elapsed as f64 * eff_speed;
-            let mut order_seq = next.get("order").and_then(Value::as_i64).unwrap_or(-1);
-            while process_point >= max_point as f64 && (stock.len() as i64) < limit {
-                let consumed = max_point;
-                order_seq = order_seq.saturating_add(1);
-                let order =
-                    generate_order(uid, order_seq, level, &strategy, constants, &mut max_point);
-                stock.push(order);
-                out.orders_generated += 1;
-                process_point -= consumed as f64;
-                changed = true;
+            let progressed = process_point + elapsed as f64 * eff_speed;
+            if progressed >= max_point as f64 && (stock_len as i64) < limit {
+                // 要生成新订单：走对象级慢路径（重读房间并重建 next/stock）。
+                accrue_trading_slot_objects(state, constants, now, uid, slot, &mut out)?;
+                continue;
             }
-            next.insert("order".to_string(), json!(order_seq));
-            next.insert("processPoint".to_string(), json!(process_point));
-            next.insert("maxPoint".to_string(), json!(max_point));
-            state.set_value(&tr_path(&slot_id, "lastUpdateTime"), json!(now))?;
+            state.set_f64(
+                &["building", "rooms", "TRADING", slot, "next", "processPoint"],
+                progressed,
+            )?;
+            state.set_i64(&["building", "rooms", "TRADING", slot, "lastUpdateTime"], now)?;
+            // 旧实现每次推进都会写回 order（缺键时补 -1），这里保持同一形状。
+            if state
+                .get_i64(&["building", "rooms", "TRADING", slot, "next", "order"])
+                .is_none()
+            {
+                state.set_i64(&["building", "rooms", "TRADING", slot, "next", "order"], -1)?;
+            }
             out.rooms_advanced += 1;
         }
-        if changed {
-            state.set_value(&tr_path(&slot_id, "next"), Value::Object(next))?;
-            state.set_value(&tr_path(&slot_id, "stock"), Value::Array(stock))?;
+        // 有效速度是存档投影（changeSaleSolution/room_speed 维护）；不一致时写回。
+        let speed_now = state.get_f64(&["building", "rooms", "TRADING", slot, "next", "speed"]);
+        if speed_now != Some(eff_speed) {
+            state.set_f64(&["building", "rooms", "TRADING", slot, "next", "speed"], eff_speed)?;
         }
     }
     Ok(out)
+}
+
+/// 贸易站对象级结算（生成新订单时才走）：整对象读改，语义对齐参考实现。
+fn accrue_trading_slot_objects(
+    state: &mut PlayerState,
+    constants: &TradingConstants,
+    now: i64,
+    uid: i64,
+    slot_id: &str,
+    out: &mut TradingAccrual,
+) -> Result<(), RuleError> {
+    let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
+        return Ok(());
+    };
+    let Some(obj) = room.as_object() else {
+        return Ok(());
+    };
+    if obj.get("state").and_then(Value::as_i64) != Some(1) {
+        return Ok(());
+    }
+    let level = state
+        .get_i64(&["building", "roomSlots", slot_id, "level"])
+        .unwrap_or(1);
+    let buff_speed = obj
+        .get("buff")
+        .and_then(|buff| buff.get("speed"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let stored_limit = obj
+        .get("stockLimit")
+        .and_then(Value::as_i64)
+        .unwrap_or(2)
+        .max(1);
+    let limit = stored_limit.min(constants.order_limit(level)).max(1);
+    let Some(stock_value) = obj.get("stock").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let mut stock: Vec<Value> = stock_value.clone();
+    let Some(mut next) = obj.get("next").and_then(Value::as_object).cloned() else {
+        return Ok(());
+    };
+    let mut max_point = next.get("maxPoint").and_then(Value::as_i64).unwrap_or(0);
+    if max_point <= 0 {
+        return Ok(());
+    }
+    let mut process_point = next
+        .get("processPoint")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let last_update = obj
+        .get("lastUpdateTime")
+        .and_then(Value::as_i64)
+        .unwrap_or(now);
+    let strategy = obj
+        .get("strategy")
+        .and_then(Value::as_str)
+        .unwrap_or("O_GOLD")
+        .to_string();
+    let eff_speed = (1.0 + buff_speed).max(0.01);
+    let mut changed = false;
+    if next.get("speed").and_then(Value::as_f64) != Some(eff_speed) {
+        next.insert("speed".to_string(), json!(eff_speed));
+        changed = true;
+    }
+    let elapsed = now.saturating_sub(last_update);
+    if elapsed > 0 {
+        // 时间推进一定会改 processPoint，mark 脏以便落盘。
+        changed = true;
+        process_point += elapsed as f64 * eff_speed;
+        let mut order_seq = next.get("order").and_then(Value::as_i64).unwrap_or(-1);
+        while process_point >= max_point as f64 && (stock.len() as i64) < limit {
+            let consumed = max_point;
+            order_seq = order_seq.saturating_add(1);
+            let order =
+                generate_order(uid, order_seq, level, &strategy, constants, &mut max_point);
+            stock.push(order);
+            out.orders_generated += 1;
+            process_point -= consumed as f64;
+            changed = true;
+        }
+        next.insert("order".to_string(), json!(order_seq));
+        next.insert("processPoint".to_string(), json!(process_point));
+        next.insert("maxPoint".to_string(), json!(max_point));
+        state.set_value(&tr_path(slot_id, "lastUpdateTime"), json!(now))?;
+        out.rooms_advanced += 1;
+    }
+    if changed {
+        state.set_value(&tr_path(slot_id, "next"), Value::Object(next))?;
+        state.set_value(&tr_path(slot_id, "stock"), Value::Array(stock))?;
+    }
+    Ok(())
 }
 
 /// 贸易站结算：结算列表里每个房间的全部库存订单并清空库存（对应 settleSale）。

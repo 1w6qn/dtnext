@@ -551,6 +551,16 @@ impl PlayerState {
         tree.contains_at(rest)
     }
 
+    /// 读数组路径的元素个数（只扫描原始字节，不构造 Value；贸易站库存上限判断每 tick 用）。
+    pub fn array_len(&mut self, path: &[&str]) -> Option<usize> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        if rest.is_empty() {
+            return None;
+        }
+        self.parts[idx].tree_mut().ok()?.array_len_at(rest)
+    }
+
     /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
     ///
     /// 直接读槽树，不构造 serde_json::Value（AP/信赖结算每 tick 读数百次）。

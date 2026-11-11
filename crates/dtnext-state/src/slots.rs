@@ -30,7 +30,8 @@ pub(crate) enum Val {
 /// 有序键值对（键保留原始转义字节，保证编码逐字节一致）。
 pub(crate) struct Entry {
     key: String,
-    key_json: Vec<u8>,
+    /// 编码前缀（逗号 + 键 + 冒号；编码热路径一次 extend 写完整键与分隔符，首位去掉前导逗号）。
+    head: Vec<u8>,
     val: Val,
 }
 
@@ -154,7 +155,11 @@ impl Obj {
             return;
         }
         self.index.insert(key.clone(), self.entries.len());
-        self.entries.push(Entry { key, key_json, val });
+        let mut head = Vec::with_capacity(key_json.len() + 2);
+        head.push(b',');
+        head.extend_from_slice(&key_json);
+        head.push(b':');
+        self.entries.push(Entry { key, head, val });
     }
 
     /// 对象键名（插入序）。
@@ -181,9 +186,13 @@ impl Obj {
         }
         let key_json = encode_key_json(key);
         self.index.insert(key.to_string(), self.entries.len());
+        let mut head = Vec::with_capacity(key_json.len() + 2);
+        head.push(b',');
+        head.extend_from_slice(&key_json);
+        head.push(b':');
         self.entries.push(Entry {
             key: key.to_string(),
-            key_json,
+            head,
             val,
         });
     }
@@ -192,11 +201,11 @@ impl Obj {
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         out.push(b'{');
         for (n, entry) in self.entries.iter().enumerate() {
-            if n > 0 {
-                out.push(b',');
+            if n == 0 {
+                out.extend_from_slice(&entry.head[1..]);
+            } else {
+                out.extend_from_slice(&entry.head);
             }
-            out.extend_from_slice(&entry.key_json);
-            out.push(b':');
             entry.val.encode(out);
         }
         out.push(b'}');
@@ -238,6 +247,15 @@ impl Val {
             Val::Float(v) => write_f64(out, *v),
             Val::Raw(bytes) => out.extend_from_slice(bytes),
             Val::Obj(obj) => obj.encode(out),
+        }
+    }
+
+    /// 数组元素个数（数组以原始字节保存；对象返回条目数）。
+    pub(crate) fn array_len(&self) -> Option<usize> {
+        match self {
+            Val::Raw(bytes) if bytes.first() == Some(&b'[') => count_array_items(bytes),
+            Val::Obj(obj) => Some(obj.entries.len()),
+            _ => None,
         }
     }
 
@@ -305,6 +323,10 @@ impl Val {
             (Val::Int(a), Val::Int(b)) => a == b,
             (Val::Raw(a), Val::Raw(b)) => a == b,
             (Val::Float(a), Val::Float(b)) => a.to_bits() == b.to_bits(),
+            // 整型叶子与整值浮点叶子编码后等价（num_val 归一后两型可能相遇）。
+            (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => {
+                b.is_finite() && b.fract() == 0.0 && *a as f64 == *b
+            }
             (Val::Int(a), Val::Raw(b)) | (Val::Raw(b), Val::Int(a)) => {
                 let mut tmp = Vec::new();
                 write_i64(&mut tmp, *a);
@@ -326,7 +348,65 @@ impl Val {
     }
 }
 
+/// 数一个合法紧凑 JSON 数组的字面元素个数（跳过字符串与嵌套结构）。
+fn count_array_items(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() != Some(&b'[') {
+        return None;
+    }
+    let mut i = 1;
+    while i < bytes.len() && (bytes[i] as char).is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b']') {
+        return Some(0);
+    }
+    let mut depth = 1i32;
+    let mut count = 1usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        i += 1;
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(count);
+                }
+            }
+            b',' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 impl Obj {
+    /// 沿路径读数组元素个数（只扫描原始字节，不构造 Value）。
+    pub(crate) fn array_len_at(&self, segments: &[&str]) -> Option<usize> {
+        let (head, rest) = segments.split_first()?;
+        let mut cur = self.get(head)?;
+        for seg in rest {
+            match cur {
+                Val::Obj(obj) => cur = obj.get(seg)?,
+                _ => return None,
+            }
+        }
+        cur.array_len()
+    }
+
     /// 沿路径取当前值的克隆（路径不存在返回 None）。
     pub(crate) fn value_at(&self, segments: &[&str]) -> Option<Value> {
         let (head, rest) = segments.split_first()?;
@@ -519,13 +599,20 @@ impl DeltaNode {
 }
 
 /// 写 f64（与 serde_json 的 f64 文本逐字节一致，无中间 String）。
+///
+/// 刻意不做「整值浮点写整数文本」的快路径：它只省约 10% 编码时间，却会让
+/// 响应里所有整值浮点字面量从 220.0 变成 220（真实档一轮 1344 处漂移），
+/// 逐字节回归门随之失效；编码收益远小于验证强度，故只保留输出等价的变换。
 pub(crate) fn write_f64(out: &mut Vec<u8>, value: f64) {
     if serde_json::to_writer(&mut *out, &value).is_err() {
         out.extend_from_slice(b"null");
     }
 }
 
-/// 写 i64（无 fmt 分配）。
+/// 00..99 的两位十进制字节表（整数编码一次写两位，少一半除法）。
+const DIGIT_PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+/// 写 i64（无 fmt 分配；两位一组，热路径为时间戳等 10 位整数）。
 pub(crate) fn write_i64(out: &mut Vec<u8>, n: i64) {
     if n == 0 {
         out.push(b'0');
@@ -534,10 +621,21 @@ pub(crate) fn write_i64(out: &mut Vec<u8>, n: i64) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     let mut v = n.unsigned_abs();
-    while v > 0 {
+    while v >= 100 {
+        let pair = ((v % 100) as usize) * 2;
+        v /= 100;
+        i -= 2;
+        buf[i] = DIGIT_PAIRS[pair];
+        buf[i + 1] = DIGIT_PAIRS[pair + 1];
+    }
+    if v >= 10 {
+        let pair = (v as usize) * 2;
+        i -= 2;
+        buf[i] = DIGIT_PAIRS[pair];
+        buf[i + 1] = DIGIT_PAIRS[pair + 1];
+    } else {
         i -= 1;
-        buf[i] = b'0' + (v % 10) as u8;
-        v /= 10;
+        buf[i] = b'0' + v as u8;
     }
     if n < 0 {
         out.push(b'-');
