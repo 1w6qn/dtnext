@@ -111,6 +111,7 @@ use persist::{
     OP_SHOP_BUY_CASH_GOOD, OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_SKIN_GOOD,
     OP_SHOP_BUY_GACHA_SKIN_GOOD, OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_DECOMPOSE_POTENTIAL,
     OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
+    OP_SHOP_REFRESH_MONTHLY,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -4615,10 +4616,9 @@ impl ShardWorker {
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
         let mut finished_medals: Vec<String> = Vec::new();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        // 资质凭证区每月 1 日 04:00 清空购买记录（官方周期重置）。
-        if let Err(err) = dtnext_rules::refresh_monthly_shop(&mut player.player, ts) {
-            tracing::warn!(uid, error = %err, "refresh monthly shop on syncData failed");
-        }
+        // 凭证区月度轮转**不放在 syncData**：官方存档（2026-11-11 抓取）证明登录/同步不推进
+        // `shop.LS.curShopId`（存档仍是 10 月编号 90），轮转发生在列表/购买请求时；
+        // 这里只在列表端点与购买端点执行（见 shop_list / buy_store_good）。
         // 信用商店每日 04:00 重置购买记录并把 curShopId 指向当天。
         if let Err(err) = dtnext_rules::credit_shop_refresh_daily(&mut player.player, ts) {
             tracing::warn!(uid, error = %err, "refresh credit shop on syncData failed");
@@ -7074,6 +7074,21 @@ impl ShardWorker {
         let tables = self.shop.clone().unwrap_or_default();
         let gacha = self.gacha.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        // 凭证区月度轮转（官方语义：每月 1 日 04:00 后的第一次列表请求推进本期编号/清档，
+        // 见 docs/research/shop-monthly-rotation-notes.md）——放在列表端点而不是 syncData。
+        let mut shop_rotated = false;
+        if matches!(
+            kind,
+            dtnext_rules::ShopListKind::Low
+                | dtnext_rules::ShopListKind::High
+                | dtnext_rules::ShopListKind::Classic
+                | dtnext_rules::ShopListKind::Extra
+        ) {
+            match dtnext_rules::refresh_monthly_shop(&mut player.player, now) {
+                Ok(changed) => shop_rotated = changed,
+                Err(err) => tracing::warn!(uid, error = %err, "refresh monthly shop on list failed"),
+            }
+        }
         // charIdList 目前不参与过滤（参考实现同样忽略，见 docs/research/shop-read-spec.md R5）。
         let _ = &char_id_list;
         let body = tables.list_body(
@@ -7089,6 +7104,11 @@ impl ShardWorker {
             .map(|list| list.len())
             .sum::<usize>();
         let part = player.take_delta_part();
+        if shop_rotated {
+            // 轮转已落到内存，补一条 WAL：崩溃后按同一基线+ts 重放，保证轮转与后续购买
+            // 记录按原顺序生效（重放幂等）。player 借用已随 take_delta_part 结束。
+            self.log_record(now, uid, OP_SHOP_REFRESH_MONTHLY, &[]);
+        }
         tracing::info!(?kind, item_count, "shop list");
         let bytes = Self::depot_merged_body(body, &part)?;
         Ok(ShardReply {
@@ -11460,14 +11480,8 @@ fn apply_record(
                     "replay syncData failed"
                 );
             }
-            if let Err(err) = dtnext_rules::refresh_monthly_shop(state, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay refresh monthly shop failed"
-                );
-            }
+            // 凭证区月度轮转已从 syncData 移出（官方 syncData 不推进 LS 编号），
+            // 列表/购买端点各自在 live 路径处理，因此重放 syncData 时不再轮转。
             if let Err(err) = dtnext_rules::credit_shop_refresh_daily(state, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
@@ -11514,6 +11528,18 @@ fn apply_record(
                         "replay refresh tower reward period failed"
                     );
                 }
+            }
+        }
+        OP_SHOP_REFRESH_MONTHLY => {
+            // 列表端点触发的凭证区月度轮转：重放按同一 dnExt.shop.lsResetMonth 基线与
+            // 记录时戳重算，幂等（同月重复重放不改状态）。
+            if let Err(err) = dtnext_rules::refresh_monthly_shop(state, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay refresh monthly shop failed"
+                );
             }
         }
         OP_SHOP_BUY_LOW_GOOD

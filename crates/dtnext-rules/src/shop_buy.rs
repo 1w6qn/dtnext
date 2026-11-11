@@ -403,28 +403,6 @@ fn month_index(now: i64) -> i64 {
     year * 100 + month
 }
 
-/// 从 `shop.LS.curShopId`（`lggShdShopnumber<N>`）反推存档所在月份。
-///
-/// 官方商店编号公式（参考实现 `logic/low-high.ts` / DoctoratePy）：
-/// `N = (year - 2019) * 12 + month - 4`（month 1-based）。反解：
-/// `year = 2019 + (N + 3) / 12`、`month = (N + 3) % 12 + 1`。
-/// 例：69 → 2025-01，19 → 2020-11，88 → 2026-08。用于「首次见到存档且没有月键」时
-/// 判断它是否已经跨月，避免把当月存档的购买记录误清。
-fn ls_shop_month(state: &mut PlayerState) -> Option<i64> {
-    let shop_id = state
-        .get(&["shop", "LS", "curShopId"])
-        .and_then(|value| value.as_str().map(str::to_string))?;
-    let digits = shop_id.strip_prefix("lggShdShopnumber")?;
-    let n: i64 = digits.parse().ok()?;
-    if n < 1 {
-        return None;
-    }
-    let m = n + 3;
-    let year = 2019 + m / 12;
-    let month = m % 12 + 1;
-    Some(year * 100 + month)
-}
-
 /// 采购凭证区（ES）的月度轮换项：官方 `ES_xShdShopMonth*` 分区的模组数据块每月月初
 /// 重置兑换次数为 4（PRTS 采购凭证区）。同区 Perm（常驻）/Temp（信物批次）是不定期轮换，
 /// 没有固定周期 → 只清 `ES_xShdShopMonth` 前缀的购买记录（数据驱动，不硬编码 item id）。
@@ -452,17 +430,19 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> 
 
 /// 凭证区每月 1 日 04:00（本地时区）的惰性轮转。
 ///
-/// 官方语义（PRTS 采购中心/凭证交易所，2026-11 实读）：
-/// - 资质凭证区（`shop.LS`）：「除运营通过公告声明的特殊情况外，资质凭证区每月 1 日 4:00
-///   清空一次购买记录，并重置所有物品的库存」→ 清 `shop.LS.info`；
+/// 官方语义（PRTS 采购中心/凭证交易所 + 2026-11-11 官服存档实证）：
+/// - 资质凭证区（`shop.LS`）：「每月 1 日 4:00 清空一次购买记录，并重置所有物品的库存」
+///   → 清 `shop.LS.info`（官服档 LS.info 就是 `[]`）；
 /// - 高级凭证区（`shop.HS`）：「寻访凭证/十连寻访凭证、中坚寻访凭证/十连中坚寻访凭证、
-///   加急许可和模组数据块的刷新时间：每月 1 日 4:00」→ 清 `shop.HS.info`（含模组数据块的
-///   限购计数）与 `shop.HS.progressInfo`（寻访/加急阶梯的已购档位）。
-///   其余商品（常驻标准寻访合同、职业信物、T4 材料）官方是「随常驻标准寻访池同步更换刷新」，
-///   本仓未接卡池轮换，先按月度同口径近似（已知近似：同一合同每月可再买一次，见 NOTES 风险 R2）；
-/// - 通用凭证区（`shop.CLASSIC`）：「中坚寻访凭证/十连中坚寻访凭证每月 1 日 4:00 清除购买记录
-///   和刷新库存」→ 清 `shop.CLASSIC.progressInfo`（该区阶梯商品走 progressInfo）；
-///   招聘合同随常驻中坚寻访池轮换，不按月清（`info` 保留）。
+///   加急许可和模组数据块的刷新时间：每月 1 日 4:00」→ **只把当月商品的阶梯进度归零**
+///   （progressInfo 里 key 月份后缀 = 当月的条目），旧月 key 保留；
+/// - 通用凭证区（`shop.CLASSIC`）：「中坚寻访凭证/十连中坚寻访凭证每月 1 日 4:00 清除购买记录」
+///   → 同口径按当月 progress key 归零。
+/// - **禁止整块清 `HS.info` / `CLASSIC.info`**：官服档 HS.info 31 条 = 30 条 `count=0` 常驻
+///   皮肤结构项（`HS_31xxx`，`goodEndTime=-1`）+ 1 条历史购买 `HS_2086 count=1`；CLASSIC.info
+///   30 条 `KS_6xxx` 常驻皮肤。这些是客户端初始玩家数据带的结构项（LocalArknights
+///   `data/defaultSyncData.json` 的 level-1 模板就带 HS/CLASSIC 各 29 条 count=0），不是购买
+///   记录，按月的只是「寻访/加急/模组数据块」等阶梯商品。参考 `tmp/s152/shop-notes.md`。
 /// - 采购凭证区（`shop.ES`）：只有 `ES_xShdShopMonth*`（模组数据块）按「每月月初刷新重置
 ///   兑换次数为 4 次」清月度购买记录；Perm/Temp/批次商品官方「不定期追加和刷新」且没有
 ///   批次数据 → 保留。
@@ -471,9 +451,63 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> 
 /// 都没有批次清单 → 不做月度轮转（NOTES 记录保留）。
 ///
 /// 重置月份记在 dnExt（服务端专用，不下发客户端），同一时刻重复调用幂等，WAL 重放按记录
-/// 时间戳重算也一致。首次见到没有月键的存档时先按 `shop.LS.curShopId` 反推存档月份：
-/// 同月或无法判定只记基线不清档（旧实现无条件清 LS.info，真实档首同步就会丢购买历史）；
-/// 只有能证明已跨月才按官方月初重置。时钟回拨（月键晚于当前月）一律不动档。
+/// 时间戳重算也一致。首次见到没有月键的存档（外部导入 / 新档）一律只记基线、不清档：
+/// 存档里没有可信的「上次重置月份」（`shop.LS.curShopId` 不可反推，见函数内注释），
+/// 与其冒险洗掉当月购买记录，不如让玩家少刷新一次限购（player-safe）。
+/// 之后只要 dnExt 有月键，跨月仍按官方月初重置。时钟回拨（月键晚于当前月）一律不动档。
+/// 高级/通用凭证区阶梯商品的当月编号：`12*(year-2019) - 5 + month`（参考实现
+/// DoctoratePy `shop.py` 注释 `ShopNumber = 12n + (m-5) + 1`；2026-11 ⇒ 90，与官方抓包
+/// `HS_3091.progressGoodId=AAA90`、`goodStartTime=2026-11-01 04:00+08` 一致）。
+fn month_progress_suffix(now: i64) -> i64 {
+    let month = month_index(now);
+    let year = month / 100;
+    let month_of_year = month % 100;
+    12 * (year - 2019) - 5 + month_of_year
+}
+
+/// key 末尾的数字后缀（`AAA90` → 90；`OLD1` → 1；无数字 → None）。
+fn key_month_suffix(key: &str) -> Option<i64> {
+    let digits: String = key.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.chars().rev().collect::<String>().parse().ok()
+}
+
+/// 把 `shop.<section>.progressInfo` 里「当月商品」的阶梯进度归零（`count=0/order=1`），
+/// 旧月 key 原样保留；返回是否发生改动。
+fn reset_scoped_progress(
+    state: &mut PlayerState,
+    section: &str,
+    suffix: i64,
+) -> Result<bool, RuleError> {
+    let path = ["shop", section, "progressInfo"];
+    let Some(progress) = state.get(&path).filter(Value::is_object) else {
+        return Ok(false);
+    };
+    let mut map = progress.as_object().expect("filtered to object").clone();
+    let mut changed = false;
+    for (key, entry) in map.iter_mut() {
+        if key_month_suffix(key) != Some(suffix) {
+            continue;
+        }
+        let Some(entry) = entry.as_object_mut() else {
+            continue;
+        };
+        let count = entry.get("count").and_then(Value::as_i64).unwrap_or(0);
+        let order = entry.get("order").and_then(Value::as_i64).unwrap_or(1);
+        if count != 0 || order != 1 {
+            entry.insert("count".to_string(), json!(0));
+            entry.insert("order".to_string(), json!(1));
+            changed = true;
+        }
+    }
+    if changed {
+        state.set_value(&path, Value::Object(map))?;
+    }
+    Ok(changed)
+}
+
 pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
     let month = month_index(now);
     let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]);
@@ -486,39 +520,26 @@ pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, R
             return Ok(false);
         }
     } else {
-        match ls_shop_month(state) {
-            // 同月：只记基线。真实档/导入档首次同步不应丢当月购买记录。
-            Some(save_month) if save_month == month => {
-                crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
-                return Ok(true);
-            }
-            // 存档月份确实落后：按官方跨月重置继续走下面的清档分支。
-            Some(_) => {}
-            // 无 curShopId / 无法解析：无法判定，保守只记基线。
-            None => {
-                crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
-                return Ok(true);
-            }
-        }
+        // 首次见到存档（外部导入 / 新档没有 dnExt 月键）：只记基线、不清档。
+        // 不能按 `shop.LS.curShopId` 反推「存档月份」：官方存档（2026-11-11 抓取）的
+        // curShopId=`lggShdShopnumber90`（编号公式 ⇒ 2026-10），真实档（lastRefreshTs
+        // 1760000000 = 2025-10）是 69（公式 ⇒ 2025-01，比存档时间早 9 个月）——编号只在
+        // 特定时机递增，不代表存档所在月。据此判「已跨月」会在导入当天把 HS.info 的 31 条
+        // 当月购买记录洗成 []（2026-11-12 官服存档对拍，shop 分区 47 条差异）。
+        crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
+        return Ok(true);
     }
     // —— 真正的月度重置（普通跨月，或首次见到已跨月的存档）——
     // 各分区只在存档里已有对应节点时清（不凭空建空节点，减少首同步 delta）。
     if state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
-    if state.get(&["shop", "HS"]).is_some() {
-        if state.get(&["shop", "HS", "info"]).is_some() {
-            state.set_value(&["shop", "HS", "info"], json!([]))?;
-        }
-        if state.get(&["shop", "HS", "progressInfo"]).is_some() {
-            state.set_value(&["shop", "HS", "progressInfo"], json!({}))?;
-        }
-    }
-    if state.get(&["shop", "CLASSIC"]).is_some()
-        && state.get(&["shop", "CLASSIC", "progressInfo"]).is_some()
-    {
-        state.set_value(&["shop", "CLASSIC", "progressInfo"], json!({}))?;
-    }
+    // HS/CLASSIC 只归零「当月」阶梯进度（key 数字后缀 = 当月商品编号）。
+    // 旧月 key 与常驻皮肤信息项一律保留：官服存档证明 HS.info 31 条 / CLASSIC.info 30 条
+    // 是跨月常驻结构项，整块清空会洗掉历史购买（见 tmp/s152/shop-notes.md）。
+    let suffix = month_progress_suffix(now);
+    reset_scoped_progress(state, "HS", suffix)?;
+    reset_scoped_progress(state, "CLASSIC", suffix)?;
     reset_es_month_purchases(state)?;
     crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
     Ok(true)

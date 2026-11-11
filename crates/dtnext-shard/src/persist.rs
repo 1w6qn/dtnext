@@ -1208,4 +1208,9 @@ pub const OP_MEDAL_BATTLE_ACHIEVE: u16 = 210;
 /// （payload `{missions:[[id,value,target],...]}`；重放写 `equipment.missions`）。
 pub const OP_EQUIP_MISSION_PROGRESS: u16 = 211;
 
+/// 凭证区月度轮转（payload 空，ts=请求 now；重放按同一 `dnExt.shop.lsResetMonth`
+/// 基线与记录时间戳重算，幂等）。列表端点触发轮转时写一条，保证崩溃后轮转与
+/// 之后的购买记录按原顺序重放。
+pub const OP_SHOP_REFRESH_MONTHLY: u16 = 212;
+
 
