@@ -572,6 +572,12 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 复核 5（battle.md 已判）：`templateTrap`/`performanceStory` OK、`survey`/`admin/cheat`/`admin/getVersion` WEAK，维持原判。
 - 验证：`tmp/slice-misc/probe.mjs` **87 断言全绿**（A 22 / B 17 / C 15 / D 12 / E 9 / F 8 / G 4）。
 - 计数：新增 misc 面 4 条（2 OK / 2 WEAK），总览合计 304 → **308 = 167/88/24/15/14**；未覆盖 6 → **0**。发现契约元数据缺口 1 项（type-map.json 与 endpoints.json 不一致，未改契约）、WAL 垃圾记录模式 1 项（被拒 reslock 先写后校验，与助战同模式，记 R1）。
+## 四之五十二、第一百三十四切片（活动/矢量突破勋章 10 模板 18 枚，事件族 P1）
+
+- 审计面：medal 面「需事件族」第一批。按 [activity-medal-implementation.md](../research/activity-medal-implementation.md) §P1 的清单落地 10 模板 18 枚：单场 Flag 4 模板 8 枚（`ActivityPassStageWithSimpleTokenCountMore` 2、`ActVecBreakV2LevelSimpleEventAtLeast` 4、`ActVecBreakV2PassStageWithEnemyKilled` 1、`ActVecBreakV2PassStageWithSkillUsed` 1）+ 累计 6 模板 10 枚（`ActivityKilledTotal` 3、`ActivityBattleHeal` 1、`ActivityCutTree` 1、`ActivityConfinementTotal` 1、`Act25SideSimpleEventAtLeast` 1、`ActVecBreakV2SimpleEventAtLeast` 3）。
+- 语义：Flag 族 `param[0]` 是活动 id 而非门槛，`battle_template_done` 头部按模板分流；累计族 `counter_key=模板|活动[|统计键]`，`cumulative_battle_delta` 增 `pkg/now` 两参并以 `activity_cumulative_gate`（关卡属于该活动 + 活动窗口 + `completeState>=2`）门控；`ActivityKilledTotal` 只数 `HP_ZERO`（`DoctoratePy/server/mission.py:877` 同口径）、`ActivityBattleHeal` 读 `battleData.stats.totalHeal`。
+- 验证：`tmp/s134/probe.mjs` **63 断言全绿**（A act35side / B act3break / C act1break / D act48side 含非活动关反例与 20→50 杀半程、E 窗口外不创建、F 真实档旧半程条目逐字节不变；kill -9 重放稳定、stderr 空）；PERF syncData p50 20.13 / p95 25.30ms。
+- 引擎模板 61 → **71**、覆盖 1429 → **1447** 枚（86.2%）；判定计数不变（medal/mission 面仍 8/0/0/0/0，总览 308 = 167/88/24/15/14）。未验证 3 模板（活动关卡已从现内容包移除，只能静态核对）+ `param[1]` 含义未明 + Flag 族不做窗口门控，均记 WEAK。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

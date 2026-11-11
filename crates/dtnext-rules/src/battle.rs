@@ -1316,8 +1316,8 @@ fn report_fields(report: &Value) -> (String, i64, i64) {
     (battle_id, complete_state, kills)
 }
 
-/// 从解密后的战报里取两路战斗统计（enemyStats 数组 / extraBattleInfo 对象）。
-fn battle_stats_payload(report: &Value) -> (Value, Value) {
+/// 从解密后的战报里取三路战斗统计（enemyStats 数组 / extraBattleInfo 对象 / totalHeal）。
+fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
     let stats = report.get("battleData").and_then(|value| value.get("stats"));
     let enemy_stats = stats
         .and_then(|value| value.get("enemyStats"))
@@ -1327,7 +1327,13 @@ fn battle_stats_payload(report: &Value) -> (Value, Value) {
         .and_then(|value| value.get("extraBattleInfo"))
         .cloned()
         .unwrap_or_else(|| json!({}));
-    (enemy_stats, extra_info)
+    // totalHeal：活动累计治疗量勋章（ActivityBattleHeal）用；缺字段按 0 计。
+    let total_heal = stats
+        .and_then(|value| value.get("totalHeal"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    (enemy_stats, extra_info, total_heal)
 }
 
 /// /campaignV2/battleFinish：解密战报并按 battleStart 凭证结算。
@@ -1624,7 +1630,7 @@ pub fn battle_finish(
     }
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
-    let (enemy_stats, extra_info) = battle_stats_payload(&report);
+    let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
     let medal_outcome = crate::medal_progress::record_battle_stats(
         state,
         package,
@@ -1634,6 +1640,7 @@ pub fn battle_finish(
             complete_state,
             enemy_stats: &enemy_stats,
             extra_info: &extra_info,
+            total_heal,
         },
     )?;
     outcome.medals = medal_outcome.achieved;

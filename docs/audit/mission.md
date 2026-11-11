@@ -204,6 +204,18 @@
 - 验证：`tmp/slice-medal-area/probe.mjs` **55 断言全绿**——真实档 5 枚 `{val,fts,rts}` 逐字节不变 + 勋章键集不增不减；半程档只增不减（5/9、3/10、3/5、30/36、40/48）且不提前点亮；条目缺失但分区已满时按达成补建 `val=[[目标,目标]]`、`fts=冻结时间`；kill -9 重放保持；stderr 空。
 - 未做（有证据地保留）：`ActivityFinishCharCardTask`（按 task state==2 得 7、按 taskRing.state==3 得 10，正好对应两枚官服 val，需口径裁决）、`GainCarAccessories`（回算 34 会超官服事件时点 20/30）、`ActVecBreakV2PassStageBeforeTime`（缺首通时间戳，只能近似）；需事件族 12 模板/20 枚与无数据源 46 模板/81 枚见调研文档 §8 优先级。
 - 引擎模板 56 → **61**，覆盖 1344 → 1349 枚（+集齐章 80 = 1429，85.1%）；审计判定计数不变（medal 面仍 147/80/24/10/14 = 275）。
+
+### 16) 活动/矢量突破勋章 10 模板 18 枚（事件族 P1，第一百三十四切片）
+
+- 动机：`docs/research/activity-medal-implementation.md` 把 118 个未支持模板分成「可回算 6 / 需事件 12 / 无数据源 46」，本切片落「需事件」里不需要新路由、且战报已有统计源的那一批：10 模板 18 枚。
+- 数据：`medal_table.medalList[].unlockParam` 实测——单场 Flag 族 4 模板 8 枚（`ActivityPassStageWithSimpleTokenCountMore` 2、`ActVecBreakV2LevelSimpleEventAtLeast` 4、`ActVecBreakV2PassStageWithEnemyKilled` 1、`ActVecBreakV2PassStageWithSkillUsed` 1），累计族 6 模板 10 枚（`ActivityKilledTotal` 3、`ActivityBattleHeal` 1、`ActivityCutTree` 1、`ActivityConfinementTotal` 1、`Act25SideSimpleEventAtLeast` 1、`ActVecBreakV2SimpleEventAtLeast` 3）。
+- 语义：Flag 族 `param[0]` 是活动 id（不是门槛），`battle_template_done` 头部按模板分流到 `activity_flag_done`；累计族 `counter_key=模板|活动[|统计键]`，`cumulative_battle_delta` 增 `pkg/now` 两参并以 `activity_cumulative_gate` 门控（关卡属于该活动 + 活动窗口覆盖 now + `completeState>=2`）。活动归属先按 `stage_activity_id` 前缀、回退 `stage_table.Stages[zoneId]` → `activity_table.ZoneToActivity`。`ActivityKilledTotal` 只数 `HP_ZERO`（参考实现 `DoctoratePy/server/mission.py:877` 同口径）；`ActivityBattleHeal` 读 `battleData.stats.totalHeal`（`BattleMedalStats` 增 `total_heal`）。
+- 实现：`crates/dtnext-rules/src/medal_progress.rs`（10 模板常量 + `activity_flag_done`/`stage_belongs_to_activity`/`activity_cumulative_gate` + 6 条 `cumulative_target`/`counter_key`/`cumulative_battle_delta`/`evaluate_progress` 分支）、`crates/dtnext-rules/src/battle.rs`（`battle_stats_payload` 三元组）。无 WAL、无契约改动。
+- 验证：`tmp/s134/probe.mjs` **63 断言全绿**——A act35side/frozen 1756500000、B act3break/1791500000、C act1break/1748000000、D act48side/1768000000（含非活动关反例、20 杀不建半程、50 杀补 `[[50,50]]`、治疗 500000 补 `[[500000,500000]]`）、E 窗口外不创建、F 真实档旧半程条目逐字节不变；kill -9 WAL 重放稳定、各 case stderr 空。PERF syncData p50 20.13 / p95 25.30ms。
+- 未验证（WEAK）：`ActivityCutTree`、`ActivityConfinementTotal`、`Act25SideSimpleEventAtLeast` 的活动关卡已从现内容包 `stage_table` 移除，无法开战，只做静态核对（与已测 `ActivityKilledTotal` 共用 `battle_info_stat` 分支）；`ActVecBreakV2SimpleEventAtLeast` 的 `param[1]`（1/3）含义未明已忽略；Flag 族不做活动窗口门控（与既有单场族一致）。
+- 引擎模板 61 → **71**，覆盖 1429 → **1447** 枚（86.2%）；审计判定计数不变（medal/mission 面仍 8/0/0/0/0）。
+
+## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
    当前已按内容包数据 + 参考语义实现（ACTIVITY 桶仍保持「按需创建」，官方初始为空，见切片108）。

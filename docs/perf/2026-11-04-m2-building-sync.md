@@ -6456,3 +6456,51 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 2. **「真实档零差异」对已达成勋章是弱检查**：`fts>0` 直接跳过回算，真实档 5 枚全达成，只测 A 会漏掉计算逻辑本身错（首轮 treasure 分支就是靠合成的「半程档/补建档」才暴露）。
 3. **合成档要按真实存档的形状造**：第一次把 treasures 造成 `_rep` 键，等于把「错误假设」写进测试，失败信息指向实现而非测试；先 dump 真实键形状再写种子。
 4. **半程与补建要分开测**：半程条目走「更新已有 val」，缺失条目走「达成才建」，两条路径的边界（`current.is_none() && progress < target`）必须各有一组断言。
+
+## 第一百三十四切片（活动/矢量突破勋章 10 模板：事件族 P1）
+
+### 动机
+
+- `docs/research/activity-medal-implementation.md` 把剩余 118 个未支持模板分成「可回算 / 需事件 / 无数据源」，其中「需事件」P1 的 10 个模板（18 枚）不需要新路由，统计源本来就在 `battleData.stats` 里；本轮把这批一次落完，引擎支持模板 61 → 71、覆盖 1429 → 1447 枚。
+
+### 数据判据
+
+| 模板 | 枚 | 参数形态 | 数据源 | 判定方式 |
+|---|---|---|---|---|
+| `ActivityPassStageWithSimpleTokenCountMore` | 2 | `[活动,门槛,关卡,统计键,目标]` | `extraBattleInfo` | 单场 Flag，`val=[[1,1]]` |
+| `ActVecBreakV2LevelSimpleEventAtLeast` | 4 | `[活动,门槛,关卡,统计键,至少数]` | `extraBattleInfo` | 单场 Flag |
+| `ActVecBreakV2PassStageWithEnemyKilled` | 1 | `[关卡,敌人,计数类型,目标]` | `enemyStats` | 单场 Flag（`FALLDOWN`） |
+| `ActVecBreakV2PassStageWithSkillUsed` | 1 | `[关卡,统计键,目标]` | `extraBattleInfo` | 单场 Flag |
+| `ActivityKilledTotal` | 3 | `[活动,敌人清单,目标]` | `enemyStats` | 累计，只数 `HP_ZERO` |
+| `ActivityBattleHeal` | 1 | `[活动,目标]` | `stats.totalHeal` | 累计 |
+| `ActivityCutTree` / `ActivityConfinementTotal` / `Act25SideSimpleEventAtLeast` | 3 | `[活动,统计键,目标]` | `extraBattleInfo` | 累计（关卡已下架，静态核对） |
+| `ActVecBreakV2SimpleEventAtLeast` | 3 | `[活动,未解析参数位,统计键,目标]` | `extraBattleInfo` | 累计 |
+
+### 实现
+
+- `crates/dtnext-rules/src/medal_progress.rs`：`activity_flag_done`（4 个 Flag 模板在 `battle_template_done` 头部先行分流，因为它们的 `param[0]` 是活动 id 而不是门槛）、`stage_belongs_to_activity`（前缀 → `stage_table.ZoneId` → `activity_table.ZoneToActivity`）、`activity_cumulative_gate`（活动归属 + 活动窗口 + `completeState>=2`）；`cumulative_target` / `counter_key` / `cumulative_battle_delta` / `evaluate_progress` 各加 6 条分支。
+- `crates/dtnext-rules/src/battle.rs`：`battle_stats_payload` 由二元组改三元组，带出 `stats.totalHeal`；`BattleMedalStats` 增 `total_heal` 字段。
+- WAL 与契约零改动：op210 payload 仍是 `{medalIds,counters,vals}`，重放时 `cumulative_battle_delta` 用 `record.ts` 重新门控，确定性成立。
+
+### 验证
+
+`tmp/s134/probe.mjs` **63 断言全绿**（Node 24 自起服务 + 每用例独立 `log_dir`）：
+
+| 组 | 冻结时间 | 覆盖 |
+|---|---|---|
+| A | 1756500000（act35side 复发窗口） | 两枚 `ActivityPassStageWithSimpleTokenCountMore` 分别点亮、不同关不点亮、重复通关幂等 |
+| B | 1791500000（act3break） | 单场 Flag `[[1,1]]`、`ActVecBreakV2SimpleEventAtLeast` 累计 `[[5,5]]`、kill -9 重放不变 |
+| C | 1748000000（act1break） | `FALLDOWN=3` 敌人计数、`sktok_trbox_1=3` 技能/宝箱统计各自点亮 |
+| D | 1768000000（act48side） | 非活动关同数据不计数；20 杀不建半程条目、50 杀补 `[[50,50]]`；治疗 500000 补 `[[500000,500000]]` |
+| E | 1770000000（窗口外） | 同场战斗 applied 但两枚均不创建 |
+| F | 1760000000（真实档） | 旧活动半程条目（`12d0_01` 25/50、`15d0_02` 58/100 等）逐字节不变 |
+
+各 case stderr 均 0 字节；延迟（release，同进程 20 次）`syncData` p50 20.13ms / p95 25.30ms。
+
+### 教训
+
+1. **活动参数位与既有族不兼容**：`ActivityPassStageWithSimpleTokenCountMore` 等 4 个模板的 `param[0]` 是活动 id，直接套用「gate/stage」通用解析会把 `act35sre` 当数字解析、静默判否；必须按模板在函数头分流，并在注释里写清两种布局。
+2. **stage 开放窗口 ≠ 活动窗口**：`act35side_*` 是复发关，`StageValidInfo` 只覆盖 1756065600..1756929599，而活动窗口更宽；探针的冻结时钟要落在**两者交集**，否则 battleStart 直接 result 1。
+3. **活动归属要留两级回退**：新式关卡 id 前缀能反推活动，旧式（如 `act1break_02`）只能靠 `stage_table.ZoneId` 查 `ZoneToActivity`；只写前缀会漏掉一半。
+4. **`seed_save` 必须是裸 user 对象**：`PlayerState::from_save_json` 走 `split_top_object`，写成 `{user:{...}}` 会得到顶层分区 `user`、`status.ap` 缺失，所有 battleStart 都 result 1（本轮排查花了最久）。
+5. **累计族半程不建条目是统一口径**：`counter` 有值但未达标时只在 `dnExt` 记账，不往 `medal.medals` 写半程条目；否则真实档会凭空多出条目，这也是 D 组反例（20 杀）存在的意义。

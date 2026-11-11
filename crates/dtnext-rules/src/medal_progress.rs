@@ -74,6 +74,13 @@ const TOWER_CONTAINER: &str = "Towers";
 /// 用于判定活动关卡章是否处在活动期间（官服活动章只在活动期按通关事件累加）。
 const ACTIVITY_TABLE: &str = "activity_table";
 const ACTIVITY_BASIC_INFO: &str = "BasicInfo";
+/// 活动表根类（读 `ZoneToActivity` 映射需要根记录）。
+const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
+/// 区域 → 活动 id 映射（`activity_table.ZoneToActivity`，dict<string,string>）。
+const ACTIVITY_ZONE_MAP: &str = "ZoneToActivity";
+/// 关卡表（取 `Stages[stageId].ZoneId` 反查活动）。
+const STAGE_TABLE: &str = "stage_table";
+const STAGE_CONTAINER: &str = "Stages";
 /// 事件侧点亮集合（`dnExt.medal.pendingFinished`）：battleFinish / 干员密录等直写 `fts`
 /// 的路径把新达成 id 记在这里，下一轮 `refresh_medals` 并入 `newly_finished` 后清空，
 /// 供集齐章（空 Template + PreMedalIdList）在「前置章达成事件」上结算。
@@ -585,6 +592,33 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}|{stat}"))
             }
         }
+        // —— 活动累计族（第一百三十四切片）：按活动（+统计键）分桶，同活动多枚勋章共享累计量。 ——
+        "ActivityKilledTotal" | "ActivityBattleHeal" => {
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            if activity.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}"))
+            }
+        }
+        "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            let stat = param.get(1).map(String::as_str).unwrap_or("");
+            if activity.is_empty() || stat.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}|{stat}"))
+            }
+        }
+        "ActVecBreakV2SimpleEventAtLeast" => {
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            let stat = param.get(2).map(String::as_str).unwrap_or("");
+            if activity.is_empty() || stat.is_empty() {
+                None
+            } else {
+                Some(format!("{template}|{activity}|{stat}"))
+            }
+        }
         _ => None,
     }
 }
@@ -732,6 +766,57 @@ fn activity_window(pkg: &Package, activity_id: &str) -> Option<(i64, i64)> {
 fn in_activity_window(window: (i64, i64), now: i64) -> bool {
     let (start, end) = window;
     (start <= 0 || now >= start) && (end <= 0 || now <= end)
+}
+
+/// 关卡所属活动：先按关卡 id 前缀猜（`actXXside_01` → `actXXside`），猜不到再走内容包的
+/// `stage_table.Stages[stageId].ZoneId` → `activity_table.ZoneToActivity[zoneId]`（旧式关卡 id
+/// 如 `act12d0_01` 前缀是 `act12d0` 而活动是 `act6sre`，只能靠区域映射）。
+fn stage_belongs_to_activity(pkg: &Package, stage_id: &str, activity_id: &str) -> bool {
+    if activity_id.is_empty() {
+        return false;
+    }
+    if stage_activity_id(stage_id) == Some(activity_id) {
+        return true;
+    }
+    let Some(stage) = pkg.record(STAGE_TABLE, STAGE_CONTAINER, stage_id) else {
+        return false;
+    };
+    let Some(zone) = stage.str("ZoneId") else {
+        return false;
+    };
+    let Some(root) = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS) else {
+        return false;
+    };
+    let Some(list) = root.list(ACTIVITY_ZONE_MAP) else {
+        return false;
+    };
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else {
+            continue;
+        };
+        if entry.str("Key") == Some(zone) {
+            return entry.str("Value") == Some(activity_id);
+        }
+    }
+    false
+}
+
+/// 活动累计族统一门控：3★ 通关 + 本场关卡属于该活动 + 当前时刻在活动窗口内。
+fn activity_cumulative_gate(
+    pkg: &Package,
+    activity: &str,
+    stats: &BattleMedalStats<'_>,
+    now: i64,
+) -> bool {
+    if activity.is_empty() || stats.complete_state < 2 {
+        return false;
+    }
+    if !stage_belongs_to_activity(pkg, stats.stage_id, activity) {
+        return false;
+    }
+    activity_window(pkg, activity)
+        .map(|window| in_activity_window(window, now))
+        .unwrap_or(false)
 }
 
 /// 「加入游戏天数」按**日历日差（1-based）**推进，不是 `(now - registerTs) / 86400` 的秒数除法。
@@ -1541,6 +1626,27 @@ fn evaluate_progress(
             counter_progress(ctx, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
+        // —— 活动累计族（第一百三十四切片）：进度 = 存档基线 + dnExt 计数器。
+        "ActivityKilledTotal" => {
+            // param = [活动, 敌人清单(;), 目标击杀数]
+            counter_progress(ctx, state, template, param, param_num(param, 2, 0))
+                .and_then(progress_pair)
+        }
+        "ActivityBattleHeal" => {
+            // param = [活动, 目标治疗量]
+            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+                .and_then(progress_pair)
+        }
+        "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
+            // param = [活动, 装置/统计键, 目标累计数]
+            counter_progress(ctx, state, template, param, param_num(param, 2, 0))
+                .and_then(progress_pair)
+        }
+        "ActVecBreakV2SimpleEventAtLeast" => {
+            // param = [活动, 未解析参数位(1/3), 统计键, 目标累计数]
+            counter_progress(ctx, state, template, param, param_num(param, 3, 0))
+                .and_then(progress_pair)
+        }
         "CrisisStageScoreBeforeTime" => {
             // param = [赛季 id, 关卡 id, 分数门槛, 截止时间戳]：赛季历史最高单场风险等级
             // >= 门槛且当前时刻不晚于截止时间即达成（deadline <= 0 表示不限时）。
@@ -1991,6 +2097,12 @@ const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     // 单场战报统计（非 PassStage 前缀）：通关任一活动关卡时该统计累计 >= N（getMethod
     // 「通关任一活动关卡时总计改变变奏至少3次」；官服档 medal_activity_29side_07 val=[]）。
     "SimpleTokenCountMoreInManyStages",
+    // 活动单场统计（第九十三/一百三十四切片）：活动期间单场达成即点亮。
+    "ActivityPassStageWithSimpleTokenCountMore",
+    // 矢量突破 V2 单场（活动关池）：通关指定关并按单场统计/敌人计数判定。
+    "ActVecBreakV2LevelSimpleEventAtLeast",
+    "ActVecBreakV2PassStageWithEnemyKilled",
+    "ActVecBreakV2PassStageWithSkillUsed",
 ];
 
 /// 累计型战斗统计模板：进度 = 存档基线 + 战斗结算累计（跨场累加，不按单场判定）。
@@ -2000,6 +2112,13 @@ const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &[
     "TotalSimpleTokenCount",
     "PassStageKilledTotal",
     "PassStageWithActiveTotal",
+    // 活动期间累计族（第一百三十四切片）：按 stage 所属活动窗口记进 dnExt 计数器。
+    "ActivityKilledTotal",
+    "ActivityBattleHeal",
+    "ActivityCutTree",
+    "ActivityConfinementTotal",
+    "Act25SideSimpleEventAtLeast",
+    "ActVecBreakV2SimpleEventAtLeast",
 ];
 
 /// 一场战斗的统计载荷（解密战报 battleData.stats 的两路计数）。
@@ -2012,6 +2131,8 @@ pub struct BattleMedalStats<'a> {
     pub enemy_stats: &'a Value,
     /// stats.extraBattleInfo：统计名到计数的对象 map。
     pub extra_info: &'a Value,
+    /// stats.totalHeal：本场总治疗量（ActivityBattleHeal 累计用）。
+    pub total_heal: i64,
 }
 
 /// 分号分隔的 id/统计名清单（去空白、丢空项）。
@@ -2186,6 +2307,11 @@ fn battle_template_writes_val(template: &str) -> bool {
             | "PassStageWithTower"
             | "PassStageWithEnemyActiveLess"
             | "PassStageWithKillSurvive"
+            // 活动单场族（第一百三十四切片）：实测样本 35side_06/35side_07 达标后 val=[[1,1]]。
+            | "ActivityPassStageWithSimpleTokenCountMore"
+            | "ActVecBreakV2LevelSimpleEventAtLeast"
+            | "ActVecBreakV2PassStageWithEnemyKilled"
+            | "ActVecBreakV2PassStageWithSkillUsed"
     )
 }
 
@@ -2195,8 +2321,66 @@ fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
     list.is_empty() || list.iter().any(|want| want == stage_id)
 }
 
+/// 活动单场族（4 个模板）的判定：参数位与通用单场族不同，param[0] 是活动 id。
+///
+/// 【参数布局】（medal_table.medalList[].unlockParam，第一百三十四切片实测）
+/// - ActivityPassStageWithSimpleTokenCountMore：[活动, 通关门槛, 关卡, 统计键, 至少数]
+/// - ActVecBreakV2LevelSimpleEventAtLeast：[活动, 通关门槛, 关卡, 统计键, 至少数]
+/// - ActVecBreakV2PassStageWithEnemyKilled：[关卡, 敌人 id, 计数类型, 至少数]
+/// - ActVecBreakV2PassStageWithSkillUsed：[关卡, 统计键, 至少数]
+///
+/// 通关门槛统一叠加「3★（completeState >= 2）」下限；活动窗口不在此校验（与既有单场族
+/// 一致，单场章只按该场战报判定；活动关卡章/累计族各自负责窗口）——口径记 WEAK。
+fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats<'_>) -> bool {
+    match template {
+        "ActivityPassStageWithSimpleTokenCountMore" | "ActVecBreakV2LevelSimpleEventAtLeast" => {
+            let gate = param_num(param, 1, 3).max(2);
+            if stats.complete_state < gate {
+                return false;
+            }
+            if !stage_in_spec(param.get(2).map(String::as_str).unwrap_or(""), stats.stage_id) {
+                return false;
+            }
+            let key = param.get(3).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) >= param_num(param, 4, 1).max(1)
+        }
+        "ActVecBreakV2PassStageWithEnemyKilled" => {
+            if stats.complete_state < 2 {
+                return false;
+            }
+            if !stage_in_spec(param.first().map(String::as_str).unwrap_or(""), stats.stage_id) {
+                return false;
+            }
+            let enemy = param.get(1).map(String::as_str).unwrap_or("");
+            let counter = param.get(2).map(String::as_str).unwrap_or("");
+            enemy_stat_row(stats.enemy_stats, enemy, counter) >= param_num(param, 3, 1).max(1)
+        }
+        "ActVecBreakV2PassStageWithSkillUsed" => {
+            if stats.complete_state < 2 {
+                return false;
+            }
+            if !stage_in_spec(param.first().map(String::as_str).unwrap_or(""), stats.stage_id) {
+                return false;
+            }
+            let key = param.get(1).map(String::as_str).unwrap_or("");
+            battle_info_stat(stats.extra_info, key) >= param_num(param, 2, 1).max(1)
+        }
+        _ => false,
+    }
+}
+
 /// 单个模板的判定：通关门槛（param[0]）+ 关卡（param[1]）+ 本场统计条件。
 fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalStats<'_>) -> bool {
+    // 活动单场族参数位不同（param[0] 是活动 id 而不是通关门槛），先分流。
+    if matches!(
+        template,
+        "ActivityPassStageWithSimpleTokenCountMore"
+            | "ActVecBreakV2LevelSimpleEventAtLeast"
+            | "ActVecBreakV2PassStageWithEnemyKilled"
+            | "ActVecBreakV2PassStageWithSkillUsed"
+    ) {
+        return activity_flag_done(template, param, stats);
+    }
     let gate = param_num(param, 0, 2);
     if stats.complete_state < gate.max(2) {
         return false;
@@ -2367,6 +2551,17 @@ fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
         "PassStageKilledTotal" => param_num(param, 3, 0),
         // [通关门槛(2), 关卡清单, 装置键, 目标累计数]
         "PassStageWithActiveTotal" => param_num(param, 3, 0),
+        // —— 活动累计族（第一百三十四切片）：目标位在参数尾部。 ——
+        // [活动, 敌人清单, 目标击杀数]
+        "ActivityKilledTotal" => param_num(param, 2, 0),
+        // [活动, 目标治疗量]
+        "ActivityBattleHeal" => param_num(param, 1, 0),
+        // [活动, 装置/统计键, 目标累计数]
+        "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
+            param_num(param, 2, 0)
+        }
+        // [活动, 未解析参数位(1/3), 统计键, 目标累计数]
+        "ActVecBreakV2SimpleEventAtLeast" => param_num(param, 3, 0),
         _ => 0,
     };
     (target > 0).then_some(target)
@@ -2378,9 +2573,11 @@ fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
 /// 触发某战场统计 N 次」（param[3] 是**排除**的关卡清单，如「不包含教学关」）；PassStageKilledTotal
 /// 是「累计击杀清单内敌人 N 个」（param[1] 为计入关卡清单，param[0] 为通关门槛）。
 fn cumulative_battle_delta(
+    pkg: &Package,
     template: &str,
     param: &[String],
     stats: &BattleMedalStats<'_>,
+    now: i64,
 ) -> Option<(String, i64)> {
     let key = counter_key(template, param)?;
     match template {
@@ -2414,6 +2611,47 @@ fn cumulative_battle_delta(
             }
             let list = split_stat_list(param.get(1).map(String::as_str).unwrap_or(""));
             if !list.iter().any(|id| id == stats.stage_id) {
+                return None;
+            }
+            let stat = param.get(2).map(String::as_str).unwrap_or("");
+            let delta = battle_info_stat(stats.extra_info, stat);
+            (delta > 0).then_some((key, delta))
+        }
+        // —— 活动累计族（第一百三十四切片）：统一要求 3★、本场关属于该活动、且在活动窗口内。 ——
+        "ActivityKilledTotal" => {
+            // param = [活动, 敌人清单(;), 目标击杀数]；只计 HP_ZERO（击杀计数类型，见参考实现
+            // DoctoratePy/server/mission.py:877 的同一口径），不计 ENCOUNTER 等出场计数。
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            if !activity_cumulative_gate(pkg, activity, stats, now) {
+                return None;
+            }
+            let enemies = split_stat_list(param.get(1).map(String::as_str).unwrap_or(""));
+            let delta = enemy_stat_value(stats.enemy_stats, &enemies, "HP_ZERO");
+            (delta > 0).then_some((key, delta))
+        }
+        "ActivityBattleHeal" => {
+            // param = [活动, 目标治疗量]；战报 stats.totalHeal 是整场总治疗量。
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            if !activity_cumulative_gate(pkg, activity, stats, now) {
+                return None;
+            }
+            (stats.total_heal > 0).then_some((key, stats.total_heal))
+        }
+        "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
+            // param = [活动, 装置/统计键, 目标累计数]；键按复合键子串聚合（同 battle_info_stat）。
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            if !activity_cumulative_gate(pkg, activity, stats, now) {
+                return None;
+            }
+            let stat = param.get(1).map(String::as_str).unwrap_or("");
+            let delta = battle_info_stat(stats.extra_info, stat);
+            (delta > 0).then_some((key, delta))
+        }
+        "ActVecBreakV2SimpleEventAtLeast" => {
+            // param = [活动, 未解析参数位(1/3), 统计键, 目标累计数]；param[1] 含义未明（记 WEAK），
+            // 只用活动 + 统计键门控。
+            let activity = param.first().map(String::as_str).unwrap_or("");
+            if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;
             }
             let stat = param.get(2).map(String::as_str).unwrap_or("");
@@ -2536,7 +2774,7 @@ pub fn record_battle_stats(
         if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str()) {
             continue;
         }
-        let Some((key, delta)) = cumulative_battle_delta(&def.template, &def.params, stats) else {
+        let Some((key, delta)) = cumulative_battle_delta(pkg, &def.template, &def.params, stats, now) else {
             continue;
         };
         if seen.insert(key.clone()) {
