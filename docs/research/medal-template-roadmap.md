@@ -8,12 +8,14 @@
 | --- | --- |
 | 勋章总数 | 1679 |
 | 不同 `Template` | 174 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | **74**（第一百三十五切片 +3 个活动/沙盒 P2 模板）；另有「集齐章」独立通路 |
-| 已支持模板覆盖的勋章 | **1453（86.5%）**（含集齐章 80） |
-| 未支持：有 `Template` 的勋章 | **226（100 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | **80**（第一百四十三切片 +3 个成长静态族模板）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1486（88.5%）**（含集齐章 80） |
+| 未支持：有 `Template` 的勋章 | **193（94 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
 | `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
 
 
+> 实施状态（第一百四十三切片）：成长静态族 3 模板 15 枚落地（`CharSkillCount` 7 / `CharEvolvePhase` 2 / `GainSixStarGroupPoint` 6），支持模板 77→80、覆盖 1471→**1486（88.5%）**、未支持 208→**193 枚 / 94 模板**；真实档 `mainSkillLvl>=7` 恰 134 与官服 `val=[[134,200]]` 吻合。
+>
 > 实施状态（第一百三十四切片）：§3.1「需事件族」P1 的 10 个模板 18 枚已落地（4 个单场 Flag + 6 个累计模板，参数位与活动窗口门控见 `medal_progress.rs::activity_flag_done` / `activity_cumulative_gate`），活动 / 矢量突破族从 109 枚降到 91 枚；其中 3 枚（`ActivityCutTree` / `ActivityConfinementTotal` / `Act25SideSimpleEventAtLeast`）的活动关卡已从现内容包移除，只能静态核对。
 >
 > 实施状态（第一百三十二切片）：§3.1 可回算族里的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）与相邻 `CharmUnlock` 已落地，真实档 5 枚零差异；`ActivityFinishCharCardTask` / `GainCarAccessories` 仍待口径裁决，`ActVecBreakV2PassStageBeforeTime` 缺首通时间戳。剩余未支持 113 模板 / 250 枚中，46 模板 / 81 枚无数据源（卡在未实现玩法路由），39 / 89 属 rlv2/sbv 待独立切片。
@@ -24,7 +26,7 @@
 
 | 分组 | 枚数 | 官服档已达成 | 主要模板（枚数） | 数据来源与可行性 |
 | --- | --- | --- | --- | --- |
-| 活动/沙盒/联机（`Act*` / `Activity*`） | 82 | 28 | `ActMultiV3StageStar` 6、`GainSixStarGroupPoint` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 第一百三十四切片已实现「需事件」P1 的 10 模板 18 枚（战报 `enemyStats`/`extraBattleInfo`/`totalHeal` + `dnExt` 累计键）；活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算。第一百三十八切片实现 `ActVecBreakV2PassStageWithBuff` 1 枚（开战 `activatedBuff` 快照 + 首通 subset 判定）；`ActivityHoldTaichi` 经调研无法用现有战报实现（charStats 无地块/坐标，晦明之印是关卡 tile） |
+| 活动/沙盒/联机（`Act*` / `Activity*`） | 76 | 28 | `ActMultiV3StageStar` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 第一百三十四切片已实现「需事件」P1 的 10 模板 18 枚（战报 `enemyStats`/`extraBattleInfo`/`totalHeal` + `dnExt` 累计键）；活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算。第一百三十八切片实现 `ActVecBreakV2PassStageWithBuff` 1 枚（开战 `activatedBuff` 快照 + 首通 subset 判定）；`ActivityHoldTaichi` 经调研无法用现有战报实现（charStats 无地块/坐标，晦明之印是关卡 tile） |
 | 肉鸽/沙盒（`Rlv2*` / `Sbv2*` / `Sbv3*`） | 89 | 53 | `Rlv2EndingWithModeGrade` 10、`Rlv2EndingCollect` 6、`Rlv2PassZone` 6、`Rlv2Recruit` 6 … | **阻塞**：rlv2（37 端）/roguelike 端点未实现，存档里没有本仓写入的分区；先用官服档对拍收益低（本仓玩家不会有进度） |
 | `Template` 为空（集齐章） | 0 | 17 | — | **已完成（第一百二十一 切片）**：这 80 枚与内容包 `PreMedalIdList` 非空集合 1:1 重合（不是活动映射）；官方在前置章全部达成事件时结算（fts 与最后前置章 fts 逐秒相等，17/17），登录不回溯（`stage_complete_02` 至今 fts=-1） |
 | 单场战斗统计（`PassStageWith*` / `PassStoryStageSome`） | 6 | 2 | `PassStageWithReedResidue` 3、`PassStageWithDeadInLess` 2、`PassStageWithoutBossShield` 1 | 第一百一十九切片已实现 **39/45 枚（14 模板）**；剩余 3 模板 6 枚跳过——参考实现是占位、无战报统计键 wire 证据（DeadInLess 真实档已达成 2 枚保持原状） |
@@ -49,6 +51,8 @@
 10. ~~活动/沙盒 P2 三模板 6 枚~~ **已完成（第一百三十五切片）**：`ActivityFinishCharCardTask`（ring.state==3 计数）、`GainCarAccessories`（清单与 `car.accessories` 求交）、`ActVecBreakV2PassStageBeforeTime`（清单关数 + 截止时间门控）；活动族 91 → 83 枚，未支持 232 → **226 枚 / 100 模板**。剩余 P2：`ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff`（调研中）。
 11. ~~危机合约 `*UseAssist` 17 枚~~ **已完成（第一百三十七切片）**：危机 battleStart 从 raw body 读 `assistFriend`（契约未声明该继承字段），V1 pending 即可计数、V2 仅 3 星计数，dnExt 计数器按 `模板|赛季` 分桶；真实档 17 枚零差异。`CrisisTempClearSome` 12 枚同轮专调判定「无数据源、不做」。
 12. ~~`ActVecBreakV2PassStageWithBuff` 1 枚~~ **已完成（第一百三十八切片）**：`offense_start` 快照 `activatedBuff ∩ BattleBuffDict` 写 dnExt，首次 3 星落逐关快照，勋章引擎逐关判 subset；`ActivityHoldTaichi` 判定「不可用现有战报实现」（无坐标/地块），保持跳过。
+
+13. ~~成长静态族 3 模板 15 枚~~ **已完成（第一百四十三切片）**：`CharSkillCount` 7（数技能等级 ≥7 的干员）、`CharEvolvePhase` 2（按 charId 判精英 2）、`GainSixStarGroupPoint` 6（读 `dungeon.sixStar.groups.<group>.point`）；纯回算、零事件，真实档 134 人锚点对拍。下一批见 `docs/research/medal-batch3-feasibility.md`：rlv2 静态族 28 枚（需先实现 rlv2 端点）、沙盒族需补 `sandboxPerm`。
 
 ## 4. 复核命令（可重跑）
 

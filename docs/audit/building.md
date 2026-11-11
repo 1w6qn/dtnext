@@ -5,12 +5,12 @@
 
 ## 摘要
 
-- 结论：**OK 47 / WEAK 10 / DEV 8 / BUG 0 / MISSING 2**（67 条全覆盖）
+- 结论：**OK 50 / WEAK 10 / DEV 5 / BUG 0 / MISSING 2**（67 条全覆盖；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空）。
 - 总体判断：结算、排班、线索收发、留言板、主题/背景/语音、专精、购买无人机等主干语义与数据/参考实现一致；问题集中在**效率公式的硬编码、房间容量与配方解锁校验缺失、助战报告空壳、家具分解副产物缺失、跨玩家线索投递缺失**。
 - TOP 5 需要修：
   1. /building/assignChar（及 batchChangeWorkChar/useOnePresetQueue/sync 展示）——基础效率固定 +0.03/+0.05，应按「在岗人数 × 内容包 BasicSpeedBuff」；数据 Manufact/Trading=0.01、Hire/Meeting/Training/Power=0.05。
   2. /building/getAssistReport——恒返回 4 个空报告（manufacture/trading 空、favor 空数组），应回填真实助战产出。
-  3. /building/workshopDecomposition——完全未用 FurnitureData.ProcessedByProductPercentage/ProcessedByProductGroup，分解无副产物。
+  3. ~~/building/workshopDecomposition——未用 FurnitureData.ProcessedByProductPercentage/ProcessedByProductGroup~~ 第一百四十二切片已实现（官方 2.7.71 数据全 0/空 ⇒ 现网不产副产物，换包自动生效）。
   4. /building/changeManufactureSolution——未校验 ManufactFormula.RequireRooms/RequireStages，任何配方可排产。
   5. /building/buildRoom——未校验 Rooms[].MaxCount（同房型可无限建），且未把相位 OutputCapacity 写回 room.capacity（制造站显示/上限偏差）。
 
@@ -26,7 +26,7 @@
 | /building/changeBGM | building_data.MusicData.MusicDatas | crates/dtnext-rules/src/settings.rs:4-8 | OK | 校验 music_id 存在，写 building.music.selected/inUse |
 | /building/changeManufactureSolution | building_data.ManufactFormulas[].RequireRooms/RequireStages/CostPoint/Weight | crates/dtnext-rules/src/manufacture.rs:34-44, 200-330 | DEV | 只解析 5 个字段，解锁校验与权重未用；见细节 |
 | /building/settleManufacture | ManufactInputCapacity=99、CostPoint、FormulaId | manufacture.rs:223-330 | OK | 产出与库存钳制（99）正确；无 room.capacity 写回（归入 buildRoom） |
-| /building/accelerateSolution | building_data.ManufactReduceTimeUnit=180 | manufacture.rs:563 | DEV | 硬编码 180.0*speed/架，数值当前等价但未读数据；贸易侧同理应读 TradingReduceTimeUnit |
+| /building/accelerateSolution | building_data.ManufactReduceTimeUnit=180 | manufacture.rs:33-39,563-614；trading.rs:83-94 | OK | 第一百四十二切片复核：第八十九切片起 `manufact_reduce_time_unit` 读内容包（缺省 180），活路径 shard/lib.rs:5301-5305 与 WAL 重放 :14268-14278 同源；贸易侧读 `TradingReduceTimeUnit`。原判「硬编码 180.0」是陈旧结论（数值恰为 180，行为不可区分） |
 | /building/settleSale | ShopFormulas/GoldItems[3003]=500、订单周期 | crates/dtnext-rules/src/trading.rs:440-620 | OK | 结算/发材料/扣库存语义与参考一致；扣 delivery 不钳制库存（参考同，见 WEAK） |
 | /building/deliveryOrder | TradingData.Phases[].OrderLimit=6/8/10 | trading.rs:560-640 | OK | 订单交付写 4001 赤金碎片，数量=count×500 |
 | /building/deliveryBatchOrder | 同上 | trading.rs:640-700 | OK | 响应含 delivered 列表 + delta |
@@ -46,9 +46,9 @@
 | /building/setBuildingAssist | 助战槽位语义 | settings.rs set_building_assist | OK | 校验 charInstId 存在，-1 允许清空 |
 | /building/setPrivateDormOwner | 私有宿舍一干员一宿舍不变量 | housing.rs:1-13 | OK | 同步维护 privateRooms/owners，槽位不存在拒绝 |
 | /building/workshopSynthesis | WorkshopFormulas 68 条、ExtraOutcomeRate/Group | crates/dtnext-rules/src/workshop_synth.rs（59044 B） | DEV | 68 配方与概率/保底已实现；仍缺资源点生产端（约 50 条技能）、&bd 倍率族、任务事件 |
-| /building/workshopDecomposition | FurnitureData.ProcessedByProductPercentage/Group | crates/dtnext-rules/src/furniture.rs:155-198 | DEV | 只发主产物，未用副产物概率/组；见细节 |
+| /building/workshopDecomposition | FurnitureData.ProcessedByProductPercentage/Group | crates/dtnext-rules/src/furniture.rs:216-340 | OK | 第一百四十二切片：按整数百分比 + Weight 加权池出副产物，种子来自 `dnExt.building.decomposeSeq`（活路径/WAL 重放同序）；官方 2.7.71 数据全 0/空 ⇒ 现网不产副产物、不建 dnExt，换包后自动生效 |
 | /building/getClueBox | clue_data.InventoryLimit=10 | crates/dtnext-rules/src/clue.rs:300+ | OK | 返回线索箱；契约 response_layout 写 clue_box，实际响应体字段名 box（generated.rs:7613-7618），客户端按 box 解析更可能，待核对 |
-| /building/getDailyClue | MeetingData.Phases[].GatheringSpeed/FriendSlotInc、BasicSpeedBuff=0.05 | clue.rs:400+、room_speed.rs:28 | DEV | 固定日产 1 条，未按会客室搜集速度/好友位；见细节 |
+| /building/getDailyClue | MeetingData.Phases[].GatheringSpeed/FriendSlotInc、BasicSpeedBuff=0.05 | clue.rs:400+、room_speed.rs:28 | OK | 第九十一切片（8140593）已按会客室搜集速度/好友位/日界产出；原 DEV 判定为陈旧（第一百四十一切片复核改判） |
 | /building/getMeetingroomReward | 参考 meeting.ts:622（一次清零） | clue.rs:500+ | WEAK | 一次发放并清零，与参考一致；官方信用公式 CreditFormula 字典为空（包内 len=0），数值只能写死 |
 | /building/putClueToTheBoard | 线索板 7 派系 | clue.rs:300-420 | OK | 放板/自动放板语义与参考一致 |
 | /building/putClueToTheBoardAuto | 同上 | clue.rs:420-470 | OK | 自动按派系补板 |
@@ -124,24 +124,22 @@
 - 后果：低级制造站可排需要高级房间/未解锁关卡的配方，产出节奏与官服不同。
 - 修法：加载配方时保留 RequireRooms/RequireStages；changeManufactureSolution/settleManufacture 选配方时校验房间类型与等级满足 RequireRooms（RequireStages 的精确含义待证，可先按「关卡已通关」保守校验或放行并记录）；顺手把 Weight 用于默认配方选择。
 
-### DEV-4 已修（第八十九切片）
-- `manufacture::manufact_reduce_time_unit` 读 `building_data.ManufactReduceTimeUnit`（180），
-  `accelerate_solution*` 新增参数，活路径与 WAL 重放同源；贸易侧原先已读 `TradingReduceTimeUnit`，语义不变。
-- 验证：cost=1 前进 320.4 点（180×1.78），与既有公式一致。
-### DEV-4 /building/accelerateSolution 与 /building/accelerateOrder：加速单位硬编码
-- 现状：manufacture.rs:563 per_drone=(180.0*speed)；贸易加速路径同样是 180。
-- 数据：ManufactReduceTimeUnit=180、TradingReduceTimeUnit=180（当前数值等价，属「写死恰好对」）。
-- 修法：从 building_data 根读两个常量替换 180.0，避免换包/换版本后静默偏差；同时把消耗的无人机数量与上限（HumanResourceLimit）校验补齐。
+### DEV-4 已修（第八十九切片；第一百四十二切片复核改判「陈旧判定」）：加速单位
+- `manufacture::manufact_reduce_time_unit` 读内容包 `building_data.ManufactReduceTimeUnit`（缺省 180），`accelerate_solution*` 新增参数，活路径（shard/lib.rs:5301-5305）与 WAL 重放（:14268-14278）同源；贸易侧 `trading.rs:94` 读 `TradingReduceTimeUnit`，语义不变。
+- 验证：cost=1 前进 320.4 点（180×1.78），与既有公式一致；第一百四十二切片再次实测两个字段原始值均为 180。
+- 原审计「manufacture.rs:563 硬编码 180.0」已不成立：数值恰与缺省相同，行为无法区分，故只能静态核对取数来源。
 
 ### DEV-5 /building/workshopSynthesis：资源点生产端与倍率族缺失
 - 现状：crates/dtnext-rules/src/workshop_synth.rs:36 注释列明未实现：资源点生产端（约 50 条技能）、&bd 倍率族、任务事件；68 条 WorkshopFormulas、ExtraOutcomeRate/ExtraOutcomeGroup、ws_bonus、forced drop 已实现。
 - 后果：依赖资源点/&bd 的技能与配方产出偏低或偏高；加工站操作与官服存档对不上。
 - 修法：把资源点消费/生产接到 resource_points.rs 的池子；&bd 条件倍率在结算末尾做二次乘算；任务事件走统一事件总线（与 mission 族对齐）。
 
-### DEV-6 /building/workshopDecomposition：家具分解无副产物（**数据为空，无需改代码**）
-- 现状：furniture.rs:155-198 decompose_furniture 只按主产物（processedProductId/processedProductCount）发放。
-- 数据实测（内容包 2.7.71，`building_data.CustomData.Furnitures` 2918 条）：`ProcessedByProductPercentage` **全部为 0**（histogram `{0: 2918}`）、`ProcessedByProductGroup` **全部为空**（with_group=0）⇒ 本内容包版本没有分解副产物语义。
-- 结论：不实现概率副产物（会变成无数据依据的臆造）；保留字段读取注释，换包后若百分比非 0 再按 `ProcessedByProductGroup → ItemId/ItemCount` 补。参考实现同样只发主产物。
+### DEV-6 已实现（第一百四十二切片）：/building/workshopDecomposition 家具分解副产物
+- 原问题：`furniture.rs` 的 `decompose_furniture` 只按主产物（`processedProductId`/`processedProductCount`）发放，`ProcessedByProductPercentage`/`ProcessedByProductGroup` 从未读取。
+- 数据实测（内容包 2.7.71，`building_data.CustomData.Furnitures` 2918 条）：`ProcessedByProductPercentage` 全部为 0（histogram `{0: 2918}`）、`ProcessedByProductGroup` 全部为空 ⇒ **现网没有分解副产物语义**，真实档不会产生任何副产物。
+- 实现（防御性 + 换包即生效）：`FurnitureInfo` 增 `byproduct_percentage`（clamp 0..=100）与 `byproduct_group`（`ItemId` 必需、`ItemCount`/`Weight` 缺省 1 且 `max(1)`）；成功分解后逐件掷 `pct/100`，命中按 Weight 加权只出组内一件并 `inventory_add`（同 id 合并）。WAL 只记 `{furniId, times}`，随机源 = `dnExt.building.decomposeSeq` 计数器 + FNV-1a(counter, furniId, times) 播种 `SeededRng` ⇒ 活路径与重放同一前置状态、同序同结果，shard 零改动；只有真正掷过随机才推进计数器（官方数据下 dnExt 保持缺席）。
+- 验证：`tmp/s143/probe.mjs` 193 项全绿（真实档 building/inventory 零差异、真实包分解主产物不变、合成索引 12 轮互斥 / 3:1 加权 155:45 / 50% 命中 100/200 / `ItemCount` 与 `times` 形状 / 同序列两次逐字段一致、SIGKILL 重放一致）。
+- 未验证：真实包无非零副产物样本；百分比 0..100 为字段名+整型推断；「逐件掷、每命中一件」为推断口径（参考实现未实现、客户端 IL 方法体损坏）；换包启用副产物后旧 WAL 重放会重掷，上线需版本门控/清 WAL。
 
 ### DEV-7 已修（第九十一切片）：会客室搜集速度与定时产出
 - 原问题：clue.rs 每日线索按固定 1 条产出；room.dailyReward 一旦写入永不清；room_speed.rs 对 MEETING 不投影。

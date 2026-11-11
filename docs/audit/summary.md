@@ -9,14 +9,14 @@
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
 | battle（战斗/关卡/危机/活动） | 76 | 38 | 26 | 4 | 1 | 7 |
-| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 29 | 16 | 9 | 9 | 3 |
-| building（基建 + 4 条跨模块展示） | 67 | 47 | 10 | 8 | 0 | 2 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 30 | 19 | 7 | 8 | 2 |
+| building（基建 + 4 条跨模块展示） | 67 | 50 | 10 | 5 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **169** | **87** | **23** | **15** | **14** |
+| **合计** | **308** | **173** | **90** | **18** | **14** | **13** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -622,6 +622,39 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 结论：忠实实现不可行，且无法从现有端点事件回算。证据见 [mission.md](mission.md) 细节 20：内容包 12 枚只有 `unlockParam=[赛季, "rg1..rg13", "10"]`、无任务条件；官服档 `temporary.challenge.taskList` 只保留最后一天 `dailyTask_N`（rts 与 pointList["8"] 逐秒相等）、12 枚 `fts` 全 -1；2.7.71 客户端已无 V1 协议/UI 入口；Lua/参考实现均无权威实现（DoctorateTs 把 `permanent.normalTask` 当每日任务属错误建模）。
 - 处理：维持跳过；已导入官服档的既有 `val` 由 `fts>0` 冻结，不会回退。
+
+## 四之五十九、第一百四十切片（抽卡井参数复核 + 联动 120 井账本，economy D4/D5）
+
+- 审计面：economy D4`/gacha/getFreeChar` 井参数标 DEV、D5`/gacha/advancedGacha` 联动池标 MISSING。复核后 **D4 改判 OK（陈旧结论）**、**D5 降为 WEAK（主语义已修）**；economy `29/16/9/9/3` → `30/17/8/9/2`。
+- D4 证据：`gacha.rs` 早在 42802c2 起就按内容包 `LimitParam{hasFreeChar,freeCount,limitedCharId}` 判定（11 个 LIMITED 池 `hasFreeChar=true`/`freeCount=300`；老池 `hasFreeChar=false` 但 `limitedCharId` 非空 ⇒ 两字段必须同判），原判「硬编码 300」是文档没跟着代码改。
+- D5 证据：内容包 9 个 LINKAGE 池（老式 6：`guaranteeTarget6Count=120`、命中即收尾；新式 3：`LINKAGE_LOOP6_NEW5`/`loopTarget6Count=120`、命中后 `count` 重置）+ 8 个 ATTAIN 池 `attainRare6Num=1`；官服档铁证 `gacha.linkage[pool][rule].must6Count = 120 - gacha.normal[pool].cnt`（48_0_3 cnt=10/count=110、54_0_1 cnt=61/count=59）⇒ 井按「第 120 抽」而不是「再抽 120 次」。
+- 实现：仅 `gacha.rs`（+277/-3）——`LinkageWell` + `linkage_well/linkage_read/linkage_force_target/finish_linkage/advance_attain_count`；`pull_one` 按 `ordinal=pity.cnt+1` 先强制目标 6★ 再结算，`write_pity` 后推进账本，recorded 回放同套推进；`pool_detail` 透传井参数与兜底文案。shard/net/契约零改动。
+- 验证：`tmp/s140/probe.mjs` 116 断言全绿（真实档 gacha 零差异、119 不强制/120 强制 `char_456_ash`、循环井重置、ATTAIN 上限、getFreeChar 299/300/重复、kill -9 不翻倍）；getPoolDetail 0.52/0.60ms、advancedGacha 0.56/0.71ms。
+- 残留（WEAK）：ATTAIN 只计数不强制定名单；`next5/next5Char/must6Level` 只保留字段；老式池缺账本时 `must6Count` 初始化为 120 而非 `120-cnt`（导入档首抽展示可能差一抽，强制点仍按 ordinal 正确，QA8 记为 S1 非阻塞）。
+
+## 四之六十、第一百四十一切片（商店过期窗口：整体顺移 → 按窗口过滤，economy D3）
+
+- 审计面：`/shop/getHighGoodList`/`getExtraGoodList`/`buyExtraGood` 相关窗口语义。**D3 已修**；`getExtraGoodList` DEV→WEAK、`buyExtraGood` BUG→WEAK（`getHighGoodList` 仍 DEV：缺官方时段数据）；economy `30/17/8/9/2` → `30/19/7/8/2`。
+- 问题：第六十九切片为让夹具商品在冻结时刻可见，把 High/Classic/Extra 的 `goodStartTime`/`goodEndTime` 整体顺移到 now-60..now+90 天 ⇒ 过期商品永久在售、真实上架窗口被抹平。
+- 修法：`shop.rs` 新增 `good_window_open`（`-1`/`0`/缺失 = 无期限，`now==end` 仍开放）与 `retain_open_goods`，High/Classic/Extra 三条列表改为过滤；`shop_buy.rs` 的两条直购路径（普通/Extra）共用同一判定，过期 `result=1` + 空 `items`；删 `shift_expired_windows`/`extra_good_window_open`。
+- 代价（fail-closed）：内容包 63 张表无 `shop_table`，High/Classic/Extra 没有官方清单与周期，只能信夹具窗口字段 ⇒ 冻结时刻 high 19→0、classic 3→0、extra 17→16、low 28→28。宁可少发也不卖过期商品，等补到官方清单再换数据源。
+- 验证：`tmp/s142/probe.mjs` 66 断言全绿（过期不下发、窗口内与静态表逐项一致、两次列表逐字节一致、过期直购拒绝、合法购买扣费发货、`now==end` 边界、kill -9 持久）；high 0.67-0.76/0.90-0.95ms、extra 0.41-0.47/0.56-0.62ms。
+
+## 四之六十一、第一百四十二切片（家具分解副产物实现 + 加速单位复核，building DEV-4/DEV-6）
+
+- 审计面：building DEV-4「加速单位硬编码 180」经复核为**陈旧判定**（第八十九切片起已从内容包取数：`manufacture.rs:33-39`/`trading.rs:94`，活路径与 WAL 重放同源）⇒ 改判 OK；DEV-6「分解只发主产物」本轮**实现** ⇒ 改判 OK。building `47/10/8/0/2` → `50/10/5/0/2`。
+- 数据：内容包 2.7.71 的 `building_data.CustomData.Furnitures` 2918 条中 `ProcessedByProductPercentage` 全为 0、`ProcessedByProductGroup` 全为空 ⇒ 现网没有分解副产物语义；实现属「防御性 + 换包即生效」。
+- 实现：`furniture.rs`（+135/-2）——`FurnitureInfo` 增 `byproduct_percentage`（clamp 0..=100）/`byproduct_group`（`ItemId` 必需、`ItemCount`/`Weight` 缺省 1）；`decompose_furniture` 成功后逐件掷 `pct/100`，命中按 Weight 加权只出组内一件并入包（同 id 合并）。随机源 = `dnExt.building.decomposeSeq` + FNV-1a(counter, furniId, times) 播种 `SeededRng`，活/重放同一前置状态 ⇒ 同序同结果，shard 零改动；官方数据下不建 dnExt。
+- 验证：`tmp/s143/probe.mjs` 193 断言全绿（真实档 building/inventory 零差异 + 无 dnExt；制造加速边界/满仓/无人机不足；制造与贸易隔离；真实包分解 + SIGKILL 重放一致；合成索引互斥/3:1 加权/50% 命中/`ItemCount`/确定性）；syncData 23-40ms。
+- 未验证：真实包无非零副产物样本；百分比 0..100 为推断；「逐件掷、每命中一件」为推断口径；换包启用后旧 WAL 重放会重掷（上线需版本门控/清 WAL）。
+
+## 四之六十二、第一百四十三切片（成长静态族勋章 3 模板 15 枚）
+
+- 审计面：medal 判定不变（mission 面仍 8/0/0/0/0）；本切片补勋章引擎模板覆盖，依据 `docs/research/medal-batch3-feasibility.md` A 档第一批（纯回算、零事件、零新增落盘）。
+- 模板：`CharSkillCount` 7 枚（数 `mainSkillLvl>=param[1]` 的干员数，参数 `[目标人数, 7]`）、`CharEvolvePhase` 2 枚（持有 `char_4195_radian`/`char_4230_mcnist` 且 `evolvePhase>=2`）、`GainSixStarGroupPoint` 6 枚（读 `dungeon.sixStar.groups.<group>.point`，参数 `[main_15/16/17, 7 或 15]`）。
+- 对拍锚点：真实档 `troop.chars` 317 人、`mainSkillLvl>=7` 恰 134，与官服 `medal_growth_skill_06` 的 `val=[[134,200]]` 精确吻合 ⇒ 官服写「达成时进度值」且不夹目标，与引擎既有框架一致。
+- 验证：`tmp/s144/probe.mjs` 54 断言全绿（真实档 1190 枚零差异 + 5 枚已达成冻结；删条目重建 5 枚 `[[134,1..100]]`；全员 7 级点亮 06/07；进化 E1/E2 与 sixStar point 7/15 分界；kill -9 稳定）；syncData p50 22ms/p95 36ms。
+- 覆盖：引擎模板 77 → **80**、覆盖 1471 → **1486 枚（88.5%）**、未支持 208 → **193 枚 / 94 模板**。
 
 ## 五、未覆盖路由
 

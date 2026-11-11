@@ -6660,3 +6660,39 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **快照要和白名单求交**：存档里 `activatedBuff` 混着 `defend_finish` 写进去的 stageId，直接当 rune 计数会造出假元素。
 4. **同一模板族的口径可能不同**：V1 没有战报、只能「有 pending 即计数」，V2 有战报星级、必须 3 星；两者写在同一段代码里会互相带错。
 5. **两侧探针都要自清 case 目录**：137 的 171 条断言里有 12 条读真实档，若 case 目录复用上一轮生成的 `state.redb`，真实档断言会被污染成假通过。
+
+## 第一百四十 / 一百四十一 / 一百四十三 切片（2026-11，抽卡井 / 商店窗口 / 成长勋章）
+
+### 动机与数据
+
+| 切片 | 原判定 | 权威证据 |
+| --- | --- | --- |
+| 140 联动 120 井 | economy D5 MISSING；D4 记「井参数硬编码」 | 内容包 9 个 LINKAGE 池（老式 `guaranteeTarget6Count=120` 6 个 + 新式 `loopTarget6Count=120` 3 个）、8 个 ATTAIN 池 `attainRare6Num=1`；官服档 `must6Count = 120 - gacha.normal[pool].cnt` 逐池吻合；客户端 `RecruitGachaRule3601` / `RecruitGachaRuleLinkAgeLoop` / `RecruitGachaAttainRare6` |
+| 141 商店窗口 | economy D3 DEV | 第六十九切片把过期窗口整体顺移到 now±N 天；内容包 63 张表无 `shop_table`，High/Classic/Extra 无官方清单与周期 |
+| 143 成长勋章 | 未支持模板 | `medal_table.MedalList` 的 `CharSkillCount` 7 / `CharEvolvePhase` 2 / `GainSixStarGroupPoint` 6；真实档 `mainSkillLvl>=7` 恰 134 与官服 `val=[[134,200]]` 吻合 |
+
+### 实现
+
+| 文件 | 改动 |
+| --- | --- |
+| `crates/dtnext-rules/src/gacha.rs` | `LinkageWell` + `linkage_well`/`linkage_read`/`linkage_force_target`/`finish_linkage`/`advance_attain_count`；`pull_one` 按 `ordinal=pity.cnt+1` 强制目标 6★ 并推进 `gacha.linkage`/`gacha.attain`；`ensure_pool_rule_detail` 兜底详情文案 |
+| `crates/dtnext-rules/src/shop.rs` / `shop_buy.rs` | 新增 `good_window_open`（三态 + `now==end` 开放）与 `retain_open_goods`，列表改为过滤；两条直购路径共用；删 `shift_expired_windows` / `extra_good_window_open` |
+| `crates/dtnext-rules/src/medal_progress.rs` | `evaluate_progress` 三个分支：数技能等级 / 按 charId 判精英 2 / 读 `dungeon.sixStar.groups.<group>.point` |
+
+### 验证
+
+| 组 | 断言 | 覆盖 |
+| --- | --- | --- |
+| 140 | 116 | 真实档 gacha 全量零差异；119 不强制 / 120 强制 `char_456_ash`；循环井 `count` 重置；ATTAIN 上限；`getFreeChar` 299 拒 / 300 发 / 重复拒；kill -9 不翻倍 |
+| 141 | 66 | 过期不下发；窗口内与静态表逐项一致；两次列表逐字节一致；过期直购拒绝；合法购买扣费发货；`now==end` 边界；kill -9 持久 |
+| 143 | 54 | 真实档 1190 枚零差异；删条目重建 `[[134,1..100]]`；全员 7 级点亮 06/07；进化 E1/E2 分界；`sixStar` point 7/15 分界；kill -9 稳定 |
+
+延迟（n=40）：getPoolDetail p50 0.52 / p95 0.60 ms；advancedGacha p50 0.56 / p95 0.71 ms；`getHighGoodList` p50 0.67-0.76 / p95 0.90-0.95 ms；`getExtraGoodList` p50 0.41-0.47 / p95 0.56-0.62 ms；`syncData` p50 22 / p95 36 ms。
+
+### 教训
+
+1. **审计结论也会过期**：D4 早在 42802c2 就数据化了，文档没跟着改，接着按「硬编码」去修会白改一遍。修前先 `grep` 代码确认真实现状。
+2. **「整体顺移窗口」是用假数据掩盖缺数据**：它让过期商品永远在售，还抹平了真实上架窗口；正确做法是 fail-closed（数据缺失就不下发），并把数据缺口写进文档。
+3. **井是按「第 N 抽」而不是「再抽 N 次」**：官服 `must6Count = 120 - cnt` 是展示用的剩余数，判定必须用 `ordinal`，否则中途导入存档会偏一抽。
+4. **回放路径必须和 live 走同一段账本推进**：`pull_one` 的 recorded 分支跳过随机但保留 `write_pity`/`advance_attain_count`/`finish_linkage`，才能保证 kill -9 重放不翻倍也不丢井。
+5. **真实档「零差异」对 `fts>0` 的章是弱检查**：143 的 5 枚已达成章直接跳过回算，真正暴露计算问题的是「删条目重建」和「全员 7 级」两个合成用例。

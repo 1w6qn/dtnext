@@ -1627,6 +1627,36 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 实现：`recruit.rs` 新增 `MAX_RECRUIT_SLOTS=4`、`RECRUIT_UNLOCK_STAGE="main_00-02"`、`RECRUIT_SLOT_HIRE_LEVEL=[2,3]` 与 `hire_room_level`（取 `building.roomSlots` 中 `roomId=="HIRE"` 的最高 `level`）；live 路径校验越界 → 400、0/1 槽要求 `dungeon.stages[main_00-02].state>=2`、2/3 槽要求办公室等级，原有「槽位必须连续」保留。WAL 重放路径（`tags` 携带记录值）跳过新校验——重放时建筑等级与关卡状态可能已与记录时刻不同，校验会误伤重放。
 >
 > 验证 78 项断言：真实档四槽全可买；0-2 未通关、无办公室、越界、乱序、负数/缺字段全部拒绝；办公室 2/3 级逐级放开；kill -9 重放与快照模式保持；延迟 p50 0.72ms。
+> **第一百四十切片（抽卡井参数复核 + 联动 120 井账本）
+>
+> economy D4「`getFreeChar` 井参数写死」经复核是**陈旧结论**——42802c2 起已由内容包 `LimitParam` 数据化（11 个 LIMITED 池 `hasFreeChar=true`/`freeCount=300`；老池 `hasFreeChar=false` 但 `limitedCharId` 非空，两个字段要同判），本轮只用探针把语义钉住、不改代码。真正缺的是 D5：联动池 120 井。
+>
+> 数据给出三种井：老式 `guaranteeTarget6Count=120`（6 池，命中即收尾）、新式 `loopTarget6Count=120`（3 池，命中后 `count` 重置、可反复）、ATTAIN 族 `attainRare6Num=1`（8 池，只计数）。官服档铁证是 `must6Count = 120 - gacha.normal[pool].cnt`，说明井是「第 120 抽必出目标」而不是「再抽 120 次」。实现集中在 `gacha.rs`：`pull_one` 先算 `ordinal=pity.cnt+1`，到点强制目标 6★，抽后推进 `gacha.linkage`/`gacha.attain` 账本，recorded 回放复用同一函数；`pool_detail` 透传井参数。shard/net/契约零改动。
+>
+> 验证 116 项断言：真实档 gacha 全量零差异、119/120/121 抽边界、循环井重置、ATTAIN 上限、getFreeChar 门槛、kill -9 不翻倍；getPoolDetail 0.52ms / advancedGacha 0.56ms。
+>
+> **第一百四十一切片（商店过期窗口：整体顺移 → 按窗口过滤）
+>
+> 第六十九切片为了让夹具商品在冻结时刻可见，把 High/Classic/Extra 的 `goodStartTime`/`goodEndTime` 整体顺移到 now 附近——这在语义上是伪造有效期：过期商品永远可买、真实上架窗口被抹平。改为按商品自身窗口过滤（`-1`/`0`/缺失 = 无期限，`now==end` 仍开放），列表与两条直购路径共用同一判定。
+>
+> 代价是 fail-closed：内容包没有 `shop_table`，High/Classic/Extra 没有官方商品清单与周期，只能信夹具里的窗口字段 ⇒ 冻结时刻高级区与资质凭证区为空（high 19→0、classic 3→0、extra 17→16）。这是「宁可少发也不卖过期商品」的取舍，等补到官方清单再换数据源。
+>
+> 验证 66 项断言：过期不下发、窗口内与静态表逐项一致、两次列表逐字节一致、过期直购拒绝、合法购买扣费发货、`now==end` 边界、kill -9 持久；high 0.67ms / extra 0.41ms。
+>
+> **第一百四十二切片（家具分解副产物 + 加速单位复核）
+>
+> DEV-4「加速单位硬编码」是陈旧判定：第八十九切片起 `manufacture.rs:33-39` 就按内容包 `ManufactReduceTimeUnit` 取数，`trading.rs:94` 同理，活路径与 WAL 重放同源。真正缺的是 DEV-6：`ProcessedByProductPercentage`/`ProcessedByProductGroup` 从未使用。
+>
+> 内容包 2.7.71 的 2918 条家具里两个字段全 0/全空 ⇒ 现网没有副产物语义。实现仍按数据补齐（百分比 clamp 0..100、加权池 `ItemCount`/`Weight` 缺省 1），并解决随机性持久化：WAL 只记 `{furniId, times}`，随机源改为 `dnExt.building.decomposeSeq` 计数器 + `(counter, furniId, times)` 哈希播种，活路径与重放同一前置状态 ⇒ 同序同结果，shard 零改动。官方数据下永不进随机分支、不建 dnExt。
+>
+> 验证 193 项断言：真实档 building/inventory 零差异、真实包分解主产物不变、合成索引覆盖互斥/加权/概率/`ItemCount`/确定性、SIGKILL 重放一致；syncData 23-40ms、accelerateSolution 1ms。
+>
+> **第一百四十三切片（成长静态族勋章 3 模板 15 枚）
+>
+> `docs/research/medal-batch3-feasibility.md` 的 A 档头一批：`CharSkillCount` 7 枚（数技能等级 ≥7 的干员）、`CharEvolvePhase` 2 枚（持有指定干员并达到精英 2）、`GainSixStarGroupPoint` 6 枚（读 `dungeon.sixStar.groups.<group>.point`）。共同点是纯回算、零事件。
+>
+> 真实档给了很强的对拍锚点：`troop.chars` 317 人里 `mainSkillLvl>=7` 恰 134，与官服 `medal_growth_skill_06` 的 `val=[[134,200]]` 精确吻合——说明官服写的是「达成时的进度值」且不夹目标，与引擎既有框架一致。验证 54 项断言：真实档 1190 枚零差异、删条目重建 5 枚 `[[134,1..100]]`、全员 7 级点亮 06/07、进化 E1/E2 分界、sixStar point 7/15 分界、kill -9 稳定；syncData 22ms。
+
 >> **第一百三十六切片（vector-break changeBuffList 校验对象修正：关卡 id → 战备 rune id）
 >
 > 参与 P2 勋章调研时发现的真错：`change_buff` 用 `stage_table` 校验 `buffList` 的每个元素，而客户端的 `activatedBuff` 存的是战备 rune id——`VecBreakV2SquadBuffItemModel` 拿到列表后按 `activity_table.TypeActVecBreakV2Data[<season>].BattleBuffDict` 反查展示，`changeBuffList` 就是写这份列表的端点。也就是说旧实现会把客户端的所有合法请求 400 掉，端点实际不可用。
