@@ -656,6 +656,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s144/probe.mjs` 54 断言全绿（真实档 1190 枚零差异 + 5 枚已达成冻结；删条目重建 5 枚 `[[134,1..100]]`；全员 7 级点亮 06/07；进化 E1/E2 与 sixStar point 7/15 分界；kill -9 稳定）；syncData p50 22ms/p95 36ms。
 - 覆盖：引擎模板 77 → **80**、覆盖 1471 → **1486 枚（88.5%）**、未支持 208 → **193 枚 / 94 模板**。
 
+## 四之六十三、第一百四十四切片（集成战略静态族勋章 5 模板 28 枚）
+
+- 审计面：medal 判定不变（mission 面仍 8/0/0/0/0）；本切片补勋章引擎模板覆盖，依据 `docs/research/medal-batch3-feasibility.md` A 档 TOP5 第 2 项（只读 `rlv2.outer` 现存分区、零事件、零新增落盘）。
+- 模板：`Rlv2PassNode` 4（`record.stageCnt` 合计）、`Rlv2EndingCollect` 6（NORMAL+MONTH_TEAM 结局去重并集）、`Rlv2CollectRelic` 6（`collect.relic` state==2 计数）、`Rlv2GetTeamReward` 6（`monthTeam.reward` 键数）、`Rlv2BpLevel` 6（`bp.point` 经 `roguelike_topic_table.Milestones[].tokenNum` 阈值换算等级）。
+- 对拍锚点：rogue_1..4 `bp.reward` 键数 155/170/155/140 与换算等级逐枚相等（`point`=55000/61000/55000/49000）；真实档 20 枚已达成冻结、rogue_5/6 八枚无数据不建。
+- 验证：`tmp/s144/probe.mjs` 99 断言全绿（真实档勋章分区逐字节不变、零进度不建、五模板半程/达标分界、既有条目只更新 val、SIGKILL 持久、无奖励组不推）；syncData p50 18-21ms/p95 21-26ms（三次 fresh 复跑）。
+- 覆盖：引擎模板 80 → **85**、覆盖 1486 → **1514 枚（90.2%）**、未支持 193 → **165 枚 / 89 模板**。
+
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**
