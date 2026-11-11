@@ -9,14 +9,14 @@
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
 | battle（战斗/关卡/危机/活动） | 76 | 38 | 26 | 4 | 1 | 7 |
-| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 30 | 19 | 7 | 8 | 2 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 32 | 22 | 7 | 3 | 2 |
 | building（基建 + 4 条跨模块展示） | 67 | 50 | 10 | 5 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **173** | **90** | **18** | **14** | **13** |
+| **合计** | **308** | **175** | **93** | **18** | **9** | **13** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -704,6 +704,24 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 修法：`crates/dtnext-rules/src/crisis.rs::v2_confirm_missions`（+7/−2）——`CRISIS_V2_COIN_TYPE` bundle 只累加 `coin`、不进 `others`；响应组装保持单条聚合币（多笔币合成一条 600）；`store_crisis_v2` 改 `claimed` 门控（无节点迁移不写回、不产生 delta）。`shard/lib.rs`、WAL 格式、契约均未改。
 - 验证：`tmp/s149/probe.mjs` **106 断言全绿**（F 30 / N 11 / M 23 / O 28 / K 14；Lead 独立 fresh 复跑 106/0）——单币响应 300 且 `shop.coin` +300、`inventory` 无假币、响应 == 状态增量、状态差异恰 5 路径、二次调用幂等；两笔 300 聚合单条 600；真实档空调用 `rewards=[]`/delta 空/逐字节零差异；`getInfo`/`getSnapshot`/`getGoodList`/`buyGood` 回归；kill -9 WAL 重放不双发；PERF syncData p50 31.8ms / p95 33.2ms。
 - 判定计数不变（battle 38/26/4/1/7）；教训：同一份奖励「记档」与「发放」必须二选一，两个通道都写就是双发；「无变化」的写回也要门控，否则 `ensure_*` 的缺省键会伪造 delta。
+## 四之六十九、第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES）
+
+- 审计面：economy 面「B1 限购/购买记录永不重置」——`/shop/buyLowGood`、`/shop/buyHighGood`、`/shop/buyClassicGood`、`/shop/buyExtraGood`、`/shop/buyEPGSGood`、`/shop/buyRepGood` 6 行判定重审。
+- 权威依据（PRTS 采购中心/凭证交易所原文）：LS 每月 1 日 4:00 清空购买记录并重置库存；HS 的寻访/中坚凭证、加急许可、模组数据块每月 1 日 4:00 刷新；CLASSIC 的中坚凭证每月 4:00 清除；ES 的模组数据块每月月初重置 4 次；EPGS 无限库存（`avail=-1`）；REP 按活动批次。
+- 数据源：内容包 63 张表无 `shop_table`，`shop_client_table` 14 容器与 `item_table.ShopRelateInfoList` 只有开售排期，**没有任何限购周期字段** ⇒ 只能全局规则 + goodId 前缀族实现，无法逐商品数据化。
+- 修法：`shop_buy.rs` 新增 `ls_shop_month`（`lggShdShopnumber<N>` 反推月份）、`reset_es_month_purchases`（只清 `ES_xShdShopMonth*`）、重写 `refresh_monthly_shop`（`dnExt.shop.lsResetMonth` 基线；同月/回拨 no-op；基线缺失时同月只记基线、落后才清、无法反推保守不清；跨月清 LS.info / HS.info+progressInfo / CLASSIC.progressInfo / ES 月度条目）；`buy_store_good` 触发点扩到 Extra。
+- 判定变化：buyLowGood BUG→**OK**、buyEPGSGood BUG→**OK**（旧判定前提有误：无限库存本就不需轮转）、buyHighGood BUG→**WEAK**（合同/信物/T4 按月近似）、buyClassicGood BUG→**WEAK**（仅 progressInfo 有官方周期）、buyRepGood BUG→**WEAK**（批次无数据源）；buyExtraGood 保持 WEAK（补 ES 月度清理说明）。
+- 计数：economy `30/19/7/8/2` → **32/22/7/3/2**；总览合计 **308 = 175/93/18/9/13**（BUG−5、WEAK+3、OK+2）。
+- 验证：`tmp/s150/probe.mjs` 241 断言全绿（真实档同月首同步逐字节不变、跨月按官方重置、04:00 前后 1s 边界、回拨 no-op、kill -9 重放不翻倍）。
+- 未验证/取舍：首次见存档的月份反推是启发式（`curShopId` 长期不活跃的导入档可能落后 → 误清 ES 当月记录的边缘风险）；HS 合同/信物/T4 精确刷新依赖卡池数据（未接）；ES 信物与 REP 批次无批次表不做。
+## 四之七十、性能优化轮（building/sync 结算与编码快路径）
+
+- 性质：非审计切片（无路由判定变化），只记录「性能优化如何验证不改变语义」的方法，审计计数不变：**308 = 175/93/18/9/13**。
+- 动机与剖面：`/building/sync` 每玩家每秒下发完整 building（body 192,103B / gzip 29,502B），服务端约 956µs/请求（tick 310 + encode 357 + gzip 289）；热点是 `accrue_trading`（131µs，整对象克隆/重建）与 JSON 编码。
+- 改动：trading 标量快路径 + `array_len`、`write_i64` 两位 LUT、对象编码前缀缓存、`encoded_eq` 的 Int/Float 等值判定——全部为输出等价变换；不上新端点、不改契约、不新增依赖。
+- 撤掉的两项：值归一 `Val::Int`（改变 `get_i64` 语义，QA10 复现会客室 speed 220→160）、整值浮点写整数文本（1344 处 wire 字面量漂移，逐字节回归门失效）。
+- 验证：frozen 响应逐字节等价 4/4 PASS（干净 HEAD vs 定稿）；realtime 交错 B/A/A/B 服务端 CPU/请求 723.6µs → 604.2µs（−16.5%，两对同向），syncData p99 −21%，真实时钟 buildingSync gzip p50 −11.7%；failed 全 0。
+- 方法论教训：frozen 口径下 BodyCache 命中使优化不在关键路径（测不出收益）；凡改 wire 字节或状态值类型的「优化」都必须单独裁决，等价性用响应逐字节相同来证明。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

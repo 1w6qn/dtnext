@@ -1680,6 +1680,20 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 同轮还修掉一个隐性的副作用：`store_crisis_v2` 原来无条件写回，`ensure_crisis_v2_root` 会补齐 `currentSeason` 等缺省键，导致对真实档的空调用也产生 delta。改成 `claimed` 门控后，「没有节点迁移」的调用真正零副作用。WAL 格式与 shard 接线未动——重放复用同一个函数，所以修复自动覆盖重放路径（kill -9 后 `shop.coin` 不翻倍）。
 >
 > 验证 106 断言：单币/多币/仅币三条路径、响应与状态增量一致、无假币残留、真实档空调用逐字节零差异、四个相邻端点回归、SIGKILL 重放幂等。
+> **第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES，真实档首同步不再误清购买历史）
+>
+> economy 审计 B1「限购/购买记录永不重置」是玩家可见的经济缺陷：资质凭证区官方每月 1 日 4:00 清空购买记录并重置库存，而我们全仓没有任何轮转，玩家首月买满后永久不可再买。本轮按 PRTS 原文取到四个凭证区的官方周期（LS 每月全清；HS 的寻访/中坚凭证、加急许可、模组数据块每月 4:00 刷新；CLASSIC 的中坚凭证每月 4:00 清除；ES 的模组数据块每月月初重置 4 次），内容包与 `shop_client_table` 都没有「限购周期/重置时刻」字段，所以实现只能是「全局规则 + goodId 前缀族」，而不是逐商品数据化。
+>
+> 轮转做成惰性、幂等、重放一致：存档里记 `dnExt.shop.lsResetMonth`，同月与时钟回拨都不动档；**基线缺失时先按 `shop.LS.curShopId` 反推存档月份**——同月只记基线、能证明落后才清、无法反推就保守不清。这一条是旧实现的真 bug：无月键时无条件清 `shop.LS.info`，导入真实档首同步就会丢 14 条购买历史。跨月清理只清官方有周期的那几块（LS.info、HS.info+progressInfo、CLASSIC.progressInfo、ES 的 `ES_xShdShopMonth*` 条目），常驻/批次商品（REP、ES 信物）无数据源不做，宁可少清不发明语义。
+>
+> 验证 241 断言：真实档同月首同步逐字节不变、跨月按官方重置、04:00 前后 1 秒边界、回拨 no-op、kill -9 重放不翻倍；另分清「数据源缺失」（无法数据化）与「实现偷懒」（有数据没读）两类结论，后者不该记在 B1 名下。
+> **性能优化轮（building/sync 的结算与编码快路径，响应逐字节等价）
+>
+> `/building/sync` 是每玩家每秒一次的端点，客户端必须拿到完整 building 才能渲染倒计时，所以「少发」不是选项，只能在每秒都跑的结算与编码里省。带 PROF 打点实测服务端约 956µs/请求（tick 310 + encode 357 + gzip 289），gzip 已是最优实现，热点落在 `accrue_trading`（每间贸易站整对象克隆/重建，131µs）与 JSON 编码。
+>
+> 保留的改动都是**输出等价变换**：trading 走标量叶子快路径（只有真要生成订单才回落对象级逻辑）、`array_len` 扫原始字节、`write_i64` 两位 LUT、对象编码前缀缓存、`encoded_eq` 的 Int/Float 等价判定。撤掉了两项「看起来更划算」的：整值浮点归一成整数叶子（会让 `get_i64` 从 `None` 变 `Some`，QA10 用它复现了会客室 speed 220→160 的语义回归）、整值浮点写整数文本（1344 处 wire 字面量漂移，语义等价但让逐字节回归门失效）。
+>
+> 验证用「干净 HEAD vs 定稿」双口径：frozen 响应逐字节等价 4/4 PASS；realtime 交错 B/A/A/B 的服务端 CPU/请求 723.6µs → 604.2µs（−16.5%，两对同向），syncData p99 −21%，真实时钟 buildingSync gzip p50 −11.7%。frozen 口径下 BodyCache 命中直接返回缓存字节，对本轮优化不敏感——这既是测量方法问题，也是「先想清楚优化在不在关键路径上」的问题。
 > **第一百四十七切片（生息演算 Sbv3 静态勋章 6 模板 6 枚）
 >
 > 与 Sbv2 同源：数据源 `sandboxPerm.template.SANDBOX_V3` 由本仓未实现的 sbv 玩法端点写入，引擎侧只读现存分区纯回算，缺失时不建条目、不制造假进度。参考存档 `D:/develop/ref/LocalArknights/user.json` 的 `sandbox_2` 把字段钉死：`base.level=12`、`base.debris` 43 条、`inventory.cookbook` 21、`tech.unlock` 57、`dungeon.difficulty_0..5` 全 `state=2`、`quest.complete` 只有 questLine id（`mainline1..4`）。`Sbv3ClearDebris` 目标 43 与 `base.debris` 长度 43 精确相等，`Sbv3GainCookbook`（21/10）、`Sbv3PassDungeon`（6/3）、`Sbv3TechUnlock`（57/30）都是「远超目标」的组合，可同时验证不夹目标与不误点亮。
