@@ -332,7 +332,45 @@ pub fn change_char_skin(
     })
 }
 
+/// 升变（异格模板）解锁条件：`char_patch_table.UnlockConds[<templateId>].Conds[]` 的
+/// `{StageId, CompleteState}` 必须全部满足（存档 dungeon.stages[stage].state ≥ 枚举值）。
+/// 数据实测（2.7.71）：仅阿米娅两条——char_1001_amiya2 需 main_08-16 PASS(2)、
+/// char_1037_amiya3 需 main_14-20 PASS(2)；无配置的模板一律放行。
+fn template_unlocked(state: &mut PlayerState, package: &Package, template_id: &str) -> bool {
+    let Some(record) = package.record(CHAR_PATCH_TABLE, "UnlockConds", template_id) else {
+        return true;
+    };
+    let Some(list) = record.list("Conds") else {
+        return true;
+    };
+    for index in 0..list.len() {
+        let Some(cond) = list.table(index) else {
+            continue;
+        };
+        let Some(stage_id) = cond.str("StageId").filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let raw = cond.i64("CompleteState").unwrap_or(0);
+        let need = match package.enum_name("enum__Torappu_PlayerBattleRank", raw) {
+            Some("PASS") | Some("COMPLETE") => raw,
+            Some(_) => 0,
+            None => raw.max(0),
+        };
+        if need <= 0 {
+            continue;
+        }
+        let saved = state
+            .get_i64(&["dungeon", "stages", stage_id, "state"])
+            .unwrap_or(0);
+        if saved < need {
+            return false;
+        }
+    }
+    true
+}
+
 /// /charBuild/changeCharTemplate：切换异格模板（空串/自身 charId = 切回基础形态）。
+/// 目标模板需先满足 `char_patch_table.UnlockConds`（如阿米娅近卫/医疗形态的对应主线通关）。
 pub fn change_char_template(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -370,6 +408,9 @@ pub fn change_char_template(
         })
         .unwrap_or(false);
     if !allowed {
+        return Ok(CharOutcome::empty(char_inst_id));
+    }
+    if !template_unlocked(state, package, template_id) {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let key = char_key(char_inst_id);

@@ -870,14 +870,21 @@ pub fn complete_upgrade_specialization(
             return Ok(out);
         }
     };
-    // 时长门控：带训练时长上限（dnExt.building.trainingMaxPoint）的 trainee 必须训练完成（state=2 待领取）。
-    let max_point = crate::ext::ext_get_i64(
-        state,
-        &["building", "trainingMaxPoint", slot_id.as_str()],
-    )
-    .unwrap_or(0);
-    if max_point > 0 && trainee_state(&room) != 2 {
+    // 完成的必须是本室在训、且已到达「待领取」（state=2）的训练计划：此前只按请求 targetSkill
+    // 结算，空训练位也能把任意已解锁技能直接结算（零材料专精），请求技能与在训技能不一致时
+    // 同样会白送另一技能的专精等级；state 由训练开始/结算维护，官方导入档同样带 state=2，
+    // 因此不再依赖 dnExt 的 trainingMaxPoint（种子档没有该键，旧判定会拒绝合法领取）。
+    let trained_inst = trainee_inst(&room);
+    let trained_skill = room_trainee(&room)
+        .and_then(|trainee| trainee.get("targetSkill"))
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    if trained_inst != inst || trainee_state(&room) != 2 {
         out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    }
+    if trained_skill < 0 || trained_skill != skill_index {
+        out.reject = Some(SpecReject::NoSkill);
         return Ok(out);
     }
     let key = char_key(inst);

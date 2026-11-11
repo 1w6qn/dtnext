@@ -79,6 +79,8 @@ pub const PLAYER_AP_MAP: &str = "PlayerApMap";
 pub const HANDBOOK_TABLE: &str = "handbook_info_table";
 pub const HANDBOOK_CLASS: &str = "clz_Torappu_HandbookInfoTable";
 pub const HANDBOOK_STAGE_CONTAINER: &str = "HandbookStageData";
+/// 手册解锁条件枚举名（`HandbookUnlockParam.UnlockType` → AWAKE / FAVOR / ...）。
+pub const DATA_UNLOCK_TYPE_ENUM: &str = "enum__Torappu_DataUnlockType";
 /// 玩家存档分区；战斗凭证/回放等附加键落在服务端专用分区 `dnExt`（见 crate::ext）。
 pub const DUNGEON: &str = "dungeon";
 pub const PENDING_BATTLE: &str = "pendingBattle";
@@ -137,6 +139,12 @@ pub struct ParadoxMeta {
     pub zone_id: String,
     pub level_id: String,
     pub rewards: Vec<RewardBundle>,
+    /// 手册解锁条件 `UnlockParam[AWAKE].UnlockParam1`（精英化阶段；0 = 无此条件）。
+    pub unlock_phase: i64,
+    /// 手册解锁条件 `UnlockParam[AWAKE].UnlockParam2`（等级）。
+    pub unlock_level: i64,
+    /// `StageGetTime`：手册关卡开放时间戳（0 = 不限制）。
+    pub unlock_ts: i64,
 }
 
 /// 干员密录关卡通关后写入 `troop.addon.<charId>.stage.<stageId>` 的进度条目
@@ -782,15 +790,65 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
                 }
             }
         }
+        // 开战条件：`HandbookStageData.UnlockParam` 里只有 AWAKE 会在开战时校验
+        // （精英化阶段 / 等级），其余类型（FAVOR 等）留给密录故事解锁。数据实测 2.7.71
+        // 316 关全部恰一条 AWAKE；缺配置时保持 0/0 = 不额外限制（与旧行为一致）。
+        let (mut unlock_phase, mut unlock_level) = (0, 0);
+        if let Some(params) = record.list("UnlockParam") {
+            for index in 0..params.len() {
+                let Some(param) = params.table(index) else {
+                    continue;
+                };
+                let unlock_type = package
+                    .enum_name(DATA_UNLOCK_TYPE_ENUM, param.i64("UnlockType").unwrap_or(0))
+                    .unwrap_or("NONE");
+                if unlock_type != "AWAKE" {
+                    continue;
+                }
+                unlock_phase = param
+                    .str("UnlockParam1")
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                    .unwrap_or(0);
+                unlock_level = param
+                    .str("UnlockParam2")
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                    .unwrap_or(0);
+            }
+        }
         return Some(ParadoxMeta {
             char_id: record.str("CharId").unwrap_or(&key).to_string(),
             stage_id: wanted.to_string(),
             zone_id: record.str("ZoneId").unwrap_or("").to_string(),
             level_id: record.str("LevelId").unwrap_or("").to_string(),
             rewards,
+            unlock_phase,
+            unlock_level,
+            unlock_ts: record.i64("StageGetTime").unwrap_or(0),
         });
     }
     None
+}
+
+/// 悖论模拟开战资格：持有该干员实例，且达到手册 AWAKE 条件（精英化阶段 / 等级）。
+fn owns_paradox_char(state: &mut PlayerState, meta: &ParadoxMeta) -> bool {
+    let Some(chars) = state.get(&["troop", "chars"]) else {
+        return false;
+    };
+    let Some(chars) = chars.as_object() else {
+        return false;
+    };
+    for instance in chars.values() {
+        if instance.get("charId").and_then(Value::as_str) != Some(meta.char_id.as_str()) {
+            continue;
+        }
+        let phase = instance
+            .get("evolvePhase")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let level = instance.get("level").and_then(Value::as_i64).unwrap_or(0);
+        return phase >= meta.unlock_phase && level >= meta.unlock_level;
+    }
+    false
 }
 
 /// 写悖论模拟进度：`troop.addon.<charId>.stage.<stageId>`。
@@ -979,11 +1037,15 @@ pub fn mini_battle_start(
     if !requested.is_empty() {
         if let Some(package) = package {
             if resolve_stage(package, requested).is_some() {
-                let outcome = battle_start(
+                // 手册 `mem_` 关卡只能走悖论入口：交给内核先校验干员持有与 AWAKE 条件；
+                // 其它小游戏入口（vecBreak 等）保持普通开战口径。
+                let addon = paradox_meta(package, requested).is_some();
+                let outcome = battle_start_checked(
                     state,
                     Some(package),
                     now,
                     requested,
+                    addon,
                     options,
                     squad,
                     battle_id,
@@ -1009,6 +1071,21 @@ pub fn battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
+    battle_start_checked(state, package, now, stage_id, false, options, squad, battle_id)
+}
+
+/// battleStart 内核：`addon_stage` 标记本次开战是否经干员密录（悖论模拟）入口。
+#[allow(clippy::too_many_arguments)]
+fn battle_start_checked(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    stage_id: &str,
+    addon_stage: bool,
+    options: &BattleStartOptions<'_>,
+    squad: &Value,
+    battle_id: &str,
+) -> Result<StandardBattleStartOutcome, RuleError> {
     let use_practice_ticket = options.use_practice_ticket;
     let requested = stage_id.trim();
     let rejected = StandardBattleStartOutcome {
@@ -1025,6 +1102,21 @@ pub fn battle_start(
     let Some(stage) = resolve_stage(package, requested) else {
         return Ok(rejected);
     };
+    // 悖论模拟（`mem_` 手册关卡）：只能经 /charBuild/addonStage 入口开战，且必须持有该干员并
+    // 达到 HandbookStageData.UnlockParam[AWAKE] 的精英化阶段/等级、已过 StageGetTime 开放时间。
+    // 修复前任意玩家可对 316 个 mem_ 关卡直接开战，白嫖首通奖励（4003 合成玉等）并写 troop.addon。
+    let paradox = paradox_meta(package, &stage.stage_id);
+    if addon_stage != paradox.is_some() {
+        return Ok(rejected);
+    }
+    if let Some(meta) = paradox {
+        if meta.unlock_ts > 0 && now < meta.unlock_ts {
+            return Ok(rejected);
+        }
+        if !owns_paradox_char(state, &meta) {
+            return Ok(rejected);
+        }
+    }
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
     if stage_not_open_yet(package, &stage.stage_id, now) {
