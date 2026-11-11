@@ -578,6 +578,12 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 语义：Flag 族 `param[0]` 是活动 id 而非门槛，`battle_template_done` 头部按模板分流；累计族 `counter_key=模板|活动[|统计键]`，`cumulative_battle_delta` 增 `pkg/now` 两参并以 `activity_cumulative_gate`（关卡属于该活动 + 活动窗口 + `completeState>=2`）门控；`ActivityKilledTotal` 只数 `HP_ZERO`（`DoctoratePy/server/mission.py:877` 同口径）、`ActivityBattleHeal` 读 `battleData.stats.totalHeal`。
 - 验证：`tmp/s134/probe.mjs` **63 断言全绿**（A act35side / B act3break / C act1break / D act48side 含非活动关反例与 20→50 杀半程、E 窗口外不创建、F 真实档旧半程条目逐字节不变；kill -9 重放稳定、stderr 空）；PERF syncData p50 20.13 / p95 25.30ms。
 - 引擎模板 61 → **71**、覆盖 1429 → **1447** 枚（86.2%）；判定计数不变（medal/mission 面仍 8/0/0/0/0，总览 308 = 167/88/24/15/14）。未验证 3 模板（活动关卡已从现内容包移除，只能静态核对）+ `param[1]` 含义未明 + Flag 族不做窗口门控，均记 WEAK。
+## 四之五十三、第一百三十五切片（活动/沙盒勋章 P2 三模板 6 枚）
+
+- 审计面：medal 面 P2 剩余的三个「只读存档」模板——`ActivityFinishCharCardTask`（2 枚）、`GainCarAccessories`（2 枚）、`ActVecBreakV2PassStageBeforeTime`（2 枚）。
+- 口径裁决：两族官服 val 是**事件时点冻结值**（`[[7,7]]`/`[[10,10]]`、`[[20,20]]`/`[[30,30]]`），静态计数为 10/34，说明官方在达成瞬间写值冻结；本仓只有快照，口径定为「保证达成判定正确、不复刻事件时点数值」，真实档靠 `fts>0` 冻结实现零差异。`ActivityFinishCharCardTask` 用「所有 taskRing.state==3」而非 task.state==2（后者只得 7，与第二枚矛盾）。`ActVecBreakV2PassStageBeforeTime` 目标位 = 12 关清单长度，`now > deadline` 直接不处理。
+- 验证：`tmp/s135/probe.mjs` **50 断言全绿**（真实档 6 枚零差异 / 三模板半程→达标→幂等 / 已有半程条目更新 / 缺分区不 panic / 截止边界 / kill -9 保持）；PERF syncData p50 39.18 / p95 66.11ms。
+- 引擎模板 71 → **74**、覆盖 1447 → **1453 枚（86.5%）**；判定计数不变（medal 面仍 8/0/0/0/0，总览 308 = 167/88/24/15/14，未覆盖 0）。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

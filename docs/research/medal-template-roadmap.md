@@ -8,9 +8,9 @@
 | --- | --- |
 | 勋章总数 | 1679 |
 | 不同 `Template` | 174 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | **71**（第一百三十四切片 +10 个活动/矢量突破事件模板）；另有「集齐章」独立通路 |
-| 已支持模板覆盖的勋章 | **1447（86.2%）**（含集齐章 80） |
-| 未支持：有 `Template` 的勋章 | **232（103 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | **74**（第一百三十五切片 +3 个活动/沙盒 P2 模板）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1453（86.5%）**（含集齐章 80） |
+| 未支持：有 `Template` 的勋章 | **226（100 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
 | `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
 
 
@@ -24,7 +24,7 @@
 
 | 分组 | 枚数 | 官服档已达成 | 主要模板（枚数） | 数据来源与可行性 |
 | --- | --- | --- | --- | --- |
-| 活动/沙盒/联机（`Act*` / `Activity*`） | 91 | 32 | `ActMultiV3StageStar` 6、`GainSixStarGroupPoint` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 第一百三十四切片已实现「需事件」P1 的 10 模板 18 枚（战报 `enemyStats`/`extraBattleInfo`/`totalHeal` + `dnExt` 累计键）；活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算 |
+| 活动/沙盒/联机（`Act*` / `Activity*`） | 83 | 28 | `ActMultiV3StageStar` 6、`GainSixStarGroupPoint` 6、`ActivityAutoChessPassGame` 5、`ActMultiV3GainTitle` 4 … | 第一百三十四切片已实现「需事件」P1 的 10 模板 18 枚（战报 `enemyStats`/`extraBattleInfo`/`totalHeal` + `dnExt` 累计键）；活动分区计数器：本仓 activity 端点只覆盖有限族，缺局内事件与活动计数器；需先建计数器再谈回算 |
 | 肉鸽/沙盒（`Rlv2*` / `Sbv2*` / `Sbv3*`） | 89 | 53 | `Rlv2EndingWithModeGrade` 10、`Rlv2EndingCollect` 6、`Rlv2PassZone` 6、`Rlv2Recruit` 6 … | **阻塞**：rlv2（37 端）/roguelike 端点未实现，存档里没有本仓写入的分区；先用官服档对拍收益低（本仓玩家不会有进度） |
 | `Template` 为空（集齐章） | 0 | 17 | — | **已完成（第一百二十一 切片）**：这 80 枚与内容包 `PreMedalIdList` 非空集合 1:1 重合（不是活动映射）；官方在前置章全部达成事件时结算（fts 与最后前置章 fts 逐秒相等，17/17），登录不回溯（`stage_complete_02` 至今 fts=-1） |
 | 单场战斗统计（`PassStageWith*` / `PassStoryStageSome`） | 6 | 2 | `PassStageWithReedResidue` 3、`PassStageWithDeadInLess` 2、`PassStageWithoutBossShield` 1 | 第一百一十九切片已实现 **39/45 枚（14 模板）**；剩余 3 模板 6 枚跳过——参考实现是占位、无战报统计键 wire 证据（DeadInLess 真实档已达成 2 枚保持原状） |
@@ -45,6 +45,8 @@
 8. **第一百二十三切片（medal 事件驱动/回算误点亮修正）**：`PassStageSome` 活动章改事件驱动（`activity_table.BasicInfo` 窗口内通关才累加）、`CharPotential` 满潜判据改 `potentialRank>=param[1]`、`JoinGameDays` 改 1-based UTC+8 日历日差、集齐章补 `pendingFinished` 事件通道；真实档首同步误点亮从 15 枚压到 0（`JoinGameDays` 时间驱动单列，dual-clock 验证）。`CrisisUseAssist`/`CrisisV2UseAssist` 17 枚仍阻塞（危机战斗走 `crisis.rs` 自有结算内核 + 外部 `data/crisis*` 赛季映射）。
 
 9. ~~活动需事件族 10 模板 18 枚~~ **已完成（第一百三十四切片）**：4 个单场 Flag + 6 个累计（`ActivityKilledTotal`/`ActivityBattleHeal`/`ActivityCutTree`/`ActivityConfinementTotal`/`Act25SideSimpleEventAtLeast`/`ActVecBreakV2SimpleEventAtLeast`），活动/矢量突破族 109 → 91 枚；未支持 250 → **232 枚 / 103 模板**。
+
+10. ~~活动/沙盒 P2 三模板 6 枚~~ **已完成（第一百三十五切片）**：`ActivityFinishCharCardTask`（ring.state==3 计数）、`GainCarAccessories`（清单与 `car.accessories` 求交）、`ActVecBreakV2PassStageBeforeTime`（清单关数 + 截止时间门控）；活动族 91 → 83 枚，未支持 232 → **226 枚 / 100 模板**。剩余 P2：`ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff`（调研中）。
 
 ## 4. 复核命令（可重跑）
 

@@ -6504,3 +6504,46 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **活动归属要留两级回退**：新式关卡 id 前缀能反推活动，旧式（如 `act1break_02`）只能靠 `stage_table.ZoneId` 查 `ZoneToActivity`；只写前缀会漏掉一半。
 4. **`seed_save` 必须是裸 user 对象**：`PlayerState::from_save_json` 走 `split_top_object`，写成 `{user:{...}}` 会得到顶层分区 `user`、`status.ap` 缺失，所有 battleStart 都 result 1（本轮排查花了最久）。
 5. **累计族半程不建条目是统一口径**：`counter` 有值但未达标时只在 `dnExt` 记账，不往 `medal.medals` 写半程条目；否则真实档会凭空多出条目，这也是 D 组反例（20 杀）存在的意义。
+
+## 第一百三十五切片（活动/沙盒勋章 P2 三模板：角色卡片 / 自走车装备 / 核心突破限时）
+
+### 动机
+
+- 活动勋章盘点（`activity-medal-implementation.md`）里 P2 剩下三个「只读存档、但口径要裁决」的模板（6 枚）。它们的共同点是：官服 val 是**事件时点冻结值**，而存档里只有最终快照。
+
+### 数据判据
+
+| 模板 | 枚 | 参数形态 | 存档源 | 官服 val | 回算值得 |
+|---|---|---|---|---|---|
+| `ActivityFinishCharCardTask` | 2 | `[7]` / `[10]` | `siracusaMap.card.*.taskRing[].state` | `[[7,7]]` / `[[10,10]]` | 「全部 ring.state==3」的角色数 = 10 |
+| `GainCarAccessories` | 2 | `[34 件装备清单, 20/30]` | `car.accessories` | `[[20,20]]` / `[[30,30]]` | 清单求交 = 34 |
+| `ActVecBreakV2PassStageBeforeTime` | 2 | `[活动, 3, 12 关清单, deadline]` | `dungeon.stages[id].state` | 无条目（未达成） | 清单内 3★ 关数，目标 = 清单长度 |
+
+### 实现
+
+- `crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支（约 100 行）：`GainCarAccessories` 复用 `split_stat_list` + 对象键求交；`ActivityFinishCharCardTask` 逐卡判断 `taskRing` 全 `state==3`（空 ring 跳过）；`ActVecBreakV2PassStageBeforeTime` 用 `param[3]` 作截止时间、`now > deadline` 直接 `return None`。
+- 无事件、无 WAL、无契约改动；`fts>0` 冻结让真实档两族零差异。
+
+### 验证
+
+`tmp/s135/probe.mjs` **50 断言全绿**（Node 24 自起服务，只用 syncData，不需要 AES 战报）：
+
+| 组 | 覆盖 |
+|---|---|
+| A | 真实档 6 枚 val/fts 逐字节不变、勋章总数不变、二次同步稳定 |
+| B | 自走车 18 件半程不建条目 → 21 件 `[[21,20]]` → 34 件两枚一次点亮 |
+| C | 角色卡片 7 人 `[[7,7]]`、10 人 `[[10,10]]`、缺 `card` 分区不 panic |
+| D | 核心突破 5/12 不建、12/12 截止前 `[[12,12]]`、截止后不建 |
+| E | kill -9 重启后两枚 val 保持、两次启动 stderr 空 |
+| G | 已有半程条目按新进度更新，未达标不补 `fts` |
+| H | 截止边界：`now==deadline` 生效、`now==deadline+1` 不生效 |
+
+延迟（release，同进程 20 次）`syncData` p50 39.18ms / p95 66.11ms（比上一轮 20ms 高，属机器负载波动；新增分支只做对象键与关卡 state 读取，没有全表扫描）。
+
+### 教训
+
+1. **官服 val 是事件时点快照，不是当前总量**：`[[7,7]]`/`[[20,20]]` 这类值在静态存档里永远对不上当前计数（10/34）。只能两种选择：复刻冻结语义（需要事件）或接受「达成正确、数值偏大」——选后者并写进文档，比硬凑一个假事件便宜。
+2. **计数口径要用两条证据交叉**：`ActivityFinishCharCardTask` 用 `task.state==2` 得 7（看似吻合第一枚 `[[7,7]]`），但第二枚 `[[10,10]]` 无法解释；换 `ring.state==3` 后 10 与 GetMethod 文案同时吻合。单看一枚勋章会被巧合骗。
+3. **目标位可能不在参数里**：`ActVecBreakV2PassStageBeforeTime` 参数只有 `[活动, 门槛, 关卡清单, deadline]`，目标就是清单长度；按「param 尾部即目标」的惯例写会拿 deadline 当目标。
+4. **过期条件要返回 None 而不是 0**：返回 `(0, target)` 会把已有 val 改小（违反「只增不减」的下游假设）；返回 None 才是「本轮不处理」。
+5. **探针不必总是打战斗**：这三族全是 syncData 回算，一个只用 HTTP syncData 的探针就能覆盖全部边界，比带 AES 战报的探针快一个量级。

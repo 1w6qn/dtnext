@@ -1816,6 +1816,87 @@ fn evaluate_progress(
             let progress = wanted.iter().filter(|id| charms.contains_key(id.as_str())).count() as i64;
             Some((progress, target))
         }
+        "GainCarAccessories" => {
+            // param = [分号分隔的自走车装备 id 清单, 目标数量]；`car.accessories` 已收集装备求交。
+            // 真实档官服 val 是事件时点冻结值（[[20,20]] / [[30,30]]），当前存档已收集 34 件，
+            // 回算按 34 写；已达成条目因 `fts>0` 冻结不受影响，新档会一次点亮两枚且 val 超过目标
+            // （引擎口径「进度不夹到目标」，与官服 val 形状的差异记 WEAK）。
+            let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() {
+                return None;
+            }
+            let Some(Value::Object(accessories)) = state.get(&["car", "accessories"]) else {
+                return None;
+            };
+            let target = match param_num(param, 1, 0) {
+                value if value > 0 => value,
+                _ => wanted.len() as i64,
+            };
+            let progress = wanted
+                .iter()
+                .filter(|id| accessories.contains_key(id.as_str()))
+                .count() as i64;
+            Some((progress, target))
+        }
+        "ActivityFinishCharCardTask" => {
+            // param = [目标角色数]；进度 = `siracusaMap.card` 里「全部任务环 state==3」的角色数
+            // （真实档 10/10，与第二枚官服 val=[[10,10]] 一致；第一枚官服 [[7,7]] 是事件时点
+            // 冻结值——回算只会更高，已达成条目因 `fts>0` 冻结不受影响，记 WEAK）。
+            let target = param_num(param, 0, 0);
+            if target <= 0 {
+                return None;
+            }
+            let Some(Value::Object(cards)) = state.get(&["siracusaMap", "card"]) else {
+                return None;
+            };
+            let mut progress = 0i64;
+            for card in cards.values() {
+                let Some(rings) = card.get("taskRing").and_then(Value::as_object) else {
+                    continue;
+                };
+                if rings.is_empty() {
+                    continue;
+                }
+                let finished = rings.values().all(|ring| {
+                    ring.get("state").and_then(Value::as_i64).unwrap_or(0) >= 3
+                });
+                if finished {
+                    progress += 1;
+                }
+            }
+            Some((progress, target))
+        }
+        "ActVecBreakV2PassStageBeforeTime" => {
+            // param = [活动 id, 通关门槛, 分号分隔的核心突破关卡清单, 截止时间戳]；语义是
+            // 「在活动开始一周内 3★ 完成全部核心突破关」，因此目标 = 清单关数（数据没有单独的目标位）。
+            // 截止时间之后的同步不再处理：既不可能再达成，也不把已有 val 改小（进度只增不减由
+            // refresh 保证，这里直接返回 None 保留存档原值）。
+            let gate = param_num(param, 1, 3).max(2);
+            let wanted = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
+            if wanted.is_empty() {
+                return None;
+            }
+            let deadline = param
+                .get(3)
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+                .unwrap_or(0);
+            if deadline > 0 && now > deadline {
+                return None;
+            }
+            if state.get(&["dungeon", "stages"]).is_none() {
+                return None;
+            }
+            let progress = wanted
+                .iter()
+                .filter(|id| {
+                    state
+                        .get_i64(&["dungeon", "stages", id.as_str(), "state"])
+                        .unwrap_or(0)
+                        >= gate
+                })
+                .count() as i64;
+            Some((progress, wanted.len() as i64))
+        }
         _ => None,
     }
 }
