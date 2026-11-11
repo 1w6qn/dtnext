@@ -8404,10 +8404,11 @@ pub mod response {
     }
 
     /// /gacha/finishNormalGacha 的响应体（成功状态 200）。
-    pub fn finish_normal_gacha_body(result: i64, char_get: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn finish_normal_gacha_body(result: i64, char_get: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("charGet", Part::Json(char_get)),
+            ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

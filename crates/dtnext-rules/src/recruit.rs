@@ -629,6 +629,8 @@ pub struct FinishRecord {
 pub struct FinishOutcome {
     pub char_get: CharGetOutcome,
     pub record: FinishRecord,
+    /// 本次招募首次点亮、且带奖励组的累计型勋章（`/gacha/finishNormalGacha` 同响应推 medalFinish）。
+    pub finished_medals: Vec<String>,
 }
 
 /// 领取招募结果：校验状态 → 生成结果 → 校正 selectTags.pick → 重置槽位 → 发干员。
@@ -679,7 +681,19 @@ pub fn finish_normal_gacha(
     let char_get = grant_char(state, package, now, &record.char_id, "NORMAL")?;
     // 勋章 RecruitCount：公开招募完成次数（实时/重放共用本函数）。
     crate::medal_progress::record_recruit(state);
-    Ok(FinishOutcome { char_get, record })
+    // 事件侧定向结算：本次招募若正好让某枚 RecruitCount 章达标，就在同一个响应里推送
+    // medalFinish（Phase 1，只对有奖励组的章），重放时 fts 已 > 0 自动跳过。
+    let finished_medals = crate::medal_progress::settle_event_counter_medals(
+        state,
+        package,
+        now,
+        "RecruitCount",
+    )?;
+    Ok(FinishOutcome {
+        char_get,
+        record,
+        finished_medals,
+    })
 }
 
 /// refreshTags 的结果。
