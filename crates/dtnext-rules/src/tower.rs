@@ -386,7 +386,10 @@ fn current_season(package: Option<&Package>, now: i64) -> Option<SeasonInfo> {
 // 每个区域的「周期清理记录」（layerReward）不计入该额度。派驻周期 = 4 个奖励周期，
 // 派驻周期刷新时周期清理记录重置（可重新挑战、重新获得首通报酬）。
 // 存档形状对齐官服 `tower.season.period = {termTs, items, cur, len}`：termTs 是本期
-// 结束时刻（含），items 是**本周期剩余可入库额度**，cur/len 是奖励周期在派驻周期内的序号。
+// 结束时刻（含），items 是**本周期已入库数**（`mod_update_token_* → 累计已获得条数`，
+// 缺省为 0、只在结算/扫荡入库时写；未打过保全派驻时是 `{}`，官方存档实证），
+// cur/len 是奖励周期在派驻周期内的序号；`cur` 是 **0 基**下标（官服存档实证：
+// season_12 第 3 个奖励周期 cur=2，season_7 第 2 个 cur=1）。
 
 /// 一个派驻周期包含的奖励周期数。
 const PERIOD_CYCLE_LEN: i64 = 4;
@@ -458,29 +461,38 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// 同步 `season.period`：跨奖励周期重置可入库额度；跨派驻周期清空周期清理记录。
+/// 同步 `season.period`：跨奖励周期清空「已入库数」；跨派驻周期清空周期清理记录。
 ///
 /// 幂等：同一 `now` 域内重复调用不改变任何字段，WAL 重放同 `record.ts` 同结果。
 fn ensure_period(package: Option<&Package>, root: &mut Value, now: i64) {
-    let detail = detail_const(package);
     let start = period_start(now);
     let end = period_end(start);
     let season_start = current_season(package, now).map(|info| info.start);
+    // `cur` 是当前奖励周期在派驻周期内的 0 基下标。锚点是「赛季内第一个 16 日 04:00 边界」：
+    // season1（2022-12-15 12:00）与 season7（2024-12-05 10:00）是中途开赛，直接用
+    // season_start 会多算 1（官服两档 cur=1 / 真实档 cur=1，见 tmp/s152/tower-notes.md §4）。
     let cur = season_start
-        .map(|start_ts| cycles_since(start_ts, now) % PERIOD_CYCLE_LEN + 1)
-        .unwrap_or(1);
+        .map(|start_ts| {
+            let first = period_start(start_ts);
+            let anchor = if first == start_ts {
+                start_ts
+            } else {
+                period_start(first + 32 * 86_400)
+            };
+            cycles_since(anchor, now).clamp(0, PERIOD_CYCLE_LEN - 1)
+        })
+        .unwrap_or(0);
     let prev_term = at_i64(&root["season"]["period"], "termTs");
     let prev_cur = at_i64(&root["season"]["period"], "cur");
-    // 派驻周期回绕判定：同一派驻周期内 cur 每月严格 +1；cur 不再增大（含跳过整期后
-    // 从 4 直接落到 2/3）即说明已经进入下一个派驻周期，周期清理记录应重置。
-    let cycle_wrapped = prev_term != 0 && prev_term != end && prev_cur > 0 && cur <= prev_cur;
+    // 派驻周期回绕判定：同一派驻周期内 cur 每月严格 +1（0 基：0..3）；cur 不再增大
+    // （含跳过整期后从 3 直接落到 0/1）即说明已经进入下一个派驻周期，周期清理记录应重置。
+    let cycle_wrapped = prev_term != 0 && prev_term != end && cur <= prev_cur;
     if prev_term != end || prev_cur != cur {
         let period = &mut root["season"]["period"];
         period["termTs"] = json!(end);
-        period["items"] = json!({
-            detail.lower_item.clone(): detail.lower_limit,
-            detail.higher_item.clone(): detail.higher_limit,
-        });
+        // 官方只记「本周期已入库数」，周期刷新时清空、不预置额度（参考实现
+        // DoctoratePy `tower.py:122` 用 setdefault(...,0)，结算时 `items += reward`）。
+        period["items"] = json!({});
         period["cur"] = json!(cur);
         period["len"] = json!(PERIOD_CYCLE_LEN);
     }
@@ -563,6 +575,12 @@ fn accumulate_level_drops(
     level_id: &str,
 ) -> Vec<TallyDrop> {
     let detail = detail_const(package);
+    // 额度上限按「已入库数」扣减：官方在掉落时用 `current.reward + items` 与 limit 比较，
+    // 超出部分不入本次统计（`accumulate_level_drops` 的 before/after 都是本次任务的累计值）。
+    let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
+    let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
+    let room_low = (detail.lower_limit - used_low).max(0);
+    let room_high = (detail.higher_limit - used_high).max(0);
     let (mut low, mut high) = current_tally(root);
     let mut out = Vec::new();
     for entry in level_drops(package, level_id) {
@@ -575,14 +593,14 @@ fn accumulate_level_drops(
         let gain = if entry.min > 0 { entry.min } else { entry.max };
         if entry.item_id == detail.lower_item {
             drop.before = low;
-            low = (low + gain).min(detail.lower_limit);
+            low = (low + gain).min(room_low);
             drop.after = low;
-            drop.max = low >= detail.lower_limit;
+            drop.max = low >= room_low;
         } else if entry.item_id == detail.higher_item {
             drop.before = high;
-            high = (high + gain).min(detail.higher_limit);
+            high = (high + gain).min(room_high);
             drop.after = high;
-            drop.max = high >= detail.higher_limit;
+            drop.max = high >= room_high;
         } else {
             // 数据里目前只有两种数据增补物品；其它物品（未来新增）不计入任务酬劳统计。
             drop.before = 0;
@@ -597,7 +615,8 @@ fn accumulate_level_drops(
     out
 }
 
-/// 结算任务酬劳统计：按本周期剩余额度入库（超出部分作废），清空统计，返回实发物品。
+/// 结算任务酬劳统计：按本周期「剩余可入库数」（limit - 已入库）发放，超出部分作废，
+/// 清空统计，返回实发物品。
 fn settle_tally(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -609,12 +628,12 @@ fn settle_tally(
     if low == 0 && high == 0 {
         return Ok(Vec::new());
     }
-    let low_left = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
-    let high_left = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
-    let take_low = low.min(low_left);
-    let take_high = high.min(high_left);
-    root["season"]["period"]["items"][&detail.lower_item] = json!(low_left - take_low);
-    root["season"]["period"]["items"][&detail.higher_item] = json!(high_left - take_high);
+    let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
+    let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
+    let take_low = low.min((detail.lower_limit - used_low).max(0));
+    let take_high = high.min((detail.higher_limit - used_high).max(0));
+    root["season"]["period"]["items"][&detail.lower_item] = json!(used_low + take_low);
+    root["season"]["period"]["items"][&detail.higher_item] = json!(used_high + take_high);
     root["current"]["reward"] = json!({ "high": 0, "low": 0 });
     let mut granted = Vec::new();
     if take_low > 0 {
@@ -660,12 +679,12 @@ fn sweep_tally(
             }
         }
     }
-    let low_left = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
-    let high_left = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
-    let take_low = low.min(low_left);
-    let take_high = high.min(high_left);
-    root["season"]["period"]["items"][&detail.lower_item] = json!(low_left - take_low);
-    root["season"]["period"]["items"][&detail.higher_item] = json!(high_left - take_high);
+    let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
+    let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
+    let take_low = low.min((detail.lower_limit - used_low).max(0));
+    let take_high = high.min((detail.higher_limit - used_high).max(0));
+    root["season"]["period"]["items"][&detail.lower_item] = json!(used_low + take_low);
+    root["season"]["period"]["items"][&detail.higher_item] = json!(used_high + take_high);
     let mut granted = Vec::new();
     if take_low > 0 {
         granted.push(GrantedItem {
@@ -813,7 +832,6 @@ fn ensure_tower_value(mut root: Value) -> Value {
     outer.entry("pickedGodCard").or_insert_with(|| json!({}));
     outer.entry("tactical").or_insert_with(empty_tactical);
     outer.entry("strategy").or_insert_with(|| json!("NONE"));
-    outer.entry("squad").or_insert_with(|| json!([]));
     let season = object
         .get_mut("season")
         .and_then(Value::as_object_mut)
@@ -1209,7 +1227,7 @@ fn apply_battle_result(
     let mut finished_tower = false;
     if passed {
         let layer_count = layer.len();
-        // 层作战报酬先记入「任务酬劳统计」（settleGame 时按周期剩余额度入库）。
+        // 层作战报酬先记入「任务酬劳统计」（settleGame 时按周期剩余可入库数发放）。
         out.drop = accumulate_level_drops(&mut root, package, &stage_id);
         let (tally_low_after, tally_high_after) = current_tally(&root);
         out.reward = SweepReward {
@@ -1597,7 +1615,7 @@ pub fn settle_game(
         }
         outcome.granted = granted;
     }
-    // 任务酬劳统计入库（受当期奖励周期剩余额度限制，超出部分作废；prts.wiki 保全派驻）。
+    // 任务酬劳统计入库（受当期奖励周期剩余可入库数限制，超出部分作废；prts.wiki 保全派驻）。
     let mut tally_granted = settle_tally(state, package, &mut root, now)?;
     outcome.granted.append(&mut tally_granted);
     // 无论成败都清空对局（参考实现语义：layer/cards/godCard/halftime/trap 全空）。
