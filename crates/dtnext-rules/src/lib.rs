@@ -62,6 +62,7 @@ pub mod social_ops;
 pub mod sp_char;
 pub mod specialization;
 pub mod story_review;
+pub mod sync_refresh;
 pub mod template_trap;
 pub mod tower;
 pub mod trading;
@@ -72,6 +73,7 @@ pub mod workshop;
 pub mod workshop_synth;
 
 pub use blob_source::{BlobSource, DirSource, MemorySource};
+pub use sync_refresh::{refresh_sync, SyncRefresh};
 pub use accrue::{
     accrue_char_ap, accrue_passive, accrue_training, load_building_constants, BuildingConstants, PassiveAccrual,
     TrainingAccrual,
