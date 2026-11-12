@@ -245,6 +245,21 @@ impl Store {
         Ok(())
     }
 
+    /// 非玩家数据写入并立即 fsync（邮件等没有 WAL 重放兜底的数据必须用这个）。
+    ///
+    /// Durability::None 的提交在后续 Immediate 提交之前不落盘，kill -9 会整段丢失；
+    /// 玩家分区行有 WAL 重放兜底，aux 行没有，所以对持久性有要求的 aux 写走本方法。
+    pub fn aux_set_durable(&self, key: &str, value: &[u8]) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::Immediate)?;
+        {
+            let mut table = txn.open_table(AUX)?;
+            table.insert(key, value)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
     /// 非玩家数据删除。
     pub fn aux_remove(&self, key: &str) -> Result<()> {
         let mut txn = self.db.begin_write()?;

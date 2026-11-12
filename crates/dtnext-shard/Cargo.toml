@@ -10,6 +10,7 @@ bytes = { workspace = true }
 crc32fast = { workspace = true }
 dtnext-contract = { path = "../dtnext-contract" }
 dtnext-data = { path = "../dtnext-data" }
+dtnext-mail = { path = "../dtnext-mail" }
 dtnext-rules = { path = "../dtnext-rules" }
 dtnext-state = { path = "../dtnext-state" }
 dtnext-store = { path = "../dtnext-store" }

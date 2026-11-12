@@ -38,7 +38,7 @@ pub struct Config {
     /// 社交关系（好友/申请/星标）持久化文件路径；缺省 `data/social.json`
     #[serde(default)]
     pub social_path: Option<String>,
-    /// 邮件库持久化文件路径；缺省 `data/mails.json`
+    /// 旧邮件库文件路径（`data/mails.json`）：启动时一次性导入分片状态库 aux，之后不再读写
     #[serde(default)]
     pub mail_path: Option<String>,
     /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件

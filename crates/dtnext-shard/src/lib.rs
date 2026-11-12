@@ -29,6 +29,7 @@ use bytes::Bytes;
 use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
+use dtnext_mail::{MailItem, MailState, MailTemplate};
 use dtnext_rules::{
     BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
     TradingConstants, WorkshopFormula,
@@ -39,6 +40,13 @@ pub use dtnext_rules::ReslockKind;
 use dtnext_state::PlayerState;
 use dtnext_store::Store as PlayerDb;
 use tokio::sync::oneshot;
+
+/// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
+const MAIL_ROW_PREFIX: &str = "mail:";
+/// 邮件 id 计数器（跨账号单调，起始 1000000）。
+const MAIL_SEQ_KEY: &str = "mail:seq";
+/// 旧邮件库导入标记（每个分片库一次）。
+const MAIL_IMPORTED_KEY: &str = "mail:imported";
 
 /// 全进程共享的支付订单文件（spawn 时注入；WAL 重放用）。
 static PAY_ORDERS_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -174,6 +182,10 @@ pub struct ShardOptions {
     pub crisis_v2_season: String,
     /// 寻访详情表（data/gacha/gacha_detail_table.json）；None/缺失时卡池详情不可用。
     pub gacha_detail_path: Option<PathBuf>,
+    /// 邮件种子模板文件（mail_seed_file）；None = 不生成欢迎/活动邮件。
+    pub mail_seed_file: Option<PathBuf>,
+    /// 旧邮件库文件（data/mails.json）；首次启动一次性导入状态库 aux 后置导入标记。
+    pub mail_legacy_path: Option<PathBuf>,
     /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
@@ -196,6 +208,8 @@ impl Default for ShardOptions {
             crisis_v1_season: "cc1".to_string(),
             crisis_v2_season: "cc1".to_string(),
             gacha_detail_path: None,
+            mail_seed_file: None,
+            mail_legacy_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
             specialization_time_zero: false,
@@ -995,6 +1009,47 @@ pub enum ShardRequest {
         items: Vec<MailGrantItem>,
         /// true = receiveAllMail（响应无 result 字段），false = receiveMail。
         all: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mail/getMetaInfoList（读状态库 aux 行）。
+    MailMeta {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mail/listMailBox。
+    MailList {
+        uid: String,
+        now: i64,
+        mail_ids: Vec<i64>,
+        sys_mail_ids: Vec<i64>,
+        survey_mail_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mail/receiveMail（标记 + 入账同一命令内完成）。
+    MailReceive {
+        uid: String,
+        now: i64,
+        mail_id: i64,
+        mail_type: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mail/receiveAllMail。
+    MailReceiveAll {
+        uid: String,
+        now: i64,
+        mail_ids: Vec<i64>,
+        sys_mail_ids: Vec<i64>,
+        survey_mail_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mail/removeAllReceivedMail。
+    MailRemoveAll {
+        uid: String,
+        now: i64,
+        mail_ids: Vec<i64>,
+        sys_mail_ids: Vec<i64>,
+        survey_mail_ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #8：/quest/squadFormation（WAL op=89）。
@@ -2245,6 +2300,20 @@ impl ShardRouter {
                 "trainingGround static tables loaded"
             );
         }
+        let mail_seed = match options.mail_seed_file.as_deref() {
+            Some(path) => match dtnext_mail::load_seed_file(path) {
+                Ok(seed) => {
+                    tracing::info!(path = %path.display(), templates = seed.len(), "mail seed templates loaded");
+                    seed
+                }
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "mail seed file unreadable; no seed mail");
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
+        let mail_legacy_path = options.mail_legacy_path.clone();
         let mut handles = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
@@ -2259,6 +2328,8 @@ impl ShardRouter {
             let gacha = gacha.clone();
             let pay = pay.clone();
             let pay_orders_path = options.pay_orders_path.clone();
+            let mail_seed = mail_seed.clone();
+            let mail_legacy_path = mail_legacy_path.clone();
             let recal_rune = recal_rune.clone();
             let training_ground = training_ground.clone();
             let shop_free_cash = options.shop_free_cash;
@@ -2281,6 +2352,8 @@ impl ShardRouter {
                         gacha,
                         pay,
                         pay_orders_path,
+                        mail_seed,
+                        mail_legacy_path,
                         recal_rune,
                         shop_free_cash,
                         training_ground,
@@ -2382,6 +2455,8 @@ fn run_shard(
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
     pay: Option<Arc<dtnext_rules::PayTables>>,
     pay_orders_path: Option<PathBuf>,
+    mail_seed: Vec<MailTemplate>,
+    mail_legacy_path: Option<PathBuf>,
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     shop_free_cash: bool,
     training_ground: Arc<dtnext_rules::TrainingGroundTables>,
@@ -2400,6 +2475,8 @@ fn run_shard(
         gacha,
         pay,
         pay_orders_path,
+        mail_seed,
+        mail_legacy_path,
         recal_rune,
         shop_free_cash,
         training_ground,
@@ -3233,6 +3310,49 @@ fn run_shard(
             }
             ShardRequest::MailGrantItems { uid, now, items, all, reply } => {
                 let out = worker.mail_grant_items(&uid, now, &items, all);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailMeta { uid, now, reply } => {
+                let out = worker.mail_meta(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailList {
+                uid,
+                now,
+                mail_ids,
+                sys_mail_ids,
+                survey_mail_ids,
+                reply,
+            } => {
+                let out = worker.mail_list(&uid, now, &mail_ids, &sys_mail_ids, &survey_mail_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailReceive { uid, now, mail_id, mail_type, reply } => {
+                let out = worker.mail_receive(&uid, now, mail_id, mail_type.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailReceiveAll {
+                uid,
+                now,
+                mail_ids,
+                sys_mail_ids,
+                survey_mail_ids,
+                reply,
+            } => {
+                let out =
+                    worker.mail_receive_all(&uid, now, &mail_ids, &sys_mail_ids, &survey_mail_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MailRemoveAll {
+                uid,
+                now,
+                mail_ids,
+                sys_mail_ids,
+                survey_mail_ids,
+                reply,
+            } => {
+                let out =
+                    worker.mail_remove_all(&uid, now, &mail_ids, &sys_mail_ids, &survey_mail_ids);
                 let _ = reply.send(out);
             }
             ShardRequest::LockChar {
@@ -4398,6 +4518,8 @@ struct ShardWorker {
     pay: Option<Arc<dtnext_rules::PayTables>>,
     /// 支付订单文件（data/pay/orders.json）；None = 订单不可用。
     pay_orders_path: Option<PathBuf>,
+    /// 邮件种子模板（启动时从 mail_seed_file 载入）；空 = 不生成种子邮件。
+    mail_seed: Vec<MailTemplate>,
     /// 重构符文静态表（内容包 crisis_v2_table 的 RecalRuneData）；缺包时为空表。
     recal_rune: Arc<dtnext_rules::RecalRuneTables>,
     /// 是否允许现金商品直接发货（默认 false）。    /// 训练场静态表（内容包 story_review_meta_table 的 TrainingCampData）；缺包时为空表。
@@ -4455,6 +4577,8 @@ impl ShardWorker {
         gacha: Option<Arc<dtnext_rules::GachaTables>>,
         pay: Option<Arc<dtnext_rules::PayTables>>,
         pay_orders_path: Option<PathBuf>,
+        mail_seed: Vec<MailTemplate>,
+        mail_legacy_path: Option<PathBuf>,
         recal_rune: Arc<dtnext_rules::RecalRuneTables>,
         shop_free_cash: bool,        training_ground: Arc<dtnext_rules::TrainingGroundTables>,
 
@@ -4522,7 +4646,7 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_char_names)
             .unwrap_or_default();
-        Self {
+        let mut worker = Self {
             seed,
             package,
             voucher,
@@ -4532,6 +4656,7 @@ impl ShardWorker {
             gacha,
             pay,
             pay_orders_path,
+            mail_seed,
             recal_rune,
             manufact_formulas,            training_ground,
 
@@ -4554,7 +4679,9 @@ impl ShardWorker {
             specialization_time_zero,
             profile_baseline: None,
             board_baseline: None,
-        }
+        };
+        worker.import_legacy_mail(mail_legacy_path.as_deref());
+        worker
     }
 
     /// 先写 WAL 再改状态；持久化不可用时静默跳过。
@@ -5946,6 +6073,298 @@ impl ShardWorker {
         player.char_rotation_update_preset_response(preset_id, data)
     }
 
+    // ---------- 邮件（状态库 aux 行 "mail:<uid>"；替代原 reactor 侧 data/mails.json） ----------
+
+    /// 读邮箱行；缺行返回 None（= 该账号尚未初始化）。
+    fn mail_row(&mut self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
+        let Some(store) = self.store.as_ref() else {
+            return Err(ShardError::unavailable("邮件存储需要分片持久化"));
+        };
+        let bytes = store
+            .aux_get(&format!("{MAIL_ROW_PREFIX}{uid}"))
+            .map_err(anyhow_to_shard)?;
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        match serde_json::from_slice::<Vec<MailItem>>(&bytes) {
+            Ok(list) => Ok(Some(list)),
+            Err(err) => {
+                tracing::warn!(uid = %uid, error = %err, "mail row is corrupt; treating as empty");
+                Ok(None)
+            }
+        }
+    }
+
+    /// 写邮箱行（整行覆盖；邮件量小，按行写即可）。
+    fn mail_save_row(&mut self, uid: &str, list: &[MailItem]) -> Result<(), ShardError> {
+        let bytes = serde_json::to_vec(list)
+            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
+        let Some(store) = self.store.as_ref() else {
+            return Err(ShardError::unavailable("邮件存储需要分片持久化"));
+        };
+        store
+            .aux_set(&format!("{MAIL_ROW_PREFIX}{uid}"), &bytes)
+            .map_err(anyhow_to_shard)
+    }
+
+    /// 取邮箱行；首次访问按种子模板生成（跨账号单调 mailId，最小 1000000）。
+    fn mail_ensure_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
+        if let Some(list) = self.mail_row(uid)? {
+            return Ok(list);
+        }
+        let base = {
+            let Some(store) = self.store.as_ref() else {
+                return Err(ShardError::unavailable("邮件存储需要分片持久化"));
+            };
+            match store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)? {
+                Some(bytes) => serde_json::from_slice::<i64>(&bytes).unwrap_or(999_999),
+                None => 999_999,
+            }
+        };
+        let mut next = base;
+        let mut list = Vec::with_capacity(self.mail_seed.len());
+        for template in &self.mail_seed {
+            next += 1;
+            list.push(MailItem::from_template(uid, next, template, now));
+        }
+        self.mail_save_row(uid, &list)?;
+        if next != base {
+            if let Some(store) = self.store.as_ref() {
+                match serde_json::to_vec(&next) {
+                    Ok(bytes) => {
+                        if let Err(err) = store.aux_set(MAIL_SEQ_KEY, &bytes) {
+                            tracing::warn!(error = %err, "persist mail id counter failed");
+                        }
+                    }
+                    Err(err) => tracing::warn!(error = %err, "encode mail id counter failed"),
+                }
+            }
+        }
+        Ok(list)
+    }
+
+    /// 把旧邮件库（data/mails.json）一次性导入状态库；置导入标记后不再尝试。
+    fn import_legacy_mail(&mut self, path: Option<&std::path::Path>) {
+        let Some(path) = path else {
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        match store.aux_get(MAIL_IMPORTED_KEY) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "read mail import marker failed; skipping import");
+                return;
+            }
+        }
+        if !path.exists() {
+            if let Err(err) = store.aux_set(MAIL_IMPORTED_KEY, b"1") {
+                tracing::warn!(error = %err, "write mail import marker failed");
+            }
+            return;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "read legacy mail store failed");
+                return;
+            }
+        };
+        let state: MailState = match serde_json::from_slice(&bytes) {
+            Ok(state) => state,
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "parse legacy mail store failed; leaving file");
+                return;
+            }
+        };
+        let mut imported = 0usize;
+        let mut max_id = 0i64;
+        for (uid, list) in &state.user {
+            let row = match serde_json::to_vec(list) {
+                Ok(row) => row,
+                Err(err) => {
+                    tracing::warn!(uid = %uid, error = %err, "encode legacy mail row failed");
+                    continue;
+                }
+            };
+            match store.aux_set(&format!("{MAIL_ROW_PREFIX}{uid}"), &row) {
+                Ok(()) => imported += 1,
+                Err(err) => {
+                    tracing::warn!(uid = %uid, error = %err, "import legacy mail row failed");
+                    continue;
+                }
+            }
+            if let Some(id) = list.iter().map(|mail| mail.mail_id).max() {
+                max_id = max_id.max(id);
+            }
+        }
+        if max_id > 0 {
+            if let Ok(bytes) = serde_json::to_vec(&max_id) {
+                if let Err(err) = store.aux_set(MAIL_SEQ_KEY, &bytes) {
+                    tracing::warn!(error = %err, "import mail id counter failed");
+                }
+            }
+        }
+        if let Err(err) = store.aux_set(MAIL_IMPORTED_KEY, b"1") {
+            tracing::warn!(error = %err, "write mail import marker failed");
+        }
+        tracing::info!(
+            path = %path.display(),
+            users = imported,
+            "imported legacy mail store into state database"
+        );
+    }
+
+    /// /mail/getMetaInfoList：元信息（响应只有 result，没有 delta）。
+    fn mail_meta(&mut self, uid: &str, now: i64) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let meta = state.meta_list(uid);
+        let payload = serde_json::json!({ "result": meta });
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|err| ShardError::internal(format!("encode mail meta: {err}")))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// /mail/listMailBox：请求三列表任一命中即返回整封邮件。
+    fn mail_list(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_ids: &[i64],
+        sys_mail_ids: &[i64],
+        survey_mail_ids: &[String],
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
+        let out = serde_json::to_vec(&out)
+            .map_err(|err| ShardError::internal(format!("encode mail box: {err}")))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(response::list_mail_box_body(&out, EMPTY_DELTA)),
+            gzip: false,
+        })
+    }
+
+    /// /mail/receiveMail：先标记已领并写库，再按附件入账（WAL op=88）；入账失败回滚标记。
+    fn mail_receive(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_id: i64,
+        request_type: Option<&str>,
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let claim = state.receive(uid, mail_id, request_type, now);
+        if claim.claims.is_empty() {
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::receive_mail_body(0, b"[]", EMPTY_DELTA)),
+                gzip: false,
+            });
+        }
+        if let Some(list) = state.user.get(uid).cloned() {
+            self.mail_save_row(uid, &list)?;
+        }
+        if claim.items.is_empty() {
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::receive_mail_body(0, b"[]", EMPTY_DELTA)),
+                gzip: false,
+            });
+        }
+        let items = Self::mail_grant_items_from_rewards(&claim.items);
+        let out = self.mail_grant_items(uid, now, &items, false);
+        if out.is_err() {
+            let reverted = state.revert_claim(uid, &claim.claims);
+            if reverted > 0 {
+                if let Some(list) = state.user.get(uid).cloned() {
+                    if let Err(err) = self.mail_save_row(uid, &list) {
+                        tracing::warn!(uid = %uid, status = err.status, "revert mail claim write failed");
+                    }
+                }
+            }
+            tracing::warn!(uid = %uid, reverted, "receiveMail grant failed; claim reverted");
+        }
+        out
+    }
+
+    /// /mail/receiveAllMail：批量标记后一次性入账（all=true 拼 receiveAllMail 响应）。
+    fn mail_receive_all(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_ids: &[i64],
+        sys_mail_ids: &[i64],
+        survey_mail_ids: &[String],
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let claim = state.receive_all(uid, mail_ids, sys_mail_ids, survey_mail_ids, now);
+        if claim.claims.is_empty() {
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::receive_all_mail_body(b"[]", EMPTY_DELTA)),
+                gzip: false,
+            });
+        }
+        if let Some(list) = state.user.get(uid).cloned() {
+            self.mail_save_row(uid, &list)?;
+        }
+        if claim.items.is_empty() {
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::receive_all_mail_body(b"[]", EMPTY_DELTA)),
+                gzip: false,
+            });
+        }
+        let items = Self::mail_grant_items_from_rewards(&claim.items);
+        let out = self.mail_grant_items(uid, now, &items, true);
+        if out.is_err() {
+            let reverted = state.revert_claim(uid, &claim.claims);
+            if reverted > 0 {
+                if let Some(list) = state.user.get(uid).cloned() {
+                    if let Err(err) = self.mail_save_row(uid, &list) {
+                        tracing::warn!(uid = %uid, status = err.status, "revert mail claim write failed");
+                    }
+                }
+            }
+            tracing::warn!(uid = %uid, reverted, "receiveAllMail grant failed; claim reverted");
+        }
+        out
+    }
+
+    /// /mail/removeAllReceivedMail：只删命中范围且（已领或无附件）的邮件。
+    fn mail_remove_all(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_ids: &[i64],
+        sys_mail_ids: &[i64],
+        survey_mail_ids: &[String],
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let removed = state.remove_all_received(uid, mail_ids, sys_mail_ids, survey_mail_ids);
+        if removed > 0 {
+            if let Some(list) = state.user.get(uid).cloned() {
+                self.mail_save_row(uid, &list)?;
+            }
+        }
+        tracing::info!(removed, "removeAllReceivedMail");
+        Ok(ShardReply {
+            bytes: Bytes::from(response::remove_all_received_mail_body(EMPTY_DELTA)),
+            gzip: false,
+        })
+    }
+
     /// 模块 #6：邮件附件发放（先写 WAL，再按条目入账）。
     fn mail_grant_items(
         &mut self,
@@ -5982,7 +6401,20 @@ impl ShardWorker {
         player.mail_grant_items_response(now, &rewards, all)
     }
 
-    /// 模块 #8：/quest/squadFormation（先写 WAL，再覆盖编队槽位；WAL op=89）。
+    /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。
+fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailGrantItem> {
+    items
+        .iter()
+        .filter(|item| item.count > 0 && !item.id.is_empty())
+        .map(|item| MailGrantItem {
+            id: item.id.clone(),
+            count: item.count,
+            item_type: item.ty.clone(),
+        })
+        .collect()
+}
+
+/// 模块 #8：/quest/squadFormation（先写 WAL，再覆盖编队槽位；WAL op=89）。
     fn squad_formation(
         &mut self,
         uid: &str,
@@ -11276,6 +11708,16 @@ impl ShardStore {
             dirty: HashSet::new(),
             full_save: HashSet::new(),
         })
+    }
+
+    /// 非玩家数据读取（邮件行等）。
+    fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.db.aux_get(key)
+    }
+
+    /// 非玩家数据写入（立即 fsync；邮件行没有 WAL 重放兜底）。
+    fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
+        self.db.aux_set_durable(key, value)
     }
 
     fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
