@@ -1,8 +1,8 @@
-# 已实现路由语义对齐审计（314 条，已审 310 条）
+# 已实现路由语义对齐审计（314 条，已全部审计）
 
 ## 目的
 
-把仓库里**已经实现**的全部路由（314 条，见 [roster.md](roster.md)；其中 310 条已审计，312 行含 4 条跨模块重复）逐族核对语义，找出
+把仓库里**已经实现**的全部路由（314 条，见 [roster.md](roster.md)；已全部审计：316 行判定，含跨模块重复判定）逐族核对语义，找出
 「与官服行为不一致 / 参考实现简化后照抄 / 数值或条件和游戏数据不符」的地方，产出可执行的修复清单。
 
 ## 判据优先级（重要）
@@ -55,9 +55,11 @@
 | charBuild | [charbuild.md](charbuild.md) | 24 | 19/5/0/0/0 |
 | misc | [misc.md](misc.md) | 4 | 2/2/0/0/0 |
 | rlv2 | [rlv2.md](rlv2.md) | 4 | 3/1/0/0/0 |
-| **合计** | — | **312** | **199/99/1/0/13** |
+| retro | [gapaudit.md](gapaudit.md) | 3 | 1/2/0/0/0 |
+| char | [gapaudit.md](gapaudit.md) | 1 | 1/0/0/0/0 |
+| **合计** | — | **316** | **201/101/1/0/13** |
 
-按路径去重已审计 310 条 / implemented 314 条：剩 `/char/changeMarkStar` 与 `/retro/` 3 条补审中（`tmp/gapaudit/REPORT.md`）。`/rlv2/finishEvent` 仍为 planned，不在 implemented 口径内。
+按路径去重覆盖 implemented 314 条：`/rlv2` 4 条与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四切片补审，无未覆盖路由。`/rlv2/finishEvent` 仍为 planned，不在 implemented 口径内。
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 
