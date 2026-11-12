@@ -6887,3 +6887,13 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **一次性导入必须「缺行才写」而不是「启动覆盖」**：否则运维改库无效、旧文件删掉后再导入失败；导入标记与数据行分开、标记优先。
   4. **先抽象 BlobSource 再迁移**：`DirSource`/`MemorySource` 让同一套 `from_source` 既跑旧目录探针又从库启动，业务断言一行不用改（17 组等价用例锁定）。
   5. **探针必须隔离配置库路径**：不设 `config_path` 时默认 `data/config.redb`，一个探针的种子/导入会污染后面的探针（s169 的「无 seed 邮箱应为空」假失败即此），每 case 一个库并先删仓库运行文件。
+#### 第一百七十一切片：用户系统 wire 打磨（`/user/login` 独立 HGSDK 响应）
+
+- 范围：`contracts/endpoints.json`（11 条路由请求体）、`contracts/type-map.json`（对应 mappings + `/user/checkIn` 响应）、`crates/dtnext-contract/src/generated.rs`（重新生成）、`crates/dtnext-net/src/server.rs`（`user_sdk_login_body`/`user_guest_login_body`、短信/注册/改密改绑回执）、`crates/dtnext-net/src/state.rs`（Single 模式 `login_body` 接受空 token）、`crates/dtnext-rules/src/item.rs`（AP_SUPPLY 不进 items）；契约计数不变（310/348/309/348）。
+- 性能：本切片全在登录/资料回执路径，不属于 `syncData`/战斗热路径；登录响应多几个字段、少一次旧形状分支，无可测差异。
+- 教训：
+  1. **同一个动作在 SDK 层和游戏层是两个类**：`/user/login` 是 `HGSDK.LoginResponse`、`/account/login` 是 `Torappu.LoginResponse`，复用 `login_body` 看似省事，实际把客户端必读的 `token` 全丢了；先按客户端类名分组再决定能不能共用 builder。
+  2. **契约字段内部名要避开 Rust 关键字，wire 名不能改**：`sendSmsCode` 的 `type` 生成 `pub type` 编不过，用 serde/contract 的 wire 名映射成 `sms_type`，不要为了编译改 wire。
+  3. **protobuf 式的「宽松桩」判 WEAK 要区分「缺字段」和「无信息可校验」**：`changePhoneCheck` 请求只有 token，单账号恒已登录，就不该继续按「任意验证码通过」记缺陷；反之 `checkIdCard` 忽略 idCardNum 是真缺陷。
+  4. **游客登录在单账号私服里是「映射到固定账号」而不是失败**：客户端按 `result` 走 `_OnGuestLoginFailed`，回 3 等于入口不可用；参考实现的 result3 是未实现桩，不能作为对齐目标。
+  5. **契约缩放要整文件重写前先验证 round-trip**：`JSON.stringify(JSON.parse(s),null,2)+"\n"` 与原文逐字节相等，才敢用脚本批量改 11 条路由，否则 diff 里全是格式噪音。

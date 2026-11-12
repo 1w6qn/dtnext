@@ -1726,6 +1726,14 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > `&bd` 倍率族按纪律**不实现**：778 条 buff 里 19 条含 `&bd`，全部不属于 WORKSHOP 配方技能（WORKSHOP 109 条内 0 实例），没有数据实例的语义不发明；加工站唯一的资源点消费 frost 走通用解析，静态探针给出 1.5/1.55/1.6/1.65/1.7 五档。任务事件本就在分片层实时与 WAL 重放两条路径接线，本切片只补证据。验证 90 断言，含真实档首同步零差异、办公室 Lv3/Lv1 投影与 unassign 归零、300 次合成的事件入库与副产物比例、kill -9 不双发。
 
+> **第一百七十一切片（用户系统 wire 打磨：`/user/login` 独立 HGSDK 响应）**
+>
+> `/user/login` 原来复用 `/account/login` 的 `login_body`——那是 `Torappu.LoginResponse` 的账号形状（`secret/majorVersion`），而客户端该路由读 `HGSDK.LoginResponse` 的 `token`（必读）、`role`、`isAuthenticate`、`isMinor`、`needAuthenticate`、`isLatestUserAgreement`；登录成功后客户端拿不到 token，后续 `auth`/`syncData` 链断。根因是审计初期把两条路由的响应类当成同一个。
+>
+> 修法：单独生成 `user_sdk_login_body`（空账号 result4、空密码 result1、成功体给 token/role/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement；`issuedAt/expiresIn` 是 DateTime 服务端字段，参考实现同样省略）。`guestLogin` 从固定 `{result:3}` 改为映射固定账号成功（官方游客入口可用；参考实现回 3 是桩），返回的 `token` 可直接过 `/user/auth`。短信/注册补 `role/issuedAt/expiresIn`（客户端类这两字段是 long 秒），改密改绑补 `errMsg` 与 `code`。契约侧 11 条路由请求体按客户端类改（`sendSmsCode` 的 `type` 内部名改 `sms_type` 规避 Rust 关键字），`type-map.json` 的 mappings 按 CS 类字段重写，`/user/checkIn` 响应改为 `CheckInResponse` 的真实基类字段。
+>
+> 取舍：没有账号库，登录只判「非空账号+非空密码」，不查旧密码/手机号占用/secret 轮换；canonical `/user/auth/v1/*` 与 `/auth` 前缀未实现（参考实现挂了，但客户端实际走哪条需抓包）。验证 38 断言（真实档 + AP_SUPPLY 合成档 + dev 模式），契约计数 310/348/309/348 不变。
+
 > **第一百五十六切片（生息演算 V3 成就桥接勋章：从「无字段」到「只读桥接」）
 >
 > `Sbv3BattleTaskCount` / `Sbv3ElectricScore` 此前被判「只有当前局字段」跳过。调研重新翻客户端契约后发现可以用 V3 成就字段做**只读桥接**：`sandboxPerm.template.SANDBOX_V3.<主题>.collect.pending.achievement[id] = [cur, max]`、`complete.achievement = [id]`。口径是「complete 取内容表成就阈值（`achieve_3_26`=50 个关卡内任务 / `achieve_2_3`=4000 能源产能）作下界，pending 取 cur，无条目/0 进度不建档」；因为成就阈值 50/4000 都高于勋章目标 20/3000，桥接只能证明「已完成」，不能给完整进度条——自建进度仍需任务领奖事件，而本仓没有 sbv 玩法路由。

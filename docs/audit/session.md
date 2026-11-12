@@ -8,13 +8,13 @@
 
 | 族 | 路由数 | OK | WEAK | DEV | MISSING | 一句话结论 |
 |---|---|---|---|---|---|---|
-| user | 23 | 9 | 14 | 0 | 0 | 登录/物品/头像/兑换/签到可用；改密改绑短信等为宽松桩；改名卡校验/月卡订阅已修（第一百零五切片）；buyAp 数据驱动已修（第一百一十三切片） |
+| user | 23 | 12 | 11 | 0 | 0 | 登录/游客/短信/物品/头像/兑换/签到可用；改密改绑与实名仍为宽松桩；改名卡校验/月卡订阅已修（第一百零五切片）；buyAp 数据驱动已修（第一百一十三切片）；HGSDK 登录/游客/短信回执形状对齐客户端（第一百七十一切片） |
 | auth+account | 5 | 3 | 2 | 0 | 0 | server_time 双路由、login/syncData 对齐；syncStatus/PushMessage 待细验 |
 | social | 13 | 8 | 5 | 0 | 0 | 关系增删/星标/冷却/徽章可用；getFriendAndRequestSendList wire / getFriendList alias（第一百一十二切片）、好友上限 115 / 每日申请 100 / 星标 5 / 助战 3 槽稀有度（第一百一十五切片）已修；FriendData 字段仍缺 |
 | mail+mailCollection | 6 | 5 | 0 | 1 | 0 | 邮件增删领链路数据驱动且 wire 对；收藏室 wire 键经客户端 JsonProperty 证实正确，per-player 解锁无存档落点（DEV 保留） |
 | invite | 4 | 0 | 2 | 0 | 2 | send/process 无跨玩家投递语义（MISSING），列表永不出现 |
 | businessCard/setting/story/captcha/online | 7 | 4 | 3 | 0 | 0 | 名片编辑、低功耗、剧情完成可用；名片查询缺字段、验证码/在线心跳为固定值 |
-| **合计** | **58** | **29** | **26** | **1** | **2** | 无 BUG 级崩溃；问题集中在宽松桩 + 未落存档 + 跨玩家语义缺失 |
+| **合计** | **58** | **32** | **23** | **1** | **2** | 无 BUG 级崩溃；问题集中在宽松桩 + 未落存档 + 跨玩家语义缺失 |
 
 TOP10 修复优先级（路径 + 一句修法）：
 
@@ -40,22 +40,22 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 5 | /user/changeAvatar | OK | `user_profile.rs:84-117` 用 `display_meta_table.PlayerAvatarData.AvatarList`（实测 201 条，含 `avatar_ass_01`/AvatarType=1）校验 AvatarId；客户端只发 `ASSISTANT+NONE` 且 id 均来自该表 → 不误杀；初始 `status.avatar` 的 `{secretary}#1` 不参与校验 |
 | 6 | /user/changePassword | WEAK | `server.rs:137` 先格式校验（`state.rs:5723 user_password_ok`：8-16 位、字母+数字、仅字母数字与 `!@#$%^&*`）后固定回 token；不校验旧密码 |
 | 7 | /user/changePhone | WEAK | `server.rs:148` 只校验新手机格式（≥6 位数字，state.rs:5740），不校验旧手机/密码/验证码 |
-| 8 | /user/changePhoneCheck | WEAK | `server.rs:159` 固定 `{result:0}`，任意验证码通过 |
+| 8 | /user/changePhoneCheck | OK | `server.rs:162` 回 `{result:0,errMsg:""}`；客户端 `ChangePhoneCheckRequest` 只发 `token`（`HGSDK.cs:3215-3233`）、`ChangePhoneCheckResponse` 只读 `result/errMsg`，单账号恒已登录 ⇒ 无待校验项（第一百七十一切片） |
 | 9 | /user/changeResume | WEAK | `user_profile.rs:120-123` 直接写 `status.resume`，无长度/字符校验 |
 | 10 | /user/changeSecretary | WEAK | `user_profile.rs:69-81` 只查 `troop.chars[inst].charId` 存在，写 `status.secretary/secretarySkinId`；不校验皮肤归属/是否拥有 |
 | 11 | /user/checkIdCard | WEAK | `server.rs:126` 固定 result0/isMinor=false，不校验 18 位身份证 |
 | 12 | /user/checkIn | WEAK | 签到发奖可用（`checkin.rs`，4h 日界，组切换重置）；月卡订阅奖励按 `MonthlySubItem` 当前档位发放（第一百零五切片修，见「内容包实测」）；2027 起无活跃组 |
 | 13 | /user/exchangeDiamondShard | OK | `user_profile.rs:219-239`：count≤0→400、余额不足→result、`DiamondToShdRate=180`（实测内容包一致） |
-| 14 | /user/login | OK | `server.rs:119` → `login_body(state.rs:66)`：`{result,uid,secret,serviceLicenseVersion:0,majorVersion}` 与客户端 `Torappu/LoginResponse` 完全同形 |
+| 14 | /user/login | OK | `server.rs:119` 现走 `user_sdk_login_body:5730`（HGSDK 形状 `result/uid/role/token/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement`），空账号→4、空密码→1；旧 `/account/login` 仍走 `login_body`（`Torappu/LoginResponse` 形状）——两者客户端类不同，第一百七十一切片分开（原实现复用 account 形状，token 字段客户端读不到） |
 | 15 | /user/loginBySmsCode | WEAK | `server.rs:130` 不校验 smsCode；account 空→result1，否则 result0+uid/token/...（字段与 HGSDK 类兼容） |
 | 16 | /user/receiveTeamCollectionReward | OK | `checkin.rs` team_collection_reward：`handbook_info_table.TeamMissionList`（实测 13 条，reward10_1 glasgow/FavorPoint=200/furni...）校验信赖合计后发奖；响应 items+delta |
 | 17 | /user/register | WEAK | `server.rs:160` 密码规则 OK（错→result5+中文 errMsg）；单账号模式全部注册归一到同一 uid（AuthMode::Single），多账号不可用（dev 预期） |
-| 18 | /user/sendSmsCode | WEAK | `server.rs:129` 固定 `{result:0,msg:"OK"}`；客户端 `UserSendSmsCodeResponse{result,code,captcha}` 的 code/captcha 缺省 |
+| 18 | /user/sendSmsCode | OK | `server.rs:132` 回 `{result:0,msg:"OK",code:""}`；客户端 `HGSDK/UserSendSmsCodeResponse.cs` 的 `result/code/captcha` 中 `code` 已补、`captcha` 可空（newtonsoft 缺省）；请求体 `account/type/captcha` 已进契约（第一百七十一切片） |
 | 19 | /user/updateAgreement | WEAK | `server.rs:126` 固定 result0，不落存档（客户端下一次仍会提示协议） |
 | 20 | /user/useItem | OK | `item.rs:132-191`：类型/余额校验、礼包 `ItemPackInfos.Content` 展开、AP_SUPPLY→`ApSupplies.ap`、消耗走 consumable/inventory；响应 items（GrantedItem {type,id,count}）+delta，客户端 `UseItemResponse.items` 为 `List<ItemGet>` 兼容 |
 | 21 | /user/useItems | OK | `item.rs:281+` 先 `check_use_item` 全量预检再逐项执行（state.rs:1840 起 handler）；请求 Item{instId:int,itemId,cnt} 解析兼容 int/string |
 | 22 | /user/useRenameCard | OK | `user_profile.rs`：先物品类型白名单（`RENAMING_CARD`/`_2`）→ `evaluate_nick_name`，非 0 直接回 `result` 且不写任何状态（不扣卡/不改名）；通过后才扣 1 张并写 `status.nickName`（第一百零五切片已修） |
-| 23 | /user/v1/guestLogin | WEAK | `server.rs:171` 固定 `{result:3}`；`UserGuestLoginResponse` 其余字段缺省，result=3 语义未验证 |
+| 23 | /user/v1/guestLogin | OK | `server.rs:174` → `user_guest_login_body:5717`：`{result:0,message:"",uid,role:1,token,issueAt,expiresIn,isLatestUserAgreement:true,captchaTips:""}`，token 可直接过 `/user/auth`；参考实现回 result3 是桩，官方游客入口可用（第一百七十一切片） |
 | 24 | /auth/general/v1/server_time | OK | `server.rs:66` → `dtnext-core/src/respond.rs:15-21`：`{"status":0,"type":"A","msg":"OK","data":{"serverTime":n,"isHoliday":false}}`；/general/v1/server_time 同体不带 type（respond.rs:7-13） |
 | 25 | /account/login | OK | `server.rs:101` 与 /user/login 共用 login_body，客户端两处共用 `Torappu/LoginResponse` |
 | 26 | /account/syncData | OK | `dtnext-shard/src/lib.rs:16300`：`{result:0,ts,user:<全量存档>,playerDataDelta:{modified/{},deleted/{}}}`，支持 accept_gzip 缓存与 `set_push_flags_status` |
@@ -117,17 +117,17 @@ TOP10 修复优先级（路径 + 一句修法）：
 - `crates/dtnext-social/src/lib.rs`：好友关系/申请/冷却/星标/别名/徽章状态均在 `SocialState.players`；第一百一十五切片补 `BASE_MAX_FRIENDS=115`（接受时双方校验）、`FRIEND_ADD_UID_LIMIT=100`（按 `request_log` 当日 04:00 日界计不同目标）、星标上限参数化；`friend_status` 仍未区分"对方已申请我"（只有 2=好友/1=我已申请/0=其它）。
 - `crates/dtnext-mail/src/lib.rs`（396 行）：`ensure_user` 首次访问按配置 `mail_seed_file` 生成种子邮件（默认 None → 空邮箱）；`next_mail_id≥1000000`；`meta_list` 含已领/过期，`receive/receive_all` 跳过已领(`receive_at!=-1`)与过期，`remove_all_received` 保留未领且有附件——与官方行为一致。
 - `crates/dtnext-shard/src/lib.rs`：`sync_data_response:16300` 全量 user+空 delta+缓存；`check_in_response:17714`/`team_collection_reward_response:17738`/`finish_story_response:17841` 均 items+delta；`invite_switch_accept:6374`/`invite_process:6409` 回 result0+delta；`receive_social_point_response:18952` reward 固定 `[]`。
-- `crates/dtnext-rules/src/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。
+- `crates/dtnext-rules/src/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。AP_SUPPLY 只把理智折算写进 delta（`AP_GAMEPLAY`），不再把它塞进响应 `items` —— 参考 `inventory.resolveUseItemRewards` 的 items 只含礼包产出。
 
 
 ## 族内补充证据（写文档时逐条核对过）
 
 ### user / auth / account
 
-- 登录链路：`/account/login` 与 `/user/login` 都走 `login_body`（state.rs:66），Single 模式"任意非空 token → 固定 uid"，响应 `{result:0,uid,secret,serviceLicenseVersion:0,majorVersion}`；失败用 `LOGIN_INVALID_TOKEN=result 3`（contract results 表）。
+- 登录链路：`/account/login` 走 `login_body`（state.rs:66，`Torappu.LoginResponse` 形状 `{result,uid,secret,serviceLicenseVersion,majorVersion}`）；`/user/login` 走 `user_sdk_login_body`（server.rs:5730，`HGSDK.LoginResponse` 形状 `result/uid/role/token/...`，空账号 result4、空密码 result1）。Single 模式下 `login_body` 对空 token 也返回固定 uid（参考 `getUidByToken` 单例恒返回 singleUid），Dev 模式仍严格校验 token。
 - `/user/auth` 响应为 `user_auth_body`（state.rs:5690），比客户端 `AuthResponse` 多 `isGuest/isLatestUserAgreement` 等字段，Newtonsoft 忽略未知字段 → 兼容。
-- SMS 注册/登录：`user_sms_login_body`（state.rs:5699）在 account 为空时回 `{result:1}`，否则 result0 + uid/token/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement；不校验 code（dev 预期）。
-- 改密/改绑：`user_change_token_body`（state.rs:5718）回 `{result:0,token:secret}`，客户端 `ChangePwdResponse/ChangePhoneResponse` 只读 result/errMsg，多出的 token 被忽略。
+- SMS 注册/登录：`user_sms_login_body`（server.rs:5745）account 空回 `{result:1}`，否则 result0 + uid/role/token/isAuthenticate/isMinor/needAuthenticate/isLatestUserAgreement/issuedAt/expiresIn（客户端该两字段是 long 秒）；`user_register_body`（:5756）补 role/issuedAt/expiresIn/errMsg；`sendSmsCode` 回 `{result:0,msg,code:""}`；均不校验短信码（dev 预期）。
+- 改密/改绑：`user_change_token_body`（server.rs:5764）回 `{result:0,token:secret,errMsg:""}`；格式失败分别回 `{result:1,code:"PASSWORD_FORMAT_INVALID",errMsg:"密码格式错误"}` / `{result:8,code:"PHONE_FORMAT_INVALID",errMsg:"手机号格式错误"}`。客户端请求体是 `token/newPassword/phoneCode` 与 `token/phoneCode/newPhone/newPhoneCode`（无 oldPassword），契约已按此改。
 - 昵称：`evaluate_nick_name`（user_profile.rs:50-66）空或 >16→1、特殊字符 `~!@#$%^&*()_+{}|:"<>?[]\;',./`→2、5 个敏感词→3；改名卡流程先校验昵称（非 0 直接回 result、不扣卡、不改名），通过后才扣卡绑名，且只接受 `RENAMING_CARD`/`_2`（第一百零五切片已修）。
 - 理智：`grant_ap`（item.rs:298-310）先按 `lastApAddTime` 每 360s 恢复 1 点且不超 `maxAp`，再叠加购买/补给量（可超上限）；`buy_ap` 按 `ApBuyThreshold=999` 拒绝溢出、`BuyApTimeNoLimitFlag=true` 时不限次数（第一百一十三切片已修）。
 - 头像：`avatar_known`（user_profile.rs:102-117）读 `display_meta_table.PlayerAvatarData.AvatarList[].AvatarId`；实测 201 条，第一条 `avatar_ass_01`（AvatarType=1 助理干员），其余 `avatar_special_*`/`avatar_def_*`；客户端 `PlayerAvatarSelectState.OnClickSendNewAvatar` 里 `query` 来自条目数据，`isAssistant=query.type==ASSISTANT`，id=条目的 avatarId → 合法请求必命中表，不会误杀。
@@ -149,8 +149,8 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 ### 判定口径
 
-- 单账号 dev 模式下的"宽松桩"（register/sms/changePassword/changePhone/checkIdCard/updateAgreement/checkPhoneCheck/authenticateUserIdentity）判 WEAK：客户端主流程可走通，但安全语义缺失；多账号/正式服需补齐。
-- 固定值响应（guestLogin result3、sendSmsCode 少 code/captcha、captcha status/msg）判 WEAK/待证：缺字段多为客户端缺省接受，但未真机验证前不敢判 OK。
+- 单账号 dev 模式下的"宽松桩"（register/sms/changePassword/changePhone/checkIdCard/updateAgreement/authenticateUserIdentity）判 WEAK：客户端主流程可走通，但安全语义缺失；多账号/正式服需补齐。第一百七十一切片后 `sendSmsCode`/`changePhoneCheck`/`guestLogin` 的 wire 形状与单账号可达语义已对齐客户端类，升 OK；`changePhoneCheck` 请求只有 token，单账号恒已登录，确实无待校验项。
+- 固定值响应：`captcha/v1/register` 的 `{status:0,msg:"OK"}` 仍判 WEAK/待证（CS 中未定位到客户端类）；guestLogin/sendSmsCode 已在第一百七十一切片按客户端类补齐字段并升 OK。
 - 与客户端类字段名不符、或写入永不生效的功能判 DEV（mailCollection 的 per-player 解锁；getFriendAndRequestSendList 已在第一百一十二切片修复；useRenameCard 与月卡订阅已在第一百零五切片修复）；完全没有跨玩家语义的判 MISSING（sendInvite/processInvite）。
 
 ### 第一百零五切片修复记录（session DEV #4 月卡订阅 / #5 改名卡）
@@ -192,6 +192,14 @@ TOP10 修复优先级（路径 + 一句修法）：
 - 修法：`medal_progress.rs` 给 `MedalDef` 加 `has_reward_group`（读 `record.list("MedalRewardGroup").len()>0`），首次写 `fts` 时只有带奖励组的章才进 `finished_ids`；shard 的 syncData 响应在 `user` 之后、`playerDataDelta` 之前追加 `pushMessage`（该信封 `SyncDataResponse : PlayerInitResponse` 确有该字段），带推送的响应不写 body 缓存，WAL 重放不重复推。
 - 验证：实现者探针 16 项 + QA2 独立 45 项全绿（有奖励组章推送 / 无奖励组章只写 `fts` 不推 / 同 ts 二次静默 / gzip 与 identity 一致 / 最小存档无 `pushMessage` 键且缓存命中 / SIGKILL 重放不重推 / 真实存档不误推）。
 - 剩余风险：官服在「完成事件当下」推、本仓在下次 `syncData` 回算时补推（时机差）；战斗结算路径（battleFinish）不推；带推送的响应不写缓存，断连即丢提示；`contracts/type-map.json` 的 `SyncDataResponse` 未列基类字段 `pushMessage`（文档缺口，未改契约）。
+### 第一百七十一切片修复记录（session user 面 3 条 WEAK→OK：登录/短信/游客 + 契约与客户端类对齐）
+
+- 问题：审计初期 `/user/login` 复用 `/account/login` 的 `Torappu.LoginResponse` 形状（`secret/majorVersion`），而客户端该路由用 `HGSDK.LoginResponse`（要 `token/role/isAuthenticate/...`，`token` 是必读字段）⇒ 客户端拿不到 token；契约请求体也把 account/password 丢成 `token`。`sendSmsCode` 少 `code`，`guestLogin` 恒回 `{result:3}` 使游客入口不可用，`changePassword/changePhone` 请求字段与客户端类不符（带 `oldPassword`/漏 `phoneCode`）。
+- 依据：客户端反编译树 `D:/develop/DoctorateTs/reference/arknights-2.7.71-csharp/Assembly-CSharp` 逐路由类字段（`HGSDK/LoginRequest.cs`、`LoginResponse.cs`、`UserSendSmsCodeResponse.cs`、`ChangePhoneCheckRequest.cs`、`ChangePwdRequest.cs`、`ChangePhoneRequest.cs`、`UserGuestLoginResponse.cs`）+ 参考实现（DoctorateTs 的 SDK 会话层；opendoctoratepy 的 `/user/login` 是账号形状，不能直接照抄）。
+- 修法：契约 `contracts/endpoints.json` 11 条路由请求体改客户端字段（`sendSmsCode.type` 内部名 `sms_type` 规避 Rust 关键字、wire 仍是 `type`）；`contracts/type-map.json` 对应 mappings 按 CS 类字段重写，`/user/checkIn` 响应改 `CheckInResponse : PlayerDeltaResponse{playerDataDelta,signInRewards,subscriptionRewards}`（原 response_fields 污染）。server.rs 新增 `user_sdk_login_body`/`user_guest_login_body`，短信/注册补 `role/issuedAt/expiresIn`，改密改绑补 `errMsg`；`state.rs` Single 模式 `login_body` 接受空 token；`item.rs` AP_SUPPLY 不再把 AP_GAMEPLAY 塞进 items。
+- 验证：`tmp/s173/probe.mjs` **38 断言**（真实档 single 登录字段/空账号 4/空密码 1、SMS 与注册补充字段、游客登录 token 过 `/user/auth`、改密改绑成功失败体、AP_SUPPLY 合成档 items 空 + delta ap 120、dev 模式仍 result3/任意 token 语义）；契约 310/348/309/348、build all-targets 0 warning、release 0 warning。
+- 取舍：无账号库 ⇒ 登录只校验「非空账号+非空密码」，不轮换 secret、不查手机号占用/旧密码；未做 canonical `/user/auth/v1/*` 与 `/auth` 前缀（参考实现有，客户端实际路径需抓包证实）；`checkIdCard/authenticateUserIdentity/updateAgreement` 仍忽略请求体（WEAK 保留）。
+
 ## 对 Rust 高性能设计的启示
 
 1. **无状态网关 + 每账号 actor 的分工是对的**：server.rs 只做鉴权/契约/分发，规则与存档在 shard（单写者）；本次 58 路由中绝大多数（约 50 条）可完全走该模型。只需为"跨玩家"类（friend/invite/mail 投递、社交点）引入明确的多 actor 事务边界。
@@ -203,7 +211,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 
 ## 未验证 / 风险
 
-- 未跑真机/客户端：所有 wire 结论来自 2.7.71 反编译类与内容包数据；#27/#28（syncPushMessage/syncStatus）、#32（getFriendRequestList 响应类缺失）、#36（friendStatusList 语义）、#56（captcha 客户端期望）仍需端到端验证。
+- 未跑真机/客户端：所有 wire 结论来自 2.7.71 反编译类与内容包数据；#27/#28（syncPushMessage/syncStatus）、#32（getFriendRequestList 响应类缺失）、#36（friendStatusList 语义）、#56（captcha 客户端期望）仍需端到端验证。CS 中 `/account/syncPushMessage` 与 `/auth/general/v1/server_time` 都无请求/响应类（只有 ServiceCode 常量），现契约形状属未证实。
 - `/online/v1/ping` 契约 auth=true 与 SDK 登录前 ping 的时序未验证（可能 401 导致 SDK 判定会话失效）。
 - `buyAp` 语义已核实：PRTS 理智页「最多恢复至 999 点理智，若有溢出 999 点理智的可能性则无法使用」且无每日次数限制；已按 `BuyApTimeNoLimitFlag`/`ApBuyThreshold` 数据驱动（第一百一十三切片）。溢出时的官方 result 码仍属推断。
 - `changeSecretary` 不校验皮肤归属：客户端正常只发已拥有皮肤，但恶意包可设任意 skinId（展示层可能资源缺失）。
