@@ -1728,6 +1728,28 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 最大的坑是**成就 id 按版本解释**：同名 `achieve_3_26` 在 V2 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」，拿 V2 抓包当 V3 oracle 会直接算错。验证 21 断言：真实档不新增两枚、半程更新既有条目、超阈值点亮、complete 取阈值、0 进度不建档、`fts>0` 冻结、二次同步幂等、kill -9 逐字节一致。
 
+> **第一百六十三切片（危机合约 V2 存档字段形状：`current` 键与 -1 初值）**
+>
+> 旧实现把当前赛季写在 `crisisV2.currentSeason`（客户端读 `current`）、`newRecordTs`/`nst` 初值写 0（官服 -1）⇒ 本仓写的赛季客户端看不到。修法：`ensure_crisis_v2_root` 只保证 `current` 并把旧档 `currentSeason` 一次性迁移后删除；`v2_get_info` 改写 `current`；两个时间戳初值改 -1。`tmp/s163/probe.mjs` 48 断言（全新档键集恰五个 wire 键、迁移、官服档 `shop.info`/`coin`/`progressInfo` 原样保留、`buyGood` 落档 + kill -9 重放不翻倍）。
+
+> **第一百六十四切片（商店列表载荷官服化：High/Classic/Low/EPGS/Rep/Social）**
+>
+> 六份手写夹具整体换成 2026-11-12 官服真实响应（同账号抓包），列表改「官方字段原样透传」：High/Classic 不再 fail-closed 裁剪窗口（官方把无期限 + 当前 + 未来窗口一起下发，客户端自按 `goodStartTime/goodEndTime` 过滤），Low 透传 `groups/groupsInfo/shopEndTime/type/newFlag` 并新增 `refresh_ls_shop` 期次轮转（`OP_SHOP_REFRESH_MONTHLY {"ls":true}` 重放幂等），EPGS/Rep/Social 同口径。购买侧仍 fail-closed 拒绝未来/过期窗口与未知 goodId。官服档首同步 `shop` 分区严格零差异；`tmp/s164/probe.mjs` 52 断言。残留 = 新批次需随 live-ops 刷新数据文件。
+> **第一百六十二切片（`/rune/battleFinish` 数据源不存在，判定 DEV→MISSING）**
+>
+> 响应 `score/from/to` 恒 0；取证发现 2.7.71 内容包 63 表无 `rune_table`、`stage_table.RuneStageGroups` 无索引且 2.7.91 excel dump 为 `{}`、真实档/官服档无 `rune` 分区、客户端 `PlayerData` 无 Rune 字段，`/rune` 是退役旧模式（net 也丢弃 `req.rune`）。唯一可算分的 `stageRune.points` 在外置 `data/crisis`，`/crisis` V1 已实现。故不实现、只补证据（`tmp/s162/probe.mjs` 72 断言），把审计根因写清避免重复派活。
+
+> **第一百六十一切片（`/shop/getGPGoodList` 官方载荷数据化）**
+>
+> 内容包 `ShopGPDataDict` 880 只存 goodId/展示名，价格/items/限购/等级/窗口全部来自服务端 live-ops ⇒ 用官方真实响应抓包做基座（36 件 + 并入夹具 1 件），列表与购买共用「目录 + 组窗口 + 商品窗口 + 等级门」判定；周/月组轮转写 WAL op213 并在重放时按同 ts 幂等；月卡只下发不售卖（官方走支付回调），顺带堵掉 `free_cash` 模式无限领月卡的洞。`tmp/s161/probe.mjs` 87 断言（真实档 GP 子树零差异、官服档整 shop 零差异、月卡/过期/未知/超限购拒绝、kill -9 不双发）。
+> **第一百六十切片（`/gacha/tenAdvancedGacha` 限定十连券）**
+>
+> 内容包 `gacha_table.LimitTenGachaItem` 26 条，26/26 券唯一映射一个 LIMITED 池且 `EndTime` 与池逐值相等。旧实现固定扣 `TKT_GACHA_10`、接受任意 itemList（3003 材料也能当货币）。修法：按池 `LMTGSID` 后缀 + 有效期匹配限定券；`useTkt=9/4` 的 itemList 逐项白名单（只放行抽卡货币，限定券须表内+未过期+匹配当前池）并用整单价值校验 ≥10 抽。标定：官方客户端十连一律 `useTkt=9`。`tmp/s160/probe.mjs` 79 断言。
+
+> **第一百五十八切片（危机合约 V1 四个领奖端点：数据侧阻塞，不实现）**
+>
+> `/crisis/buyGoods`、`/crisis/challengeRewardTask`、`/crisis/challengeRewardPoint`、`/crisis/challengeRewardAll` 只记购买/时间戳、`items` 恒空。取证结论：商品价格与任务/积分档奖励定义都由官服 live-ops 的 `/crisis/getInfo`（`stagePointLevelInfo`/`stageChallengeInfo`）与 `/crisis/getGoodList`（`permanent`/`season`）下发，客户端包从未携带——2.7.71 内容包 `crisis_table` 只有 `seasonInfo`/`mapRankInfo`、`activity.typeAct5d1Data={}`、`shop_client_table` 无 crisis 商品；4 个官方客户端历史版本 7 个 token 全 0 命中；4 份真实 `getInfo` 抓包无奖励字段；官服档 `crisis.shop` 26 条全 `count0`、四季 `taskList`/`pointList` 全 -1 且 `current=""`。故保持 MISSING、根因改写为「数据源不存在」，不硬编数值（唯一第三方目录 `shop.json` 无版本标注且缺任务/积分数据，不采用）。
+
 > **第一百五十七切片（syncData 会话语义：`lastOnlineTs`/`lastRefreshTs`/`pushFlags.status` 只在登录时推进）**
 >
 > 用户先要求「在时间尺度上观察每次同步的变化」，本机 1s 间隔 476 次样本显示每次同步都改 3 个叶子（`status.lastRefreshTs`、`status.lastOnlineTs`、`pushFlags.status`，`kindCount{"every-sync":3}`，响应恒 1,312,399B）；随后要求「对比官服」，用 checkin 云端账号 10s 间隔抓 36 次 syncData，官服用户对象**零变化**（`avgChangedLeaves=0`、`avgBytes=971,918`、`avgMs=279.7`）。跨会话两份官服档给出语义：`lastOnlineTs == pushFlags.status == 登录时刻`（1794419570 → 1794444213），`lastRefreshTs` 只在跨天后首次登录推进（1794344437 → 1794430811）；参考实现 `DoctoratePy/server/account.py:142-143/194-195` 每请求都写，本仓此前跟参考实现、与官服不一致。

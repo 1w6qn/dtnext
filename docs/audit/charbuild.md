@@ -4,7 +4,7 @@
 
 - 范围：`docs/audit/roster.md` 中 charBuild 家族此前未覆盖的 24 条路由（`roster.md:108-133`），契约侧 `crates/dtnext-contract/src/generated.rs:775-798` 全部 implemented=true。
 - 方法：逐条对 `contracts/endpoints.json` + `crates/dtnext-net/src/server.rs` handler + rules/shard 实现 + 内容包实测（临时探针 `crates/dtnext-data/examples/tmp_charbuild_probe.rs`，跑完已删）核对；参考实现 `D:/develop/DoctorateTs/app/game/modules/character/char.ts`、`troop.ts` 只作线索。判据优先级：内容包数据 > PRTS wiki / 客户端契约 > 参考实现。
-- **结论：OK 14 / WEAK 5 / BUG 5（全部已修）/ DEV 0 / MISSING 0**。24 条均有真实实现，无缺失路由；5 处 BUG 集中在「条件链可绕过」与「跳过中间消耗」，本轮已在 rules 层修复并补 `tmp/slice-charbuild/probe.mjs` 正反例。
+- **结论：OK 19 / WEAK 5 / BUG 0 / DEV 0 / MISSING 0**（第一百六十轮对账：5 个「BUG→已修」行按统一口径计入 OK，修复证据见下文各行与细节）。24 条均有真实实现，无缺失路由；5 处 BUG 集中在「条件链可绕过」与「跳过中间消耗」，本轮已在 rules 层修复并补 `tmp/slice-charbuild/probe.mjs` 正反例。
 - 纪律：不改契约、不新增端点；改动仅 `crates/dtnext-rules/src/{char_growth.rs,char_ops.rs,battle.rs,specialization.rs}`（rules 层），未动 shard/net；无 `#[cfg(test)]`；Rust 文件保持 CRLF。
 
 TOP 5 修复（本轮全部已落地）：
@@ -20,15 +20,15 @@ TOP 5 修复（本轮全部已落地）：
 | # | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 |---|---|---|---|---|---|
 | 1 | /charBuild/addonStage/battleFinish | handbook_stage_data 奖励 + 客户端契约 | `dtnext-shard/src/lib.rs:8856`、`dtnext-rules/src/battle.rs:1498-1513` | OK | 只对 `completeState∈{2,3}` 且悖论文档命中的战报发 `first_rewards` 并写 `troop.addon`；battleFinish 走 pendingBattle 凭证（battleId 对齐 + `settled!=1`），不能无 start 伪造。 |
-| 2 | /charBuild/addonStage/battleStart | handbook_stage_data.UnlockParam(AWAKE)/StageGetTime + PRTS 悖论模拟 | `dtnext-rules/src/battle.rs:1003/756/801`、`dtnext-shard/src/lib.rs:8800` | BUG→已修 | 原实现仅按 `AP=0` 放行 `mem_*`：不校验持有、AWAKE 阶段/等级、开放时间，且 `/quest/battleStart` 也能直开。见「细节 1」。 |
+| 2 | /charBuild/addonStage/battleStart | handbook_stage_data.UnlockParam(AWAKE)/StageGetTime + PRTS 悖论模拟 | `dtnext-rules/src/battle.rs:1003/756/801`、`dtnext-shard/src/lib.rs:8800` | OK | 原实现仅按 `AP=0` 放行 `mem_*`：不校验持有、AWAKE 阶段/等级、开放时间，且 `/quest/battleStart` 也能直开。见「细节 1」。 |
 | 3 | /charBuild/addonStory/unlock | handbook_info_table.HandbookAvgList UnlockParam | `dtnext-rules/src/sp_char.rs:321-360` | WEAK | 校验 StorySetId + 持有干员 + AWAKE/FAVOR 条件正确；重复解锁会重写 `troop.addon.story[...].fts` 与勋章 fts（无幂等）。建议首见即返回、fts 保持首解时间。 |
 | 4 | /charBuild/batchSetCharVoiceLan | voice_lang enum + skin_table | `dtnext-rules/src/char_ops.rs:543-569` | WEAK | 只写 `troop.chars[].voiceLan`，不校验 `VoiceLangType`（JP/CN_MANDARIN/EN/KR/...）与皮肤 availability。dev 档可接受，建议按 enum 校验。 |
 | 5 | /charBuild/boostPotential | character_table.PotentialRanks + item_table 凭证 | `dtnext-rules/src/char_ops.rs:454-516` | OK | 只接受 `PotentialItemId/Classic/Activity` 或 `VOUCHER_FULL_POTENTIAL`，目标 rank 由 `current+1` 向上 clamp 到 `MaxPotentialLevel`，扣材料正确。 |
 | 6 | /charBuild/changeCharSkin | skin_table.CharSkins.CharId | `dtnext-rules/src/char_ops.rs:298-333` | OK | 校验皮肤归属 CharId：#1 免持有、#2 需 `evolvePhase>=2`、其余需 `skin.characterSkins` 已购；写 `troop.chars[].skin`。 |
-| 7 | /charBuild/changeCharTemplate | char_patch_table.Infos.TmplIds + UnlockConds | `dtnext-rules/src/char_ops.rs:335-426` | BUG→已修 | 原实现只查 TmplIds，未校验 `UnlockConds`（阿米娅 main_08-16/14-20 通关），主线路未通也能切形态。见「细节 4」。 |
+| 7 | /charBuild/changeCharTemplate | char_patch_table.Infos.TmplIds + UnlockConds | `dtnext-rules/src/char_ops.rs:335-426` | OK | 原实现只查 TmplIds，未校验 `UnlockConds`（阿米娅 main_08-16/14-20 通关），主线路未通也能切形态。见「细节 4」。 |
 | 8 | /charBuild/changeSkinSpState | skin_table + 持有校验 | `dtnext-rules/src/char_ops.rs:428-452` | WEAK | 仅校验 `skin_table.CharSkins[skinId]` 存在就写 `skin.skinSp[skinId]`；无皮肤/干员持有校验，属可接受的宽松桩。 |
-| 9 | /charBuild/completeUpgradeSpecialization | character_table 技能专精数据 + building_data TrainingRoom | `dtnext-rules/src/specialization.rs:830-929` | BUG→已修 | 原实现按请求 `charInstId/targetSkill`（char 侧由训练室推导）直接结算，不校验训练位状态；空位/未完成/换技能均可白嫖。见「细节 3」。 |
-| 10 | /charBuild/evolveChar | character_table.Phases.EvolveCost + gamedata_const.EvolveGoldCost | `dtnext-rules/src/char_growth.rs:479-573` | BUG→已修 | 原实现只校验 `dest>current` 与目标相位材料，可 E0→E2 跳阶。见「细节 2」。 |
+| 9 | /charBuild/completeUpgradeSpecialization | character_table 技能专精数据 + building_data TrainingRoom | `dtnext-rules/src/specialization.rs:830-929` | OK | 原实现按请求 `charInstId/targetSkill`（char 侧由训练室推导）直接结算，不校验训练位状态；空位/未完成/换技能均可白嫖。见「细节 3」。 |
+| 10 | /charBuild/evolveChar | character_table.Phases.EvolveCost + gamedata_const.EvolveGoldCost | `dtnext-rules/src/char_growth.rs:479-573` | OK | 原实现只校验 `dest>current` 与目标相位材料，可 E0→E2 跳阶。见「细节 2」。 |
 | 11 | /charBuild/evolveCharUseItem | item_table 直升券族 + 星级 | `dtnext-rules/src/char_growth.rs:590-617` | OK | 校验券族/星级匹配、`evolvePhase<2`、券库存，扣券后升阶。 |
 | 12 | /charBuild/getSpCharMissionReward | char_patch_table.SpCharMissionList | `dtnext-rules/src/sp_char.rs:144-189` | OK | 校验任务存在、`charMission!=2` 未领取；实测内容包 20 干员/40 任务全部 `CondType=EVOLVE_PHASE`（如 `["1","1"]`、`["2","1"]`），条件判定与奖励发放正确。未知 CondType 静默忽略为 WEAK 风险（当前无数据）。 |
 | 13 | /charBuild/lockChar | 2.7.71 客户端已下架入口 | `dtnext-rules/src/char_ops.rs:597-608` | OK | 校验实例存在后空操作（`validate_char_instances` 只 warn）；官方 2.7 客户端不再调用，保留兼容即可。 |
@@ -38,7 +38,7 @@ TOP 5 修复（本轮全部已落地）：
 | 17 | /charBuild/setEquipment | uniequip_table.EquipDict + 归属 | `dtnext-rules/src/equip.rs:415-451` | OK | 校验模组已解锁（`locked==0`）、归属（`owned_by` 支持异格模板），写 `currentEquip`。 |
 | 18 | /charBuild/unlockEquipment | uniequip_table 归属/条件/任务/材料 | `dtnext-rules/src/equip.rs:320-363` | OK | 校验 CharId 归属 + `UnlockEvolvePhase/UnlockLevel/UnlockFavors` + `MissionList` 完成 + 第 1 档 `ItemCost`；实测 924 条模组 phase=2、Lv40~60、信赖 0/2732/10070。 |
 | 19 | /charBuild/upgradeChar | gamedata_const.CharacterExpMap/UpgradeCostMap | `dtnext-rules/src/char_growth.rs:382-477` | WEAK | 经验/金币曲线数据驱动正确；已满级仍会消耗经验卡（溢出经验清零），且非经验卡道具也参与消耗（只判 ExpItems.GainExp>0 才有效，但仍扣）。影响小，建议满级前置拒绝。 |
-| 20 | /charBuild/upgradeCharLevelMaxUseItem | gamedata_const.CharacterUpgradeCostMap + 券 | `dtnext-rules/src/char_growth.rs:619-642` | BUG→已修 | 已满级仍扣 1 张直升券。见「细节 5」。 |
+| 20 | /charBuild/upgradeCharLevelMaxUseItem | gamedata_const.CharacterUpgradeCostMap + 券 | `dtnext-rules/src/char_growth.rs:619-642` | OK | 已满级仍扣 1 张直升券。见「细节 5」。 |
 | 21 | /charBuild/upgradeEquipment | uniequip_table.ItemCost 逐档 | `dtnext-rules/src/equip.rs:365-413` | OK | 校验 `locked==0`、`target>old && target<=max_level`、目标档 `condition_ok`，累计 `old+1..target` 各档材料后升级。 |
 | 22 | /charBuild/upgradeSkill | character_table.AllSkillLvlup | `dtnext-rules/src/char_ops.rs:249-296` | OK | 按 `AllSkillLvlup` 逐档校验 `LvlUpCost` + `UnlockCond.Phase`（E0 技能最高 4 级），扣材料后 `skillLevel`+1。 |
 | 23 | /charBuild/upgradeSpecialization | building_data TrainingRoom + 技能专精表 | `dtnext-rules/src/specialization.rs:639-825` | OK | 校验技能 `unlock`、`specialize<3`、E2、`mainSkillLvl>=7`、`SpecCond` 材料/时限、训练室等级≥目标、训练位空闲、训练员在岗；`instant` 配置直接结算。 |

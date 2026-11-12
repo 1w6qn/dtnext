@@ -5,7 +5,7 @@
 
 ## 摘要
 
-- 结论：**OK 32 / WEAK 22 / DEV 7 / BUG 3 / MISSING 2**（合计 66；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
+- 结论：**OK 36 / WEAK 29 / DEV 0 / BUG 0 / MISSING 1**（合计 66；第一百六十四切片把 High/Classic/Low/EPGS/Rep 五条列表端点换成 2026-11-12 官服真实响应载荷并透传窗口/分组/progressGoodList（DEV→WEAK，缺的只是随 live-ops 刷新数据）、`/shop/getSocialGoodList` 对照官服抓包后由 OK 降 WEAK（日命名/形状一致，但商品池与累计信用仍是夹具推导）⇒ DEV 5→0、WEAK 23→29、OK 37→36；第一百六十一切片实现 `/shop/getGPGoodList` 官方载荷数据化（MISSING→OK，36 件礼包 + 组/商品窗口 + 等级门 + 目录校验 + 月卡禁售），第一百六十切片实现 `/gacha/tenAdvancedGacha` 限定十连券（DEV→OK）、第一百六十轮把 `/templateShop/buyGood` 复核为 WEAK（营业窗口/分组解锁/限购/PROGRESS 均已在位，仅夹具数值不可信）⇒ OK 35→36、WEAK 22→23、DEV 7→5；第一百五十九切片复核 B3（`doubleCount` 首充口径 + `/pay/confirmOrder` 共用发货）、第一百六十轮复核 B2（`/templateShop/getGoodList` 已只读）后把三条过期 BUG 行改判 OK；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
   抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
@@ -13,7 +13,7 @@
 TOP 10 需要修的问题（按严重度）：
 1. ~~\`/shop/buyLowGood\` 等 7 个 buy 端点：限购/购买记录永不重置~~（**第一百五十切片已修 LS/HS/CLASSIC/ES 四区**：按 PRTS 原文做惰性月度轮转，见细节 B1；REP 与 ES 信物批次官方无固定周期、内容包无批次表，保持不重置并记 WEAK）。
 2. \`/templateShop/getGoodList\`：**读端点凭空补币并写档**。\`template_shop.rs:97-101\` 当 \`coin < total\` 直接把商店币抬到"购全店总额"并落档 → 免费货币漏洞。
-3. \`/pay/confirmOrder\` + \`/shop/buyCashGood\`：**首充倍率口径错**。\`shop_buy.rs:636-644\` 首次购买按 \`diamondNum*2+plusNum\` 发，忽略 \`doubleCount\` 字段数值；
+3. ~~\`/pay/confirmOrder\` + \`/shop/buyCashGood\`：**首充倍率口径错**。~~（**第一百五十九切片已修**，见 B3）\`shop_buy.rs:636-644\` 首次购买按 \`diamondNum*2+plusNum\` 发，忽略 \`doubleCount\` 字段数值；
    夹具中 CS_1 \`diamondNum=1,doubleCount=3\`（少发 1）、CS_6 \`diamondNum=99999,doubleCount=99999\`（若可售则**超发 99999 源石**）。
 4. \`/gacha/getFreeChar\`：**井参数硬编码 300**（**第一百四十切片复核为陈旧结论：早已数据化，现判 OK**），不读内容包 \`LimitParam{hasFreeChar,freeCount,limitedCharId}\`；目标取详情 UP 列表第一个而非 \`limitedCharId\`；
    老限定池 \`freeCount=0\` 也会发井 → 多送限定六星。
@@ -36,7 +36,7 @@ TOP 10 需要修的问题（按严重度）：
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
 | /gacha/advancedGacha | 官方概率公示（2019-04-30）；内容包 LinkageParam/Guarantee5* | gacha.rs:723-745,1076;:860-1050,1388-1441 | WEAK | 非联动池概率/保底正确；第一百四十切片补老式/循环式 120 井与 ATTAIN 计数（D5 主语义已修），\`next5/next5Char/must6Level\` 只保留字段不推进 |
-| /gacha/tenAdvancedGacha | gacha_table.LimitTenGachaItem 26 条 | gacha.rs:1115-1154,872 | DEV | 固定扣 TKT_GACHA_10，限定十连券（按池+EndTime）未识别 |
+| /gacha/tenAdvancedGacha | gacha_table.LimitTenGachaItem 26 条 | gacha.rs:265,456-469,1292-1336 | OK | 第一百六十切片：按池 `LMTGSID` 后缀 + `EndTime` 识别限定券（26/26 券与池一一对应），`useTkt=9/4` 逐项白名单 + 整单 ≥10 抽校验；无券回退普通券 |
 | /gacha/getPoolDetail | 外置详情表 data/gacha/gacha_detail_table.json | gacha.rs:1157-1219 | WEAK | 详情表缺该池直接 500（无回退）；\`gachaObjGroups\` 恒 null、井参数不下发 |
 | /gacha/choosePoolUp | 参考实现 + 存档 upChar 结构 | gacha.rs:1240-1268 | WEAK | 只校验干员"存在"，不校验"该池可选"；越界自选在抽卡时被过滤（:764-771）但响应仍成功 |
 | /gacha/getFreeChar | 内容包 LimitParam{hasFreeChar,freeCount,limitedCharId} | gacha.rs:54,1726+ | OK | 第一百四十切片复核：42802c2 起已按 \`freeCount/limitedCharId/hasFreeChar\` 数据化（原判 DEV 是陈旧结论）；阈值/freeCount=0 老池/重复领取均有探针锁定 |
@@ -51,7 +51,7 @@ TOP 10 需要修的问题（按严重度）：
 ### shop（34）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /shop/buyCashGood | 夹具 data/shop/CashGoodList.json（6 条） | shop_buy.rs:606-651 | BUG | 首充按 ×2 而非 doubleCount（细节 B3）；默认 free_cash=false 一律拒绝 |
+| /shop/buyCashGood | 夹具 data/shop/CashGoodList.json（6 条） | shop_buy.rs:606-651 | OK | 第一百五十九切片复核：首充按 `doubleCount`、非首充 `diamondNum+plusNum`，按商品各一次；默认 free_cash=false 属产品 fail-closed（细节 B3） |
 | /shop/buyClassicGood | 官服：通用凭证区中坚凭证每月 1 日 4:00 清除购买记录 | shop_buy.rs:380-605,477-525 | WEAK | 第一百五十切片：`progressInfo` 按月清；`info`（招聘合同）官方随常驻中坚池轮换、无数据源不清（详 B1） |
 | /shop/buyEPGSGood | 活动商店现金币；EPGS（寻访参数模型）无限库存 | shop_buy.rs:380-605 | OK | 第一百五十切片复核：EPGS 商品 `avail=-1` 无限库存，本就不需要轮转（旧 BUG 判定前提有误）；静态 48 条 |
 | /shop/buyExtraGood | 官服：活动时间窗 + ES 模组数据块每月月初重置 4 次 | shop_buy.rs:380-605,428-451,534-538 | WEAK | 第一百四十一切片按原始窗口拒绝过期；第一百五十切片顺带按月清 `ES_xShdShopMonth*` 条目；ES 信物批次无数据源不重置 |
@@ -71,31 +71,31 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/decomposePotentialItem | 参考实现 troop.ts | shop_buy.rs:921-980 | OK | 同上 |
 | /shop/getCashGoodList | 夹具 6 条（含测试礼包 CS_6_r1 diamondNum=99999） | shop.rs:247-251 | WEAK | 正常；但 CS_6 测试商品应剔除或不可售 |
 | /shop/getCashGoodPurchaseResult | CS 契约 | shop.rs:301-309 | OK | 回固定结构 |
-| /shop/getClassicGoodList | 官服轮换/时间窗 | shop.rs:193-212 | DEV | 静态 3+8 条，窗口顺移后常驻（D3） |
-| /shop/getEPGSGoodList | 活动时间窗 | shop.rs:228-233 | DEV | 静态 48 条，不校验活动开关 |
+| /shop/getClassicGoodList | 官方响应载荷 data/shop/ClassicGoodList.json | shop.rs:193-212 | WEAK | 第一百六十四切片：官方抓包 38 件（34 无期限 + 1 当前 + 3 未来）、progressGoodList 49 组、newFlag，透传语义同 High。残留：同 High（需随 live-ops 刷新） |
+| /shop/getEPGSGoodList | 官方响应载荷 data/shop/EPGSGoodList.json | shop.rs:228-233 | WEAK | 第一百六十四切片：官方 54 件（`startTime`+`sortId`，`availCount=-1` 为无限库存，无 `newFlag`），购买按窗口与库存校验、-1 可复购。残留：活动开闭无独立数据源，靠 `startTime` 近似 |
 | /shop/getExtraGoodList | 活动时间窗 | shop.rs:242-254,435-460 | WEAK | 第一百四十一切片：按商品自身窗口过滤（不再顺移 now+90 天）；活动开关仍未校验 |
 | /shop/getFurniGoodList | 夹具 294 件/15 组 | shop.rs:258-264 | WEAK | 形状补全正确，数值未核 |
-| /shop/getGPGoodList | 内容包 ShopGPDataDict 880/TabDisplayData 183 | shop.rs:252-257 | MISSING | 只下发静态 12 礼包；月卡/等级/自选组为空（细节 M2） |
+| /shop/getGPGoodList | 官方响应载荷 data/shop/GPGoodList.json + 内容包 ShopGPDataDict 880/TabDisplayData 183 | shop.rs:293-440 | OK | 第一百六十一切片：36 件礼包按官方 2026-11-08 抓包（周/月组窗口、oneTime 窗口、levelGP 等级门、monthlySub 月卡）、goodId 目录校验（月卡由根字段 `ShopMonthlySubGoodId` 例外）、租期轮转写 WAL op213；自选/条件组官方恒空，非缺陷。月卡只下发不售卖（需支付回调写订阅账本） |
 | /shop/getGoodPurchaseState | CS 契约 + 参考实现 | shop.rs:280-300 | OK | 按请求桶名判 1/-1，未知桶忽略 |
-| /shop/getHighGoodList | 高级凭证区轮换 | shop.rs:221-241,435-460 | DEV | 第一百四十一切片：只过滤过期窗口，仍无官方时段轮换数据（静态 19+53 条 + 夹具窗口） |
+| /shop/getHighGoodList | 官方响应载荷 data/shop/HighGoodList.json | shop.rs:221-241,435-460 | WEAK | 第一百六十四切片：整体换成 2026-11-12 官服抓包（54 件 = 34 无期限 + 17 当前窗口 + 3 未来窗口、progressGoodList 143 组、newFlag ["ES"]），列表完整透传（客户端自按 `goodStartTime/goodEndTime` 过滤，含未来窗口），购买侧仍按窗口拒绝。残留：新批次需随 live-ops 刷新数据文件 |
 | /shop/getLMTGSGoodList | LimitedShopSchedule 27 条 | shop.rs:244-252；limited_shop.rs | OK | 第一百零四切片：按当期 LIMITED 池生成 7 件商品（UP 六星/五星 + 历史限定六星），静态表只留当期池前缀（D2 已修） |
-| /shop/getLowGoodList | prts 凭证交易所 | shop.rs:183-192 | DEV | 静态 28 条，无每月重置投影（D3） |
-| /shop/getRepGoodList | 采购凭证区周期库存 | shop.rs:234-240 | DEV | 静态 20 条；availCount 抬升不解决刷新 |
+| /shop/getLowGoodList | 官方响应载荷 data/shop/LowGoodList.json | shop.rs:183-192 | WEAK | 第一百六十四切片：官方 37 件 3 组（`lggThreshold` 0/1490/11990、`shopEndTime`、`type`、`newFlag` 透传）+ `refresh_ls_shop` 期次轮转（写 `shop.LS` 四字段、WAL `OP_SHOP_REFRESH_MONTHLY {"ls":true}`、重放幂等、过期不轮转）。残留：delta 只带变化叶子（官服恒带完整 `shop.LS` 对象，按叶子合并等价） |
+| /shop/getRepGoodList | 官方响应载荷 data/shop/RepGoodList.json | shop.rs:234-240 | WEAK | 第一百六十四切片：官方 24 件（`startTime`+`sortId`+`availCount` 如 860、`newFlag`），透传下发。残留：库存刷新周期无独立数据源 |
 | /shop/getSkinGoodList | skin_table.CharSkins 存在性 | shop.rs:241-246 | WEAK | 过滤不存在皮肤+slotId 重排（好）；数值夹具 |
-| /shop/getSocialGoodList | 官方信用商店每日刷新 | shop.rs:265-270 | OK | 第一百零三切片：7 行候选池按当日种子抽 10 件（1 合同 + 9 物资）、折扣/价格自洽（D1 已修） |
+| /shop/getSocialGoodList | 官方信用商店每日刷新 | shop.rs:265-270 | WEAK | 第一百零三切片实现 7 行候选池按当日种子抽 10 件（D1 已修）；第一百六十四切片对照 2026-11-12 官服抓包（`SOCIAL20261112`，10 件、`charPurchase`/`costSocialPoint` 11106/`creditGroup` creditGroup2）：日命名与条目数、字段形状一致，但商品池仅 1 件重合、累计信用 113520 vs 11106 ⇒ 池与累计仍由夹具推导，需 live-ops 数据 |
 | /shop/getVoucherSkinGoodList | 夹具无 isRedeem 商品 | shop.rs:271-275,425-439 | WEAK | 恒空列表（数据缺失，非逻辑错） |
 | /shop/useVoucherSkin | 参考实现 R3 免费兑换漏洞 | shop_buy.rs:1000-1015 | WEAK | 要求 isRedeem + 凭证足额 + 未拥有（未移植漏洞）；夹具无商品 → 恒拒绝 |
 
 ### templateShop（2）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /templateShop/getGoodList | 内容包 activity_table.basicInfo.templateShopId（本族未用） | template_shop.rs:72-123 | BUG | **读端点补币并写档**（细节 B2）；nextSyncTime 固定 -1 |
-| /templateShop/buyGood | 夹具 templateShop.json（自述"数值不可信"） | template_shop.rs:463-530 | DEV | 不校验活动时间窗/解锁条件；PROGRESS 档位扣币按夹具 |
+| /templateShop/getGoodList | 内容包 activity_table.basicInfo.templateShopId（本族未用） | template_shop.rs:82-125 | OK | 已改为只读（不补币、不改档，`changed:false`）；`nextSyncTime` 仍为 -1（客户端不消费，见细节 B2） |
+| /templateShop/buyGood | 夹具 templateShop.json（自述"数值不可信"） | template_shop.rs:373-487 | WEAK | 第一百六十轮复核：营业窗口（内容包活动时间优先）、分组 `preGroup` 解锁、`availCount` 限购、PROGRESS 档位均已校验/实现；残留只有夹具数值不可信 |
 
 ### pay（6）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /pay/confirmOrder | AllProductList 386 条（夹具，形状可信） | pay.rs:281-321,dtnext-shard/src/lib.rs:8159-8250 | BUG | 发货走 buy_cash_good → 首充倍率错（B3）；订单状态机/复核正确 |
+| /pay/confirmOrder | AllProductList 386 条（夹具，形状可信） | pay.rs:281-321,dtnext-shard/src/lib.rs:8159-8250 | OK | 第一百五十九切片复核：发货走 `buy_cash_good` 与直购共用首充账本（`pay.rs:368`），倍率已正确（B3）；订单状态机/复核正确 |
 | /pay/confirmOrderAppstore | 客户端不走 | server.rs:4224-4244,5837 | WEAK | 回固定体（参考实现同） |
 | /pay/confirmOrderAppstoreNew | 同上 | server.rs:4224-4244 | WEAK | 回固定体 |
 | /pay/createOrder | 夹具 AllProductList 386 条 | pay.rs:200-252 | WEAK | 商品表为参考夹具（数值未与官方核）；默认 fake 模式=无支付校验（私服预期） |
