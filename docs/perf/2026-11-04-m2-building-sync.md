@@ -6901,7 +6901,7 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 ## 第一百七十二切片（集成战略 rlv2 首批 4 路由）
 
 - 目标：把 `/rlv2/*` 从「契约里 37 条全 planned」推进到「开局链可用」，切片边界卡在**能独立验收**：建局状态、选分队、选招募组、放弃，四步都不依赖地图生成。
-- 验证：`tmp/s174/probe.mjs` 54 断言（真实档 rogue_2 NORMAL 15：八节顺序与属性初值、pending 链 [1,4]..[4,4]、候选 band 13 个、选分队 `r_0=band_22`/`dice=rogue_2_dice_5`/maxLevel 11、选组 tank/caster/sniper 三券；错误主题/难度 400 不改档；重复与非法 select 静默幂等；kill -9 WAL 重放三状态一致；放弃八节 null 且二次 result=1；rogue_6 推 `rlv2ScrapLimit`；两次 syncData 的 rlv2 逐字节不变，重启差异只落在无 rlv2 调用也变的 status/mission/medal/shop/tower——用空跑基线证伪）。
+- 验证：`tmp/s174/probe.mjs` 54 断言（真实档 rogue_2 NORMAL 15：八节顺序与属性初值、pending 链 [1,4]..[4,4]、候选 band 13 个、选分队 `r_0=band_22`/`dice=rogue_2_dice_5`/maxLevel 11、选组 tank/caster/sniper 三券；错误主题/难度 400 不改档；重复与非法 select 静默幂等；kill -9 WAL 重放三状态一致；放弃八节 null 且二次放弃幂等（切片174 起无对局/重复放弃均回 `"ok"`）；rogue_6 推 `rlv2ScrapLimit`；两次 syncData 的 rlv2 逐字节不变，重启差异只落在无 rlv2 调用也变的 status/mission/medal/shop/tower——用空跑基线证伪）。
 - 教训：
   1. **数据表没有「Bands」时不要照抄参考实现的常量**：开局候选的唯一来源是 `Init.InitialBandRelic`，参考实现的 `band_length` 早已过时；`BandRef` 是升级组不是候选表，用它过滤才能把 22 个解锁 band 收敛到抓包的 13 个。
   2. **中文 Desc 也是数据**：招募组没有职业字段，只能从「重装、术师、狙击招募券各一张」这类文案反解；先按内容包 `RecruitTickets` 的键校验，再回退随机，避免数据版本差时直接 500。
@@ -6931,3 +6931,18 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   4. **frozen_time 基准会掩盖 TTL**：固定时钟下所有请求都命中门控（0.001ms），真实节奏是「每 ≥60s 重算一次 + 每次写入立刻重算」，报告必须把这个边界写清楚，否则读者会以为稳态永远 0.5ms。
   5. **无压缩大响应的 p50 混着客户端接收成本**：1.31MB identity 的 1.84ms 与同请求 gzip 231KB 的 0.53ms 之差，主要是探针侧收包/拼接；只比较 gzip 行才能看到服务端真实成本，别把探针开销算成优化收益。
   6. **探针崩溃要收尸再构建**：bench 中断留下 `dtnext.exe` 占着 `target/release/dtnext.exe`，下一次 release 构建报 `拒绝访问 (os error 5)`；先 `Get-Process dtnext | Stop-Process -Force` 再构建。
+
+## 第一百七十四切片（rlv2 4 路由审计 + 契约元数据缺口修复）
+
+- 目标：第一百七十二切片新建的 4 条 `/rlv2/*` 从未逐条审计（summary 第五节「未覆盖 4 条」）；审计用官方抓包对拍时发现 `giveUpGame` 的无对局分支回 `result:1`，与官方 wire 恒字符串 `"ok"` 不符。顺带清掉 `misc.md` 挂着的契约元数据缺口（reslock/templateTrap/performanceStory 的 type-map 条目与 endpoints 的 envelope 不一致）。
+- 取证：官方真实客户端抓包 `rlv2_giveUpGame_response90.json`（474B）、`rlv2_giveUpGame_res_1647.json`（212B）都是 `{result:"ok", modified.rlv2.current:{8 节 null}}`；`rlv2_giveUpGame_response262.json`（17,636B）是**对局中**放弃的结算页（`state=PENDING` + `GAME_SETTLE` pending + `record.brief`），本片不实现。2.7.71 CS 类 `RoguelikeTopicGiveUpGameResponse` 只有基类 `PlayerDeltaResponse`，没有自有字段 ⇒ `result` 属客户端不读的兼容字段。
+- 改动：`crates/dtnext-shard/src/lib.rs` 的 `GiveUpOutcome::NoRun` 由 `Value::from(1)` 改字符串 `"ok"`（不写 WAL、不改档）；`contracts/endpoints.json` 的 `/rlv2/giveUpGame` 把 `result.source` 由 `client` 改 `compat`；`contracts/type-overrides.json` 由 14 → 30 条（reslock lockInventory/lockConsumable、templateTrap/setTrapSquad 三条补 Request+Response+delta，performanceStory 只补 request；另按 QA17 回归把切片171 的 12 条 `/user/*` 字段持久化）；给 `tools/type-map-gen` 的 OverrideDef 加 `request_fields`/`response_fields` 支持显式字段；重生成 type-map（185→192 both、155→147 unmatched、30 overrides）与 generated.rs。
+- 审计：新增 `docs/audit/rlv2.md`，4 条判定 **3 OK / 1 WEAK / 0 DEV / 0 BUG / 0 MISSING**；审计计数 308 → 312 行 = 199/99/1/0/13。
+- 验证：`tmp/s176/probe.mjs` 51 断言（无对局放弃回 `"ok"` 且不写 WAL/不改档；对局中放弃八节 null；重复幂等；未知主题/难度/模式 400 且不写档；开局链全量形状；rogue_6 推送与模块；kill -9 两轮重放）；回归 s174 54/0、s175 19/0；`type-map.ps1 -Check` / `contract.ps1 -Check` up to date；build all-targets 与 release 0 warning。
+- 教训：
+  1. **官方 wire 的兼容字段不是客户端字段**：`giveUpGame` 的 `result:"ok"` 在 CS 里根本没有对应属性，是服务端统一信封的产物。审计时要从「客户端类有没有这个字段」判断能不能省，而不是从「我们有没有对局」推断该回什么值。
+  2. **审计计数本身要对账**：`roster.md` 写 310 条、summary 写 307/308 行、实际 implemented 314 条——本轮用脚本把各审计文档的路径行抓出来与 `endpoints.json` 求差，才发现除了 4 条 rlv2 还有 `/char/changeMarkStar` 与 retro 3 条从未审计。口径文档不做机械对账就会长期漂移。
+  3. **「没有客户端类」时 null 才是对齐**：`/performanceStory/startStory` 的响应在 2.7.71 CS 树里只有 abstract `ExaminResponse`，type-map 保持 `response:null`；猜一个「最像」的类会让生成物和运行时两套口径。
+  4. **生成器的启发式要有手工覆盖出口**：reslock/templateTrap 的类名不符合前缀/后缀启发式（`ItemRepoReslock*` vs 路由 `/reslock/*`），正确做法是 `type-overrides.json` + evidence，而不是把启发式规则改松——改松会误伤其它路由。
+  5. **探针断言要看清 delta 的层级**：rlv2 响应是 `playerDataDelta.modified.rlv2.current.{player,inventory,module}`，第一版探针把 `modified.rlv2` 当成 current 直接取 `inventory` 导致 9 条假红；分区级 delta 的路径深度每个模块都不同，断言前先打印一次结构。
+  6. **生成物的手工修正必须落在生成器的输入里**：切片171 手工改了 `type-map.json` 的 12 条 `/user/*` 字段，但没写进 `type-overrides.json`；本轮全量重生成把它们冲掉，而 `type-map -Check` 仍是绿的（它只校验文件与当前生成器自洽，不校验与上一提交语义连续）。修法是给 OverrideDef 加显式字段能力并把 12 条持久化，重生成后回归 diff 只剩 confidence。**凡是「手工改生成物」的动作，都要问一句：下次重生成还在不在。**

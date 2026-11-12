@@ -5,6 +5,8 @@
 > 行号均为取证时文件行号；引用形如 `文件:行号`。置信度：强=代码+官方注释/抓包互证；中=仅 TS 实现或仅内容包推断；弱=推断/样本冲突。
 > 覆盖路由：/rlv2/createGame、/rlv2/chooseInitialRelic、/rlv2/chooseInitialRecruitSet、/rlv2/finishEvent、/rlv2/giveUpGame（另附 chooseInitialExploreTool 作为 S1 边角）。
 
+> 实施状态（第一百七十四切片）：4 条开局链路由已补审，`giveUpGame` 无对局分支按官方 wire 改为恒 `result:"ok"`（官方僵尸态样本 `rlv2_giveUpGame_response90.json` 474B / `_res_1647.json` 212B；CS `RoguelikeTopicGiveUpGameResponse` 无自有字段）；对局中放弃的 17KB 结算页（`state=PENDING`+`GAME_SETTLE`+`record.brief`，样本 `_response262.json`）留 `gameSettle` 切片。zone1 的三个早期风险已由两路取证关闭：键是 `"1"` 不是 1000+、列数/节点数按主题如 §11、GLADE 起点以抓包样本为准。详见 `docs/audit/rlv2.md` 与 `docs/research/rlv2-reference.md §11`。
+
 > 实施状态（第一百七十二切片）：S1 链的前 4 步已按本文件落地，probe 54 断言与官服抓包逐值对拍（选分队 `r_0=rogue_2_band_22`、`dice=rogue_2_dice_5`、`maxLevel 11`；选组 tank/caster/sniper）；`finishEvent` + zone1 生成留第一百七十三切片，F 节的三个风险（zone 键 1000+/层号、zone_1 多 202 节点、GLADE 起点）仍需一次真机 createGame→finishEvent 抓包定死。
 
 ## 摘要
