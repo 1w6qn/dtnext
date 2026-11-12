@@ -29,9 +29,13 @@
 //! - 开放窗口：battleStart 用 `stage_table.StageValidInfo` 拒绝「窗口整段仍在未来」的关卡
 //!   （未上线的活动关 / 新章节 / 突袭关）；有意**不**校验窗口结束，已结束的活动仍可游玩
 //!   （私服定位，见 stage_not_open_yet 注释）；
-//! - 未实现：unlockStagesObject（前置解锁分支的状态对象）、概率掉落（dropReward
-//!   权重与区域掉落 → rewards/additionalRewards/unusualRewards/furnitureRewards 恒空，
-//!   仅下发金币）、好友建议（suggestFriend 恒 false）、助战社交点、战斗记录留存；
+//! - 掉落：按 DisplayDetailRewards 的 DropType 结算（2 普通→rewards、3 特殊→unusualRewards、
+//!   4 额外→additionalRewards；Type=FURN 一律进 furnitureRewards；dt1/dt8 仍是首通奖励），
+//!   OccurPercent 概率口径来自社区参考实现（非官服证据，见 tmp/s153/NOTES.md），实际发放
+//!   结果写入 WAL 并按其重放（重放不再掷概率）；
+//! - 未实现：unlockStagesObject（前置解锁分支的状态对象）、dropReward 的数量/稀有度加成/
+//!   阶段修正（内容包 DisplayDetailRewards 无 Count 字段且无官服样本）、好友建议
+//!   （suggestFriend 恒 false）、助战社交点、战斗记录留存；
 //! - 玩家经验按 gamedata_const.PlayerExpMap/PlayerApMap 升级并补满理智（对齐
 //!   kernel/inventory.ts 的 EXP_PLAYER 分支），但不发 upgradePlayer 相关事件；
 //! - 未知关卡直接按被拒处理（参考实现对未知关卡回 result=0 最小骨架），避免客户端
@@ -122,9 +126,23 @@ pub struct StandardBattleStage {
     /// 推荐战力（`StageData.DangerLevel`，如 "精英2 LV.30"；"-" 表示无提示）。
     pub danger_level: String,
     pub first_rewards: Vec<RewardBundle>,
+    /// 普通/特殊/额外掉落（DisplayDetailRewards 的 DropType 2/3/4；首通 dt1/8 见 first_rewards）。
+    pub drop_entries: Vec<StageDropEntry>,
     /// 关卡解锁条件（StageData.UnlockCondition：{StageId, CompleteState} 列表）：
     /// 要求 dungeon.stages[stageId].state >= completeState 才能开战。
     pub unlock_conditions: Vec<(String, i64)>,
+}
+
+/// DisplayDetailRewards 的一条可结算掉落（DropType NORMAL/SPECIAL/ADDITIONAL）。
+///
+/// 内容包只给 Type/Id/DropType/OccPercent 四个字段（不提供数量），因此每命中一次发 1 件；
+/// 概率桶口径见 `drop_chance`（社区参考实现反推，非官服证据；见 tmp/s153/NOTES.md）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StageDropEntry {
+    pub drop_type: i64,
+    pub occ_percent: i64,
+    pub item_id: String,
+    pub item_type: String,
 }
 
 /// 干员密录（悖论模拟）关卡的手册元数据。
@@ -197,6 +215,14 @@ pub struct StandardBattleFinishOutcome {
     pub complete_times_delta: i64,
     pub no_cost_cnt: Option<i64>,
     pub first_rewards: Vec<GrantedItem>,
+    /// 普通掉落（DropType NORMAL 命中；响应 rewards 的一部分，WAL 单列以免和合成金币重复）。
+    pub drop_rewards: Vec<GrantedItem>,
+    /// 特殊掉落（DropType SPECIAL 命中；响应 unusualRewards）。
+    pub unusual_rewards: Vec<GrantedItem>,
+    /// 额外掉落（DropType ADDITIONAL 命中；响应 additionalRewards）。
+    pub additional_rewards: Vec<GrantedItem>,
+    /// 家具掉落（Type=FURN 命中任意掉落池；响应 furnitureRewards）。
+    pub furniture_rewards: Vec<GrantedItem>,
     pub rewards: Vec<GrantedItem>,
     pub favor_gain: i64,
     pub kills: i64,
@@ -261,6 +287,11 @@ pub struct FinishReplay<'a> {
     pub complete_times_delta: i64,
     pub no_cost_cnt: Option<i64>,
     pub first_rewards: &'a [RewardBundle],
+    /// 本场掉落（WAL payload 记录的实际入账结果；重放不再掷概率）。
+    pub drop_rewards: &'a [RewardBundle],
+    pub unusual_rewards: &'a [RewardBundle],
+    pub additional_rewards: &'a [RewardBundle],
+    pub furniture_rewards: &'a [RewardBundle],
     pub favor_gain: i64,
     pub squad: &'a Value,
     pub kills: i64,
@@ -287,6 +318,88 @@ fn enum_type(package: &Package, ty: i64) -> String {
         .to_string()
 }
 
+/// OccurPercent 档位 → 命中百分比。
+///
+/// 枚举本身只给「频度词」（ALWAYS/ALMOST/USUAL/OFTEN/SOMETIMES/NEVER），具体数值取社区参考
+/// 实现（DoctoratePy quest.py dropReward / DoctorateTs battle.ts dropReward）的同一套口径：
+/// 75/40/15/3 与这些频度词吻合，但**不是官服证据**（见 tmp/s153/NOTES.md）。
+fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
+    match occ_percent {
+        0 => 100,
+        1 if drop_type == 2 => 75,
+        2 if drop_type == 2 => 40,
+        3 => match drop_type {
+            2 => 15,
+            4 => 20,
+            _ => 0,
+        },
+        4 => match drop_type {
+            2 => 3,
+            3 => 4,
+            // ADDITIONAL + SOMETIMES 在参考实现里是最稀有档，取 1%。
+            4 => 1,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// 单条掉落的确定性掷点：[0,100) 整数。
+///
+/// 种子 = battleId（每次开战唯一）+ stageId + 条目序号；同一场战斗内可复现，跨战斗随机。
+fn drop_roll(battle_id: &str, stage_id: &str, index: usize) -> i64 {
+    let index_bytes = (index as u64).to_le_bytes();
+    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in battle_id
+        .as_bytes()
+        .iter()
+        .chain(stage_id.as_bytes().iter())
+        .chain(index_bytes.iter())
+    {
+        state ^= u64::from(*byte);
+        state = state.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d0_49bb_1331_11eb);
+    state ^= state >> 31;
+    (state % 100) as i64
+}
+
+/// 掷一关的 dt2/3/4 掉落，返回（普通, 特殊, 额外, 家具）四组待发放奖励。
+fn roll_stage_drops(
+    stage: &StandardBattleStage,
+    battle_id: &str,
+) -> (
+    Vec<RewardBundle>,
+    Vec<RewardBundle>,
+    Vec<RewardBundle>,
+    Vec<RewardBundle>,
+) {
+    let mut normal = Vec::new();
+    let mut unusual = Vec::new();
+    let mut additional = Vec::new();
+    let mut furniture = Vec::new();
+    for (index, entry) in stage.drop_entries.iter().enumerate() {
+        let chance = drop_chance(entry.drop_type, entry.occ_percent);
+        if chance <= 0 || drop_roll(battle_id, &stage.stage_id, index) >= chance {
+            continue;
+        }
+        let bundle = RewardBundle::new(entry.item_id.clone(), 1, entry.item_type.clone());
+        if entry.item_type == "FURN" {
+            furniture.push(bundle);
+            continue;
+        }
+        match entry.drop_type {
+            2 => normal.push(bundle),
+            3 => unusual.push(bundle),
+            4 => additional.push(bundle),
+            _ => {}
+        }
+    }
+    (normal, unusual, additional, furniture)
+}
 
 fn default_stage_state(stage_id: &str) -> Value {
     json!({
@@ -381,6 +494,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             practice_ticket_cost: 0,
             danger_level: String::new(),
             first_rewards: Vec::new(),
+            drop_entries: Vec::new(),
             unlock_conditions: Vec::new(),
         });
     };
@@ -395,6 +509,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
     let practice_ticket_cost = record.i64("PracticeTicketCost").unwrap_or(1).max(0);
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
+    let mut drop_entries = Vec::new();
     if let Some(drop_info) = record.table("StageDropInfo") {
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for index in 0..list.len() {
@@ -402,16 +517,23 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
                     continue;
                 };
                 let drop_type = entry.i64("DropType").unwrap_or(0);
-                if !FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
+                let item_id = entry.str("Id").unwrap_or("").to_string();
+                if item_id.is_empty() {
                     continue;
                 }
-                let bundle = RewardBundle::new(
-                    entry.str("Id").unwrap_or(""),
-                    1,
-                    enum_type(package, entry.i64("Type").unwrap_or(0)),
-                );
-                if !bundle.id.is_empty() {
-                    first_rewards.push(bundle);
+                let item_type = enum_type(package, entry.i64("Type").unwrap_or(0));
+                if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
+                    first_rewards.push(RewardBundle::new(item_id, 1, item_type));
+                    continue;
+                }
+                if matches!(drop_type, 2 | 3 | 4) {
+                    drop_entries.push(StageDropEntry {
+                        drop_type,
+                        // FlatBuffers 省略默认枚举值 0 ⇒ 字段缺失即 ALWAYS。
+                        occ_percent: entry.i64("OccPercent").unwrap_or(0),
+                        item_id,
+                        item_type,
+                    });
                 }
             }
         }
@@ -447,6 +569,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         practice_ticket_cost,
         danger_level,
         first_rewards,
+        drop_entries,
         unlock_conditions,
     })
 }
@@ -1558,6 +1681,23 @@ pub fn battle_finish(
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
     }
+    // 普通/特殊/额外掉落：按 DisplayDetailRewards 的 DropType 2/3/4 掷点后发放。
+    // 实际入账结果由 shard 写进 WAL，重放按 payload 发放（不再重掷，崩溃重放不重复）。
+    let (drop_bundles, unusual_bundles, additional_bundles, furniture_bundles) =
+        roll_stage_drops(&stage, &battle_id);
+    if !drop_bundles.is_empty() {
+        outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
+        crate::grant::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
+    }
+    if !unusual_bundles.is_empty() {
+        outcome.unusual_rewards = grant_rewards(state, Some(package), now, &unusual_bundles)?;
+    }
+    if !additional_bundles.is_empty() {
+        outcome.additional_rewards = grant_rewards(state, Some(package), now, &additional_bundles)?;
+    }
+    if !furniture_bundles.is_empty() {
+        outcome.furniture_rewards = grant_rewards(state, Some(package), now, &furniture_bundles)?;
+    }
     // 出战干员信赖：3 星按 CompleteFavor，普通通关按 PassFavor（缺省 ApCost）。
     outcome.favor_gain = match victory_state {
         COMPLETE_STATE => stage.complete_favor.max(0),
@@ -1743,6 +1883,16 @@ pub fn battle_finish_replay(
     grant_player_exp(state, package, replay.exp_gain)?;
     if replay.first_clear && !replay.first_rewards.is_empty() {
         grant_rewards(state, package, now, replay.first_rewards)?;
+    }
+    for bundles in [
+        replay.drop_rewards,
+        replay.unusual_rewards,
+        replay.additional_rewards,
+        replay.furniture_rewards,
+    ] {
+        if !bundles.is_empty() {
+            grant_rewards(state, package, now, bundles)?;
+        }
     }
     let replay_favor_targets = squad_inst_ids(replay.squad);
     if replay.favor_gain > 0 {

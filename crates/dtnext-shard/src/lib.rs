@@ -8613,6 +8613,10 @@ impl ShardWorker {
                 "completeTimesDelta": outcome.complete_times_delta,
                 "noCostCnt": outcome.no_cost_cnt,
                 "firstRewards": first_rewards,
+                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
+                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
+                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
+                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
                 "favorGain": outcome.favor_gain,
                 "squad": &outcome.squad,
                 "kills": outcome.kills,
@@ -8635,6 +8639,9 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
         let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
@@ -8653,9 +8660,9 @@ impl ShardWorker {
             &rewards,
             &first_rewards,
             &unlock_stages,
-            b"[]",
-            b"[]",
-            b"[]",
+            &unusual_rewards,
+            &additional_rewards,
+            &furniture_rewards,
             b"[]",
             false,
             b"[]",
@@ -8781,6 +8788,10 @@ impl ShardWorker {
                 "completeTimesDelta": outcome.complete_times_delta,
                 "noCostCnt": outcome.no_cost_cnt,
                 "firstRewards": first_rewards,
+                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
+                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
+                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
+                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
                 "favorGain": outcome.favor_gain,
                 "squad": &outcome.squad,
                 "kills": outcome.kills,
@@ -8803,6 +8814,9 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
         let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
@@ -8821,9 +8835,9 @@ impl ShardWorker {
             &rewards,
             &first_rewards,
             &unlock_stages,
-            b"[]",
-            b"[]",
-            b"[]",
+            &unusual_rewards,
+            &additional_rewards,
+            &furniture_rewards,
             b"[]",
             false,
             b"[]",
@@ -8946,6 +8960,10 @@ impl ShardWorker {
                 "completeTimesDelta": outcome.complete_times_delta,
                 "noCostCnt": outcome.no_cost_cnt,
                 "firstRewards": first_rewards,
+                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
+                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
+                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
+                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
                 "favorGain": outcome.favor_gain,
                 "squad": &outcome.squad,
                 "kills": outcome.kills,
@@ -8969,6 +8987,9 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
         let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
@@ -8987,9 +9008,9 @@ impl ShardWorker {
             &rewards,
             &first_rewards,
             &unlock_stages,
-            b"[]",
-            b"[]",
-            b"[]",
+            &unusual_rewards,
+            &additional_rewards,
+            &furniture_rewards,
             b"[]",
             false,
             b"[]",
@@ -9350,6 +9371,10 @@ impl ShardWorker {
                 "completeTimesDelta": outcome.complete_times_delta,
                 "noCostCnt": outcome.no_cost_cnt,
                 "firstRewards": first_rewards,
+                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
+                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
+                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
+                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
                 "favorGain": outcome.favor_gain,
                 "squad": &outcome.squad,
                 "kills": outcome.kills,
@@ -9372,6 +9397,9 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
         let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
@@ -9386,9 +9414,9 @@ impl ShardWorker {
             outcome.ap_fail_return,
             b"[]",
             &rewards,
-            b"[]",
-            b"[]",
-            b"[]",
+            &unusual_rewards,
+            &additional_rewards,
+            &furniture_rewards,
             &gold_scale,
             &exp_scale,
             &first_rewards,
@@ -9743,6 +9771,10 @@ impl ShardWorker {
                 "completeTimesDelta": outcome.complete_times_delta,
                 "noCostCnt": outcome.no_cost_cnt,
                 "firstRewards": first_rewards,
+                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
+                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
+                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
+                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
                 "favorGain": outcome.favor_gain,
                 "squad": &outcome.squad,
                 "kills": outcome.kills,
@@ -9771,6 +9803,9 @@ impl ShardWorker {
         }
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
         let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
@@ -9790,9 +9825,9 @@ impl ShardWorker {
             &rewards,
             &first_rewards,
             &unlock_stages,
-            b"[]",
-            b"[]",
-            b"[]",
+            &unusual_rewards,
+            &additional_rewards,
+            &furniture_rewards,
             b"[]",
             false,
             b"[]",
@@ -10365,6 +10400,10 @@ impl ShardWorker {
     fn granted_items_json(items: &[dtnext_rules::GrantedItem]) -> Result<Vec<u8>, ShardError> {
         let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
         serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
+    }
+    /// 结算奖励列表 → JSON 值（battleFinish 的 WAL payload 用）。
+    fn finish_reward_json(items: &[dtnext_rules::GrantedItem]) -> Vec<serde_json::Value> {
+        items.iter().map(|item| item.to_json()).collect()
     }
     fn retro_unlock_block(&mut self, uid: &str, now: i64, retro_id: &str) -> ShardResult {
         let package = self
@@ -12642,21 +12681,11 @@ fn apply_record(
                 .get("writeDex")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            let first_rewards: Vec<dtnext_rules::RewardBundle> = payload
-                .get("firstRewards")
-                .and_then(serde_json::Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .map(|item| {
-                            dtnext_rules::RewardBundle::new(
-                                item.get("id").and_then(serde_json::Value::as_str).unwrap_or_default(),
-                                item.get("count").and_then(serde_json::Value::as_i64).unwrap_or(0),
-                                item.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let first_rewards = payload_reward_list(payload.get("firstRewards"));
+            let drop_rewards = payload_reward_list(payload.get("dropRewards"));
+            let unusual_rewards = payload_reward_list(payload.get("unusualRewards"));
+            let additional_rewards = payload_reward_list(payload.get("additionalRewards"));
+            let furniture_rewards = payload_reward_list(payload.get("furnitureRewards"));
             let addon = payload.get("addon").and_then(|value| {
                 let char_id = value.get("charId").and_then(serde_json::Value::as_str)?;
                 let stage_id = value.get("stageId").and_then(serde_json::Value::as_str)?;
@@ -12685,6 +12714,10 @@ fn apply_record(
                     complete_times_delta,
                     no_cost_cnt,
                     first_rewards: &first_rewards,
+                    drop_rewards: &drop_rewards,
+                    unusual_rewards: &unusual_rewards,
+                    additional_rewards: &additional_rewards,
+                    furniture_rewards: &furniture_rewards,
                     favor_gain,
                     squad: &squad,
                     kills,
@@ -13087,21 +13120,11 @@ fn apply_record(
                 let no_cost_cnt = payload
                     .get("noCostCnt")
                     .and_then(serde_json::Value::as_i64);
-                let first_rewards: Vec<dtnext_rules::RewardBundle> = payload
-                    .get("firstRewards")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|item| {
-                                Some(dtnext_rules::RewardBundle::new(
-                                    item.get("id")?.as_str()?,
-                                    item.get("count")?.as_i64()?,
-                                    item.get("type")?.as_str()?,
-                                ))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let first_rewards = payload_reward_list(payload.get("firstRewards"));
+                let drop_rewards = payload_reward_list(payload.get("dropRewards"));
+                let unusual_rewards = payload_reward_list(payload.get("unusualRewards"));
+                let additional_rewards = payload_reward_list(payload.get("additionalRewards"));
+                let furniture_rewards = payload_reward_list(payload.get("furnitureRewards"));
                 let favor_gain = payload
                     .get("favorGain")
                     .and_then(serde_json::Value::as_i64)
@@ -13141,6 +13164,10 @@ fn apply_record(
                     complete_times_delta,
                     no_cost_cnt,
                     first_rewards: &first_rewards,
+                    drop_rewards: &drop_rewards,
+                    unusual_rewards: &unusual_rewards,
+                    additional_rewards: &additional_rewards,
+                    furniture_rewards: &furniture_rewards,
                     favor_gain,
                     squad: &squad,
                     kills,
@@ -20079,6 +20106,24 @@ fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。
+/// 从 WAL payload 的奖励数组还原奖励定义（battleFinish 重放用）。
+fn payload_reward_list(value: Option<&serde_json::Value>) -> Vec<dtnext_rules::RewardBundle> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| {
+                    Some(dtnext_rules::RewardBundle::new(
+                        item.get("id")?.as_str()?,
+                        item.get("count")?.as_i64()?,
+                        item.get("type")?.as_str()?,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn record_payload(record: &Record) -> Option<serde_json::Value> {
     match serde_json::from_slice::<serde_json::Value>(&record.payload) {
         Ok(payload) => Some(payload),
