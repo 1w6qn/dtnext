@@ -5,6 +5,7 @@
 ## 文档
 
 - 设计（第二版，从零设计）：docs/design.md
+- GUI 约束（管理面 / Web 控制台 / 桌面启动器）：docs/gui-design.md
 - 数据与结构清单：docs/data/00-index.md
 - 调研与行为规格：docs/research/（01-08）
 - M0 性能基线：docs/perf/2026-11-03-m0-baseline.md
