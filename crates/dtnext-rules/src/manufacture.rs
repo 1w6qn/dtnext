@@ -271,6 +271,12 @@ pub struct SettleOutcome {
     pub produced_total: i64,
     /// 实际发放的物品（itemId, count），供测试/日志核对。
     pub gained: Vec<(String, i64)>,
+    /// 副手报告日聚合：本次实际入包的主产物 (itemId, 总数量, 生产秒)。
+    ///
+    /// 生产秒 = 已结算方案数 × 配方 CostPoint ÷ 有效速度（1 + room.buff.speed），
+    /// 即「多条生产线累计生产秒」；官服 2026-11-12 抓包 3003 赤金 18 份 × 4320 =
+    /// 77760 与本口径精确一致。同一次结算的主产物可能来自多个房间，逐房间推入。
+    pub assist: Vec<(String, i64, i64)>,
     /// 消耗的金币（GOLD 成本）。
     pub spent_gold: i64,
 }
@@ -362,6 +368,12 @@ fn settle_room_internal(
         return Ok(());
     };
     let per_count = formula.count.max(0);
+    // 副手报告的生产秒口径：按房间当前有效速度（100% + buff.speed）折算。
+    let speed_bonus = state
+        .get(&path(slot_id, "buff"))
+        .and_then(|buff| buff.get("speed").and_then(|value| value.as_f64()))
+        .unwrap_or(0.0);
+    let speed = 1.0 + speed_bonus;
     let gain_count = per_count.saturating_mul(harvested);
     let item_id = formula.item_id.clone();
     let costs = formula.costs.clone();
@@ -417,6 +429,13 @@ fn settle_room_internal(
         }
     }
     if gain_count > 0 {
+        // 先推副手报告明细（item_id 随后被 gained 移动）。
+        if formula.cost_point > 0 && speed > 0.0 {
+            let seconds =
+                ((settle_count as f64) * (formula.cost_point as f64) / speed).round() as i64;
+            out.assist
+                .push((item_id.clone(), per_count.saturating_mul(settle_count), seconds));
+        }
         out.gained.push((item_id, per_count.saturating_mul(settle_count)));
     }
     Ok(())
