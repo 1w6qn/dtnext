@@ -1750,6 +1750,10 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > QA17 又抓出一层：切片171 手工改过 `type-map.json` 的 12 条 `/user/*` 映射，但从没写进 overrides，于是本轮全量重生成把它们冲掉（4 条变 null、6 条 `fields=[]`、`checkIn`/`login` 字段错乱）。`type-map -Check` 是绿的——它只校验「工作区文件与当前生成器自洽」，不校验「与上一提交语义连续」。修法是给 OverrideDef 增加 `request_fields`/`response_fields`（类名解析不到字段时手工落字段，例如类在 `Torappu.UI.*` 子目录、或 HGSDK 与 Torappu 同名类并存），把 12 条按 HEAD 逐项持久化，再重生成；回归 diff 只剩 confidence（exact → manual-override）。**教训：生成物的手工修正必须落在生成器的输入里，不能只落在生成物里。**
 >
+> **审计覆盖本身也要对账**：本轮把「按路径去重已审 310 / implemented 314」的差集重新算了一遍，发现此前只有 rlv2 4 条被记为未覆盖，实际 `/char/changeMarkStar` 与 `/retro/` 3 条也从未审过——补审立刻抓出一个真缺陷（见下），说明「未覆盖率」是审计的第一类指标，不能靠记忆维护。
+>
+> **补审抓到 M1：奖励类型分派缺两个分支**。回溯轨迹 1_3 发 `UNI_COLLECTION`（家具收藏包 `uni_set_pizza`）、1_5 发 `PLAYER_AVATAR`，而 `grant_reward` 只认 FURN/CHAR/…，其余全落到 `inventory_add`：16 件家具没到账、头像没写 `avatar.avatar_icon`、还把 `uni_set_pizza`/`avatar_activity_GK` 这两个「不是物品的 id」写进 inventory。修法照参考实现 `inventory.ts:646-676` 的「类型转换转发」范式：PLAYER_AVATAR 直接写 `{ts,src:"other"}`；UNI_COLLECTION 读内容包 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、内容物全 FURN），按枚举名逐条递归发放、响应 items 也展开；`retro_trail_reward` 改走 `grant_rewards` 才能拿到展开后的 items。**同一个 `grant_reward` 被任务/邮件/活动/回溯共用，所以这类缺陷不是「一个端点坏了」，而是所有奖励管线在遇到新 ItemType 时都会静默丢奖励——新增类型时必须先查参考实现的 handler 表。**
+>
 > 新增 `docs/audit/rlv2.md` 逐条判定 4 条路由：3 OK / 1 WEAK。OK 的依据是两条抓包 golden（选分队 `r_0=rogue_2_band_22`+`dice=rogue_2_dice_5`+`maxLevel 11`；选招募组 tank/caster/sniper 三券）；WEAK 是对局中放弃缺官方 17KB 结算 pending（`state=PENDING` + `GAME_SETTLE` + `record.brief`）——那要等 `finishEvent`/`gameSettle` 才有结算数据可写，硬造会让客户端停在无法收尾的 PENDING 态。验证 `tmp/s176/probe.mjs` 51 断言（含无对局不写 WAL、错误请求不写档、kill -9 两轮重放），回归 s174 54/0、s175 19/0。
 > **第一百七十一切片（用户系统 wire 打磨：`/user/login` 独立 HGSDK 响应）**
 >
