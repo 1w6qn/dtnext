@@ -852,6 +852,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s164/probe.mjs` **52 断言**（官服档 shop 分区严格零差异、六端点形状、Low 轮转 `…90→…91` + 二次空 delta、真实档 `…69→…91`、未来/未知/上期 goodId 拒绝、EPGS 无限库存复购、SIGKILL 重放不双扣不双发）。
 - 计数：High/Classic/Low/EPGS/Rep 五条 DEV→WEAK、Social OK→WEAK ⇒ economy **36/29/0/0/1**，总览 192/96/7/0/13 → **191/102/2/0/13**。
 - 参考：`docs/research/official-shop-payloads.md`（task-98）给出 7 端点完整形状、窗口语义、与内容包/夹具对照；`docs/research/cross-player-endpoints.md` 覆盖 invite/clue/assist 等跨玩家语义。
+## 四之八十六、第一百六十五切片：`/building/getAssistReport` 时间桶对齐官服 04:00 日界
+
+- 问题：响应恒 4 条空报告，`ts = now + [0,-86400,-172800,-345600]`——非本地 04:00 日界且跳过 -3 天用了 -4 天（4 桶跨 4 天不连续）；审计按 DEV 记。
+- 官服证据（2026-11-12 抓包 `tmp/off2/…/assistReport.json`）：4 桶 `ts`=1794427200/1794340800/1794254400/1794168000 = UTC+8 04:00 日界当天/-1/-2/-3 天；`manufacture` slotId→{count,time}、`trading`→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]。
+- 修法：`crates/dtnext-shard/src/lib.rs` 新增 `local_day_boundary(now)`（与签到/开放平台/信用商店同口径），`get_assist_report_response` 用 `boundary + [0,-86400,-172800,-259200]`；三类统计仍为空（单账号无好友助战源，不伪造）。
+- 验证：`tmp/s165/probe.mjs` **48 断言**（4 桶逐值一致、跨零点/04:00 稳定、二次请求逐字节相同、`playerDataDelta` 空、kill -9 不变）；Lead 独立复跑 48/0。
+- 计数：building DEV 1→0、WEAK 11→12 ⇒ building **53/12/0/0/2**，总览 191/102/2/0/13 → **191/103/1/0/13**。
+- 残留（WEAK）：真实助战统计需跨玩家助战账本（与 invite/clue/social 同议题）。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**
