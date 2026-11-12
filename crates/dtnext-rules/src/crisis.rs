@@ -615,11 +615,24 @@ fn ensure_crisis_v2_root(mut root: Value) -> Value {
     }
     let map = root.as_object_mut().expect("object");
     map.entry("current").or_insert_with(|| json!(""));
-    map.entry("currentSeason").or_insert_with(|| json!(""));
+    // 旧实现把当前赛季写在 `currentSeason`（wire 键实际是 `current`，官服档 crisisV2 顶层只有
+    // current/seasons/shop/newRecordTs/nst 五个键）——这里做一次性迁移：current 为空时继承旧值，
+    // 再把 `currentSeason` 删掉，避免存档里出现客户端不认识的重复键。
+    if let Some(legacy) = map.remove("currentSeason") {
+        let current_empty = map
+            .get("current")
+            .and_then(Value::as_str)
+            .map(|text| text.is_empty())
+            .unwrap_or(true);
+        if current_empty {
+            map.insert("current".to_string(), legacy);
+        }
+    }
     map.entry("seasons").or_insert_with(|| json!({}));
     map.entry("shop").or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
-    map.entry("newRecordTs").or_insert_with(|| json!(0));
-    map.entry("nst").or_insert_with(|| json!(0));
+    // 官服初值都是 -1（无「上次新纪录」「下次刷新」）。
+    map.entry("newRecordTs").or_insert_with(|| json!(-1));
+    map.entry("nst").or_insert_with(|| json!(-1));
     root
 }
 
@@ -892,7 +905,7 @@ pub fn v2_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> 
         {
             ensure_v2_season(&mut root, &season_id);
         }
-        root["currentSeason"] = json!(season_id);
+        root["current"] = json!(season_id);
         changed = store_crisis_v2(state, &root).unwrap_or(false);
     }
     CrisisV2Info { ts, info, changed }
@@ -1427,7 +1440,7 @@ pub fn v2_confirm_missions(
         shop["coin"] = json!(current.saturating_add(coin));
     }
     outcome.changed = claimed;
-    // 没有任何节点真正迁移时不写回：guide 层的 ensure_* 会补齐 currentSeason 等缺省键，
+    // 没有任何节点真正迁移时不写回：guide 层的 ensure_* 会补齐 current 等缺省键，
     // 对真实档的空调用也应保持零副作用（不产生 delta、不落 WAL）。
     if claimed {
         let _ = store_crisis_v2(state, &root);
