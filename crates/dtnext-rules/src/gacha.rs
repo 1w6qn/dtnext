@@ -6,6 +6,10 @@
 //! - 消耗：单抽 Diamond→合成玉 600（BOOT 池 380）/ 单抽券 / 限定免费次数 / 道具；
 //!   十连 Diamond→6000（BOOT 3800）/ 十连券 / 单抽券×10 / 中坚券 / 组合券或道具列表。
 //!   先校验余额再扣费，非法券种与空消耗一律 400（防免费抽）。
+//! - 限定十连券：内容包 gacha_table.LimitTenGachaItem（ItemId→EndTime）按当前 LIMITED 池
+//!   LMTGSID 后缀（LMTGS_COIN_<n> ↔ 券 id 后缀）匹配；十连 useTkt=TenTicket 时优先扣持有
+//!   的当期有效限定券，否则回退 TKT_GACHA_10；组合券 itemList 中的限定券须存在、未过期且
+//!   与当前池匹配，且整单价值须覆盖 10 抽（防单抽券/道具少付白拿），非抽卡货币一律 400。
 //! - 概率：六星基础 = 详情 availCharInfo 中 rarityRank=5 的 totalPercent（0.02）；
 //!   连续 50 抽未出六星后每抽 +2%；一次性五星保底在累计抽数恰达 maxCnt（默认 10）、
 //!   保底仍可用（avail）且本次未出五星及以上时升到五★。
@@ -257,6 +261,8 @@ pub struct FreeEntry {
 pub struct GachaTables {
     pools: HashMap<String, PoolInfo>,
     free: HashMap<String, FreeEntry>,
+    /// 限定十连券：ItemId → EndTime（gacha_table.LimitTenGachaItem）。
+    limit_ten: HashMap<String, i64>,
     details: Map<String, Value>,
     fallback: Option<Value>,
 }
@@ -266,6 +272,7 @@ impl fmt::Debug for GachaTables {
         f.debug_struct("GachaTables")
             .field("pools", &self.pools.len())
             .field("free", &self.free.len())
+            .field("limit_ten", &self.limit_ten.len())
             .field("details", &self.details.len())
             .field("has_fallback", &self.fallback.is_some())
             .finish()
@@ -361,6 +368,20 @@ impl GachaTables {
                 );
             }
         }
+        let mut limit_ten = HashMap::new();
+        if let Some(keys) = package.keys(GACHA_TABLE, "LimitTenGachaItem") {
+            for item_id in keys {
+                let Some(rec) = package.record(GACHA_TABLE, "LimitTenGachaItem", &item_id) else {
+                    continue;
+                };
+                let id = rec
+                    .str("ItemId")
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(item_id.as_str())
+                    .to_string();
+                limit_ten.insert(id, rec.i64("EndTime").unwrap_or(0));
+            }
+        }
         let mut details = Map::new();
         if let Some(path) = detail_path {
             if let Ok(text) = std::fs::read_to_string(path) {
@@ -390,6 +411,7 @@ impl GachaTables {
         Self {
             pools,
             free,
+            limit_ten,
             details,
             fallback,
         }
@@ -427,6 +449,22 @@ impl GachaTables {
 
     pub fn pool_count(&self) -> usize {
         self.pools.len()
+    }
+
+    /// 当前池对应的限定十连券（内容包 LimitTenGachaItem）：按池 LMTGSID 后缀
+    /// （LMTGS_COIN_<n>）匹配券 id 后缀，且 now 未过该券 EndTime。
+    pub fn limited_ten_ticket(&self, pool: &PoolInfo, now: i64) -> Option<&str> {
+        if pool.rule_type != "LIMITED" {
+            return None;
+        }
+        let coin = pool.lmtgsid.strip_prefix("LMTGS_COIN_")?;
+        if coin.is_empty() {
+            return None;
+        }
+        self.limit_ten.iter().find_map(|(item_id, end_time)| {
+            let suffix = item_id.rsplit('_').next()?;
+            (suffix == coin && now <= *end_time).then_some(item_id.as_str())
+        })
     }
 
     pub fn detail_count(&self) -> usize {
@@ -1233,10 +1271,13 @@ impl Cost {
     }
 }
 
-/// 把 useTkt + itemId/itemList 解析为扣费项（非法券种/空消耗 → 400）。
+/// 把 useTkt + itemId/itemList 解析为扣费项（非法券种/空消耗/少付 → 400）。
 fn resolve_cost(
     package: &Package,
+    tables: &GachaTables,
+    state: &mut PlayerState,
     pool: &PoolInfo,
+    now: i64,
     use_tkt: i64,
     item_id: Option<&str>,
     item_list: &[(String, i64)],
@@ -1248,7 +1289,17 @@ fn resolve_cost(
                 let amount = if pool.price > 0 { pool.price * 10 } else { 6000 };
                 Ok(vec![Cost::new(DIAMOND_SHARD_ID, "DIAMOND_SHD", amount)])
             }
-            gacha_type::TEN_TICKET => Ok(vec![Cost::new("TKT_GACHA_10", "TKT_GACHA_10", 1)]),
+            gacha_type::TEN_TICKET => {
+                // 限定池优先扣当期限定十连券（内容包 LimitTenGachaItem + EndTime 窗口），
+                // 没有可用限定券时回退普通十连券（保持既有语义）。
+                if let Some(item_id) = tables.limited_ten_ticket(pool, now) {
+                    let cost = Cost::new(item_id, "LIMITED_TKT_GACHA_10", 1);
+                    if cost_balance(state, &cost, &pool.pool_id) >= cost.count {
+                        return Ok(vec![cost]);
+                    }
+                }
+                Ok(vec![Cost::new("TKT_GACHA_10", "TKT_GACHA_10", 1)])
+            }
             gacha_type::TEN_SINGLE_TKT => Ok(vec![Cost::new("TKT_GACHA", "TKT_GACHA", 10)]),
             gacha_type::CLASSIC_TEN => Ok(vec![Cost::new(
                 "CLASSIC_TKT_GACHA_10",
@@ -1266,9 +1317,18 @@ fn resolve_cost(
                         "使用组合券或道具十连时必须提供 itemList",
                     ));
                 }
-                let mut costs = Vec::new();
+                let mut costs = Vec::with_capacity(item_list.len());
                 for (id, count) in item_list {
-                    costs.push(item_cost(package, id, *count)?);
+                    costs.push(ten_item_cost(package, tables, pool, now, id, *count)?);
+                }
+                // 防少付：整单价值必须覆盖 10 抽（单抽券按池单价折算，混合支付同理）。
+                let unit = if pool.price > 0 { pool.price } else { 600 };
+                let mut value = 0i64;
+                for cost in &costs {
+                    value = value.saturating_add(ten_cost_value(cost, unit));
+                }
+                if value < unit.saturating_mul(10) {
+                    return Err(RuleError::bad_request("十连所付抽卡券不足 10 抽"));
                 }
                 Ok(costs)
             }
@@ -1314,6 +1374,69 @@ fn item_cost(package: &Package, id: &str, count: i64) -> Result<Cost, RuleError>
     let ty = item_type_name(package, id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
     Ok(Cost::new(id, ty, count))
+}
+
+/// 十连 itemList 的一件抽卡货币：只接受券/合成玉；限定十连券还须存在（内容包
+/// LimitTenGachaItem）、未过 EndTime 且归属当前 LIMITED 池（防跨池/过期券与任意道具抵扣）。
+fn ten_item_cost(
+    package: &Package,
+    tables: &GachaTables,
+    pool: &PoolInfo,
+    now: i64,
+    id: &str,
+    count: i64,
+) -> Result<Cost, RuleError> {
+    if count <= 0 {
+        return Err(RuleError::bad_request("抽卡道具数量必须为正"));
+    }
+    let ty = item_type_name(package, id)
+        .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
+    match ty.as_str() {
+        "DIAMOND_SHD"
+        | "TKT_GACHA"
+        | "TKT_GACHA_10"
+        | "CLASSIC_TKT_GACHA"
+        | "CLASSIC_TKT_GACHA_10"
+        | "LINKAGE_TKT_GACHA"
+        | "LINKAGE_TKT_GACHA_10"
+        | "EXCLUSIVE_TKT_GACHA"
+        | "EXCLUSIVE_TKT_GACHA_10" => Ok(Cost::new(id, ty, count)),
+        "LIMITED_TKT_GACHA_10" => {
+            let Some(end_time) = tables.limit_ten.get(id).copied() else {
+                return Err(RuleError::bad_request(format!(
+                    "限定寻访凭证不存在：{id}"
+                )));
+            };
+            if now > end_time {
+                return Err(RuleError::bad_request(format!(
+                    "限定寻访凭证已过期：{id}"
+                )));
+            }
+            if tables.limited_ten_ticket(pool, now) != Some(id) {
+                return Err(RuleError::bad_request(format!(
+                    "限定寻访凭证与当前卡池不匹配：{id}"
+                )));
+            }
+            Ok(Cost::new(id, ty, count))
+        }
+        _ => Err(RuleError::bad_request(format!("物品不可用于抽卡：{id}"))),
+    }
+}
+
+/// 扣费项折算的抽数价值（单位：合成玉；单抽券 1 张 = unit，十连券 1 张 = unit×10）。
+fn ten_cost_value(cost: &Cost, unit: i64) -> i64 {
+    match cost.ty.as_str() {
+        "DIAMOND_SHD" => cost.count,
+        "TKT_GACHA" | "CLASSIC_TKT_GACHA" | "LINKAGE_TKT_GACHA" | "EXCLUSIVE_TKT_GACHA" => {
+            cost.count.saturating_mul(unit)
+        }
+        "TKT_GACHA_10"
+        | "CLASSIC_TKT_GACHA_10"
+        | "LINKAGE_TKT_GACHA_10"
+        | "EXCLUSIVE_TKT_GACHA_10"
+        | "LIMITED_TKT_GACHA_10" => cost.count.saturating_mul(unit).saturating_mul(10),
+        _ => 0,
+    }
 }
 
 /// 某项扣费的当前余额。
@@ -1479,7 +1602,7 @@ pub fn advanced_gacha(
     }
     assert_newbee_quota(state, &pool, 1)?;
     refresh_limit_free(state, tables, pool_id, now)?;
-    let costs = resolve_cost(package, &pool, use_tkt, item_id, &[], false)?;
+    let costs = resolve_cost(package, tables, state, &pool, now, use_tkt, item_id, &[], false)?;
     check_costs(state, &costs, pool_id)?;
     deduct_costs(state, &costs, pool_id)?;
     let mut rng = Rng::new();
@@ -1518,7 +1641,7 @@ pub fn ten_advanced_gacha(
     }
     assert_newbee_quota(state, &pool, 10)?;
     refresh_limit_free(state, tables, pool_id, now)?;
-    let costs = resolve_cost(package, &pool, use_tkt, None, item_list, true)?;
+    let costs = resolve_cost(package, tables, state, &pool, now, use_tkt, None, item_list, true)?;
     check_costs(state, &costs, pool_id)?;
     deduct_costs(state, &costs, pool_id)?;
     let mut rng = Rng::new();
