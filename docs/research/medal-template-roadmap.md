@@ -8,9 +8,9 @@
 | --- | --- |
 | 勋章总数 | 1679 |
 | 不同 `Template` | 174 |
-| 引擎已支持模板（`medal_progress.rs` match 分支） | **99**（第一百五十一 切片把 `CharmUnlock` / `GainCarAccessories` 移出「支持」：官服口径是活动期内新获取事件、本仓无事件源；此前 101 = 第一百四十七切片 +7 个 Sbv3 / 第一百四十五切片 +9 个 Sbv2）；另有「集齐章」独立通路 |
-| 已支持模板覆盖的勋章 | **1528（91.0%）**（含集齐章 80；第一百五十一 切片 −3 枚：家具集齐口径修正不影响覆盖，`CharmUnlock` 1 枚 + `GainCarAccessories` 2 枚退出回算） |
-| 未支持：有 `Template` 的勋章 | **151（75 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
+| 引擎已支持模板（`medal_progress.rs` match 分支） | **101**（第一百五十一 切片把 `CharmUnlock` / `GainCarAccessories` 移出「支持」：官服口径是活动期内新获取事件、本仓无事件源；此前 101 = 第一百四十七切片 +7 个 Sbv3 / 第一百四十五切片 +9 个 Sbv2）；另有「集齐章」独立通路 |
+| 已支持模板覆盖的勋章 | **1530（91.1%）**（含集齐章 80；第一百五十一 切片 −3 枚：家具集齐口径修正不影响覆盖，`CharmUnlock` 1 枚 + `GainCarAccessories` 2 枚退出回算） |
+| 未支持：有 `Template` 的勋章 | **149（73 个模板）**（精确 join 口径；旧 166/117 为早期估算，见 `activity-medal-implementation.md` §2.2） |
 | `Template` 为空 = 集齐章 | **80（已支持，第一百二十一 切片）**：`PreMedalIdList` 非空，前置章全部达成时由「最后一张前置章点亮事件」结算 |
 
 
@@ -23,7 +23,7 @@
 > 实施状态（第一百四十七切片）：生息演算 **Sbv3** 静态族 6 模板 6 枚落地（`Sbv3BaseUpgrade` / `Sbv3QuestFinish` / `Sbv3GainCookbook` / `Sbv3ClearDebris` / `Sbv3PassDungeon` / `Sbv3TechUnlock`），支持模板 94→100、覆盖 1524→**1530（91.1%）**、未支持 155→**149 枚 / 74 模板**；字段 oracle = 参考存档 `SANDBOX_V3.sandbox_2`（`base.level=12`、`debris` 43、`cookbook` 21、`tech.unlock` 57、`difficulty_0..5` 全 2 星、`quest.complete` 只有 questLine id）。`Sbv3BattleTaskCount` / `Sbv3ElectricScore` / `Sbv3DungeonKillEnemyType` 只有当前局字段，暂不做。
 >
 > 实施状态（第一百四十八切片）：沙盒勋章语义按官方存档修正（Sbv2 四处 + Sbv3 两处）+ 补 `Sbv3DeployBuilding`（+1 模板 1 枚），支持模板 100→**101**、覆盖 1530→**1531（91.2%）**、未支持 149→**148 枚 / 73 模板**；修正依据为 QA9 + 官方真实抓包 `1002.json` + 内容表（详见 `docs/audit/mission.md` 细节 25）。剩余 Sbv3 4 枚（3 模板）只能事件驱动。
-> 实施状态（第一百五十一 切片）：官服真实存档对拍（971,634B / 1204 枚）发现 5 枚确定性误达成，修正三条口径——`BuildingGotFurnitureThemeCount` 改「集齐主题数」（官服 13 主题中集齐 4 个 == `[[4,5]]`/`[[4,10]]`）、`CharmUnlock` / `GainCarAccessories` 退出回算（官服持满清单却 `[[1,48]]`/`[[0,20]]`，口径是活动期内新获取事件）、`Sbv3BaseUpgrade` 去掉 `summary.baseLv` 回退（官服 `sandbox_2=null`/`summary.baseLv=1` 而 val `[[0,5]]`）。未支持 148 → **151 枚 / 75 模板**，支持模板 101 → 99。
+> 实施状态（第一百五十六切片）：生息演算 **Sbv3 成就桥接** 2 模板 2 枚落地（`Sbv3BattleTaskCount` / `Sbv3ElectricScore`），支持模板 99→**101**、覆盖 1528→**1530（91.1%）**、未支持 151→**149 枚 / 73 模板**。只读 `sandboxPerm.template.SANDBOX_V3.<主题>.collect`：`complete.achievement` 含成就 → 取内容表成就阈值（`achieve_3_26`=50 个关卡内任务 / `achieve_2_3`=4000 能源产能）作下界，否则取 `pending.achievement[id][0]`；无条目/0 进度不建档。桥接只服务导入档，自建进度仍需任务领奖事件（本仓无 sbv 路由）；同名成就在 V2 含义不同，不可跨版本解释（详见 `docs/audit/mission.md` 细节 27）。,> 实施状态（第一百五十一 切片）：官服真实存档对拍（971,634B / 1204 枚）发现 5 枚确定性误达成，修正三条口径——`BuildingGotFurnitureThemeCount` 改「集齐主题数」（官服 13 主题中集齐 4 个 == `[[4,5]]`/`[[4,10]]`）、`CharmUnlock` / `GainCarAccessories` 退出回算（官服持满清单却 `[[1,48]]`/`[[0,20]]`，口径是活动期内新获取事件）、`Sbv3BaseUpgrade` 去掉 `summary.baseLv` 回退（官服 `sandbox_2=null`/`summary.baseLv=1` 而 val `[[0,5]]`）。未支持 148 → **151 枚 / 75 模板**，支持模板 101 → 99。
 > 实施状态（第一百三十四切片）：§3.1「需事件族」P1 的 10 个模板 18 枚已落地（4 个单场 Flag + 6 个累计模板，参数位与活动窗口门控见 `medal_progress.rs::activity_flag_done` / `activity_cumulative_gate`），活动 / 矢量突破族从 109 枚降到 91 枚；其中 3 枚（`ActivityCutTree` / `ActivityConfinementTotal` / `Act25SideSimpleEventAtLeast`）的活动关卡已从现内容包移除，只能静态核对。
 >
 > 实施状态（第一百三十二切片）：§3.1 可回算族里的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）与相邻 `CharmUnlock` 已落地，真实档 5 枚零差异；`ActivityFinishCharCardTask` / `GainCarAccessories` 仍待口径裁决，`ActVecBreakV2PassStageBeforeTime` 缺首通时间戳。剩余未支持 113 模板 / 250 枚中，46 模板 / 81 枚无数据源（卡在未实现玩法路由），39 / 89 属 rlv2/sbv 待独立切片。

@@ -5,7 +5,7 @@
 
 ## 摘要
 
-- 结论：**OK 50 / WEAK 10 / DEV 5 / BUG 0 / MISSING 2**（67 条全覆盖；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空）。
+- 结论：**OK 51 / WEAK 11 / DEV 3 / BUG 0 / MISSING 2**（67 条全覆盖；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
 - 总体判断：结算、排班、线索收发、留言板、主题/背景/语音、专精、购买无人机等主干语义与数据/参考实现一致；问题集中在**效率公式的硬编码、房间容量与配方解锁校验缺失、助战报告空壳、家具分解副产物缺失、跨玩家线索投递缺失**。
 - TOP 5 需要修：
   1. /building/assignChar（及 batchChangeWorkChar/useOnePresetQueue/sync 展示）——基础效率固定 +0.03/+0.05，应按「在岗人数 × 内容包 BasicSpeedBuff」；数据 Manufact/Trading=0.01、Hire/Meeting/Training/Power=0.05。
@@ -45,7 +45,7 @@
 | /building/editLockQueue | 参考 misc.ts 宿舍锁队列 | preset.rs:55-109 | OK | 支持 lockPos→rooms.DORMITORY[slot].lockQueue 与旧 slotId/locked 两种形态 |
 | /building/setBuildingAssist | 助战槽位语义 | settings.rs set_building_assist | OK | 校验 charInstId 存在，-1 允许清空 |
 | /building/setPrivateDormOwner | 私有宿舍一干员一宿舍不变量 | housing.rs:1-13 | OK | 同步维护 privateRooms/owners，槽位不存在拒绝 |
-| /building/workshopSynthesis | WorkshopFormulas 68 条、ExtraOutcomeRate/Group | crates/dtnext-rules/src/workshop_synth.rs（59044 B） | DEV | 68 配方与概率/保底已实现；仍缺资源点生产端（约 50 条技能）、&bd 倍率族、任务事件 |
+| /building/workshopSynthesis | WorkshopFormulas 68 条、ExtraOutcomeRate/Group | crates/dtnext-rules/src/workshop_synth.rs（59044 B） | OK | 第一百五十五切片：资源点生产端补齐两族（办公室招募位、中枢 sui 干员全局计数）+ 修 6 条消费/阈值假产出；68 配方、概率/保底、任务事件（分片层实时+WAL 重放）均通；`&bd` 内容包 0 条 WORKSHOP 实例，按数据不发（见细节） |
 | /building/workshopDecomposition | FurnitureData.ProcessedByProductPercentage/Group | crates/dtnext-rules/src/furniture.rs:216-340 | OK | 第一百四十二切片：按整数百分比 + Weight 加权池出副产物，种子来自 `dnExt.building.decomposeSeq`（活路径/WAL 重放同序）；官方 2.7.71 数据全 0/空 ⇒ 现网不产副产物、不建 dnExt，换包后自动生效 |
 | /building/getClueBox | clue_data.InventoryLimit=10 | crates/dtnext-rules/src/clue.rs:300+ | OK | 返回线索箱；契约 response_layout 写 clue_box，实际响应体字段名 box（generated.rs:7613-7618），客户端按 box 解析更可能，待核对 |
 | /building/getDailyClue | MeetingData.Phases[].GatheringSpeed/FriendSlotInc、BasicSpeedBuff=0.05 | clue.rs:400+、room_speed.rs:28 | OK | 第九十一切片（8140593）已按会客室搜集速度/好友位/日界产出；原 DEV 判定为陈旧（第一百四十一切片复核改判） |
@@ -107,7 +107,9 @@
   新增 `write_manufacture_capacity` 在建造/完成升级/降级三处把 `ManufactData.Phases[].OutputCapacity`（24/36/54）
   投影到 `building.rooms.MANUFACTURE.<slot>.capacity`。
 - 验证：控制中枢 1/1、宿舍 4/4、制造站 5/5 拒绝；第 5 个制造站建造成功容量 24；L2/L3 完成容量 36/54；降级回 24；47 项断言 + WAL 重放。
-### DEV-2 /building/buildRoom：缺 MaxCount 校验与 capacity 投影
+### DEV-2 重复条目（第一百五十三轮复核：已修，见上文「DEV-2 已修（第八十九切片）」）
+
+本条正文已与上文重复，结论以 **:105-109** 为准；独立探针 `tmp/s154/probe.mjs` 复核 60/60（MaxCount 拒绝零副作用、第 4/5 号制造站 capacity=24、L2/L3=36/54、降级回 24、kill -9 两次重放一致），实现自 commit `a16748d` 起未变。以下为原始审计记录（保留以免丢失历史判据）：
 - 复现：对同一房型反复建超量房间（如建 6 个制造站）全部成功。
 - 现状：construction.rs:176-290 只校验槽位/解锁/成本/电力，:15-22 注释称「不校验 MaxCount 是参考 bug 兼容」。
 - 数据：Rooms[].MaxCount：CONTROL 1、MANUFACTURE 5、DORMITORY 4、PRIVATE 8、TRADING 5、POWER 3、HIRE/MEETING/TRAINING/WORKSHOP/RECYCLE 1；Phases[].OutputCapacity=24/36/54（制造站）；参考 construction.ts:47 会把 outputCapacity 写进 room.capacity。
@@ -129,10 +131,15 @@
 - 验证：cost=1 前进 320.4 点（180×1.78），与既有公式一致；第一百四十二切片再次实测两个字段原始值均为 180。
 - 原审计「manufacture.rs:563 硬编码 180.0」已不成立：数值恰与缺省相同，行为无法区分，故只能静态核对取数来源。
 
-### DEV-5 /building/workshopSynthesis：资源点生产端与倍率族缺失
-- 现状：crates/dtnext-rules/src/workshop_synth.rs:36 注释列明未实现：资源点生产端（约 50 条技能）、&bd 倍率族、任务事件；68 条 WorkshopFormulas、ExtraOutcomeRate/ExtraOutcomeGroup、ws_bonus、forced drop 已实现。
-- 后果：依赖资源点/&bd 的技能与配方产出偏低或偏高；加工站操作与官服存档对不上。
-- 修法：把资源点消费/生产接到 resource_points.rs 的池子；&bd 条件倍率在结算末尾做二次乘算；任务事件走统一事件总线（与 mission 族对齐）。
+### DEV-5 已修（第一百五十五切片）：/building/workshopSynthesis 资源点生产端与 &bd 倍率族
+
+- 原问题：`workshop_synth.rs:36` 注释列明未实现「资源点生产端（约 50 条技能）、&bd 倍率族、任务事件」；资源点池子只在其他设施（制造/贸易/会客/宿舍）生效，加工站配方产出与官服存档对不上。
+- 修法（`resource_points.rs` +295/−27、`workshop_synth.rs` +19/−7）：
+  - 补齐办公室「每个招募位（额外位 = 办公室等级；PRTS B 级 + 真实档 Lv3=3 佐证）」与控制中枢「每个 `<$cc.g.sui>` 岁干员进驻在宿舍/活动室以外设施 → `bd_b1+5`，最多 5 名」两族全局计数；重写消费句式识别（富文本步长 / 纯数字 / 「每拥有」/关键词包裹），修掉 6 条把「消费」或「阈值」误判为「产出」的技能（`manu_prod_bd[000]`、`manu_prod_spd&limit&bd`、`trade_ord_spd&limit&bd`、`meet_spd_bd[001]`、`manu_prod_spd_bd[100]`、frost 阈值段），并把 `，同时` 分句补齐；新增通用 `resource_point_scaled_percent` 供加工站/概率副产物复用（加法语义保持）。
+  - **`&bd` 倍率族不实现（数据无实例）**：内容包 778 条 buff 中 19 条含 `&bd`，全部不是 WORKSHOP 配方技能（WORKSHOP 109 条内 0 实例）⇒ 按「不发明语义」跳过；加工站唯一资源点消费是 frost，走通用解析，静态探针实测倍率 1.5/1.55/1.6/1.65/1.7 五档。
+  - **任务事件本就接线**：分片层实时（`lib.rs:10884/10892`）与 WAL 重放（`:20184/20192`）已派发 `workshopSynthesis` 事件，本切片只补探针证据（`guide_31=1`、`sub_30=300`，事件不夹 target）。
+- 验证：`tmp/s155/probe.mjs` **90 PASS / 0 FAIL**（静态语义 43 + 服务端 A/B/C）：真实档首同步 building/inventory 逐字节零差异且不产生 `dnExt`；HIRE Lv3/Lv1 投影 `bd_a1_a1`=30/10 且 unassign 归 0；霜华 + 战车 + 4 名 ussg 跑 `times=300` 合成 → `guide_31=1`/`sub_30=300`、gold −240000、ap −108000000、副产物 47/300（rate 0.157）；kill -9 重启后 building/inventory/mission 全一致、不双发；PERF sync p50 23ms/p95 26ms、assignChar p95≤10ms、单次合成 p95 3ms。
+- 跳过（记 WEAK/无数据源，见 `docs/research/sandbox-perm-and-stale-audit.md` 与 `tmp/s155/NOTES.md` §4）：MEETING 的 `&bd` 未投影；中枢跨设施 `&bd`（`control_prod_bd_spd` 等）未接；办公室联络速度、仓库容量 `&bd` 未实现；活动室 `maxStationed=0` 无需生产。
 
 ### DEV-6 已实现（第一百四十二切片）：/building/workshopDecomposition 家具分解副产物
 - 原问题：`furniture.rs` 的 `decompose_furniture` 只按主产物（`processedProductId`/`processedProductCount`）发放，`ProcessedByProductPercentage`/`ProcessedByProductGroup` 从未读取。
@@ -152,8 +159,10 @@
   训练/招聘类「每间房加一次」的结论不受影响。真实存档 213/160 两人的 25% 技能 → 效率 2.20、速度 220。
 - 剩余（未修）：FriendSlotInc（好友位 10/20/35）需好友/社交图，先记录；hasClues 仍是库存粗粒度推送位。
 
-### DEV-8 /building/changeDiySolution：不校验家具真实拥有与限制
-- 现状：diy.rs:42-120 直接写 building.diySolution，按家具 Excel Comfort 求和，slot_36 会客室不重算。
+### DEV-8 改判 WEAK（第一百五十三轮复核）：/building/changeDiySolution 不校验家具拥有/唯一/房型
+
+**改判依据**：审计原判据「FurnitureData.IsOnly、EnableRoomType」在内容包中**不成立**——2,918 条家具里 `IsOnly=true` 为 0 条、`EnableRoomType` 全部为空数组（实测）；`Quantity` 是购买/持有上限（histogram：缺省 389、1=2389、2=101、3=11、4=17、5=8、6=3），不是摆放限制。参考实现 LocalArknights `building.java:5086` 与 OpenBachelorS `bp_building.py:58-71` 均**不校验**家具拥有，直接写入 diySolution；无任何官服证据表明服务端会拒绝未拥有家具（该字段链路由客户端拼装）。因此在「还原官服」口径下改成拒绝反而会拒掉官服接受的上报（例如客户端同步滞后时），**判 WEAK 不修**：保留现有「写 solution + 按 Comfort 求和」，不对家具归属做服务端拦截。
+- 现状：diy.rs:49-115 直接写 building.diySolution，按家具 Excel Comfort 求和，slot_36 会客室不重算。
 - 数据：FurnitureData.IsOnly（唯一家具）、EnableRoomType、Quantity；玩家家具库在存档 troop/player 侧。
 - 后果：客户端改包可摆未拥有/超量/唯一家具刷氛围；服务端氛围值失真。
 - 修法：解析 solution 时对每个家具 id 校验存在于玩家家具库、数量 <= Quantity、IsOnly 仅允许 1 件、EnableRoomType 含当前房型；通过后再写存档与重算 Comfort。

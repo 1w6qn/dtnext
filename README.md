@@ -2382,6 +2382,25 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 验证：官服档首同步 shop 分区与官服**逐字节一致**（HS.info 31 / SOCIAL.info 3 / LS.info [] / progressInfo 保留）；全分区差异 55 → **4**（仅 medal joingame、pushFlags、status×2 四条纯时间驱动），二次同步幂等；`tmp/s152/verify.mjs` **40 断言**（首同步、跨月列表端点轮转 + 首次列表响应 delta 形状、当月 key 归零/旧 key 保留、syncData 只读、真实档 1.json 保留 LS 14/HS 34/ES 22/CLASSIC 8、kill -9 重启、**列表端点轮转后 SIGKILL 由 WAL op=212 重放补回且不重复**）；`tmp/s152/verify-tower.mjs` 18 断言（period 逐字节、跨期清空、扫荡累计封顶、满额零发放、squad 不预建）。
   - 取舍/残留：HS 寻访/加急/模组数据块的 `info.count` 归零仍缺商品级数据（只按 progress key 月份后缀）；tower 旧存档若带本仓旧「剩余额度」形状的 `items`（60/24）会被读成「已入库满额」，最多等到下一个奖励周期（每月 16 日 04:00）；赛季结束后 `termTs/cur` 行为无官服样本，按当前时间计算；轮转不推进 `LS.curShopId/curGroupId`（列表体仍来自 `data/shop` 静态夹具，等当期商品数据源到位再补）。
 
+- 第一百五十三切片：战斗掉落体系（`battleFinish` 的 `rewards`/`unusualRewards`/`additionalRewards`/`furnitureRewards` 不再是恒空数组；审计 battle DEV-2 修复，`/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK）。
+  - 数据实测（内容包 3658 关）：`StageDropInfo` 的 `FirstPassRewards`/`FirstCompleteRewards`/`PassRewards`/`CompleteRewards` **整包全空**（0 关非空）；只有 `DisplayDetailRewards` 有数据（3101 关 / 13098 条；DropType 分布 ONCE 257 / NORMAL 2542 / SPECIAL 399 / ADDITIONAL 5410 / COMPLETE 4485 / CONDITION 5，无 `FUNITURE_DROP` 条目）。
+  - 实现：dt1/dt8 仍走首通（dt8 源石进 `status.androidDiamond`）；dt2→`rewards`、dt3→`unusualRewards`、dt4→`additionalRewards`、`Type=FURN`→`furnitureRewards`；每命中 1 件（数据无 Count 字段）。概率桶取参考实现社区口径（ALWAYS 100% / ALMOST 75% / USUAL 40% / OFTEN dt2 15%·dt4 20% / SOMETIMES dt2 3%·dt3 4%·dt4 1%，**非官服证据，标 WEAK**），随机源 = battleId+stageId+条目序号哈希（FNV-1a + splitmix64，无新依赖）。
+  - WAL：campaign/quest/addon/rune/vecBreak 五个 finish payload 记「已入账」四类结果，重放按载荷发放**不重掷** ⇒ kill -9 不重复不丢失；响应端四个 `b"[]"` 换成实际数组（alert 仍空）。
+  - 验证：`tmp/s153/probe.mjs` 109 断言全绿（真实档同步零掉落、main_01-07 dt2 `30012`+dt4 `2001` 必发且不跨类、main_02-07 GOLD 必发、main_04-10 12 局概率档边界、演习/失败零掉落、重复 finish `result=1`、kill -9 恰好 +1、首通 dt8 `4002` 仅一次）。
+  - 残留 WEAK：掉落数量 >1、稀有度/addPercent 加成、`pro_` 50/50、全空重试；概率数值如需严格只能保留 ALWAYS（会丢概率掉落）。
+
+- 第一百五十四切片：`/building/buildRoom` 上限与产能投影**复核为早已实现**（无代码改动）。任务来源是审计旧正文（`building.md:110-114`「未修」）与同文件上文「DEV-2 已修（第八十九切片）」重复；独立探针 `tmp/s154/probe.mjs` 60 断言全绿（CONTROL 1/1、DORMITORY 4/4、MANUFACTURE 第 5 台 capacity=24、建满 5 台后第 6 台空 delta、L2/L3 36/54、降级回 24、SIGKILL 两次重放一致），代码位置 `construction.rs:223-240/351-376/549-582`。旧正文已改为「重复条目」指针。
+
+- 第一百五十五切片：加工站资源点生产端与 `&bd` 倍率族（审计 building DEV-5 修复，`/building/workshopSynthesis` DEV→OK）。
+  - 补齐两族生产端：办公室「每个招募位（额外位 = 办公室等级）」、控制中枢「每个 `<$cc.g.sui>` 岁干员进驻在宿舍/活动室以外设施 → `bd_b1+5`，最多 5 名」；重写消费句式识别（富文本步长/纯数字/「每拥有」/关键词包裹），修掉 6 条把消费或阈值误判为产出的技能（`manu_prod_bd[000]`、`manu_prod_spd&limit&bd`、`trade_ord_spd&limit&bd`、`meet_spd_bd[001]`、`manu_prod_spd_bd[100]`、frost 阈值段），补齐 `，同时` 分句；新增通用 `resource_point_scaled_percent`。
+  - `&bd` 倍率族**按数据不实现**：内容包 778 条 buff 中 19 条含 `&bd`，全部不是 WORKSHOP 配方技能（WORKSHOP 109 条内 0 实例）；加工站唯一资源点消费 frost 走通用解析，静态探针实测 1.5/1.55/1.6/1.65/1.7 五档。任务事件本就由分片层实时与 WAL 重放派发，本切片只补证据。
+  - 验证：`tmp/s155/probe.mjs` 90 断言全绿（真实档首同步 building/inventory 零差异且不产生 `dnExt`、HIRE Lv3/Lv1 投影 30/10 且 unassign 归 0、`times=300` 合成 guide_31=1/sub_30=300/gold −240000/ap −108000000/副产物 47：300、kill -9 不双发）；PERF sync p50 23ms/p95 26ms、单次合成 p95 3ms。
+
+- 第一百五十六切片：生息演算 V3 成就桥接勋章 2 模板 2 枚（`Sbv3BattleTaskCount` / `Sbv3ElectricScore`；引擎模板 99→101、覆盖 1528→1530 枚（91.1%）、未支持 149 枚/73 模板）。
+  - 只读桥接 `sandboxPerm.template.SANDBOX_V3.<主题>.collect`：`complete.achievement` 含成就 → 取内容表成就阈值（`achieve_3_26`=50 个关卡内任务 / `achieve_2_3`=4000 能源产能）作下界；否则取 `pending.achievement[id][0]`；无条目或 0 进度不建档。成就阈值 50/4000 高于勋章目标 20/3000，桥接只给「已完成」下界；自建进度仍需任务领奖事件（本仓无 sbv 路由）。
+  - 版本陷阱：同名成就 id 在 V2/V3 含义不同（V2 `achieve_3_26` 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」），不能拿 V2 抓包当 V3 oracle。
+  - 验证：`tmp/s156/probe.mjs` 21 断言全绿（真实档不新增两枚、pending 半程不点亮、超阈值点亮、complete 取 50/4000、0 进度不建档、`fts>0` 冻结、二次同步幂等、kill -9 逐字节一致）。
+
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
