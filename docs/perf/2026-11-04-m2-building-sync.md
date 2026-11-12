@@ -6908,3 +6908,26 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **契约的 `implemented` 是编译期开关**：handler 没有 net match 臂编不过，所以未实现的 `finishEvent` 必须留在 `planned`；反过来 createGame/giveUpGame 不在客户端 ServiceCode 清单里，必须显式 `"surface":"generic"`，否则 contract-gen 直接报错。
   4. **重放用 `record.ts` 作 now**：pending 里的随机选择以 `seed(now, theme, select)` 派生，实时与重放必须同参，否则 kill -9 后选出的三张券会变；这是「WAL 重放顺序是语义」之后的第二条——**重放的时间参数也是语义**。
   5. **「重启后与种子不同」不等于回归**：syncData 自身会刷新 status/mission/medal/shop/tower，探针必须跑一个「不做任何本切片调用」的空跑基线，把同样的差异键集当作允许集，否则每次都会被环境噪声判红。
+
+## 第一百七十三切片（syncData 刷新门控：版本号 + 游戏日 + TTL）
+
+- 目标：syncData 的稳态成本几乎全是「回算型刷新」——`refresh_missions` 1ms + `refresh_medals` 12ms（1679 枚勋章逐条按存档算），状态没变时纯幂等。客户端 15~30s 同步一次，等于把同样的 12ms 反复付；WAL 重放又对每条 syncData 记录各付一次，崩溃恢复时间随同步次数线性增长（真实档 400 条记录 = 3.4s）。
+- 做法：新增 `crates/dtnext-rules/src/sync_refresh.rs`，把「刷新后版本号 / 时刻 / 04:00 游戏日」写进 `dnExt.sync.refreshGate`；下次同步版本号吻合（门控写入自身 +1）、同日、≤60s 直接返回。live `sync_data` 与 `apply_record` 的 `OP_SYNC_DATA` 臂共用 `refresh_sync()`。
+- 数据（真实官服档、release、单连接、N=150；脚本 `tmp/perf172/bench.mjs`）：
+
+  | 指标 | 前 | 后 |
+  | --- | --- | --- |
+  | syncData 1.31MB | p50 14.89ms / p95 16.85 / mean 15.41 | p50 1.84ms / p95 10.76 / mean 2.91 |
+  | syncData gzip 231KB | p50 13.01 / p95 14.28 / mean 13.26 | p50 0.53 / p95 1.06 / mean 0.61 |
+  | 冷启动到首个 syncData | 157ms | 162ms |
+  | kill -9 重放启动（400 条 WAL） | 3,404ms（首同步 3,340ms） | 306ms（首同步 244ms） |
+  | rules 层单次刷新 | 12.99~13.20ms | 命中 0.001ms；写入后 12.4~13.2ms |
+
+- 验证：`tmp/s175/probe.mjs` 19 断言（40 次重复同步逐字节不变；`settleManufacture` 写入后门控失效、响应变化且再稳定；kill -9 重放后首响应与死前逐字节相同；`frozen_time + 1d` 跨 04:00 只变 status/mission/shop 且再稳定；无 ERROR）；回归 `tmp/s174/probe.mjs` 54/0、`tmp/qa16/probe_rev.mjs` 32/0。
+- 教训：
+  1. **回算型刷新要用「写入版本号」失效，不能靠时间戳猜**：时间戳只能覆盖时间窗类勋章，版本号覆盖所有状态写入（`mark_dirty` 无条件 +1）；再叠 04:00 的 day 桶处理跨日重置。
+  2. **门控记录自身也是一次写入**：它会把版本 +1，所以必须存「刷新后版本」并让判定用 `stored.v + 1`，否则每次都被自己失效；写失败/值未变时最多多重算一次，方向是安全的。
+  3. **WAL 重放必须与 live 走同一门控**：重放不需要下发 push、也不该重复做幂等回算；共用门控后恢复时间从 3.4s 降到 0.3s，且「首条记录完整回算 + 其余空转」本身就是重放语义的正确形状。
+  4. **frozen_time 基准会掩盖 TTL**：固定时钟下所有请求都命中门控（0.001ms），真实节奏是「每 ≥60s 重算一次 + 每次写入立刻重算」，报告必须把这个边界写清楚，否则读者会以为稳态永远 0.5ms。
+  5. **无压缩大响应的 p50 混着客户端接收成本**：1.31MB identity 的 1.84ms 与同请求 gzip 231KB 的 0.53ms 之差，主要是探针侧收包/拼接；只比较 gzip 行才能看到服务端真实成本，别把探针开销算成优化收益。
+  6. **探针崩溃要收尸再构建**：bench 中断留下 `dtnext.exe` 占着 `target/release/dtnext.exe`，下一次 release 构建报 `拒绝访问 (os error 5)`；先 `Get-Process dtnext | Stop-Process -Force` 再构建。

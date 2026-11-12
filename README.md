@@ -2489,6 +2489,22 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 契约与链路：新增 5 条（4 条 implemented + `finishEvent` planned；createGame/giveUpGame 不在客户端 37 条 ServiceCode 里，标 `"surface":"generic"`），重生成 315 endpoints / 348 service codes / 311 covered / 348 mappings；分片新增 WAL op 214-217，重放用 `record.ts` 作 now（确定性随机与实时一致），net 4 臂转发。
   - 验证：`tmp/s174/probe.mjs` **54 断言**。真实档 rogue_2/NORMAL/15 建局：八节顺序、属性初值 hp4/gold6/pop6/cap6、`toEnding=ro2_ending_1`、pending RELIC[1,4]→SUPPORT[2,4]→RECRUIT_SET[3,4]→RECRUIT[4,4] 共 4 条 e_0..e_3、候选 band 13 个（22 个全解锁里按 BandRef 组过滤，与官服抓包同序）、recruit 组 4 项；未知主题/难度 400 且不改档；选分队 `r_0=rogue_2_band_22`、`dice.id=rogue_2_dice_5`、maxLevel 10→11（与抓包逐值一致）；选招募组 `t_1/t_2/t_3 = tank/caster/sniper`（与抓包一致），重复调用与非法 select 均静默幂等；kill -9 重启后三状态由 WAL 重放一致；放弃后八节 null、二次放弃 result=1、重启仍清空；rogue_6 建局推 `rlv2ScrapLimit` 且模块为 gridZone/weather/scrap；真实档两次 syncData 的 rlv2 分区逐字节不变，重启后与种子的差异只落在「不做任何 rlv2 调用也会变的」status/mission/medal/shop/tower。
   - 取舍：`finishEvent` 与 zone1 地图生成留第一百七十三切片；不叠科技树 outbuff 与难度灯火（抓包 veteran 账号 hp7/gold21 含外 buff，我们按 Init 行原值 + 分队 Buff）、不推 `rlv2SanRangeChg`；`GAME_INIT_SUPPORT/GIFT/EXPLORE_TOOL` 只按内容包 legacy 与解锁状态生成、未逐项验证；giveUpGame 只做官方僵尸态清空，对局中结算页（record brief + GAME_SETTLE）留给 `gameSettle` 切片；契约之外不新增端点。
+- 第一百七十三切片：syncData 刷新门控（稳态同步 15ms → 2ms，崩溃重放 3.4s → 0.3s）。
+  - 动机：syncData 每次请求都跑「任务刷新 + 1679 枚勋章逐条回算」，稳态约 13ms（`refresh_medals` 12ms、`refresh_missions` 1ms），而客户端 15~30s 就同步一次、状态没变时这两步是纯幂等空转；更严重的是 WAL 重放同样逐条全量回算，崩溃恢复时间随同步次数线性增长（真实档 400 条 syncData 记录 = 3.4s，官服节奏下每玩家每天约 2880 条 ⇒ 重放不可用）。
+  - 实现：新增 `crates/dtnext-rules/src/sync_refresh.rs` 的 `refresh_sync()`：把「刷新后的状态版本号、刷新时刻、游戏日」写进 `dnExt.sync.refreshGate {v,ts,day}`；下一次同步若 `state.version() == stored.v + 1`（门控写入自身 +1 正好对齐）、`day` 相同、`now >= ts` 且 `now - ts <= 60s` 就整段跳过。`dtnext-state` 的任何真实写入（战斗结算、领取、基建 tick、`dnExt` marker）都会 `version += 1` ⇒ **有变化一定重算**；进程重启后 `version()` 归零 ⇒ 至少完整回算一次；`day` 按 04:00 游戏日取 `(now+4h)/86400`，跨日自动重算。分片 live `sync_data` 与 `apply_record` 的 `OP_SYNC_DATA` 重放臂统一改调它（重放与实时同一门控，首条记录回算、其余空转）。
+  - 验证：`tmp/s175/probe.mjs` **19 断言**（真实档 40 次重复同步逐字节不变；`settleManufacture` 一次真实写入后门控失配、响应变化且再次稳定；kill -9 重放后首个 syncData 与死前响应**逐字节相同**；`frozen_time + 1d` 跨 04:00 后只有 status/mission/shop 三个日重置分区变化、再次同步稳定；全程无 ERROR）。回归 `tmp/s174/probe.mjs` 54/0、`tmp/qa16/probe_rev.mjs` 32/0、build all-targets 与 release 0 warning、契约 315/348/311/348。
+  - 基准（真实官服档，release，单连接，N=150，脚本 `tmp/perf172/bench.mjs`）：
+
+    | 指标 | 优化前 | 优化后 |
+    | --- | --- | --- |
+    | `/account/syncData`（1.31MB 无压缩） | p50 14.89ms / p95 16.85 / mean 15.41 | **p50 1.84ms / p95 10.76 / mean 2.91** |
+    | `/account/syncData`（gzip 231KB） | p50 13.01 / p95 14.28 / mean 13.26 | **p50 0.53 / p95 1.06 / mean 0.61** |
+    | 冷启动到首个 syncData | 157ms | 162ms |
+    | kill -9 后重放启动（400 条 WAL） | 3,404ms（首个 syncData 3,340ms） | **306ms（首个 syncData 244ms）** |
+    | rules 层单次任务+勋章回算 | 12.99~13.20ms | 命中门控 **0.001ms**（写入后仍 12.4~13.2） |
+
+  - 说明：无压缩 p50 里还含探针侧接收 1.31MB 的开销（gzip 行 231KB 同样请求即降到 0.53ms）；`building/sync` 0.35ms、`getAssistReport` 0.16ms 等其余端点无变化。
+  - 取舍：60s TTL 是「纯时间窗类勋章/任务最多晚 60s 生效」的上界，任何状态写入都会立刻重算，因此不影响事件驱动点亮；基准用 `frozen_time` 固定时钟（全部命中门控），真实节奏下每 ≥60s 才重算一次；WAL 仍每请求一条 syncData 记录（未合并），属于后续可选优化。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
