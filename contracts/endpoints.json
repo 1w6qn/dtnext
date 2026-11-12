@@ -4530,7 +4530,7 @@
               "chrIdDict"
             ],
             "ty": "json",
-            "required": false,
+            "required": true,
             "source": "compat"
           }
         ]
