@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：310 条 `implemented` 路由的语义比对（不新增端点、不改契约形状，只对齐行为）。
+> 范围：314 条 `implemented` 路由的语义比对（其中 308 条已审计；第一百七十二切片新增的 4 条 `/rlv2` 见第五节）（不新增端点、不改契约形状，只对齐行为）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md`，路由清单见 `roster.md`。
 
@@ -11,14 +11,14 @@
 | battle（战斗/关卡/危机/活动） | 76 | 42 | 26 | 0 | 0 | 8 |
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 37 | 28 | 0 | 0 | 1 |
 | building（基建 + 4 条跨模块展示） | 67 | 54 | 11 | 0 | 0 | 2 |
-| session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
+| session（账号/社交/邮件/邀请/名片） | 58 | 32 | 23 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **193** | **101** | **1** | **0** | **13** |
+| **合计** | **308** | **196** | **98** | **1** | **0** | **13** |
 
-（308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
+（308 含 4 条跨模块重复判定；另有第一百七十二切片新增的 4 条 `/rlv2` 路由未审计，见第五节。）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -896,12 +896,21 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 计数：session user 面 3 条 WEAK→OK（`/user/login`、`/user/sendSmsCode`、`/user/v1/guestLogin`；`/user/changePhoneCheck` 请求只有 token、单账号恒已登录，实际无待校验项，一并升 OK）⇒ session **32/23/1/0/2**、总览 193/101/1/0/13 → **196/98/1/0/13**（308 条）。
 - 取舍：无账号库 ⇒ 不校验旧密码/手机号占用/密码未变，secret 不轮换；canonical `/user/auth/v1/*` 与 `/auth` 前缀未做（需真机抓包）；`checkIdCard/authenticateUserIdentity/updateAgreement` 仍忽略请求体。
 
+## 四之九十一、第一百七十二切片：集成战略 rlv2 首批 4 路由（新建 `/rlv2` 面）
+
+- 范围：`contracts/endpoints.json` 新增 5 条 `/rlv2/*`（createGame / chooseInitialRelic / chooseInitialRecruitSet / giveUpGame 为 implemented，finishEvent 为 planned），implemented 路由从 310 条增至 **314 条**；本条 4 条是**新实现路由，尚未逐条审计**，审计面计数（308 行）不变。
+- 实现：`crates/dtnext-rules/src/rlv2.rs` 新增（约 1450 行，内容包 `roguelike_topic_table` 驱动）+ shard WAL op 214-217 + net 4 臂；`current` 八节形状、pending 链、分队 Buff、招募券组均按官服抓包与内容包对齐。
+- 验证：`tmp/s174/probe.mjs` **54 断言**（真实档建局/选分队/选招募组与官服抓包逐值一致；错误主题与难度 400 不改档；重复调用幂等；kill -9 重放一致；放弃八节 null 且无局 result=1；rogue_6 push `rlv2ScrapLimit`；syncData 幂等、重启差异只落在无 rlv2 调用也出现的 status/mission/medal/shop/tower）；契约 315/348/311/348、build all-targets 与 release 0 warning。
+- 计数：审计面不变（308 行 = 196 OK / 98 WEAK / 1 DEV / 0 BUG / 13 MISSING）；本切片新增 4 条未审计路由，见第五节。
+- 取舍：`finishEvent` + zone1 地图生成留第一百七十三切片（官方地图生成按主题 adapter，缺真机抓包无法定死 zone 键与列数）；不叠科技树/难度修正；giveUpGame 只做僵尸态清空，对局中结算页留给 gameSettle。
 ## 五、未覆盖路由
 
-**未覆盖：0 条。**
+**未覆盖：4 条（`/rlv2` 第一百七十二切片新实现，待审）。**
 
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG 已修）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
+
+`/rlv2/createGame`、`chooseInitialRelic`、`chooseInitialRecruitSet`、`giveUpGame` 是第一百七十二切片新增的 implemented 路由（第 5 条 `finishEvent` 仍 planned），尚无逐条审计判定。
 
 剩余动作只有 `misc.md` 记录的契约元数据缺口（`type-map.json` 的 reslock/templateTrap/performanceStory 条目与 `endpoints.json` 不一致，运行时不受影响）与 reslock consumable 的 ts 语义待样本。
 ## 六、审计纪律与已知局限

@@ -1,8 +1,8 @@
-# 已实现路由语义对齐审计（310 条）
+# 已实现路由语义对齐审计（314 条）
 
 ## 目的
 
-把仓库里**已经实现**的全部路由（310 条，见 [roster.md](roster.md)）逐族核对语义，找出
+把仓库里**已经实现**的全部路由（314 条，见 [roster.md](roster.md)；其中 308 条已审计）逐族核对语义，找出
 「与官服行为不一致 / 参考实现简化后照抄 / 数值或条件和游戏数据不符」的地方，产出可执行的修复清单。
 
 ## 判据优先级（重要）
@@ -55,6 +55,8 @@
 | charBuild | [charbuild.md](charbuild.md) | 24 | 19/5/0/0/0 |
 | misc | [misc.md](misc.md) | 4 | 2/2/0/0/0 |
 | **合计** | — | **308** | **196/98/1/0/13** |
+
+第一百七十二切片新增 4 条 `/rlv2` 路由（createGame / chooseInitialRelic / chooseInitialRecruitSet / giveUpGame）尚未纳入本表。
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 

@@ -1726,6 +1726,15 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > `&bd` 倍率族按纪律**不实现**：778 条 buff 里 19 条含 `&bd`，全部不属于 WORKSHOP 配方技能（WORKSHOP 109 条内 0 实例），没有数据实例的语义不发明；加工站唯一的资源点消费 frost 走通用解析，静态探针给出 1.5/1.55/1.6/1.65/1.7 五档。任务事件本就在分片层实时与 WAL 重放两条路径接线，本切片只补证据。验证 90 断言，含真实档首同步零差异、办公室 Lv3/Lv1 投影与 unassign 归零、300 次合成的事件入库与副产物比例、kill -9 不双发。
 
+> **第一百七十二切片（集成战略 rlv2 首批 4 路由：建局 / 选分队 / 选招募组 / 放弃）**
+>
+> 契约里 37 条 `/rlv2/*` 全是 `implemented:false`，真实存档 `rlv2` 129KB 但服务端零读写。这一片只做不依赖地图生成的链，`finishEvent` 与 zone1 生成留第一百七十三切片。
+>
+> 数据口径全部回到内容包：Init 行按 `(ModeId, ModeGrade, PredefinedId)` 三元组选中（`ModeGrade` 可 null、null 行按 0 比），开局分队候选只有 `InitialBandRelic`（没有 Bands 表，`BandRef` 是升级组），招募组只有中文 `Desc`，模块初值按 `Modules.<theme>` 的组件是否存在（rogue_1 空、rogue_2 san/dice、rogue_6 gridZone/weather/scrap）。`outer.<theme>` 只补缺失键，已有存档不重写。
+>
+> 抓包给了两条可逐值对拍的 golden：`chooseInitialRelic select="2"` 得到 `r_0=rogue_2_band_22` + `dice.id=rogue_2_dice_5` + `maxLevel 11`；`chooseInitialRecruitSet recruit_group_2` 得到 tank/caster/sniper 三张券。两者都逐字节对上，说明「候选过滤 + 分队 Buff 应用 + 券组选择」三处解析正确。放弃按官方僵尸态把 `current` 八节置 null（不是 `current:null`）。
+>
+> 取值：`finishEvent` 必进层地图，官方生成按主题 adapter 有硬编码排布，没有真机抓包定不死 zone 键（1000+ vs 层号）与列数，硬写会产出一张客户端不认的地图，因此只落 S1 开局；不叠科技树与难度修正，抓包里的 veteran 数值不当作公式。
 > **第一百七十一切片（用户系统 wire 打磨：`/user/login` 独立 HGSDK 响应）**
 >
 > `/user/login` 原来复用 `/account/login` 的 `login_body`——那是 `Torappu.LoginResponse` 的账号形状（`secret/majorVersion`），而客户端该路由读 `HGSDK.LoginResponse` 的 `token`（必读）、`role`、`isAuthenticate`、`isMinor`、`needAuthenticate`、`isLatestUserAgreement`；登录成功后客户端拿不到 token，后续 `auth`/`syncData` 链断。根因是审计初期把两条路由的响应类当成同一个。
