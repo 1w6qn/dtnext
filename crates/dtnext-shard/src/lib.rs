@@ -123,7 +123,7 @@ use persist::{
     OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
     OP_SHOP_REFRESH_MONTHLY, OP_SHOP_REFRESH_GP,
     OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
-    OP_RLV2_GIVE_UP_GAME,
+    OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2002,6 +2002,12 @@ pub enum ShardRequest {
     },
     /// /rlv2/giveUpGame（WAL op=217；无对局时不写 WAL）。
     Rlv2GiveUpGame {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/finishEvent（WAL op=218；进入第 1 层，payload 空）。
+    Rlv2FinishEvent {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
@@ -4545,6 +4551,10 @@ fn run_shard(
             }
             ShardRequest::Rlv2GiveUpGame { uid, now, reply } => {
                 let out = worker.rlv2_give_up_game(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2FinishEvent { uid, now, reply } => {
+                let out = worker.rlv2_finish_event(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -11924,6 +11934,27 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 模块 #175：/rlv2/finishEvent（进入第 1 层；官方响应顶层只有 playerDataDelta）。
+    fn rlv2_finish_event(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::finish_event(&mut player.player, &package, now)
+                .map_err(ShardError::from)?;
+        }
+        self.log_record(now, uid, OP_RLV2_FINISH_EVENT, &[]);
+        tracing::info!("rlv2 finishEvent");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_finish_event_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -12466,6 +12497,19 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 giveUpGame failed"
+                );
+            }
+        }
+        OP_RLV2_FINISH_EVENT => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2::finish_event(state, package, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 finishEvent failed"
                 );
             }
         }

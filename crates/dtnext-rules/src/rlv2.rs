@@ -536,6 +536,84 @@ pub fn give_up_game(state: &mut PlayerState) -> Result<GiveUpOutcome, RuleError>
     Ok(GiveUpOutcome::Cleared)
 }
 
+/// 进入第 1 层（/rlv2/finishEvent，切片 175）。
+///
+/// 状态机（tmp/rlv2/zone1-captures.md §5）：
+/// - 无 current.game → 400「当前没有进行中的集成战略对局」；
+/// - state 已不是 INIT（已进层）→ 400（官方没有重复调用抓包，本仓选择拒绝，见 tmp/s177/NOTES.md）；
+/// - pending 队首为 GAME_INIT_MODE_RELIC（HARD/CHALLENGE 提前调用）→ 只弹出该条，state 保持 INIT，
+///   不生成地图、不改 cursor/trace；
+/// - 其余：清空 pending，cursor={zone:1,position:null}，trace=[]，写 map.zones；
+///   rogue_1/2 → WAIT_MOVE；rogue_3 → PENDING + PREDICT {predict:{}}。
+///
+/// 地图 seed 由 (now, theme, modeGrade) 的 FNV-1a 派生：实时与 WAL 重放（record.ts 作 now）复算一致。
+pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if player.get("state").and_then(Value::as_str) != Some("INIT") {
+        return Err(RuleError::bad_request("集成战略对局已进入地图"));
+    }
+    let pending: Vec<Value> = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mode_relic = pending
+        .first()
+        .and_then(|event| event.get("type"))
+        .and_then(Value::as_str)
+        == Some("GAME_INIT_MODE_RELIC");
+    if mode_relic {
+        let rest = pending.into_iter().skip(1).collect::<Vec<_>>();
+        player["pending"] = Value::Array(rest);
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        return Ok(());
+    }
+    let mode_grade = state
+        .get(&["rlv2", "current", "game", "modeGrade"])
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0);
+    let map_seed = seed(now, theme.as_str(), &mode_grade.to_string());
+    let generated = crate::rlv2_map::generate_zone(pkg, theme.as_str(), 1, map_seed)?;
+    let mut map = state
+        .get(&["rlv2", "current", "map"])
+        .unwrap_or_else(|| json!({ "zones": {} }));
+    if map.get("zones").and_then(Value::as_object).is_none() {
+        map["zones"] = json!({});
+    }
+    if let (Some(dst), Some(src)) = (
+        map.get_mut("zones").and_then(Value::as_object_mut),
+        generated.get("zones").and_then(Value::as_object),
+    ) {
+        for (key, zone) in src {
+            dst.insert(key.clone(), zone.clone());
+        }
+    }
+    let (next_state, next_pending) = if theme == "rogue_3" {
+        (
+            "PENDING",
+            vec![json!({
+                "index": "e_6",
+                "type": "PREDICT",
+                "content": { "predict": {} }
+            })],
+        )
+    } else {
+        ("WAIT_MOVE", Vec::new())
+    };
+    player["state"] = json!(next_state);
+    player["cursor"] = json!({ "zone": 1, "position": null });
+    player["trace"] = json!([]);
+    player["pending"] = Value::Array(next_pending);
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "map"], map)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 内容包读取
 // ---------------------------------------------------------------------------

@@ -1226,5 +1226,7 @@ pub const OP_RLV2_CHOOSE_INITIAL_RELIC: u16 = 215;
 pub const OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET: u16 = 216;
 /// /rlv2/giveUpGame（payload 空）。
 pub const OP_RLV2_GIVE_UP_GAME: u16 = 217;
+/// /rlv2/finishEvent（进入第 1 层，payload 空；重放用 record.ts 作 now 派生地图 seed）。
+pub const OP_RLV2_FINISH_EVENT: u16 = 218;
 
 
