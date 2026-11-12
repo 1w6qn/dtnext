@@ -117,22 +117,25 @@ async fn handle(
             Ok(json_ok(user_auth_body(&state, &token)))
         }
         Handler::UserLogin => {
-            let token = dtnext_contract::request::UserLoginRequest::parse(&body)
-                .ok()
-                .and_then(|req| req.token)
-                .unwrap_or_default();
-            Ok(json_ok(state.login_body(&token)))
+            // HGSDK 账号密码登录（客户端 HGSDK.LoginRequest / LoginResponse）。本仓没有账号库：
+            // 任意非空账号+密码都视为同一固定账号登录成功；空账号/空密码按参考实现的
+            // result 4/1 返回。字段口径见 docs/design.md「用户系统打磨」小节。
+            let req = dtnext_contract::request::UserLoginRequest::parse(&body).ok();
+            let account = req.as_ref().and_then(|r| r.account.clone()).unwrap_or_default();
+            let password = req.as_ref().and_then(|r| r.password.clone()).unwrap_or_default();
+            let now = clock.server_time_seconds();
+            Ok(json_ok(user_sdk_login_body(&state, &account, &password, now)))
         }
         Handler::UserAuthenticateIdentity | Handler::UserCheckIdCard | Handler::UserUpdateAgreement => {
             Ok(json_ok(br#"{"result":0,"message":"OK","isMinor":false}"#.to_vec()))
         }
-        Handler::UserSendSmsCode => Ok(json_ok(br#"{"result":0,"msg":"OK"}"#.to_vec())),
+        Handler::UserSendSmsCode => Ok(json_ok(br#"{"result":0,"msg":"OK","code":""}"#.to_vec())),
         Handler::UserLoginBySmsCode => {
             let account = dtnext_contract::request::UserLoginBySmsRequest::parse(&body)
                 .ok()
                 .and_then(|req| req.account)
                 .unwrap_or_default();
-            Ok(json_ok(user_sms_login_body(&state, &account)))
+            Ok(json_ok(user_sms_login_body(&state, &account, clock.server_time_seconds())))
         }
         Handler::UserChangePassword => {
             let new_password = dtnext_contract::request::UserChangePasswordRequest::parse(&body)
@@ -142,7 +145,7 @@ async fn handle(
             if user_password_ok(&new_password) {
                 Ok(json_ok(user_change_token_body(&state)))
             } else {
-                Ok(json_ok(br#"{"result":1,"code":"PASSWORD_FORMAT_INVALID"}"#.to_vec()))
+                Ok(json_ok(r#"{"result":1,"code":"PASSWORD_FORMAT_INVALID","errMsg":"密码格式错误"}"#.as_bytes().to_vec()))
             }
         }
         Handler::UserChangePhone => {
@@ -153,22 +156,22 @@ async fn handle(
             if user_phone_ok(&new_phone) {
                 Ok(json_ok(user_change_token_body(&state)))
             } else {
-                Ok(json_ok(br#"{"result":8,"code":"PHONE_FORMAT_INVALID"}"#.to_vec()))
+                Ok(json_ok(r#"{"result":8,"code":"PHONE_FORMAT_INVALID","errMsg":"手机号格式错误"}"#.as_bytes().to_vec()))
             }
         }
-        Handler::UserChangePhoneCheck => Ok(json_ok(br#"{"result":0}"#.to_vec())),
+        Handler::UserChangePhoneCheck => Ok(json_ok(br#"{"result":0,"errMsg":""}"#.to_vec())),
         Handler::UserRegister => {
             let password = dtnext_contract::request::UserRegisterRequest::parse(&body)
                 .ok()
                 .and_then(|req| req.password)
                 .unwrap_or_default();
             if user_password_ok(&password) {
-                Ok(json_ok(user_register_body(&state)))
+                Ok(json_ok(user_register_body(&state, clock.server_time_seconds())))
             } else {
                 Ok(json_ok(r#"{"result":5,"errMsg":"<color=red>密码格式错误</color>\n密码应为8-16位大小写字母和数字的组合\n其中可以选择包含一些常用字符"}"#.as_bytes().to_vec()))
             }
         }
-        Handler::UserGuestLogin => Ok(json_ok(br#"{"result":3}"#.to_vec())),
+        Handler::UserGuestLogin => Ok(json_ok(user_guest_login_body(&state, clock.server_time_seconds()))),
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
@@ -5706,27 +5709,60 @@ fn user_auth_body(state: &ServerState, token: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn user_sms_login_body(state: &ServerState, account: &str) -> Vec<u8> {
+/// HGSDK 游客登录响应（客户端 HGSDK.UserGuestLoginResponse）。
+///
+/// 本仓是固定账号（single）或 token 即 uid（dev）的单例服务，没有游客账号池；
+/// 游客登录映射到同一个固定账号，返回正式会话 token（= secret），客户端随后用
+/// /user/auth 校验该 token 会得到同一 uid，登录链可以完整走通。
+fn user_guest_login_body(state: &ServerState, now: i64) -> Vec<u8> {
+    format!(
+        r#"{{"result":0,"message":"","uid":"{}","role":1,"token":"{}","issueAt":{},"expiresIn":{},"isLatestUserAgreement":true,"captchaTips":""}}"#,
+        state.uid, state.secret, now, now + 2_592_000
+    )
+    .into_bytes()
+}
+
+/// HGSDK 账号密码登录响应（客户端 HGSDK.LoginResponse）。
+///
+/// 本仓没有账号库：非空账号+密码一律视为固定账号登录成功；空账号/空密码按参考实现
+/// 的 result 4（账号不存在）/1（密码错误）返回。issuedAt/expiresIn 在客户端是 DateTime，
+/// 参考实现也省略这两个字段（缺省值不会让反序列化报错），这里同样省略。
+fn user_sdk_login_body(state: &ServerState, account: &str, password: &str, now: i64) -> Vec<u8> {
+    let _ = now;
     if account.trim().is_empty() {
+        return br#"{"result":4}"#.to_vec();
+    }
+    if password.is_empty() {
         return br#"{"result":1}"#.to_vec();
     }
     format!(
-        r#"{{"result":0,"uid":"{}","token":"{}","isAuthenticate":true,"isMinor":false,"needAuthenticate":false,"isLatestUserAgreement":true}}"#,
+        r#"{{"result":0,"uid":"{}","role":1,"token":"{}","isAuthenticate":true,"isMinor":false,"needAuthenticate":false,"isLatestUserAgreement":true}}"#,
         state.uid, state.secret
     )
     .into_bytes()
 }
 
-fn user_register_body(state: &ServerState) -> Vec<u8> {
+fn user_sms_login_body(state: &ServerState, account: &str, now: i64) -> Vec<u8> {
+    if account.trim().is_empty() {
+        return br#"{"result":1}"#.to_vec();
+    }
     format!(
-        r#"{{"result":0,"uid":"{}","token":"{}","isAuthenticate":false,"isMinor":false,"needAuthenticate":true,"isLatestUserAgreement":true}}"#,
-        state.uid, state.secret
+        r#"{{"result":0,"uid":"{}","role":1,"token":"{}","isAuthenticate":true,"isMinor":false,"needAuthenticate":false,"issuedAt":{},"expiresIn":{},"isLatestUserAgreement":true}}"#,
+        state.uid, state.secret, now, now + 2_592_000
+    )
+    .into_bytes()
+}
+
+fn user_register_body(state: &ServerState, now: i64) -> Vec<u8> {
+    format!(
+        r#"{{"result":0,"uid":"{}","role":1,"token":"{}","issuedAt":{},"expiresIn":{},"errMsg":"","isAuthenticate":false,"isMinor":false,"needAuthenticate":true,"isLatestUserAgreement":true}}"#,
+        state.uid, state.secret, now, now + 2_592_000
     )
     .into_bytes()
 }
 
 fn user_change_token_body(state: &ServerState) -> Vec<u8> {
-    format!(r#"{{"result":0,"token":"{}"}}"#, state.secret).into_bytes()
+    format!(r#"{{"result":0,"token":"{}","errMsg":""}}"#, state.secret).into_bytes()
 }
 
 /// 与参考实现一致的口令格式：8-16 位，至少一个字母与一个数字，仅字母数字与 !@#$%^&*。

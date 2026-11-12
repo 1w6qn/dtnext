@@ -966,28 +966,28 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/trainingGround/battleFinish", path: "/trainingGround/battleFinish", method: Method::Post, request: Some("TrainingCampBattleFinishRequest"), response: "TrainingCampBattleFinishResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TrainingGroundBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/trainingGround/battleStart", path: "/trainingGround/battleStart", method: Method::Post, request: Some("TrainingCampStartBattleRequest"), response: "TrainingCampStartBattleResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TrainingGroundBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/auth", path: "/user/auth", method: Method::Post, request: Some("UserAuthRequest"), response: "UserAuthResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuth), auth: false, client_surface: true, client_types: false },
-    Endpoint { service: "/user/authenticateUserIdentity", path: "/user/authenticateUserIdentity", method: Method::Post, request: None, response: "UserAuthenticateIdentityResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuthenticateIdentity), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/authenticateUserIdentity", path: "/user/authenticateUserIdentity", method: Method::Post, request: Some("UserAuthenticateIdentityRequest"), response: "UserAuthenticateIdentityResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuthenticateIdentity), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/buyAp", path: "/user/buyAp", method: Method::Post, request: Some("BuyApRequest"), response: "BuyApResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BuyAp), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeAvatar", path: "/user/changeAvatar", method: Method::Post, request: Some("ChangeAvatarRequest"), response: "ChangeAvatarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeAvatar), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changePassword", path: "/user/changePassword", method: Method::Post, request: Some("UserChangePasswordRequest"), response: "UserChangePasswordResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePassword), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/changePhone", path: "/user/changePhone", method: Method::Post, request: Some("UserChangePhoneRequest"), response: "UserChangePhoneResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePhone), auth: false, client_surface: true, client_types: false },
-    Endpoint { service: "/user/changePhoneCheck", path: "/user/changePhoneCheck", method: Method::Post, request: None, response: "UserChangePhoneCheckResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePhoneCheck), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/changePhoneCheck", path: "/user/changePhoneCheck", method: Method::Post, request: Some("UserChangePhoneCheckRequest"), response: "UserChangePhoneCheckResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserChangePhoneCheck), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/changeResume", path: "/user/changeResume", method: Method::Post, request: Some("ChangeResumeRequest"), response: "ChangeResumeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeResume), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/changeSecretary", path: "/user/changeSecretary", method: Method::Post, request: Some("ChangeSecretaryRequest"), response: "ChangeSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeSecretary), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/user/checkIdCard", path: "/user/checkIdCard", method: Method::Post, request: None, response: "UserCheckIdCardResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserCheckIdCard), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/checkIdCard", path: "/user/checkIdCard", method: Method::Post, request: Some("UserCheckIdCardRequest"), response: "UserCheckIdCardResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserCheckIdCard), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/checkIn", path: "/user/checkIn", method: Method::Post, request: Some("CheckInRequest"), response: "CheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserCheckIn), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/exchangeDiamondShard", path: "/user/exchangeDiamondShard", method: Method::Post, request: Some("ExchangeDiamondShardRequest"), response: "ExchangeDiamondShardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ExchangeDiamondShard), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/login", path: "/user/login", method: Method::Post, request: Some("UserLoginRequest"), response: "UserLoginResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserLogin), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/loginBySmsCode", path: "/user/loginBySmsCode", method: Method::Post, request: Some("UserLoginBySmsRequest"), response: "UserLoginBySmsResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserLoginBySmsCode), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/receiveTeamCollectionReward", path: "/user/receiveTeamCollectionReward", method: Method::Post, request: Some("ReceiveTeamCollectionRewardRequest"), response: "ReceiveTeamCollectionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserReceiveTeamCollectionReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/register", path: "/user/register", method: Method::Post, request: Some("UserRegisterRequest"), response: "UserRegisterResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserRegister), auth: false, client_surface: true, client_types: false },
-    Endpoint { service: "/user/sendSmsCode", path: "/user/sendSmsCode", method: Method::Post, request: None, response: "UserSendSmsCodeResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserSendSmsCode), auth: false, client_surface: true, client_types: false },
-    Endpoint { service: "/user/updateAgreement", path: "/user/updateAgreement", method: Method::Post, request: None, response: "UserUpdateAgreementResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserUpdateAgreement), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/sendSmsCode", path: "/user/sendSmsCode", method: Method::Post, request: Some("UserSendSmsCodeRequest"), response: "UserSendSmsCodeResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserSendSmsCode), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/updateAgreement", path: "/user/updateAgreement", method: Method::Post, request: Some("UserUpdateAgreementRequest"), response: "UserUpdateAgreementResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserUpdateAgreement), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/useItem", path: "/user/useItem", method: Method::Post, request: Some("UseItemRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItem), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useItems", path: "/user/useItems", method: Method::Post, request: Some("UseItemsRequest"), response: "UseItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseItems), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/user/useRenameCard", path: "/user/useRenameCard", method: Method::Post, request: Some("UseRenameCardRequest"), response: "UseRenameCardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseRenameCard), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/user/v1/guestLogin", path: "/user/v1/guestLogin", method: Method::Post, request: None, response: "UserGuestLoginResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserGuestLogin), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/user/v1/guestLogin", path: "/user/v1/guestLogin", method: Method::Post, request: Some("UserGuestLoginRequest"), response: "UserGuestLoginResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserGuestLogin), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/vecBreakV2/getSeasonRecord", path: "/vecBreakV2/getSeasonRecord", method: Method::Post, request: Some("VecBreakV2SeasonRecordRequest"), response: "VecBreakV2SeasonRecordResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::VecBreakV2GetSeasonRecord), auth: true, client_surface: true, client_types: false },
 ];
 
@@ -1755,28 +1755,28 @@ pub mod types {
         TypeMapping { path: "/trainingGround/battleFinish", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/trainingGround/battleStart", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/user/auth", request: Some("AuthRequest"), response: Some("AuthResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/user/authenticateUserIdentity", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/user/authenticateUserIdentity", request: Some("UserIdentityAuthRequest"), response: Some("UserIdentityAuthResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "name", ty: "string" }, FieldSpec { name: "idCardNum", ty: "string" }, FieldSpec { name: "captcha", ty: "JObject" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "isMinor", ty: "bool" }, FieldSpec { name: "message", ty: "string" }, FieldSpec { name: "captcha", ty: "JObject" }, ] },
         TypeMapping { path: "/user/bindNickName", request: Some("BindNickNameRequest"), response: Some("BindNickNameResponse"), response_base: Some("ExaminResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "nickName", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "ExaminResultType" }, ] },
         TypeMapping { path: "/user/buyAp", request: Some("BuyApRequest"), response: Some("BuyApResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "int" }, ] },
         TypeMapping { path: "/user/changeAvatar", request: Some("ChangeAvatarRequest"), response: Some("ChangeAvatarResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "type", ty: "PlayerAvatarType" }, FieldSpec { name: "id", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
-        TypeMapping { path: "/user/changePassword", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/user/changePhone", request: Some("ChangePhoneRequest"), response: Some("ChangePhoneResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/user/changePhoneCheck", request: Some("ChangePhoneCheckRequest"), response: Some("ChangePhoneCheckResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/user/changePassword", request: Some("ChangePwdRequest"), response: Some("ChangePwdResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "newPassword", ty: "string" }, FieldSpec { name: "phoneCode", ty: "string" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "errMsg", ty: "string" }, ] },
+        TypeMapping { path: "/user/changePhone", request: Some("ChangePhoneRequest"), response: Some("ChangePhoneResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "phoneCode", ty: "string" }, FieldSpec { name: "newPhone", ty: "string" }, FieldSpec { name: "newPhoneCode", ty: "string" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "errMsg", ty: "string" }, ] },
+        TypeMapping { path: "/user/changePhoneCheck", request: Some("ChangePhoneCheckRequest"), response: Some("ChangePhoneCheckResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "token", ty: "string" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "errMsg", ty: "string" }, ] },
         TypeMapping { path: "/user/changeResume", request: Some("ChangeResumeRequest"), response: Some("ChangeResumeResponse"), response_base: Some("ExaminResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "resume", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "ExaminResultType" }, ] },
         TypeMapping { path: "/user/changeSecretary", request: Some("ChangeSecretaryRequest"), response: Some("ChangeSecretaryResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "charInstId", ty: "int" }, FieldSpec { name: "skinId", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
-        TypeMapping { path: "/user/checkIdCard", request: Some("CheckIdCardRequest"), response: Some("CheckIdCardResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/user/checkIn", request: Some("CheckInRequest"), response: Some("CheckInResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "type", ty: "ItemType" }, FieldSpec { name: "id", ty: "string" }, FieldSpec { name: "charGet", ty: "GachaResult" }, FieldSpec { name: "count", ty: "int" }, ] },
+        TypeMapping { path: "/user/checkIdCard", request: Some("CheckIdCardRequest"), response: Some("CheckIdCardResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "idCardNum", ty: "string" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "isMinor", ty: "bool" }, FieldSpec { name: "message", ty: "string" }, ] },
+        TypeMapping { path: "/user/checkIn", request: Some("CheckInRequest"), response: Some("CheckInResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "exact", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "signInRewards", ty: "List<ItemModel>" }, FieldSpec { name: "subscriptionRewards", ty: "List<ItemModel>" }, ] },
         TypeMapping { path: "/user/exchangeDiamondShard", request: Some("ExchangeDiamondShardRequest"), response: Some("ExchangeDiamondShardResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "count", ty: "int" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
-        TypeMapping { path: "/user/login", request: Some("LoginRequest"), response: Some("LoginResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "uid", ty: "string" }, FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "assetsVersion", ty: "string" }, FieldSpec { name: "clientVersion", ty: "string" }, FieldSpec { name: "platform", ty: "PlatformKey" }, FieldSpec { name: "deviceId", ty: "string" }, FieldSpec { name: "deviceId2", ty: "string" }, FieldSpec { name: "deviceId3", ty: "string" }, FieldSpec { name: "networkVersion", ty: "string" }, FieldSpec { name: "udtVersion", ty: "string" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "uid", ty: "string" }, FieldSpec { name: "secret", ty: "string" }, FieldSpec { name: "serviceLicenseVersion", ty: "int" }, FieldSpec { name: "majorVersion", ty: "string" }, ] },
-        TypeMapping { path: "/user/loginBySmsCode", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/user/login", request: Some("LoginRequest"), response: Some("LoginResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "account", ty: "string" }, FieldSpec { name: "password", ty: "string" }, FieldSpec { name: "deviceId", ty: "string" }, FieldSpec { name: "platform", ty: "PlatformKey" }, FieldSpec { name: "captcha", ty: "JObject" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "uid", ty: "string" }, FieldSpec { name: "role", ty: "int" }, FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "isAuthenticate", ty: "bool" }, FieldSpec { name: "isMinor", ty: "bool" }, FieldSpec { name: "needAuthenticate", ty: "bool" }, FieldSpec { name: "issuedAt", ty: "DateTime" }, FieldSpec { name: "expiresIn", ty: "DateTime" }, FieldSpec { name: "isLatestUserAgreement", ty: "bool" }, FieldSpec { name: "captcha", ty: "JObject" }, ] },
+        TypeMapping { path: "/user/loginBySmsCode", request: Some("UserLoginBySmsRequest"), response: Some("UserLoginBySmsResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "account", ty: "string" }, FieldSpec { name: "smsCode", ty: "string" }, FieldSpec { name: "deviceId", ty: "string" }, FieldSpec { name: "platform", ty: "PlatformKey" }, FieldSpec { name: "captcha", ty: "JObject" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "uid", ty: "string" }, FieldSpec { name: "role", ty: "int" }, FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "isAuthenticate", ty: "bool" }, FieldSpec { name: "isMinor", ty: "bool" }, FieldSpec { name: "needAuthenticate", ty: "bool" }, FieldSpec { name: "issuedAt", ty: "long" }, FieldSpec { name: "expiresIn", ty: "long" }, FieldSpec { name: "isLatestUserAgreement", ty: "bool" }, FieldSpec { name: "captcha", ty: "JObject" }, ] },
         TypeMapping { path: "/user/receiveTeamCollectionReward", request: Some("ReceiveTeamCollectionRewardRequest"), response: Some("ReceiveTeamCollectionRewardResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "rewardId", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<HandBookMissionReward>" }, ] },
-        TypeMapping { path: "/user/register", request: Some("UserRegisterRequest"), response: Some("UserRegisterResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/user/sendSmsCode", request: Some("UserSendSmsCodeRequest"), response: Some("UserSendSmsCodeResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/user/updateAgreement", request: Some("UpdateAgreementRequest"), response: Some("UpdateAgreementResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/user/register", request: Some("UserRegisterRequest"), response: Some("UserRegisterResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "account", ty: "string" }, FieldSpec { name: "password", ty: "string" }, FieldSpec { name: "smsCode", ty: "string" }, FieldSpec { name: "platform", ty: "PlatformKey" }, FieldSpec { name: "deviceId", ty: "string" }, FieldSpec { name: "captcha", ty: "JObject" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "uid", ty: "string" }, FieldSpec { name: "role", ty: "int" }, FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "issuedAt", ty: "long" }, FieldSpec { name: "expiresIn", ty: "long" }, FieldSpec { name: "errMsg", ty: "string" }, FieldSpec { name: "needAuthenticate", ty: "bool" }, FieldSpec { name: "isLatestUserAgreement", ty: "bool" }, FieldSpec { name: "captcha", ty: "JObject" }, ] },
+        TypeMapping { path: "/user/sendSmsCode", request: Some("UserSendSmsCodeRequest"), response: Some("UserSendSmsCodeResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "account", ty: "string" }, FieldSpec { name: "type", ty: "int" }, FieldSpec { name: "captcha", ty: "JObject" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "code", ty: "string" }, FieldSpec { name: "captcha", ty: "JObject" }, ] },
+        TypeMapping { path: "/user/updateAgreement", request: Some("UpdateAgreementRequest"), response: Some("UpdateAgreementResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "token", ty: "string" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, ] },
         TypeMapping { path: "/user/useItem", request: Some("UseItemRequest"), response: Some("UseItemResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "instId", ty: "int" }, FieldSpec { name: "itemId", ty: "string" }, FieldSpec { name: "cnt", ty: "int" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<ItemGet>" }, ] },
         TypeMapping { path: "/user/useItems", request: Some("UseItemsRequest"), response: Some("UseItemResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "prefix-domain-stripped", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<ItemGet>" }, ] },
         TypeMapping { path: "/user/useRenameCard", request: Some("UseRenameCardRequest"), response: Some("UseRenameCardResponse"), response_base: Some("ExaminResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "itemId", ty: "string" }, FieldSpec { name: "instId", ty: "int" }, FieldSpec { name: "nickName", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "ExaminResultType" }, ] },
-        TypeMapping { path: "/user/v1/guestLogin", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/user/v1/guestLogin", request: Some("UserGuestLoginRequest"), response: Some("UserGuestLoginResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "exact", request_fields: &[FieldSpec { name: "deviceId", ty: "string" }, FieldSpec { name: "captcha", ty: "JObject" }, ], response_fields: &[FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "message", ty: "string" }, FieldSpec { name: "uid", ty: "string" }, FieldSpec { name: "role", ty: "int" }, FieldSpec { name: "token", ty: "string" }, FieldSpec { name: "issueAt", ty: "long" }, FieldSpec { name: "expiresIn", ty: "long" }, FieldSpec { name: "isLatestUserAgreement", ty: "bool" }, FieldSpec { name: "captchaTips", ty: "string" }, FieldSpec { name: "captcha", ty: "JObject" }, ] },
         TypeMapping { path: "/vecBreakV2/getSeasonRecord", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
     ];
 
@@ -6896,6 +6896,29 @@ pub mod request {
         }
     }
 
+    /// /user/authenticateUserIdentity 的请求体（UserAuthenticateIdentityRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserAuthenticateIdentityRequest {
+        pub token: Option<String>,
+        pub name: Option<String>,
+        pub id_card_num: Option<String>,
+        pub captcha: serde_json::Value,
+    }
+
+    impl UserAuthenticateIdentityRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
+                name: body.string(&["name"])?,
+                id_card_num: body.string(&["idCardNum"])?,
+                captcha: body.json(&["captcha"])?,
+            })
+        }
+    }
+
     /// /user/bindNickName 的请求体（BindNickNameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BindNickNameRequest {
@@ -6935,9 +6958,9 @@ pub mod request {
     /// /user/changePassword 的请求体（UserChangePasswordRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserChangePasswordRequest {
-        pub new_password: Option<String>,
-        pub old_password: Option<String>,
         pub token: Option<String>,
+        pub new_password: Option<String>,
+        pub phone_code: Option<String>,
     }
 
     impl UserChangePasswordRequest {
@@ -6946,9 +6969,9 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                new_password: body.string(&["newPassword"])?,
-                old_password: body.string(&["oldPassword"])?,
                 token: body.string(&["token"])?,
+                new_password: body.string(&["newPassword"])?,
+                phone_code: body.string(&["phoneCode"])?,
             })
         }
     }
@@ -6956,9 +6979,10 @@ pub mod request {
     /// /user/changePhone 的请求体（UserChangePhoneRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserChangePhoneRequest {
+        pub token: Option<String>,
+        pub phone_code: Option<String>,
         pub new_phone: Option<String>,
-        pub password: Option<String>,
-        pub old_password: Option<String>,
+        pub new_phone_code: Option<String>,
     }
 
     impl UserChangePhoneRequest {
@@ -6967,9 +6991,27 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
+                token: body.string(&["token"])?,
+                phone_code: body.string(&["phoneCode"])?,
                 new_phone: body.string(&["newPhone"])?,
-                password: body.string(&["password"])?,
-                old_password: body.string(&["oldPassword"])?,
+                new_phone_code: body.string(&["newPhoneCode"])?,
+            })
+        }
+    }
+
+    /// /user/changePhoneCheck 的请求体（UserChangePhoneCheckRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserChangePhoneCheckRequest {
+        pub token: Option<String>,
+    }
+
+    impl UserChangePhoneCheckRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
             })
         }
     }
@@ -7010,6 +7052,25 @@ pub mod request {
         }
     }
 
+    /// /user/checkIdCard 的请求体（UserCheckIdCardRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserCheckIdCardRequest {
+        pub token: Option<String>,
+        pub id_card_num: Option<String>,
+    }
+
+    impl UserCheckIdCardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
+                id_card_num: body.string(&["idCardNum"])?,
+            })
+        }
+    }
+
     /// /user/checkIn 的请求体（CheckInRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CheckInRequest {
@@ -7044,7 +7105,11 @@ pub mod request {
     /// /user/login 的请求体（UserLoginRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserLoginRequest {
-        pub token: Option<String>,
+        pub account: Option<String>,
+        pub password: Option<String>,
+        pub device_id: Option<String>,
+        pub platform: Option<String>,
+        pub captcha: serde_json::Value,
     }
 
     impl UserLoginRequest {
@@ -7053,7 +7118,11 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                token: body.string(&["token"])?,
+                account: body.string(&["account"])?,
+                password: body.string(&["password"])?,
+                device_id: body.string(&["deviceId"])?,
+                platform: body.string(&["platform"])?,
+                captcha: body.json(&["captcha"])?,
             })
         }
     }
@@ -7063,6 +7132,9 @@ pub mod request {
     pub struct UserLoginBySmsRequest {
         pub account: Option<String>,
         pub sms_code: Option<String>,
+        pub device_id: Option<String>,
+        pub platform: Option<String>,
+        pub captcha: serde_json::Value,
     }
 
     impl UserLoginBySmsRequest {
@@ -7073,6 +7145,9 @@ pub mod request {
             Ok(Self {
                 account: body.string(&["account"])?,
                 sms_code: body.string(&["smsCode"])?,
+                device_id: body.string(&["deviceId"])?,
+                platform: body.string(&["platform"])?,
+                captcha: body.json(&["captcha"])?,
             })
         }
     }
@@ -7099,6 +7174,10 @@ pub mod request {
     pub struct UserRegisterRequest {
         pub account: Option<String>,
         pub password: Option<String>,
+        pub sms_code: Option<String>,
+        pub platform: Option<String>,
+        pub device_id: Option<String>,
+        pub captcha: serde_json::Value,
     }
 
     impl UserRegisterRequest {
@@ -7109,6 +7188,48 @@ pub mod request {
             Ok(Self {
                 account: body.string(&["account"])?,
                 password: body.string(&["password"])?,
+                sms_code: body.string(&["smsCode"])?,
+                platform: body.string(&["platform"])?,
+                device_id: body.string(&["deviceId"])?,
+                captcha: body.json(&["captcha"])?,
+            })
+        }
+    }
+
+    /// /user/sendSmsCode 的请求体（UserSendSmsCodeRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserSendSmsCodeRequest {
+        pub account: Option<String>,
+        pub sms_type: Option<i64>,
+        pub captcha: serde_json::Value,
+    }
+
+    impl UserSendSmsCodeRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                account: body.string(&["account"])?,
+                sms_type: body.i64(&["type"])?,
+                captcha: body.json(&["captcha"])?,
+            })
+        }
+    }
+
+    /// /user/updateAgreement 的请求体（UserUpdateAgreementRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserUpdateAgreementRequest {
+        pub token: Option<String>,
+    }
+
+    impl UserUpdateAgreementRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.string(&["token"])?,
             })
         }
     }
@@ -7168,6 +7289,25 @@ pub mod request {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.i64(&["instId"])?,
                 nick_name: body.required_string(&["nickName"])?,
+            })
+        }
+    }
+
+    /// /user/v1/guestLogin 的请求体（UserGuestLoginRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct UserGuestLoginRequest {
+        pub device_id: Option<String>,
+        pub captcha: serde_json::Value,
+    }
+
+    impl UserGuestLoginRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                device_id: body.string(&["deviceId"])?,
+                captcha: body.json(&["captcha"])?,
             })
         }
     }
