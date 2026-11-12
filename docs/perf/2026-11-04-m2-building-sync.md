@@ -6843,3 +6843,13 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   2. **成就 id 必须按模板版本解释**：同名 `achieve_3_26` / `achieve_2_3` 在 V2 与 V3 含义完全不同，拿 V2 抓包当 V3 oracle 会直接算错。
   3. **下界桥接要写清边界**：成就阈值（50/4000）高于勋章阈值（20/3000），桥接只能证明「已完成」，不能给完整进度条；自建进度仍需事件，文档不要含糊。
   4. **0 进度不建档**：与既有「半程不凭空建档」一致，避免首同步给真实档补出无意义条目（本轮真实档唯一新增仍是时间驱动的 `medal_player_joingame_07`）。
+## 第一百五十七切片（syncData 会话语义：三个时间戳只在登录时推进）
+
+- 范围：`crates/dtnext-rules/src/mission.rs`（`reset_periodic` 锚推进条件 + `SESSION_GAP_SECONDS`/`PUSH_FLAGS_STATUS_PATH`）、`crates/dtnext-shard/src/lib.rs`（删 live 每请求 `set_push_flags_status`、删 `OP_SYNC_DATA` 重放无条件置位）、`crates/dtnext-state/src/lib.rs`（删未用 setter）；无契约改动、无 WAL 载荷改动。
+- 性能：每次 syncData 少写 1-3 个标量叶子（`status.lastRefreshTs`/`lastOnlineTs`/`pushFlags.status`）⇒ 状态版本不再每请求 +1，`sync_data_response` 的 BodyCache 键 `(ts,version)` 语义不变但脏路径更少；官服对拍首同步 dirty 分区 3→1。对 `syncData` 延迟无可测影响（三个 `set_i64` 合计 < 5µs）。
+- 教训：
+  1. **先做时间序列观察，再决定改什么**：用户只说「观察每次同步的变化」时，正确产物是「每次变哪几个叶子、间隔分布、字节数」的表格（476 样本/8 分钟），而不是直接读代码猜；观察工具留在 tmp 里复跑，结论才可复核。
+  2. **参考实现 ≠ 官服**：参考实现每次请求写 `lastOnlineTs/lastRefreshTs`，本仓照抄多年；只有真的抓官服同一账号 36 次连续响应，才发现官服同一会话内零变化。权威证据要按「官服抓包 > 客户端契约 > 参考实现」排。
+  3. **「响应每次都变」是可感知契约的破坏**：它让客户端/中间层无法按响应哈希去重或缓存，也会让重放/回归测试永远无法用逐字节比较。修完后真实档连续 5 次用户对象与除顶层 `ts` 外响应体逐字节相同（`delta` 恒空），才第一次能用字节等价做回归门。
+  4. **启发式阈值必须写进代码注释并配边界探针**：60s 新会话是推断（证据区间 10s~15h），注释里写清三份证据与「崩溃 60s 内重连少写一次」的代价，探针覆盖 59/60/61s 三态，后续换证据才能只改常量。
+  5. **删 API 前先 grep 全仓与文档**：`set_push_flags_status` 只有两处调用、删掉后 state 层少一个误导性注释；同时旧文档（`docs/audit/mission.md` 细节 7、design 第一百一十四切片）仍写「同事务推进」，必须在新切片显式改判，否则下一轮会照着旧口径回退。

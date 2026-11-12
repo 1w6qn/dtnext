@@ -120,7 +120,7 @@
   J kill -9 后靠 op 210 重放恢复；L 官服存档 51 枚与全部已有条目逐字节不变；四组 stderr 0）；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
 - 沿用口径：达成型只写 `fts` 不写 `val`（与官服形状一致）、已达成冻结、只补不撤。
 
-### 7) `status.lastOnlineTs` 随刷新推进（第一百一十四切片）
+### 7) `status.lastOnlineTs` 随刷新推进（第一百一十四切片；**口径已被第一百五十七切片改判，见细节 28**）
 
 - 现象：服务端只写 `status.lastRefreshTs`，`status.lastOnlineTs` 永远停在种子值；而社交名片（`social_profile.rs:26` 读它）与参考实现的 60s 刷新节流都依赖该字段。
 - 参考语义：DoctorateTs `user/status.ts#refreshTime` 在**同一次事务**里写 `lastRefreshTs` 与 `lastOnlineTs`（timerefresh.lua:155-205：判跨期 → 执行刷新 → 写两个时间戳，节流也用存档内 `lastOnlineTs`，不引内存计时器）。
@@ -321,6 +321,19 @@
 - 边界：桥接只服务导入档；本仓没有 sbv 玩法路由，自建进度仍需要任务领奖事件（未实现）。成就阈值 50/4000 都高于勋章阈值 20/3000，因此桥接给的是「已完成」下界而非完整进度条。
 - 验证：`tmp/s156/probe.mjs` 21 PASS/0 FAIL —— 真实档（无 SANDBOX_V3 档）不新增两枚（唯一新增是时间驱动的 `medal_player_joingame_07`）；pending 半程更新既有条目 `[[7,20]]`/`[[1200,3000]]` 不点亮；pending 超阈值 `[[25,20]]`/`[[3300,3000]]` 点亮；complete 取 50/4000 下限并点亮；0 进度/无关成就不建条目；既有 `fts>0` 条目冻结；二次同步幂等；kill -9 后条目逐字节一致、stderr 空。
 
+### 28) syncData 会话语义：三个时间戳只在登录时推进（第一百五十七切片）
+
+- 触发：用户要求「在时间尺度上观察每次同步的变化」（观察工具 `tmp/sync-observe/probe.mjs`，每 1s 一次连续 8 分钟、476 样本、真实档 seed、真实时钟），随后要求「对比官服」（checkin 云端 zhu1w6qn 账号，`/root/probe/observe.cjs`，10s 间隔 × 36 次）。
+- 本机现象：每次 syncData 响应 `status.lastRefreshTs`、`status.lastOnlineTs`、`pushFlags.status` 都被推进到当前时刻；476 次里逐次 diff 恒为 3 个叶子、`distinctChangedPaths=3`、`kindCount={"every-sync":3}`，响应字节数恒 1,312,399B（min=max）。1/2/5/10/15/30/60/120/300s 各 offset 下变更路径数仍为 3 ⇒ 没有周期性事件，纯粹是这三个字段每请求写。
+- 官服观察：36 次成功样本 `avgChangedLeaves=0`、`maxChangedLeaves=0`、`distinctChangedPaths=0` ⇒ 同一会话内 syncData 用户对象完全不变；`avgBytes=971,918`（首末均 971,869B JSON）、`avgMs=279.7`。产物 `tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/observe/{summary.json,samples.json,first-syncData.json,last-syncData.json}`。
+- 官服跨会话证据（两次抓档）：2026-11-11 17:52 档 `lastRefreshTs=1794344437`、`lastOnlineTs=pushFlags.status=1794419570`；2026-11-12 08:43 登录档 `lastRefreshTs=1794430811`、`lastOnlineTs=pushFlags.status=1794444213` ⇒ ① `lastOnlineTs == pushFlags.status == 本次登录时刻`；② `lastRefreshTs` 只在「跨天后首次登录」推进（11-11 05:00 → 11-12 05:00 区间内），不是每次同步、也不是每次登录都写。
+- 参考实现对照：`D:/develop/ref/DoctoratePy/server/account.py:142-143`（accountSyncData）与 `:194-195`（accountSyncStatus）每个请求都写 `lastOnlineTs=time()`、`lastRefreshTs=userTimestamp()`；`LocalArknights account.java:259/358` 在登录处写 `lastOnlineTs`。本仓第一百一十四切片照参考实现「每次刷新同事务写两个时间戳」，此次按官服证据改判。
+- 修法（`crates/dtnext-rules/src/mission.rs::reset_periodic`）：`lastRefreshTs` 只在 `day_due`（跨天/首见）写；`lastOnlineTs` 与 `pushFlags.status` 只在 `new_session = lastOnlineTs<=0 || now-lastOnlineTs>=60`（新常量 `SESSION_GAP_SECONDS`）时写。`crates/dtnext-shard/src/lib.rs` 的 live `sync_data_response` 删掉每请求 `set_push_flags_status(ts)`；`OP_SYNC_DATA` 重放删掉无条件 `set_push_flags_status(record.ts)`，改为依赖重放里的 `refresh_missions` 走同一判定（live/重放确定性一致）。`crates/dtnext-state/src/lib.rs` 删除已无调用方的 `set_push_flags_status`。
+- 阈值依据：官服 10s 间隔连续 36 次不变、隔夜登录必变 ⇒ 新会话周期落在 10s~15h；参考实现注释提到 60s 刷新节流，取 60s（当日断言 59s 不写、60/61s 写）。服务端没有登录事件（`/account/login` 不触碰玩家状态），只能用间隔近似。
+- 验证：`tmp/s157probe/probe.mjs` **38 断言全绿** —— A 真实档同会话连续 5 次用户对象与除顶层 `ts` 外响应体逐字节相同（`playerDataDelta` 恒空）、`lastOnlineTs==pushFlags.status`、第六次仍相同；B seed `lastOnlineTs=now-10` 不推进；C 同会话(5s)+跨天锚只推进 `lastRefreshTs`、DAILY 桶重建；C2 `now-61` 视为新会话、`pushFlags` 跟随、不跨天不动锚；D kill -9 重启后三字段与崩溃前一致、用户对象逐字节相同；E1 官服档冻结导入（`frozen_time=1794419578`，与 `lastOnlineTs` 差 8s）三字段一律不写、除 `medal` 外逐路径一致；E2 真实时钟视为新会话推进三字段、`building/troop/inventory/gacha/rlv2` 零意外差异、二次同步幂等。
+- 回归：`tmp/s152/probe.mjs` 官服档首同步 total diff **4→1**（仅 `medal_player_joingame` 进度差）、dirty 分区 **3→1**；`tmp/s152/verify.mjs` 40/40、`verify-tower.mjs` 18/18。
+- 已知残留（QA14 建议修，未阻塞）：① 未来时间戳未加守卫——若存档 `lastRefreshTs` 大于当前时刻（时钟回拨/导入异常档），本判定会视为跨天并重建一次 DAILY 桶、同时把锚回拨到 `now`；静态推断非本切片引入的回归，正常档不会出现。② 60s 是启发式，长期方案是在登录路径显式打会话标记（当前 `/account/login` 不触碰玩家状态）。③ 跨版本 WAL 兼容：修前写入的 `OP_SYNC_DATA` 重放时按新判定重算，只会让 `lastOnlineTs`/`pushFlags.status` 停留在上次新会话值（展示值漂移，不回拨状态、无解密风险——battleStart/tower/crisis 重放都用 payload 快照，不依赖重解 `pushFlags`）。
+- 取舍/未验证：用 60s 间隔近似登录，崩溃后 60s 内快速重连会少写一次 `lastOnlineTs`（只影响社交名片与战斗 key 的时刻展示，不产生错误状态）；官服「会话内不发日常任务重置、跨天登录才重置」的完整时序只由两份抓档推出，未在官服跨 04:00 连续同步验证。
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
