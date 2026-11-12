@@ -1732,6 +1732,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 旧实现把当前赛季写在 `crisisV2.currentSeason`（客户端读 `current`）、`newRecordTs`/`nst` 初值写 0（官服 -1）⇒ 本仓写的赛季客户端看不到。修法：`ensure_crisis_v2_root` 只保证 `current` 并把旧档 `currentSeason` 一次性迁移后删除；`v2_get_info` 改写 `current`；两个时间戳初值改 -1。`tmp/s163/probe.mjs` 48 断言（全新档键集恰五个 wire 键、迁移、官服档 `shop.info`/`coin`/`progressInfo` 原样保留、`buyGood` 落档 + kill -9 重放不翻倍）。
 
+> **第一百六十五切片（`/building/getAssistReport` 时间桶对齐官服 04:00 日界）**
+>
+> 旧实现恒返 4 条空报告、`ts = now + [0,-86400,-172800,-345600]`：既非本地 04:00 日界，又跳过 -3 天用了 -4 天（4 桶跨 4 天不连续）。官服抓包 4 桶 `ts` = 1794427200/1794340800/1794254400/1794168000，正是 UTC+8 04:00 日界的当天/-1/-2/-3 天。修法：新增 `local_day_boundary(now)`（与签到/开放平台/信用商店同口径）并改 `boundary + [0,-86400,-172800,-259200]`；`manufacture`/`trading`/`favor` 仍为空——真实助战统计来自好友聚合，单账号无源，不伪造。`tmp/s165/probe.mjs` 48 断言（4 桶逐值一致、跨零点/04:00 稳定、二次请求逐字节相同、kill -9 不变）。
+>
 > **第一百六十四切片（商店列表载荷官服化：High/Classic/Low/EPGS/Rep/Social）**
 >
 > 六份手写夹具整体换成 2026-11-12 官服真实响应（同账号抓包），列表改「官方字段原样透传」：High/Classic 不再 fail-closed 裁剪窗口（官方把无期限 + 当前 + 未来窗口一起下发，客户端自按 `goodStartTime/goodEndTime` 过滤），Low 透传 `groups/groupsInfo/shopEndTime/type/newFlag` 并新增 `refresh_ls_shop` 期次轮转（`OP_SHOP_REFRESH_MONTHLY {"ls":true}` 重放幂等），EPGS/Rep/Social 同口径。购买侧仍 fail-closed 拒绝未来/过期窗口与未知 goodId。官服档首同步 `shop` 分区严格零差异；`tmp/s164/probe.mjs` 52 断言。残留 = 新批次需随 live-ops 刷新数据文件。
