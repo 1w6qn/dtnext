@@ -9,14 +9,14 @@
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
 | battle（战斗/关卡/危机/活动） | 76 | 42 | 26 | 0 | 0 | 8 |
-| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 36 | 29 | 0 | 0 | 1 |
-| building（基建 + 4 条跨模块展示） | 67 | 53 | 12 | 0 | 0 | 2 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 37 | 28 | 0 | 0 | 1 |
+| building（基建 + 4 条跨模块展示） | 67 | 54 | 11 | 0 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **191** | **103** | **1** | **0** | **13** |
+| **合计** | **308** | **193** | **101** | **1** | **0** | **13** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -877,6 +877,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s169/probe.mjs` **37 断言**（种子/领取入账/一键领取/删除后不重播种/旧档导入/kill -9 后 claim 与库存一致不双计/无 seed 不伪造）；build all-targets 与 release 0 warning、契约 310/348/309/348 不变。
 - 计数：session 的 mail 5 条行为不变仍 OK ⇒ 总览保持 **192/102/1/0/13**（308 条）。
 - 取舍：多分片时 mailId 计数器各分片独立（单账号内唯一、跨账号可重号）；邮件读写依赖分片可用（无 `log_dir` 时 503）；legacy 导入把旧文件所有账号行复制进每个分片库（仅测试/迁移场景）；领取两阶段的极端崩溃窗口仍在（标记已 durable、入账未落盘时可 `revert_claim` 复位）。
+
+## 四之八十九、第一百七十切片：非内容包配置与状态迁入 redb（配置库 / pay aux / social）
+
+- 指令：用户要求「除了数据表以外的配置都迁移到数据库」；口径 = 内容包 `data/pkg` 的表是数据表，`data/` 下其余 JSON（shop 15、crisis 13、crisisV2 4、depot/voucher.json、gacha_detail_table.json、mail seed、pay orders、social）都是配置/状态。
+- 分层：① `data/config.redb`（reactor 独占打开、`config` 表；启动一次性导入 34 行，带 mail seed 35 行；之后库是唯一来源，分片只拿解析后的静态表）；② pay 订单进玩家所属分片 `state.redb` aux 行 `pay:orders`（durable；旧文件一次性导入）；③ 社交独立 `data/social.redb`（aux 行 `social:state`）。
+- 加载层：`dtnext-rules` 新增 `blob_source.rs`（`BlobSource`/`DirSource`/`MemorySource`），shop/credit/templateShop/pay/crisis/gacha/mail 增 `from_source`/`load_with_detail`/`load_seed_bytes`；`ShardOptions` 删 6 个路径字段改为 `config: Option<Arc<Store>>`。
+- 验证：s170 28 断言（34 行导入/重启 imported=0/删源目录仍服务/mail seed 35 行）；s172 56 断言（旧文件导入、create→confirm、kill -9 不双发、无 log_dir 降级）；回归 s169 37、s161 87、s160 79、s162 72、s163 48、s164 52、s167 82；s152 仅已知 medal 口径差 1 路径。
+- 计数：`/pay/getUnconfirmedOrderIdList` 的并发丢单风险随订单迁入单分片 durable aux 消除，economy WEAK→OK ⇒ economy **37/28/0/0/1**、总览 192/102/1/0/13 → **193/101/1/0/13**（308 条）。
+- 教训：配置库无副本，写入必须 `Durability::Immediate`；「一次性导入 + 已存在跳过」才可重启（否则覆盖运维改库）；探针不隔离 `config_path` 会串到仓库 `data/config.redb`（s169 的「无 seed 邮箱应为空」假失败即此，已改每 case 独立库）；运行时 redb 必须进 `.gitignore`。
 
 ## 五、未覆盖路由
 

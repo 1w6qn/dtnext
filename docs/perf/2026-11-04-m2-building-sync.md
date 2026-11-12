@@ -6876,3 +6876,14 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **迁移要带一次性标记与来源保留**：旧 `data/mails.json` 只在 `mail:imported` 缺失时导入一次，之后 `mail_path` 只读不写，避免重启覆盖新数据。
   4. **读端重建复用纯状态机**：`dtnext-mail` 只保留 `MailItem` 形状与状态转移，持久化细节留在分片，37 断言探针因此不需要起 reactor。
   5. **多分片取舍要写明**：mailId 计数器落在各分片自己的 aux，单账号内唯一、跨账号可重号；若将来要全局唯一需换集中序列，会引入跨分片依赖，与 share-nothing 冲突。
+
+#### 第一百七十切片：非内容包配置与状态迁入 redb（配置库 / pay aux / social）
+
+- 范围：`crates/dtnext-store`（`config` 表 + `config_get/config_set/config_keys/config_import_dir/config_import_file`）、`crates/dtnext-rules/src/blob_source.rs` 与 shop/credit_shop/template_shop/pay/crisis/gacha/mail 加载入口、`crates/dtnext-shard/src/lib.rs`（`ShardOptions.config`、`load_blobs` 闭包、pay 订单 aux +155/−40）、`crates/dtnext-net/src/social.rs`（redb 重写）、`crates/dtnext-bin/src/main.rs`、`crates/dtnext-core/src/config.rs`、`.gitignore`；契约/端点不变（310/348/309/348）。
+- 性能：配置只在启动导入一次（34-35 行），分片加载从磁盘文件改从 redb 读同样字节数，启动耗时无可测差异；pay 订单仍整表一行 JSON（读写 O(n)），从「全局文件 + OnceLock」变为「分片 aux + durable」，确认订单多一次 fsync（订单低频）；social 每次更新一次 durable 提交。探针未见 `syncData`/战斗热路径变化。
+- 教训：
+  1. **「数据表」要先按用户口径划边界**：`data/shop|crisis|gacha` 看着像数据，其实是配置/夹具；用户一句「除了数据表」把它们全部划进迁移范围。分层前把 `data/pkg` 与 `data/` 的边界写清楚，否则会按自己的直觉少迁一半。
+  2. **配置库没有副本，必须 Immediate**：分区行有 WAL 重放兜底，配置与 aux 行没有；`Durability::None` 在 kill -9 后丢行，等于每次重启重新导入（甚至覆盖），只能靠 `config_set`/`aux_set_durable` 的 Immediate。
+  3. **一次性导入必须「缺行才写」而不是「启动覆盖」**：否则运维改库无效、旧文件删掉后再导入失败；导入标记与数据行分开、标记优先。
+  4. **先抽象 BlobSource 再迁移**：`DirSource`/`MemorySource` 让同一套 `from_source` 既跑旧目录探针又从库启动，业务断言一行不用改（17 组等价用例锁定）。
+  5. **探针必须隔离配置库路径**：不设 `config_path` 时默认 `data/config.redb`，一个探针的种子/导入会污染后面的探针（s169 的「无 seed 邮箱应为空」假失败即此），每 case 一个库并先删仓库运行文件。
