@@ -14,8 +14,8 @@
 //! 与参考实现的已知差异：
 //! - 派系抽取用「均匀权重 + (uid, now, 库存) 派生的确定性伪随机」（参考实现按在岗干员技能加权、
 //!   用全局随机数）；WAL 重放凭 now 与库存复现同一张线索，delta 逐字一致。
-//! - 无社交/好友系统：sendClue 把线索投进本玩家的 receiveStock（与参考实现相同的简化），
-//!   好友列表/访客/情报分享收益（getClueFriendList / getInfoShareReward）留待社交切片。
+//! - 单账号没有真实好友投递：sendClue 把线索投进本玩家的 receiveStock（自环），线索身份字段
+//!   保持玩家自己；好友列表/访客/情报分享在 net 层返回真话空，不再拿好友名片伪造。
 //! - getMeetingroomReward 按参考实现一次性发放 socialReward{daily+search} 并清零。
 
 use dtnext_data::Package;
@@ -781,7 +781,7 @@ pub struct SendClueOutcome {
     pub social_point: i64,
 }
 
-/// 发送线索（ownStock → receiveStock，uid 改记为接收方）；成功后推进 `SendClue` 任务。
+/// 发送线索（ownStock → receiveStock，自环投给自己且身份字段保持自己）；成功后推进 `SendClue` 任务。
 ///
 /// 只有手动发送（/building/sendClue）计任务；自动发送走内部的 `send_clue_inner`，与参考实现一致。
 pub fn send_clue(
@@ -825,7 +825,7 @@ fn send_clue_inner(
     if friend_id.is_empty() {
         return Ok(outcome);
     }
-    clue["uid"] = Value::String(friend_id.to_string());
+    // 单账号自环：线索投给本玩家，uid/name/nickNum 保持原样（不再改写成 friendId）。
     clue["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
     let mut receive = array_of(&room, "receiveStock");
     receive.push(clue);
@@ -859,7 +859,7 @@ pub fn send_clue_auto(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    // 自动发送沿用线索自身 uid（参考实现同样不动 uid）
+    // 自动发送只取线索自身 uid 做空判（单账号自环不改写身份）。
     let friend_id = first
         .get("uid")
         .and_then(Value::as_str)
