@@ -903,6 +903,13 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s174/probe.mjs` **54 断言**（真实档建局/选分队/选招募组与官服抓包逐值一致；错误主题与难度 400 不改档；重复调用幂等；kill -9 重放一致；放弃八节 null 且无局 result=1；rogue_6 push `rlv2ScrapLimit`；syncData 幂等、重启差异只落在无 rlv2 调用也出现的 status/mission/medal/shop/tower）；契约 315/348/311/348、build all-targets 与 release 0 warning。
 - 计数：审计面不变（308 行 = 196 OK / 98 WEAK / 1 DEV / 0 BUG / 13 MISSING）；本切片新增 4 条未审计路由，见第五节。
 - 取舍：`finishEvent` + zone1 地图生成留第一百七十三切片（官方地图生成按主题 adapter，缺真机抓包无法定死 zone 键与列数）；不叠科技树/难度修正；giveUpGame 只做僵尸态清空，对局中结算页留给 gameSettle。
+## 四之九十二、第一百七十三切片：syncData 刷新门控（性能，不改语义判定）
+
+- 范围：不新增端点、不改契约；只改 `dtnext-rules`（新增 `sync_refresh.rs`）与分片 `sync_data` / `OP_SYNC_DATA` 重放臂。审计面计数不变（308 行 = 196 OK / 98 WEAK / 1 DEV / 0 BUG / 13 MISSING），本切片不涉及逐路由判定。
+- 问题：`refresh_missions` + `refresh_medals` 是回算型刷新，状态没变时纯幂等；原来挂在每次 syncData 上（稳态 13ms，其中勋章 12ms），且 WAL 重放逐条记录各回算一次 ⇒ 崩溃恢复时间随同步次数线性增长（400 条 ≈ 3.4s）。
+- 实现：`dnExt.sync.refreshGate {v,ts,day}` 记「刷新后版本号 / 时刻 / 04:00 游戏日」，下次同步版本号吻合（门控写入自身 +1）、同日、≤60s 就跳过；`PlayerState::version()` 在任何真实写入时 +1，因此状态变化必然重算；重启版本归零必然重算一次；live 与重放共用同一门控。
+- 数据（真实官服档 release，N=150）：syncData p50 14.89→1.84ms、mean 15.41→2.91ms；gzip p50 13.01→0.53ms；kill -9 重放启动 3,404→306ms；冷启动 157→162ms（噪声内）；其余端点无变化。
+- 验证：`tmp/s175/probe.mjs` 19 断言（重复同步字节稳定、真实写入后失效并再稳定、重放后首响应与死前逐字节相同、跨 04:00 只变 status/mission/shop 且再稳定、无 ERROR）；回归 `tmp/s174/probe.mjs` 54/0、`tmp/qa16/probe_rev.mjs` 32/0；build all-targets 与 release 0 warning、契约 315/348/311/348。
 ## 五、未覆盖路由
 
 **未覆盖：4 条（`/rlv2` 第一百七十二切片新实现，待审）。**

@@ -1735,6 +1735,13 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 抓包给了两条可逐值对拍的 golden：`chooseInitialRelic select="2"` 得到 `r_0=rogue_2_band_22` + `dice.id=rogue_2_dice_5` + `maxLevel 11`；`chooseInitialRecruitSet recruit_group_2` 得到 tank/caster/sniper 三张券。两者都逐字节对上，说明「候选过滤 + 分队 Buff 应用 + 券组选择」三处解析正确。放弃按官方僵尸态把 `current` 八节置 null（不是 `current:null`）。
 >
 > 取值：`finishEvent` 必进层地图，官方生成按主题 adapter 有硬编码排布，没有真机抓包定不死 zone 键（1000+ vs 层号）与列数，硬写会产出一张客户端不认的地图，因此只落 S1 开局；不叠科技树与难度修正，抓包里的 veteran 数值不当作公式。
+> **第一百七十三切片（syncData 刷新门控：用「状态版本号 + 游戏日 + TTL」做缓存失效）**
+>
+> `refresh_missions` + `refresh_medals` 是**回算型**刷新：1679 枚勋章逐条按存档算一遍 12ms，状态没变时纯幂等。它们原来挂在每次 syncData 上，于是客户端每 15~30s 一次的同步都在做同样的工作；更糟的是 WAL 重放逐条重放 syncData 记录时也各回算一次，崩溃恢复时间随同步次数线性增长（400 条 ≈ 3.4s）。
+>
+> 这一片给刷新加门控：把「刷新后的版本号、刷新时刻、04:00 游戏日」写进 `dnExt.sync.refreshGate`，下次同步版本号吻合（门控写入自身 +1）、游戏日相同、距上次 ≤60s 就跳过。**正确性靠 `PlayerState::version()`**：任何真实写入都会 +1，所以「有变化」永远不会被跳过；重启后版本号归零必然重算一次；跨 04:00 由 day 失配兜住。门控对 live 与重放**同一套判定**，所以重放不再是线性开销。
+>
+> 结果：稳态 syncData 15ms → 2ms（p50 14.89 → 1.84ms），kill -9 重放启动 3.4s → 0.31s；rules 层命中门控 0.001ms，写入后仍 12.4ms（证明失效是即时的）。代价是纯时间窗类勋章最多晚 60s 生效——这是有意的上界，换取的是不再把 12ms 花在幂等空转上。
 > **第一百七十一切片（用户系统 wire 打磨：`/user/login` 独立 HGSDK 响应）**
 >
 > `/user/login` 原来复用 `/account/login` 的 `login_body`——那是 `Torappu.LoginResponse` 的账号形状（`secret/majorVersion`），而客户端该路由读 `HGSDK.LoginResponse` 的 `token`（必读）、`role`、`isAuthenticate`、`isMinor`、`needAuthenticate`、`isLatestUserAgreement`；登录成功后客户端拿不到 token，后续 `auth`/`syncData` 链断。根因是审计初期把两条路由的响应类当成同一个。
