@@ -85,6 +85,564 @@
       "request": "CrisisV2GetMissionRewardsRequest",
       "response": "CrisisV2GetMissionRewardsResponse",
       "evidence": "客户端 Torappu.Network/ServiceCode.cs:614 CRISIS_V2_GET_MISSION_REWARDS = crisisV2/confirmMissions；请求类 Torappu/CrisisV2GetMissionRewardsRequest.cs {mapId:string, missions:List<CrisisV2MissionInfo>{id,type}}，响应类 CrisisV2GetMissionRewardsResponse.cs {rewards:List<RewardItemModel>}（基类 PlayerDeltaResponse）。当前 type-map 该路径 request/response 为 null（启发式未命中）。"
+    },
+    {
+      "path": "/reslock/lockInventory",
+      "request": "ItemRepoReslockInventoryRequest",
+      "response": "ItemRepoReslockInventoryResponse",
+      "evidence": "客户端 Torappu/ItemRepoReslockInventoryRequest.cs（itemId:string、count:int）与 ItemRepoReslockInventoryResponse.cs（基类 PlayerDeltaResponse）；官方类名把 reslock 写成单词 Reslock（unlock 两条才是 ItemRepoResUnlock*），路径词表 reslock/lock/inventory 与类名无后缀匹配，启发式 suffix/prefix 均不命中。"
+    },
+    {
+      "path": "/reslock/lockConsumable",
+      "request": "ItemRepoReslockConsumableRequest",
+      "response": "ItemRepoReslockConsumableResponse",
+      "evidence": "客户端 Torappu/ItemRepoReslockConsumableRequest.cs（instId/itemId/count）与 ItemRepoReslockConsumableResponse.cs（基类 PlayerDeltaResponse）；同 lockInventory：类名 Reslock 连写、路径 split_words 后复现不出该类名，启发式不命中。"
+    },
+    {
+      "path": "/templateTrap/setTrapSquad",
+      "request": "SetTemplateTrapRequest",
+      "request_fields": [
+        {
+          "name": "trapDomainId",
+          "ty": "string"
+        },
+        {
+          "name": "trapSquad",
+          "ty": "string[]"
+        }
+      ],
+      "response": "SetTemplateTrapResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "trapDomainId",
+          "ty": "string"
+        },
+        {
+          "name": "trapSquad",
+          "ty": "string[]"
+        }
+      ],
+      "evidence": "客户端 Torappu.UI.TemplateTrap/SetTemplateTrapRequest.cs（trapDomainId:string、trapSquad:string[]）与 SetTemplateTrapResponse.cs（trapDomainId:string、trapSquad:string[]，基类 PlayerDeltaResponse）。类在 Assembly-CSharp 的 UI 子目录下而不是 Torappu 根目录，类型映射生成器只解析根协议类字段，类名对了但字段为空（QA17 WARN-1），故显式列出。"
+    },
+    {
+      "path": "/performanceStory/startStory",
+      "request": "PerformanceStoryRequest",
+      "evidence": "客户端 Torappu/PerformanceStoryRequest.cs（storyId:string）确认请求类；响应在 2.7.71 CS 树里没有具体类（ExaminResponse 是 abstract，无 *PerformanceStory*Response），故不覆盖 response、envelope 保持 plain 并在审计里记录为「客户端响应类未知」。"
+    },
+    {
+      "path": "/user/authenticateUserIdentity",
+      "request": "UserIdentityAuthRequest",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "name",
+          "ty": "string"
+        },
+        {
+          "name": "idCardNum",
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "response": "UserIdentityAuthResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "isMinor",
+          "ty": "bool"
+        },
+        {
+          "name": "message",
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UserIdentityAuthRequest/UserIdentityAuthResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/changePassword",
+      "request": "ChangePwdRequest",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "newPassword",
+          "ty": "string"
+        },
+        {
+          "name": "phoneCode",
+          "ty": "string"
+        }
+      ],
+      "response": "ChangePwdResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "errMsg",
+          "ty": "string"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 ChangePwdRequest/ChangePwdResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/changePhone",
+      "request": "ChangePhoneRequest",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "phoneCode",
+          "ty": "string"
+        },
+        {
+          "name": "newPhone",
+          "ty": "string"
+        },
+        {
+          "name": "newPhoneCode",
+          "ty": "string"
+        }
+      ],
+      "response": "ChangePhoneResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "errMsg",
+          "ty": "string"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 ChangePhoneRequest/ChangePhoneResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/changePhoneCheck",
+      "request": "ChangePhoneCheckRequest",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        }
+      ],
+      "response": "ChangePhoneCheckResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "errMsg",
+          "ty": "string"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 ChangePhoneCheckRequest/ChangePhoneCheckResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/checkIdCard",
+      "request": "CheckIdCardRequest",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "idCardNum",
+          "ty": "string"
+        }
+      ],
+      "response": "CheckIdCardResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "isMinor",
+          "ty": "bool"
+        },
+        {
+          "name": "message",
+          "ty": "string"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 CheckIdCardRequest/CheckIdCardResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/checkIn",
+      "request": "CheckInRequest",
+      "request_fields": [],
+      "response": "CheckInResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "signInRewards",
+          "ty": "List<ItemModel>"
+        },
+        {
+          "name": "subscriptionRewards",
+          "ty": "List<ItemModel>"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 CheckInRequest/CheckInResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/login",
+      "request": "LoginRequest",
+      "request_fields": [
+        {
+          "name": "account",
+          "ty": "string"
+        },
+        {
+          "name": "password",
+          "ty": "string"
+        },
+        {
+          "name": "deviceId",
+          "ty": "string"
+        },
+        {
+          "name": "platform",
+          "ty": "PlatformKey"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "response": "LoginResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "uid",
+          "ty": "string"
+        },
+        {
+          "name": "role",
+          "ty": "int"
+        },
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "isAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "isMinor",
+          "ty": "bool"
+        },
+        {
+          "name": "needAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "issuedAt",
+          "ty": "DateTime"
+        },
+        {
+          "name": "expiresIn",
+          "ty": "DateTime"
+        },
+        {
+          "name": "isLatestUserAgreement",
+          "ty": "bool"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 LoginRequest/LoginResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/loginBySmsCode",
+      "request": "UserLoginBySmsRequest",
+      "request_fields": [
+        {
+          "name": "account",
+          "ty": "string"
+        },
+        {
+          "name": "smsCode",
+          "ty": "string"
+        },
+        {
+          "name": "deviceId",
+          "ty": "string"
+        },
+        {
+          "name": "platform",
+          "ty": "PlatformKey"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "response": "UserLoginBySmsResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "uid",
+          "ty": "string"
+        },
+        {
+          "name": "role",
+          "ty": "int"
+        },
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "isAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "isMinor",
+          "ty": "bool"
+        },
+        {
+          "name": "needAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "issuedAt",
+          "ty": "long"
+        },
+        {
+          "name": "expiresIn",
+          "ty": "long"
+        },
+        {
+          "name": "isLatestUserAgreement",
+          "ty": "bool"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UserLoginBySmsRequest/UserLoginBySmsResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/register",
+      "request": "UserRegisterRequest",
+      "request_fields": [
+        {
+          "name": "account",
+          "ty": "string"
+        },
+        {
+          "name": "password",
+          "ty": "string"
+        },
+        {
+          "name": "smsCode",
+          "ty": "string"
+        },
+        {
+          "name": "platform",
+          "ty": "PlatformKey"
+        },
+        {
+          "name": "deviceId",
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "response": "UserRegisterResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "uid",
+          "ty": "string"
+        },
+        {
+          "name": "role",
+          "ty": "int"
+        },
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "issuedAt",
+          "ty": "long"
+        },
+        {
+          "name": "expiresIn",
+          "ty": "long"
+        },
+        {
+          "name": "errMsg",
+          "ty": "string"
+        },
+        {
+          "name": "needAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "isLatestUserAgreement",
+          "ty": "bool"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UserRegisterRequest/UserRegisterResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/sendSmsCode",
+      "request": "UserSendSmsCodeRequest",
+      "request_fields": [
+        {
+          "name": "account",
+          "ty": "string"
+        },
+        {
+          "name": "type",
+          "ty": "int"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "response": "UserSendSmsCodeResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "code",
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UserSendSmsCodeRequest/UserSendSmsCodeResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/updateAgreement",
+      "request": "UpdateAgreementRequest",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        }
+      ],
+      "response": "UpdateAgreementResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UpdateAgreementRequest/UpdateAgreementResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/v1/guestLogin",
+      "request": "UserGuestLoginRequest",
+      "request_fields": [
+        {
+          "name": "deviceId",
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "response": "UserGuestLoginResponse",
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "message",
+          "ty": "string"
+        },
+        {
+          "name": "uid",
+          "ty": "string"
+        },
+        {
+          "name": "role",
+          "ty": "int"
+        },
+        {
+          "name": "token",
+          "ty": "string"
+        },
+        {
+          "name": "issueAt",
+          "ty": "long"
+        },
+        {
+          "name": "expiresIn",
+          "ty": "long"
+        },
+        {
+          "name": "isLatestUserAgreement",
+          "ty": "bool"
+        },
+        {
+          "name": "captchaTips",
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "ty": "JObject"
+        }
+      ],
+      "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UserGuestLoginRequest/UserGuestLoginResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
     }
   ]
 }

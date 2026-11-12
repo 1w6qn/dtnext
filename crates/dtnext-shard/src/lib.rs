@@ -11897,7 +11897,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 模块 #172：/rlv2/giveUpGame（官方僵尸态：八节置 null；无对局回 result=1 且不写 WAL）。
+    /// 模块 #172：/rlv2/giveUpGame（官方僵尸态：八节置 null；无对局同样回 result="ok" 且不写 WAL）。
     fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
         let outcome = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -11909,7 +11909,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 tracing::info!("rlv2 giveUpGame");
                 serde_json::Value::String(String::from("ok"))
             }
-            dtnext_rules::rlv2::GiveUpOutcome::NoRun => serde_json::Value::from(1),
+            // 官方 wire 的 result 恒为字符串 "ok"（抓包 rlv2_giveUpGame_response90.json）；
+            // 无对局时客户端本来不会调用，这里也回 ok 保持形状一致，且不写 WAL/不写状态。
+            dtnext_rules::rlv2::GiveUpOutcome::NoRun => {
+                serde_json::Value::String(String::from("ok"))
+            }
         };
         let result_bytes = serde_json::to_vec(&result).unwrap_or_default();
         let player = self.players.get_mut(uid).expect("player entry was just ensured");

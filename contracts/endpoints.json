@@ -14817,7 +14817,7 @@
           {
             "name": "result",
             "kind": "json",
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "playerDataDelta",

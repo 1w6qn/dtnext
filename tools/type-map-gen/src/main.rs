@@ -106,9 +106,23 @@ struct OverrideDef {
     request: Option<String>,
     #[serde(default)]
     response: Option<String>,
+    /// 显式请求字段：客户端类字段解析不到（非根协议类、嵌套 struct、SDK 目录）时，
+    /// 用人工核对结果补字段，避免「类名正确但 fields 为空」。
+    #[serde(default)]
+    request_fields: Option<Vec<FieldOverride>>,
+    /// 显式响应字段，语义同 request_fields。
+    #[serde(default)]
+    response_fields: Option<Vec<FieldOverride>>,
     /// 证据（必填）：类名来自哪里、为什么启发式匹配不到。
     #[serde(default)]
     evidence: String,
+}
+
+/// 手工声明的字段（name/ty 与生成物 TypeRef.fields 同形）。
+#[derive(Debug, Clone, Deserialize)]
+struct FieldOverride {
+    name: String,
+    ty: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -540,7 +554,12 @@ fn resolved_fields(class: &str, classes: &BTreeMap<String, ClassInfo>) -> Vec<Fi
     out
 }
 
-fn override_type_ref(class: &str, scan: &Scan, path: &str) -> Result<TypeRef> {
+fn override_type_ref(
+    class: &str,
+    scan: &Scan,
+    path: &str,
+    explicit_fields: Option<&[FieldOverride]>,
+) -> Result<TypeRef> {
     if !scan.classes.contains_key(class) {
         bail!(
             "type override for {} references unknown client class {}",
@@ -548,11 +567,21 @@ fn override_type_ref(class: &str, scan: &Scan, path: &str) -> Result<TypeRef> {
             class
         );
     }
+    let fields = match explicit_fields {
+        Some(list) => list
+            .iter()
+            .map(|field| FieldInfo {
+                name: field.name.clone(),
+                ty: field.ty.clone(),
+            })
+            .collect(),
+        None => resolved_fields(class, &scan.classes),
+    };
     Ok(TypeRef {
         class: class.to_string(),
         confidence: "manual-override",
         base: scan.classes.get(class).and_then(|info| info.base.clone()),
-        fields: resolved_fields(class, &scan.classes),
+        fields,
     })
 }
 
@@ -573,17 +602,39 @@ fn apply_overrides(
                 def.path
             );
         }
+        if def.request_fields.is_some() && def.request.is_none() {
+            bail!(
+                "type override for {} declares request_fields without request class",
+                def.path
+            );
+        }
+        if def.response_fields.is_some() && def.response.is_none() {
+            bail!(
+                "type override for {} declares response_fields without response class",
+                def.path
+            );
+        }
         let path = normalize_path(&def.path);
         let Some(index) = mappings.iter().position(|mapping| mapping.path == path) else {
             bail!("type override for {} is not a service path", path);
         };
         let request = match def.request.as_deref() {
             None => mappings[index].request.clone(),
-            Some(class) => Some(override_type_ref(class, scan, &path)?),
+            Some(class) => Some(override_type_ref(
+                class,
+                scan,
+                &path,
+                def.request_fields.as_deref(),
+            )?),
         };
         let response = match def.response.as_deref() {
             None => mappings[index].response.clone(),
-            Some(class) => Some(override_type_ref(class, scan, &path)?),
+            Some(class) => Some(override_type_ref(
+                class,
+                scan,
+                &path,
+                def.response_fields.as_deref(),
+            )?),
         };
         let envelope = response
             .as_ref()
