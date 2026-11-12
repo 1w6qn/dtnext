@@ -2442,10 +2442,10 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 残留（WEAK 原因）：新批次仍需随官服 live-ops 刷新数据文件；High/Classic 的未来窗口商品按 goodId 直购被拒（列表可见、购买等功能开）；Low 的 delta 只带变化叶子（官服恒带完整 `shop.LS` 对象，按叶子合并等价）；Social 商品池与累计信用仍是夹具推导。
 - 第一百六十五切片：`/building/getAssistReport` 助战报告时间桶对齐官服 04:00 日界（building DEV→WEAK）。
   - 问题：响应恒为 4 条空报告、`ts = now + [0, -86400, -172800, -345600]`——既不是本地 04:00 日界（`now` 是当前时刻），又跳过 -3 天用了 -4 天，4 个桶实际跨 4 天且不连续；审计按 DEV 记「助战报告恒空」。
-  - 官服证据（2026-11-12 抓包 `tmp/off2/…/assistReport.json`）：4 桶 `ts` = 1794427200 / 1794340800 / 1794254400 / 1794168000，正是本地（UTC+8）04:00 日界的当天 / -1 / -2 / -3 天；字段 `ts`/`manufacture`/`trading`/`favor`，真实形状 `manufacture` slotId→{count,time}、`trading`→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]，`playerDataDelta` 恒空。
+  - 官服证据（2026-11-12 抓包 `tmp/off2/…/assistReport.json`）：4 桶 `ts` = 1794427200 / 1794340800 / 1794254400 / 1794168000，正是本地（UTC+8）04:00 日界的当天 / -1 / -2 / -3 天；字段 `ts`/`manufacture`/`trading`/`favor`，真实形状 `manufacture` **产出物品 id**→{count,time}（2002 初级作战记录 / 3003 赤金）、`trading` 龙门币 4001→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]（本账号 5 个基建副手），`playerDataDelta` 恒空。客户端 `BuildingDailyReport.cs` 亦证这是**玩家自己基建最近 4 个游戏日的副手报告**，与好友无关。
   - 修法（`crates/dtnext-shard/src/lib.rs`）：新增 `local_day_boundary(now)`（`(now+14400).div_euclid(86400)*86400-14400`，与签到/开放平台/信用商店同口径），`get_assist_report_response` 改为 `boundary + [0,-86400,-172800,-259200]`。
   - 验证：`tmp/s165/probe.mjs` **48 断言全绿**（4 桶 = 官服抓包逐值一致、跨零点/04:00 边界稳定、`manufacture`/`trading`/`favor` 空数组、`playerDataDelta` 空对象、二次请求逐字节相同、kill -9 后不变）；Lead 独立复跑 48/0；build 0 warning。
-  - 残留（WEAK 原因）：真实助战统计（好友助战产出/订单/信赖）单账号无数据源，不伪造；要还原需先有跨玩家助战账本（与 sendClue/invite 同一议题，见跨玩家调研）。
+  - 残留（WEAK 原因）：**自身基建日聚合未实现**（制造站按物品累计数量/时长、贸易站龙门币/订单数、副手信赖日增量的 4 天环形桶，成本 M–L）；数据全在本账号，不需要跨玩家，但日聚合口径（time 是否含副产物、跨日归属）需可控账号对照。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

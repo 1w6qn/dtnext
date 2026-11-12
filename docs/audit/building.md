@@ -9,7 +9,7 @@
 - 总体判断：结算、排班、线索收发、留言板、主题/背景/语音、专精、购买无人机等主干语义与数据/参考实现一致；问题集中在**效率公式的硬编码、房间容量与配方解锁校验缺失、助战报告空壳、家具分解副产物缺失、跨玩家线索投递缺失**。
 - TOP 5 需要修：
   1. /building/assignChar（及 batchChangeWorkChar/useOnePresetQueue/sync 展示）——基础效率固定 +0.03/+0.05，应按「在岗人数 × 内容包 BasicSpeedBuff」；数据 Manufact/Trading=0.01、Hire/Meeting/Training/Power=0.05。
-  2. /building/getAssistReport——4 个空报告的时间桶与官服不符（旧 `now+[0,-1,-2,-4]` 天）；第一百六十五切片已修时间桶（本地 04:00 日界 + 连续 0/-1/-2/-3 天），真实助战统计仍无源。
+  2. /building/getAssistReport——4 个空报告的时间桶与官服不符（旧 `now+[0,-1,-2,-4]` 天）；第一百六十五切片已修时间桶（本地 04:00 日界 + 连续 0/-1/-2/-3 天），自身基建 4 天日聚合仍未实现（数据在本账号，非好友数据）。
   3. ~~/building/workshopDecomposition——未用 FurnitureData.ProcessedByProductPercentage/ProcessedByProductGroup~~ 第一百四十二切片已实现（官方 2.7.71 数据全 0/空 ⇒ 现网不产副产物，换包自动生效）。
   4. ~~/building/changeManufactureSolution——未校验 ManufactFormula.RequireRooms/RequireStages，任何配方可排产。~~（现已用 `RequireRooms`/`RequireStages` 校验，判定改 OK）
   5. ~~/building/buildRoom——未校验 Rooms[].MaxCount（同房型可无限建），且未把相位 OutputCapacity 写回 room.capacity。~~（`a16748d` 已实现，第一百五十四切片复核改 OK）
@@ -171,7 +171,7 @@
 - 旧现状：crates/dtnext-shard/src/lib.rs 固定生成 4 条报告，`ts=now+[0,-86400,-172800,-345600]`——既不是本地 04:00 日界，又跳过 -3 天用了 -4 天（4 个桶实际跨 4 天不连续）。
 - 官服证据（本轮抓包 `tmp/off2/8c3d577f-774f-4116-9d21-75e2281b122c/assistReport.json`）：4 个桶 `ts` = 本地（UTC+8）04:00 日界的当天、-1、-2、-3 天（1794427200/1794340800/1794254400/1794168000），字段 `ts`/`manufacture`/`trading`/`favor`，真实数据形状 manufacture slotId→{count,time}、trading→{count,order}、favor→[{charInstId,favorChange:[a,b]}]，`playerDataDelta` 恒空。
 - 修法：`get_assist_report_response` 改用 `local_day_boundary(now)`（与 checkin/open_server/credit_shop 同口径），4 桶取 `b` 起连续 -86400；`manufacture/trading/favor` 仍为空——真实统计来自好友助战聚合，单账号无来源，不伪造。
-- 残留（WEAK 原因）：真实助战统计无法还原；要还原需先有跨玩家助战账本（另见 sendClue/invite 的跨玩家议题）。
+- 残留（WEAK 原因，2026-11-12 跨玩家调研纠正）：该响应是**玩家自己基建最近 4 个游戏日的副手报告**（`BuildingDailyReport.cs`；`manufacture` 键是产出物品 id 如 2002/3003、`trading` 4001 龙门币、`favor` 是本账号 5 个副手的 `charInstId`+`favorChange`），数据全在本账号、单账号可完全还原——缺的是**日聚合点**而非数据源（制造产出/生产秒、贸易金条与订单数、副手信赖日增量 × 4 天环形桶，成本 M–L）。日聚合口径（`time` 是否含副产物/跨日归属、`order` 完成还是接单）需可控账号对照。
 
 ### MISSING-1/2 /building/sendClue、/building/sendClueAuto：跨玩家线索投递缺失
 - 现状：crates/dtnext-rules/src/clue.rs:14-19 注释明确「无社交/好友系统，sendClue 投本玩家 receiveStock」；sendClueAuto 同样自闭。
@@ -193,5 +193,5 @@
 - BuildCost.Time 在 13 类房间全部读到 None（探针），导致 buildRoom 用 now+1s 瞬时建成。schema 中该字段是 long，参考实现也用 Math.max(1, time)，因此不列 BUG；**但若官方数据本应有值，则可能是 dtnext-data 对 long/嵌套字段的解码缺失**，建议单独用另一个读取路径（如 enum_name/低级 API）复核 building_data.Rooms.Phases.BuildCost.Time，这会影响建造节奏。
 - getClueBox 响应字段名：契约 response_layout 写 clue_box，实际 generated.rs:7613-7618 输出 box；需以真实客户端抓包确认，暂按 box 判定 OK。
 - 会客室线索产出公式、贸易订单概率/周期、宿舍心情恢复、加工站心情消耗的精确官方数值，未逐一跑 prts.wiki 对照；本报告以内容包字段为准，参考实现交叉验证，标「待证」处需 wiki 或抓包补证。
-- 助战报告字段形状已由本轮官服抓包验证（manufacture slotId→{count,time}、trading→{count,order}、favor→[{charInstId,favorChange:[a,b]}]）；真实统计来源见 DEV-9 残留。
+- 助战报告字段形状已由本轮官服抓包验证（`manufacture` **物品 id**→{count,time}、`trading` 4001→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]）；`time=95999` ≈26.7h 说明是多条产线累计秒数，精确口径与日归属见 DEV-9 残留。
 - 数值结论基于当前内容包 7b477e... 版本；换包后需重跑探针（tmp_building_probe.rs 已按纪律删除，可用 git 历史或重写）。

@@ -830,7 +830,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 性质：文档对账（无代码改动）。发现「逐路由表行判定 / 文件头统计 / summary 表格 / audit/README 表格」四来源长期手算漂移，用可复跑脚本 `tmp/audit-reconcile/count.mjs`（+`count.json`/`counts.txt`）机械重算，以**表行为权威**重排计数。
 - 改判（均有代码行证据，见 `tmp/audit-reconcile/REPORT.md`）：① `battle` `/recalRune/battleFinish` DEV→OK（坏/缺 `data` 已 400、`completeState==3` 才计分、hp 落盘、record 单调、重放同口径）；② `battle` `/crisisV2/battleFinish` DEV→WEAK（战报通关校验与计分已在位，`runeCount` 为 `[n,n]`；残留 `commentNew/Old` 恒空、`battleLog` 不参与）；③ `economy` `/gacha/tenAdvancedGacha` DEV→OK（第一百六十切片）；④ `economy` `/templateShop/buyGood` DEV→WEAK（营业窗口/分组解锁/限购/PROGRESS 已实现，残留仅夹具数值）；⑤ `charBuild` 5 个「BUG→已修」行按统一口径计入 OK（19/5/0/0/0）。
 - 已修的人为错误：summary/README 原合计 `182/94/14/5/13` 与其逐行和 `182/95/13/5/13` 不符（WEAK/DEV 各差 1）；`building` 头行按表行应为 53/11/1/0/2（原 51/11/3/0/2）。
-- 最终计数：**308 = 191 OK / 96 WEAK / 8 DEV / 0 BUG / 13 MISSING**（battle 42/26/1/0/7、economy 36/23/5/0/2、building 53/11/1/0/2、session 29/26/1/0/2、mission 8/0/0/0/0、storyreview 2/3/0/0/0、charBuild 19/5/0/0/0、misc 2/2/0/0/0）。
+- 本对账时刻计数：**308 = 191 OK / 96 WEAK / 8 DEV / 0 BUG / 13 MISSING**（battle 42/26/1/0/7、economy 36/23/5/0/2、building 53/11/1/0/2、session 29/26/1/0/2、mission 8/0/0/0/0、storyreview 2/3/0/0/0、charBuild 19/5/0/0/0、misc 2/2/0/0/0）；此后四之八十三～八十六继续改判（GP 列表 MISSING→OK、rune 取证 DEV→MISSING、商店六端点 DEV→WEAK、助战报告 DEV→WEAK），当前值见 audit/README 合计行 **191/103/1/0/13**。
 - 教训：四来源靠手算必有漂移；每次改判定后必须跑脚本重算，且「已修」的行要同步改判定（否则正文说修了、表还记 BUG，后来者重复派活）。
 ## 四之八十三、第一百六十一切片：`/shop/getGPGoodList` 官方载荷数据化（经济 MISSING→OK）
 
@@ -855,11 +855,11 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 ## 四之八十六、第一百六十五切片：`/building/getAssistReport` 时间桶对齐官服 04:00 日界
 
 - 问题：响应恒 4 条空报告，`ts = now + [0,-86400,-172800,-345600]`——非本地 04:00 日界且跳过 -3 天用了 -4 天（4 桶跨 4 天不连续）；审计按 DEV 记。
-- 官服证据（2026-11-12 抓包 `tmp/off2/…/assistReport.json`）：4 桶 `ts`=1794427200/1794340800/1794254400/1794168000 = UTC+8 04:00 日界当天/-1/-2/-3 天；`manufacture` slotId→{count,time}、`trading`→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]。
+- 官服证据（2026-11-12 抓包 `tmp/off2/…/assistReport.json`）：4 桶 `ts`=1794427200/1794340800/1794254400/1794168000 = UTC+8 04:00 日界当天/-1/-2/-3 天；`manufacture` **物品 id**→{count,time}（2002/3003）、`trading` 4001→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]（本账号 5 副手）。
 - 修法：`crates/dtnext-shard/src/lib.rs` 新增 `local_day_boundary(now)`（与签到/开放平台/信用商店同口径），`get_assist_report_response` 用 `boundary + [0,-86400,-172800,-259200]`；三类统计仍为空（单账号无好友助战源，不伪造）。
 - 验证：`tmp/s165/probe.mjs` **48 断言**（4 桶逐值一致、跨零点/04:00 稳定、二次请求逐字节相同、`playerDataDelta` 空、kill -9 不变）；Lead 独立复跑 48/0。
 - 计数：building DEV 1→0、WEAK 11→12 ⇒ building **53/12/0/0/2**，总览 191/102/2/0/13 → **191/103/1/0/13**。
-- 残留（WEAK）：真实助战统计需跨玩家助战账本（与 invite/clue/social 同议题）。
+- 残留（WEAK）：跨玩家调研（`docs/research/cross-player-endpoints.md` §5）纠正——这是玩家**自己**基建最近 4 个游戏日的副手报告，数据全在本账号；缺的是日聚合点（制造产出/生产秒、贸易金条/订单数、副手信赖日增量 × 4 天环形桶，M–L），非跨玩家账本。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**
