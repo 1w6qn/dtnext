@@ -1755,6 +1755,16 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > **补审抓到 M1：奖励类型分派缺两个分支**。回溯轨迹 1_3 发 `UNI_COLLECTION`（家具收藏包 `uni_set_pizza`）、1_5 发 `PLAYER_AVATAR`，而 `grant_reward` 只认 FURN/CHAR/…，其余全落到 `inventory_add`：16 件家具没到账、头像没写 `avatar.avatar_icon`、还把 `uni_set_pizza`/`avatar_activity_GK` 这两个「不是物品的 id」写进 inventory。修法照参考实现 `inventory.ts:646-676` 的「类型转换转发」范式：PLAYER_AVATAR 直接写 `{ts,src:"other"}`；UNI_COLLECTION 读内容包 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、内容物全 FURN），按枚举名逐条递归发放、响应 items 也展开；`retro_trail_reward` 改走 `grant_rewards` 才能拿到展开后的 items。**同一个 `grant_reward` 被任务/邮件/活动/回溯共用，所以这类缺陷不是「一个端点坏了」，而是所有奖励管线在遇到新 ItemType 时都会静默丢奖励——新增类型时必须先查参考实现的 handler 表。**
 >
 > 新增 `docs/audit/rlv2.md` 逐条判定 4 条路由：3 OK / 1 WEAK。OK 的依据是两条抓包 golden（选分队 `r_0=rogue_2_band_22`+`dice=rogue_2_dice_5`+`maxLevel 11`；选招募组 tank/caster/sniper 三券）；WEAK 是对局中放弃缺官方 17KB 结算 pending（`state=PENDING` + `GAME_SETTLE` + `record.brief`）——那要等 `finishEvent`/`gameSettle` 才有结算数据可写，硬造会让客户端停在无法收尾的 PENDING 态。验证 `tmp/s176/probe.mjs` 51 断言（含无对局不写 WAL、错误请求不写档、kill -9 两轮重放），回归 s174 54/0、s175 19/0。
+> **第一百七十五切片（rlv2 finishEvent：地图生成器必须同时是重放器）**
+>
+> `finishEvent` 是开局链的最后一步：没有它，客户端选完分队/招募组后点「进入第一层」就断。官方取证有 12 份真实客户端响应，参考实现 `map.ts` 也有一整套生成算法——但**两者在 zone1 布局上冲突**：官方 rogue_1 zone1 是 6 列 13 节点（1/3/1/4/3/1），参考实现是 4 列 7 节点（x2 硬编码 2 个 INCIDENT、x3 一个 SHOP）；官方 rogue_2 中间列会出现 3 节点，参考实现受 `yMax[1]=2` 限制永远最多 2；官方 rogue_3 起点固定 2 个战斗节点、终点固定 2 个 `BATTLE_SHOP`。按既定证据优先级（内容包 ≈ 官方抓包 > 客户端 wire > 参考实现），全部按抓包实现，把参考实现降级为「边/类型权重/rogue_4/5/6 形状」的线索。**教训：参考实现是另一个人的复刻，它对官方行为的描述只在抓包没覆盖的地方最有用。**
+>
+> 抓包还给出节点字段的**白名单**：`index/pos/next/type` + 可选 `stage/visibility/zone_end`，没有 `refresh/hidden`（参考实现有）。多写字段客户端不会报错，但会让「与官服逐字节对齐」这件事永远做不到；所以生成器只写白名单字段，并让探针把「字段 allowlist」当成硬断言。
+>
+> **地图是随机结果，但重放必须是确定的**。实现上把生成做成纯函数 `generate_zone(pkg, theme, zone, seed)`，随机全部来自 `splitmix64 + FNV-1a(seed, key)` 的键控序列，seed 由 `(now, theme, modeGrade)` 派生——因为 WAL 重放时 `record.ts` 就是这个 `now`，所以「createGame → 崩溃 → 重放 finishEvent」和「不崩溃直接 finishEvent」得到逐字节相同的地图，不需要把整张地图塞进 WAL payload，也不需要额外持久化 run seed。这是「生成器与重放器同构」的做法：**只要输入都在 WAL 里，随机函数就必须是它们的一个纯函数。**
+>
+> 状态机按主题分叉：rogue_1/2 → `WAIT_MOVE` + `pending=[]` + `cursor{zone:1,position:null}` + `trace=[]`；rogue_3 → 停在 `PENDING` 并压入 `PREDICT e_6`（客户端先做预测再走图），同时非起点列下发 `type=256 + visibility(1/2)`（迷雾）。官方响应里还有 `record`、rogue_3 的 `module.totem.predictTotemId`/`vision`、`innerMission`、`population.cost`，本切片没写——这些依赖预测/迷雾/节点任务/结算切片，判定 WEAK 并在审计文档里逐条列清，而不是假装对齐。
+>
 > **第一百七十一切片（用户系统 wire 打磨：`/user/login` 独立 HGSDK 响应）**
 >
 > `/user/login` 原来复用 `/account/login` 的 `login_body`——那是 `Torappu.LoginResponse` 的账号形状（`secret/majorVersion`），而客户端该路由读 `HGSDK.LoginResponse` 的 `token`（必读）、`role`、`isAuthenticate`、`isMinor`、`needAuthenticate`、`isLatestUserAgreement`；登录成功后客户端拿不到 token，后续 `auth`/`syncData` 链断。根因是审计初期把两条路由的响应类当成同一个。

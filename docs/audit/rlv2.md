@@ -28,6 +28,7 @@ TOP 遗留（按优先级）：
 | 2 | /rlv2/chooseInitialRelic | `RoguelikeSelectInitialRelicRequest`{select:string}；契约 envelope delta | `rlv2.rs:288-408`；shard `lib.rs:11852`（op=215，重放 `lib.rs:12418`） | **OK** | 官方 `rlv2_chooseInitialRelic_response94.json`（4,103B）：节 `[player,record,buff,module,inventory]`；`inventory.relic.r_0={index:"r_0",id:"rogue_2_band_22",count:1,ts}`；`module.dice` `{id:"",count:3}`→`{id:"rogue_2_dice_5",count:3}`；`property.maxLevel` 10→11。我们按 pending 里 `GAME_INIT_RELIC` 的 `items[select]` 取 id（`rlv2.rs:305-327`），落 `r_N` 槽（`next_slot_index`），只应用有直接落点的三类 Buff：`set_dice`/`level_limitation_up`/`immediate_reward`（`rlv2.rs:348-393`）；探针断言 r_0=band_22、dice=rogue_2_dice_5、maxLevel=11、pending 消费、重复与非法 select 静默（与参考实现同口径）。未落地的 Buff（`recruit_cost`/`upgrade_cost`/`battle_extra_reward`）属未实现的对局内 buff 注册表，不影响本路由判定，见「细节 3」。 |
 | 3 | /rlv2/chooseInitialRecruitSet | `RoguelikeSelectInitialRecruitSetRequest`{select:string}；契约 envelope delta | `rlv2.rs:415-512`；shard `lib.rs:11874`（op=216，重放 `lib.rs:12440`） | **OK** | 官方 `rlv2_chooseInitialRecruitSet_response96.json`（4,527B）：节 `[player,record,inventory]`；`pending` 只剩 `GAME_INIT_RECRUIT` 且 `tickets:["t_1","t_2","t_3"]`；`inventory.recruit.t_1={index,id:"rogue_2_recruit_ticket_tank",state:0,list:[],result:null,ts,from:"initial",mustExtra:0,needAssist:true}`。我们：无局 400（与参考 `RLV2_NO_ACTIVE_GAME` 同口径）、`GAME_INIT_RECRUIT` 缺失或 `tickets` 非空时幂等返回（`rlv2.rs:438-453`）、按 `RecruitGrps.Desc` 中文职业名映射发券（`RecruitGrps` 只有 `Name/Desc/IconId`，没有职业字段——见 `rlv2.rs:1126-1137`）、随机组发 `5star/quad_melee/quad_ranged`、`MONTH_TEAM` 随机 2 张、都不命中随机 3 张职业券（`rlv2.rs:1146-1209`），最后把券 index 写回 `GAME_INIT_RECRUIT.initRecruit.tickets`。探针断言 t_1..t_3 为 tank/caster/sniper、券字段形状逐键一致、重复调用幂等。 |
 | 4 | /rlv2/giveUpGame | 客户端 `RoguelikeTopicGiveUpGameResponse` 只有基类 `PlayerDeltaResponse`、无自有字段（⇒ 官方 `result:"ok"` 是客户端忽略的兼容字段）；契约 body 空、envelope delta + `result`（json/compat） | `rlv2.rs:520-537`；shard `lib.rs:11901`（op=217，重放 `lib.rs:12462`） | **WEAK** | 官方两种形状：① 僵尸态（current 八节已 null）`response90.json` 474B / `res_1647.json` 212B = `{result:"ok", modified.rlv2.current: 8 节 null}`；我们与之一致（探针断言八节 null、二次调用 200/"ok"、重启仍清空）。② **对局中** `response262.json` 17,636B = `modified.current{player,record}` + `state=PENDING` + `GAME_SETTLE` pending + `record.brief`；我们未实现（直接清空）。⇒ WEAK，修法见 TOP 1。另：官方僵尸态再放弃仍下发 8 节 null，我们无变化时 delta 为空——客户端无消费点，不单独扣分。 |
+| 5 | /rlv2/finishEvent | 客户端 `RoguelikeFinishEventRequest` 空体（`RoguelikeFinishEventResponse` 只有基类 `PlayerDeltaResponse`）；契约 body `{}`、envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs:550` `finish_event`（state 机 + seed 派生）；地图 `rlv2_map.rs` `generate_zone`（800 行）；shard `lib.rs:11938`（op=218，重放 `lib.rs:12503`）；net `server.rs:5401` | **WEAK** | zone1 的 `map.zones` 键 `"1"`/`zone.index=1`/节点 `index=x*100+y`/节点字段白名单（index,pos,next,type + 可选 stage/visibility/zone_end）/`next` 排序/终点 `next:[]`/`zone_end` 均按抓包；rogue_2 5 列 7/9 节点、rogue_3 4 列 9/10 节点且非起点列 `type=256+visibility(1/2)`、rogue_1 6 列 13 节点均与 §6.9 canonical 图同构；状态机 rogue_1/2 → `WAIT_MOVE`+`pending=[]`+`cursor{zone:1,position:null}`+`trace=[]`，rogue_3 → `PENDING`+`PREDICT e_6`（与 `res_1061`/`res_1671` 一致）。WEAK = ① 官方响应还含 `record`（`{brief:null}`），我们只写 player+map；② rogue_3 官方改写 `module.totem.predictTotemId`/`vision.value` 并 `deleted.module.chaos.predict`，我们未写；③ rogue_4/5/6 无官方抓包，形状照参考实现投影（rogue_6 仅 single-exit 模板）；④ 重复 finishEvent 官方无抓包，我们回 400。 |
 
 ## 细节
 
@@ -61,6 +62,15 @@ TOP 遗留（按优先级）：
 - WAL 重放用记录里的 `record.ts` 作为 `now`（`lib.rs:12440`），因此「崩溃后重放」与「死前响应」一致（探针 kill -9 用例覆盖）。
 - `RecruitGrps.Desc` 是唯一职业线索（`Name/Desc/IconId` 三字段），按中文职业名出现顺序取券，`各两张` 识别 rogue_1 challenge 的 c4/c5；都不命中时随机 3 张职业券兜底。这是数据形态决定的实现口径，不是参考实现照抄。
 
+### 5) finishEvent：zone1 生成与状态机（WEAK 的具体边界）
+
+- 证据：12 份官方 `rlv2_finishEvent*.json`（`tmp/rlv2/zone1-captures.md` §6.9/§6.10 给出五张 canonical 图）；参考实现 `map.ts#generate` 与逐主题 adapter 的算法通读（`tmp/rlv2/zone1-algorithm.md`）。**两者在 zone1 列数与层末节点上冲突，本实现以抓包为准**：官方 rogue_1 是 6 列（参考实现是 4 列硬编码）、rogue_2 中间列可出现 3 节点、rogue_3 起点固定 2 个战斗节点、层末 `BATTLE_SHOP` 2 个。
+- 生成器（`rlv2_map.rs`）：六主题各自固定列高 + 类型权重 + 边规则；跨列边按 |dy| 取最近 1..2 条并保证下一列每个节点有入边；rogue_3 从 x=1 起同列相邻节点双向 `key:true` 竖边、rogue_2 按 0.3 概率加竖边、rogue_1 不加；`next` 按 (x,y) 排序、终点 `next:[]`。stage 池按内容包 `Stages` 的 Key 向量前缀过滤（保持包内顺序，禁止排序）。
+- 随机：`splitmix64 + FNV-1a(seed,key)` 键控 RNG，seed = `(now, theme, modeGrade)` 派生（`rlv2.rs` `finish_event`），**不读系统熵/时钟**；WAL 重放用 `record.ts` 作 now，因此「创建→崩溃→重放 finishEvent」的 zone 与不崩溃逐字节相同（探针 kill -9 用例断言）。
+- 反序列化：契约 body 空体、`state=planned→implemented`、加 `handler:"rlv2-finish-event"`、response_layout 只有 `playerDataDelta`（官方响应顶层无 result/pushMessage）；重生成 generated.rs 后往返回 200。
+- 未写但官方有（⇒ WEAK）：`record` 节（`{brief:null}`）、rogue_3 的 `module.totem.predictTotemId`/`module.vision.value` 推进与 `deleted.module.chaos.predict`、`innerMission`（ZONE_ENTER 等，抓包因账号进度不同而出现）、`property.population.cost`（与招募/分队联动）。这些都属于后续「预测/迷雾/节点任务」切片，不是本路由的形状错误。
+- 防御分支：pending 队首为 `GAME_INIT_MODE_RELIC` 时只弹该条（官方 CHALLENGE 提前调用语义）；正常局本仓 createGame 不生成该事件 ⇒ 该分支当前 wire 不可达（记入 D1 缺口）。
+- 已知未验证：重复调用 finishEvent 的官方行为（本仓 400）；rogue_4/5/6 zone1 形状（无抓包，按参考实现投影）；rogue_6 仅 floor-1-single-exit 模板。
 ## 未验证 / 待证
 
 - **R1**：rogue_6 createGame 必带 `rlv2ScrapLimit` 推送——证据来自参考实现注释中的官服抓包结论，本仓抓包语料只有 rogue_2。
@@ -69,6 +79,10 @@ TOP 遗留（按优先级）：
 - **R4**：`chooseInitialRecruitSet` 对 `recruit_group_random` 固定发 `5star/quad_melee/quad_ranged` 的依据是参考实现注释 + 内容包三张券都存在；未抓到官方随机组样本。
 - **R5**：开局随机（band 变体/随机券）在官方是 run seed 派生，本仓是请求时刻派生；setSeed 落地后需替换并回归。
 - **R6**：in-run giveUpGame 的 `brief` 字段全集（`level/over/success/ending/theme/mode/predefined/...`）只从一份抓包读出，字段语义（`over`/`success`）待 gameSettle 抓包补全。
+- **R7**：finishEvent 的官方重复调用语义未抓包（已进层再调用）；本仓回 400「已进入地图」。
+- **R8**：rogue_4/5/6 zone1 的官方形状未抓包：rogue_4 照参考实现 2/2/2/1 且无 zone_end，rogue_5 硬编码 F1（含 PORTAL 终点），rogue_6 仅实现 single-exit 模板（11 节点、"1000" 键）；均标「推断」。
+- **R9**：rogue_3 迷雾初始揭示列数取决于 `module.vision`（抓包 res_1061 揭示 2 列、res_1671 只揭示 1 列）；本实现固定只揭示 x0，vision 推进留给谜雾切片。
+- **R10**：官方 finishEvent 的 `record`/`module`/`innerMission` 节未实现（见细节 5），WEAK 的主要来源。
 
 ## 附：本切片顺带修正（契约/元数据，非路由语义）
 
@@ -86,3 +100,10 @@ TOP 遗留（按优先级）：
 - `tmp/s176/probe.mjs`：giveUpGame 无对局 `{result:"ok"}` 且不写档不写 WAL、有对局八节 null、二次幂等、kill -9 重放一致；`createGame→chooseInitialRelic→chooseInitialRecruitSet→giveUpGame` 全链路回归（含错误主题/难度 400 不写档、真实档 syncData 稳定）。
 - 回归：`tmp/s174/probe.mjs` 54/0（A45 断言已随 giveUpGame 新 wire 更新，QA17 复核确认）、`tmp/s175/probe.mjs` 19/0；`build --workspace --all-targets` 0 warning、`contract.ps1 -Check` 315 endpoints / 348 codes / 311 covered / 348 mappings、`type-map.ps1 -Check` up to date。
 - 边界：本审计**不含** `/rlv2/finishEvent`（planned）与地图生成；这两块的取证见 `tmp/rlv2/zone1-captures.md`、`tmp/rlv2/zone1-algorithm.md`（并行调研产物，下一片据此实现）。
+
+## 附二：第一百七十五切片（finishEvent）落地状态
+
+- 代码：`crates/dtnext-rules/src/rlv2_map.rs`（新增 800 行，六主题 zone1 生成）+ `rlv2.rs:550` `finish_event`；`crates/dtnext-shard/src/persist.rs:1230` `OP_RLV2_FINISH_EVENT=218`、`crates/dtnext-shard/src/lib.rs:11938` worker / `:12503` 重放、`crates/dtnext-net/src/server.rs:5401` handler。
+- 契约：`contracts/endpoints.json` `/rlv2/finishEvent` `planned → implemented`、`handler:"rlv2-finish-event"`、response_layout 只有 `playerDataDelta`；重生成 `generated.rs` 后 `contract.ps1 -Check` = 315 endpoints / 348 codes / **312 covered** / 348 mappings。
+- 探针：`tmp/s177/probe.mjs` **158 断言 / 0 FAIL**（六主题 wire 形状、列高/类型/边界、WAL op218 重放、kill -9 前后 zone 逐字节一致、真实档 syncData 零差异、finishEvent p50 0.4ms）；回归 `tmp/s176` 51/0、`tmp/s174` 54/0。
+- 已知偏差与后续切片：`record`/`module`/`innerMission`/`population.cost` 未写（细节 5、R10）；rogue_3 预测与迷雾推进待 `confirmPredict` 切片；`createGame` 未生成 `GAME_INIT_MODE_RELIC`（CHALLENGE 首项缺口，D1）；`gameSettle`/`confirmPredict`/`moveTo` 仍为 planned。

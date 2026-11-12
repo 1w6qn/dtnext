@@ -9,6 +9,7 @@
 
 > 实施状态（第一百七十二切片）：S1 链的前 4 步已按本文件落地，probe 54 断言与官服抓包逐值对拍（选分队 `r_0=rogue_2_band_22`、`dice=rogue_2_dice_5`、`maxLevel 11`；选组 tank/caster/sniper）；`finishEvent` + zone1 生成留第一百七十三切片，F 节的三个风险（zone 键 1000+/层号、zone_1 多 202 节点、GLADE 起点）仍需一次真机 createGame→finishEvent 抓包定死。
 
+> **实施状态（第一百七十五切片）**：§中 finishEvent 相关结论已落地——`map.zones` 键 `"1"`（不是 1000+）、节点 `index=x*100+y`、rogue_3 `PENDING+PREDICT`、rogue_1/2 `WAIT_MOVE`；实现见 `crates/dtnext-rules/src/rlv2_map.rs` 与 `rlv2.rs:550`，审计见 `docs/audit/rlv2.md`。尚未实现的官方节：`record`、rogue_3 `module.totem.predictTotemId`/`vision`、`innerMission`、`population.cost`。
 ## 摘要
 
 1. `createGame` 是**纯服务器状态初始化**：先校验 `theme` 与 `(mode, modeGrade)` 是否能命中内容包 `details[theme].init` 行，再整体覆盖 `current` 八节，并立即生成 3 条初始 pending 事件（RELIC / RECRUIT_SET / RECRUIT，index 为 `e_0..e_2`），响应为全量 current + 裁剪后的 outer（`record`，rogue_6 另带 `monthTeam`）。
