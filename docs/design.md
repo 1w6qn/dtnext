@@ -1728,7 +1728,10 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 最大的坑是**成就 id 按版本解释**：同名 `achieve_3_26` 在 V2 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」，拿 V2 抓包当 V3 oracle 会直接算错。验证 21 断言：真实档不新增两枚、半程更新既有条目、超阈值点亮、complete 取阈值、0 进度不建档、`fts>0` 冻结、二次同步幂等、kill -9 逐字节一致。
 
-> **第一百六十三切片（危机合约 V2 存档字段形状：`current` 键与 -1 初值）**
+> **第一百六十七切片（`/building/getAssistReport` 自身基建 4 天副手报告日聚合）
+>
+> 第一百六十五切片只对齐了 4 个 `ts` 桶，三类统计恒空。这次先对官服做受控实验（授权账号、云端场景执行器、每 20 分钟采样）：结算 11 份 3003 + 交付 1 单后响应**逐字节不变** ⇒ 报告日内冻结、只在本地 04:00 日界结算；`time=77760=18×4320`（方案数×CostPoint）精确。据此把 `dnExt.building.assistReport` 做成两层：`cur`（当前游戏日累计，不下发）+ `days.<ts>`（已结算桶，`ts`=该游戏日结束的 04:00），跨日界才把 `cur` 结算进 `days[cur.dayStart+86400]` 并开新 `cur`；读端固定 4 桶、缺桶空对象（不伪造）。数据源是自身基建：制造产出/生产秒、贸易龙门币/订单数、tick 前后 `favorPoint` 快照（浮点叶子用 `get_f64`）。82 断言探针 + 回归全绿，无 WAL/契约改动。
+>> **第一百六十三切片（危机合约 V2 存档字段形状：`current` 键与 -1 初值）**
 >
 > 旧实现把当前赛季写在 `crisisV2.currentSeason`（客户端读 `current`）、`newRecordTs`/`nst` 初值写 0（官服 -1）⇒ 本仓写的赛季客户端看不到。修法：`ensure_crisis_v2_root` 只保证 `current` 并把旧档 `currentSeason` 一次性迁移后删除；`v2_get_info` 改写 `current`；两个时间戳初值改 -1。`tmp/s163/probe.mjs` 48 断言（全新档键集恰五个 wire 键、迁移、官服档 `shop.info`/`coin`/`progressInfo` 原样保留、`buyGood` 落档 + kill -9 重放不翻倍）。
 

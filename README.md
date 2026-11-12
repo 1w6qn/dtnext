@@ -2446,6 +2446,13 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 修法（`crates/dtnext-shard/src/lib.rs`）：新增 `local_day_boundary(now)`（`(now+14400).div_euclid(86400)*86400-14400`，与签到/开放平台/信用商店同口径），`get_assist_report_response` 改为 `boundary + [0,-86400,-172800,-259200]`。
   - 验证：`tmp/s165/probe.mjs` **48 断言全绿**（4 桶 = 官服抓包逐值一致、跨零点/04:00 边界稳定、`manufacture`/`trading`/`favor` 空数组、`playerDataDelta` 空对象、二次请求逐字节相同、kill -9 后不变）；Lead 独立复跑 48/0；build 0 warning。
   - 残留（WEAK 原因）：**自身基建日聚合未实现**（制造站按物品累计数量/时长、贸易站龙门币/订单数、副手信赖日增量的 4 天环形桶，成本 M–L）；数据全在本账号，不需要跨玩家，但日聚合口径（time 是否含副产物、跨日归属）需可控账号对照。
+- 第一百六十七切片：`/building/getAssistReport` 自身基建 4 天副手报告日聚合（building WEAK→OK，官服受控实验驱动）。
+  - 问题：第一百六十五切片只对齐了 4 个 `ts` 桶，`manufacture`/`trading`/`favor` 恒为空。
+  - 官服受控实验（授权账号 `8c3d577f`，云端场景执行器 + 每 20 分钟采样）：结算 11 份 3003（库存 2152→2163）+ 交付 1 单后 `getAssistReport` 响应**逐字节不变（1224B）**⇒ 报告日内冻结，只在本地 04:00 日界结算；`time=77760=18×4320`（已结算方案数×`CostPoint`）精确吻合；`favor` 只列 `building.assist` 有效槽并 clamp 到 `FavorTable.maxFavor`（25570）。
+  - 修法：`dnExt.building.assistReport` 分两层——`cur`（当前游戏日累计，不下发）与 `days.<ts>`（已结算桶，`ts`=该游戏日结束的 04:00）；跨 04:00 后首次写/读把 `cur` 结算成 `days[cur.dayStart+86400]` 再开新 `cur`，窗口只留 `boundary(now)` 起 -3 天；读端固定 4 桶，缺桶返回空对象/空数组（不伪造历史）。
+  - 数据源：制造 `settle` 推 `(itemId, count, 生产秒)`、贸易四端点（`settleSale`/`deliveryOrder`/`deliveryBatchOrder`/`accelerateOrder`，龙门币 + 完成订单数）、building tick 前后 `favorPoint` 快照（浮点叶子必须 `get_f64`，否则日内 +gain 后报告退化成 0）；无 WAL 载荷改动、重放幂等。
+  - 验证：`tmp/s167/probe.mjs` **82 断言全绿**（8 实例：日内冻结、跨日结算、两日桶并存、4 天窗口滚动清理、官服档/空档不伪造、SIGKILL 不双计、stderr 空）；Lead 独立复跑 82/0；回归 s152（仅已知 medal 口径差 1 路径）、s157 38/0；build all-targets 0 warning、契约 310/348/309/348。
+  - 残留：离线跨多日只结算成 1 个桶（中间日空）；`favor.before` 取当日首次观测；官服档导入无 `dnExt` 历史 ⇒ 4 桶为空（不伪造）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

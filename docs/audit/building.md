@@ -5,11 +5,11 @@
 
 ## 摘要
 
-- 结论：**OK 53 / WEAK 12 / DEV 0 / BUG 0 / MISSING 2**（67 条全覆盖；第一百六十五切片把 `/building/getAssistReport` 的时间桶对齐官服（本地 04:00 日界 + 连续 0/-1/-2/-3 天）⇒ DEV→WEAK（结构已与官服一致，真实统计仍无源）；第一百五十四/一百五十五轮复核把 `/building/buildRoom`（MaxCount/capacity 早已实现）与 `/building/changeManufactureSolution`（`RequireRooms`/`RequireStages` 已校验）两行由 DEV 改判 OK ⇒ OK 51→53、DEV 3→1；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
+- 结论：**OK 54 / WEAK 11 / DEV 0 / BUG 0 / MISSING 2**（67 条全覆盖；第一百六十七切片把 `/building/getAssistReport` 的自身基建日聚合落地（制造数量/生产秒、贸易龙门币/订单数、副手信赖 4 天桶，官服受控实验定「日内冻结、04:00 结算」）⇒ WEAK→OK；第一百六十五切片把 `/building/getAssistReport` 的时间桶对齐官服（本地 04:00 日界 + 连续 0/-1/-2/-3 天）⇒ DEV→WEAK（结构已与官服一致）；第一百五十四/一百五十五轮复核把 `/building/buildRoom`（MaxCount/capacity 早已实现）与 `/building/changeManufactureSolution`（`RequireRooms`/`RequireStages` 已校验）两行由 DEV 改判 OK ⇒ OK 51→53、DEV 3→1；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
 - 总体判断：结算、排班、线索收发、留言板、主题/背景/语音、专精、购买无人机等主干语义与数据/参考实现一致；问题集中在**效率公式的硬编码、房间容量与配方解锁校验缺失、助战报告空壳、家具分解副产物缺失、跨玩家线索投递缺失**。
 - TOP 5 需要修：
   1. /building/assignChar（及 batchChangeWorkChar/useOnePresetQueue/sync 展示）——基础效率固定 +0.03/+0.05，应按「在岗人数 × 内容包 BasicSpeedBuff」；数据 Manufact/Trading=0.01、Hire/Meeting/Training/Power=0.05。
-  2. /building/getAssistReport——4 个空报告的时间桶与官服不符（旧 `now+[0,-1,-2,-4]` 天）；第一百六十五切片已修时间桶（本地 04:00 日界 + 连续 0/-1/-2/-3 天），自身基建 4 天日聚合仍未实现（数据在本账号，非好友数据）。
+  2. ~~/building/getAssistReport——4 个空报告~~ 第一百六十五切片修时间桶（本地 04:00 日界 + 连续 0/-1/-2/-3 天）、第一百六十七切片实现自身基建 4 天日聚合（制造数量/生产秒、贸易龙门币/订单数、副手信赖；官服受控实验证实日内冻结、04:00 结算）⇒ WEAK→OK。
   3. ~~/building/workshopDecomposition——未用 FurnitureData.ProcessedByProductPercentage/ProcessedByProductGroup~~ 第一百四十二切片已实现（官方 2.7.71 数据全 0/空 ⇒ 现网不产副产物，换包自动生效）。
   4. ~~/building/changeManufactureSolution——未校验 ManufactFormula.RequireRooms/RequireStages，任何配方可排产。~~（现已用 `RequireRooms`/`RequireStages` 校验，判定改 OK）
   5. ~~/building/buildRoom——未校验 Rooms[].MaxCount（同房型可无限建），且未把相位 OutputCapacity 写回 room.capacity。~~（`a16748d` 已实现，第一百五十四切片复核改 OK）
@@ -75,7 +75,7 @@
 | /building/gainIntimacy | BasicFavorPerDay=720 | intimacy.rs:39-42, 184+ | WEAK | 每次固定 +12（=720/60），不按实际在岗时长；参考同 |
 | /building/gainAllIntimacy | 在岗+助战信赖 | intimacy.rs:184-202、shard:18503-18517 | WEAK | normal/assist 正确，private_related 恒传 0；见 WEAK 说明 |
 | /building/gainAssistIntimacy | 助战信赖 | intimacy.rs:205-217 | OK | 只对 assist 列表加信赖 |
-| /building/getAssistReport | 官方 4 桶结构（本地 04:00 日界连续 0/-1/-2/-3 天） | crates/dtnext-shard/src/lib.rs:19486-19516 | WEAK | 第一百六十五切片：`ts` 对齐官服抓包（`tmp/off2/…/assistReport.json`，最新桶 = 本地 04:00 日界、依次 -86400），旧实现 `now+[0,-1,-2,-4]` 既非日界又跳过 -3 天已修；`manufacture/trading/favor` 保持空对象/空数组——真实统计来自好友助战聚合，单账号无来源，不伪造 |
+| /building/getAssistReport | 官方 4 桶（本地 04:00 日界连续 0/-1/-2/-3 天）+ 自身基建日聚合 | crates/dtnext-shard/src/lib.rs:19486-19516、20175-20504 | OK | 第一百六十七切片：`dnExt.building.assistReport` 两层（`cur` 当前日累计不下发、`days.<ts>` 已结算桶，`ts`=该游戏日结束的 04:00），跨 04:00 才结算，读端固定 4 桶、缺桶空对象不伪造；官服受控实验（授权账号）证实「日内冻结、04:00 结算」、`time=方案数×CostPoint`（3003: 18×4320=77760）；制造/贸易/信赖数据源全在自身存档；残留：离线跨多日只入 1 桶、`favor.before`=当日首次观测 |
 | /building/getThumbnailUrl | 参考 misc.ts:586-588 | server.rs:742、shard:18572-18578 | OK | 返回 url:[]，与参考和 CS 字段（string[]）一致 |
 | /building/upgradeSpecialization | TrainingData.Phases[].SpecSkillLvlLimit=1/2/3、TrainingBonusMax=3 | crates/dtnext-rules/src/specialization.rs:8-120 | OK | E2+技能 7 前置、上限=训练室等级、trainee state、扣时间推进 |
 | /building/completeUpgradeSpecialization | 同上 | specialization.rs 完成分支 | OK | 到期置完成并按训练室等级封顶 |
@@ -173,6 +173,10 @@
 - 修法：`get_assist_report_response` 改用 `local_day_boundary(now)`（与 checkin/open_server/credit_shop 同口径），4 桶取 `b` 起连续 -86400；`manufacture/trading/favor` 仍为空——真实统计来自好友助战聚合，单账号无来源，不伪造。
 - 残留（WEAK 原因，2026-11-12 跨玩家调研纠正）：该响应是**玩家自己基建最近 4 个游戏日的副手报告**（`BuildingDailyReport.cs`；`manufacture` 键是产出物品 id 如 2002/3003、`trading` 4001 龙门币、`favor` 是本账号 5 个副手的 `charInstId`+`favorChange`），数据全在本账号、单账号可完全还原——缺的是**日聚合点**而非数据源（制造产出/生产秒、贸易金条与订单数、副手信赖日增量 × 4 天环形桶，成本 M–L）。日聚合口径（`time` 是否含副产物/跨日归属、`order` 完成还是接单）需可控账号对照。
 
+- 实施状态（第一百六十七切片，2026-11-12，WEAK→OK）：`dnExt.building.assistReport` 两层结构 `{cur:{dayStart,manufacture,trading,favor}, days:{<ts>:{...}}}`——`cur` 是当前游戏日累计（不下发），跨 04:00 后首次写/读才结算成 `days[cur.dayStart+86400]`，窗口只留 `boundary(now)` 起 -3 天；读端固定 4 桶、缺桶返回空对象/空数组（不伪造）。
+- 官服受控实验（授权账号 `8c3d577f`，云端 lab 场景执行 + 每 20 分钟采样）：结算 11 份 3003 + 交付 1 单后 `getAssistReport` 响应**逐字节不变（1224B）** ⇒ 报告日内冻结、只在 04:00 结算（与实现一致）；`time=77760=18×4320`（已结算方案数 × `CostPoint`，除以有效速度）、`favor` 只列 `building.assist` 有效槽并 clamp 到 `FavorTable.maxFavor`（25570）。
+- 数据源全在自身存档：制造 `settle` 的 `(itemId,count,生产秒)`、贸易 `settleSale`/`deliveryOrder`/`deliveryBatchOrder`/`accelerateOrder`（龙门币 + 完成订单数）、building tick 前后 `favorPoint` 快照（浮点叶子用 `get_f64`）。探针 `tmp/s167/probe.mjs` 82 断言、回归 s152/s157 全绿。
+- 剩余偏差（不阻塞 OK）：离线跨多日只结算成 1 个桶（中间日空）；`favor.before` 取当日首次观测；官服档导入无 `dnExt` 历史 ⇒ 4 桶为空。
 ### MISSING-1/2 /building/sendClue、/building/sendClueAuto：跨玩家线索投递缺失
 - 现状：crates/dtnext-rules/src/clue.rs:14-19 注释明确「无社交/好友系统，sendClue 投本玩家 receiveStock」；sendClueAuto 同样自闭。
 - 后果：会客室社交闭环（送线索→对方收线索→信用/访客）不存在；客户端看得到线索在自己收件箱里增长。
