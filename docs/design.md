@@ -1742,6 +1742,15 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 这一片给刷新加门控：把「刷新后的版本号、刷新时刻、04:00 游戏日」写进 `dnExt.sync.refreshGate`，下次同步版本号吻合（门控写入自身 +1）、游戏日相同、距上次 ≤60s 就跳过。**正确性靠 `PlayerState::version()`**：任何真实写入都会 +1，所以「有变化」永远不会被跳过；重启后版本号归零必然重算一次；跨 04:00 由 day 失配兜住。门控对 live 与重放**同一套判定**，所以重放不再是线性开销。
 >
 > 结果：稳态 syncData 15ms → 2ms（p50 14.89 → 1.84ms），kill -9 重放启动 3.4s → 0.31s；rules 层命中门控 0.001ms，写入后仍 12.4ms（证明失效是即时的）。代价是纯时间窗类勋章最多晚 60s 生效——这是有意的上界，换取的是不再把 12ms 花在幂等空转上。
+> **第一百七十四切片（rlv2 4 路由审计 + 契约元数据：官方 wire 的兼容字段不是客户端字段）**
+>
+> 第一百七十二切片把 rlv2 开局链做出来时，`giveUpGame` 的无对局分支回 `result:1`——那是从「有/无对局」推断出来的形状。这一轮审计把官方真实客户端抓包翻出来对拍：僵尸态两条样本（474B / 212B）都是 `{result:"ok", modified.rlv2.current:{8 节 null}}`，而 2.7.71 的 `RoguelikeTopicGiveUpGameResponse` **只有基类 `PlayerDeltaResponse`、没有 result 字段**。结论是两条：无对局也回 `"ok"`（官方 wire 恒定，不看有没有对局），并且这个字段客户端根本不读、只是兼容占位。
+>
+> 同一轮把 `misc.md` 挂了几十轮的契约元数据缺口补掉：reslock 的 lockInventory/lockConsumable、templateTrap/setTrapSquad 在 `type-map.json` 里是 `null/plain`（与 `endpoints.json` 的 delta 矛盾），performanceStory 是 `None/Plain`（客户端请求类其实存在）。修法不是改启发式规则，而是走 `contracts/type-overrides.json` 的手工覆盖出口（每条必须带 evidence 说明启发式为何不命中），重新生成后 type-map 从 185 → 192 request+response、未匹配 155 → 147。`/performanceStory/startStory` 的 response 仍然保持 `null`：2.7.71 CS 树里只有 abstract `ExaminResponse`，没有具体响应类——**「没有类」时 null 才是对齐，「猜一个类」反而是污染**。
+>
+> QA17 又抓出一层：切片171 手工改过 `type-map.json` 的 12 条 `/user/*` 映射，但从没写进 overrides，于是本轮全量重生成把它们冲掉（4 条变 null、6 条 `fields=[]`、`checkIn`/`login` 字段错乱）。`type-map -Check` 是绿的——它只校验「工作区文件与当前生成器自洽」，不校验「与上一提交语义连续」。修法是给 OverrideDef 增加 `request_fields`/`response_fields`（类名解析不到字段时手工落字段，例如类在 `Torappu.UI.*` 子目录、或 HGSDK 与 Torappu 同名类并存），把 12 条按 HEAD 逐项持久化，再重生成；回归 diff 只剩 confidence（exact → manual-override）。**教训：生成物的手工修正必须落在生成器的输入里，不能只落在生成物里。**
+>
+> 新增 `docs/audit/rlv2.md` 逐条判定 4 条路由：3 OK / 1 WEAK。OK 的依据是两条抓包 golden（选分队 `r_0=rogue_2_band_22`+`dice=rogue_2_dice_5`+`maxLevel 11`；选招募组 tank/caster/sniper 三券）；WEAK 是对局中放弃缺官方 17KB 结算 pending（`state=PENDING` + `GAME_SETTLE` + `record.brief`）——那要等 `finishEvent`/`gameSettle` 才有结算数据可写，硬造会让客户端停在无法收尾的 PENDING 态。验证 `tmp/s176/probe.mjs` 51 断言（含无对局不写 WAL、错误请求不写档、kill -9 两轮重放），回归 s174 54/0、s175 19/0。
 > **第一百七十一切片（用户系统 wire 打磨：`/user/login` 独立 HGSDK 响应）**
 >
 > `/user/login` 原来复用 `/account/login` 的 `login_body`——那是 `Torappu.LoginResponse` 的账号形状（`secret/majorVersion`），而客户端该路由读 `HGSDK.LoginResponse` 的 `token`（必读）、`role`、`isAuthenticate`、`isMinor`、`needAuthenticate`、`isLatestUserAgreement`；登录成功后客户端拿不到 token，后续 `auth`/`syncData` 链断。根因是审计初期把两条路由的响应类当成同一个。

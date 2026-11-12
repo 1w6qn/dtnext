@@ -1,4 +1,4 @@
-# 已实现路由清单（310 条，按家族分组）
+# 已实现路由清单（314 条，按家族分组；其中 310 条已审计）
 
 来源：contracts/endpoints.json 中 state=implemented 的条目。
 
@@ -341,11 +341,18 @@
 - /invite/sendInvite
 - /invite/switchInviteAccept
 
-## retro (3)
+## retro (3) — 补审中（tmp/gapaudit/REPORT.md）
 
 - /retro/getRetroPassReward
 - /retro/getRetroTrailReward
 - /retro/unlockRetroBlock
+
+## rlv2 (4) — 已审：3 OK / 1 WEAK（见 [rlv2.md](rlv2.md)）
+
+- /rlv2/createGame
+- /rlv2/chooseInitialRelic
+- /rlv2/chooseInitialRecruitSet
+- /rlv2/giveUpGame
 
 ## recalRune (3)
 

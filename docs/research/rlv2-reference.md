@@ -302,6 +302,40 @@ B16 战斗失败不结算（中）：非 win 直接清 pending 回 WAIT_MOVE（:
 - gameSettle 的 scoreFactor/bp 换算、buff=1.1 是否为战令加成、accumulation 基数来源（12623/15717 明显是账号累计值样本）。
 - event_choices.json 的数据来源与更新方式（参考仓库人工维护；是否有官方客户端可提取的等价事件数据）。
 
+## 11. zone1 / finishEvent 取证结论（2026-11-13 两路调研，切片174 归档）
+
+> 来源：两路并行只读取证，明细表在 `tmp/rlv2/zone1-captures.md`（657 行，抓包挖掘）与 `tmp/rlv2/zone1-algorithm.md`（478 行，TS 算法通读）；本节只留实现 finishEvent 必须的事实与结论，tmp 目录不入库。
+
+**A. 官方抓包对地图键的结论（覆盖第三方数据）**
+
+- `map.zones` 的键就是字符串 `"1"`（zone 体 `{id:"zone_1",index:1,nodes,variation}`），254 份含地图的官方响应里键只出现 1..7/9/88，**没有 1000+**；`cursor.zone` 与 `trace.zone` 同样是 1、无 +999。
+- `docs` 早期引用的 LocalArknights `data/rlv2_zones.json`（1000 起、节点带 type）来源不明，与原始官方响应冲突时**以官方响应为准**。
+- 节点 index 是字符串 `"x*100+y"`（如 `"101"`）；zone 体只有 `{id,index,nodes,variation}` 四个字段（zone 上没有 type）。
+- 纵向边（同列相邻）必双向且带 `key:true`；跨列边只进下一列，但 **dy 不限**（TS 的 ±1 假设被官方样本推翻，例如斜跨列的 key 边）。
+
+**B. zone1 逐主题形状（有抓包的主题）**
+
+- `rogue_1`：6 列 13 节点，variation 固定 `variation_1`，另有固定补的 200/201/300 三节点（层尾 type=8）。
+- `rogue_2`：5 列 7 或 9 节点；9 节点局固定 variation 组合（`variation_5`+`variation_3`）、含多个 WISH 节点与 1 条跨列 key 斜边。
+- `rogue_3`：4 列 9/10 节点；x0 有两个起点、x3 有两个 zone_end；含 UNKNOWN(256) 节点与 `visibility` 迷雾字段。
+- `rogue_4`：sarkaz 固定列布局（zone1 无 zone_end）；`rogue_5`：硬编码 F1 节点表；`rogue_6`：GRID_ZONE 生成（zone 键 1000）。**4/5/6 无抓包** ⇒ 实现优先级最低、判定标未验证。
+
+**C. finishEvent 状态机（分主题）**
+
+- `rogue_1/2`：`player.state=WAIT_MOVE`、`pending=[]`；`cursor={zone:1,position:null}`、`trace=[]`（首条 trace 在 moveAndBattleStart 才写）。
+- `rogue_3`：`player.state=PENDING`、`pending=[{index:"e_6",type:"PREDICT",content:{predict:{}}}]`（e_7 同类），同时写 `module.totem.predictTotemId`/`vision`，并在 delta 的 `deleted.rlv2.current.module.chaos` 里删 `predict`；`confirmPredict({})` 后才 WAIT_MOVE。
+- 提前 finishEvent（`state=INIT` 且队首 pending 是 `GAME_INIT_MODE_RELIC`）：只消费该事件、发 2 枚藏品、state 仍 INIT、不生成地图、不报错；pending 的 index 不重排。
+- 响应节只含变化节（如 `[player,record,map,buff]` 或 `[player,record,inventory,map]`），不是固定全集。
+
+**D. 确定性缺口（实现时必须处理）**
+
+- TS 只有「种子模式/自定义种子」局是键控随机；普通局 `_gameSeed` 只在内存、`seedRandom` 回落系统 `random()`，重启后不可复现；`rogue_6` 全用 `random()`。
+- Rust 侧必须把 run seed 持久化到 `dnExt`（或等效服务端字段），或把生成出的 zone 节点整体放进 WAL 操作载荷，否则 kill -9 重放会得到另一张地图。
+
+**E. 抓包仍无法确定**
+
+- 节点类型权重与逐主题追加权重（TS 硬编码，无可对拍样本集）；边规则的全部例外（trail/glade 起点、重复边、cycle）；variation 生成公式（9 节点局为何固定那对 variation）；vision 数值公式；rogue_4/5/6 的完整 zone 形状。
+
 ## 附录：参考索引
 
 - wiring：D:/develop/ref/opendoctoratepy-ex-public/server/app.py:464-527

@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：314 条 `implemented` 路由的语义比对（其中 308 条已审计；第一百七十二切片新增的 4 条 `/rlv2` 见第五节）（不新增端点、不改契约形状，只对齐行为）。
+> 范围：314 条 `implemented` 路由的语义比对（其中 **312 行 / 按路径去重 310 条**已审计；剩余 4 条见第五节）（不新增端点、不改契约形状，只对齐行为）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md`，路由清单见 `roster.md`。
 
@@ -16,9 +16,10 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **196** | **98** | **1** | **0** | **13** |
+| rlv2（集成战略开局链 4 条） | 4 | 3 | 1 | 0 | 0 | 0 |
+| **合计** | **312** | **199** | **99** | **1** | **0** | **13** |
 
-（308 含 4 条跨模块重复判定；另有第一百七十二切片新增的 4 条 `/rlv2` 路由未审计，见第五节。）
+（312 行含 4 条跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 重复计数）；按路径去重后已审计 310 条，剩余 4 条见第五节。）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -910,16 +911,25 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 实现：`dnExt.sync.refreshGate {v,ts,day}` 记「刷新后版本号 / 时刻 / 04:00 游戏日」，下次同步版本号吻合（门控写入自身 +1）、同日、≤60s 就跳过；`PlayerState::version()` 在任何真实写入时 +1，因此状态变化必然重算；重启版本归零必然重算一次；live 与重放共用同一门控。
 - 数据（真实官服档 release，N=150）：syncData p50 14.89→1.84ms、mean 15.41→2.91ms；gzip p50 13.01→0.53ms；kill -9 重放启动 3,404→306ms；冷启动 157→162ms（噪声内）；其余端点无变化。
 - 验证：`tmp/s175/probe.mjs` 19 断言（重复同步字节稳定、真实写入后失效并再稳定、重放后首响应与死前逐字节相同、跨 04:00 只变 status/mission/shop 且再稳定、无 ERROR）；回归 `tmp/s174/probe.mjs` 54/0、`tmp/qa16/probe_rev.mjs` 32/0；build all-targets 与 release 0 warning、契约 315/348/311/348。
+## 四之九十三、第一百七十四切片：rlv2 4 路由补审 + 契约元数据缺口修复
+
+- 范围：补审第一百七十二切片新建的 4 条 `/rlv2/*`（createGame / chooseInitialRelic / chooseInitialRecruitSet / giveUpGame），新增 `docs/audit/rlv2.md`；同时修掉 `misc.md` 挂账的契约元数据缺口。审计面 308 → **312 行 = 199 OK / 99 WEAK / 1 DEV / 0 BUG / 13 MISSING**（按路径去重已审 310 条 / implemented 314 条）。
+- 判定：4 条 **3 OK / 1 WEAK**。OK 三条以官方真实客户端抓包为 golden 逐值对拍（createGame `_response92` 的八节形状/pending 链/属性初值；chooseInitialRelic `_response94` 的 `r_0=rogue_2_band_22`+`dice=rogue_2_dice_5`+`maxLevel 11`；chooseInitialRecruitSet `_response96` 的 tank/caster/sniper 三券与 `GAME_INIT_RECRUIT.tickets` 回写）。WEAK = giveUpGame 对局中放弃只清空八节，缺官方 `_response262`（17,636B）的 `state=PENDING` + `GAME_SETTLE` pending + `record.brief`（依赖 `finishEvent`/`gameSettle`）。
+- 代码/契约修正：`GiveUpOutcome::NoRun` 由 `result:1` 改字符串 `"ok"`（官方 474B/212B 两条僵尸态样本都是 `result:"ok"`；CS `RoguelikeTopicGiveUpGameResponse` 无自有字段）；`/rlv2/giveUpGame` 的 `result.source` client → compat；`contracts/type-overrides.json` 14 → 30 条（reslock lockInventory/lockConsumable、templateTrap/setTrapSquad、performanceStory/startStory 仅 request；另按 QA17 回归把切片171 的 12 条 `/user/*` 字段持久化），`tools/type-map-gen` 支持显式 `request_fields`/`response_fields`，重生成 type-map（185→192 both、155→147 unmatched、30 overrides）与 generated.rs；`/performanceStory/startStory` 响应保持 null（CS 树只有 abstract `ExaminResponse`）。**QA17 复核发现的回归**：切片171 手工改 type-map 未持久化，全量重生成会冲掉 12 条 `/user/*`；`-Check` 绿只说明自洽，不说明语义连续。
+- 顺带发现（去重对账）：除 rlv2 4 条外，`/char/changeMarkStar` 与 `/retro/` 3 条也从未审计——已派补审（报告 `tmp/gapaudit/REPORT.md`），结果并入下一节，第五节据此改写。
+- 验证：`tmp/s176/probe.mjs` 51 断言（无对局放弃回 `"ok"` 且不写 WAL/不改档、对局中放弃八节 null、重复幂等、未知主题/难度/模式 400 不写档、开局链形状、rogue_6 推送与模块、kill -9 两轮重放）；回归 s174 54/0、s175 19/0；`type-map.ps1 -Check` 与 `contract.ps1 -Check` up to date（315/348/311/348）；build all-targets 与 release 0 warning。
+
 ## 五、未覆盖路由
 
-**未覆盖：4 条（`/rlv2` 第一百七十二切片新实现，待审）。**
+**未覆盖（按实现路径去重）：4 条 —— `/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}`。**
 
+`/rlv2` 4 条已由第一百七十四切片补审（3 OK / 1 WEAK，[rlv2.md](rlv2.md)）；上述 4 条的补审报告为 `tmp/gapaudit/REPORT.md`（retro 3 + changeMarkStar），并入审计文档后本节清空。
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG 已修）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
 
-`/rlv2/createGame`、`chooseInitialRelic`、`chooseInitialRecruitSet`、`giveUpGame` 是第一百七十二切片新增的 implemented 路由（第 5 条 `finishEvent` 仍 planned），尚无逐条审计判定。
+`finishEvent` 仍为 `planned`（不在 implemented 口径内），取证已完成（`tmp/rlv2/zone1-captures.md`、`tmp/rlv2/zone1-algorithm.md`），待实现后纳入审计。
 
-剩余动作只有 `misc.md` 记录的契约元数据缺口（`type-map.json` 的 reslock/templateTrap/performanceStory 条目与 `endpoints.json` 不一致，运行时不受影响）与 reslock consumable 的 ts 语义待样本。
+剩余动作：上述 4 条补审；reslock consumable 的 ts 语义待官服样本；契约元数据缺口已在第一百七十四切片修复（`contracts/type-overrides.json` 4 条 overrides + 重生成）。
 ## 六、审计纪律与已知局限
 
 - 只读：审计不改代码/契约/数据；内容包探针跑完即删（见各文件末尾）。

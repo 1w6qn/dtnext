@@ -16,11 +16,11 @@
 | admin | 2 | 0 | 2 | 0 | 0 | 0 | ODPY 管理端别名，无官方游戏客户端调用面；恒 `{status:0,result:0}` |
 | **合计** | **9** | **4** | **5** | **0** | **0** | **0** | 无 BUG；reslock 是唯一有真实游戏语义的新增面，核心链路 OK |
 
-一句话结论：9 条全部路径可达且无崩溃/必然错误；需要后续动作的只有 reslock consumable 的 ts/实例语义补样本、survey 的 url 数据源、以及契约元数据缺口（非运行时缺陷）。
+一句话结论：9 条全部路径可达且无崩溃/必然错误；需要后续动作的只有 reslock consumable 的 ts/实例语义补样本与 survey 的 url 数据源。**契约元数据缺口已在第一百七十四切片修复**（`contracts/type-overrides.json` 4 条手工映射 + 重生成，见文末「修后状态」）。
 
 TOP 修复/遗留（路径 + 一句修法）：
 
-1. `contracts/type-map.json`：`/reslock/lockInventory`、`/reslock/lockConsumable` 的 request/response 为 null、envelope 误为 plain（unlock* 同类是全量 delta），与 `endpoints.json` 的 delta 不一致 → 补齐条目；`/templateTrap/setTrapSquad`、`/performanceStory/startStory` 同理（None/Plain，但客户端请求类存在）。
+1. ~~`contracts/type-map.json`：`/reslock/lockInventory`、`/reslock/lockConsumable` 的 request/response 为 null、envelope 误为 plain（unlock* 同类是全量 delta），与 `endpoints.json` 的 delta 不一致~~ → **已修（第一百七十四切片）**：`contracts/type-overrides.json` 新增 4 条手工映射（reslock lockInventory/lockConsumable、templateTrap/setTrapSquad、performanceStory/startStory 仅 request），重生成后 348 paths / 188 both / 151 unmatched / 18 overrides；`/performanceStory/startStory` 的 response 保持 null 是正确口径（2.7.71 CS 树只有 abstract `ExaminResponse`，不存在具体响应类）。
 2. reslock 被拒请求仍写 WAL（先写后校验）：4 次 400 → `wal-0.log` 33→449B，重启重放 4 条 warn skip；不影响状态，但垃圾记录会累积（与第一百一十五切片「被拒助战留 WAL」同模式）。
 3. `/reslock/unlockConsumable` 缺失实例时按 `reslock.ts` 重建：官方无 reslock 容器样本，ts 语义待真机/官服样本核对。
 4. `/survey/startSurvey` 恒 `{}`：若后续播种 `TYPE_SURVEY` 调查邮件，客户端会用空 url 打开 MiniWeb → 邮件播种侧禁用调查邮件，或返回可打开的占位地址。
@@ -72,7 +72,7 @@ TOP 修复/遗留（路径 + 一句修法）：
 - `reslock.rs:85-101` 读/整分区写（缺失补 `{inventory:{},consumable:{}}`）；`:254-274` `apply_reslock` 在线与 WAL 重放共用；服务端不校验 classifyType（容器由客户端选端点决定），只校验资格/余额/存在性/计数>0。
 - WAL：reslock worker `lib.rs:6039-6060` **先** `log_record(OP_RESLOCK=96，persist.rs:951)` 后 apply；replay `lib.rs:15040-15075` 失败 `warn!("...replay reslock failed; skipping...")`。template worker `lib.rs:6582-6627`、perf worker `lib.rs:6630-6649` 则是先改 state、changed 才 `log_record`（op=127/128，persist.rs:1036/1038），replay `:16089-16129`。
 - `performance_story.rs:23-58` 的 `root_record("display_meta_table","clz_Torappu_DisplayMetaData").list("StoryVariantData")` Key/Value 读法与 schema `dict__string__clz_Torappu_StoryVariantData` 匹配；`:61-91` 未登记/空 id 400，`unlock` 非 object 时重建。
-- 契约元数据缺口：`contracts/type-map.json` 的 reslock lockInventory/lockConsumable 为 `request:null / response:null / envelope:plain`（unlock* 两条才是全量 delta）；templateTrap、performanceStory 为 None/Plain（但客户端请求类存在）；admin/getVersion 无 `AdminVersionResponse` 字段定义。对应生成物 `generated.rs` TypeMapping `:1637/:1638/:1742/:1620/:1451`，而 `endpoints.json` 的 Endpoint envelope=delta —— 运行时以 endpoints 为准（探针响应确为 delta），属文档/生成元数据不一致。
+- 契约元数据缺口（**已修，第一百七十四切片**）：原 `contracts/type-map.json` 的 reslock lockInventory/lockConsumable 为 `request:null / response:null / envelope:plain`（unlock* 两条才是全量 delta）；templateTrap、performanceStory 为 None/Plain（但客户端请求类存在）；admin/getVersion 无 `AdminVersionResponse` 字段定义（该条保留：官方客户端没有此类，admin 是运维面自定义版本，不改）。修法：`contracts/type-overrides.json` 4 条带 evidence 的手工映射 + `scripts/type-map.ps1` 重生成；`generated.rs` 头部统计随之变为 188 request+response / 151 unmatched。
 - 客户端日志：dtnext tracing 写 stdout（stderr 为空），审计断言口径用「stdout/stderr 无 WARN/ERROR」。
 
 ### 本轮审计（第一百三十三切片（原计划 132A））
@@ -157,6 +157,17 @@ TOP 修复/遗留（路径 + 一句修法）：
 - R3 `lockConsumable` 的 ts 取实例原 ts、`unlockConsumable` 缺失实例按 `reslock.ts` 重建：与客户端 `PlayerConsumableItem.ts` 的语义（获取/过期时间？）未验证。
 - R4 survey 无数据源且响应缺 url；当前 mails seeds=0 ⇒ 不可达；若后续播种 `TYPE_SURVEY` 邮件会打开空 MiniWeb。
 - R5 admin 2 条无官方客户端调用面、返回常量；若用于运维需自定义协议。
-- R6 契约元数据缺口未修（本任务只允许改文档：`docs/audit/misc.md` 与 `docs/audit/roster.md`）。
+- R6 ~~契约元数据缺口未修~~ → **已修（第一百七十四切片）**，见文末「修后状态」。
 - R7 未跑真机：wire 结论来自 2.7.71 反编译类与独立探针；reslock 按钮/仓库 UI 的真实交互未在客户端验证。
 - R8 templateTrap 不建 domain：仅当活动/玩法配置写入 domain 后才可用（真实档仅 `act32side`）；本仓无播种逻辑，与参考实现一致，新活动需补。
+
+## 修后状态（第一百七十四切片）
+
+- `contracts/type-overrides.json` 由 14 条增至 **30 条**，新增：
+  - `/reslock/lockInventory` → `ItemRepoReslockInventoryRequest` / `ItemRepoReslockInventoryResponse`（envelope=delta，响应基类 `PlayerDeltaResponse`）；
+  - `/reslock/lockConsumable` → `ItemRepoReslockConsumableRequest` / `ItemRepoReslockConsumableResponse`（envelope=delta）；
+  - `/templateTrap/setTrapSquad` → `SetTemplateTrapRequest` / `SetTemplateTrapResponse`（envelope=delta），并显式列出 `trapDomainId/trapSquad` 字段（类在 `Torappu.UI.TemplateTrap/` 子目录，生成器只解析根协议类字段，类名对了但字段为空）；
+  - `/performanceStory/startStory` → 仅 request `PerformanceStoryRequest`（response 保持 null；2.7.71 CS 树没有具体响应类）；
+  - 12 条 `/user/*`（login/register/sendSmsCode/changePassword/changePhone/changePhoneCheck/checkIdCard/authenticateUserIdentity/loginBySmsCode/updateAgreement/v1/guestLogin/checkIn）：切片171 手工对齐的字段没有持久化，重生成时被冲掉（QA17 MF-2）；给 `tools/type-map-gen` 的 OverrideDef 增加 `request_fields`/`response_fields` 后按 HEAD 逐项持久化，重生成后与 HEAD 语义 diff 只剩 confidence（exact→manual-override）。
+- 重新生成：`scripts/type-map.ps1` → 348 paths / 192 request+response / 6 request_only / 147 unmatched / 30 manual overrides（`-Check` up to date）；`scripts/contract.ps1` → 315 endpoints / 348 service codes / 311 covered / 348 type mappings。
+- 未修（非缺陷）：`admin/getVersion` 仍无客户端类（运维面自定义响应，不映射）。
