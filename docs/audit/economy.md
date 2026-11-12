@@ -147,20 +147,22 @@ TOP 10 需要修的问题（按严重度）：
 - 验证（第一百五十二切片）：官服档首同步 shop 分区逐字节一致（HS.info 31 / SOCIAL.info 3 / progressInfo 保留），全分区 diff 55→4（余 4 条纯时间驱动）；真实档 1.json 导入保留 LS 14 / HS 34 / ES 22 / CLASSIC 8；跨月列表端点清 LS.info、当月 AAA90 归零、旧 key 保留、syncData 只读、首次列表响应 delta 带轮转改动；`tmp/s152/verify.mjs` 40 断言（含列表端点轮转后 SIGKILL 由 WAL op=212 `OP_SHOP_REFRESH_MONTHLY` 重放补回、二次同步幂等）。已知缺口：轮转不推进 `LS.curShopId/curGroupId`（服务端列表体仍来自 `data/shop` 静态夹具，推进编号但不换 goodList 会更不一致；当期商品数据源到位后再补，见 shop-monthly-rotation-notes §4.1）。
 - 剩余（记为 WEAK/无数据源，不发明语义）：HS 寻访/加急/模组数据块的 `info.count` 归零缺商品级数据（目前只按 progress key 月份后缀）；CLASSIC 中坚寻访凭证 ladder key 无当月编号规律；HS 合同/信物/T4 随常驻池轮换、ES 信物批次、REP 批次无数据源；`getGoodPurchaseState` 不触发轮转（该端点无 now，正常客户端先 syncData）。
 
-### B2（BUG）：/templateShop/getGoodList 补币写档
+### B2（BUG，**已修**，见下文「B2（已修）」；勿据此再开任务）：/templateShop/getGoodList 补币写档
 - 证据：\`template_shop.rs:72\` 注释"商品列表：归一配置 + allPriceDict + nextSyncTime，必要时补足商店币"；
   \`:91-101\` 若商店有 \`price.id\` 且 \`coin < shop_purchase_power(shop)\` 则 \`coin=total; write_coin(...); changed=true\`，\`:114-115\` 落档。
 - 复现：任意活动模板商店 \`getGoodList\` 后 \`tshop.<shopId>.coin\` 被抬到"买光全店"总额 —— 读端点发币。
 - 修法：删除补币分支；如需展示"买全店需多少币"，放到响应 \`allPriceDict[].maxPrice\`（已实现）即可，不改存档。
   参考实现这么做是为了让客户端不卡余额提示，属"参考实现简化"，不能照抄。
 
-### B3（BUG）：首充双倍按 ×2 计算，忽略 doubleCount 数值（/shop/buyCashGood、/pay/confirmOrder 发货）
+### B3（BUG，**已修**，见下文「B3（已修 + 口径裁决）」；勿据此再开任务）：首充双倍按 ×2 计算，忽略 doubleCount 数值（/shop/buyCashGood、/pay/confirmOrder 发货）
 - 证据：\`shop_buy.rs:636-644\`：\`first_purchase && double_count > 0 → diamonds*2+plus\`；\`data/shop/CashGoodList.json\`：
   CS_1 \`{price:6,diamondNum:1,doubleCount:3}\`、CS_2 \`{30,6,12}\`、CS_3 \`{98,20,40}\`、CS_6 \`{520,99999,99999,"给你们的小礼物"}\`。
   → CS_1 少发 1（3 vs 2）；CS_6 若在售则多发 99999；CS_2/3/4/5 恰好 2×所以看不出问题。
 - 修法：直接以 \`doubleCount\` 作为首购总量（\`amount = doubleCount\`，不叠加 plusNum；**本文末「2026-11 第二轮」已用 PRTS 源石交易所原文证实「doubleCount 即首充到手总量」**）、\`doubleCount<=0\` 时 \`diamondNum+plus\`，
   并在加载期断言 \`doubleCount ∈ {0, diamondNum*2}\`、剔除"测试礼包"（CS_6 这类 \`diamondNum>1000\` 的条目）。
   参考实现 \`misc.ts:269-274\` 同样只把 doubleCount 当布尔，属参考实现简化，不能作为口径。
+
+- 状态（第一百五十九切片复核）：`56a6612` + `8a39bc8` 已修；独立探针 `tmp/s159/probe.mjs` 118/0（首购 CS_1=3、CS_2=12、CS_3=40，`doubleCount<=0` 回退，异常礼包双入口拒绝，pay/直购共用首购账本，kill -9 不双发）。本节保留为问题描述。
 
 ### D1（DEV，第一百零三切片已修）：信用商店不每日轮换
 - 证据：\`shop.rs:265-270\` 直接 clone \`SocialGoodList.json\`；文件内 10 条 goodId 前缀 \`SOCIAL20211106_\`（2021-11-06 生成），

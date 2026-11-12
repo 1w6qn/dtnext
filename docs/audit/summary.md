@@ -402,7 +402,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 审计面：mission 族遗留 3（`status.lastOnlineTs` 不更新）；遗留 1（ACTIVITY 桶不播种）复核为**误判**并结案。
 - 证据：`D:/develop/dts-perf-base-r2/lua/server/rules/user/status.lua` 的 `refreshTime` 同一事务写 `lastRefreshTs`/`lastOnlineTs`；真实官服档两字段相等 `1786248546`；参考实现 `timerefresh.lua:155-205` 用 `lastOnlineTs` 做 60s 节流。ACTIVITY 桶在真实存档为 0 条（DAILY 29/WEEKLY 32/GUIDE 72/MAIN 82/SUB 262），活动任务由活动路由按需写入。
-- 修法：`mission.rs` 的 `reset_periodic` 在 `last != now` 分支里与 `lastRefreshTs` 同事务写 `lastOnlineTs`。
+- 修法：`mission.rs` 的 `reset_periodic` 在 `last != now` 分支里与 `lastRefreshTs` 同事务写 `lastOnlineTs`。**（第一百五十七切片按官服证据改判：只在登录/新会话时写 `lastOnlineTs`、只在跨天时写 `lastRefreshTs`，见四之七十七）**
 - 验证：18 项断言（首同步同写、二次同步稳定、换冻结时间重启推进、kill -9 持久、stderr 0 字节）。
 - 计数：mission 面仍 `8/0/0/0/0`；总览合计 **145/82/24/10/14 = 275**（不变）。
 
@@ -782,6 +782,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 覆盖：引擎模板 99 → **101**、覆盖 1528 → **1530 枚（91.1%）**、未支持 151 → **149 枚 / 73 模板**。
 - 验证：`tmp/s156/probe.mjs` **21 PASS / 0 FAIL** —— 真实档（无 SANDBOX_V3 档）不新增两枚（唯一新增是时间驱动 `medal_player_joingame_07`）；pending 半程更新既有条目 `[[7,20]]`/`[[1200,3000]]` 不点亮；pending 超阈值 `[[25,20]]`/`[[3300,3000]]` 点亮；complete 取 50/4000 下限并点亮；0 进度/无关成就不建档；既有 `fts>0` 冻结；二次同步幂等；kill -9 后条目逐字节一致。
 
+## 四之七十七、第一百五十七切片（syncData 会话语义：三个时间戳只在登录时推进）
+
+- 性质：非审计切片（无路由判定变化），修的是「首同步/每次同步响应永不重复」的会话语义；审计计数不变 **179/94/14/8/13**。
+- 观察（用户要求）：本机真实档每 1s 连续 8 分钟 476 次 syncData，每次固定变 3 个叶子（`status.lastRefreshTs`、`status.lastOnlineTs`、`pushFlags.status`），响应字节数恒 1,312,399B；官服同一账号 10s 间隔 36 次用户对象**零变化**（`avgChangedLeaves=0`、`avgBytes=971,918`、`avgMs=279.7`）。
+- 官服语义（两份跨会话抓档）：`lastOnlineTs == pushFlags.status == 登录时刻`（1794419570→1794444213）；`lastRefreshTs` 只在「跨天后首次登录」推进（1794344437→1794430811）。参考实现 `DoctoratePy/server/account.py:142-143/194-195` 是每请求写，本仓此前跟参考实现、与官服不一致。
+- 修法：`mission.rs::reset_periodic` 只在 `day_due` 推 `lastRefreshTs`；`lastOnlineTs`/`pushFlags.status` 只在「新会话」（`lastOnlineTs<=0 || now-lastOnlineTs>=60`）写；shard live 与 `OP_SYNC_DATA` 重放删掉无条件置位（共用同一判定），删 state 未用 setter。
+- 效果：真实档连续同步的用户对象与除顶层 `ts` 外响应体逐字节相同（顶层 `ts` 每请求都变，官服亦然）；官服档冻结导入首同步全分区 diff **4→1**（仅已知 `medal_player_joingame` 口径差）、dirty 分区 **3→1**；`tmp/s152/probe.mjs` 1 路径、`verify.mjs` 40/40、`verify-tower.mjs` 18/18 全绿。
+- 验证：`tmp/s157probe/probe.mjs` **38 PASS / 0 FAIL**（同会话幂等 / 10s-61s 阈值 / 跨天只推锚并重建 DAILY / kill -9 重放不推进 / 官服档冻结导入三字段不变且除 medal 外逐路径一致 / 真实时钟新会话推进且二次同步幂等）。
+- 取舍/未验证：服务端无登录事件，用 60s 间隔近似新会话（证据区间 10s~15h）；崩溃后 60s 内重连少写一次 `lastOnlineTs`（只影响名片展示时刻）；官服跨 04:00 的连续同步时序未直接观察。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

@@ -2401,6 +2401,13 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 版本陷阱：同名成就 id 在 V2/V3 含义不同（V2 `achieve_3_26` 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」），不能拿 V2 抓包当 V3 oracle。
   - 验证：`tmp/s156/probe.mjs` 21 断言全绿（真实档不新增两枚、pending 半程不点亮、超阈值点亮、complete 取 50/4000、0 进度不建档、`fts>0` 冻结、二次同步幂等、kill -9 逐字节一致）。
 
+- 第一百五十七切片：syncData 会话语义对齐官服（用户要求「在时间尺度上观察每次同步的变化」→「对比官服」）。
+  - 观察结论（本机真实档 seed、真实时钟、1 次/秒 × 8 分钟共 476 样本）：本仓每次 syncData 都把 `status.lastRefreshTs`、`status.lastOnlineTs`、`pushFlags.status` 推进到当前时刻，响应字节数恒定 1,312,399B 但内容每次变 3 个叶子（`every-sync`）。
+  - 官服对照（checkin 云端 zhu1w6qn 账号、10s 间隔 × 36 次）：用户对象**完全不变**（`avgChangedLeaves=0`、`distinctChangedPaths=0`、avgBytes 971,918B、avgMs 279.7ms）；跨会话抓档显示 `lastOnlineTs == pushFlags.status == 本次登录时刻`（1794419570→1794444213）、`lastRefreshTs` 只在「跨天后首次登录」推进（1794344437→1794430811）⇒ 官服只在登录时写这三个字段。
+  - 修法：`reset_periodic` 只在 `day_due` 时推进 `lastRefreshTs`；新会话判定 `lastOnlineTs<=0 || now-lastOnlineTs>=60` 才写 `lastOnlineTs` + `pushFlags.status`；删除 shard live 路径的每请求 `set_push_flags_status`、`OP_SYNC_DATA` 重放不再无条件置位、删掉 state 里已无调用方的 setter（判定与 live 共用同一个 `reset_periodic`）。参考实现 `DoctoratePy/server/account.py:142-143/194-195` 是每请求写，本仓此前跟参考实现、与官服不一致。
+  - 效果：真实档连续 5 次同步的**用户对象**与除顶层 `ts` 外的响应体逐字节相同（`playerDataDelta` 恒空）；官服档冻结导入（`frozen_time=1794419578`）首同步全分区 diff 由 4 路径降到 **1**（只剩已知的 `medal_player_joingame` 口径差）、dirty 分区 3→1；`tmp/s152/probe.mjs` 官服对拍仍 total diff 1 / dirty 1/60，`verify.mjs` 40 + `verify-tower.mjs` 18 全绿。
+  - 验证：`tmp/s157probe/probe.mjs` 38 断言全绿（同会话 5 次用户对象/响应体除 `ts` 外逐字节相同、10s 不写/61s 写、跨天只推 `lastRefreshTs` 且重建 DAILY、kill -9 重放不推进、官服档冻结导入三字段不变且除 medal 外逐路径一致、真实时钟新会话三字段同步推进且二次同步幂等）。
+  - 取舍：服务端看不到客户端登录事件，用「距上次在线 ≥60s」近似新会话（官服 10s 连续同步不写、隔夜重登必写，阈值证据区间 10s~15h）；崩溃后 60s 内快速重连会少一次 `lastOnlineTs` 写入，只影响社交名片/战斗 key 的展示时刻，不产生错误状态。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

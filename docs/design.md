@@ -1728,6 +1728,11 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 >
 > 最大的坑是**成就 id 按版本解释**：同名 `achieve_3_26` 在 V2 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」，拿 V2 抓包当 V3 oracle 会直接算错。验证 21 断言：真实档不新增两枚、半程更新既有条目、超阈值点亮、complete 取阈值、0 进度不建档、`fts>0` 冻结、二次同步幂等、kill -9 逐字节一致。
 
+> **第一百五十七切片（syncData 会话语义：`lastOnlineTs`/`lastRefreshTs`/`pushFlags.status` 只在登录时推进）**
+>
+> 用户先要求「在时间尺度上观察每次同步的变化」，本机 1s 间隔 476 次样本显示每次同步都改 3 个叶子（`status.lastRefreshTs`、`status.lastOnlineTs`、`pushFlags.status`，`kindCount{"every-sync":3}`，响应恒 1,312,399B）；随后要求「对比官服」，用 checkin 云端账号 10s 间隔抓 36 次 syncData，官服用户对象**零变化**（`avgChangedLeaves=0`、`avgBytes=971,918`、`avgMs=279.7`）。跨会话两份官服档给出语义：`lastOnlineTs == pushFlags.status == 登录时刻`（1794419570 → 1794444213），`lastRefreshTs` 只在跨天后首次登录推进（1794344437 → 1794430811）；参考实现 `DoctoratePy/server/account.py:142-143/194-195` 每请求都写，本仓此前跟参考实现、与官服不一致。
+>
+> 修法：`mission.rs::reset_periodic` 只在 `day_due` 推进 `lastRefreshTs`；`lastOnlineTs`/`pushFlags.status` 只在「新会话」写（`lastOnlineTs<=0 || now-lastOnlineTs>=60`，常量 `SESSION_GAP_SECONDS`）；shard live 路径不再每请求 `set_push_flags_status`、`OP_SYNC_DATA` 重放不再单独置位（重放走同一个 `reset_periodic`），并删掉 state 里已无调用方的 setter。效果：真实档连续同步响应逐字节相同；官服档冻结导入首同步全分区 diff 4→1、dirty 分区 3→1；`tmp/s157probe/probe.mjs` 38 断言（同会话幂等 / 10s-61s 阈值 / 跨天只推锚 / kill -9 不推进 / 官服档除 medal 外逐路径一致）。取舍：服务端无登录事件，用 60s 间隔近似「新会话」，崩溃后 60s 内重连会少写一次（只影响名片展示时刻）。
 > **第一百五十一切片（官服存档对拍修正勋章口径：家具集齐主题数、标志物/自走车退出回算、Sbv3 base 不回退 summary）
 >
 > 这一轮换掉了 oracle：前几轮用「真实档零差异」验证，但真实档上相关勋章多为 `fts>0`，引擎直接跳过回算，错误口径完全被冻结掩盖；参考存档的数值又不具备 oracle 资格。用户授权的 checkin 云端账号抓到官服真实存档（971,634B、medal 1204 枚、48 枚已达成）后，验证方式变成「把官服档 seed 进来 → 删掉 `medal` 分区 → 让引擎重算 → 与官服逐枚对比」，5 枚「官服未达成而本仓点亮」的确定性误达成一次暴露。

@@ -106,3 +106,18 @@
 1. HS 寻访/加急/模组数据块的 `info.count` 归零缺商品级数据（目前只按 progress key 月份后缀）；CLASSIC 中坚凭证 ladder key 无当月编号规律。
 2. tower 旧档若带本仓旧「剩余额度」形状的 `items`（60/24）会被读成已入库满额，至多等到下一个奖励周期（每月 16 日 04:00）；官服/真实档导入不受影响。
 3. 赛季结束后的 `termTs/cur` 行为、`items` 中间值、mid-cycle 开头窗口无官服样本。
+## 六、同步会话语义（第一百五十七切片）
+
+官服观察（checkin 云端 zhu1w6qn / uid 230847132，`/root/probe/observe.cjs`，10s 间隔 × 36 次成功）与跨会话抓档得出：
+
+| 字段 | 官服行为 | 本仓修前 | 证据 |
+| --- | --- | --- | --- |
+| `status.lastOnlineTs` | 只在登录/新会话时推进，等于本次登录时刻 | 每次同步都写 now | 36 次连续同步 `avgChangedLeaves=0`；两份抓档 1794419570→1794444213 |
+| `pushFlags.status` | 与 `lastOnlineTs` 恒相等，一起在登录时写 | 每次同步都写 now（旧注释称「客户端战斗加密 key」） | 同上两份抓档两值逐份相等 |
+| `status.lastRefreshTs` | 只在「跨天后首次登录」推进（游戏日 04:00 边界） | 每次同步都写 now | 1794344437（11-11 05:00 档）→1794430811（11-12 05:00 档） |
+
+参考实现 `DoctoratePy/server/account.py:142-143`（syncData）与 `:194-195`（syncStatus）每个请求写两个时间戳，`LocalArknights account.java:259/358` 在登录处写 `lastOnlineTs`——前者是参考实现口径，后者与官服一致。本仓第一百一十四切片跟了参考实现。
+
+修法见 `docs/audit/mission.md` 细节 28：`reset_periodic` 只在 `day_due` 推 `lastRefreshTs`；`lastOnlineTs`/`pushFlags.status` 只在 `lastOnlineTs<=0 || now-lastOnlineTs>=60` 时写（`SESSION_GAP_SECONDS`）。60s 是推断（官服证据区间 10s~15h），服务端没有登录事件可挂。
+
+验证：本机真实档 476 样本逐次 3 叶子不重复、修后同会话 5 次用户对象与除顶层 `ts` 外响应体逐字节相同；官服档冻结导入首同步全分区 diff **4→1**（仅 `medal_player_joingame` 已知口径差）、dirty 分区 **3→1**；`tmp/s157probe/probe.mjs` 38 断言。
