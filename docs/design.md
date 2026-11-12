@@ -1233,18 +1233,19 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 第五十四切片补上邮件 5 个服务码（mail **5/5**、服务码覆盖 125 → **130/348**）：
 > `/mail/getMetaInfoList`（plain envelope：客户端响应类没有 PlayerDeltaResponse 基类，响应体手拼 `{"result":[MailMetaInfo]}`）、
 > `/mail/listMailBox`、`/mail/receiveMail`、`/mail/receiveAllMail`、`/mail/removeAllReceivedMail`。
-> 邮件库是**跨账号系统数据**，不进玩家存档：新增 `crates/dtnext-mail`（`MailState{user[uid]: Vec<MailItem>}`，
-> 字段形状对齐 `Torappu.ListMailBoxResponse.MailItem`——`mailId/type/uid/items[{type,id,count}]/from/subject/content/
-> createAt/expireAt/receiveAt/state/style{route,banner}/collectionId`；元信息 `MailMetaInfo` 用 `createTime` 而非 `createAt`，
-> 两个类字段名不同所以两边都输出）与 reactor 侧 `MailStore`（整份状态 + Mutex、原子 tmp+rename 落盘，配置 `mail_path`，
-> 缺省 `data/mails.json`）。配置 `mail_seed_file` 给出种子模板（`{"mails":[...]}`，含 `expireDays` 或绝对 `expireAt`），
+> 邮件库按玩家归属：存进**玩家所属分片**的 `state.redb` aux 表——`mail:<uid>` 一行存该账号邮件 JSON 数组，`mail:seq` 记
+> mailId 计数器（多分片各自独立，单账号内唯一）。字段形状对齐 `Torappu.ListMailBoxResponse.MailItem`——`mailId/type/uid/items[{type,id,count}]/from/subject/content/
+> createAt/expireAt/receiveAt/state/style{route,banner}/collectionId`；线上 `type` 是数字枚举（FROM_PERSON=0/FROM_SYSTEM=1/SURVEY=2，
+> `style.route` 同理），附件 `MailReward.type` 是字符串枚举；元信息 `MailMetaInfo` 用 `createAt`（客户端类字段名 `createTime`）。
+> aux 写走 `Store::aux_set_durable`（Immediate fsync）——aux 行没有 WAL 重放兜底。配置 `mail_path` 只作旧 `data/mails.json`
+> 的一次性导入来源（导入后置 `mail:imported`，之后不读写）；`mail_seed_file` 给出种子模板（`{"mails":[...]}`，含 `expireDays` 或绝对 `expireAt`），
 > 账号**首次访问邮箱**时写入种子邮件（已存在账号不重复发）——等价于参考实现里运营侧 `sendMail` 的静态版本。
-> 领取是两阶段：reactor 先标记 `receiveAt/state`，再把附件串成 `MailGrantItems` 投递到玩家所属分片，由既有
-> `rules::grant_rewards` 入账（GOLD/DIAMOND/MATERIAL/FURN/CHAR_SKIN/consumable/AP…），WAL `OP_GRANT_MAIL_ITEMS=88`
-> 记录实际附件（`{items:[{type,id,count}]}`）以便重放；分片返回错误或不可达时用 `MailState::revert_claim` 复位标记，
-> 避免「标记已领但奖励未入账」。过期判定只对 `0 < expireAt <= now` 生效；`removeAllReceivedMail` 仅删请求命中的邮件，
+> 领取是两阶段：分片先把 `receiveAt/state` 写入 aux 行（durable），再把附件串成 `MailGrantItems` 入账，由既有
+> `rules::grant_rewards` 发放（GOLD/DIAMOND/MATERIAL/FURN/CHAR_SKIN/consumable/AP…），WAL `OP_GRANT_MAIL_ITEMS=88`
+> 记录实际附件（`{items:[{type,id,count}]}`）以便重放；入账失败或分片出错时用 `revert_claim` 复位标记。
+> 过期判定只对 `0 < expireAt <= now` 生效；`removeAllReceivedMail` 仅删请求命中的邮件，
 > 且**未领取但仍有附件**的邮件保留。契约 126 → **131** 端点（`RESPONSE_COUNT` 120 → 125）。
-> 已知取舍：邮件库与玩家存档不同源，极端崩溃窗口（标记已落盘、发放未落盘）仍可能丢一封邮件的附件；
+> 已知取舍：领取两阶段的极端崩溃窗口（标记已 durable、发放未落盘）仍可能丢一封邮件的附件；
 > `mailCollection/getList`（收藏品归档）未实现。
 
 > 第五十五切片做 building/sync tick 的常数因子优化（服务码/端点不变）。剖析（instrumented release、实时 1Hz）：tick 0.6-1.2ms
@@ -1733,6 +1734,18 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > **第一百六十七切片（`/building/getAssistReport` 自身基建 4 天副手报告日聚合）
 >
 > 第一百六十五切片只对齐了 4 个 `ts` 桶，三类统计恒空。这次先对官服做受控实验（授权账号、云端场景执行器、每 20 分钟采样）：结算 11 份 3003 + 交付 1 单后响应**逐字节不变** ⇒ 报告日内冻结、只在本地 04:00 日界结算；`time=77760=18×4320`（方案数×CostPoint）精确。据此把 `dnExt.building.assistReport` 做成两层：`cur`（当前游戏日累计，不下发）+ `days.<ts>`（已结算桶，`ts`=该游戏日结束的 04:00），跨日界才把 `cur` 结算进 `days[cur.dayStart+86400]` 并开新 `cur`；读端固定 4 桶、缺桶空对象（不伪造）。数据源是自身基建：制造产出/生产秒、贸易龙门币/订单数、tick 前后 `favorPoint` 快照（浮点叶子用 `get_f64`）。82 断言探针 + 回归全绿，无 WAL/契约改动。
+> **第一百六十九切片（邮件库迁入分片状态库 aux 行）**
+>
+> 邮件此前在 reactor 侧 `data/mails.json`（`MailStore` + Mutex + 原子 tmp+rename），不在玩家分片的快照/WAL 体系：领取要先改文件再投 WAL，崩溃窗口只能靠 `revert_claim` 兜。按设计 §8.3 的预留位把整库搬进**玩家所属分片**的 `state.redb` aux 表——`mail:<uid>` 存该账号邮件数组 JSON、`mail:seq` 存 mailId 计数器、`mail:imported` 记旧文件已导入；5 个 handler 改为发分片命令（`MailMeta/MailList/MailReceive/MailReceiveAll/MailRemoveAll`），响应仍由分片拼（`getMetaInfoList` 手拼 `{"result":[...]}`）。
+>
+> 关键点：redb 的 `Durability::None` 提交在下一次 Immediate 提交前不落盘，玩家分区行有 WAL 重放兜底、aux 行没有 ⇒ 新增 `Store::aux_set_durable`（`Durability::Immediate`）专供邮件写；首版用 None 时 kill -9 后邮件行整段丢失并重新播种重复发奖（探针 A/C 抓到）。
+>
+> 迁移：启动时若旧文件存在且未置 `mail:imported`，按 uid 一次性导入 aux 并重算 max mailId，之后 `mail_path` 只读不写。验证 `tmp/s169/probe.mjs` 37 断言（种子/领取入账/一键领取/删除后不重播种/旧档导入/kill -9 后 claim 与库存一致不双计/无 seed 不伪造）；多分片时 mailId 计数器各分片独立。
+
+> **第一百六十八切片（重复 itemId 的十连成本先聚合再校验）**
+>
+> QA15 复核发现 S1：`resolve_cost` 的 `COMBINE_TEN|USE_ITEM` 分支对 itemList 逐项检查、逐项扣减，同一 id 出现两次时第一项已扣、第二项超量报 400，票却已扣走（如 `[{7003,6},{7003,6}]` 报 400 但票 10→4）。修法：逐项 `count>0` 前置校验 → 按 id 聚合（保留首现顺序、`saturating_add`）→ 对聚合量调 `ten_item_cost` 再统一 check/deduct；聚合后每 id 唯一，扣减不会中途失败。`tmp/s168/probe.mjs` 42 断言，红灯基线 29 PASS/12 FAIL 精确复现。
+
 >> **第一百六十三切片（危机合约 V2 存档字段形状：`current` 键与 -1 初值）**
 >
 > 旧实现把当前赛季写在 `crisisV2.currentSeason`（客户端读 `current`）、`newRecordTs`/`nst` 初值写 0（官服 -1）⇒ 本仓写的赛季客户端看不到。修法：`ensure_crisis_v2_root` 只保证 `current` 并把旧档 `currentSeason` 一次性迁移后删除；`v2_get_info` 改写 `current`；两个时间戳初值改 -1。`tmp/s163/probe.mjs` 48 断言（全新档键集恰五个 wire 键、迁移、官服档 `shop.info`/`coin`/`progressInfo` 原样保留、`buyGood` 落档 + kill -9 重放不翻倍）。

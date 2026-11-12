@@ -2807,6 +2807,7 @@ charRotation 预设的增删改走「整分区读改写」：状态层没有 rem
 分片用既有 `rules::grant_rewards` 入账并通过 `take_delta_part` 拼完整响应（`receiveMail` 带 `result:0`，
 `receiveAllMail` 不带 result），WAL 记录 `OP_GRANT_MAIL_ITEMS=88`（payload `{items:[{type,id,count}]}`）保证重放确定性。
 分片返回错误或不可达时 reactor 调 `revert_claim` 复位标记，避免「标记已领、奖励未入账」。
+后续（第一百六十九切片）：上述 `MailStore` 已删除，邮件库迁入玩家所属分片 `state.redb` 的 aux 行 `mail:<uid>`（`Store::aux_set_durable` durable 写；旧 `data/mails.json` 仅作一次性导入来源），5 个 handler 改为分片命令，详见文末第一百六十九章节。
 契约 126 → **131** 端点（`RESPONSE_COUNT` 120 → 125，服务码覆盖 125 → 130，mail 5/5）。
 
 ### 2. 行为验证（真实存档 + 内容包 + 冻结 1700000000、单分片、snapshot=0）
@@ -6864,3 +6865,14 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **浮点叶子的读法与写路径必须同源**：`favorPoint` 由 `leaf_f64` 写入，读用 `get_i64` 在日内 +gain 后直接失败并静默返回 0——报告「变 0」比「变错」更难发现，快照一律用 `get_f64`。
   4. **读端可写但必须幂等**：翻桶需要在读端推进 `cur`（否则整天无请求就永不结算），这里让它只写 `dnExt`（不进 delta/WAL），重放重算同值即安全。
   5. **「不伪造历史」要写进实现与探针**：官服档导入没有 `dnExt` 历史时返回 4 个空桶，比补 4 天假数据更接近官服；探针显式断言空桶，避免后续为了「看起来有数据」再加回填。
+
+#### 第一百六十九切片：邮件库迁入分片状态库 aux 行
+
+- 范围：`crates/dtnext-store/src/lib.rs`（`aux_set_durable`）、`crates/dtnext-shard/src/lib.rs`（aux 行/5 个分片命令/旧档导入 +448）、`crates/dtnext-mail/src/lib.rs`（种子加载 +168）、`crates/dtnext-net`（删 `mail.rs` 与 `MailStore`，5 个 handler 改发分片命令）、`crates/dtnext-bin/src/main.rs`、`crates/dtnext-core/src/config.rs`（`mail_path` 语义）；契约/端点不变（310/348/309/348）。
+- 性能：邮件端点从「reactor 内存 Mutex + 文件写」变成「分片 aux 读/写」；aux 写走 `Durability::Immediate`（每次领取/删除一次 fsync），邮件不在 syncData 热路径上，探针未观察到尾部问题。
+- 教训：
+  1. **`Durability::None` 不是文件写的替代**：redb 的 None 提交在下一次 Immediate 提交前不落盘，玩家分区行有 WAL 重放兜底、aux 行没有 ⇒ kill -9 后整行丢失并触发重新播种、重复发奖；探针必须覆盖「领取后立刻 SIGKILL 重启」。
+  2. **持久层没有兜底时，写入 API 自己必须显式 durable**：与其要求每个调用点记得传 durability，不如给 aux 单独一个 `aux_set_durable`，让「忘了」在 API 层不可表达。
+  3. **迁移要带一次性标记与来源保留**：旧 `data/mails.json` 只在 `mail:imported` 缺失时导入一次，之后 `mail_path` 只读不写，避免重启覆盖新数据。
+  4. **读端重建复用纯状态机**：`dtnext-mail` 只保留 `MailItem` 形状与状态转移，持久化细节留在分片，37 断言探针因此不需要起 reactor。
+  5. **多分片取舍要写明**：mailId 计数器落在各分片自己的 aux，单账号内唯一、跨账号可重号；若将来要全局唯一需换集中序列，会引入跨分片依赖，与 share-nothing 冲突。
