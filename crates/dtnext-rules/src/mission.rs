@@ -26,8 +26,8 @@
 //! - 每日/每周刷新（本地 04:00 边界，锚是官方 `status.lastRefreshTs`，对齐参考实现 refreshTime）：
 //!   跨天整桶重建 DAILY 为当前周期的任务组、跨周整桶重建 WEEKLY（全部 WEEKLY 类型任务）
 //!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数并把里程碑档位整表替换为
-//!   当期奖励组的档位（旧期 id 不保留，真实档同形），并把 lastRefreshTs / lastOnlineTs
-//!   一起推进到 now；
+//!   当期奖励组的档位（旧期 id 不保留，真实档同形），并把 lastRefreshTs 推进到 now（跨天时）；
+//!   lastOnlineTs / pushFlags.status 只在新会话（登录）时推进（官服实测同一会话内不变）。
 //! - 未实现的 template 不做回算（保持存档原值），由后续切片的触发点补推进。
 
 use std::collections::{HashMap, HashSet};
@@ -81,9 +81,15 @@ const WEEKLY_MISSION_TYPE: &str = "WEEKLY";
 const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
 /// 官方周期锚：`status.lastRefreshTs`（秒）。参考实现 refreshTime 以它为日/周/月刷新基准。
 const LAST_REFRESH_PATH: [&str; 2] = ["status", "lastRefreshTs"];
-/// 在线时间戳：官方 refreshTime 在同一次事务里与 lastRefreshTs 一起写（参考实现 timerefresh.lua:155-205），
-/// 社交名片用它显示「最后在线」，本仓此前只写 lastRefreshTs 导致该字段永远是初值。
+/// 在线时间戳：社交名片用它显示「最后在线」。官服实测只在登录时写（同一会话连续同步不变），
+/// 参考实现 timerefresh.lua:155-205 则每次刷新都写；本仓按官服口径，见 reset_periodic。
 const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
+/// 客户端战斗加密 key 字段：官服存档里恒等于 lastOnlineTs（登录时刻），会话内同步不推进。
+const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
+/// 新会话判定阈值（秒）：距上次 lastOnlineTs 超过该值视为重新登录。
+/// 官服实测 10s 间隔连续 36 次同步零变化、隔夜重登必变，阈值落在 10s~15h 之间；
+/// 参考实现注释提到 60s 刷新节流，取 60s 既不会在同一次在线会话内误写，也能覆盖重登。
+const SESSION_GAP_SECONDS: i64 = 60;
 
 /// 任务定义（领取与进度引擎所需的全部字段）。
 #[derive(Debug, Clone, Default)]
@@ -1841,12 +1847,17 @@ fn last_refresh_ts(state: &mut PlayerState) -> i64 {
     state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
 }
 
-/// 周期刷新（对齐参考实现 refreshTime）：以 `status.lastRefreshTs` 为锚判定跨天/跨周，
-/// 跨天重建日常任务桶与日常奖励领取标记，跨周重建周常 + 特勤干员周任务桶并清周奖励标记，
-/// 最后把锚点推进到 now（客户端可见，且与买理智额度等其它以该字段判定的逻辑一致），
-/// 并在同一次事务里把 `status.lastOnlineTs` 一并推进（官方 refreshTime 同源，社交名片依赖它）。
+/// 周期刷新：以 `status.lastRefreshTs` 为锚判定跨天/跨周，跨天重建日常任务桶与日常奖励
+/// 领取标记，跨周重建周常 + 特勤干员周任务桶并清周奖励标记，跨天时把锚点推进到 now。
+///
+/// 与参考实现 refreshTime 的差异（按官服存档/实测对齐）：参考实现每次 refreshTime 都写
+/// lastRefreshTs + lastOnlineTs，官服只在「登录」时推进 lastOnlineTs / pushFlags.status、
+/// 只在跨天后首次登录时推进 lastRefreshTs；同一会话内连续 syncData 用户对象完全不变
+/// （2026-11-12 08:43 抓档：lastRefreshTs=1794430811 早于 lastOnlineTs=pushFlags.status=1794444213，
+/// 后者等于本次登录时刻）。服务端看不到客户端登录事件，用 60s 间隔近似新会话。
 fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     let last = last_refresh_ts(state);
+    let last_online = state.get_i64(&LAST_ONLINE_PATH).unwrap_or(0);
     let day_due = last <= 0 || day_index(last) != day_index(now);
     let week_due = last <= 0 || week_index(last) != week_index(now);
     let owned_so = owned_special_operators(state, pkg);
@@ -1867,11 +1878,15 @@ fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<us
         touched += seed_special_operator_weekly(state, pkg, now, false, &owned_so)?;
     }
     touched += seed_special_operator(state, pkg, &owned_so)?;
-    if last != now {
+    if day_due {
+        // 官服 lastRefreshTs 等于「跨天后第一次登录」的时刻，会话内不再变化。
         state.set_i64(&LAST_REFRESH_PATH, now)?;
-        // 官方 refreshTime 同一事务写 lastRefreshTs 与 lastOnlineTs（参考实现 timerefresh.lua:155-205）：
-        // lastOnlineTs 是社交名片的「最后在线」，也用于参考实现的 60s 刷新节流。
+        touched += 1;
+    }
+    if last_online <= 0 || now.saturating_sub(last_online) >= SESSION_GAP_SECONDS {
+        // 新会话：lastOnlineTs 与 pushFlags.status 同时推进到本次登录时刻（官服两值相等）。
         state.set_i64(&LAST_ONLINE_PATH, now)?;
+        state.set_i64(&PUSH_FLAGS_STATUS_PATH, now)?;
         touched += 1;
     }
     Ok(touched)

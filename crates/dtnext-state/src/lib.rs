@@ -417,12 +417,6 @@ impl PlayerState {
         out
     }
 
-    /// 旧实现行为：syncData 前把 pushFlags.status 置为响应 ts（客户端战斗加密 key）。
-    /// 同值写入不标脏、不升版本（旧实现"同值写入不产生补丁"）。
-    pub fn set_push_flags_status(&mut self, ts: i64) -> Result<bool> {
-        self.set_i64(&["pushFlags", "status"], ts)
-    }
-
     /// 读一个路径的当前值（返回克隆的 Value；热路径请用 get_i64）。
     pub fn get(&mut self, path: &[&str]) -> Option<Value> {
         let (head, rest) = path.split_first()?;

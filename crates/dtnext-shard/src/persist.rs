@@ -30,7 +30,7 @@ pub const SNAP_MAGIC: &[u8; 4] = b"DTSF";
 /// 冷存储帧 magic。
 pub const COLD_MAGIC: &[u8; 4] = b"DTC1";
 
-/// WAL 操作码：syncData（只把 pushFlags.status 置为记录里的 ts）。
+/// WAL 操作码：syncData（重放 = 判新会话写 lastOnlineTs/pushFlags.status、跨天刷新任务与勋章，见 apply_record）。
 pub const OP_SYNC_DATA: u16 = 1;
 /// WAL 操作码：useItem（payload = {itemId,instId,count}，ts=请求 now）。
 pub const OP_USE_ITEM: u16 = 2;
