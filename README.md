@@ -1073,6 +1073,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     syncData 状态核对、缺 mailId / 类型不符 / 无 secret → 400/401；kill -9 后同一 WAL 重启（`pending_records=7`）
     金币/物质/钻石与邮件库状态逐值不变（重放不重复发奖）；
   - 延迟：debug + Node fetch p50 `getMetaInfoList` 1.33ms、`listMailBox` 1.29ms（含客户端开销）。
+  - 后续（第一百六十九切片）：邮件库已从 reactor 侧 `data/mails.json` 迁入**玩家所属分片**的 `state.redb` aux 行（`mail:<uid>`，durable 写），上面的 `MailStore`/`mail_path` 只保留为旧文件一次性导入来源。
 - 第五十五切片：building/sync tick 常数因子（状态层类型化浮点叶子 + AP/信赖批量遍历；实时口径 buildingSync
   p50 **1.66 → 1.35ms**、p99 **17.49 → 15.02ms**）：
   - 剖析（临时 `eprintln!` + `DTNEXT_PROF`，release、实时时钟、1Hz）：tick 0.6-1.2ms（AP 240-300µs、信赖收集 40µs +
@@ -2454,6 +2455,16 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 数据源：制造 `settle` 推 `(itemId, count, 生产秒)`、贸易四端点（`settleSale`/`deliveryOrder`/`deliveryBatchOrder`/`accelerateOrder`，龙门币 + 完成订单数）、building tick 前后 `favorPoint` 快照（浮点叶子必须 `get_f64`，否则日内 +gain 后报告退化成 0）；无 WAL 载荷改动、重放幂等。
   - 验证：`tmp/s167/probe.mjs` **82 断言全绿**（8 实例：日内冻结、跨日结算、两日桶并存、4 天窗口滚动清理、官服档/空档不伪造、SIGKILL 不双计、stderr 空）；Lead 独立复跑 82/0；回归 s152（仅已知 medal 口径差 1 路径）、s157 38/0；build all-targets 0 warning、契约 310/348/309/348。
   - 残留：离线跨多日只结算成 1 个桶（中间日空）；`favor.before` 取当日首次观测；官服档导入无 `dnExt` 历史 ⇒ 4 桶为空（不伪造）。
+- 第一百六十八切片：`/gacha/advancedGacha`（含限定十连）重复 itemId 先聚合再校验（QA15 指出的 S1：预校验逐项扣、失败不回滚）。
+  - 问题：`resolve_cost` 的 `COMBINE_TEN|USE_ITEM` 分支对 itemList 逐项 `ten_item_cost` 检查并逐项扣减；同一 id 出现两次（如 `[{7003,6},{7003,6}]`）第一项扣完、第二项超量报 400，票已扣走（HTTP 400 但票 10→4；限定券 1→0）。
+  - 修法（`crates/dtnext-rules/src/gacha.rs::resolve_cost`）：逐项 `count>0` 前置校验 → 按 id 聚合（保留首现顺序、`saturating_add`）→ 对聚合量调 `ten_item_cost` 再统一 check/deduct；聚合后每 id 唯一，扣减不会中途失败。
+  - 验证：`tmp/s168/probe.mjs` **42 断言**（红灯基线 29 PASS/12 FAIL 精确复现 S1；重复 id 与重复限定券均 400 且余额不变、合法十连照常、kill -9 WAL 重放不双扣）。
+- 第一百六十九切片：邮件库迁入分片状态库 aux 行（`mail:<uid>`），旧 `data/mails.json` 降级为一次性导入来源。
+  - 问题：邮件库在 reactor 侧 `crates/dtnext-net/src/mail.rs::MailStore`（整份状态 + Mutex + 原子 tmp+rename），不在玩家分片的快照/WAL 体系内；领取要先改文件再投 WAL，崩溃窗口只能靠 `revert_claim` 兜。
+  - 改法：aux 表（`state.redb`，设计 §8.3 预留位）承载 `mail:<uid>`（邮件数组 JSON）、`mail:seq`（mailId 计数器）、`mail:imported`（旧文件导入标记）；`dtnext-net` 删除 `MailStore` 与 `mail.rs`，5 个 handler 改发分片命令（`MailMeta/MailList/MailReceive/MailReceiveAll/MailRemoveAll`），响应由分片拼；新增 `Store::aux_set_durable`（`Durability::Immediate`）专供 aux 持久写。
+  - 关键坑：redb `Durability::None` 提交在下一次 Immediate 提交前不落盘，分区行有 WAL 重放兜底、aux 行没有 ⇒ 首版 kill -9 后邮件行整段丢失并重新播种重复发奖；改 durable 后一致。
+  - 验证：`tmp/s169/probe.mjs` **37 断言**（种子/领取入账/一键领取/删除后不重播种/旧 `data/mails.json` 一次性导入/kill -9 后 claim 与库存一致不双计/无 seed 不伪造）；build all-targets 与 release 0 warning、契约 310/348/309/348 不变。
+  - 取舍：多分片时 mailId 计数器各分片独立（单账号内唯一、跨账号可重号）；邮件读写依赖分片可用（无 `log_dir` 时 503）；旧文件导入会把其中所有账号行复制进每个分片库（仅测试/迁移场景）；领取两阶段的极端崩溃窗口仍在。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
