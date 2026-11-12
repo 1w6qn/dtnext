@@ -33,7 +33,11 @@
 //! 在岗干员技能产出汇总（`resource_points`，含转化）；没有内容包时回退到 `rooms.*.*.buff.point` 存量求和。
 //! `workshop_formula_cost2`（概率 + 「N 以上 -X 心情」两段）与 `workshop_formula_cost&dorm`（宿舍心情门槛成本）
 //! 都在此实现：后者只统计宿舍内心情低于描述阈值的在岗干员，达到步长门槛才让成本规则生效。
-//! 仍未实现（参考实现有、这里记录偏离）：资源点生产端（约 50 条技能）、`&bd` 倍率族、任务事件。
+//! 资源点生产端已接：宿舍人数/等级、自身心情档位、无条件、工程机器人、控制中枢派系计数、每个招募位
+//! （办公室等级）、每个术语干员进驻宿舍/活动室以外设施的全局计数（见 `resource_points`）。
+//! 仍未实现（参考实现有、这里记录偏离）：`&bd` 后缀技能族——内容包 19 条 `&bd` buff 全部不是 WORKSHOP
+//! 配方技能，加工站数据里没有这类倍率实例；其余设施的 `&bd` 消费/条件效果由各设施自身模块处理。
+//! 任务事件（workshopSynthesis / WorkshopExBonus）已由分片层在实时与 WAL 重放路径派发（见 dtnext-shard）。
 
 use std::collections::{HashMap, HashSet};
 
@@ -899,12 +903,20 @@ fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
         if segment.contains("宿舍内每有") {
             continue;
         }
-        if let Some((_, rest)) = segment.split_once("每") {
-            if let (Some(step), Some(point)) = (first_tag_number(rest), resource_tag_after(rest)) {
-                if step > 0.0 {
-                    if let Some(percent) = percent_after(rest, "额外提升") {
-                        let points = ctx.point(point).max(0) as f64;
-                        extra += (points / step).floor() * percent;
+        if segment.contains('每') {
+            // 通用消费句式（含纯数字步长/每拥有/富文本包裹）优先走共享解析。
+            if let Some(percent_points) = crate::resource_points::resource_point_scaled_percent(
+                segment,
+                &ctx.resource_points,
+            ) {
+                extra += percent_points / 100.0;
+            } else if let Some((_, rest)) = segment.split_once('每') {
+                if let (Some(step), Some(point)) = (first_tag_number(rest), resource_tag_after(rest)) {
+                    if step > 0.0 {
+                        if let Some(percent) = percent_after(rest, "额外提升") {
+                            let points = ctx.point(point).max(0) as f64;
+                            extra += (points / step).floor() * percent;
+                        }
                     }
                 }
             }
