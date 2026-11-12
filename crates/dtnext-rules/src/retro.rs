@@ -10,7 +10,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::grant::{grant_reward, RewardBundle};
+use crate::grant::RewardBundle;
 use crate::item::{item_type_name, ITEM_TYPE_ENUM};
 use crate::{GrantedItem, RuleError};
 
@@ -153,7 +153,10 @@ pub fn retro_trail_reward(
         return Ok(Vec::new());
     }
     let bundle = RewardBundle::new(item_id.clone(), count, ty.clone());
-    if !grant_reward(state, Some(package), now, &bundle)? {
+    // 走 grant_rewards 而不是 grant_reward：UNI_COLLECTION 在响应里按内容物展开（16 条 FURN），
+    // 与参考实现 `items:get` 的展开口径一致；其它类型等价于单条发放。
+    let items = crate::grant::grant_rewards(state, Some(package), now, std::slice::from_ref(&bundle))?;
+    if items.is_empty() {
         tracing::warn!(
             item = item_id.as_str(),
             ty = ty.as_str(),
@@ -162,11 +165,7 @@ pub fn retro_trail_reward(
         return Ok(Vec::new());
     }
     state.set_i64(&path, 1)?;
-    Ok(vec![GrantedItem {
-        id: item_id,
-        count,
-        ty,
-    }])
+    Ok(items)
 }
 
 /// 通行证奖励：官方内容包没有 retroData.rewards 数据源，恒回空列表。

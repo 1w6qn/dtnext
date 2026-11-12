@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 192,
+    "both": 195,
     "request_only": 6,
     "response_only": 3,
-    "unmatched": 147,
+    "unmatched": 144,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 30
+    "manual_overrides": 34
   },
   "ground_truth": [
     {
@@ -2110,9 +2110,30 @@
     },
     {
       "path": "/char/changeMarkStar",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ChangeStarMarkCharRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "chrIdDict",
+            "ty": "ListDict<string, int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangeStarMarkCharResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/ChangeStarMarkCharRequest.cs（set 字典，[JsonProperty(\"set\")]）与 ChangeStarMarkCharResponse.cs（基类 PlayerDeltaResponse）。路由路径把 Change 与 StarMark 词序倒置（changeMarkStar vs ChangeStarMarkChar），后缀/前缀启发式均不命中。"
     },
     {
       "path": "/charBuild/addonStage/battleFinish",
@@ -4306,15 +4327,73 @@
     },
     {
       "path": "/retro/getRetroPassReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RetroGetPassRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "retroId",
+            "ty": "string"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RetroGetPassRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/RetroGetPassRewardRequest.cs 与 RetroGetPassRewardResponse.cs（基类 PlayerDeltaResponse）。路由 getRetroPassReward 与类名 RetroGetPassReward 词序不同，启发式不命中。"
     },
     {
       "path": "/retro/getRetroTrailReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RetroTrailRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "retroId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RetroTrailRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/RetroTrailRewardRequest.cs（retroId/rewardId）与 RetroTrailRewardResponse.cs（基类 PlayerDeltaResponse）。路由多 get 前缀、类名按名词短语命名，启发式不命中。"
     },
     {
       "path": "/retro/unlockRetroBlock",
@@ -6125,23 +6204,23 @@
     {
       "path": "/storyreview/trailReward",
       "request": {
-        "class": "RetroTrailRewardRequest",
-        "confidence": "suffix",
+        "class": "StoryReviewGetTrialRewardRequest",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
-            "name": "retroId",
+            "name": "groupId",
             "ty": "string"
           },
           {
-            "name": "rewardId",
-            "ty": "string"
+            "name": "rewardIdList",
+            "ty": "List<string>"
           }
         ]
       },
       "response": {
-        "class": "RetroTrailRewardResponse",
-        "confidence": "suffix",
+        "class": "StoryReviewGetTrialRewardResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -6150,11 +6229,12 @@
           },
           {
             "name": "items",
-            "ty": "List<ItemGet>"
+            "ty": "List<RewardItemModel>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/StoryReviewGetTrialRewardRequest.cs（groupId/rewardIdList）与 StoryReviewGetTrialRewardResponse.cs（items + 基类 PlayerDeltaResponse）。官方类名把 Trail 写成 Trial；原启发式按 trailReward 后缀误配到 retro 的 RetroTrailReward*（storyreview.md R5 记录），此处纠正。"
     },
     {
       "path": "/storyreview/unlockStoryByCoin",

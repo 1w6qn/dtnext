@@ -12,6 +12,10 @@
 //!
 //! - `CHAR` → 走 `char_grant::grant_char` 入队/重复结算（新干员发凭证、重复发潜能道具），
 //!   需要内容包；缺包时 fail-closed 跳过并记 warn。
+//! - `PLAYER_AVATAR` → `avatar.avatar_icon[id] = { ts: now, src: "other" }`；
+//! - `UNI_COLLECTION`（家具收藏包）→ 读 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、
+//!   内容物全为 `FURN`），按 `type = ItemTypeName(唯一物品 type)` 逐条递归发放，份数乘收藏包数量；
+//!   缺配置时 fail-closed（不发并记 warn），不臆造内容物。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -35,6 +39,53 @@ impl RewardBundle {
             item_type: item_type.into(),
         }
     }
+}
+
+/// 家具收藏包内容物（`item_table.UniCollectionInfo[id].UniqueItem`，份数已乘收藏包数量）。
+///
+/// 打包后的 `Type` 是 `enum__Torappu_ItemType` 序号（实测 55 条收藏包、内容物全为 `FURN`）；
+/// 缺配置返回 `None` 由调用方 fail-closed。参考实现 `inventory.ts:652-676`。
+fn uni_collection_contents(
+    package: &Package,
+    item_id: &str,
+    pack_count: i64,
+) -> Option<Vec<RewardBundle>> {
+    let content = package
+        .record("item_table", "UniCollectionInfo", item_id)?
+        .list("UniqueItem")?;
+    let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
+    for index in 0..content.len() {
+        let Some(bundle) = content.table(index) else {
+            continue;
+        };
+        let Some(content_id) = bundle.str("Id") else {
+            continue;
+        };
+        let count = bundle
+            .i64("Count")
+            .unwrap_or(1)
+            .max(0)
+            .saturating_mul(pack_count)
+            .min(9999);
+        if content_id.is_empty() || count <= 0 {
+            continue;
+        }
+        let content_type = bundle
+            .i64("Type")
+            .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+            .map(str::to_string)
+            .or_else(|| bundle.str("Type").map(str::to_string));
+        let Some(content_type) = content_type else {
+            tracing::warn!(
+                item = item_id,
+                content = content_id,
+                "reward granting: UNI_COLLECTION content type unknown; entry skipped"
+            );
+            continue;
+        };
+        out.push(RewardBundle::new(content_id, count, content_type));
+    }
+    Some(out)
 }
 
 /// 发放单个奖励；返回是否真的入账（缺少内容包的 CHAR 返回 false）。
@@ -80,6 +131,38 @@ pub fn grant_reward(
             state.set_value(&["background", "bgs", id], serde_json::json!({ "unlock": now }))?;
             Ok(true)
         }
+        "PLAYER_AVATAR" => {
+            // 参考实现 inventory.ts:646-651：头像按 id 写 { ts: now, src: "other" }。
+            state.set_value(
+                &["avatar", "avatar_icon", id],
+                serde_json::json!({ "ts": now, "src": "other" }),
+            )?;
+            Ok(true)
+        }
+        "UNI_COLLECTION" => {
+            // 参考实现 inventory.ts:652-676：家具收藏包查 item_table.uniCollectionInfo 的内容物逐条转发。
+            let Some(package) = package else {
+                tracing::warn!(
+                    item = id,
+                    "reward granting: UNI_COLLECTION needs the content package; reward skipped"
+                );
+                return Ok(false);
+            };
+            let Some(contents) = uni_collection_contents(package, id, reward.count) else {
+                tracing::warn!(
+                    item = id,
+                    "reward granting: UNI_COLLECTION has no UniCollectionInfo.UniqueItem config; reward skipped"
+                );
+                return Ok(false);
+            };
+            let mut granted = false;
+            for nested in &contents {
+                if grant_reward(state, Some(package), now, nested)? {
+                    granted = true;
+                }
+            }
+            Ok(granted)
+        }
         "CHAR" => {
             let Some(package) = package else {
                 tracing::warn!(
@@ -122,6 +205,28 @@ pub fn grant_rewards(
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
+        // 收藏包在响应里也按内容物展开（参考实现 `items:get` 收到的是 uniqueItem 列表）。
+        if reward.item_type == "UNI_COLLECTION" {
+            let contents = package
+                .and_then(|package| uni_collection_contents(package, &reward.id, reward.count));
+            let Some(contents) = contents else {
+                grant_reward(state, package, now, reward)?;
+                continue;
+            };
+            for nested in &contents {
+                if grant_reward(state, package, now, nested)? {
+                    merge_item(
+                        &mut out,
+                        GrantedItem {
+                            id: nested.id.clone(),
+                            count: nested.count,
+                            ty: nested.item_type.clone(),
+                        },
+                    );
+                }
+            }
+            continue;
+        }
         if !grant_reward(state, package, now, reward)? {
             continue;
         }
