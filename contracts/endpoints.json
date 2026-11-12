@@ -14910,14 +14910,23 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
       "body": {
         "mode": "optional-object",
         "fields": []
       },
-      "auth": true
+      "handler": "rlv2-finish-event",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }
