@@ -1460,6 +1460,45 @@ fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
     state.get(&["sandboxPerm", "template", "SANDBOX_V3", theme])
 }
 
+/// Sbv3 成就桥接：读 `sandboxPerm.template.SANDBOX_V3.<主题>.collect`。
+///
+/// - `complete.achievement` 含 `achieve` ⇒ 该成就已完成，返回内容表阈值 `complete_threshold`
+///   （成就阈值是「完成时已达」，只能当下界用）；
+/// - 否则读 `pending.achievement[achieve] = [cur, max]` 的 `cur`；无条目/`cur<=0` 返回 `None`
+///   （不让半程为 0 的勋章占条目）。
+///
+/// 只读、不写档、不产生 WAL：本仓尚未实现 sbv 玩法路由，V3 分区只可能来自导入档。
+fn sandbox_v3_achievement(
+    state: &mut PlayerState,
+    theme: &str,
+    achieve: &str,
+    complete_threshold: i64,
+) -> Option<i64> {
+    let topic = sandbox_v3_topic(state, theme)?;
+    let collect = topic.get("collect");
+    let done = collect
+        .and_then(|collect| collect.get("complete"))
+        .and_then(|complete| complete.get("achievement"))
+        .and_then(Value::as_array)
+        .is_some_and(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .any(|id| id == achieve)
+        });
+    if done {
+        return Some(complete_threshold);
+    }
+    let cur = collect
+        .and_then(|collect| collect.get("pending"))
+        .and_then(|pending| pending.get("achievement"))
+        .and_then(|achievement| achievement.get(achieve))
+        .and_then(Value::as_array)
+        .and_then(|pair| pair.first())
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    (cur > 0).then_some(cur)
+}
+
 /// 单个模板 → 当前进度/目标（进度条类）。返回 None 表示该模板本轮不处理。
 fn evaluate_progress(
     pkg: &Package,
@@ -1976,6 +2015,34 @@ fn evaluate_progress(
                     })
                 });
             Some((i64::from(complete_done || pending_done), 1))
+        }
+        "Sbv3BattleTaskCount" => {
+            // param = [主题, 任务数]；getMethod「累计完成 20 个任务」。
+            // 只读桥接：本仓没有 sbv 玩法路由，进度只能来自导入档的成就字段 ——
+            // `collect.pending.achievement["achieve_3_26"]=[cur,max]` / `collect.complete.achievement` 含该 id。
+            // V3 内容表 `achievementData.achieve_3_26.desc` 是「累计完成 50 个关卡内任务」；
+            // 勋章阈值 20 < 成就阈值 50，所以桥接只能给「完整进度下界」，自建进度仍需任务领奖事件（未实现）。
+            // 注意成就 id 必须按 V3 内容表解释：V2 同名 achieve_3_26 是「参加 7 次庆典比赛」，不可复用。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let progress = sandbox_v3_achievement(state, theme, "achieve_3_26", 50)?;
+            Some((progress, target))
+        }
+        "Sbv3ElectricScore" => {
+            // param = [主题, 产能]；getMethod「能源产能达到 3000」。
+            // 存档里没有「基地能源产能」静态字段（current.game.power 是单局能量），
+            // 只能桥接 V3 成就 `achieve_2_3`（V3 内容表：能源产能达到 4000）；勋章阈值 3000 < 4000。
+            // 同 id 在 V2 内容是「部署 8 个种植箱集群」，不能跨版本解释。
+            let theme = param.first().map(String::as_str).unwrap_or("");
+            let target = param_num(param, 1, 0);
+            if theme.is_empty() || target <= 0 {
+                return None;
+            }
+            let progress = sandbox_v3_achievement(state, theme, "achieve_2_3", 4000)?;
+            Some((progress, target))
         }
         "Sbv3GainCookbook" => {
             // param = [主题, 食谱数]；进度 = inventory.cookbook 的长度（已解锁食谱）。
