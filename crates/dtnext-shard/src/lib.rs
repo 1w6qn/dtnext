@@ -4815,17 +4815,15 @@ impl ShardWorker {
         if let Err(err) = dtnext_rules::credit_shop_refresh_daily(&mut player.player, ts) {
             tracing::warn!(uid, error = %err, "refresh credit shop on syncData failed");
         }
-        // 任务引擎的周期重置/进度回算（参考实现每次 sync 前 refreshActiveMissions）。
+        // 任务引擎的周期重置/进度回算 + 勋章回算：两者合并在一个门控里（`sync_refresh`）。
+        // 稳态（无状态变化、未跨日、距上次刷新 <60s）整段跳过：勋章逐枚回算约占 syncData 的 12ms。
         if let Some(package) = package.as_deref() {
-            if let Err(err) = dtnext_rules::refresh_missions(&mut player.player, package, ts) {
-                tracing::warn!(uid, error = %err, "refresh missions on syncData failed");
-            }
-            match dtnext_rules::refresh_medals(&mut player.player, package, ts) {
+            match dtnext_rules::refresh_sync(&mut player.player, package, ts) {
                 // 本轮首次点亮且带 MedalRewardGroup 的勋章随 syncData 响应下发 medalFinish
                 // （客户端 PlayerInitResponse.pushMessage 是正式字段；官服只在 rewardMedal 推这类章）。
                 // 重放路径不推，见 apply_record。
-                Ok(refresh) => finished_medals = refresh.finished_ids,
-                Err(err) => tracing::warn!(uid, error = %err, "refresh medals on syncData failed"),
+                Ok(refresh) => finished_medals = refresh.medals.finished_ids,
+                Err(err) => tracing::warn!(uid, error = %err, "refresh missions and medals on syncData failed"),
             }
             if let Err(err) =
                 dtnext_rules::tower_refresh_period(&mut player.player, Some(package), ts)
@@ -12295,22 +12293,17 @@ fn apply_record(
                 );
             }
             if let Some(package) = package {
-                if let Err(err) = dtnext_rules::refresh_missions(state, package, record.ts) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay refresh missions failed"
-                    );
-                }
-                match dtnext_rules::refresh_medals(state, package, record.ts) {
-                    Ok(refresh) if !refresh.finished_ids.is_empty() => {
+                // 与 live 路径同一门控：同一条 syncData 记录在「状态没变」时重放只是空转。
+                // 门控记录本身也是幂等的（版本号/时刻/游戏日都取自本次重放），因此崩溃重试
+                // 不会漏掉首次点亮：任何真实写入都会让版本号失配、下一次重放必然完整回算。
+                match dtnext_rules::refresh_sync(state, package, record.ts) {
+                    Ok(refresh) if !refresh.medals.finished_ids.is_empty() => {
                         // 重放发生在物化/首个请求之前，没有稳定的响应边界；只回填状态并记日志，
                         // 不在这里下发 medalFinish（否则崩溃重试会重复弹窗，且可能无人接收）。
                         tracing::info!(
                             seq = record.seq,
                             uid = %record.uid,
-                            count = refresh.finished_ids.len(),
+                            count = refresh.medals.finished_ids.len(),
                             "replay syncData backfilled medals (no push)"
                         );
                     }
@@ -12319,7 +12312,7 @@ fn apply_record(
                         seq = record.seq,
                         uid = %record.uid,
                         error = %err,
-                        "replay refresh medals failed"
+                        "replay refresh missions and medals failed"
                     ),
                 }
                 if let Err(err) =
