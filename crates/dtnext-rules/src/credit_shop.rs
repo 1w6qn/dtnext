@@ -19,6 +19,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::blob_source::{BlobSource, DirSource};
 use crate::RuleError;
 
 /// 信用交易所候选池文件（内容包外置数据，data/shop 下）。
@@ -61,12 +62,14 @@ pub struct CreditRows {
 impl CreditRows {
     /// 从 data/shop 目录加载候选池；文件缺失按空池处理（列表退化为静态基座）。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        let path = dir.join(FILE_ROWS);
-        if !path.is_file() {
+        Self::from_source(&DirSource::new(dir))
+    }
+
+    /// 从任意字节源加载候选池；缺 blob 按空池处理，与 `from_dir` 行为一致。
+    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
+        let Some(bytes) = src.blob(FILE_ROWS) else {
             return Ok(Self::default());
-        }
-        let bytes = std::fs::read(&path)
-            .map_err(|err| RuleError::internal(format!("读取信用交易所候选池失败 {}: {err}", path.display())))?;
+        };
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|err| RuleError::internal(format!("解析信用交易所候选池失败: {err}")))?;
         Ok(Self::from_value(&value))

@@ -22,6 +22,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::blob_source::{BlobSource, DirSource};
 use crate::gacha::GachaTables;
 use crate::RuleError;
 
@@ -131,22 +132,30 @@ impl ShopTables {
     /// 现金礼包表在加载期做 fail-closed 过滤：夹具里混有测试礼包（`CS_6`
     /// `diamondNum=doubleCount=99999`、「给你们的小礼物」），若可售会一次发放 99999 源石。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        let mut cash = load_file(dir, FILE_CASH)?;
+        Self::from_source(&DirSource::new(dir))
+    }
+
+    /// 从任意字节源加载 12 份静态售卖表（配置库/目录同一条解析路径）。
+    ///
+    /// 缺失文件按空对象处理（列表退化为空），整文件非法才报错；现金礼包表的 fail-closed
+    /// 过滤与 `from_dir` 完全一致。
+    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
+        let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
         Ok(Self {
-            low: load_file(dir, FILE_LOW)?,
-            high: load_file(dir, FILE_HIGH)?,
-            classic: load_file(dir, FILE_CLASSIC)?,
-            extra: load_file(dir, FILE_EXTRA)?,
-            lmtgs: load_file(dir, FILE_LMTGS)?,
-            epgs: load_file(dir, FILE_EPGS)?,
-            rep: load_file(dir, FILE_REP)?,
-            skin: load_file(dir, FILE_SKIN)?,
+            low: load_source(src, FILE_LOW)?,
+            high: load_source(src, FILE_HIGH)?,
+            classic: load_source(src, FILE_CLASSIC)?,
+            extra: load_source(src, FILE_EXTRA)?,
+            lmtgs: load_source(src, FILE_LMTGS)?,
+            epgs: load_source(src, FILE_EPGS)?,
+            rep: load_source(src, FILE_REP)?,
+            skin: load_source(src, FILE_SKIN)?,
             cash,
-            gp: load_file(dir, FILE_GP)?,
-            furni: load_file(dir, FILE_FURNI)?,
-            social: load_file(dir, FILE_SOCIAL)?,
-            rows: crate::credit_shop::CreditRows::from_dir(dir)?,
+            gp: load_source(src, FILE_GP)?,
+            furni: load_source(src, FILE_FURNI)?,
+            social: load_source(src, FILE_SOCIAL)?,
+            rows: crate::credit_shop::CreditRows::from_source(src)?,
         })
     }
 
@@ -521,28 +530,14 @@ fn sanitize_cash_goods(cash: &mut Value) {
     goods.retain(cash_good_sellable);
 }
 
-fn load_file(dir: &Path, name: &str) -> Result<Value, RuleError> {
-    let path = dir.join(name);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
-        Err(err) => {
-            return Err(RuleError::internal(format!(
-                "商店静态表读取失败 {}：{err}",
-                path.display()
-            )))
-        }
+fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
+    let Some(bytes) = src.blob(name) else {
+        return Ok(json!({}));
     };
     match serde_json::from_slice(&bytes) {
         Ok(value @ Value::Object(_)) => Ok(value),
-        Ok(_) => Err(RuleError::internal(format!(
-            "商店静态表不是 JSON 对象：{}",
-            path.display()
-        ))),
-        Err(err) => Err(RuleError::internal(format!(
-            "商店静态表解析失败 {}：{err}",
-            path.display()
-        ))),
+        Ok(_) => Err(RuleError::internal(format!("商店静态表不是 JSON 对象：{name}"))),
+        Err(err) => Err(RuleError::internal(format!("商店静态表解析失败 {name}：{err}"))),
     }
 }
 

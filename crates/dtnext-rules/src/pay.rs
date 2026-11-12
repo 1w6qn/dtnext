@@ -18,6 +18,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::GrantedItem;
 use crate::shop::ShopTables;
@@ -59,7 +60,20 @@ pub struct PayTables {
 impl PayTables {
     /// 从 data/shop 目录加载 AllProductList.json。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        Self::from_file(&dir.join(FILE_PRODUCTS))
+        Self::from_source(&DirSource::new(dir))
+    }
+
+    /// 从任意字节源加载商品表；缺 blob/解析失败返回 internal 错误。
+    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
+        let Some(bytes) = src.blob(FILE_PRODUCTS) else {
+            return Err(RuleError::internal(format!(
+                "读取支付商品表失败: {FILE_PRODUCTS}"
+            )));
+        };
+        let raw: Value = serde_json::from_slice(&bytes).map_err(|err| {
+            RuleError::internal(format!("解析支付商品表失败 {FILE_PRODUCTS}: {err}"))
+        })?;
+        Ok(Self::from_value(&raw))
     }
 
     /// 从商品表文件加载；缺失/解析失败返回 internal 错误。

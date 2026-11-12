@@ -282,6 +282,16 @@ impl fmt::Debug for GachaTables {
 impl GachaTables {
     /// 从内容包读卡池配置；详情表从 detail_path 读（缺文件则只有回退能力）。
     pub fn load(package: &Package, detail_path: Option<&Path>) -> Self {
+        let detail = detail_path.and_then(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            serde_json::from_str::<Value>(&text).ok()
+        });
+        Self::load_with_detail(package, detail.as_ref())
+    }
+
+    /// 从内容包读卡池配置；`detail` 是 gacha_detail_table.json 的整个 root（`Some` 时取 ["details"]），
+    /// 缺省/null 则只保留回退能力（与 `load(package, None)` 一致）。
+    pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
         let mut pools: HashMap<String, PoolInfo> = HashMap::new();
         if let Some(keys) = package.keys(GACHA_TABLE, "GachaPoolClient") {
             for pool_id in keys {
@@ -383,17 +393,13 @@ impl GachaTables {
             }
         }
         let mut details = Map::new();
-        if let Some(path) = detail_path {
-            if let Ok(text) = std::fs::read_to_string(path) {
-                if let Ok(root) = serde_json::from_str::<Value>(&text) {
-                    if let Some(map) = root.get("details").and_then(Value::as_object) {
-                        for (pool_id, detail) in map {
-                            let mut detail = detail.clone();
-                            filter_detail(package, &mut detail);
-                            if has_avail(&detail) {
-                                details.insert(pool_id.clone(), detail);
-                            }
-                        }
+        if let Some(root) = detail {
+            if let Some(map) = root.get("details").and_then(Value::as_object) {
+                for (pool_id, detail) in map {
+                    let mut detail = detail.clone();
+                    filter_detail(package, &mut detail);
+                    if has_avail(&detail) {
+                        details.insert(pool_id.clone(), detail);
                     }
                 }
             }

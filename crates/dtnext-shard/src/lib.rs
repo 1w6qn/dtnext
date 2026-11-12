@@ -31,7 +31,7 @@ use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_mail::{MailItem, MailState, MailTemplate};
 use dtnext_rules::{
-    BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
+    BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
     TradingConstants, WorkshopFormula,
 };
 
@@ -48,8 +48,10 @@ const MAIL_SEQ_KEY: &str = "mail:seq";
 /// 旧邮件库导入标记（每个分片库一次）。
 const MAIL_IMPORTED_KEY: &str = "mail:imported";
 
-/// 全进程共享的支付订单文件（spawn 时注入；WAL 重放用）。
-static PAY_ORDERS_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// 状态库 aux 里的支付订单行（整份订单列表序列化为一条 JSON 数组）。
+const PAY_ORDERS_KEY: &str = "pay:orders";
+/// 旧订单文件导入标记（每个分片库一次）。
+const PAY_IMPORTED_KEY: &str = "pay:imported";
 
 /// 训练场战斗号在同一进程内递增，保证冻结时钟下多次开战不撞号。
 static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -164,26 +166,19 @@ pub struct ShardOptions {
     pub log_dir: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
-    /// 仓库凭证表文件（data/depot/voucher.json）；None/缺失时干员凭证池为空。
-    pub voucher_path: Option<PathBuf>,
-    /// 商店静态售卖表目录（data/shop/*.json）；None/缺失时列表退化空。
-    pub shop_dir: Option<PathBuf>,
+    /// 服务端配置库（`data/config.redb`）：商店/危机/凭证/寻访详情/邮件种子都从这里读；
+    /// None = 静态配置全部禁用（端点退化）。
+    pub config: Option<Arc<dtnext_store::Store>>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false，仅供本地验证）。
     pub shop_free_cash: bool,
-    /// 支付订单文件（data/pay/orders.json）；None = 支付订单不可用（端点回 result 1）。
+    /// 旧支付订单文件（data/pay/orders.json）：首次启动一次性导入分片状态库 aux，之后不读写。
     pub pay_orders_path: Option<PathBuf>,
-    /// 危机合约 V1 静态地图目录（data/crisis/*.json）；None = 退化最小体。
-    pub crisis_v1_dir: Option<PathBuf>,
-    /// 危机合约 V2 静态地图目录（data/crisisV2/*.json）；None = 退化最小体。
-    pub crisis_v2_dir: Option<PathBuf>,
+
     /// 危机合约 V1 赛季文件名（data/crisis/<season>.json）。
     pub crisis_v1_season: String,
     /// 危机合约 V2 赛季文件名（data/crisisV2/<season>.json）。
     pub crisis_v2_season: String,
-    /// 寻访详情表（data/gacha/gacha_detail_table.json）；None/缺失时卡池详情不可用。
-    pub gacha_detail_path: Option<PathBuf>,
-    /// 邮件种子模板文件（mail_seed_file）；None = 不生成欢迎/活动邮件。
-    pub mail_seed_file: Option<PathBuf>,
+
     /// 旧邮件库文件（data/mails.json）；首次启动一次性导入状态库 aux 后置导入标记。
     pub mail_legacy_path: Option<PathBuf>,
     /// 每分片常驻玩家上限。
@@ -199,16 +194,11 @@ impl Default for ShardOptions {
         Self {
             log_dir: None,
             package: None,
-            voucher_path: None,
-            shop_dir: None,
+            config: None,
             shop_free_cash: false,
             pay_orders_path: None,
-            crisis_v1_dir: None,
-            crisis_v2_dir: None,
             crisis_v1_season: "cc1".to_string(),
             crisis_v2_season: "cc1".to_string(),
-            gacha_detail_path: None,
-            mail_seed_file: None,
             mail_legacy_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
@@ -2129,145 +2119,135 @@ impl ShardRouter {
         let shards = shards.max(1);
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
-        // 凭证表只读，一次性加载后各分片共享（文件缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
-        let voucher = match options.voucher_path.as_deref() {
-            Some(path) => match std::fs::read(path) {
-                Ok(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
-                    Ok(table) => {
-                        tracing::info!(
-                            path = %path.display(),
-                            entries = table.len(),
-                            "voucher table loaded"
-                        );
-                        Some(Arc::new(table))
+        // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
+        let config_store = options.config.clone();
+        let load_blobs = |prefix: &str| -> dtnext_rules::MemorySource {
+            let mut source = dtnext_rules::MemorySource::new();
+            let Some(store) = config_store.as_ref() else {
+                return source;
+            };
+            match store.config_keys(prefix) {
+                Ok(keys) => {
+                    for key in keys {
+                        match store.config_get(&key) {
+                            Ok(Some(bytes)) => {
+                                if let Some(name) = key.strip_prefix(prefix) {
+                                    source.insert(name.to_string(), bytes);
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                tracing::warn!(key = %key, error = %err, "read config row failed")
+                            }
+                        }
                     }
-                    Err(err) => {
-                        tracing::warn!(
-                            path = %path.display(),
-                            error = %err,
-                            "voucher table invalid; char voucher pools disabled"
-                        );
-                        None
-                    }
-                },
-                Err(err) => {
-                    tracing::warn!(
-                        path = %path.display(),
-                        error = %err,
-                        "voucher table missing; char voucher pools disabled"
-                    );
-                    None
                 }
-            },
-            None => None,
-        };
-        let shop = match options.shop_dir.as_deref() {
-            Some(dir) => match dtnext_rules::ShopTables::from_dir(dir) {
-                Ok(tables) => {
-                    tracing::info!(
-                        path = %dir.display(),
-                        loaded = tables.loaded_lists(),
-                        "shop static tables loaded"
-                    );
-                    Some(Arc::new(tables))
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        path = %dir.display(),
-                        error = %err,
-                        "shop static tables invalid; shop lists disabled"
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
-        let template_shop = match options.shop_dir.as_deref() {
-            Some(dir) => match dtnext_rules::TemplateShopTables::from_dir(dir) {
-                Ok(tables) => {
-                    tracing::info!(
-                        path = %dir.display(),
-                        shops = tables.shop_count(),
-                        "template shop static table loaded"
-                    );
-                    Some(Arc::new(tables))
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        path = %dir.display(),
-                        error = %err,
-                        "template shop static table missing; templateShop endpoints degraded"
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
-        let pay = match options.shop_dir.as_deref() {
-            Some(dir) => match dtnext_rules::PayTables::from_dir(dir) {
-                Ok(tables) => {
-                    tracing::info!(
-                        path = %dir.display(),
-                        products = tables.product_count(),
-                        "pay product table loaded"
-                    );
-                    Some(Arc::new(tables))
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        path = %dir.display(),
-                        error = %err,
-                        "pay product table missing; pay endpoints degraded"
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
-        if let Some(path) = options.pay_orders_path.as_deref() {
-            if PAY_ORDERS_FILE.set(path.to_path_buf()).is_err() {
-                tracing::warn!(path = %path.display(), "pay orders file already registered");
+                Err(err) => tracing::warn!(prefix, error = %err, "list config keys failed"),
             }
-        }
-        let crisis = if options.crisis_v1_dir.is_some() || options.crisis_v2_dir.is_some() {
-            let v1 = options
-                .crisis_v1_dir
-                .clone()
-                .unwrap_or_else(|| PathBuf::from(dtnext_rules::CRISIS_V1_DIR));
-            let v2 = options
-                .crisis_v2_dir
-                .clone()
-                .unwrap_or_else(|| PathBuf::from(dtnext_rules::CRISIS_V2_DIR));
-            let tables = dtnext_rules::CrisisTables::load(
-                &v1,
-                &v2,
+            source
+        };
+        let shop_source = load_blobs("shop/");
+        let depot_source = load_blobs("depot/");
+        // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
+        let voucher = match depot_source.blob("voucher.json") {
+            Some(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
+                Ok(table) => {
+                    tracing::info!(entries = table.len(), "voucher table loaded (config db)");
+                    Some(Arc::new(table))
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "voucher table invalid; char voucher pools disabled"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        let shop = match dtnext_rules::ShopTables::from_source(&shop_source) {
+            Ok(tables) => {
+                tracing::info!(
+                    loaded = tables.loaded_lists(),
+                    "shop static tables loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "shop static tables invalid; shop lists disabled"
+                );
+                None
+            }
+        };
+        let template_shop = match dtnext_rules::TemplateShopTables::from_source(&shop_source) {
+            Ok(tables) => {
+                tracing::info!(
+                    shops = tables.shop_count(),
+                    "template shop static table loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "template shop static table missing; templateShop endpoints degraded"
+                );
+                None
+            }
+        };
+        let pay = match dtnext_rules::PayTables::from_source(&shop_source) {
+            Ok(tables) => {
+                tracing::info!(
+                    products = tables.product_count(),
+                    "pay product table loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "pay product table missing; pay endpoints degraded"
+                );
+                None
+            }
+        };
+        let crisis = if config_store.is_some() {
+            let v1_source = load_blobs("crisis/");
+            let v2_source = load_blobs("crisisV2/");
+            let tables = dtnext_rules::CrisisTables::from_source(
+                &v1_source,
+                &v2_source,
                 &options.crisis_v1_season,
                 &options.crisis_v2_season,
             );
             tracing::info!(
-                v1 = %v1.display(),
-                v2 = %v2.display(),
                 v1_loaded = tables.v1_data().is_some(),
                 v2_loaded = tables.v2_info().is_some(),
                 v1_season = %tables.v1_season,
                 v2_season = %tables.v2_season,
-                "crisis static tables loaded"
+                "crisis static tables loaded (config db)"
             );
             Some(Arc::new(tables))
         } else {
             None
         };
-        let gacha = match (
-            options.package.as_deref(),
-            options.gacha_detail_path.as_deref(),
-        ) {
-            (Some(package), Some(path)) => {
-                let tables = dtnext_rules::GachaTables::load(package, Some(path));
+        let gacha = match (options.package.as_deref(), config_store.as_ref()) {
+            (Some(package), Some(store)) => {
+                let detail = match store.config_get("gacha/gacha_detail_table.json") {
+                    Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
+                    Ok(None) => None,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "read gacha detail row failed");
+                        None
+                    }
+                };
+                let tables = dtnext_rules::GachaTables::load_with_detail(package, detail.as_ref());
                 tracing::info!(
-                    path = %path.display(),
                     pools = tables.pool_count(),
                     details = tables.detail_count(),
-                    "gacha static tables loaded"
+                    "gacha static tables loaded (config db)"
                 );
                 Some(Arc::new(tables))
             }
@@ -2300,14 +2280,22 @@ impl ShardRouter {
                 "trainingGround static tables loaded"
             );
         }
-        let mail_seed = match options.mail_seed_file.as_deref() {
-            Some(path) => match dtnext_mail::load_seed_file(path) {
+        let mail_seed = match config_store
+            .as_ref()
+            .and_then(|store| match store.config_get("mail/seed.json") {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    tracing::warn!(error = %err, "read mail seed row failed");
+                    None
+                }
+            }) {
+            Some(bytes) => match dtnext_mail::load_seed_bytes(&bytes) {
                 Ok(seed) => {
-                    tracing::info!(path = %path.display(), templates = seed.len(), "mail seed templates loaded");
+                    tracing::info!(templates = seed.len(), "mail seed templates loaded (config db)");
                     seed
                 }
                 Err(err) => {
-                    tracing::warn!(path = %path.display(), error = %err, "mail seed file unreadable; no seed mail");
+                    tracing::warn!(error = %err, "mail seed row invalid; no seed mail");
                     Vec::new()
                 }
             },
@@ -4516,7 +4504,7 @@ struct ShardWorker {
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
     /// 支付商品表（data/shop/AllProductList.json，只读）；None = 支付端点退化。
     pay: Option<Arc<dtnext_rules::PayTables>>,
-    /// 支付订单文件（data/pay/orders.json）；None = 订单不可用。
+    /// 旧支付订单文件（data/pay/orders.json）：仅在启动时做一次性导入，之后不再读写。
     pay_orders_path: Option<PathBuf>,
     /// 邮件种子模板（启动时从 mail_seed_file 载入）；空 = 不生成种子邮件。
     mail_seed: Vec<MailTemplate>,
@@ -4681,6 +4669,7 @@ impl ShardWorker {
             board_baseline: None,
         };
         worker.import_legacy_mail(mail_legacy_path.as_deref());
+        worker.import_legacy_pay_orders();
         worker
     }
 
@@ -8830,18 +8819,111 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         Self::tower_bytes(response::template_shop_buy_good_body(&items, part.as_bytes()))
     }
 
+    /// 读支付订单行（"pay:orders"）：缺行 = 空；无状态库 = 空（端点降级为不接单）。
+    fn pay_orders_load(&mut self) -> Result<Vec<dtnext_rules::PayOrder>, ShardError> {
+        let Some(store) = self.store.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let Some(bytes) = store.aux_get(PAY_ORDERS_KEY).map_err(anyhow_to_shard)? else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes)
+            .map_err(|err| ShardError::internal(format!("decode pay orders row: {err}")))
+    }
+
+    /// 写支付订单行（整行覆盖并立即 fsync；订单没有 WAL 重放兜底）。
+    fn pay_orders_save(&mut self, orders: &[dtnext_rules::PayOrder]) -> Result<(), ShardError> {
+        let bytes = serde_json::to_vec(orders)
+            .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
+        let Some(store) = self.store.as_ref() else {
+            return Err(ShardError::unavailable("支付订单存储需要分片持久化"));
+        };
+        store.aux_set(PAY_ORDERS_KEY, &bytes).map_err(anyhow_to_shard)
+    }
+
+    /// 把旧订单文件（data/pay/orders.json）一次性导入状态库；置标记后不再探测。
+    fn import_legacy_pay_orders(&mut self) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        match store.aux_get(PAY_IMPORTED_KEY) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "read pay import marker failed; skipping import");
+                return;
+            }
+        }
+        // 已有订单行说明此前导入已落库（只是标记没写成）：信任现有行，不覆盖。
+        match store.aux_get(PAY_ORDERS_KEY) {
+            Ok(Some(_)) => {
+                if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
+                    tracing::warn!(error = %err, "write pay import marker failed");
+                }
+                return;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "read pay orders row failed; skipping import");
+                return;
+            }
+        }
+        let Some(path) = self.pay_orders_path.clone() else {
+            if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
+                tracing::warn!(error = %err, "write pay import marker failed");
+            }
+            return;
+        };
+        if !path.exists() {
+            if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
+                tracing::warn!(error = %err, "write pay import marker failed");
+            }
+            return;
+        }
+        let orders = match std::fs::read(&path) {
+            Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Vec::new(),
+            Ok(bytes) => match serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes) {
+                Ok(orders) => orders,
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "parse legacy pay orders failed; leaving file");
+                    return;
+                }
+            },
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "read legacy pay orders failed");
+                return;
+            }
+        };
+        let bytes = match serde_json::to_vec(&orders) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(error = %err, "encode legacy pay orders failed");
+                return;
+            }
+        };
+        if let Err(err) = store.aux_set(PAY_ORDERS_KEY, &bytes) {
+            tracing::warn!(error = %err, "import legacy pay orders failed");
+            return;
+        }
+        if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
+            tracing::warn!(error = %err, "write pay import marker failed");
+        }
+        tracing::info!(
+            path = %path.display(),
+            imported = orders.len(),
+            "imported legacy pay orders into state database"
+        );
+    }
+
     /// 模块 #24：/pay/getUnconfirmedOrderIdList（只读；不记 WAL）。
     fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, _now: i64) -> ShardResult {
         let uid_num = uid.parse::<i64>().unwrap_or(0);
-        let ids = match self.pay_orders_path.as_deref() {
-            Some(path) => match dtnext_rules::pay_load_orders(path) {
-                Ok(orders) => dtnext_rules::pay_unconfirmed_order_ids(&orders, uid_num),
-                Err(err) => {
-                    tracing::warn!(error = %err, "pay orders load failed");
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
+        let ids = match self.pay_orders_load() {
+            Ok(orders) => dtnext_rules::pay_unconfirmed_order_ids(&orders, uid_num),
+            Err(err) => {
+                tracing::warn!(error = ?err, "pay orders load failed");
+                Vec::new()
+            }
         };
         let part = self.tower_part(uid);
         let list = serde_json::to_vec(&ids).unwrap_or_default();
@@ -8861,13 +8943,26 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         good_id: &str,
     ) -> ShardResult {
         let pay = self.pay.clone();
-        let path = self.pay_orders_path.clone();
         let uid_num = uid.parse::<i64>().unwrap_or(0);
         let default_pay = dtnext_rules::PayTables::default();
-        let mut orders = match path.as_deref() {
-            Some(path) => dtnext_rules::pay_load_orders(path).map_err(ShardError::from)?,
-            None => Vec::new(),
-        };
+        if self.store.is_none() {
+            // 没有状态库就没有 durable 订单行：不接单，避免"下单成功但永远无法确认"。
+            let part = self.tower_part(uid);
+            tracing::info!(
+                uid = uid_num,
+                store_id,
+                good_id,
+                "pay createOrder without state store; rejected"
+            );
+            return Self::tower_bytes(response::pay_create_order_body(
+                1,
+                b"\"\"",
+                b"\"\"",
+                0,
+                part.as_bytes(),
+            ));
+        }
+        let mut orders = self.pay_orders_load()?;
         let outcome = dtnext_rules::pay_create_order(
             pay.as_deref().unwrap_or(&default_pay),
             uid_num,
@@ -8877,10 +8972,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             &mut orders,
         );
         if outcome.accepted {
-            if let Some(path) = path.as_deref() {
-                if let Err(err) = dtnext_rules::pay_save_orders(path, &orders) {
-                    tracing::warn!(error = %err, "pay orders save failed");
-                }
+            if let Err(err) = self.pay_orders_save(&orders) {
+                tracing::warn!(error = ?err, "pay orders save failed");
             }
         }
         let part = self.tower_part(uid);
@@ -8911,7 +9004,6 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let pay = self.pay.clone();
         let shop = self.shop.clone();
         let package = self.package.clone();
-        let path = self.pay_orders_path.clone();
         // 私服免支付（fake）模式改为配置门控：默认 shop_free_cash=false 走 real 模式
         // （只认已支付订单），配置开启时保留免支付便利；异常礼包仍由 buy_cash_good
         // 的 fail-closed 校验拦截（CS_6 等不可售）。先复制出来，避免与 player_mut 借用冲突。
@@ -8919,10 +9011,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let uid_num = uid.parse::<i64>().unwrap_or(0);
         let default_pay = dtnext_rules::PayTables::default();
         let default_shop = dtnext_rules::ShopTables::default();
-        let mut orders = match path.as_deref() {
-            Some(path) => dtnext_rules::pay_load_orders(path).map_err(ShardError::from)?,
-            None => Vec::new(),
-        };
+        let mut orders = self.pay_orders_load()?;
         let existing = orders
             .iter()
             .find(|order| order.order_id == order_id)
@@ -8945,7 +9034,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             (outcome, part)
         };
         if outcome.result == 0 {
-            if let (Some(path), Some(order)) = (path.as_deref(), existing.as_ref()) {
+            if let Some(order) = existing.as_ref() {
                 let payload = serde_json::to_vec(&serde_json::json!({
                     "orderId": order.order_id,
                     "goodId": order.good_id,
@@ -8955,8 +9044,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 }))
                 .unwrap_or_default();
                 self.log_record(now, uid, OP_PAY_CONFIRM, &payload);
-                if let Err(err) = dtnext_rules::pay_save_orders(path, &orders) {
-                    tracing::warn!(error = %err, "pay orders save failed");
+                if let Err(err) = self.pay_orders_save(&orders) {
+                    tracing::warn!(error = ?err, "pay orders save failed");
                 }
             }
         }
@@ -11803,6 +11892,7 @@ impl ShardStore {
                         shop,
                         crisis,
                         gacha,
+                        &self.db,
                         &mut state,
                         &record,
                     );
@@ -11991,6 +12081,7 @@ fn apply_record(
     shop: Option<&dtnext_rules::ShopTables>,
     crisis: Option<&dtnext_rules::CrisisTables>,
     gacha: Option<&dtnext_rules::GachaTables>,
+    db: &PlayerDb,
     state: &mut PlayerState,
     record: &Record,
 ) {
@@ -12943,11 +13034,19 @@ fn apply_record(
                 .get("productName")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            let (Some(shop), Some(path)) = (shop, PAY_ORDERS_FILE.get()) else {
+            let Some(shop) = shop else {
                 return;
             };
-            let mut orders = match dtnext_rules::pay_load_orders(path) {
-                Ok(orders) => orders,
+            let mut orders = match db.aux_get(PAY_ORDERS_KEY) {
+                Ok(Some(bytes)) => match serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes)
+                {
+                    Ok(orders) => orders,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "replay pay orders decode failed");
+                        return;
+                    }
+                },
+                Ok(None) => Vec::new(),
                 Err(err) => {
                     tracing::warn!(error = %err, "replay pay orders load failed");
                     return;
@@ -12967,8 +13066,15 @@ fn apply_record(
             ) {
                 Ok(outcome) => {
                     if outcome.result == 0 {
-                        if let Err(err) = dtnext_rules::pay_save_orders(path, &orders) {
-                            tracing::warn!(error = %err, "replay pay orders save failed");
+                        match serde_json::to_vec(&orders) {
+                            Ok(bytes) => {
+                                if let Err(err) = db.aux_set_durable(PAY_ORDERS_KEY, &bytes) {
+                                    tracing::warn!(error = %err, "replay pay orders save failed");
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "replay pay orders encode failed");
+                            }
                         }
                     } else {
                         tracing::warn!(

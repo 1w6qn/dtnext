@@ -23,6 +23,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, merge_item, RewardBundle};
 use crate::GrantedItem;
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -57,14 +58,24 @@ pub struct CrisisTables {
 impl CrisisTables {
     /// 从两个目录读 <season>.json；缺文件时对应字段为 None（端点退化为最小体）。
     pub fn load(v1_dir: &Path, v2_dir: &Path, v1_season: &str, v2_season: &str) -> Self {
-        let read = |dir: &Path, season: &str| -> Option<Value> {
-            let path = dir.join(format!("{season}.json"));
-            let bytes = std::fs::read(path).ok()?;
-            serde_json::from_slice::<Value>(&bytes).ok()
-        };
+        Self::from_source(
+            &DirSource::new(v1_dir),
+            &DirSource::new(v2_dir),
+            v1_season,
+            v2_season,
+        )
+    }
+
+    /// 从两个字节源读 `<season>.json`；缺失/非法 JSON 时对应字段为 None（与 `load` 一致）。
+    pub fn from_source(
+        v1_src: &dyn BlobSource,
+        v2_src: &dyn BlobSource,
+        v1_season: &str,
+        v2_season: &str,
+    ) -> Self {
         Self {
-            v1: read(v1_dir, v1_season),
-            v2: read(v2_dir, v2_season),
+            v1: read_season(v1_src, v1_season),
+            v2: read_season(v2_src, v2_season),
             v1_season: v1_season.to_string(),
             v2_season: v2_season.to_string(),
         }
@@ -107,6 +118,12 @@ impl CrisisTables {
             .and_then(Value::as_i64)
             .unwrap_or(0)
     }
+}
+
+/// 读一个赛季文件 `<season>.json`；缺失或非法 JSON 返回 None。
+fn read_season(src: &dyn BlobSource, season: &str) -> Option<Value> {
+    let bytes = src.blob(&format!("{season}.json"))?;
+    serde_json::from_slice::<Value>(&bytes).ok()
 }
 
 // ==================== 通用 JSON/状态辅助 ====================

@@ -100,62 +100,62 @@ async fn main() -> anyhow::Result<()> {
         }
         None => None,
     };
-    let voucher_path = cfg
-        .voucher_path
+    // 配置库：data/ 下的非内容包配置（商店/危机/凭证/寻访详情/邮件种子）首次启动一次性
+    // 导入 redb，之后以库为准；外置 JSON 仅作为迁移来源保留。
+    let config_path = cfg
+        .config_path
         .clone()
-        .unwrap_or_else(|| "data/depot/voucher.json".to_string());
-    let voucher_path = if std::path::Path::new(&voucher_path).is_file() {
-        tracing::info!(path = %voucher_path, "voucher table configured");
-        Some(std::path::PathBuf::from(voucher_path))
-    } else {
-        tracing::warn!(
-            path = %voucher_path,
-            "voucher table missing; char voucher pools disabled"
-        );
-        None
-    };
-    let shop_path = cfg
+        .unwrap_or_else(|| "data/config.redb".to_string());
+    let config_store = Arc::new(
+        dtnext_store::Store::open(std::path::Path::new(&config_path), 8 * 1024 * 1024)
+            .with_context(|| format!("open config store: {config_path}"))?,
+    );
+    let shop_dir = cfg
         .shop_path
         .clone()
         .unwrap_or_else(|| "data/shop".to_string());
-    let shop_path = if std::path::Path::new(&shop_path).is_dir() {
-        tracing::info!(path = %shop_path, "shop static tables configured");
-        Some(std::path::PathBuf::from(shop_path))
-    } else {
-        tracing::warn!(
-            path = %shop_path,
-            "shop static table dir missing; shop lists disabled"
-        );
-        None
-    };
-    let crisis_v1_dir = cfg
+    let crisis_v1_source = cfg
         .crisis_v1_path
         .clone()
         .unwrap_or_else(|| "data/crisis".to_string());
-    let crisis_v1_dir = if std::path::Path::new(&crisis_v1_dir).is_dir() {
-        tracing::info!(path = %crisis_v1_dir, "crisis V1 static tables configured");
-        Some(std::path::PathBuf::from(crisis_v1_dir))
-    } else {
-        tracing::warn!(
-            path = %crisis_v1_dir,
-            "crisis V1 static dir missing; crisis endpoints degrade"
-        );
-        None
-    };
-    let crisis_v2_dir = cfg
+    let crisis_v2_source = cfg
         .crisis_v2_path
         .clone()
         .unwrap_or_else(|| "data/crisisV2".to_string());
-    let crisis_v2_dir = if std::path::Path::new(&crisis_v2_dir).is_dir() {
-        tracing::info!(path = %crisis_v2_dir, "crisis V2 static tables configured");
-        Some(std::path::PathBuf::from(crisis_v2_dir))
-    } else {
-        tracing::warn!(
-            path = %crisis_v2_dir,
-            "crisis V2 static dir missing; crisis endpoints degrade"
-        );
-        None
-    };
+    let voucher_file = cfg
+        .voucher_path
+        .clone()
+        .unwrap_or_else(|| "data/depot/voucher.json".to_string());
+    let gacha_detail_file = cfg
+        .gacha_detail_path
+        .clone()
+        .unwrap_or_else(|| "data/gacha/gacha_detail_table.json".to_string());
+    let mut imported = 0usize;
+    imported += config_store.config_import_dir(std::path::Path::new(&shop_dir), "shop/")?;
+    imported +=
+        config_store.config_import_dir(std::path::Path::new(&crisis_v1_source), "crisis/")?;
+    imported +=
+        config_store.config_import_dir(std::path::Path::new(&crisis_v2_source), "crisisV2/")?;
+    imported += usize::from(config_store.config_import_file(
+        std::path::Path::new(&voucher_file),
+        "depot/voucher.json",
+    )?);
+    imported += usize::from(config_store.config_import_file(
+        std::path::Path::new(&gacha_detail_file),
+        "gacha/gacha_detail_table.json",
+    )?);
+    if let Some(seed_file) = cfg.mail_seed_file.as_deref() {
+        imported += usize::from(config_store.config_import_file(
+            std::path::Path::new(seed_file),
+            "mail/seed.json",
+        )?);
+    }
+    tracing::info!(
+        path = %config_path,
+        imported,
+        keys = config_store.config_keys("")?.len(),
+        "config store ready"
+    );
     let crisis_v1_season = cfg
         .crisis_v1_season
         .clone()
@@ -164,42 +164,22 @@ async fn main() -> anyhow::Result<()> {
         .crisis_v2_season
         .clone()
         .unwrap_or_else(|| "cc1".to_string());
-    let gacha_detail_path = cfg
-        .gacha_detail_path
-        .clone()
-        .unwrap_or_else(|| "data/gacha/gacha_detail_table.json".to_string());
-    let gacha_detail_path = if std::path::Path::new(&gacha_detail_path).is_file() {
-        tracing::info!(path = %gacha_detail_path, "gacha detail table configured");
-        Some(std::path::PathBuf::from(gacha_detail_path))
-    } else {
-        tracing::warn!(
-            path = %gacha_detail_path,
-            "gacha detail table missing; gacha endpoints degrade"
-        );
-        None
-    };
     let pay_orders_path = cfg
         .pay_orders_path
         .clone()
         .unwrap_or_else(|| "data/pay/orders.json".to_string());
-    tracing::info!(path = %pay_orders_path, "pay orders file configured");
     let shop_free_cash = cfg.shop_free_cash_purchase;
     let options = dtnext_shard::ShardOptions {
         log_dir,
         package,
+        config: Some(config_store.clone()),
         max_players_per_shard: cfg.max_players_per_shard.max(1),
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         specialization_time_zero: cfg.specialization_time_zero,
-        voucher_path,
-        shop_dir: shop_path,
         shop_free_cash,
         pay_orders_path: Some(std::path::PathBuf::from(pay_orders_path)),
-        crisis_v1_dir,
-        crisis_v2_dir,
         crisis_v1_season,
         crisis_v2_season,
-        gacha_detail_path,
-        mail_seed_file: cfg.mail_seed_file.clone().map(std::path::PathBuf::from),
         mail_legacy_path: Some(std::path::PathBuf::from(
             cfg.mail_path
                 .clone()
@@ -217,9 +197,17 @@ async fn main() -> anyhow::Result<()> {
     let social_path = cfg
         .social_path
         .clone()
-        .unwrap_or_else(|| "data/social.json".to_string());
+        .unwrap_or_else(|| "data/social.redb".to_string());
     let social = dtnext_net::SocialStore::open(&social_path)
         .with_context(|| format!("open social state: {social_path}"))?;
+    // 旧 data/social.json 首次启动一次性导入控制面库；之后以库为准。
+    // 旧 JSON 损坏/不可读时拒绝启动（与旧实现「文件损坏 fail-fast」一致），不静默丢社交关系。
+    let imported = social
+        .import_legacy("data/social.json")
+        .context("import legacy social state: data/social.json")?;
+    if imported {
+        tracing::info!(path = %social_path, "legacy social json imported into state db");
+    }
     tracing::info!(path = %social_path, "social state ready");
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
