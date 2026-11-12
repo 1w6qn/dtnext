@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：314 条 `implemented` 路由的语义比对（**全部已审计**：316 行判定，含跨模块重复判定；按路径去重覆盖 implemented 314 条）。
+> 范围：315 条 `implemented` 路由的语义比对（**全部已审计**：317 行判定，含跨模块重复判定；按路径去重覆盖 implemented 315 条）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
 
@@ -16,12 +16,12 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| rlv2（集成战略开局链 4 条） | 4 | 3 | 1 | 0 | 0 | 0 |
+| rlv2（集成战略开局链 + 进层 5 条） | 5 | 3 | 2 | 0 | 0 | 0 |
 | retro（回溯 3 条） | 3 | 1 | 2 | 0 | 0 | 0 |
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
-| **合计** | **316** | **201** | **101** | **1** | **0** | **13** |
+| **合计** | **317** | **201** | **102** | **1** | **0** | **13** |
 
-（316 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 314 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+（317 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 315 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -930,15 +930,23 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 关联缺口：**retro 初始化 seeding 缺失**（fresh 无 `user.retro`；内容包 `InitRetroCoin=2`/`RetroCoinPerWeek=3` 指明初值），建议另立 MISSING 切片。
 - 验证：`tmp/gapaudit/probe.mjs` 92/0（修前 87 PASS + 5 缺陷确认）；回归 s176 51/0、s174 54/0、s175 19/0；build all-targets 与 release 0 warning；type-map/contract -Check up to date。
 
+## 四之九十五、第一百七十五切片：rlv2 finishEvent 与 zone1 地图
+
+- 范围：`/rlv2/finishEvent`（此前 planned，本切片实现并审计）。官方取证：12 份 `rlv2_finishEvent*.json`（`tmp/rlv2/zone1-captures.md`，254 份含地图响应统计）+ 参考实现算法通读（`tmp/rlv2/zone1-algorithm.md`，478 行）。
+- 实现：新增 `crates/dtnext-rules/src/rlv2_map.rs`（800 行）六主题 zone1 生成；`rlv2.rs:550` `finish_event` 状态机；shard op=218 + 重放、net handler、契约 planned→implemented。
+- 判定：**WEAK**。OK 的部分：`map.zones` 键 `"1"`/`zone.index=1`/节点 `index=x*100+y`/字段白名单/`next` 排序/终点 `next:[]`/`zone_end` 与抓包一致；rogue_1 6 列 13 节点、rogue_2 5 列 7/9 节点、rogue_3 4 列 9/10 节点 + 非起点 `type=256+visibility` 与五张 canonical 图同构；状态机 rogue_1/2 → `WAIT_MOVE`、rogue_3 → `PENDING`+`PREDICT`。WEAK：官方响应还写 `record` 节、rogue_3 改写 `module.totem.predictTotemId`/`vision` 并删 `module.chaos.predict`、`innerMission`/`population.cost`，本实现未写；rogue_4/5/6 无抓包（按参考实现投影，rogue_6 仅 single-exit 模板）；重复调用回 400（官方未抓包）。
+- 关键裁决：**抓包优先于参考实现**——官方 rogue_1 zone1 是 6 列（参考实现硬编码 4 列）、rogue_2 中间列可 3 节点、rogue_3 起点 2 战 + 层末 2 个 BATTLE_SHOP，均按抓包实现。
+- 契约/计数：endpoints 315（+1 implemented）、covered 311→312；审计面 316→**317 行 = 201 OK / 102 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 315 条全覆盖。
+- 验证：`tmp/s177/probe.mjs` 158/0（六主题、kill -9 前后 zone 逐字节一致、WAL 重放、真实档 syncData 零差异、p50 0.4ms）；回归 s176 51/0、s174 54/0；build all-targets/release 0 warning；contract -Check 315/348/312/348。
 ## 五、未覆盖路由
 
-**未覆盖（按实现路径去重）：0 条 —— implemented 314 条全部已审。**
+**未覆盖（按实现路径去重）：0 条 —— implemented 315 条全部已审。**
 
-`/rlv2` 4 条由第一百七十四切片补审（3 OK / 1 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
+`/rlv2` 5 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计（合计 3 OK / 2 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG，修后按 19 OK / 5 WEAK 计）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
 
-`finishEvent` 仍为 `planned`（不在 implemented 口径内），取证已完成（`tmp/rlv2/zone1-captures.md`、`tmp/rlv2/zone1-algorithm.md`），待实现后纳入审计。
+`finishEvent` 已在第一百七十五切片实现（planned→implemented），纳入 [rlv2.md](rlv2.md) 审计（WEAK，缺 `record`/`module`/`innerMission` 节）。
 
 剩余动作：**retro 初始化 seeding 缺失**（fresh 账号无 `user.retro`，unlock 恒 result=1、trail/pass 恒空；内容包已给 `InitRetroCoin=2`/`RetroCoinPerWeek=3`）建议另立切片；reslock consumable 的 ts 语义待官服样本；契约元数据缺口已在第一百七十四切片修复（`contracts/type-overrides.json` 34 条 overrides + 重生成）。
 ## 六、审计纪律与已知局限

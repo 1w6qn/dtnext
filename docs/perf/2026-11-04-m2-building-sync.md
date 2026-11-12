@@ -6948,3 +6948,16 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   6. **审计的未覆盖率要机械对账**：本轮把各审计文档的路径行与 `endpoints.json` 的 handler 求差，才发现「未覆盖 4 条」只记了 rlv2，另 4 条（`/char/changeMarkStar` + retro 3）从未审；补审一次就抓出 `grant_reward` 缺 `UNI_COLLECTION`/`PLAYER_AVATAR` 的真缺陷（16 件家具/头像未到账且 inventory 被写脏）。**覆盖率指标不能靠记忆维护。**
   7. **奖励管线的「类型转换转发」要成对实现**：`UNI_COLLECTION` 不是背包物品，是内容包 `item_table.UniCollectionInfo.UniqueItem` 的一层转发（同 `AP_SUPPLY → AP_GAMEPLAY`）；落在通用 `inventory_add` 兜底里不会报错，只会静默写脏 + 奖励丢失。新增 ItemType 时必须对齐参考实现 handler 表，并让响应 items 与落点一致（`grant_rewards` 展开、单发 `grant_reward` 只负责状态）。
   8. **生成物的手工修正必须落在生成器的输入里**：切片171 手工改了 `type-map.json` 的 12 条 `/user/*` 字段，但没写进 `type-overrides.json`；本轮全量重生成把它们冲掉，而 `type-map -Check` 仍是绿的（它只校验文件与当前生成器自洽，不校验与上一提交语义连续）。修法是给 OverrideDef 加显式字段能力并把 12 条持久化，重生成后回归 diff 只剩 confidence。**凡是「手工改生成物」的动作，都要问一句：下次重生成还在不在。**
+
+## 第一百七十五切片（rlv2 finishEvent + 六主题 zone1 地图）
+
+- 目标：`/rlv2/finishEvent` 此前是 only-planned；没有它客户端选完初始分队/招募组后无法进入第一层。本切片实现进层状态机 + zone1 地图生成。
+- 取证：12 份官方 `rlv2_finishEvent*.json`（`tmp/rlv2/zone1-captures.md`，另对 254 份含地图响应做键/节点/边统计）+ 参考实现算法通读（`tmp/rlv2/zone1-algorithm.md`）。抓包与参考实现冲突处一律取抓包（官方 rogue_1 6 列 vs TS 4 列，等）。
+- 改动：新增 `crates/dtnext-rules/src/rlv2_map.rs`（800 行）六主题生成器；`rlv2.rs:550` `finish_event`；shard `OP_RLV2_FINISH_EVENT=218`（live/重放）+ worker + net handler；契约 planned→implemented 并重生成（312 covered）。
+- 验证：`tmp/s177/probe.mjs` 158 断言全绿（六主题 wire 形状、列高/类型/边界、字段 allowlist、next 排序与可达、竖边双向 key、kill -9 前后 zone 逐字节一致、WAL 重放、真实档 syncData 零差异）；finishEvent p50 0.4ms / p95 ~1ms。
+- 教训：
+  1. **参考实现不是官方规范**：TS `map.ts` 的 zone1 布局（4 列/固定 200,201）与官方抓包（rogue_1 6 列 13 节点、rogue_2 中间列 3 节点、rogue_3 双起点双终点）直接冲突。凡有原始响应，参考实现只能当常量表线索（类型权重/边规则）；**先统计抓包再写生成器**，否则会精确复刻一个错误形状。
+  2. **节点字段要有 allowlist**：官方节点只有 `index/pos/next/type + stage/visibility/zone_end`，没有 `refresh/hidden`。多写字段不会让客户端报错，但会让逐字节对拍永远失败；把 allowlist 写成探针硬断言，比事后 review 有效。
+  3. **生成器必须同时是重放器**：地图是随机的，但 WAL 重放只带 `ts`。做法是让随机完全由 `(now, theme, modeGrade)` 键控派生，生成函数保持纯函数——重放时 `record.ts` 即 `now`，于是不需要把整张图或 run seed 塞进 payload，也不会在崩溃后换一张地图。**只要输入都在 WAL 里，随机就必须是它们的纯函数。**
+  4. **状态机按主题分叉要写进注释与审计**：rogue_3 进层后停在 `PENDING + PREDICT` 而不是 `WAIT_MOVE`；抓包里 12 份样本只有 rogue_3 这样。分叉实现时把「为什么」写在函数文档与 `docs/audit/rlv2.md`，后续切片才不会把 PREDICT 当残留 pending 清掉。
+  5. **WEAK 要写清缺口而不是等下一片**：官方响应还有 `record`/`module`/`innerMission`/`population.cost`，本切片不写；在审计文档里逐条列「未写字段 + 依赖哪个切片」，比笼统标 WEAK 有用——它直接是下一片的任务清单。
