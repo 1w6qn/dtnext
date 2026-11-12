@@ -10,6 +10,8 @@
 //! - `buyCashGood` / `buyGPGood` 是外部支付通道（CASH 商品），私服无支付回调，默认拒绝；
 //!   仅当配置 `shop_free_cash_purchase = true`（`ShardOptions.shop_free_cash`）时才免费发货；
 //! - `buyGachaSkinGood` 需要盲盒池数据，当前内容包/静态表都没有盲盒商品 → 一律业务拒绝；
+//! - 切片 161（task-93）：GP 礼包先过目录（内容包 `ShopGPDataDict`）+ 组/商品时间窗 + 等级校验
+//!   （与列表端点共用 `ShopTables::gp_pack_sellable`）；月卡只下发不售卖（订阅账本未实现）。
 //! - `useVoucherSkin` 要求商品 `isRedeem` 且 `currencyUnit` 非 DIAMOND、皮肤未拥有、凭证足额。
 //!
 //! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份）。限定商店（LMTGS）
@@ -566,6 +568,11 @@ pub fn buy_store_good(
         // Extra 只在该入口顺带清 ES 的月度模组数据块记录（其余 ES 商品不定期轮换，不清）。
         refresh_monthly_shop(state, now)?;
     }
+    if kind == ShopListKind::Low {
+        // 资质凭证区期次轮转（官服 playerDataDelta 实证）：必须在限购校验前完成，
+        // 否则旧期次的 shop.LS.info 会把新期次商品误判为已购。
+        crate::shop::refresh_ls_shop(state, tables, now)?;
+    }
     if kind == ShopListKind::Social {
         // 信用商店：先做每日重置（跨日清空购买记录），再按当天商品校验限购。
         crate::credit_shop::refresh_daily(state, now)?;
@@ -581,6 +588,13 @@ pub fn buy_store_good(
     } else {
         tables.table(kind)
     };
+    if kind == ShopListKind::Low {
+        // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
+        let end = field_i64(table, "shopEndTime").unwrap_or(-1);
+        if end > 0 && now > end {
+            return Ok(BuyOutcome::rejected());
+        }
+    }
     if kind == ShopListKind::High || kind == ShopListKind::Classic {
         let Some(good) = find_good_list_good(table, "goodList", good_id) else {
             return Ok(BuyOutcome::rejected());
@@ -1085,7 +1099,8 @@ pub fn buy_gacha_skin_good() -> BuyOutcome {
     BuyOutcome::rejected()
 }
 
-/// 礼包商店（GP）：外部支付通道未接入，`free_cash` 为 false 时一律拒绝。
+/// 礼包商店（GP）：外部支付通道未接入，`free_cash` 为 false 时一律拒绝；
+/// 月卡（monthlySub）仅供列表展示，不提供购买入口。
 pub fn buy_gp_good(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1101,6 +1116,13 @@ pub fn buy_gp_good(
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
         return Ok(BuyOutcome::rejected());
     };
+    // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
+    if sub == "monthlySub" {
+        return Ok(BuyOutcome::rejected());
+    }
+    if !tables.gp_pack_sellable(package, state, now, good_id, &pack, &sub) {
+        return Ok(BuyOutcome::rejected());
+    }
     let avail = field_i64(&pack, "availCount").unwrap_or(0);
     if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
         return Ok(BuyOutcome::rejected());
@@ -1116,7 +1138,8 @@ pub fn buy_gp_good(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 用组合包票券（GIFTPACKAGE_TKT）兑换 GP 礼包：券价格档必须与礼包 `price` 相等。
+/// 用组合包票券（GIFTPACKAGE_TKT）兑换 GP 礼包：券价格档必须与礼包 `price` 相等；
+/// 月卡（monthlySub）仅供列表展示，不提供购买入口。
 pub fn buy_gp_good_with_ticket(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1132,6 +1155,13 @@ pub fn buy_gp_good_with_ticket(
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
         return Ok(BuyOutcome::rejected());
     };
+    // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
+    if sub == "monthlySub" {
+        return Ok(BuyOutcome::rejected());
+    }
+    if !tables.gp_pack_sellable(Some(package), state, now, good_id, &pack, &sub) {
+        return Ok(BuyOutcome::rejected());
+    }
     let Some(pack_price) = field_i64(&pack, "price") else {
         return Ok(BuyOutcome::rejected());
     };
