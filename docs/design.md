@@ -877,6 +877,8 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 - 管理面独立监听 + token + 只读默认；
 - 会话服票据短期签名，禁止明文 token。
 
+> 管理面、Web 控制台与桌面启动器的约束清单见 [GUI 约束](gui-design.md)。
+
 ---
 
 ## 12. 性能模型与验收
