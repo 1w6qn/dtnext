@@ -887,6 +887,15 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 计数：`/pay/getUnconfirmedOrderIdList` 的并发丢单风险随订单迁入单分片 durable aux 消除，economy WEAK→OK ⇒ economy **37/28/0/0/1**、总览 192/102/1/0/13 → **193/101/1/0/13**（308 条）。
 - 教训：配置库无副本，写入必须 `Durability::Immediate`；「一次性导入 + 已存在跳过」才可重启（否则覆盖运维改库）；探针不隔离 `config_path` 会串到仓库 `data/config.redb`（s169 的「无 seed 邮箱应为空」假失败即此，已改每 case 独立库）；运行时 redb 必须进 `.gitignore`。
 
+## 四之九十、第一百七十一切片：用户系统 wire 打磨（`/user/login` 独立 HGSDK 响应）
+
+- 问题：`/user/login` 复用 `/account/login` 的 `login_body`（`Torappu.LoginResponse` 的 `secret/majorVersion`），客户端该类是 `HGSDK.LoginResponse`，`token` 是必读字段 ⇒ 登录后 token 拿不到；契约把请求体映射成 `token`，account/password/deviceId/platform 全丢。`sendSmsCode` 少 `code`，`guestLogin` 恒回 `{result:3}`（游客入口不可用），`changePassword`/`changePhone` 请求体带客户端不发的 `oldPassword`、缺 `phoneCode`。
+- 依据：2.7.71 反编译树 `D:/develop/DoctorateTs/reference/arknights-2.7.71-csharp/Assembly-CSharp`（`HGSDK/LoginRequest.cs`、`LoginResponse.cs`、`UserSendSmsCodeResponse.cs`、`ChangePhoneCheckRequest.cs`、`ChangePwdRequest.cs`、`ChangePhoneRequest.cs`、`UserGuestLoginResponse.cs`）逐字段比对；参考实现 SDK 会话层。
+- 修法：契约 `endpoints.json` 11 条路由请求体改客户端字段（`sendSmsCode.type` 内部名 `sms_type`、wire 仍 `type`）；`type-map.json` mappings 按 CS 类重写，`/user/checkIn` 响应改 `CheckInResponse : PlayerDeltaResponse`（`playerDataDelta`/`signInRewards`/`subscriptionRewards`）。`server.rs` 新增 `user_sdk_login_body`（空账号 result4、空密码 result1）与 `user_guest_login_body`（成功体 + `issueAt/expiresIn/captchaTips`，token 可过 `/user/auth`）；短信/注册补 `role/issuedAt/expiresIn`；改密改绑补 `errMsg`/`code`；`state.rs` Single 模式 `login_body` 接受空 token；`item.rs` AP_SUPPLY 不再把 `AP_GAMEPLAY` 塞进响应 `items`。
+- 验证：`tmp/s173/probe.mjs` **38 断言**（真实档登录字段、空账号/空密码、短信与注册、游客登录 token 过 `/user/auth`、改密改绑成功/失败体、合成档 AP_SUPPLY items 空且 delta ap 120、dev 模式 result3/任意 token）；契约 310/348/309/348、build all-targets 与 release 0 warning。
+- 计数：session user 面 3 条 WEAK→OK（`/user/login`、`/user/sendSmsCode`、`/user/v1/guestLogin`；`/user/changePhoneCheck` 请求只有 token、单账号恒已登录，实际无待校验项，一并升 OK）⇒ session **32/23/1/0/2**、总览 193/101/1/0/13 → **196/98/1/0/13**（308 条）。
+- 取舍：无账号库 ⇒ 不校验旧密码/手机号占用/密码未变，secret 不轮换；canonical `/user/auth/v1/*` 与 `/auth` 前缀未做（需真机抓包）；`checkIdCard/authenticateUserIdentity/updateAgreement` 仍忽略请求体。
+
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**
