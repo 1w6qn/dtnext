@@ -1317,8 +1317,24 @@ fn resolve_cost(
                         "使用组合券或道具十连时必须提供 itemList",
                     ));
                 }
-                let mut costs = Vec::with_capacity(item_list.len());
+                // 同一物品可能在 itemList 中重复出现。先按 id 聚合（保留首次出现顺序），
+                // 用聚合总量做白名单/库存/价值校验，再按聚合项扣费：避免逐项校验通过、
+                // 逐项扣减中途失败导致「400 但已扣一部分」。
+                let mut merged: Vec<(String, i64)> = Vec::with_capacity(item_list.len());
                 for (id, count) in item_list {
+                    if *count <= 0 {
+                        return Err(RuleError::bad_request("抽卡道具数量必须为正"));
+                    }
+                    match merged
+                        .iter_mut()
+                        .find(|(existing, _)| existing.as_str() == id.as_str())
+                    {
+                        Some((_, total)) => *total = total.saturating_add(*count),
+                        None => merged.push((id.clone(), *count)),
+                    }
+                }
+                let mut costs = Vec::with_capacity(merged.len());
+                for (id, count) in &merged {
                     costs.push(ten_item_cost(package, tables, pool, now, id, *count)?);
                 }
                 // 防少付：整单价值必须覆盖 10 抽（单抽券按池单价折算，混合支付同理）。
