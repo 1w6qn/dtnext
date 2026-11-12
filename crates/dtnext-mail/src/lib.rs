@@ -1,13 +1,15 @@
 //! 邮件（mail）的纯状态机与持久化数据结构。
 //!
 //! 邮件不走玩家存档（Account/PlayerState）：官方邮件库是跨账号的系统数据，
-//! 由运营侧写入（活动奖励、维护补偿），玩家只读取、领取、删除。因此与社交关系同构：
-//! reactor 侧 MailStore 负责加载/落盘，本模块只做内存状态与领取规则。
+//! 由运营侧写入（活动奖励、维护补偿），玩家只读取、领取、删除。
+//! 持久化在分片状态库的 aux 表（key = `mail:<uid>`，行内容 = 该账号的邮件数组），
+//! 本模块只做纯状态机与领取规则。
 //!
 //! 字段形状对齐客户端反射（Torappu.ListMailBoxResponse.MailItem）：
 //! mailId/type/uid/items[{type,id,count}]/from/subject/content/createAt/expireAt/receiveAt/state/style/collectionId。
-//! 元信息（Torappu.MailMetaInfo）额外用 createTime 而不是 createAt——客户端这两个
-//! 类分别取不同字段名，两边都输出以免界面显示时间缺失。
+//! 线上枚举形状按参考实现与客户端字段标注：MailItem.type（MailFromInfo）与 MailStyle.route
+//! （MailRoute）是整数序号（客户端这两个字段没有 StringEnumConverter），只有 MailReward /
+//! MailGet 的 type（ItemType）是字符串枚举名。元信息时间字段与邮件本体一样用 createAt。
 //!
 //! 领取语义（对齐参考实现 DoctorateTs modules/mail/mail-manager.ts）：
 //! - 过期判定只对「有限正数且 <= now」的 expireAt 生效；0/负数视为永久；
@@ -44,10 +46,15 @@ impl MailReward {
     }
 }
 
-/// 邮件样式（客户端 ListMailBoxResponse.MailStyle）。route 是枚举名（NORMAL/TO_MONTHLYSUB）。
+/// 邮件样式（客户端 ListMailBoxResponse.MailStyle）。route 在内存里存枚举名，线上发序号
+/// （NORMAL=0 / TO_MONTHLYSUB=1）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MailStyle {
-    #[serde(default = "default_route")]
+    #[serde(
+        default = "default_route",
+        serialize_with = "ser_mail_route",
+        deserialize_with = "de_mail_route"
+    )]
     pub route: String,
     #[serde(default)]
     pub banner: String,
@@ -63,12 +70,84 @@ impl Default for MailStyle {
     }
 }
 
+/// MailFromInfo 的线上序号：客户端 MailItem.type / MailMetaInfo.type 没有
+/// `StringEnumConverter`，Newtonsoft 按枚举序号序列化（参考实现同样发数字）。
+fn mail_type_ordinal(raw: &str) -> i64 {
+    match raw.trim() {
+        TYPE_FROM_PERSON => 0,
+        TYPE_SURVEY => 2,
+        TYPE_FROM_SYSTEM | "" => 1,
+        other => other.parse::<i64>().unwrap_or(1),
+    }
+}
+
+fn mail_type_name(code: i64) -> &'static str {
+    match code {
+        0 => TYPE_FROM_PERSON,
+        2 => TYPE_SURVEY,
+        _ => TYPE_FROM_SYSTEM,
+    }
+}
+
+/// MailRoute 的线上序号（客户端 MailStyle.route 同样没有转换器）。
+fn mail_route_ordinal(raw: &str) -> i64 {
+    match raw.trim() {
+        "TO_MONTHLYSUB" => 1,
+        other => other.parse::<i64>().unwrap_or(0),
+    }
+}
+
+fn mail_route_name(code: i64) -> &'static str {
+    if code == 1 { "TO_MONTHLYSUB" } else { "NORMAL" }
+}
+
+/// 线上枚举可能是序号也可能是名字（种子/旧档用名字），两种都必须能读。
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireEnum {
+    Code(i64),
+    Name(String),
+}
+
+fn ser_mail_type<S: serde::Serializer>(value: &String, ser: S) -> Result<S::Ok, S::Error> {
+    ser.serialize_i64(mail_type_ordinal(value))
+}
+
+fn de_mail_type<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    Ok(match WireEnum::deserialize(de)? {
+        WireEnum::Code(code) => mail_type_name(code).to_string(),
+        WireEnum::Name(name) => match name.trim().parse::<i64>() {
+            Ok(code) => mail_type_name(code).to_string(),
+            Err(_) => name,
+        },
+    })
+}
+
+fn ser_mail_route<S: serde::Serializer>(value: &String, ser: S) -> Result<S::Ok, S::Error> {
+    ser.serialize_i64(mail_route_ordinal(value))
+}
+
+fn de_mail_route<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    Ok(match WireEnum::deserialize(de)? {
+        WireEnum::Code(code) => mail_route_name(code).to_string(),
+        WireEnum::Name(name) => match name.trim().parse::<i64>() {
+            Ok(code) => mail_route_name(code).to_string(),
+            Err(_) => name,
+        },
+    })
+}
+
 /// 一封邮件。uid 为收件人；receive_at == -1 表示未领取（客户端同口径）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailItem {
     pub mail_id: i64,
-    #[serde(rename = "type", alias = "mailType")]
+    #[serde(
+        rename = "type",
+        alias = "mailType",
+        serialize_with = "ser_mail_type",
+        deserialize_with = "de_mail_type"
+    )]
     pub ty: String,
     pub uid: String,
     #[serde(default)]
@@ -106,6 +185,32 @@ impl MailItem {
     pub fn expired(&self, now: i64) -> bool {
         self.expire_at > 0 && self.expire_at <= now
     }
+
+    /// 按种子模板生成一封邮件；mailId 由调用方分配（分片侧用全局单调计数器）。
+    pub fn from_template(uid: &str, mail_id: i64, template: &MailTemplate, now: i64) -> Self {
+        let expire_at = if template.expire_at > 0 {
+            template.expire_at
+        } else if template.expire_days > 0 {
+            now + template.expire_days * 86_400
+        } else {
+            now + DEFAULT_EXPIRE_SECS
+        };
+        Self {
+            mail_id,
+            ty: normalize_type(&template.mail_type),
+            uid: uid.to_string(),
+            items: template.items.clone(),
+            from: template.from.clone(),
+            subject: template.subject.clone(),
+            content: template.content.clone(),
+            create_at: now,
+            expire_at,
+            receive_at: -1,
+            state: 0,
+            style: template.style.clone(),
+            collection_id: template.collection_id.clone(),
+        }
+    }
 }
 
 /// 邮件元信息（客户端 Torappu.MailMetaInfo）。
@@ -117,11 +222,16 @@ pub struct MailMetaInfo {
     pub survey_mail_id: String,
     #[serde(default)]
     pub state: i64,
-    #[serde(default)]
+    #[serde(rename = "createAt", alias = "createTime", default)]
     pub create_time: i64,
     #[serde(default)]
     pub has_item: i64,
-    #[serde(rename = "type", alias = "mailType")]
+    #[serde(
+        rename = "type",
+        alias = "mailType",
+        serialize_with = "ser_mail_type",
+        deserialize_with = "de_mail_type"
+    )]
     pub ty: String,
 }
 
@@ -204,28 +314,7 @@ impl MailState {
                 .unwrap_or(0)
                 .max(999_999)
                 + 1;
-            let expire_at = if template.expire_at > 0 {
-                template.expire_at
-            } else if template.expire_days > 0 {
-                now + template.expire_days * 86_400
-            } else {
-                now + DEFAULT_EXPIRE_SECS
-            };
-            list.push(MailItem {
-                mail_id: next_id,
-                ty: normalize_type(&template.mail_type),
-                uid: uid.to_string(),
-                items: template.items.clone(),
-                from: template.from.clone(),
-                subject: template.subject.clone(),
-                content: template.content.clone(),
-                create_at: now,
-                expire_at,
-                receive_at: -1,
-                state: 0,
-                style: template.style.clone(),
-                collection_id: template.collection_id.clone(),
-            });
+            list.push(MailItem::from_template(uid, next_id, template, now));
         }
         self.user.insert(uid.to_string(), list);
         true
@@ -363,7 +452,8 @@ impl MailState {
     }
 }
 
-fn normalize_type(raw: &str) -> String {
+/// 种子/旧档里的 type 可能是序号或枚举名；写库前统一成枚举名。
+pub fn normalize_type(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return TYPE_FROM_SYSTEM.to_string();
@@ -393,4 +483,18 @@ fn matches_filters(
     mail_ids.contains(&mail.mail_id)
         || sys_mail_ids.contains(&mail.mail_id)
         || survey_mail_ids.iter().any(|id| id == &mail.mail_id.to_string())
+}
+
+/// 读种子文件（`{"mails": [...]}` 或裸数组）；分片启动时一次性载入。
+pub fn load_seed_file(path: &std::path::Path) -> std::io::Result<Vec<MailTemplate>> {
+    let bytes = std::fs::read(path)?;
+    if let Ok(seed) = serde_json::from_slice::<MailSeed>(&bytes) {
+        return Ok(seed.mails);
+    }
+    serde_json::from_slice::<Vec<MailTemplate>>(&bytes).map_err(|err| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("parse mail seed {}: {err}", path.display()),
+        )
+    })
 }

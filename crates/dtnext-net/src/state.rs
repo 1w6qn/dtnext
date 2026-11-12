@@ -4,7 +4,6 @@
 
 use dtnext_shard::{ShardHandle, ShardRouter};
 
-use crate::mail::MailStore;
 use crate::social::SocialStore;
 
 /// 鉴权模式。
@@ -34,7 +33,6 @@ pub struct ServerState {
     auth_mode: AuthMode,
     router: ShardRouter,
     social: SocialStore,
-    mail: MailStore,
 }
 
 impl ServerState {
@@ -45,7 +43,6 @@ impl ServerState {
         auth_mode: AuthMode,
         router: ShardRouter,
         social: SocialStore,
-        mail: MailStore,
     ) -> Self {
         Self {
             uid,
@@ -54,7 +51,6 @@ impl ServerState {
             auth_mode,
             router,
             social,
-            mail,
         }
     }
 
@@ -136,11 +132,6 @@ impl ServerState {
     /// 社交关系存储（好友/申请/星标）。
     pub fn social(&self) -> &SocialStore {
         &self.social
-    }
-
-    /// 邮件库（跨账号系统邮件）。
-    pub fn mail(&self) -> &MailStore {
-        &self.mail
     }
 
     pub fn shard_count(&self) -> usize {

@@ -2325,33 +2325,31 @@ async fn handle(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            ensure_mail_user(&state, &uid, now);
-            let meta = state.mail().read(|mail| mail.meta_list(&uid));
-            let payload = serde_json::json!({ "result": meta });
-            let bytes =
-                serde_json::to_vec(&payload).unwrap_or_else(|_| b"{\"result\":[]}".to_vec());
-            Ok(json_ok(bytes))
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailMeta {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::ListMailBox => {
             let Some(req) = dtnext_contract::request::ListMailBoxRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            ensure_mail_user(&state, &uid, now);
-            let mail_list = state.mail().read(|mail| {
-                mail.mailbox(
-                    &uid,
-                    &req.mail_id_list.unwrap_or_default(),
-                    &req.sys_mail_id_list.unwrap_or_default(),
-                    &req.survey_mail_id_list.unwrap_or_default(),
-                )
-            });
-            let mail_list =
-                serde_json::to_vec(&mail_list).unwrap_or_else(|_| b"[]".to_vec());
-            Ok(json_ok(dtnext_contract::response::list_mail_box_body(
-                &mail_list,
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailList {
+                uid: uid_for_shard,
+                now,
+                mail_ids: req.mail_id_list.unwrap_or_default(),
+                sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
+                survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::ReceiveMail => {
             let Some(req) = dtnext_contract::request::ReceiveMailRequest::parse(&body).ok()
@@ -2359,45 +2357,17 @@ async fn handle(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            ensure_mail_user(&state, &uid, now);
-            let request_type = mail_type_text(&req.mail_type);
-            let claim = state.mail().update(|mail| {
-                mail.receive(&uid, req.mail_id, request_type.as_deref(), now)
-            });
-            if claim.items.is_empty() {
-                return Ok(json_ok(dtnext_contract::response::receive_mail_body(
-                    0,
-                    b"[]",
-                    dtnext_contract::encode::EMPTY_DELTA,
-                )));
-            }
-            let items = mail_grant_items(&claim.items);
+            let mail_type = mail_type_text(&req.mail_type);
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailGrantItems {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailReceive {
                 uid: uid_for_shard,
                 now,
-                items,
-                all: false,
+                mail_id: req.mail_id,
+                mail_type,
                 reply,
             })
             .await;
-            match out {
-                Some(Ok(reply)) => Ok(shard_reply(Some(Ok(reply)), endpoint.status)),
-                Some(Err(err)) => {
-                    let reverted = state
-                        .mail()
-                        .update(|mail| mail.revert_claim(&uid, &claim.claims));
-                    tracing::warn!(reverted, "receiveMail grant failed; claim reverted");
-                    Ok(shard_reply(Some(Err(err)), endpoint.status))
-                }
-                None => {
-                    let reverted = state
-                        .mail()
-                        .update(|mail| mail.revert_claim(&uid, &claim.claims));
-                    tracing::warn!(reverted, "receiveMail shard unavailable; claim reverted");
-                    Ok(service_unavailable())
-                }
-            }
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::ReceiveAllMail => {
             let Some(req) = dtnext_contract::request::ReceiveAllMailRequest::parse(&body).ok()
@@ -2405,49 +2375,17 @@ async fn handle(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            ensure_mail_user(&state, &uid, now);
-            let claim = state.mail().update(|mail| {
-                mail.receive_all(
-                    &uid,
-                    &req.mail_id_list.unwrap_or_default(),
-                    &req.sys_mail_id_list.unwrap_or_default(),
-                    &req.survey_mail_id_list.unwrap_or_default(),
-                    now,
-                )
-            });
-            if claim.items.is_empty() {
-                return Ok(json_ok(dtnext_contract::response::receive_all_mail_body(
-                    b"[]",
-                    dtnext_contract::encode::EMPTY_DELTA,
-                )));
-            }
-            let items = mail_grant_items(&claim.items);
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailGrantItems {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailReceiveAll {
                 uid: uid_for_shard,
                 now,
-                items,
-                all: true,
+                mail_ids: req.mail_id_list.unwrap_or_default(),
+                sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
+                survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
                 reply,
             })
             .await;
-            match out {
-                Some(Ok(reply)) => Ok(shard_reply(Some(Ok(reply)), endpoint.status)),
-                Some(Err(err)) => {
-                    let reverted = state
-                        .mail()
-                        .update(|mail| mail.revert_claim(&uid, &claim.claims));
-                    tracing::warn!(reverted, "receiveAllMail grant failed; claim reverted");
-                    Ok(shard_reply(Some(Err(err)), endpoint.status))
-                }
-                None => {
-                    let reverted = state
-                        .mail()
-                        .update(|mail| mail.revert_claim(&uid, &claim.claims));
-                    tracing::warn!(reverted, "receiveAllMail shard unavailable; claim reverted");
-                    Ok(service_unavailable())
-                }
-            }
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::RemoveAllReceivedMail => {
             let Some(req) =
@@ -2455,20 +2393,18 @@ async fn handle(
             else {
                 return Ok(bad_request());
             };
-            let removed = state.mail().update(|mail| {
-                mail.remove_all_received(
-                    &uid,
-                    &req.mail_id_list.unwrap_or_default(),
-                    &req.sys_mail_id_list.unwrap_or_default(),
-                    &req.survey_mail_id_list.unwrap_or_default(),
-                )
-            });
-            tracing::info!(removed, "removeAllReceivedMail");
-            Ok(json_ok(
-                dtnext_contract::response::remove_all_received_mail_body(
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailRemoveAll {
+                uid: uid_for_shard,
+                now,
+                mail_ids: req.mail_id_list.unwrap_or_default(),
+                sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
+                survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestSquadFormation => {
             let Some(req) = dtnext_contract::request::SquadFormationRequest::parse(&body).ok()
@@ -5860,14 +5796,6 @@ fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>
     }
 }
 
-/// 首次访问邮箱时按种子模板生成邮件（已存在则不动）。
-fn ensure_mail_user(state: &ServerState, uid: &str, now: i64) {
-    let seed = state.mail().seed().to_vec();
-    state.mail().update(|mail| {
-        mail.ensure_user(uid, &seed, now);
-    });
-}
-
 /// 邮件请求里的 type 字段（枚举名或序号；null / 缺省视为不限制类型）。
 fn mail_type_text(value: &serde_json::Value) -> Option<String> {
     match value {
@@ -5891,19 +5819,6 @@ fn battle_assist_used(body: &[u8]) -> bool {
         Some(serde_json::Value::String(text)) => !text.is_empty(),
         Some(_) => true,
     }
-}
-
-/// 邮件附件 → 分片入账条目（过滤空 id / 非正数量）。
-fn mail_grant_items(items: &[dtnext_mail::MailReward]) -> Vec<dtnext_shard::MailGrantItem> {
-    items
-        .iter()
-        .filter(|item| item.count > 0 && !item.id.is_empty())
-        .map(|item| dtnext_shard::MailGrantItem {
-            id: item.id.clone(),
-            count: item.count,
-            item_type: item.ty.clone(),
-        })
-        .collect()
 }
 
 /// 指定状态码的按需 gzip JSON 响应。
