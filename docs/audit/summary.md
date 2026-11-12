@@ -8,15 +8,15 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| battle（战斗/关卡/危机/活动） | 76 | 38 | 26 | 4 | 1 | 7 |
+| battle（战斗/关卡/危机/活动） | 76 | 41 | 26 | 2 | 0 | 7 |
 | economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 32 | 22 | 7 | 3 | 2 |
-| building（基建 + 4 条跨模块展示） | 67 | 50 | 10 | 5 | 0 | 2 |
+| building（基建 + 4 条跨模块展示） | 67 | 51 | 11 | 3 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **175** | **93** | **18** | **9** | **13** |
+| **合计** | **308** | **179** | **94** | **14** | **8** | **13** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -745,6 +745,42 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 附带修正：信用商店首见存档按 `shop.SOCIAL.curShopId=SOCIALYYYYMMDD` 判同日，不再无条件清 `SOCIAL.info`；HS/CLASSIC 月度重置从「整块清数组」改为「只归零当月 progress key（`12*(year-2019)-5+month`）」，常驻皮肤结构项与旧 key 保留。
 - 验证：`tmp/s152/verify.mjs` 40 断言（首同步逐字节、跨月列表轮转与首次列表 delta 形状、当月 AAA90 归零/旧 AAA17·OLD1 保留、syncData 只读、真实档 1.json 保留 LS 14/HS 34/ES 22/CLASSIC 8、kill -9 重启、轮转后 SIGKILL 由 WAL op=212 重放补回）+ `tmp/s152/verify-tower.mjs` 18 断言（period 逐字节、跨期清空、扫荡累计封顶、满额零发放、squad 不预建）；build 0 warning、contract 310/348/309/348。
 - 残留（记 WEAK）：HS 寻访/加急/模组数据块的 `info.count` 归零缺商品级数据；CLASSIC 中坚凭证 ladder 无当月编号规律；tower 旧档「剩余额度」形状的 `items` 会被读成已入库满额（至多等到下一奖励周期）；赛季结束后 termTs/cur 无官服样本。
+
+## 四之七十三、第一百五十三切片（战斗掉落体系：DisplayDetailRewards 结算 + WAL 按结果重放）
+
+- 性质：审计切片，修 battle DEV-2；判定变化 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；battle 计数 39/26/4/0/7 → **41/26/2/0/7**，合计 177/94/16/8/13 → **179/94/14/8/13**。
+- 数据实测（内容包 3658 关）：`StageDropInfo` 的 `FirstPassRewards` / `FirstCompleteRewards` / `PassRewards` / `CompleteRewards` **整包全空**（0 关非空）；唯一可用数据是 `DisplayDetailRewards`（3101 关 / 13098 条，DropType 分布 ONCE 257 / NORMAL 2542 / SPECIAL 399 / ADDITIONAL 5410 / COMPLETE 4485 / CONDITION 5，无 `FUNITURE_DROP` 条目）。
+- 实现（`battle.rs::resolve_stage` → `StageDropEntry`）：dt1/dt8 仍走 `first_rewards`（dt8 DIAMOND 入 `status.androidDiamond`）；dt2→`rewards`、dt3→`unusualRewards`、dt4→`additionalRewards`；`Type=FURN` 一律 `furnitureRewards`；每命中固定 1 件（内容包无 Count 字段）。
+- WAL：campaign/quest/addon/rune/vecBreak 五个 finish payload 新增四类「已入账」结果，重放按 payload 发放**不重掷** ⇒ kill -9 不重复不丢失；响应端把四个 `b"[]"` 换成实际数组（alert 仍空）。
+- 概率口径（**WEAK，非官服证据**）：ALWAYS=100%、ALMOST=75%、USUAL=40%、OFTEN dt2=15%/dt4=20%、SOMETIMES dt2=3%/dt3=4%/dt4=1%，取自 DoctoratePy `quest.py` / DoctorateTs `battle.ts` 的社区反推；随机源 = battleId+stageId+条目序号哈希（FNV-1a + splitmix64，无新依赖）。官服非空四数组抓包仍未找到，概率数值若要严格只能保留 ALWAYS（会丢概率掉落）。
+- 验证：`tmp/s153/probe.mjs` **109 PASS / 0 FAIL** —— 真实档同步不产生掉落（inventory/gold/dungeon 逐字节一致、二次同步稳定）；main_01-07 必发 dt2 `30012` + dt4 `2001` 且不跨类；main_02-07 GOLD 必发；main_04-10 连打 12 局概率档分类边界无污染；演习/失败零掉落；重复 finish `result=1` 不重发；kill -9 重放存档逐字节一致且掉落恰好 +1；首通 dt8 `4002` 仅一次。
+- 未做（WEAK）：掉落数量 >1、稀有度/addPercent 加成、`pro_` 50/50、全空重试；dt7 家具掉落整包无条目。
+
+## 四之七十四、第一百五十四切片（buildRoom MaxCount/capacity 复核：无代码改动）
+
+- 性质：复核切片，无路由判定变化、无代码改动（线计数不变，已含在 **179/94/14/8/13**）。任务来源是 `docs/audit/building.md` 早期「DEV-2 未修」旧正文，而同一文件上文已有「DEV-2 已修（第八十九切片）」记录。
+- 实现复核（commit `a16748d`，2026-11-09）：`construction.rs:223-240` MaxCount 校验、`:351-359` room_max_count、`:361-376` count_room_id、`:549-582` write_manufacture_capacity（调用点 :315 建造 / :822 完成升级 / :950 降级）；`manufacture.rs:45-55` 读 `ManufactData.Phases.OutputCapacity`。
+- 数据：Rooms MaxCount CONTROL 1 / MANUFACTURE 5 / DORMITORY 4 / TRADING 5 / POWER 3 / PRIVATE 8 / 其余 1 / ELEVATOR·CORRIDOR −1；OutputCapacity = [24, 36, 54]。
+- 验证：`tmp/s154/probe.mjs` **60 PASS / 0 FAIL** —— CONTROL/DORMITORY 超限拒绝且 delta 空、快照完全不变；第 4/5 台制造站 capacity=24、建满 5 台后第 6 台空 delta；L3 54→降级 L2 36→L1 24、升级回 36/54、满级 upgrade 空 delta；SIGKILL 两次重放状态逐字节一致。
+- 文档清理：`building.md:110-114` 旧「未修」正文改为「重复条目，以 :105-109 为准」，避免再派重复任务。
+
+## 四之七十五、第一百五十五切片（加工站资源点生产端与 &bd 倍率族）
+
+- 性质：审计切片，修 building DEV-5；判定 `/building/workshopSynthesis` DEV→OK；building 计数 50/11/4/0/2 → **51/11/3/0/2**，合计 177/94/16/8/13 → **179/94/14/8/13**（与第一百五十三切片合并后口径）。
+- 修法（`crates/dtnext-rules/src/resource_points.rs` +295/−27、`workshop_synth.rs` +19/−7）：补齐办公室「每个招募位（额外位 = 办公室等级）」与控制中枢「每个 `<$cc.g.sui>` 岁干员进驻在宿舍/活动室以外设施 → `bd_b1+5`，最多 5 名」两族生产端；重写消费句式识别（富文本步长 / 纯数字 / 「每拥有」/关键词包裹），修掉 6 条把消费或阈值误判为产出的技能（`manu_prod_bd[000]`、`manu_prod_spd&limit&bd`、`trade_ord_spd&limit&bd`、`meet_spd_bd[001]`、`manu_prod_spd_bd[100]`、frost 阈值段），补齐 `，同时` 分句；新增通用 `resource_point_scaled_percent` 供加工站与概率副产物复用。
+- `&bd` 倍率族：内容包 778 条 buff 中 19 条含 `&bd`，**全部不是 WORKSHOP 配方技能**（WORKSHOP 109 条内 0 实例）⇒ 按「数据无实例不发明」跳过；加工站唯一资源点消费是 frost，静态探针实测倍率 1.5/1.55/1.6/1.65/1.7 五档。
+- 任务事件：分片层实时（`lib.rs:10884/10892`）与 WAL 重放（`:20184/20192`）本就接线，本切片只补探针证据（`guide_31=1`、`sub_30=300`，事件不夹 target）。
+- 验证：`tmp/s155/probe.mjs` **90 PASS / 0 FAIL**（静态语义 43 + 服务端 A/B/C）——真实档首同步 building/inventory 逐字节零差异且不产生 `dnExt`；HIRE Lv3/Lv1 投影 `bd_a1_a1`=30/10 且 unassign 归 0；霜华+战车+4 名 ussg 跑 `times=300` → `guide_31=1`/`sub_30=300`、gold −240000、ap −108000000、副产物 47/300（rate 0.157）；kill -9 重启 building/inventory/mission 全一致不双发；PERF sync p50 23ms/p95 26ms、assign p95≤10ms、单次合成 p95 3ms。
+- 跳过（WEAK/无数据源）：MEETING `&bd` 未投影、中枢跨设施 `&bd`（`control_prod_bd_spd` 等）未接、办公室联络速度与仓库容量 `&bd` 未实现、活动室 `maxStationed=0` 无需生产。
+
+## 四之七十六、第一百五十六切片（Sbv3 成就桥接勋章 2 模板 2 枚）
+
+- 性质：非审计切片（无路由判定变化），勋章引擎覆盖 +2；审计计数不变 **179/94/14/8/13**。
+- 背景：生息演算 V3 的 `Sbv3BattleTaskCount`（`medal_sandbox_2_05`，param `["sandbox_2","20"]`）与 `Sbv3ElectricScore`（`medal_sandbox_2_07`，param `["sandbox_2","3000"]`）此前因「只有当前局字段」跳过；新增只读桥接 `sandboxPerm.template.SANDBOX_V3.<主题>.collect`：`complete.achievement` 含成就 → 取内容表成就阈值（`achieve_3_26`=50 个关卡内任务 / `achieve_2_3`=4000 能源产能）为下界；否则取 `pending.achievement[id][0]`；无条目或 0 进度不建档。
+- 版本陷阱：同名成就 id 在 V2/V3 含义不同（V2 `achieve_3_26` 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」），只能按 V3 内容表解释。
+- 边界：桥接只服务导入档；本仓无 sbv 玩法路由，自建进度仍需任务领奖事件（未实现）。成就阈值 50/4000 高于勋章阈值 20/3000，桥接给的是「已完成」下界。
+- 覆盖：引擎模板 99 → **101**、覆盖 1528 → **1530 枚（91.1%）**、未支持 151 → **149 枚 / 73 模板**。
+- 验证：`tmp/s156/probe.mjs` **21 PASS / 0 FAIL** —— 真实档（无 SANDBOX_V3 档）不新增两枚（唯一新增是时间驱动 `medal_player_joingame_07`）；pending 半程更新既有条目 `[[7,20]]`/`[[1200,3000]]` 不点亮；pending 超阈值 `[[25,20]]`/`[[3300,3000]]` 点亮；complete 取 50/4000 下限并点亮；0 进度/无关成就不建档；既有 `fts>0` 冻结；二次同步幂等；kill -9 后条目逐字节一致。
 
 ## 五、未覆盖路由
 

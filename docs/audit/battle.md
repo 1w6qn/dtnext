@@ -6,7 +6,7 @@
 
 ## 一、结论先行
 
-统计：**OK 38 / WEAK 26 / DEV 4 / BUG 1 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币）。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 41 / WEAK 26 / DEV 2 / BUG 0 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币；第一百五十三切片实现战斗掉落并把 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；`/quest/saveBattleReplay` BUG-1 复核为已修（判定陈旧））。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
 2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。第一百零七切片补齐 `stageStartConds`（8-16/14-19 需精英二阿米娅，按 `IsNotPass` 只在未通关时校验）、`apProtectZoneInfo`（新主线开放期理智保护，回 `isApProtect/inApProtectPeriod`）与 `notifyPowerScoreNotEnoughIfFailed`；仍未实现：`unlockStagesObject`、无条件关卡播种（有意不做）。
@@ -29,7 +29,7 @@
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
 |---|---|---|---|---|
 | /quest/battleStart | stage_table.Stages/StageStartConds/ApProtectZoneInfo | NET:4248；RULES/battle.rs | OK | 解锁条件按枚举口径校验（第九十二切片）；开局条件 `stageStartConds`（requireChars/evolvePhase + `IsNotPass`）、`apProtectZoneInfo` 时段、`notifyPowerScoreNotEnoughIfFailed` 已实现（第一百零七切片）；未知关卡直接 result=1（参考容错回 0，有意更严） |
-| /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs | WEAK | 掉落四表仍空、alert/pryResult 恒空、无量表事件；unlockStages 已实现（第九十二切片，仅锚点式）；其余核心正确 |
+| /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs | OK | 第一百五十三切片：四类掉落按 DisplayDetailRewards 结算（dt2/3/4 + FURN）并写 WAL 重放；alert/pryResult 恒空（无抓包证据，结构完整）；unlockStages 锚点式已实现（第九十二切片）；其余核心正确 |
 | /quest/getAssistList | 契约 assistList | NET:2511-2630 | WEAK | powerScore 硬编码 200；自己作为候选 isFriend=true；上限 6 条 |
 | /quest/unlockStageFog | 契约仅 delta；CS 响应无字段 | NET:2632-2640 | OK | 协议边界：迷雾由客户端本地维护，`UnlockStageFogResponse` 仅 delta、`PlayerDungeon` 无迷雾字段，空增量即正确（参考实现同为 no-op） |
 | /quest/unlockHideStage | stage_table 存在性 | RULES/quest.rs | OK | 写 dungeon.hideStages[id].unlock=1 |
@@ -46,7 +46,7 @@
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
 |---|---|---|---|---|
 | /campaignV2/battleStart | stage_table；campaign_table.Campaigns | NET:4456；RULES/battle.rs | WEAK | 复用标准内核；未校验"本周上限/委托归属" |
-| /campaignV2/battleFinish | campaign_table；battle.ts | NET:4475；RULES/battle.rs:769+ | DEV | 承接战斗内核全部缺口；剿灭 kills/合成玉（4003）已计 |
+| /campaignV2/battleFinish | campaign_table；battle.ts | NET:4475；RULES/battle.rs:769+ | OK | 第一百五十三切片：掉落四表已接（同战斗内核）；剿灭 kills/合成玉（4003）已计；alert 仍空但结构完整 |
 | /campaignV2/battleSweep | campaign_table.BreakLadders；EXTERMINATION_AGENT | RULES/campaign.rs:520-609 | WEAK | 卡+AP 均校验后消耗（优于参考），gained=min(maxKills,周剩余)；卡类型判定依赖 item_table |
 | /campaignV2/getBreakReward | Campaigns.BreakLadders | RULES/campaign.rs | OK | rewardStatus 幂等、一键领全部、feeAdd 计入周进度 |
 | /campaignV2/getExMissionReward | CampaignMissions.Param[0] | RULES/campaign.rs | OK | missions 0/1/2 状态机 + 惰性刷新 |
@@ -139,7 +139,7 @@
 
 ## 三、DEV / BUG / MISSING 细节与修法
 
-### BUG-1 /quest/saveBattleReplay 不置 hasBattleReplay
+### BUG-1 已修（复核判定「陈旧」，第一百五十三轮）：/quest/saveBattleReplay 置 hasBattleReplay
 复现：任意关卡通关后调用 saveBattleReplay → dnExt.battle.replays[stageId] 有数据，但 dungeon.stages[stageId] 无 hasBattleReplay。客户端 PlayerStage 的 hasBattleReplay 决定回放入口显隐（CS 字段；参考实现同样写该标记，待对照）。
 修法：save_battle_replay 成功后 `state.set_i64(&["dungeon","stages",stage_id,"hasBattleReplay"],1)`；WAL 重放路径同写。
 
@@ -150,11 +150,11 @@
 未做：`unlockStagesObject`、无条件关卡播种（有意不做，见 design）。
 验证：第九十二切片（44+6 项断言、WAL sha 一致）；第一百零七切片 66 项断言（8-16/14-19 编队条件、已通关短路、拒绝后重试、保护期内不扣理智、窗口外正常扣、战力提示、kill -9 重放），见 `docs/perf/2026-11-04-m2-building-sync.md` 第一百零七切片。
 
-### DEV-2 掉落体系缺失（battle_finish 四类奖励恒空）
-证据：SHARD:8542-8556 传 `b"[]"` 四个奖励数组；RULES/battle.rs 模块注释自述未实现 dropReward。内容包 stage_table.Stages[].StageDropInfo.DisplayDetailRewards 含 DropType 1/8（首通）与 2/3/4（概率/固定），探针 main_01-07 共 11 条。
-修法：实现 StageDropInfo 掉落：DropType 4（固定）→rewards，2/3（概率/额外）→additionalRewards/unusualRewards（按 OccurPercent 与 OccurCount），8（首通源石）已归 first_rewards；家具掉落读 stage 的 furniture 表；同时补响应 unlockStages（见 DEV-1）与 alert 空但结构完整。
+### DEV-2 已修（第一百五十三切片）：掉落体系（battle_finish 四类奖励恒空）
+原证据：SHARD 传 `b"[]"` 四个奖励数组；RULES/battle.rs 模块注释自述未实现 dropReward。内容包 `stage_table.Stages[].StageDropInfo.DisplayDetailRewards` 含 DropType 1/8（首通）与 2/3/4（概率/固定），探针 main_01-07 共 11 条；另四个奖励表（FirstPass/FirstComplete/Pass/CompleteRewards）在整包 3658 关**全部为空**，只有 DisplayDetailRewards 有数据。
+实现（RULES/battle.rs `resolve_stage` → `StageDropEntry`，SHARD 5 条 finish + WAL 重放）：dt1/dt8 仍走 `first_rewards`（dt8 DIAMOND 进 `status.androidDiamond`），dt2→`rewards`、dt3→`unusualRewards`、dt4→`additionalRewards`，`Type=FURN` 一律 `furnitureRewards`；数量固定 1（内容包无 Count 字段）；OccurPercent 概率桶取参考实现口径（ALWAYS=100%、ALMOST=75%、USUAL=40%、OFTEN dt2=15%/dt4=20%、SOMETIMES dt2=3%/dt3=4%/dt4=1%，**非官服证据，标 WEAK**），随机源 = battleId+stageId+条目序号哈希（FNV-1a + splitmix64，无新依赖）。WAL payload 新增四类「已入账」结果，重放按载荷发放不重掷 ⇒ kill -9 不重复不丢失；campaign/quest/addon/rune/vecBreak 五个 finish 响应端把四个 `b"[]"` 换成实际数组（alert 仍空）。
 
-### DEV-3 首通奖励条件（2 星首通无奖励）
+验证：`tmp/s153/probe.mjs` **109 PASS / 0 FAIL** —— 真实档同步不产生掉落（inventory/gold/dungeon 逐字节一致、二次同步稳定）；main_01-07 必发 dt2 `30012` + dt4 `2001` 且不跨类；main_02-07 GOLD 必发（该关 GoldGain=0）；main_04-10 连打 12 局概率档分类边界无污染；演习/失败零掉落；重复 finish `result=1` 不重发；kill -9 重放存档逐字节一致且掉落恰好 +1；首通 dt8 `4002` 仅一次。质量门 workspace all-targets 0 warning、contract 310/348/309/348。
 证据：RULES/battle.rs first_clear=(state_before!=3 && cs==3)||(state_before==3 && cs==4)。内容包无"通关星数→首通"字段；PRTS 待证。
 修法：以 PRTS/官服存档反推（参考实现按 completeState>=2 结算，但不发首通奖）。若官方 2 星即算首次通关，应改为 (state_before==0||1) && cs>=2；同时 completeTimes 计数应覆盖 cs==2/3/4。
 

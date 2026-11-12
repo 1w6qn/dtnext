@@ -1704,6 +1704,30 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > tower 的 4 条差异暴露的是三个方向相反的错误：`period.items` 官方是**本周期已入库累计数**（参考实现 `tower.py` `items += reward`、客户端 `ZoneHomeClimbTowerToDoModel` 用 items/limit 画进度条），我们当成剩余额度还在周期开始预置 60/24；`cur` 是 0 基，且锚点是赛季内第一个 16 日 04:00 边界（season1 2022-12-15 12:00 与 season7 2024-12-05 10:00 都是中途开赛，直接用 `StartTs` 会多 1，官服两档都是 cur=1）；`outer.squad` 无编队时官方省略字段，我们预建了 `[]`。
 >
 > 验证：全分区差异 55 → 4（只剩 JoinGameDays、pushFlags、status 两条时间驱动），shop 与 tower 分区首同步逐字节一致；`tmp/s152/verify.mjs` 40 断言 + `tmp/s152/verify-tower.mjs` 18 断言覆盖跨月列表轮转、当月 key 归零/旧 key 保留、syncData 只读、真实档导入不丢记录、扫荡累计封顶与满额零发放。教训：**把对拍面从「一个分区」扩到「全部分区」是性价比最高的验证升级**——55 个分区逐字节一致既证明了既有实现，也把剩余差异压缩到可以逐条根因分析的两处；而「读端点不改存档」这类看似保守的设计，一旦带上了时间推断，就会在首同步就产生不可逆的数据删除。
+> **第一百五十三切片（战斗掉落体系：`DisplayDetailRewards` 结算 + WAL 按结果重放）
+>
+> `battleFinish` 的四个奖励数组此前恒传 `b"[]"`，审计 DEV-2 一直挂着「掉落体系缺失」。这一轮先把内容包摸清：`StageDropInfo` 的首通/通关/通过/完成四个奖励表在 3658 关里**整包全空**，唯一有数据的是 `DisplayDetailRewards`（3101 关 / 13098 条）——也就是说官方客户端的奖励展示表就是唯一可结算数据源。实现按 `DropType` 分桶：dt1/dt8 仍走首通（dt8 源石进 `status.androidDiamond`）、dt2→`rewards`、dt3→`unusualRewards`、dt4→`additionalRewards`、`Type=FURN`→`furnitureRewards`；每命中 1 件（数据没有 Count 字段，不发明数量）。
+>
+> 概率是唯一没有官服证据的部分：`OccurPercent` 只给频度词，具体百分比沿用参考实现的社区反推（ALWAYS 100 / ALMOST 75 / USUAL 40 / OFTEN dt2 15·dt4 20 / SOMETIMES dt2 3·dt3 4·dt4 1），在 NOTES 里明确标 WEAK；随机源用 battleId+stageId+条目序号哈希（FNV-1a + splitmix64，无新依赖），保证同一场战斗可复现、跨战斗随机。
+>
+> 崩溃一致性按「WAL 记结果、重放不重掷」：campaign/quest/addon/rune/vecBreak 五条 finish 的 payload 记录本次实际入账的四类掉落，重放直接按载荷发放；否则重放会重新掷概率导致掉落漂移。验证 109 断言，覆盖真实档同步零掉落、必发条目分类、概率档边界、演习/失败零掉落、重复 finish、kill -9 恰好 +1 与首通 dt8 仅一次。
+
+> **第一百五十四切片（buildRoom 上限/产能投影复核：重复任务，无代码改动）
+>
+> 这一轮唯一「无事可做」的切片：任务照 `docs/audit/building.md:110-114` 的「DEV-2 未修」正文生成，但同一文件上文就有「DEV-2 已修（第八十九切片）」记录，实现 commit `a16748d` 早在 2026-11-09 就落地（MaxCount 校验、capacity 投影、升级/降级重算）。独立探针 60 断言复核后确认行为与参考实现一致，**刻意不改**：把「upgradeRoom 请求即写 capacity」当成新需求会偏离参考实现的升级语义。旧正文已改为指向已修记录的指针，避免以后再派重复任务。
+
+> **第一百五十五切片（加工站资源点生产端与 `&bd` 倍率族：修 6 条假产出）
+>
+> `workshopSynthesis` 的配方/概率/保底早就实现，缺的是「资源点池子」——技能描述里的产出端没有接进 `resource_points`，导致加工站产出与官服对不上。这一轮补两族：办公室「每个招募位（额外位 = 办公室等级）」、控制中枢「每个 `<$cc.g.sui>` 岁干员进驻在宿舍/活动室以外设施 → `b1+5`，最多 5 名」。更值得注意的是**反向**问题：原解析把 6 条「消费」或「阈值」句式误当成「产出」（制造站/贸易站/会客室/加工站都有），这次重写句式识别（富文本步长、纯数字、「每拥有」、关键词包裹）逐个修掉，并抽出通用 `resource_point_scaled_percent` 供加工站与概率副产物复用。
+>
+> `&bd` 倍率族按纪律**不实现**：778 条 buff 里 19 条含 `&bd`，全部不属于 WORKSHOP 配方技能（WORKSHOP 109 条内 0 实例），没有数据实例的语义不发明；加工站唯一的资源点消费 frost 走通用解析，静态探针给出 1.5/1.55/1.6/1.65/1.7 五档。任务事件本就在分片层实时与 WAL 重放两条路径接线，本切片只补证据。验证 90 断言，含真实档首同步零差异、办公室 Lv3/Lv1 投影与 unassign 归零、300 次合成的事件入库与副产物比例、kill -9 不双发。
+
+> **第一百五十六切片（生息演算 V3 成就桥接勋章：从「无字段」到「只读桥接」）
+>
+> `Sbv3BattleTaskCount` / `Sbv3ElectricScore` 此前被判「只有当前局字段」跳过。调研重新翻客户端契约后发现可以用 V3 成就字段做**只读桥接**：`sandboxPerm.template.SANDBOX_V3.<主题>.collect.pending.achievement[id] = [cur, max]`、`complete.achievement = [id]`。口径是「complete 取内容表成就阈值（`achieve_3_26`=50 个关卡内任务 / `achieve_2_3`=4000 能源产能）作下界，pending 取 cur，无条目/0 进度不建档」；因为成就阈值 50/4000 都高于勋章目标 20/3000，桥接只能证明「已完成」，不能给完整进度条——自建进度仍需任务领奖事件，而本仓没有 sbv 玩法路由。
+>
+> 最大的坑是**成就 id 按版本解释**：同名 `achieve_3_26` 在 V2 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」，拿 V2 抓包当 V3 oracle 会直接算错。验证 21 断言：真实档不新增两枚、半程更新既有条目、超阈值点亮、complete 取阈值、0 进度不建档、`fts>0` 冻结、二次同步幂等、kill -9 逐字节一致。
+
 > **第一百五十一切片（官服存档对拍修正勋章口径：家具集齐主题数、标志物/自走车退出回算、Sbv3 base 不回退 summary）
 >
 > 这一轮换掉了 oracle：前几轮用「真实档零差异」验证，但真实档上相关勋章多为 `fts>0`，引擎直接跳过回算，错误口径完全被冻结掩盖；参考存档的数值又不具备 oracle 资格。用户授权的 checkin 云端账号抓到官服真实存档（971,634B、medal 1204 枚、48 枚已达成）后，验证方式变成「把官服档 seed 进来 → 删掉 `medal` 分区 → 让引擎重算 → 与官服逐枚对比」，5 枚「官服未达成而本仓点亮」的确定性误达成一次暴露。

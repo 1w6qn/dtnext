@@ -312,6 +312,15 @@
 - 教训：验证 oracle 的强度决定结论强度——「真实档零差异」对 `fts>0` 已冻结的章是弱检查；必须用「带真进度的官服档 + 删档重算」才能暴露确定性误达成。另：字段结构相似的参考实现只能给线索，口径裁决要官服数值。
 - 未验证/后续：只有 1 个官服样本（level 60 小号），高等级/活动进行中的窗口内行为未验证；「半程不建条目」口径不变（官服有 `[[4,5]]` 这类半程条目，我们仍不凭空补建）；`CharmUnlock` / `GainCarAccessories` 真正支持需先有对应事件端点（本轮不新增端点）。
 
+### 27) Sbv3 成就桥接勋章 2 模板 2 枚（第一百五十六切片）
+
+- 背景：第一百四十七切片按「只有当前局字段」跳过 `Sbv3BattleTaskCount`（`medal_sandbox_2_05`，param `["sandbox_2","20"]`）与 `Sbv3ElectricScore`（`medal_sandbox_2_07`，param `["sandbox_2","3000"]`）；第一百四十一轮调研（`docs/research/sandbox-perm-and-stale-audit.md` §2.4/2.5）找到可只读桥接的成就字段。
+- 字段（客户端 `PlayerSandboxV3Collect` → `sandboxPerm.template.SANDBOX_V3.<主题>.collect`）：`pending.achievement: {成就id: [cur, max]}`、`complete.achievement: [成就id]`。
+- 口径：`complete` 含成就 → 进度取内容表成就阈值（`achieve_3_26`=「累计完成 50 个关卡内任务」→ 50；`achieve_2_3`=「能源产能达到 4000」→ 4000）；否则取 `pending[id][0]`；无条目或 `cur<=0` 不建条目（不写 0 进度）。勋章目标仍取 `unlockParam[1]`（20 / 3000），达成时 `val=[[progress,target]]`、`fts=now`，进度只增不减、达成后冻结。
+- 版本陷阱：同名成就 id 在 V2/V3 含义不同（V2 `achieve_3_26` 是「参加 7 次庆典比赛」、`achieve_2_3` 是「部署 8 个种植箱集群」），桥接只按 V3 内容表解释，不能拿 V2 抓包当 oracle。
+- 边界：桥接只服务导入档；本仓没有 sbv 玩法路由，自建进度仍需要任务领奖事件（未实现）。成就阈值 50/4000 都高于勋章阈值 20/3000，因此桥接给的是「已完成」下界而非完整进度条。
+- 验证：`tmp/s156/probe.mjs` 21 PASS/0 FAIL —— 真实档（无 SANDBOX_V3 档）不新增两枚（唯一新增是时间驱动的 `medal_player_joingame_07`）；pending 半程更新既有条目 `[[7,20]]`/`[[1200,3000]]` 不点亮；pending 超阈值 `[[25,20]]`/`[[3300,3000]]` 点亮；complete 取 50/4000 下限并点亮；0 进度/无关成就不建条目；既有 `fts>0` 条目冻结；二次同步幂等；kill -9 后条目逐字节一致、stderr 空。
+
 ## 遗留 / 未验证
 1. **任务播种**（**第一百零九切片已修**，见「细节 4」）：参考实现在 init 里把 `SpecialOperatorTable.NodeUnlockMissionData` 的 60 条任务播种到 `SPECIAL_OPERATOR` 桶（state=1），
    并刷新日常/周常任务组；旧实现只在确认领取时按需创建 state 条目，不做登录播种 → 客户端任务列表里看不到这些任务。
