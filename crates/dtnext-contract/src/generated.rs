@@ -456,6 +456,14 @@ pub enum Handler {
     RetroTrailReward,
     /// `retro-unlock-block`
     RetroUnlockBlock,
+    /// `rlv2-choose-initial-recruit-set`
+    Rlv2ChooseInitialRecruitSet,
+    /// `rlv2-choose-initial-relic`
+    Rlv2ChooseInitialRelic,
+    /// `rlv2-create-game`
+    Rlv2CreateGame,
+    /// `rlv2-give-up-game`
+    Rlv2GiveUpGame,
     /// `rune-battle-finish`
     RuneBattleFinish,
     /// `rune-battle-start`
@@ -676,7 +684,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 310;
+pub const ENDPOINT_COUNT: usize = 315;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -891,6 +899,11 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/retro/getRetroPassReward", path: "/retro/getRetroPassReward", method: Method::Post, request: Some("RetroGetPassRewardRequest"), response: "RetroGetPassRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroPassReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/retro/getRetroTrailReward", path: "/retro/getRetroTrailReward", method: Method::Post, request: Some("RetroTrailRewardRequest"), response: "RetroTrailRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroTrailReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/retro/unlockRetroBlock", path: "/retro/unlockRetroBlock", method: Method::Post, request: Some("RetroUnlockRetroBlockRequest"), response: "RetroUnlockRetroBlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroUnlockBlock), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/chooseInitialRecruitSet", path: "/rlv2/chooseInitialRecruitSet", method: Method::Post, request: Some("RoguelikeSelectInitialRecruitSetRequest"), response: "RoguelikeSelectInitialRecruitSetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRecruitSet), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/chooseInitialRelic", path: "/rlv2/chooseInitialRelic", method: Method::Post, request: Some("RoguelikeSelectInitialRelicRequest"), response: "RoguelikeSelectInitialRelicResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRelic), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/createGame", path: "/rlv2/createGame", method: Method::Post, request: Some("RoguelikeTopicCreateGameRequest"), response: "RoguelikeTopicCreateGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2CreateGame), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/finishEvent", path: "/rlv2/finishEvent", method: Method::Post, request: Some("RoguelikeFinishEventRequest"), response: "RoguelikeFinishEventResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-observed", handler: None, auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/giveUpGame", path: "/rlv2/giveUpGame", method: Method::Post, request: Some("RoguelikeTopicGiveUpGameRequest"), response: "RoguelikeTopicGiveUpGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GiveUpGame), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
@@ -1261,8 +1274,8 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_BATTLE_FINISH", path: "/rlv2/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: false },
         ServiceCode { code: "ROGUELIKE_SELECT_REWARD", path: "/rlv2/chooseBattleReward", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_CHOOSE_INITIAL_EXPLORE_TOOL", path: "/rlv2/chooseInitialExploreTool", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_RECRUIT_SET", path: "/rlv2/chooseInitialRecruitSet", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_RELIC", path: "/rlv2/chooseInitialRelic", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_RECRUIT_SET", path: "/rlv2/chooseInitialRecruitSet", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_RELIC", path: "/rlv2/chooseInitialRelic", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_CLOSE_TICKET", path: "/rlv2/closeRecruitTicket", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_TRADER_RETURN", path: "/rlv2/confirmTraderReturn", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_ZONE_REWARD", path: "/rlv2/confirmZoneReward", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -5577,6 +5590,93 @@ pub mod request {
         }
     }
 
+    /// /rlv2/chooseInitialRecruitSet 的请求体（RoguelikeSelectInitialRecruitSetRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeSelectInitialRecruitSetRequest {
+        pub select: String,
+    }
+
+    impl RoguelikeSelectInitialRecruitSetRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                select: body.required_string(&["select"])?,
+            })
+        }
+    }
+
+    /// /rlv2/chooseInitialRelic 的请求体（RoguelikeSelectInitialRelicRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeSelectInitialRelicRequest {
+        pub select: String,
+    }
+
+    impl RoguelikeSelectInitialRelicRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                select: body.required_string(&["select"])?,
+            })
+        }
+    }
+
+    /// /rlv2/createGame 的请求体（RoguelikeTopicCreateGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeTopicCreateGameRequest {
+        pub theme: String,
+        pub mode: String,
+        pub mode_grade: i64,
+        pub predefined_id: Option<String>,
+        pub activity_id: Option<String>,
+    }
+
+    impl RoguelikeTopicCreateGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                theme: body.required_string(&["theme"])?,
+                mode: body.required_string(&["mode"])?,
+                mode_grade: body.required_i64(&["modeGrade"])?,
+                predefined_id: body.string(&["predefinedId"])?,
+                activity_id: body.string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /rlv2/finishEvent 的请求体（RoguelikeFinishEventRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeFinishEventRequest {
+    }
+
+    impl RoguelikeFinishEventRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /rlv2/giveUpGame 的请求体（RoguelikeTopicGiveUpGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeTopicGiveUpGameRequest {
+    }
+
+    impl RoguelikeTopicGiveUpGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /rune/battleFinish 的请求体（RuneFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RuneFinishBattleRequest {
@@ -9004,6 +9104,36 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/chooseInitialRecruitSet 的响应体（成功状态 200）。
+    pub fn rlv2_choose_initial_recruit_set_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/chooseInitialRelic 的响应体（成功状态 200）。
+    pub fn rlv2_choose_initial_relic_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/createGame 的响应体（成功状态 200）。
+    pub fn rlv2_create_game_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/giveUpGame 的响应体（成功状态 200）。
+    pub fn rlv2_give_up_game_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::Json(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rune/battleFinish 的响应体（成功状态 200）。
     pub fn rune_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, from: i64, to: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9539,5 +9669,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 259;
+    pub const RESPONSE_COUNT: usize = 263;
 }

@@ -47,6 +47,7 @@ pub mod recal_rune;
 pub mod recruit;
 pub mod retro;
 pub mod reslock;
+pub mod rlv2;
 pub mod reset;
 pub mod resource_points;
 pub mod room;

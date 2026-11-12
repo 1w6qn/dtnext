@@ -5328,6 +5328,76 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2CreateGame => {
+            let Some(req) =
+                dtnext_contract::request::RoguelikeTopicCreateGameRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2CreateGame {
+                uid: uid_for_shard,
+                now,
+                theme: req.theme,
+                mode: req.mode,
+                mode_grade: req.mode_grade,
+                predefined_id: req.predefined_id,
+                activity_id: req.activity_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2ChooseInitialRelic => {
+            let Some(req) =
+                dtnext_contract::request::RoguelikeSelectInitialRelicRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ChooseInitialRelic {
+                uid: uid_for_shard,
+                now,
+                select: req.select,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2ChooseInitialRecruitSet => {
+            let Some(req) =
+                dtnext_contract::request::RoguelikeSelectInitialRecruitSetRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ChooseInitialRecruitSet {
+                    uid: uid_for_shard,
+                    now,
+                    select: req.select,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2GiveUpGame => {
+            if dtnext_contract::request::RoguelikeTopicGiveUpGameRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2GiveUpGame {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RefreshTags => {
             let Some(req) =
                 dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()

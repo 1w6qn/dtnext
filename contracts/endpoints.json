@@ -14713,6 +14713,211 @@
           }
         ]
       }
+    },
+    {
+      "service": "rlv2/createGame",
+      "path": "/rlv2/createGame",
+      "method": "POST",
+      "request": "RoguelikeTopicCreateGameRequest",
+      "response": "RoguelikeTopicCreateGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "theme",
+            "wire": [
+              "theme"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "mode",
+            "wire": [
+              "mode"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "mode_grade",
+            "wire": [
+              "modeGrade"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "predefined_id",
+            "wire": [
+              "predefinedId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-create-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/giveUpGame",
+      "path": "/rlv2/giveUpGame",
+      "method": "POST",
+      "request": "RoguelikeTopicGiveUpGameRequest",
+      "response": "RoguelikeTopicGiveUpGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "rlv2-give-up-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/chooseInitialRelic",
+      "path": "/rlv2/chooseInitialRelic",
+      "method": "POST",
+      "request": "RoguelikeSelectInitialRelicRequest",
+      "response": "RoguelikeSelectInitialRelicResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "select",
+            "wire": [
+              "select"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-choose-initial-relic",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/chooseInitialRecruitSet",
+      "path": "/rlv2/chooseInitialRecruitSet",
+      "method": "POST",
+      "request": "RoguelikeSelectInitialRecruitSetRequest",
+      "response": "RoguelikeSelectInitialRecruitSetResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "select",
+            "wire": [
+              "select"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-choose-initial-recruit-set",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/finishEvent",
+      "path": "/rlv2/finishEvent",
+      "method": "POST",
+      "request": "RoguelikeFinishEventRequest",
+      "response": "RoguelikeFinishEventResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "auth": true
     }
   ]
 }

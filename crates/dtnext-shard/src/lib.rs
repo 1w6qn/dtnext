@@ -122,6 +122,8 @@ use persist::{
     OP_SHOP_BUY_GACHA_SKIN_GOOD, OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_DECOMPOSE_POTENTIAL,
     OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
     OP_SHOP_REFRESH_MONTHLY, OP_SHOP_REFRESH_GP,
+    OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
+    OP_RLV2_GIVE_UP_GAME,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -1971,6 +1973,37 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/createGame（WAL op=214）。
+    Rlv2CreateGame {
+        uid: String,
+        now: i64,
+        theme: String,
+        mode: String,
+        mode_grade: i64,
+        predefined_id: Option<String>,
+        activity_id: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/chooseInitialRelic（WAL op=215）。
+    Rlv2ChooseInitialRelic {
+        uid: String,
+        now: i64,
+        select: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/chooseInitialRecruitSet（WAL op=216）。
+    Rlv2ChooseInitialRecruitSet {
+        uid: String,
+        now: i64,
+        select: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/giveUpGame（WAL op=217；无对局时不写 WAL）。
+    Rlv2GiveUpGame {
+        uid: String,
+        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4469,6 +4502,49 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.training_ground_battle_finish(&uid, now, is_cheat.as_deref());
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2CreateGame {
+                uid,
+                now,
+                theme,
+                mode,
+                mode_grade,
+                predefined_id,
+                activity_id,
+                reply,
+            } => {
+                let out = worker.rlv2_create_game(
+                    &uid,
+                    now,
+                    &theme,
+                    &mode,
+                    mode_grade,
+                    predefined_id.as_deref(),
+                    activity_id.as_deref(),
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ChooseInitialRelic {
+                uid,
+                now,
+                select,
+                reply,
+            } => {
+                let out = worker.rlv2_choose_initial_relic(&uid, now, &select);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ChooseInitialRecruitSet {
+                uid,
+                now,
+                select,
+                reply,
+            } => {
+                let out = worker.rlv2_choose_initial_recruit_set(&uid, now, &select);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2GiveUpGame { uid, now, reply } => {
+                let out = worker.rlv2_give_up_game(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -11727,6 +11803,125 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             store.wal.close();
         }
     }
+    /// 模块 #172：/rlv2/createGame（建局；current 全量 + 主题 outer 补齐）。
+    fn rlv2_create_game(
+        &mut self,
+        uid: &str,
+        now: i64,
+        theme: &str,
+        mode: &str,
+        mode_grade: i64,
+        predefined_id: Option<&str>,
+        activity_id: Option<&str>,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let args = dtnext_rules::rlv2::CreateGameArgs {
+            theme: theme.to_string(),
+            mode: mode.to_string(),
+            mode_grade,
+            predefined_id: predefined_id.map(str::to_string),
+            activity_id: activity_id.map(str::to_string),
+        };
+        let pushes = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::create_game(&mut player.player, &package, now, &args)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "theme": theme,
+            "mode": mode,
+            "modeGrade": mode_grade,
+            "predefinedId": predefined_id,
+            "activityId": activity_id,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_CREATE_GAME, &payload);
+        tracing::info!(theme, mode, mode_grade, "rlv2 createGame");
+        let push_bytes = serde_json::to_vec(&pushes)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_create_game_body(&push_bytes, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #172：/rlv2/chooseInitialRelic（选开局分队藏品）。
+    fn rlv2_choose_initial_relic(&mut self, uid: &str, now: i64, select: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::choose_initial_relic(&mut player.player, &package, now, select)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_RELIC, &payload);
+        tracing::info!(select, "rlv2 chooseInitialRelic");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_choose_initial_relic_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #172：/rlv2/chooseInitialRecruitSet（选开局招募组并发券）。
+    fn rlv2_choose_initial_recruit_set(
+        &mut self,
+        uid: &str,
+        now: i64,
+        select: &str,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::choose_initial_recruit_set(&mut player.player, &package, now, select)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET, &payload);
+        tracing::info!(select, "rlv2 chooseInitialRecruitSet");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_choose_initial_recruit_set_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #172：/rlv2/giveUpGame（官方僵尸态：八节置 null；无对局回 result=1 且不写 WAL）。
+    fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::give_up_game(&mut player.player).map_err(ShardError::from)?
+        };
+        let result = match outcome {
+            dtnext_rules::rlv2::GiveUpOutcome::Cleared => {
+                self.log_record(now, uid, OP_RLV2_GIVE_UP_GAME, &[]);
+                tracing::info!("rlv2 giveUpGame");
+                serde_json::Value::String(String::from("ok"))
+            }
+            dtnext_rules::rlv2::GiveUpOutcome::NoRun => serde_json::Value::from(1),
+        };
+        let result_bytes = serde_json::to_vec(&result).unwrap_or_default();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_give_up_game_body(&result_bytes, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -12179,6 +12374,102 @@ fn apply_record(
                         "replay refresh gp shop failed"
                     );
                 }
+            }
+        }
+        OP_RLV2_CREATE_GAME => {
+            // 建局重放：用记录时间戳作 now（pending 里的确定性随机由此与实时一致），
+            // 规则层整段重写 current，幂等。
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let args = dtnext_rules::rlv2::CreateGameArgs {
+                theme: payload
+                    .get("theme")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                mode: payload
+                    .get("mode")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                mode_grade: payload
+                    .get("modeGrade")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or_default(),
+                predefined_id: payload
+                    .get("predefinedId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                activity_id: payload
+                    .get("activityId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+            };
+            if let Err(err) = dtnext_rules::rlv2::create_game(state, package, record.ts, &args) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 createGame failed"
+                );
+            }
+        }
+        OP_RLV2_CHOOSE_INITIAL_RELIC => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let select = payload
+                .get("select")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::choose_initial_relic(state, package, record.ts, select)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 chooseInitialRelic failed"
+                );
+            }
+        }
+        OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let select = payload
+                .get("select")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::choose_initial_recruit_set(state, package, record.ts, select)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 chooseInitialRecruitSet failed"
+                );
+            }
+        }
+        OP_RLV2_GIVE_UP_GAME => {
+            if let Err(err) = dtnext_rules::rlv2::give_up_game(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 giveUpGame failed"
+                );
             }
         }
         OP_SHOP_BUY_LOW_GOOD
