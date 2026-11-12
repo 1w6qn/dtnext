@@ -19410,12 +19410,25 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #2：/building/getAssistReport（最近 4 天的空报告）。
+    /// 本地（UTC+8）04:00 日界：返回 now 所在「游戏日」的 04:00 边界 epoch 秒。
+    ///
+    /// 与 checkin.rs:31-32、open_server.rs:42-61、credit_shop.rs:40-41/147-150 同口径：
+    /// 官方每日刷新是本地 04:00（= epoch UTC 前一日 20:00），即 now+4h 的 UTC 日界再回退 4h。
+    fn local_day_boundary(now: i64) -> i64 {
+        const DAILY_REFRESH_OFFSET_SECS: i64 = 4 * 3600;
+        (now + DAILY_REFRESH_OFFSET_SECS).div_euclid(86_400) * 86_400 - DAILY_REFRESH_OFFSET_SECS
+    }
+
+    /// 模块 #2：/building/getAssistReport（最近 4 个游戏日的空报告）。
+    ///
+    /// 时间桶对齐官服抓包（tmp/off2/…/assistReport.json）：当天 04:00 日界起，连续 -1/-2/-3 天。
+    /// 旧实现是 now+[0,-1,-2,-4] 天，既不是 04:00 边界也跳过了 -3 天（4 个桶跨 4 天不连续）。
     fn get_assist_report_response(&mut self, now: i64) -> ShardResult {
+        let boundary = Self::local_day_boundary(now);
         let mut reports = Vec::with_capacity(4);
-        for offset in [0i64, -86_400, -172_800, -345_600] {
+        for offset in [0i64, -86_400, -172_800, -259_200] {
             reports.push(serde_json::json!({
-                "ts": now + offset,
+                "ts": boundary + offset,
                 "manufacture": {},
                 "trading": {},
                 "favor": [],
