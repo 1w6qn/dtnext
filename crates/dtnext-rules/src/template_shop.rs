@@ -27,6 +27,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
 
@@ -53,12 +54,18 @@ pub struct TemplateShopTables {
 impl TemplateShopTables {
     /// 从 data/shop 目录加载并归一；文件缺失/解析失败返回 internal 错误。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
-        let path = dir.join(FILE_TEMPLATE_SHOP);
-        let text = std::fs::read_to_string(&path).map_err(|err| {
-            RuleError::internal(format!("读取模板商店表失败 {}: {err}", path.display()))
-        })?;
-        let raw: Value = serde_json::from_str(&text).map_err(|err| {
-            RuleError::internal(format!("解析模板商店表失败 {}: {err}", path.display()))
+        Self::from_source(&DirSource::new(dir))
+    }
+
+    /// 从任意字节源加载并归一；缺 blob/解析失败返回 internal 错误（与 `from_dir` 一致）。
+    pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
+        let Some(bytes) = src.blob(FILE_TEMPLATE_SHOP) else {
+            return Err(RuleError::internal(format!(
+                "读取模板商店表失败: {FILE_TEMPLATE_SHOP}"
+            )));
+        };
+        let raw: Value = serde_json::from_slice(&bytes).map_err(|err| {
+            RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
         })?;
         Ok(Self::from_value(&raw))
     }

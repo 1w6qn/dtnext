@@ -3,6 +3,7 @@
 //! 规则层只依赖 (内容包, 玩家状态)，不碰网络/日志/时间：时间由调用方传入，
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
+pub mod blob_source;
 pub mod accrue;
 pub mod battle;
 pub mod campaign;
@@ -69,6 +70,7 @@ pub mod vec_break;
 pub mod workshop;
 pub mod workshop_synth;
 
+pub use blob_source::{BlobSource, DirSource, MemorySource};
 pub use accrue::{
     accrue_char_ap, accrue_passive, accrue_training, load_building_constants, BuildingConstants, PassiveAccrual,
     TrainingAccrual,

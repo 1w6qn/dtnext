@@ -13,6 +13,10 @@
 
 # Runtime data
 /data/pkg/
+/data/*.redb
+/data/mails.json
+/data/social.json
+/data/pay/orders.json
 /logs/
 /run/
 

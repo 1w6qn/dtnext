@@ -29,6 +29,8 @@ const PLAYER_META: TableDefinition<&str, &[u8]> = TableDefinition::new("player_m
 const SHARD_META: TableDefinition<&str, &[u8]> = TableDefinition::new("shard_meta");
 /// 非玩家数据（订单/社交/邮件…）。
 const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
+/// 配置行（服务端配置/静态表；与玩家数据分开，可独立成库）。
+const CONFIG: TableDefinition<&str, &[u8]> = TableDefinition::new("config");
 
 const SEP: u8 = 0x1f;
 
@@ -76,6 +78,7 @@ impl Store {
             let _ = txn.open_table(PLAYER_META)?;
             let _ = txn.open_table(SHARD_META)?;
             let _ = txn.open_table(AUX)?;
+            let _ = txn.open_table(CONFIG)?;
         }
         txn.commit()?;
         Ok(Self { db })
@@ -286,6 +289,95 @@ impl Store {
             out.push((key.to_string(), value.value().to_vec()));
         }
         Ok(out)
+    }
+
+    /// 配置行读取（服务端配置/静态表字节）。
+    pub fn config_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(CONFIG)?;
+        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
+    }
+
+    /// 配置行写入并立即 fsync（配置文件没有别的副本，必须 durable）。
+    pub fn config_set(&self, key: &str, value: &[u8]) -> Result<()> {
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::Immediate)?;
+        {
+            let mut table = txn.open_table(CONFIG)?;
+            table.insert(key, value)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 按前缀枚举配置行 key。
+    pub fn config_keys(&self, prefix: &str) -> Result<Vec<String>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(CONFIG)?;
+        let mut out = Vec::new();
+        for item in table.range::<&str>(prefix..)? {
+            let (key, _) = item?;
+            let key = key.value();
+            if !key.starts_with(prefix) {
+                break;
+            }
+            out.push(key.to_string());
+        }
+        Ok(out)
+    }
+
+    /// 首次启动导入：目录下所有 .json 文件按 <prefix><文件名> 写入配置行（已存在则跳过）。
+    ///
+    /// 返回本次新导入的文件数；目录不存在返回 0。导入后库是唯一事实来源，外置文件
+    /// 只作为迁移来源保留。
+    pub fn config_import_dir(&self, dir: &Path, prefix: &str) -> Result<usize> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("read config dir {}", dir.display())))
+            }
+        };
+        let mut imported = 0usize;
+        for entry in entries {
+            let entry = entry.context("read config dir entry")?;
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".json") {
+                continue;
+            }
+            let key = format!("{prefix}{name}");
+            if self.config_get(&key)?.is_some() {
+                continue;
+            }
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("read config file {}", path.display()))?;
+            self.config_set(&key, &bytes)?;
+            imported += 1;
+        }
+        Ok(imported)
+    }
+
+    /// 首次启动导入单个文件到指定配置行（已存在则跳过）；返回是否导入。
+    pub fn config_import_file(&self, source: &Path, key: &str) -> Result<bool> {
+        if self.config_get(key)?.is_some() {
+            return Ok(false);
+        }
+        match std::fs::read(source) {
+            Ok(bytes) => {
+                self.config_set(key, &bytes)?;
+                Ok(true)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(anyhow::Error::new(err)
+                .context(format!("read config file {}", source.display()))),
+        }
     }
 }
 

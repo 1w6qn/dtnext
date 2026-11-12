@@ -485,16 +485,21 @@ fn matches_filters(
         || survey_mail_ids.iter().any(|id| id == &mail.mail_id.to_string())
 }
 
+/// 解析种子字节（`{"mails": [...]}` 或裸数组）；配置库/文件同一条解析路径。
+pub fn load_seed_bytes(bytes: &[u8]) -> std::io::Result<Vec<MailTemplate>> {
+    if let Ok(seed) = serde_json::from_slice::<MailSeed>(bytes) {
+        return Ok(seed.mails);
+    }
+    serde_json::from_slice::<Vec<MailTemplate>>(bytes).map_err(|err| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("parse mail seed: {err}"),
+        )
+    })
+}
+
 /// 读种子文件（`{"mails": [...]}` 或裸数组）；分片启动时一次性载入。
 pub fn load_seed_file(path: &std::path::Path) -> std::io::Result<Vec<MailTemplate>> {
     let bytes = std::fs::read(path)?;
-    if let Ok(seed) = serde_json::from_slice::<MailSeed>(&bytes) {
-        return Ok(seed.mails);
-    }
-    serde_json::from_slice::<Vec<MailTemplate>>(&bytes).map_err(|err| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("parse mail seed {}: {err}", path.display()),
-        )
-    })
+    load_seed_bytes(&bytes)
 }

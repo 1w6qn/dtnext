@@ -35,7 +35,7 @@ pub struct Config {
     /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）
     #[serde(default)]
     pub specialization_time_zero: bool,
-    /// 社交关系（好友/申请/星标）持久化文件路径；缺省 `data/social.json`
+    /// 社交关系（好友/申请/星标）状态库路径（redb）；缺省 `data/social.redb`
     #[serde(default)]
     pub social_path: Option<String>,
     /// 旧邮件库文件路径（`data/mails.json`）：启动时一次性导入分片状态库 aux，之后不再读写
@@ -68,9 +68,13 @@ pub struct Config {
     /// 寻访卡池详情表（`data/gacha/gacha_detail_table.json`）；缺省同路径
     #[serde(default)]
     pub gacha_detail_path: Option<String>,
-    /// 支付订单持久化文件（`data/pay/orders.json`）；缺省同路径
+    /// 支付订单持久化文件（`data/pay/orders.json`）；缺省同路径。首次启动一次性导入分片状态库。
     #[serde(default)]
     pub pay_orders_path: Option<String>,
+    /// 服务端配置库（redb）路径；缺省 `data/config.redb`。启动时把 data/ 下的非内容包配置
+    /// （商店/危机/凭证/寻访详情/邮件种子）一次性导入，之后以库为准。
+    #[serde(default)]
+    pub config_path: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
 }
@@ -115,6 +119,7 @@ impl Default for Config {
             crisis_v2_season: None,
             gacha_detail_path: None,
             pay_orders_path: None,
+            config_path: None,
             shop_free_cash_purchase: false,
             log: LogConfig::default(),
         }
