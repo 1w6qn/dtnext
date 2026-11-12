@@ -3,7 +3,7 @@
 - 范围：`roster.md` 剩余未覆盖 9 条 = reslock 4 + admin 2 + templateTrap 1 + performanceStory 1 + survey 1（第一百三十三切片（原计划 132A））。
 - 方法：9/9 路由判定 → `contracts/endpoints.json` + `crates/dtnext-net/src/server.rs` handler + rules/shard/WAL 实现 + 2.7.71 客户端反编译 wire 类 + 内容包/真实存档实测 + 独立探针 `tmp/slice-misc/probe.mjs`（87 断言）+ 参考实现（DoctorateTs / ODPY / Lua 管道）对照。判据优先级：真实档/内容包数据 > 客户端 wire > 参考实现。
 - 档位：OK=可直接用；WEAK=可用但语义/校验不足，单账号开发可接受；DEV=与官方或客户端契约不符，会功能缺失/错乱；BUG=崩溃/必然错误；MISSING=无实际实现。未跑真机=标"未验证"。
-- 与 `battle.md` 的关系：`battle.md:128-136` 已对 templateTrap / performanceStory / survey / admin×2 逐行判定（2 OK / 3 WEAK），本表复核后维持原判；reslock 4 条为本表新增。注意 battle.md 该小节标题写「其它（10）」但表内实有 8 行（76 = 68 + 8），汇总去重时以本表 9 行为准。
+- 与 `battle.md` 的关系：`battle.md:128-136` 已对 templateTrap / performanceStory / survey / admin×2 逐行判定（2 OK / 3 WEAK），本表复核后维持原判；reslock 4 条为本表新增。注意 battle.md 该小节标题写「其它（10）」但表内实有 8 行（76 = 68 + 8），汇总去重时以本表 9 行为准。 入总表只计 **reslock 4 条（2 OK / 2 WEAK）**；其余 5 条（admin×2/templateTrap/performanceStory/survey）已在 battle 面计数，不重复计入。
 
 ## 结论先行
 

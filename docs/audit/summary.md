@@ -8,15 +8,15 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| battle（战斗/关卡/危机/活动） | 76 | 41 | 26 | 2 | 0 | 7 |
-| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 32 | 22 | 7 | 3 | 2 |
-| building（基建 + 4 条跨模块展示） | 67 | 51 | 11 | 3 | 0 | 2 |
+| battle（战斗/关卡/危机/活动） | 76 | 42 | 26 | 0 | 0 | 8 |
+| economy（商店/抽卡/支付/仓库/时装回廊） | 66 | 36 | 29 | 0 | 0 | 1 |
+| building（基建 + 4 条跨模块展示） | 67 | 53 | 12 | 0 | 0 | 2 |
 | session（账号/社交/邮件/邀请/名片） | 58 | 29 | 26 | 1 | 0 | 2 |
 | mission（任务确认 + 勋章） | 8 | 8 | 0 | 0 | 0 | 0 |
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
-| charBuild（干员养成/模组/专精） | 24 | 14 | 5 | 0 | 5 | 0 |
+| charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| **合计** | **308** | **179** | **94** | **14** | **8** | **13** |
+| **合计** | **308** | **191** | **103** | **1** | **0** | **13** |
 
 （308 含 4 条跨模块重复判定；未覆盖归零，见第五节。）
 
@@ -791,6 +791,67 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 效果：真实档连续同步的用户对象与除顶层 `ts` 外响应体逐字节相同（顶层 `ts` 每请求都变，官服亦然）；官服档冻结导入首同步全分区 diff **4→1**（仅已知 `medal_player_joingame` 口径差）、dirty 分区 **3→1**；`tmp/s152/probe.mjs` 1 路径、`verify.mjs` 40/40、`verify-tower.mjs` 18/18 全绿。
 - 验证：`tmp/s157probe/probe.mjs` **38 PASS / 0 FAIL**（同会话幂等 / 10s-61s 阈值 / 跨天只推锚并重建 DAILY / kill -9 重放不推进 / 官服档冻结导入三字段不变且除 medal 外逐路径一致 / 真实时钟新会话推进且二次同步幂等）。
 - 取舍/未验证：服务端无登录事件，用 60s 间隔近似新会话（证据区间 10s~15h）；崩溃后 60s 内重连少写一次 `lastOnlineTs`（只影响名片展示时刻）；官服跨 04:00 的连续同步时序未直接观察。
+## 四之七十八、审计过期行清理（2026-11 第二轮）
+
+- 性质：文档复核（无代码改动、无路由判定实质变化），只把三处**已被后续切片修掉但表行未更新**的判定改回真相，避免后人据此生成重复任务。
+- 改判 ① `/shop/buyCashGood` BUG→OK：第一百五十九切片复核 `shop_buy.rs:883-888` 首充取 `doubleCount`、非首充 `diamondNum+plusNum`、按商品各一次，118 断言覆盖 CS_1/CS_2/CS_3 与重复首充；默认 `free_cash=false` 是产品 fail-closed（`config.rs:53-55`）。
+- 改判 ② `/pay/confirmOrder` BUG→OK：`pay.rs:368` 的 deliver 走同一个 `buy_cash_good` ⇒ 与直购共用首充账本，倍率自动正确；订单状态机/复核未变。
+- 改判 ③ `/templateShop/getGoodList` BUG→OK：`template_shop.rs:82-125` 已改为只读（只拼 `allPriceDict` 与静态配置，`changed:false`，不补币不写档）；`nextSyncTime` 仍 -1（客户端不消费）。
+- 顺带修正 ④ `battle.md` 的 `/quest/saveBattleReplay` 行：表行仍写 BUG「未置 hasBattleReplay=1」，实际 `battle.rs:1837-1875` live 与 WAL 重放均已置位、`getBattleReplay` 可回读（文件头计数早已是 BUG 0，行与计数不一致）。
+- 顺带修正 ⑤ `/shop/getClassicGoodList` DEV 说明改为「第一百四十一切片已做窗口过滤，仍无官方时段轮换数据」，不再写「窗口顺移后常驻」。
+- 计数：economy `32/22/7/3/2` → **35/22/7/0/2**；battle 行改正但计数不变（`41/26/2/0/7`，文件头已是 BUG 0）；总览合计 **308 = 179/94/14/8/13 → 182/94/14/5/13**（后被四之八十二对账修正为 **191/96/8/0/13**）。
+- 教训：切片修完代码后必须同步表行，否则「已修」只存在于正文，后来者只读表格就会重复派活；本轮三处全是这类漂移。
+## 四之七十九、第一百五十八切片（危机 V1 四个领奖端点取证：数据源不存在，不实现）
+
+- 性质：取证切片，`crisis.rs` 零改动；四行判定保持 MISSING 但根因从「实现漏了」改写为「官服 live-ops 数据源不存在」，计数不变（**308 = 182/94/14/5/13**，与四之七十八的过期行清理合并后口径；后被四之八十二对账修正为 **191/96/8/0/13**）。
+- 内容包：2.7.71 `crisis_table` 只有 `seasonInfo`（13 季）+ `mapRankInfo`（rank 奖励 `CRISIS_SHOP_COIN` 20/30/50，与三兑奖端点无关）；`activity.typeAct5d1Data={}`；`shop_client_table` 无 crisis 商品；`good_rs_`/`shopGoods`/`coinItemId`/`stagePointLevelInfo`/`stageChallengeInfo`/`normalTask`/`dailyTask` 七个 token 全 0 命中。
+- 官方客户端 4 个历史版本（2020-07 Client1.1.50、2022-05 Client1.8.01、2023-04-01 即 CC#12 赛季内、2023-05 Client2.0.01）同样 0 命中；4 份真实 `/crisis/getInfo` 抓包 `data` 只有 `seasonInfo/trainingInfo/runeInfoList/stageRune` 且 `seasonInfo=[]`。
+- 官服档：`crisis.shop` 26 条全 `count0`、四季 `taskList`/`pointList` 全 -1、`current=""`、`activity.TYPE_ACT5D1={}` ⇒ 无在季样本。
+- 裁决：价格/奖励属于 live-ops 的 `/crisis/getInfo`+`/crisis/getGoodList` 载荷，包内没有；参考实现五仓均未实现；第三方 `opendoctoratepy` 的 `shop.json` 有 GPL-3.0 但无版本/来源标注且缺任务/积分数据 ⇒ 不采用。
+- 交付：`tmp/s158/NOTES.md`（13.7KB）+ `tmp/s158/probe.mjs` **174 PASS / 0 FAIL**（静态证据 123 + 服务端现状 51：领奖不改 inventory/coin、kill -9 后 rts/pointList/购买记录持久且不双写）；Lead 独立复跑 174/0。
+- 教训：MISSING 要先分辨「实现缺失」与「数据源缺失」；后者写清根因即可，硬编数值是发明。
+## 四之八十、第一百六十切片（`/gacha/tenAdvancedGacha` 限定十连券识别）
+
+- 性质：审计切片，修 economy DEV `/gacha/tenAdvancedGacha`（固定扣 `TKT_GACHA_10`、不识别限定券）；判定 DEV→OK。
+- 数据：`gacha_table.LimitTenGachaItem` 26 条（只有 `ItemId`/`EndTime`），26/26 券唯一映射一个 LIMITED 池且券 `EndTime` 与池 `EndTime` 逐值相等（`LIMITED_TKT_GACHA_10_6701`↔`LIMITED_67_0_1`↔1763150399）；`LIMITED_16_0_1` 无券回退；9 个 LINKAGE 池 `LMTGSID` 为空。官方客户端 `RecruitSlideState.cs:957-981` 十连一律 `useTkt=CombineTenTicket(9)+itemList`。
+- 修法（仅 `crates/dtnext-rules/src/gacha.rs` +129/−6）：`GachaTables.limit_ten` 读表；`limited_ten_ticket` 按池 `LMTGSID` 去 `LMTGS_COIN_` 后缀匹配券 + `now<=EndTime`；`useTkt=2` 优先限定券、无则回退普通券；`useTkt=9/4` 的 itemList 逐项白名单（只放行抽卡货币；限定券须表内+未过期+匹配当前池），整单价值校验 ≥10 抽；live 与 WAL 重放共用同一函数。
+- 验证：`tmp/s160/probe.mjs` **79 PASS / 0 FAIL**（10 case：真实档零差异、限定券优先/回退、跨池/过期/非货币/少付 400、`now==EndTime` 边界、普通池、WAL kill -9 不翻倍不丢）；Lead 独立复跑 79/0；build 0 warning、契约不变。
+- 未验证：无券时 `useTkt=2` 扣普通券的官服口径未知；同窗口多限池可能 400（当前包单限池）；LINKAGE 券不做时间窗。
+
+## 四之八十一、第一百六十三切片（危机合约 V2 存档字段形状：`current` 键与 -1 初值）
+
+- 性质：非审计切片（无路由判定变化），修 `/crisisV2/getInfo`/`buyGood` 落档字段形状；来源是 task-94 调研（`docs/research/crisis-v2-shop-and-finish.md`）。
+- 官服形状（`tmp/off/8c3d577f-…/syncData.json`）：`crisisV2` 顶层恰好 `current`/`seasons`/`shop`/`newRecordTs`/`nst` 五键；`newRecordTs=-1`、`nst=-1`、`current=""`、`shop={coin:1000,info:[23 条 count],progressInfo:{4 条}}`。
+- 修法（`crates/dtnext-rules/src/crisis.rs`）：`ensure_crisis_v2_root` 只保证 `current`，旧档 `currentSeason` 在 `current` 为空时继承后删除（一次性迁移）；`v2_get_info` 改写 `current`；`newRecordTs`/`nst` 初值 0→-1。
+- 验证：`tmp/s163/probe.mjs` **48 PASS / 0 FAIL**（5 case：全新档键集恰五个 wire 键 + `current` 为 `crisis_v2_season_x_y` + 初值 -1 + 二次幂等；旧档迁移后键集正确；官服档导入 `shop.info` 23 条/`coin=1000`/`progressInfo` 4 条原样保留；`buyGood` 计数落档 + kill -9 重放不翻倍 + 初值仍 -1；WAL 重放保留迁移结果）；Lead 独立复跑 48/0。
+- 未做：`getGoodList` 仍空壳、`buyGood` 仍不扣币不发奖（价格/内容物属 live-ops 或 B 级第三方夹具，需单独裁决）；`runeCount`/`commentNew` 需官服抓包；契约仍缺 `data`/`battleData` 字段声明（服务端已从原始 body 只读提取，不改契约形状）。
+## 四之八十二、审计计数对账（2026-11 第二轮，机械复核）
+
+- 性质：文档对账（无代码改动）。发现「逐路由表行判定 / 文件头统计 / summary 表格 / audit/README 表格」四来源长期手算漂移，用可复跑脚本 `tmp/audit-reconcile/count.mjs`（+`count.json`/`counts.txt`）机械重算，以**表行为权威**重排计数。
+- 改判（均有代码行证据，见 `tmp/audit-reconcile/REPORT.md`）：① `battle` `/recalRune/battleFinish` DEV→OK（坏/缺 `data` 已 400、`completeState==3` 才计分、hp 落盘、record 单调、重放同口径）；② `battle` `/crisisV2/battleFinish` DEV→WEAK（战报通关校验与计分已在位，`runeCount` 为 `[n,n]`；残留 `commentNew/Old` 恒空、`battleLog` 不参与）；③ `economy` `/gacha/tenAdvancedGacha` DEV→OK（第一百六十切片）；④ `economy` `/templateShop/buyGood` DEV→WEAK（营业窗口/分组解锁/限购/PROGRESS 已实现，残留仅夹具数值）；⑤ `charBuild` 5 个「BUG→已修」行按统一口径计入 OK（19/5/0/0/0）。
+- 已修的人为错误：summary/README 原合计 `182/94/14/5/13` 与其逐行和 `182/95/13/5/13` 不符（WEAK/DEV 各差 1）；`building` 头行按表行应为 53/11/1/0/2（原 51/11/3/0/2）。
+- 最终计数：**308 = 191 OK / 96 WEAK / 8 DEV / 0 BUG / 13 MISSING**（battle 42/26/1/0/7、economy 36/23/5/0/2、building 53/11/1/0/2、session 29/26/1/0/2、mission 8/0/0/0/0、storyreview 2/3/0/0/0、charBuild 19/5/0/0/0、misc 2/2/0/0/0）。
+- 教训：四来源靠手算必有漂移；每次改判定后必须跑脚本重算，且「已修」的行要同步改判定（否则正文说修了、表还记 BUG，后来者重复派活）。
+## 四之八十三、第一百六十一切片：`/shop/getGPGoodList` 官方载荷数据化（经济 MISSING→OK）
+
+- 问题：只回放静态夹具 12 条礼包，无窗口/等级/目录校验，月卡可被 `free_cash` 无限购买（每次 6 源石）。
+- 证据：内容包 `ShopGPDataDict` 880 只存 goodId/展示名/条件类型，价格/items/限购/等级/窗口均来自 live-ops；官方真实响应抓包（`LocalArknights/data/shop/GPGoodList.json`，2026-11-08）36 件中 35 件在目录内，唯一例外月卡由根字段 `ShopMonthlySubGoodId` 指定；`AllProductList` 价格档与抓包逐项一致。
+- 实现：`shop.rs::gp_list`/`gp_pack_sellable`/`refresh_gp_shop` + `shop_buy.rs` 两条购买路径共用判定 + `data/shop/GPGoodList.json`（37 件）+ WAL `OP_SHOP_REFRESH_GP=213`（`persist.rs`/`shard/lib.rs`）。
+- 验证：`tmp/s161/probe.mjs` **87 断言全绿**（真实档 GP 子树零差异、官服档整 shop 零差异、未知/过期/等级/月卡拒绝、限购边界、票券正价、轮转持久 + kill -9 不双发）。
+- 计数：economy MISSING 2→1、OK 36→37；总览 191/96/8/0/13 → **192/96/8/0/12**。
+
+## 四之八十四、第一百六十二切片：`/rune/battleFinish` 取证（battle DEV→MISSING）
+
+- 取证：63 表无 `rune_table`；`stage_table.RuneStageGroups` 无索引且 2.7.91 excel dump 为空；真实档/官服档无 `rune` 分区；客户端 `PlayerData` 无 Rune 字段；`/rune` 为退役旧模式；net `server.rs:4470-4487` 丢弃 `req.rune`；shard 把 score/from/to 置 0。
+- 裁决：数据源不存在，不实现；`tmp/s162/NOTES.md`（含将来实现清单）+ `probe.mjs` **72 断言**，源码零改动。
+- 计数：battle DEV 1→0、MISSING 7→8；总览 192/96/8/0/12 → **192/96/7/0/13**。
+## 四之八十五、第一百六十四切片：商店列表载荷官服化（High/Classic/Low/EPGS/Rep/Social）
+
+- 数据：同账号 2026-11-12 11:4x 官服真实响应替换 `data/shop/{High,Classic,Low,EPGS,Rep,Social}GoodList.json`（High 54/Classic 38/Low 37/EPGS 54/Rep 24/Social 10，均删 `playerDataDelta`），GP 刷 11-12 版（oneTime 30 + 目录内 GP_Once_1）；旧夹具专有批次 id 清除。
+- 实现：`shop.rs` 六端点官方字段透传（High/Classic 不再裁剪窗口，含未来窗口；`newFlag/groups/groupsInfo/shopEndTime/type` 透传）+ `refresh_ls_shop`（Low 期次轮转，WAL `OP_SHOP_REFRESH_MONTHLY {"ls":true}`，过期不轮转、幂等）；`shop_buy.rs` Low 购买先轮转再校验截止窗口、High/Classic 按窗口拒绝；shard 接入列表/购买与重放。
+- 验证：`tmp/s164/probe.mjs` **52 断言**（官服档 shop 分区严格零差异、六端点形状、Low 轮转 `…90→…91` + 二次空 delta、真实档 `…69→…91`、未来/未知/上期 goodId 拒绝、EPGS 无限库存复购、SIGKILL 重放不双扣不双发）。
+- 计数：High/Classic/Low/EPGS/Rep 五条 DEV→WEAK、Social OK→WEAK ⇒ economy **36/29/0/0/1**，总览 192/96/7/0/13 → **191/102/2/0/13**。
+- 参考：`docs/research/official-shop-payloads.md`（task-98）给出 7 端点完整形状、窗口语义、与内容包/夹具对照；`docs/research/cross-player-endpoints.md` 覆盖 invite/clue/assist 等跨玩家语义。
 ## 五、未覆盖路由
 
 **未覆盖：0 条。**

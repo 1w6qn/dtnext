@@ -6,7 +6,7 @@
 
 ## 一、结论先行
 
-统计：**OK 41 / WEAK 26 / DEV 2 / BUG 0 / MISSING 7**（表见 §二，按逐行判定重算；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币；第一百五十三切片实现战斗掉落并把 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；`/quest/saveBattleReplay` BUG-1 复核为已修（判定陈旧））。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 42 / WEAK 26 / DEV 0 / BUG 0 / MISSING 8**（表见 §二，按逐行判定重算；第一百六十二切片取证把 `/rune/battleFinish` DEV→MISSING（数据源不存在：内容包 63 表无 `rune_table`、`stage_table.RuneStageGroups` 空、真实档/官服档无 `rune` 分区、客户端 `PlayerData` 无 Rune 字段，`/rune` 为退役模式）；第一百六十轮对账把 `/recalRune/battleFinish` DEV→OK（坏 data 已 400、`completeState==3` 才计分、hp 落盘、重放同口径）、`/crisisV2/battleFinish` DEV→WEAK（战报通关校验与计分已在位，残留 `commentNew/Old` 恒空与 battleLog 不参与）；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币；第一百五十三切片实现战斗掉落并把 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；`/quest/saveBattleReplay` BUG-1 复核为已修（判定陈旧））。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
 2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。第一百零七切片补齐 `stageStartConds`（8-16/14-19 需精英二阿米娅，按 `IsNotPass` 只在未通关时校验）、`apProtectZoneInfo`（新主线开放期理智保护，回 `isApProtect/inApProtectPeriod`）与 `notifyPowerScoreNotEnoughIfFailed`；仍未实现：`unlockStagesObject`、无条件关卡播种（有意不做）。
@@ -37,7 +37,7 @@
 | /quest/getCowLevelReward | StageTable.S_extraInfo[0] | RULES/quest.rs | WEAK | 固定取第 0 组，多期数据可能错组；幂等 OK |
 | /quest/getMainlineRecordRewards | zone_table.ZoneRecordGroupedData | RULES/quest.rs | WEAK | 条件为 BindStageId 全部 state>=1，官服口径待证 |
 | /quest/getMainlineCache | 契约 items | RULES/quest.rs | OK | 发完清空；脏条目静默跳过 |
-| /quest/saveBattleReplay | 契约仅 delta；参考同样只存 | RULES/battle.rs:1110-1121 | BUG | 未置 hasBattleReplay=1（候选） |
+| /quest/saveBattleReplay | 契约仅 delta；参考同样只存 | RULES/battle.rs:1837-1875 | OK | 第一百五十五轮复核（判定陈旧）：live 与 WAL 重放均置 `hasBattleReplay=1`，`getBattleReplay` 可回读 |
 | /quest/getBattleReplay | 契约 battleReplay | RULES/battle.rs:1124 | OK | 缺省空串 |
 | /quest/squadFormation | 契约 slots | RULES/quest.rs | OK | 校验 squad/干员实例存在并归一化 |
 | /quest/changeSquadName | 契约 name | RULES/quest.rs | OK | 幂等写 |
@@ -74,10 +74,10 @@
 | /crisis/battleStart | stageRune points | RULES/crisis.rs:312-347 | WEAK | battleId/sign/signStr 硬编码常量（SHARD:7379,7414-7416） |
 | /crisis/battleFinish | 契约 result/score/updateInfo | RULES/crisis.rs:350-400 | WEAK | 请求体无字段（契约 body={}），score 来自 start；updateInfo 只回 point before/after |
 | /crisis/getGoodList | 契约三空列表 | RULES/crisis.rs:407-409 | WEAK | 无商品定义表，恒空商店 |
-| /crisis/buyGoods | 契约 items | RULES/crisis.rs:412-428 | MISSING | 只记购买计数，不扣币不发奖 |
-| /crisis/challengeRewardTask | 契约 items | RULES/crisis.rs:446-473 | MISSING | 只写 rts，不发奖励 |
-| /crisis/challengeRewardPoint | 契约 items | RULES/crisis.rs:476-506 | MISSING | 只写 pointList，不发奖励 |
-| /crisis/challengeRewardAll | 契约 items | RULES/crisis.rs:509-539 | MISSING | 只写时间戳，不发奖励 |
+| /crisis/buyGoods | 契约 items | RULES/crisis.rs:412-428 | MISSING | 只记购买计数，不扣币不发奖；**根因是数据侧**：商品价格/物品定义由官服 live-ops 的 `/crisis/getGoodList`（permanent/season 列表）下发，客户端包与 4 个官方历史版本的 activity_table/crisis_table/shop_client_table 全 0 命中（第一百五十八切片取证 `tmp/s158/NOTES.md`），硬编即发明数值 |
+| /crisis/challengeRewardTask | 契约 items | RULES/crisis.rs:446-473 | MISSING | 只写 rts，不发奖励；同属数据侧：任务奖励定义由 live-ops 的 `/crisis/getInfo.stageChallengeInfo` 下发，包内无数据源（第一百五十八切片） |
+| /crisis/challengeRewardPoint | 契约 items | RULES/crisis.rs:476-506 | MISSING | 只写 pointList，不发奖励；积分档奖励定义由 live-ops 的 `/crisis/getInfo.stagePointLevelInfo` 下发，包内无数据源（第一百五十八切片） |
+| /crisis/challengeRewardAll | 契约 items | RULES/crisis.rs:509-539 | MISSING | 只写时间戳，不发奖励；同上，属 live-ops 数据缺失（第一百五十八切片），官服档 4 季 task/point 全 -1、`current=""` 无在季样本 |
 | /crisis/getAllItems | 契约 shop/box | RULES/crisis.rs:542 | OK | 只读投影 |
 | /crisis/unlockMapRank | 契约 delta | RULES/crisis.rs:551 | OK | 写 confirmed=1 |
 | /crisis/unlockRune | 契约 delta | RULES/crisis.rs:574 | OK | rune=3 幂等 |
@@ -87,7 +87,7 @@
 |---|---|---|---|---|
 | /crisisV2/getInfo | crisis_v2_table + data/crisisV2/cc*.json | RULES/crisis.rs:862 | OK | 补齐赛季记录，脏才落 WAL |
 | /crisisV2/battleStart | mapDetailDataMap | RULES/crisis.rs:882 | OK | 校验地图/赛季并落 pending |
-| /crisisV2/battleFinish | 契约 12 字段；battleLog | RULES/crisis.rs:916-1067 | DEV | 忽略 battleLog、不校验通关；runeCount=[0,0]、commentNew/Old=[]；勋章事件缺失 |
+| /crisisV2/battleFinish | 契约 12 字段；battleLog | RULES/crisis.rs:916-1090 | WEAK | 第一百六十轮复核（旧判定部分陈旧）：已按 `data`（AES 战报）解 `completeState`，`>=3` 才计分、缺/坏 data 400 且不消费 pending；`runeCount` 现为 `[n,n]`（本局 rune 非空数）；WAL 重放同口径。残留：`commentNew/Old` 恒空（需 `battleData.stats` + `commentDataMap` 逐条件映射，无可靠源）、`battleLog` 仅记长度不参与计分 |
 | /crisisV2/getSnapshot | 契约 simple/detail | RULES/crisis.rs:1072 | WEAK | 恒空对象（参考同） |
 | /crisisV2/getGoodList | 契约三列表 | RULES/crisis.rs:1077 | MISSING | 恒空商店 |
 | /crisisV2/confirmMissions | mapDetailDataMap 奖励节点 | RULES/crisis.rs:1158-1316 | OK | 挑战/RUNE包/TREASURE 状态机 + 发奖 + V2 商店币入 shop.coin |
@@ -97,12 +97,12 @@
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
 |---|---|---|---|---|
 | /recalRune/battleStart | crisis_v2_table.RecalRuneData | RULES/recal_rune.rs:353 | OK | 校验季/关并落 pending |
-| /recalRune/battleFinish | 契约 9 字段 | RULES/recal_rune.rs:407-496 | DEV | data 空/解密失败按通关；hp 恒 0；record 单调 OK |
+| /recalRune/battleFinish | 契约 9 字段 | RULES/recal_rune.rs:406-495 | OK | 第一百六十轮复核（旧判定陈旧）：坏/缺 `data` 已 400 拒绝，`completeState==3` 才计分，hp 有落盘，record 单调严格，WAL 重放同口径 |
 | /recalRune/gainSeasonReward | RecalRuneData 奖励 | RULES/recal_rune.rs:498-573 | OK | 奖章门槛 + 幂等 + grant_rewards |
 
 ### rune（2，符文活动）
 | /rune/battleStart | stage_table；契约开战字段 | SHARD:8947-8992 | WEAK | 走通用 battle_start（关卡命中才写档） |
-| /rune/battleFinish | 契约 score/from/to | SHARD:9027-9098 | DEV | score/from/to 恒传 0（响应恒 0），未读取符文计分 |
+| /rune/battleFinish | 契约 score/from/to | SHARD:9354-9445 | MISSING | 数据源不存在（第一百六十二切片取证）：2.7.71 内容包 63 表无 `rune_table`，`stage_table.RuneStageGroups` 无索引且 2.7.91 excel dump 为 `{}`；真实档/官服档均无顶层 `rune`，客户端 `PlayerData` 无 Rune 字段；`/rune` 是退役旧模式。实现走 `standard_battle_finish` 且把 score/from/to 置 0；net `server.rs:4470-4487` 亦丢弃 `req.rune` |
 
 ### trainingGround（2）
 | /trainingGround/battleStart | story_review_meta_table.TrainingCampData.StageData | RULES/training_ground.rs:207 | OK | ch_1..ch_7 收录校验；奖励 4003×200 已探针确认 |
@@ -253,6 +253,14 @@
 - 未动项（记 WEAK，待单独裁决）：`defend_finish` 首通仍把 `stage_id` push 进 `activatedBuff`——按新证据这是把关卡 id 混进 rune 列表的旧建模（参考实现同错），改动会影响后续 buff 判定口径，需先确认官服 defend 流程再改。
 
 ## 第一百四十六切片取证：危机 V1 兑奖 / V1·V2 商店维持 MISSING + V2 confirmMissions 发币缺陷
+## 第一百五十八切片取证：crisisV1 四端点判定保持 MISSING，根因改为「live-ops 数据源不存在」
+
+- 对象：`/crisis/buyGoods`、`/crisis/challengeRewardTask`、`/crisis/challengeRewardPoint`、`/crisis/challengeRewardAll`（`crates/dtnext-rules/src/crisis.rs:412-539`）。现状只记购买计数 / 写 `rts` / `pointList` / 时间戳，响应 `items` 恒空、不扣币不发奖。
+- 内容包取证：2.7.71 `crisis_table` 只有 `seasonInfo`（13 季区间）与 `mapRankInfo`（rank 奖励为 `CRISIS_SHOP_COIN` 20/30/50，与三兑奖端点无关）；`activity.typeAct5d1Data={}`；`shop_client_table` 无 crisis 商品；全表 0 命中 `good_rs_` / `shopGoods` / `coinItemId` / `stagePointLevelInfo` / `stageChallengeInfo` / `normalTask` / `dailyTask`。
+- 官方客户端历史版本取证：2020-07（Client 1.1.50）、2022-05（Client 1.8.01）、2023-04-01（数据即 CC#12 赛季内）、2023-05（Client 2.0.01）四个版本的 `activity.TYPE_ACT5D1` 全 0 条、上述 7 个 token 全 0 命中。
+- 抓包与官服档：4 份真实 `/crisis/getInfo` 的 `data` 只有 `seasonInfo/trainingInfo/runeInfoList/stageRune` 且 `seasonInfo=[]`，无奖励字段；官服档（`tmp/off/8c3d577f-…/syncData.json`）`crisis.shop` 26 条全 `count0`、四季 `taskList`/`pointList` 全 -1、`current=""` 无在季、`activity.TYPE_ACT5D1={}`。
+- 裁决：价格与任务/积分档奖励定义都由官服 live-ops 的 `/crisis/getInfo`（`stagePointLevelInfo`/`stageChallengeInfo`）与 `/crisis/getGoodList`（`permanent`/`season`）下发，客户端包从未携带 ⇒ 硬编即发明数值。参考实现五仓均未实现；第三方 `opendoctoratepy` 的 `shop.json` 虽有 GPL-3.0 LICENSE，但无版本/来源标注且缺任务/积分奖励数据，不采用。四行判定保持 **MISSING**，根因改写为「数据源不存在」，计数不变。
+- 交付与验证：`tmp/s158/NOTES.md`（13.7KB 证据链）+ `tmp/s158/probe.mjs` **174 PASS / 0 FAIL**（静态证据 123 + 服务端现状 51：领奖不改 inventory/coin、kill -9 后 `rts`/`pointList`/购买记录持久且不双写）；`crisis.rs` 零改动。
 
 - 审计面：`/crisis/*Claim*`（3 个 V1 兑奖端点）、V1/V2 `getGoodList` 与 `buy`、V2 `confirmMissions`。
 - V1 兑奖：三端点只把 `rts`/`pointList` 时间戳写成 now、`items` 恒空（`RULES/crisis.rs:446-539`）。**维持 MISSING（无奖励数据）**：内容表无危机奖励表，唯一候选目录来自无授权抓包，不采用；不扣玩家资源，无经济风险。

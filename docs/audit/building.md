@@ -5,26 +5,26 @@
 
 ## 摘要
 
-- 结论：**OK 51 / WEAK 11 / DEV 3 / BUG 0 / MISSING 2**（67 条全覆盖；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
+- 结论：**OK 53 / WEAK 12 / DEV 0 / BUG 0 / MISSING 2**（67 条全覆盖；第一百六十五切片把 `/building/getAssistReport` 的时间桶对齐官服（本地 04:00 日界 + 连续 0/-1/-2/-3 天）⇒ DEV→WEAK（结构已与官服一致，真实统计仍无源）；第一百五十四/一百五十五轮复核把 `/building/buildRoom`（MaxCount/capacity 早已实现）与 `/building/changeManufactureSolution`（`RequireRooms`/`RequireStages` 已校验）两行由 DEV 改判 OK ⇒ OK 51→53、DEV 3→1；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
 - 总体判断：结算、排班、线索收发、留言板、主题/背景/语音、专精、购买无人机等主干语义与数据/参考实现一致；问题集中在**效率公式的硬编码、房间容量与配方解锁校验缺失、助战报告空壳、家具分解副产物缺失、跨玩家线索投递缺失**。
 - TOP 5 需要修：
   1. /building/assignChar（及 batchChangeWorkChar/useOnePresetQueue/sync 展示）——基础效率固定 +0.03/+0.05，应按「在岗人数 × 内容包 BasicSpeedBuff」；数据 Manufact/Trading=0.01、Hire/Meeting/Training/Power=0.05。
-  2. /building/getAssistReport——恒返回 4 个空报告（manufacture/trading 空、favor 空数组），应回填真实助战产出。
+  2. /building/getAssistReport——4 个空报告的时间桶与官服不符（旧 `now+[0,-1,-2,-4]` 天）；第一百六十五切片已修时间桶（本地 04:00 日界 + 连续 0/-1/-2/-3 天），真实助战统计仍无源。
   3. ~~/building/workshopDecomposition——未用 FurnitureData.ProcessedByProductPercentage/ProcessedByProductGroup~~ 第一百四十二切片已实现（官方 2.7.71 数据全 0/空 ⇒ 现网不产副产物，换包自动生效）。
-  4. /building/changeManufactureSolution——未校验 ManufactFormula.RequireRooms/RequireStages，任何配方可排产。
-  5. /building/buildRoom——未校验 Rooms[].MaxCount（同房型可无限建），且未把相位 OutputCapacity 写回 room.capacity（制造站显示/上限偏差）。
+  4. ~~/building/changeManufactureSolution——未校验 ManufactFormula.RequireRooms/RequireStages，任何配方可排产。~~（现已用 `RequireRooms`/`RequireStages` 校验，判定改 OK）
+  5. ~~/building/buildRoom——未校验 Rooms[].MaxCount（同房型可无限建），且未把相位 OutputCapacity 写回 room.capacity。~~（`a16748d` 已实现，第一百五十四切片复核改 OK）
 
 ## 逐路由表
 
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /building/buildRoom | building_data.Rooms[].MaxCount/Phases[].BuildCost/Electricity/UnlockCondId | crates/dtnext-rules/src/construction.rs:176-290 | DEV | 扣费/电力/解锁条件正确；缺 MaxCount 校验与 capacity 投影；BuildCost.Time 全缺→+1s 瞬时完成（见风险） |
+| /building/buildRoom | building_data.Rooms[].MaxCount/Phases[].BuildCost/Electricity/UnlockCondId | crates/dtnext-rules/src/construction.rs:176-290,223-240,351-376,549-582 | OK | 第一百五十四切片复核（旧判定陈旧）：`a16748d` 起 MaxCount 校验与 `Phases.OutputCapacity` 投影均已在位（MANUFACTURE 5/容量 24-36-54 实测），超限空 delta；`BuildCost.Time` 整包为空 → +1s 瞬时完成属数据缺失（见风险） |
 | /building/upgradeRoom | Rooms[].Phases[].BuildCost/Electricity、CanLevelDown | construction.rs:561-704 | OK | 等级钳制/扣费/电力校验正确；沿用参考 bug：不更新 completeConstructTime，由 completeUpgradeRoom 立即完成 |
 | /building/completeUpgradeRoom | 参考 construction.ts:360-366 | construction.rs:706-766 | OK | 扫 state==1 且到期置 2，刷 event.building，与参考一致 |
 | /building/degradeRoom | Rooms[].CanLevelDown、相位电力 | construction.rs:768-862 | OK | 校验 CanLevelDown、最低级、降级后电力余额，语义正确 |
 | /building/cleanRoomSlot | 参考 housing 语义 | crates/dtnext-rules/src/housing.rs:14-26 | OK | 槽位 charInstIds 全置 -1；偏离：清槽后立即重算心情（参考等 sync），影响小 |
 | /building/changeBGM | building_data.MusicData.MusicDatas | crates/dtnext-rules/src/settings.rs:4-8 | OK | 校验 music_id 存在，写 building.music.selected/inUse |
-| /building/changeManufactureSolution | building_data.ManufactFormulas[].RequireRooms/RequireStages/CostPoint/Weight | crates/dtnext-rules/src/manufacture.rs:34-44, 200-330 | DEV | 只解析 5 个字段，解锁校验与权重未用；见细节 |
+| /building/changeManufactureSolution | building_data.ManufactFormulas[].RequireRooms/RequireStages/CostPoint | crates/dtnext-rules/src/manufacture.rs:66-114,483-534、formula_unlock.rs | OK | 解锁校验已实现：`formula_unlock::requirements_satisfied` 校验 `RequireRooms`（房型位标志 + 曾达等级 + 房间数）与 `RequireStages`（通关星数），不满足 no-op 不结算；`Weight` 字段无端点消费（旧判定「解锁校验未用」已陈旧） |
 | /building/settleManufacture | ManufactInputCapacity=99、CostPoint、FormulaId | manufacture.rs:223-330 | OK | 产出与库存钳制（99）正确；无 room.capacity 写回（归入 buildRoom） |
 | /building/accelerateSolution | building_data.ManufactReduceTimeUnit=180 | manufacture.rs:33-39,563-614；trading.rs:83-94 | OK | 第一百四十二切片复核：第八十九切片起 `manufact_reduce_time_unit` 读内容包（缺省 180），活路径 shard/lib.rs:5301-5305 与 WAL 重放 :14268-14278 同源；贸易侧读 `TradingReduceTimeUnit`。原判「硬编码 180.0」是陈旧结论（数值恰为 180，行为不可区分） |
 | /building/settleSale | ShopFormulas/GoldItems[3003]=500、订单周期 | crates/dtnext-rules/src/trading.rs:440-620 | OK | 结算/发材料/扣库存语义与参考一致；扣 delivery 不钳制库存（参考同，见 WEAK） |
@@ -69,13 +69,13 @@
 | /building/getOthersMessageBoardContent | 同上 | meeting_board.rs:202-222、server.rs:1019 | OK | 向目标 uid 取快照；访客明细列表恒空（字段是计数，影响小） |
 | /building/sendEmoji | MeetingMessageBoardEmoteTime=10 | server.rs:1074 | OK | 202+空 delta，表情无持久化（官方也不落存档，参考同） |
 | /building/confirmPrivateDormIntimacy | favor_table.MaxFavor=25570 | crates/dtnext-rules/src/intimacy.rs:220-252 | OK | 把角色与 charGroup 信赖抬到上限，正确 |
-| /building/changeDiySolution | CustomData.Furnitures Comfort/IsOnly/EnableRoomType | crates/dtnext-rules/src/diy.rs:42-120 | DEV | 写 diySolution+按 Comfort 求和（slot_36 不重算），但不校验家具拥有/唯一/房型；见细节 |
+| /building/changeDiySolution | CustomData.Furnitures Comfort/IsOnly/EnableRoomType | crates/dtnext-rules/src/diy.rs:42-120 | WEAK | 写 diySolution+按 Comfort 求和（slot_36 不重算），不校验家具拥有/唯一/房型；第一百四十轮复核：内容包 2,918 条家具 `IsOnly=true` 0 条、`EnableRoomType` 全空（Quantity 是持有上限非摆放限制），参考实现也不校验 ⇒ 原 DEV 判据不成立，改记 WEAK |
 | /building/upgradeDiyLevel | 官方 DIY 等级语义（待证） | diy.rs:22-29 | WEAK | 简化：不扣资源不算等级，只刷 event.building 到下一个 04:00/16:00 边界；参考同简化 |
 | /building/saveDiyPresetSolution | 参考 building.schema.ts:390-400 | diy.rs:122-223 | OK | key=name 或 solutionId，fail-closed 校验家具存在，只保留墙纸/地板/地毯/其他 |
 | /building/gainIntimacy | BasicFavorPerDay=720 | intimacy.rs:39-42, 184+ | WEAK | 每次固定 +12（=720/60），不按实际在岗时长；参考同 |
 | /building/gainAllIntimacy | 在岗+助战信赖 | intimacy.rs:184-202、shard:18503-18517 | WEAK | normal/assist 正确，private_related 恒传 0；见 WEAK 说明 |
 | /building/gainAssistIntimacy | 助战信赖 | intimacy.rs:205-217 | OK | 只对 assist 列表加信赖 |
-| /building/getAssistReport | 助战报告结构（待证官方字段） | crates/dtnext-shard/src/lib.rs:18553-18569 | DEV | 恒 4 条空报告 {ts,manufacture:{},trading:{},favor:[]}；见细节 |
+| /building/getAssistReport | 官方 4 桶结构（本地 04:00 日界连续 0/-1/-2/-3 天） | crates/dtnext-shard/src/lib.rs:19486-19516 | WEAK | 第一百六十五切片：`ts` 对齐官服抓包（`tmp/off2/…/assistReport.json`，最新桶 = 本地 04:00 日界、依次 -86400），旧实现 `now+[0,-1,-2,-4]` 既非日界又跳过 -3 天已修；`manufacture/trading/favor` 保持空对象/空数组——真实统计来自好友助战聚合，单账号无来源，不伪造 |
 | /building/getThumbnailUrl | 参考 misc.ts:586-588 | server.rs:742、shard:18572-18578 | OK | 返回 url:[]，与参考和 CS 字段（string[]）一致 |
 | /building/upgradeSpecialization | TrainingData.Phases[].SpecSkillLvlLimit=1/2/3、TrainingBonusMax=3 | crates/dtnext-rules/src/specialization.rs:8-120 | OK | E2+技能 7 前置、上限=训练室等级、trainee state、扣时间推进 |
 | /building/completeUpgradeSpecialization | 同上 | specialization.rs 完成分支 | OK | 到期置完成并按训练室等级封顶 |
@@ -167,10 +167,11 @@
 - 后果：客户端改包可摆未拥有/超量/唯一家具刷氛围；服务端氛围值失真。
 - 修法：解析 solution 时对每个家具 id 校验存在于玩家家具库、数量 <= Quantity、IsOnly 仅允许 1 件、EnableRoomType 含当前房型；通过后再写存档与重算 Comfort。
 
-### DEV-9 /building/getAssistReport：助战报告恒空
-- 现状：crates/dtnext-shard/src/lib.rs:18553-18569 固定生成 4 条报告，ts=now+[0,-86400,-172800,-345600]，每条 {ts, manufacture:{}, trading:{}, favor:[]}；响应体字段 reports（generated.rs:7605-7618）。
-- 后果：客户端助战页无产出/信赖数据（不崩，但功能空壳）。
-- 修法：按助战干员生成 reports：manufacture 填其参与产出的材料数、trading 填订单收益、favor 填 gainAssistIntimacy 结果；字段精确形态以客户端 CS/schema 为准（待证），先保证非空且数值自洽。
+### DEV-9 /building/getAssistReport：时间桶错位（第一百六十五切片已修，DEV→WEAK）
+- 旧现状：crates/dtnext-shard/src/lib.rs 固定生成 4 条报告，`ts=now+[0,-86400,-172800,-345600]`——既不是本地 04:00 日界，又跳过 -3 天用了 -4 天（4 个桶实际跨 4 天不连续）。
+- 官服证据（本轮抓包 `tmp/off2/8c3d577f-774f-4116-9d21-75e2281b122c/assistReport.json`）：4 个桶 `ts` = 本地（UTC+8）04:00 日界的当天、-1、-2、-3 天（1794427200/1794340800/1794254400/1794168000），字段 `ts`/`manufacture`/`trading`/`favor`，真实数据形状 manufacture slotId→{count,time}、trading→{count,order}、favor→[{charInstId,favorChange:[a,b]}]，`playerDataDelta` 恒空。
+- 修法：`get_assist_report_response` 改用 `local_day_boundary(now)`（与 checkin/open_server/credit_shop 同口径），4 桶取 `b` 起连续 -86400；`manufacture/trading/favor` 仍为空——真实统计来自好友助战聚合，单账号无来源，不伪造。
+- 残留（WEAK 原因）：真实助战统计无法还原；要还原需先有跨玩家助战账本（另见 sendClue/invite 的跨玩家议题）。
 
 ### MISSING-1/2 /building/sendClue、/building/sendClueAuto：跨玩家线索投递缺失
 - 现状：crates/dtnext-rules/src/clue.rs:14-19 注释明确「无社交/好友系统，sendClue 投本玩家 receiveStock」；sendClueAuto 同样自闭。
@@ -192,5 +193,5 @@
 - BuildCost.Time 在 13 类房间全部读到 None（探针），导致 buildRoom 用 now+1s 瞬时建成。schema 中该字段是 long，参考实现也用 Math.max(1, time)，因此不列 BUG；**但若官方数据本应有值，则可能是 dtnext-data 对 long/嵌套字段的解码缺失**，建议单独用另一个读取路径（如 enum_name/低级 API）复核 building_data.Rooms.Phases.BuildCost.Time，这会影响建造节奏。
 - getClueBox 响应字段名：契约 response_layout 写 clue_box，实际 generated.rs:7613-7618 输出 box；需以真实客户端抓包确认，暂按 box 判定 OK。
 - 会客室线索产出公式、贸易订单概率/周期、宿舍心情恢复、加工站心情消耗的精确官方数值，未逐一跑 prts.wiki 对照；本报告以内容包字段为准，参考实现交叉验证，标「待证」处需 wiki 或抓包补证。
-- 助战报告字段形状（manufacture/trading/favor 的对象 schema）来自客户端 schema.ts，未经真实响应验证。
+- 助战报告字段形状已由本轮官服抓包验证（manufacture slotId→{count,time}、trading→{count,order}、favor→[{charInstId,favorChange:[a,b]}]）；真实统计来源见 DEV-9 残留。
 - 数值结论基于当前内容包 7b477e... 版本；换包后需重跑探针（tmp_building_probe.rs 已按纪律删除，可用 git 历史或重写）。
