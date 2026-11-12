@@ -6897,3 +6897,14 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **protobuf 式的「宽松桩」判 WEAK 要区分「缺字段」和「无信息可校验」**：`changePhoneCheck` 请求只有 token，单账号恒已登录，就不该继续按「任意验证码通过」记缺陷；反之 `checkIdCard` 忽略 idCardNum 是真缺陷。
   4. **游客登录在单账号私服里是「映射到固定账号」而不是失败**：客户端按 `result` 走 `_OnGuestLoginFailed`，回 3 等于入口不可用；参考实现的 result3 是未实现桩，不能作为对齐目标。
   5. **契约缩放要整文件重写前先验证 round-trip**：`JSON.stringify(JSON.parse(s),null,2)+"\n"` 与原文逐字节相等，才敢用脚本批量改 11 条路由，否则 diff 里全是格式噪音。
+
+## 第一百七十二切片（集成战略 rlv2 首批 4 路由）
+
+- 目标：把 `/rlv2/*` 从「契约里 37 条全 planned」推进到「开局链可用」，切片边界卡在**能独立验收**：建局状态、选分队、选招募组、放弃，四步都不依赖地图生成。
+- 验证：`tmp/s174/probe.mjs` 54 断言（真实档 rogue_2 NORMAL 15：八节顺序与属性初值、pending 链 [1,4]..[4,4]、候选 band 13 个、选分队 `r_0=band_22`/`dice=rogue_2_dice_5`/maxLevel 11、选组 tank/caster/sniper 三券；错误主题/难度 400 不改档；重复与非法 select 静默幂等；kill -9 WAL 重放三状态一致；放弃八节 null 且二次 result=1；rogue_6 推 `rlv2ScrapLimit`；两次 syncData 的 rlv2 逐字节不变，重启差异只落在无 rlv2 调用也变的 status/mission/medal/shop/tower——用空跑基线证伪）。
+- 教训：
+  1. **数据表没有「Bands」时不要照抄参考实现的常量**：开局候选的唯一来源是 `Init.InitialBandRelic`，参考实现的 `band_length` 早已过时；`BandRef` 是升级组不是候选表，用它过滤才能把 22 个解锁 band 收敛到抓包的 13 个。
+  2. **中文 Desc 也是数据**：招募组没有职业字段，只能从「重装、术师、狙击招募券各一张」这类文案反解；先按内容包 `RecruitTickets` 的键校验，再回退随机，避免数据版本差时直接 500。
+  3. **契约的 `implemented` 是编译期开关**：handler 没有 net match 臂编不过，所以未实现的 `finishEvent` 必须留在 `planned`；反过来 createGame/giveUpGame 不在客户端 ServiceCode 清单里，必须显式 `"surface":"generic"`，否则 contract-gen 直接报错。
+  4. **重放用 `record.ts` 作 now**：pending 里的随机选择以 `seed(now, theme, select)` 派生，实时与重放必须同参，否则 kill -9 后选出的三张券会变；这是「WAL 重放顺序是语义」之后的第二条——**重放的时间参数也是语义**。
+  5. **「重启后与种子不同」不等于回归**：syncData 自身会刷新 status/mission/medal/shop/tower，探针必须跑一个「不做任何本切片调用」的空跑基线，把同样的差异键集当作允许集，否则每次都会被环境噪声判红。
