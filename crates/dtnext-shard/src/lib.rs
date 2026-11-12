@@ -11511,14 +11511,8 @@ fn apply_record(
 ) {
     match record.op {
         OP_SYNC_DATA => {
-            if let Err(err) = state.set_push_flags_status(record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay syncData failed"
-                );
-            }
+            // pushFlags.status 与 lastOnlineTs 由下面的 refresh_missions 按同一「新会话」
+            // 判定重算（与 live 路径同一函数），这里不再单独置位。
             // 凭证区月度轮转已从 syncData 移出（官方 syncData 不推进 LS 编号），
             // 列表/购买端点各自在 live 路径处理，因此重放 syncData 时不再轮转。
             if let Err(err) = dtnext_rules::credit_shop_refresh_daily(state, record.ts) {
@@ -17058,9 +17052,8 @@ impl PlayerWorker {
         accept_gzip: bool,
         push_medals: &[String],
     ) -> ShardReply {
-        if let Err(err) = self.player.set_push_flags_status(ts) {
-            tracing::warn!(error = %err, "set pushFlags.status failed");
-        }
+        // pushFlags.status 不在这里推进：官服只在登录（新会话）时写，由 rules 的
+        // reset_periodic（refresh_missions）按 60s 会话间隔判定后写，会话内同步保持原值。
         let version = self.player.version();
         if push_medals.is_empty() {
             if let Some(cache) = &self.cache {
