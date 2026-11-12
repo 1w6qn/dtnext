@@ -12063,7 +12063,7 @@
       "service": "user/authenticateUserIdentity",
       "path": "/user/authenticateUserIdentity",
       "method": "POST",
-      "request": null,
+      "request": "UserAuthenticateIdentityRequest",
       "response": "UserAuthenticateIdentityResponse",
       "envelope": "plain",
       "priority": 1,
@@ -12072,7 +12072,40 @@
       "source": "client-observed",
       "type_source": "internal",
       "handler": "user-authenticate-identity",
-      "auth": false
+      "auth": false,
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "name",
+            "wire": [
+              "name"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "id_card_num",
+            "wire": [
+              "idCardNum"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "wire": [
+              "captcha"
+            ],
+            "ty": "json"
+          }
+        ]
+      }
     },
     {
       "service": "user/changePassword",
@@ -12090,31 +12123,25 @@
         "mode": "lenient",
         "fields": [
           {
-            "name": "new_password",
-            "wire": [
-              "newPassword"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "old_password",
-            "wire": [
-              "oldPassword"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
-          },
-          {
             "name": "token",
             "wire": [
               "token"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
+          },
+          {
+            "name": "new_password",
+            "wire": [
+              "newPassword"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "phone_code",
+            "wire": [
+              "phoneCode"
+            ],
+            "ty": "string"
           }
         ]
       },
@@ -12137,31 +12164,32 @@
         "mode": "lenient",
         "fields": [
           {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "phone_code",
+            "wire": [
+              "phoneCode"
+            ],
+            "ty": "string"
+          },
+          {
             "name": "new_phone",
             "wire": [
               "newPhone"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
           },
           {
-            "name": "password",
+            "name": "new_phone_code",
             "wire": [
-              "password"
+              "newPhoneCode"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "old_password",
-            "wire": [
-              "oldPassword"
-            ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
           }
         ]
       },
@@ -12172,7 +12200,7 @@
       "service": "user/changePhoneCheck",
       "path": "/user/changePhoneCheck",
       "method": "POST",
-      "request": null,
+      "request": "UserChangePhoneCheckRequest",
       "response": "UserChangePhoneCheckResponse",
       "envelope": "plain",
       "priority": 1,
@@ -12181,13 +12209,25 @@
       "source": "client-observed",
       "type_source": "internal",
       "handler": "user-change-phone-check",
-      "auth": false
+      "auth": false,
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string"
+          }
+        ]
+      }
     },
     {
       "service": "user/checkIdCard",
       "path": "/user/checkIdCard",
       "method": "POST",
-      "request": null,
+      "request": "UserCheckIdCardRequest",
       "response": "UserCheckIdCardResponse",
       "envelope": "plain",
       "priority": 1,
@@ -12196,7 +12236,26 @@
       "source": "client-observed",
       "type_source": "internal",
       "handler": "user-check-id-card",
-      "auth": false
+      "auth": false,
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "id_card_num",
+            "wire": [
+              "idCardNum"
+            ],
+            "ty": "string"
+          }
+        ]
+      }
     },
     {
       "service": "user/login",
@@ -12214,13 +12273,39 @@
         "mode": "lenient",
         "fields": [
           {
-            "name": "token",
+            "name": "account",
             "wire": [
-              "token"
+              "account"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
+          },
+          {
+            "name": "password",
+            "wire": [
+              "password"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "device_id",
+            "wire": [
+              "deviceId"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "wire": [
+              "platform"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "wire": [
+              "captcha"
+            ],
+            "ty": "json"
           }
         ]
       },
@@ -12247,18 +12332,35 @@
             "wire": [
               "account"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
           },
           {
             "name": "sms_code",
             "wire": [
               "smsCode"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
+          },
+          {
+            "name": "device_id",
+            "wire": [
+              "deviceId"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "wire": [
+              "platform"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "wire": [
+              "captcha"
+            ],
+            "ty": "json"
           }
         ]
       },
@@ -12285,18 +12387,42 @@
             "wire": [
               "account"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
           },
           {
             "name": "password",
             "wire": [
               "password"
             ],
-            "ty": "string",
-            "required": false,
-            "source": "client"
+            "ty": "string"
+          },
+          {
+            "name": "sms_code",
+            "wire": [
+              "smsCode"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "wire": [
+              "platform"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "device_id",
+            "wire": [
+              "deviceId"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "wire": [
+              "captcha"
+            ],
+            "ty": "json"
           }
         ]
       },
@@ -12307,7 +12433,7 @@
       "service": "user/sendSmsCode",
       "path": "/user/sendSmsCode",
       "method": "POST",
-      "request": null,
+      "request": "UserSendSmsCodeRequest",
       "response": "UserSendSmsCodeResponse",
       "envelope": "plain",
       "priority": 1,
@@ -12316,13 +12442,39 @@
       "source": "client-observed",
       "type_source": "internal",
       "handler": "user-send-sms-code",
-      "auth": false
+      "auth": false,
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "account",
+            "wire": [
+              "account"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "sms_type",
+            "wire": [
+              "type"
+            ],
+            "ty": "i64"
+          },
+          {
+            "name": "captcha",
+            "wire": [
+              "captcha"
+            ],
+            "ty": "json"
+          }
+        ]
+      }
     },
     {
       "service": "user/updateAgreement",
       "path": "/user/updateAgreement",
       "method": "POST",
-      "request": null,
+      "request": "UserUpdateAgreementRequest",
       "response": "UserUpdateAgreementResponse",
       "envelope": "plain",
       "priority": 1,
@@ -12331,13 +12483,25 @@
       "source": "client-observed",
       "type_source": "internal",
       "handler": "user-update-agreement",
-      "auth": false
+      "auth": false,
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "token",
+            "wire": [
+              "token"
+            ],
+            "ty": "string"
+          }
+        ]
+      }
     },
     {
       "service": "user/v1/guestLogin",
       "path": "/user/v1/guestLogin",
       "method": "POST",
-      "request": null,
+      "request": "UserGuestLoginRequest",
       "response": "UserGuestLoginResponse",
       "envelope": "plain",
       "priority": 1,
@@ -12346,7 +12510,26 @@
       "source": "client-observed",
       "type_source": "internal",
       "handler": "user-guest-login",
-      "auth": false
+      "auth": false,
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "device_id",
+            "wire": [
+              "deviceId"
+            ],
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "wire": [
+              "captcha"
+            ],
+            "ty": "json"
+          }
+        ]
+      }
     },
     {
       "service": "trainingGround/battleStart",

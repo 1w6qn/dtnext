@@ -59,18 +59,13 @@ impl ServerState {
     }
 
     /// 登录响应体（失败只返回 result 3：body 来自契约 results 表，与旧实现逐字节一致）。
+    ///
+    /// single 模式按参考实现（account-manager.getUidByToken 恒返回 singleUid）对任意 token
+    /// 都收敛到固定账号，包括空 token；dev 模式仍要求 token 是合法 dev uid。
     pub fn login_body(&self, token: &str) -> Vec<u8> {
         let token = token.trim();
         let uid = match self.auth_mode {
-            AuthMode::Single => {
-                if token.is_empty() {
-                    return dtnext_contract::results::body_bytes(
-                        dtnext_contract::results::LOGIN_INVALID_TOKEN,
-                    )
-                    .to_vec();
-                }
-                self.uid.as_str()
-            }
+            AuthMode::Single => self.uid.as_str(),
             AuthMode::Dev => {
                 if !valid_dev_uid(token) {
                     return dtnext_contract::results::body_bytes(

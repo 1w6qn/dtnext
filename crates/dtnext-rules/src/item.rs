@@ -180,12 +180,9 @@ pub fn use_item(
             });
         }
     } else if ap_grant > 0 {
+        // 理智恢复只写 status.ap：参考实现（DoctorateTs inventory.resolveUseItemRewards）
+        // 的 items 只含礼包产出，理智条目不进回执，否则客户端会拿到 id 为空的物品条目。
         grant(state, now, "", "AP_GAMEPLAY", ap_grant)?;
-        out.items.push(GrantedItem {
-            id: String::new(),
-            count: ap_grant,
-            ty: "AP_GAMEPLAY".to_string(),
-        });
     }
     Ok(out)
 }

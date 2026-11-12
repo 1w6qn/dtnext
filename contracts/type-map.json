@@ -6362,8 +6362,52 @@
     },
     {
       "path": "/user/authenticateUserIdentity",
-      "request": null,
-      "response": null,
+      "request": {
+        "class": "UserIdentityAuthRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "name",
+            "ty": "string"
+          },
+          {
+            "name": "idCardNum",
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
+      },
+      "response": {
+        "class": "UserIdentityAuthResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "isMinor",
+            "ty": "bool"
+          },
+          {
+            "name": "message",
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
+      },
       "envelope": "plain"
     },
     {
@@ -6453,23 +6497,81 @@
     },
     {
       "path": "/user/changePassword",
-      "request": null,
-      "response": null,
+      "request": {
+        "class": "ChangePwdRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "newPassword",
+            "ty": "string"
+          },
+          {
+            "name": "phoneCode",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ChangePwdResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "errMsg",
+            "ty": "string"
+          }
+        ]
+      },
       "envelope": "plain"
     },
     {
       "path": "/user/changePhone",
       "request": {
         "class": "ChangePhoneRequest",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "phoneCode",
+            "ty": "string"
+          },
+          {
+            "name": "newPhone",
+            "ty": "string"
+          },
+          {
+            "name": "newPhoneCode",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
         "class": "ChangePhoneResponse",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "errMsg",
+            "ty": "string"
+          }
+        ]
       },
       "envelope": "plain"
     },
@@ -6477,15 +6579,29 @@
       "path": "/user/changePhoneCheck",
       "request": {
         "class": "ChangePhoneCheckRequest",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
         "class": "ChangePhoneCheckResponse",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "errMsg",
+            "ty": "string"
+          }
+        ]
       },
       "envelope": "plain"
     },
@@ -6553,15 +6669,37 @@
       "path": "/user/checkIdCard",
       "request": {
         "class": "CheckIdCardRequest",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "idCardNum",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
         "class": "CheckIdCardResponse",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "isMinor",
+            "ty": "bool"
+          },
+          {
+            "name": "message",
+            "ty": "string"
+          }
+        ]
       },
       "envelope": "plain"
     },
@@ -6575,7 +6713,7 @@
       },
       "response": {
         "class": "CheckInResponse",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -6583,20 +6721,12 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "type",
-            "ty": "ItemType"
+            "name": "signInRewards",
+            "ty": "List<ItemModel>"
           },
           {
-            "name": "id",
-            "ty": "string"
-          },
-          {
-            "name": "charGet",
-            "ty": "GachaResult"
-          },
-          {
-            "name": "count",
-            "ty": "int"
+            "name": "subscriptionRewards",
+            "ty": "List<ItemModel>"
           }
         ]
       },
@@ -6632,23 +6762,19 @@
       "path": "/user/login",
       "request": {
         "class": "LoginRequest",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
         "fields": [
           {
-            "name": "uid",
+            "name": "account",
             "ty": "string"
           },
           {
-            "name": "token",
+            "name": "password",
             "ty": "string"
           },
           {
-            "name": "assetsVersion",
-            "ty": "string"
-          },
-          {
-            "name": "clientVersion",
+            "name": "deviceId",
             "ty": "string"
           },
           {
@@ -6656,30 +6782,14 @@
             "ty": "PlatformKey"
           },
           {
-            "name": "deviceId",
-            "ty": "string"
-          },
-          {
-            "name": "deviceId2",
-            "ty": "string"
-          },
-          {
-            "name": "deviceId3",
-            "ty": "string"
-          },
-          {
-            "name": "networkVersion",
-            "ty": "string"
-          },
-          {
-            "name": "udtVersion",
-            "ty": "string"
+            "name": "captcha",
+            "ty": "JObject"
           }
         ]
       },
       "response": {
         "class": "LoginResponse",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
         "fields": [
           {
@@ -6691,16 +6801,40 @@
             "ty": "string"
           },
           {
-            "name": "secret",
-            "ty": "string"
-          },
-          {
-            "name": "serviceLicenseVersion",
+            "name": "role",
             "ty": "int"
           },
           {
-            "name": "majorVersion",
+            "name": "token",
             "ty": "string"
+          },
+          {
+            "name": "isAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "isMinor",
+            "ty": "bool"
+          },
+          {
+            "name": "needAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "issuedAt",
+            "ty": "DateTime"
+          },
+          {
+            "name": "expiresIn",
+            "ty": "DateTime"
+          },
+          {
+            "name": "isLatestUserAgreement",
+            "ty": "bool"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
           }
         ]
       },
@@ -6708,8 +6842,84 @@
     },
     {
       "path": "/user/loginBySmsCode",
-      "request": null,
-      "response": null,
+      "request": {
+        "class": "UserLoginBySmsRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "account",
+            "ty": "string"
+          },
+          {
+            "name": "smsCode",
+            "ty": "string"
+          },
+          {
+            "name": "deviceId",
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "ty": "PlatformKey"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
+      },
+      "response": {
+        "class": "UserLoginBySmsResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "role",
+            "ty": "int"
+          },
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "isAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "isMinor",
+            "ty": "bool"
+          },
+          {
+            "name": "needAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "issuedAt",
+            "ty": "long"
+          },
+          {
+            "name": "expiresIn",
+            "ty": "long"
+          },
+          {
+            "name": "isLatestUserAgreement",
+            "ty": "bool"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
+      },
       "envelope": "plain"
     },
     {
@@ -6748,13 +6958,79 @@
         "class": "UserRegisterRequest",
         "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "account",
+            "ty": "string"
+          },
+          {
+            "name": "password",
+            "ty": "string"
+          },
+          {
+            "name": "smsCode",
+            "ty": "string"
+          },
+          {
+            "name": "platform",
+            "ty": "PlatformKey"
+          },
+          {
+            "name": "deviceId",
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
       },
       "response": {
         "class": "UserRegisterResponse",
         "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "role",
+            "ty": "int"
+          },
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "issuedAt",
+            "ty": "long"
+          },
+          {
+            "name": "expiresIn",
+            "ty": "long"
+          },
+          {
+            "name": "errMsg",
+            "ty": "string"
+          },
+          {
+            "name": "needAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "isLatestUserAgreement",
+            "ty": "bool"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
       },
       "envelope": "plain"
     },
@@ -6764,13 +7040,39 @@
         "class": "UserSendSmsCodeRequest",
         "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "account",
+            "ty": "string"
+          },
+          {
+            "name": "type",
+            "ty": "int"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
       },
       "response": {
         "class": "UserSendSmsCodeResponse",
         "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "code",
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
       },
       "envelope": "plain"
     },
@@ -6778,15 +7080,25 @@
       "path": "/user/updateAgreement",
       "request": {
         "class": "UpdateAgreementRequest",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
         "class": "UpdateAgreementResponse",
-        "confidence": "domain-stripped",
+        "confidence": "exact",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
       },
       "envelope": "plain"
     },
@@ -6893,8 +7205,68 @@
     },
     {
       "path": "/user/v1/guestLogin",
-      "request": null,
-      "response": null,
+      "request": {
+        "class": "UserGuestLoginRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "deviceId",
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
+      },
+      "response": {
+        "class": "UserGuestLoginResponse",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "message",
+            "ty": "string"
+          },
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "role",
+            "ty": "int"
+          },
+          {
+            "name": "token",
+            "ty": "string"
+          },
+          {
+            "name": "issueAt",
+            "ty": "long"
+          },
+          {
+            "name": "expiresIn",
+            "ty": "long"
+          },
+          {
+            "name": "isLatestUserAgreement",
+            "ty": "bool"
+          },
+          {
+            "name": "captchaTips",
+            "ty": "string"
+          },
+          {
+            "name": "captcha",
+            "ty": "JObject"
+          }
+        ]
+      },
       "envelope": "plain"
     },
     {
