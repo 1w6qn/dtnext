@@ -5,7 +5,7 @@
 
 ## 摘要
 
-- 结论：**OK 36 / WEAK 29 / DEV 0 / BUG 0 / MISSING 1**（合计 66；第一百六十四切片把 High/Classic/Low/EPGS/Rep 五条列表端点换成 2026-11-12 官服真实响应载荷并透传窗口/分组/progressGoodList（DEV→WEAK，缺的只是随 live-ops 刷新数据）、`/shop/getSocialGoodList` 对照官服抓包后由 OK 降 WEAK（日命名/形状一致，但商品池与累计信用仍是夹具推导）⇒ DEV 5→0、WEAK 23→29、OK 37→36；第一百六十一切片实现 `/shop/getGPGoodList` 官方载荷数据化（MISSING→OK，36 件礼包 + 组/商品窗口 + 等级门 + 目录校验 + 月卡禁售），第一百六十切片实现 `/gacha/tenAdvancedGacha` 限定十连券（DEV→OK）、第一百六十轮把 `/templateShop/buyGood` 复核为 WEAK（营业窗口/分组解锁/限购/PROGRESS 均已在位，仅夹具数值不可信）⇒ OK 35→36、WEAK 22→23、DEV 7→5；第一百五十九切片复核 B3（`doubleCount` 首充口径 + `/pay/confirmOrder` 共用发货）、第一百六十轮复核 B2（`/templateShop/getGoodList` 已只读）后把三条过期 BUG 行改判 OK；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
+- 结论：**OK 37 / WEAK 28 / DEV 0 / BUG 0 / MISSING 1**（合计 66；第一百七十切片把支付订单迁入玩家所属分片状态库 aux（`pay:orders`，`aux_set_durable`，旧 `data/pay/orders.json` 仅一次性导入）⇒ `/pay/getUnconfirmedOrderIdList` 的「全局文件无锁、跨分片可能丢单」风险消除、WEAK→OK ⇒ OK 36→37、WEAK 29→28；第一百六十四切片把 High/Classic/Low/EPGS/Rep 五条列表端点换成 2026-11-12 官服真实响应载荷并透传窗口/分组/progressGoodList（DEV→WEAK，缺的只是随 live-ops 刷新数据）、`/shop/getSocialGoodList` 对照官服抓包后由 OK 降 WEAK（日命名/形状一致，但商品池与累计信用仍是夹具推导）⇒ DEV 5→0、WEAK 23→29、OK 37→36；第一百六十一切片实现 `/shop/getGPGoodList` 官方载荷数据化（MISSING→OK，36 件礼包 + 组/商品窗口 + 等级门 + 目录校验 + 月卡禁售），第一百六十切片实现 `/gacha/tenAdvancedGacha` 限定十连券（DEV→OK）、第一百六十轮把 `/templateShop/buyGood` 复核为 WEAK（营业窗口/分组解锁/限购/PROGRESS 均已在位，仅夹具数值不可信）⇒ OK 35→36、WEAK 22→23、DEV 7→5；第一百五十九切片复核 B3（`doubleCount` 首充口径 + `/pay/confirmOrder` 共用发货）、第一百六十轮复核 B2（`/templateShop/getGoodList` 已只读）后把三条过期 BUG 行改判 OK；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
   抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
@@ -100,7 +100,7 @@ TOP 10 需要修的问题（按严重度）：
 | /pay/confirmOrderAppstoreNew | 同上 | server.rs:4224-4244 | WEAK | 回固定体 |
 | /pay/createOrder | 夹具 AllProductList 386 条 | pay.rs:200-252 | WEAK | 商品表为参考夹具（数值未与官方核）；默认 fake 模式=无支付校验（私服预期） |
 | /pay/createOrderAppstore | 客户端不走 | server.rs:5837 | WEAK | 回固定体 |
-| /pay/getUnconfirmedOrderIdList | data/pay/orders.json | pay.rs:183-198,lib.rs:8131-8135 | WEAK | 订单 JSON 全局 load-modify-save 无锁（跨分片并发可能丢单，待证） |
+| /pay/getUnconfirmedOrderIdList | 分片 state.redb aux 行 pay:orders（durable） | pay.rs:183-198,dtnext-shard/src/lib.rs:8928 | OK | 第一百七十切片：订单从全局 JSON load-modify-save 迁入玩家所在分片 aux（单写者、durable、旧文件一次性导入）；kill -9 重放不丢单不双发 |
 
 ### charRotation（4）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
@@ -237,7 +237,7 @@ TOP 10 需要修的问题（按严重度）：
 3. **参考夹具数值**：\`data/shop/*.json\`、\`AllProductList.json\`、\`templateShop.json\` 均自述/推断与参考实现同源、数值不可信；
    本审计只核对形状与明显异常（CS_1 doubleCount=3、CS_6 diamondNum=99999），未逐商品对照官服价格表。
 4. **首充语义（已证实）**：PRTS 采购中心「源石交易所」充值表（2026-11 实读）证实 `doubleCount` 是"首购到手总量"（￥6=1+2=3、￥30=6+6=12、￥648=130+130=260），非首充为 `diamondNum+plusNum`；CS_1=3 与官方 ￥6 档吻合，不是异常样本。详见文末「2026-11 第二轮」B3。
-5. **pay 并发**：\`data/pay/orders.json\` 由分片在请求路径 load/modify/save（\`lib.rs:8159-8250\`），未加锁；单分片内串行无碍，多分片同文件并发写有丢单风险（待证部署形态：是否每分片独立文件）。
+5. **pay 并发（已修）**：原 `data/pay/orders.json` 由分片在请求路径 load/modify/save、跨分片共享同一文件无锁；第一百七十切片迁入玩家所属分片 `state.redb` 的 aux 行 `pay:orders`（`aux_set_durable`），单分片单写者、不再有跨进程共享文件，旧文件仅首次启动导入。
 6. **charRotation**：4 条路由无内容包/官方数据可对照，判定依据仅为参考实现与 CS 契约（推断），字段同步集合可能与官服有差。
 7. **公招 finish 划词**：\`RecruitRarityTable/SpecialTagRarityTable\` 使用方式与官方"划词"算法的等价性未逐例验证（本族只做了 OK/待证标记）。
 8. **限定十连券**：\`LimitTenGachaItem\` 26 条含 \`EndTime\`，但客户端 useTkt 与 itemId 的组合方式未在 CS 契约中确认 → D 修复前先用客户端实测一次"限定十连券十连"请求。

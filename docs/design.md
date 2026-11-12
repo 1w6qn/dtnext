@@ -501,7 +501,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 快照不再是"每玩家一大块 blob 写进 snap 文件"，而是 redb 嵌入式 KV（M3 已落地）：
 
 - 每分片一个 `state.redb`，4 张表：`parts`（key = `uid + 0x1f + 顶层分区名`，value = 该分区的紧凑 JSON 字节）、
-  `player_meta`（uid → 8B LE base_seq）、`shard_meta`（`snapshot_seq`）、`aux`（非玩家数据的预留位）。
+  `player_meta`（uid → 8B LE base_seq）、`shard_meta`（`snapshot_seq`）、`aux`（分片级非玩家数据：邮件库 `mail:*`、支付订单 `pay:*`，写入走 `aux_set_durable`）。
 - 只写被改过的分区（dungeon 263KB；普通写只碰 status 53KB），而不是整玩家 1.32MB；玩家第一次从种子构造时还没有基线，
   首写落全量分区镜像，之后退化为增量（实测首写 52 分区 / 1,319,161B / 13ms，之后 1 分区 / 53,577B / 6-13ms）。
 - 玩家按分区懒加载：启动不读状态，玩家第一次被访问时 `load_player` 前缀扫 `parts` 行，未命中回退种子。
@@ -513,6 +513,7 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 - 磁盘：redb 大值写有 ~2x 写放大（实测 1.32MB 状态连写后 4.2MB），重新打开与优雅关停时 `compact()` 回收（回到 2.1MB）。
 - 旧格式迁移：启动时若发现 `snapshot.bin` / `cold.log`，逐玩家拆成顶层分区行导入 `state.redb` 并 `flush_durable` 后才删除旧文件。
 - 服务端自用状态放隐藏分区 `dnExt`（战斗凭证/回放/保底计数等），随 redb 落库但不参与 `user_bytes` 与 delta（§8.10）。
+- 另有全局配置库 `data/config.redb`（reactor 独占打开，`config` 表）：内容包之外的静态配置（shop/crisis/crisisV2/depot/gacha/mail seed）首次启动从 `data/` 一次性导入（已存在的行不覆盖），之后以库为唯一来源，分片只接收解析后的内存表。配置没有 WAL 副本，写入用 `Durability::Immediate`；导入是「缺 key 才写」，因此运行期改外置文件不会生效，需先删 `data/config.redb`（或删对应 key）再重启；社交单独一个控制面库（§8.9）。
 
 ### 8.4 恢复与状态 hash
 
@@ -549,12 +550,12 @@ group commit 由分片内的日志写入器完成：多个命令合并一次 fsy
 ### 8.9 跨玩家数据：社交关系
 
 好友/申请/备注/星标是跨账号数据，不能塞进单玩家 WAL（一次操作要同时改两个账号，且要能按账号查询）。
-v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一份 `data/social.json`：
-`players[uid] = {friends[{uid,alias,create_ts,star}], requests[{from,ts}], request_log[{to,ts}]}`，纯状态机在
-`crates/dtnext-social`；配置项 `social_path` 可改。每次更新先改内存再整体写盘（`<path>.tmp` + rename，
-单进程单写者、社交写频率低，秒级规模足够；文件损坏 fail-fast 拒绝启动而不是静默清空）。
+v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有独立控制面库 `data/social.redb`（配置项 `social_path`）：
+redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alias,create_ts,star}], requests[{from,ts}], request_log[{to,ts}]}`，
+纯状态机在 `crates/dtnext-social`。每次更新先改内存再 `aux_set_durable`（Immediate fsync；社交状态没有 WAL 副本），
+单进程单写者、社交写频率低；旧 `data/social.json` 只在首次启动导入一次（缺失即跳过，损坏则拒绝启动而不是静默清空），`social_path` 现在必须是 redb 路径（旧部署若显式指向 `.json` 需改回缺省或指向新库）。redb 损坏 fail-fast 拒绝启动。
 好友关系本身不写分片 WAL；只有「红点」这类玩家状态字段通过 `SetPushFlag` 落到玩家分片（OP_SET_PUSH_FLAG=44）。
-后续要做跨分片社交时，按 §3.5 的副本索引 + 命令消息改造，这份 JSON 快照保留为管理面导入口。
+后续要做跨分片社交时，按 §3.5 的副本索引 + 命令消息改造，这份快照保留为管理面导入口。
 
 ### 8.10 服务端扩展分区 dnExt（不下发客户端）
 
@@ -1066,7 +1067,7 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 已知取舍：训练加速（协助位 +5%、`train_spd_reduceTime` 满 5 小时 −50%、`train_spd&profession` 职业加速）未实现，
 > 时长按官方 `LvlUpTime` 计，客户端只读服务端下发的 `completeUpgradeTime/maxPoint`，表现一致但训练偏慢。
 > 第四十二切片社交好友（9 端点）：跨玩家关系不进玩家存档，由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`，
-> `data/social.json`，配置项 `social_path`）持有；纯状态机在 `crates/dtnext-social`（`SocialState{players[uid]:
+> `data/social.redb` 的 aux 行 `social:state`，配置项 `social_path`）持有；纯状态机在 `crates/dtnext-social`（`SocialState{players[uid]:
 > PlayerSocial{friends,requests,request_log}}`）。写端点校验顺序 自己 → 已是好友 → 已有未处理申请 → 冷却
 > （`requestSameFriendCd` = 14400s，拒绝一律 400 BAD_REQUEST + 文案：「不能向自己发送好友请求」「对方已是你的好友」
 > 「好友请求已发送，请勿重复发送」「申请过于频繁，请 N 分钟后再试」）；`processFriendRequest` action=1 时双向登记好友
@@ -1074,8 +1075,8 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > `setFriendAlias` 只改已有好友行（非好友静默忽略）；`setStarFriendList` 覆盖式、仅好友、去重、上限
 > `maxStarFriendNum`=5 并回 `newIdList`。红点走玩家状态：sendFriendRequest 对目标、processFriendRequest 在本账号
 > 收件箱清空时对本账号各发一次 `SetPushFlag{key:"hasFriendRequest", value}`（WAL `OP_SET_PUSH_FLAG=44`，重放逐字写
-> `pushFlags`）；好友图本身不写 WAL，由 SocialStore 直接落盘（每次 update 先改内存再 `<path>.tmp` + rename 整体写，
-> 文件损坏 fail-fast 拒绝启动）。读端点按请求 `idList` 逐个取名片：`social_profile`（`crates/dtnext-rules/src/social_profile.rs`）
+> `pushFlags`）；好友图本身不写 WAL，由 SocialStore 直接落盘（每次 update 先改内存再 `aux_set_durable`，
+> redb 文件损坏 fail-fast 拒绝启动）。读端点按请求 `idList` 逐个取名片：`social_profile`（`crates/dtnext-rules/src/social_profile.rs`）
 > 只读状态拼 FriendDataWithNameCard（nickName / nickNumber（存档里可能是数字）/ level / avatar / assistCharList（引用
 > 不存在的干员实例跳过）/ teamV2 / board / infoShare / nameCardStyle / medalBoard…，缺失字段给协议默认值），uid 用查询方
 > 指定账号覆盖种子存档里的 status.uid；`friendAlias` 返回调用方全部好友备注、`resultIdList` 原样回显；`searchPlayer`
@@ -1238,8 +1239,8 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > createAt/expireAt/receiveAt/state/style{route,banner}/collectionId`；线上 `type` 是数字枚举（FROM_PERSON=0/FROM_SYSTEM=1/SURVEY=2，
 > `style.route` 同理），附件 `MailReward.type` 是字符串枚举；元信息 `MailMetaInfo` 用 `createAt`（客户端类字段名 `createTime`）。
 > aux 写走 `Store::aux_set_durable`（Immediate fsync）——aux 行没有 WAL 重放兜底。配置 `mail_path` 只作旧 `data/mails.json`
-> 的一次性导入来源（导入后置 `mail:imported`，之后不读写）；`mail_seed_file` 给出种子模板（`{"mails":[...]}`，含 `expireDays` 或绝对 `expireAt`），
-> 账号**首次访问邮箱**时写入种子邮件（已存在账号不重复发）——等价于参考实现里运营侧 `sendMail` 的静态版本。
+> 的一次性导入来源（导入后置 `mail:imported`，之后不读写）；种子模板（`{"mails":[...]}`，含 `expireDays` 或绝对 `expireAt`）在启动时由 `mail_seed_file`
+> 一次性导入配置库 `mail/seed.json`，分片从配置库读取，账号**首次访问邮箱**时写入种子邮件（已存在账号不重复发）——等价于参考实现里运营侧 `sendMail` 的静态版本。
 > 领取是两阶段：分片先把 `receiveAt/state` 写入 aux 行（durable），再把附件串成 `MailGrantItems` 入账，由既有
 > `rules::grant_rewards` 发放（GOLD/DIAMOND/MATERIAL/FURN/CHAR_SKIN/consumable/AP…），WAL `OP_GRANT_MAIL_ITEMS=88`
 > 记录实际附件（`{items:[{type,id,count}]}`）以便重放；入账失败或分片出错时用 `revert_claim` 复位标记。
@@ -1734,6 +1735,14 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > **第一百六十七切片（`/building/getAssistReport` 自身基建 4 天副手报告日聚合）
 >
 > 第一百六十五切片只对齐了 4 个 `ts` 桶，三类统计恒空。这次先对官服做受控实验（授权账号、云端场景执行器、每 20 分钟采样）：结算 11 份 3003 + 交付 1 单后响应**逐字节不变** ⇒ 报告日内冻结、只在本地 04:00 日界结算；`time=77760=18×4320`（方案数×CostPoint）精确。据此把 `dnExt.building.assistReport` 做成两层：`cur`（当前游戏日累计，不下发）+ `days.<ts>`（已结算桶，`ts`=该游戏日结束的 04:00），跨日界才把 `cur` 结算进 `days[cur.dayStart+86400]` 并开新 `cur`；读端固定 4 桶、缺桶空对象（不伪造）。数据源是自身基建：制造产出/生产秒、贸易龙门币/订单数、tick 前后 `favorPoint` 快照（浮点叶子用 `get_f64`）。82 断言探针 + 回归全绿，无 WAL/契约改动。
+> **第一百七十切片（非内容包配置与状态迁入 redb 三处库）**
+>
+> 用户口径：内容包 `data/pkg` 之外的 `data/` 都是配置/状态，不能继续留 JSON 文件。分层：① `data/config.redb`（reactor 独占打开，`config` 表；启动时从 shop/crisis/crisisV2/depot/gacha/mail seed 一次性导入 34-35 行，之后库是唯一来源，分片只接收解析后的静态表）；② 玩家订单按 uid 所在分片进 `state.redb` aux（`pay:orders`，durable）；③ 社交独立控制面库 `data/social.redb`（aux 行 `social:state`）。TOML 仍是 bootstrap（库路径/监听/密钥）。
+>
+> 加载层解耦：`dtnext-rules` 新增 `BlobSource` trait（`DirSource` 读目录、`MemorySource` 从库构建），shop/credit/templateShop/pay/crisis/gacha/mail 的 `from_source`/`load_with_detail`/`load_seed_bytes` 全部走它，旧 `from_dir` 只剩一行委托；`ShardOptions` 的 6 个路径字段换成 `config: Option<Arc<dtnext_store::Store>>`。配置/aux 写均 `Durability::Immediate`（没有 WAL 副本）。
+>
+> 验证：s170 28 断言（首次导入 34 行、重启 imported=0、删源目录后仍服务、mail seed 35 行）；s172 56 断言（旧订单文件导入、create→confirm、kill -9 不双发、无 log_dir 降级）；回归 8 个探针全绿。取舍：配置库与分区库分开（只读全局表无需与 WAL 同事务）；旧文件导入把内容复制进库，之后文件可删；pay 订单仍整表一行 JSON（O(n) 重写，订单低频）。
+
 > **第一百六十九切片（邮件库迁入分片状态库 aux 行）**
 >
 > 邮件此前在 reactor 侧 `data/mails.json`（`MailStore` + Mutex + 原子 tmp+rename），不在玩家分片的快照/WAL 体系：领取要先改文件再投 WAL，崩溃窗口只能靠 `revert_claim` 兜。按设计 §8.3 的预留位把整库搬进**玩家所属分片**的 `state.redb` aux 表——`mail:<uid>` 存该账号邮件数组 JSON、`mail:seq` 存 mailId 计数器、`mail:imported` 记旧文件已导入；5 个 handler 改为发分片命令（`MailMeta/MailList/MailReceive/MailReceiveAll/MailRemoveAll`），响应仍由分片拼（`getMetaInfoList` 手拼 `{"result":[...]}`）。
@@ -2102,7 +2111,8 @@ v1 由 reactor 侧 `SocialStore`（`crates/dtnext-net/src/social.rs`）持有一
 > 仍是合法档位、第 6 次才拒绝（off-by-one 复查）；`TKT_GACHA` 入账字段是 `status.gachaTicket` 而非 `tkt`。
 
 > **第七十五切片（支付订单 6 端点，pay 6/6）**：商品表是外置文件 `data/shop/AllProductList.json`（386 条商品位，
-> price 单位为分），沿用 `shop_path`；订单持久化到外部 JSON 文件（配置项 `pay_orders_path`，缺省 data/pay/orders.json）。
+> price 单位为分），沿用 `shop_path`；订单持久化到玩家所属分片的 `state.redb` aux 行 `pay:orders`（`aux_set_durable`；旧 `data/pay/orders.json`
+> 仅在首次启动一次性导入，`pay_orders_path` 之后只读）。
 > 规则层新建 `dtnext-rules/src/pay.rs`：`PayTables` 按 store_id 查商品，下单要求 found + 在售 + goodId 非空且与商品位
 > `product_id` 一致；订单号 = 14 位 UTC 时间（YYYYMMDDhhmmss）+ 18 位伪随机数字，跨进程按已有订单去重（冻结时钟下
 > 仅靠「时间 + 进程内计数器」会与历史订单撞号）；extension 是 JSON 字符串（appCode/amount/productName/

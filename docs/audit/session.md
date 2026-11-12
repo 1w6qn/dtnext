@@ -136,7 +136,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 ### mail / mailCollection
 
 - `MailItem` JSON 形状（dtnext-mail/src/lib.rs）：`{mailId,type,uid,items[{type,id,count}],from,subject,content,createAt,expireAt,receiveAt,state,style{route,banner},collectionId}`；`MailMetaInfo{mailId,surveyMailId,state,createTime,hasItem,type}`。客户端 `MailMetaInfo.createTime` 是 DateTime、`state` 是 MailState 枚举（0/1），`ListMailBoxResponse.MailItem.state` 是 int，我们统一整数兼容。
-- 种子与存储（第一百六十九切片后）：分片首次访问邮箱时按 `mail_seed_file` 写入 aux 行 `mail:<uid>`（`crates/dtnext-shard/src/lib.rs` `mail_ensure_row`），aux 写用 `Store::aux_set_durable`（Immediate fsync，kill -9 不丢行）；`mail_seed_file` 为 None 时邮箱空（`configs/` 在当前 checkout 不存在，配置由运行侧注入）——dev 可接受，正式需配欢迎邮件模板。旧 `data/mails.json` 只在启动时一次性导入（`import_legacy_mail` + `mail:imported` 标记）。
+- 种子与存储（第一百六十九/一百七十切片后）：种子模板在启动时由 `mail_seed_file` 一次性导入配置库 `mail/seed.json`（分片从 `config: Arc<Store>` 读 `dtnext_mail::load_seed_bytes`）；分片首次访问邮箱时写入 aux 行 `mail:<uid>`（`crates/dtnext-shard/src/lib.rs` `mail_ensure_row`），aux 写用 `Store::aux_set_durable`（Immediate fsync，kill -9 不丢行）；配置库无 seed 行时邮箱空（`configs/` 在当前 checkout 不存在，配置由运行侧注入）——dev 可接受，正式需配欢迎邮件模板。旧 `data/mails.json` 只在启动时一次性导入（`import_legacy_mail` + `mail:imported` 标记）。
 - 过期：`DEFAULT_EXPIRE_SECS=30 天`；`expireAt` 优先于 `expireDays`；`meta_list` 仍返回过期邮件（客户端按 expireAt 过滤），`receive` 拒绝领取。
 - 收藏：`mail_collection_snapshot`（lib.rs:10140）不读 mail.collectionId 历史，固定把 `MailArchiveInfoDict` 的 92 个 Key 全给客户端；`extra` 恒空 → 收藏进度永远满（wire 键 collections/extra 经客户端 JsonProperty 证实正确）。
 

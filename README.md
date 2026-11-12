@@ -1073,7 +1073,7 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
     syncData 状态核对、缺 mailId / 类型不符 / 无 secret → 400/401；kill -9 后同一 WAL 重启（`pending_records=7`）
     金币/物质/钻石与邮件库状态逐值不变（重放不重复发奖）；
   - 延迟：debug + Node fetch p50 `getMetaInfoList` 1.33ms、`listMailBox` 1.29ms（含客户端开销）。
-  - 后续（第一百六十九切片）：邮件库已从 reactor 侧 `data/mails.json` 迁入**玩家所属分片**的 `state.redb` aux 行（`mail:<uid>`，durable 写），上面的 `MailStore`/`mail_path` 只保留为旧文件一次性导入来源。
+  - 后续（第一百六十九切片）：邮件库已从 reactor 侧 `data/mails.json` 迁入**玩家所属分片**的 `state.redb` aux 行（`mail:<uid>`，durable 写），上面的 `MailStore`/`mail_path` 只保留为旧文件一次性导入来源。第一百七十切片起种子模板也不再读文件：启动时 `mail_seed_file` 一次性导入配置库 `mail/seed.json`，分片从 `config` 库读。
 - 第五十五切片：building/sync tick 常数因子（状态层类型化浮点叶子 + AP/信赖批量遍历；实时口径 buildingSync
   p50 **1.66 → 1.35ms**、p99 **17.49 → 15.02ms**）：
   - 剖析（临时 `eprintln!` + `DTNEXT_PROF`，release、实时时钟、1Hz）：tick 0.6-1.2ms（AP 240-300µs、信赖收集 40µs +
@@ -2465,6 +2465,16 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 关键坑：redb `Durability::None` 提交在下一次 Immediate 提交前不落盘，分区行有 WAL 重放兜底、aux 行没有 ⇒ 首版 kill -9 后邮件行整段丢失并重新播种重复发奖；改 durable 后一致。
   - 验证：`tmp/s169/probe.mjs` **37 断言**（种子/领取入账/一键领取/删除后不重播种/旧 `data/mails.json` 一次性导入/kill -9 后 claim 与库存一致不双计/无 seed 不伪造）；build all-targets 与 release 0 warning、契约 310/348/309/348 不变。
   - 取舍：多分片时 mailId 计数器各分片独立（单账号内唯一、跨账号可重号）；邮件读写依赖分片可用（无 `log_dir` 时 503）；旧文件导入会把其中所有账号行复制进每个分片库（仅测试/迁移场景）；领取两阶段的极端崩溃窗口仍在。
+- 第一百七十切片：`data/` 下除内容包数据表以外的配置与状态全部迁入 redb（全局配置库 / 分片订单 aux / 社交控制面库）。
+  - 口径：内容包 `data/pkg` 的表是数据表；`data/` 里的 shop 15 份、crisis 13、crisisV2 4、depot/voucher.json、gacha_detail_table.json、mail seed、pay orders、social 都是配置/状态，不再留 JSON 文件。
+  - 分层：① 全局配置库 `data/config.redb`（reactor 独占打开，`config` 表；启动时一次性导入 34 行、带 mail seed 35 行，之后库是唯一来源，分片只拿解析后的静态表）；② pay 订单按 uid 所在分片进 `state.redb` aux 行 `pay:orders`（durable，旧文件一次性导入）；③ 社交跨账号跨分片 → 独立 `data/social.redb`（aux 行 `social:state`）；服务器 TOML 仍是 bootstrap（库路径/密钥只能从文件读）。
+  - 加载层：`dtnext-rules` 新增 `blob_source.rs`（`BlobSource` / `DirSource` / `MemorySource`），shop/credit/templateShop/pay/crisis/gacha/mail 全部改从 source 加载（旧 `from_dir` 一行委托）；`dtnext-shard::ShardOptions` 删除 `shop_dir`/`voucher_path`/`crisis_v1_dir`/`crisis_v2_dir`/`gacha_detail_path`/`mail_seed_file` 六个路径字段，改为 `config: Option<Arc<dtnext_store::Store>>`。
+  - pay：删 `OnceLock PAY_ORDERS_FILE` 与请求路径 load-modify-save，订单整表存 aux `pay:orders`（`aux_set_durable`），旧 `data/pay/orders.json` 只在首次启动导入（`pay:imported` 标记）；WAL `OP_PAY_CONFIRM` 重放从 aux 读并回写，kill -9 不丢单不双发。
+  - social：`SocialStore` 从 `data/social.json` + tmp/rename 改为 `data/social.redb` 的 aux 行 `social:state`（durable），旧 JSON 一次性导入；好友图仍不写玩家 WAL。
+  - 运行时文件进 `.gitignore`：`/data/*.redb`、`/data/mails.json`、`/data/social.json`、`/data/pay/orders.json`。
+  - 验证：配置库 `tmp/s170/probe.mjs` **28 断言**（首次导入 34 行=shop15+crisis13+crisisV2 4+depot1+gacha1、keys=34；重启 imported=0；删掉源目录后仍加载 shop 12 表并正常列表；mail seed 导入 35 行、删文件后 templates=2；全部 SIGKILL 无 panic）；pay `tmp/s172/probe.mjs` **56 断言**（旧文件导入后不再读写、create→unconfirmed→confirm、kill -9 订单仍在且不双发、无 log_dir 降级 result=1、非法请求拒绝）；回归 s169 37、s161 87、s160 79、s162 72、s163 48、s164 52、s167 82 全绿，s152 仅已知 medal 口径差 1 路径；build all-targets 0 warning、release 0 warning、契约 310/348/309/348。
+  - 运维语义：导入是「缺 key 才写」，运行期改外置 JSON 不会生效——需删 `data/config.redb`（或对应 key）再重启；`pay:imported` 标记后旧订单文件不再导入，保留空档同上；`social_path` 现在必须是 redb 路径，旧部署显式指向 `data/social.json` 的要改回缺省。旧 social JSON 损坏时启动直接失败（与旧实现 fail-fast 一致），不静默清空。
+  - 教训：配置库没有 WAL 副本，写入必须 `Durability::Immediate`；一次性导入必须「缺行才写」否则重启会覆盖运维改库；探针不隔离 `config_path` 会串到仓库 `data/config.redb`（s169 的「无 seed 邮箱应为空」假失败即此，已改为每 case 独立库）。
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
