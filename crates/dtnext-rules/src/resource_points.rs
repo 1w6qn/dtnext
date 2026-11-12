@@ -11,8 +11,10 @@
 //! = {bd_malist: 64}`）：`write_from_active` 负责把每名在岗干员的产出投影回房间，`resource_pool_from_state`
 //! 负责全局池（含转化）。
 //!
-//! 未覆盖（记录偏离）：`每个招募位`、`每有 N 名<$cc.g.X>` 中非控制中枢的派系口径、依赖子资源
-//! （小节/梦境/记忆碎片）的产出。控制中枢的派系计数（`central_mp_bd*`）已覆盖。
+//! 已覆盖的生产口径：宿舍人数/宿舍等级、自身心情档位、无条件产出、工程机器人、控制中枢派系计数、
+//! `每个招募位`（不含初始位，数量 = 办公室等级）与 `每个<$cc.g.X>…干员进驻在宿舍和活动室以外的设施`
+//! （全局工作设施计数，按描述里的「最多 N 名」封顶）。未覆盖（记录偏离）：`每有 N 名<$cc.g.X>` 的中枢外
+//! 派系口径（数据里没有实例）。控制中枢的派系计数（`central_mp_bd*`）已覆盖。
 
 use std::collections::HashMap;
 
@@ -33,6 +35,10 @@ pub struct ResourcePointCtx {
     pub facility_level_sum: i64,
     /// 控制中枢内每个派系术语的命中人数（`中枢内每有 N 名<派系>干员` 口径）。
     pub control_factions: HashMap<String, i64>,
+    /// 宿舍与活动室以外的工作设施里，每个术语（`<$cc.g.X>`/`<$cc.tag.X>`）的命中人数（未封顶）。
+    pub work_tag_counts: HashMap<String, i64>,
+    /// 不含初始位的额外招募位数（= 办公室 HIRE 房间等级；未建造办公室为 0）。
+    pub extra_recruit_slots: i64,
 }
 
 /// 从 (槽位, 房间类型, 等级, 在岗实例) 列表汇总产出口径三个计数。
@@ -45,6 +51,9 @@ fn ctx_from_slots(slots: &[(String, String, i64, Vec<i64>)]) -> ResourcePointCtx
         if room_type == "DORMITORY" && !members.is_empty() {
             ctx.dorm_occupants += members.len() as i64;
             ctx.dorm_level_sum += *level;
+        }
+        if room_type == "HIRE" {
+            ctx.extra_recruit_slots = (*level).max(0);
         }
     }
     ctx
@@ -137,6 +146,77 @@ fn control_factions(
     out
 }
 
+/// 「宿舍和活动室以外的设施」技能里的术语（`每个<$cc.g.sui>` → `cc.g.sui`）。
+fn work_facility_term(description: &str) -> Option<String> {
+    let pos = description.find("宿舍和活动室以外")?;
+    let head = &description[..pos];
+    let start = head.rfind("<$cc.")? + "<$cc.".len();
+    let end = head[start..].find('>')?;
+    let tag = &head[start..start + end];
+    if tag.starts_with("g.") || tag.starts_with("tag.") {
+        Some(format!("cc.{tag}"))
+    } else {
+        None
+    }
+}
+
+/// 宿舍/活动室以外工作设施里，每个「宿舍和活动室以外」术语的命中人数（按术语名单名字匹配）。
+fn work_tag_counts(
+    state: &mut PlayerState,
+    package: &Package,
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    work_members: &[i64],
+) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    if work_members.is_empty() {
+        return out;
+    }
+    let mut terms: Vec<String> = Vec::new();
+    for buffs in active.values() {
+        for buff in buffs {
+            if !buff.description.contains("宿舍和活动室以外") {
+                continue;
+            }
+            if let Some(term) = work_facility_term(&buff.description) {
+                if !terms.contains(&term) {
+                    terms.push(term);
+                }
+            }
+        }
+    }
+    if terms.is_empty() {
+        return out;
+    }
+    let names: Vec<Option<String>> = work_members
+        .iter()
+        .map(|inst| {
+            let key = inst.to_string();
+            state
+                .get_str(&["troop", "chars", key.as_str(), "charId"])
+                .and_then(|char_id| {
+                    package
+                        .record("character_table", "Characters", &char_id)
+                        .and_then(|record| record.str("Name").map(str::to_string))
+                })
+        })
+        .collect();
+    for term in terms {
+        let members = crate::room_speed::term_member_names(package, &term);
+        if members.is_empty() {
+            continue;
+        }
+        let count = names
+            .iter()
+            .filter(|name| {
+                name.as_deref()
+                    .is_some_and(|name| members.iter().any(|member| member == name))
+            })
+            .count() as i64;
+        out.insert(term, count);
+    }
+    out
+}
+
 /// 由 (槽位, 房间类型, 等级, 在岗实例) 与已解析技能汇总产出口径（含控制中枢派系计数）。
 fn ctx_from_active(
     state: &mut PlayerState,
@@ -153,6 +233,18 @@ fn ctx_from_active(
             }
         }
         ctx.control_factions = control_factions(state, package, &members, active);
+        let mut work_members: Vec<i64> = Vec::new();
+        for (_, room_type, _, list) in slots {
+            if room_type == "DORMITORY"
+                || room_type == "PRIVATE"
+                || room_type == "CORRIDOR"
+                || room_type == "ELEVATOR"
+            {
+                continue;
+            }
+            work_members.extend(list.iter().copied().filter(|inst| *inst > 0));
+        }
+        ctx.work_tag_counts = work_tag_counts(state, package, active, &work_members);
     }
     ctx
 }
@@ -218,6 +310,9 @@ pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, Resource
             .unwrap_or(1);
         if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
             ctx.facility_level_sum += level;
+        }
+        if room_type == "HIRE" {
+            ctx.extra_recruit_slots = level.max(0);
         }
         let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"])
         else {
@@ -304,6 +399,19 @@ fn first_number_after(text: &str, from: usize) -> Option<TagNumber> {
     parse_tag_number_at(text, at)
 }
 
+/// `from` 之后第一个可解析的富文本数值（任意 `<@cc.*>` 标签：官方用 kw 承载阈值/步长）。
+fn first_number_after_any(text: &str, from: usize) -> Option<TagNumber> {
+    let mut cursor = from;
+    while let Some(pos) = text[cursor..].find("<@cc.") {
+        let at = cursor + pos;
+        if let Some(parsed) = parse_tag_number_at(text, at) {
+            return Some(parsed);
+        }
+        cursor = at + 4;
+    }
+    None
+}
+
 /// `at` 之前紧邻的富文本数值（标签与 `at` 之间只允许 `</>`/点/层/个/空白）。
 fn number_before(text: &str, at: usize) -> Option<TagNumber> {
     let head = &text[..at];
@@ -312,7 +420,9 @@ fn number_before(text: &str, at: usize) -> Option<TagNumber> {
     while let Some(pos) = head[cursor..].find("<@cc.") {
         let tag_at = cursor + pos;
         if let Some(parsed) = parse_tag_number_at(head, tag_at) {
-            let gap = head[parsed.end..].trim_start_matches(|c: char| c == '<' || c == '/' || c == '>' || c == ' ');
+            let gap = head[parsed.end..]
+                .trim_start_matches(|c: char| c == '<' || c == '/' || c == '>' || c == ' ')
+                .trim_end_matches('<');
             if gap.is_empty() || gap == "点" || gap == "层" || gap == "个" || gap == "处" {
                 found = Some(tag_at);
             }
@@ -358,33 +468,125 @@ fn value_for_tag(text: &str, tag: &str) -> Option<f64> {
     number_before(text, pos).map(|before| before.value)
 }
 
-/// 是否是「每（有）N 点/瓶/个/层 <资源> …」的**消费**子句（产出判断要跳过）。
+/// 通用「每 N 点/个/瓶/层 <资源> … +M%」消费倍率（返回百分点；5.0 表示 +5%）。
+///
+/// 与产出端共享同一套步长/单位识别，供加工站等消费方复用（frost 的
+/// `每 1 点 bd_ash 额外提升 5%`）。识别不到消费句式时返回 `None`。
+pub fn resource_point_scaled_percent(
+    description: &str,
+    pool: &HashMap<String, i64>,
+) -> Option<f64> {
+    let at = description.find('每')?;
+    let mut rest = description[at + 3..].trim_start();
+    if let Some(tail) = rest.strip_prefix("拥有") {
+        rest = tail.trim_start();
+    } else if let Some(tail) = rest.strip_prefix('有') {
+        rest = tail.trim_start();
+    }
+    let (step, after_step) = if rest.starts_with("<@cc.") {
+        let number = parse_tag_number_at(rest, 0)?;
+        (number.value, &rest[number.end..])
+    } else {
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        (rest[..digits].parse::<f64>().ok()?, &rest[digits..])
+    };
+    if step <= 0.0 {
+        return None;
+    }
+    let after = after_step.trim_start();
+    let after = after.strip_prefix("</>").map(str::trim_start).unwrap_or(after);
+    let unit_len = match after.chars().next()? {
+        '点' => '点'.len_utf8(),
+        '瓶' => '瓶'.len_utf8(),
+        '个' => '个'.len_utf8(),
+        '层' => '层'.len_utf8(),
+        _ => return None,
+    };
+    let mut tail = &after[unit_len..];
+    while tail.starts_with("<@cc.") {
+        let close = tail.find('>')?;
+        tail = &tail[close + 1..];
+    }
+    let tag_start = tail.strip_prefix("<$cc.")?;
+    let tag_end = tag_start.find('>')?;
+    let tag = &tag_start[..tag_end];
+    if !tag.starts_with("bd_") {
+        return None;
+    }
+    // parse_percent_values 返回小数（0.05 = 5%），这里统一换算成百分点。
+    let percent = crate::mood::parse_percent_values(&tag_start[tag_end..])
+        .first()
+        .copied()?;
+    let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
+    Some((points / step).floor() * percent * 100.0)
+}
+
+/// 是否是「每（有/拥有）N 点/瓶/个/层 <资源> …」的**消费**子句（产出判断要跳过）。
+///
+/// 官方三种写法都要识别：富文本步长（`<@cc.vup>N</>`）、纯数字步长（`每有1个`）、
+/// 「每拥有」前缀，以及步长与资源标签之间的富文本包裹（`个<@cc.kw><$cc.bd_malist>`）。
 fn is_consumption_clause(text: &str) -> bool {
-    let mut cursor = 0;
-    while let Some(pos) = text[cursor..].find("每") {
-        let mut start = cursor + pos + 3;
-        let rest = text[start..].trim_start();
-        start += text[start..].len() - rest.len();
-        let rest = rest.strip_prefix("有").unwrap_or(rest);
-        start += text[start..].len() - rest.len();
-        if let Some(rest) = rest.strip_prefix("<@cc.vup>") {
-            if let Some(end) = rest.find("</>") {
-                let after = &rest[end + 3..];
-                if after.starts_with("点")
-                    || after.starts_with("瓶")
-                    || after.starts_with("个")
-                    || after.starts_with("层")
-                {
-                    return true;
-                }
+    let mut search = 0usize;
+    while let Some(pos) = text[search..].find('每') {
+        let at = search + pos;
+        let mut rest = text[at + 3..].trim_start();
+        if let Some(tail) = rest.strip_prefix("拥有") {
+            rest = tail.trim_start();
+        } else if let Some(tail) = rest.strip_prefix('有') {
+            rest = tail.trim_start();
+        }
+        let after_step = if rest.starts_with("<@cc.") {
+            parse_tag_number_at(rest, 0).map(|number| number.end)
+        } else {
+            let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 {
+                search = at + 3;
+                continue;
+            }
+            Some(digits)
+        };
+        let Some(end) = after_step else {
+            search = at + 3;
+            continue;
+        };
+        let after = rest[end..].trim_start();
+        let after = after.strip_prefix("</>").map(str::trim_start).unwrap_or(after);
+        let unit_tail = after
+            .strip_prefix('点')
+            .or_else(|| after.strip_prefix('瓶'))
+            .or_else(|| after.strip_prefix('个'))
+            .or_else(|| after.strip_prefix('层'));
+        let Some(mut tail) = unit_tail else {
+            search = at + 3;
+            continue;
+        };
+        while tail.starts_with("<@cc.") {
+            if let Some(close) = tail.find('>') {
+                tail = &tail[close + 1..];
+            } else {
+                break;
             }
         }
-        cursor = start;
-        if cursor >= text.len() {
+        if tail.starts_with("<$cc.bd_") {
+            return true;
+        }
+        search = at + 3;
+        if search >= text.len() {
             break;
         }
     }
     false
+}
+
+/// 「最多 N 名」里的纯数字上限（与富文本数值不同，官方这里用普通文本）。
+fn plain_number_after(text: &str, phrase: &str) -> Option<i64> {
+    let pos = text.find(phrase)? + phrase.len();
+    let rest = text[pos..].trim_start();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse::<i64>().ok()
 }
 
 /// 去掉子句里的「…转化为…」尾巴（转化部分由池处理，子句前半段仍是产出）。
@@ -410,7 +612,11 @@ pub fn resource_point_produce(
         if !desc.contains("<$cc.") && !desc.contains("工程机器人") {
             continue;
         }
-        for clause in desc.split("；").flat_map(|part| part.split(";")) {
+        for clause in desc
+            .split("；")
+            .flat_map(|part| part.split(";"))
+            .flat_map(|part| part.split("，同时"))
+        {
             if !clause.contains("<$cc.") && !(clause.contains("工程机器人") && clause.contains("每级")) {
                 continue;
             }
@@ -420,6 +626,10 @@ pub fn resource_point_produce(
                 continue;
             }
             if is_consumption_clause(cleaned) {
+                continue;
+            }
+            // 阈值子句（`如果…达到 N 瓶，则额外提升 X%`）只描述加成门槛，不产出资源点。
+            if cleaned.contains("达到") {
                 continue;
             }
             // 0) 中枢派系计数：`控制中枢内每有 N 名<派系>干员 → +M`（须排在「名<$cc.」守卫之前）。
@@ -444,7 +654,59 @@ pub fn resource_point_produce(
                 }
                 continue;
             }
-            if cleaned.contains("每个招募位") || cleaned.contains("名<$cc.") {
+            // 0.5) 工作设施术语计数：`每个<$cc.g.X>…干员进驻在宿舍和活动室以外的设施 → +M`。
+            if cleaned.contains("宿舍和活动室以外") {
+                let Some(term) = work_facility_term(cleaned) else {
+                    continue;
+                };
+                let cap = plain_number_after(cleaned, "最多")
+                    .unwrap_or(i64::MAX)
+                    .max(0);
+                let count = ctx
+                    .work_tag_counts
+                    .get(&term)
+                    .copied()
+                    .unwrap_or(0)
+                    .min(cap);
+                if count <= 0 {
+                    continue;
+                }
+                let step = if cleaned.contains("每个") {
+                    1
+                } else {
+                    let from = cleaned.find("每有").unwrap_or(0);
+                    match first_number_after(cleaned, from) {
+                        Some(number) if number.value as i64 > 0 => number.value as i64,
+                        _ => continue,
+                    }
+                };
+                for tag in resource_tags(cleaned) {
+                    if let Some(value) = value_for_tag(cleaned, tag) {
+                        let gain = (value as i64) * count / step;
+                        if gain != 0 {
+                            *out.entry(tag.to_string()).or_insert(0) += gain;
+                        }
+                    }
+                }
+                continue;
+            }
+            // 0.6) 招募位产出：`每个招募位（不包含初始招募位）… +M`（招募位数 = 办公室等级）。
+            if cleaned.contains("每个招募位") {
+                let slots = ctx.extra_recruit_slots.max(0);
+                if slots <= 0 {
+                    continue;
+                }
+                for tag in resource_tags(cleaned) {
+                    if let Some(value) = value_for_tag(cleaned, tag) {
+                        let gain = (value as i64) * slots;
+                        if gain != 0 {
+                            *out.entry(tag.to_string()).or_insert(0) += gain;
+                        }
+                    }
+                }
+                continue;
+            }
+            if cleaned.contains("名<$cc.") {
                 continue;
             }
             // 1) 工程机器人：基建内除通道/电梯外每间设施每级 +1，受「上限 N 个」限制。
@@ -465,7 +727,7 @@ pub fn resource_point_produce(
                 if !cleaned.contains("名干员") {
                     continue;
                 }
-                let Some(step) = first_number_after(cleaned, pos) else {
+                let Some(step) = first_number_after_any(cleaned, pos) else {
                     continue;
                 };
                 let step = step.value as i64;
@@ -502,7 +764,7 @@ pub fn resource_point_produce(
                 cleaned.find("当自身心情处于").map(|pos| (pos, false))
             };
             if let Some((pos, greater)) = mood {
-                let Some(threshold) = first_number_after(cleaned, pos) else {
+                let Some(threshold) = first_number_after_any(cleaned, pos) else {
                     continue;
                 };
                 let Some(ap) = self_ap else {
@@ -645,6 +907,12 @@ pub fn resource_pool_from_state(
         .map(|ch| ch.inst_id)
         .collect();
     ctx.control_factions = control_factions(state, package, &control_members, &by_inst);
+    let work_members: Vec<i64> = chars
+        .iter()
+        .filter(|ch| ch.room_type != "DORMITORY" && ch.room_type != "PRIVATE")
+        .map(|ch| ch.inst_id)
+        .collect();
+    ctx.work_tag_counts = work_tag_counts(state, package, &by_inst, &work_members);
     let mut pool: HashMap<String, i64> = HashMap::new();
     let mut rules: Vec<(i64, String, String)> = Vec::new();
     for ch in &chars {
