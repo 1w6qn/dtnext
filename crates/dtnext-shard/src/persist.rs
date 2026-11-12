@@ -1213,4 +1213,8 @@ pub const OP_EQUIP_MISSION_PROGRESS: u16 = 211;
 /// 之后的购买记录按原顺序重放。
 pub const OP_SHOP_REFRESH_MONTHLY: u16 = 212;
 
+/// GP 礼包周/月组轮转（payload 空，ts=请求 now；重放按同一官方载荷与记录时间戳重算，
+/// 幂等）。列表端点触发组 id 变化时写一条，保证崩溃后轮转与购买记录按原顺序生效。
+pub const OP_SHOP_REFRESH_GP: u16 = 213;
+
 

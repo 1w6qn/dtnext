@@ -11,6 +11,10 @@
 //!   `now±N 天`；缺官方在售数据的旧条目过期即不下发（与购买侧同一口径）。
 //! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
 //! - `checkForbidden` 按 CS `PlayerCheckForbiddenResult` 回 `{gacha:[],shop:[]}`（参考实现字段名错误，不采用）。
+//! - 切片 161（task-93）：GP 礼包商店的展示数据来自官方响应载荷 `data/shop/GPGoodList.json`
+//!   （取证见 `tmp/s161/NOTES.md`），并用内容包 `shop_client_table.ShopGPDataDict` 做目录校验、
+//!   按组/商品时间窗与等级过滤；`chooseGroup`/`condtionTriggerGroup`（官方拼写）/`conditionChooseGroup`
+//!   在官方响应与历史抓包里恒为空，不是缺陷。
 
 use std::path::Path;
 
@@ -26,6 +30,10 @@ pub const SHOP_DIR: &str = "data/shop";
 /// 皮肤表/容器（过滤 SkinGoodList 中不存在的 skinId）。
 pub const SKIN_TABLE: &str = "skin_table";
 pub const SKIN_CONTAINER: &str = "CharSkins";
+/// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
+const SHOP_TABLE: &str = "shop_client_table";
+const SHOP_GP_CONTAINER: &str = "ShopGPDataDict";
+const SHOP_CLIENT_CLASS: &str = "clz_Torappu_ShopClientData";
 
 const FILE_LOW: &str = "LowGoodList.json";
 const FILE_HIGH: &str = "HighGoodList.json";
@@ -209,13 +217,13 @@ impl ShopTables {
     ) -> Value {
         match kind {
             ShopListKind::Low => {
+                // 切片 164：载荷直接来自官服真实响应（groups/shopEndTime/groupsInfo/type 均为
+                // 服务端定义字段），不再用空值覆盖；LS 的「期次轮转」由 refresh_ls_shop 负责。
                 let mut out = self.low.clone();
                 ensure_array(&mut out, "groups");
                 ensure_array(&mut out, "goodList");
-                set_field(&mut out, "groupsInfo", json!([]));
-                set_field(&mut out, "shopEndTime", json!(0));
-                set_field(&mut out, "newFlag", json!([]));
-                set_field(&mut out, "type", json!(0));
+                ensure_array(&mut out, "groupsInfo");
+                ensure_array(&mut out, "newFlag");
                 out
             }
             ShopListKind::High | ShopListKind::Classic => {
@@ -225,18 +233,18 @@ impl ShopTables {
                     self.classic.clone()
                 };
                 ensure_array(&mut out, "goodList");
-                // 切片 141（D3）：静态窗口保持原始值，只过滤未开始/已过期的条目；
-                // 不再像参考实现那样把过期窗口顺移成 now-60..now+90 天。
-                // 高凭/通用凭证区的官方在售清单不在内容包里（见 tmp/s142/NOTES.md），
-                // 这里只能按静态表真实窗口 fail-closed；过期历史商品不再以假窗口常驻。
-                retain_open_goods(&mut out, now);
+                // 切片 164：官方 getHighGoodList/getClassicGoodList 会把无期限、当前有效、
+                // 未来窗口的商品**一起下发**（54 = 34 无期限 + 17 当前 + 3 未来），客户端
+                // 自行按 goodStartTime/goodEndTime 过滤；服务端不做 fail-closed 裁剪。
+                // 购买侧仍按窗口拒绝（见 shop_buy::buy_store_good）。
+                let _ = now;
                 if !out
                     .as_object()
                     .is_some_and(|map| map.get("progressGoodList").is_some_and(Value::is_object))
                 {
                     set_field(&mut out, "progressGoodList", json!({}));
                 }
-                set_field(&mut out, "newFlag", json!([]));
+                ensure_array(&mut out, "newFlag");
                 out
             }
             ShopListKind::Extra => {
@@ -262,16 +270,16 @@ impl ShopTables {
                 out
             }
             ShopListKind::Epgs => {
+                // 官方 EPGS 载荷只有 goodList（无 newFlag），字段原样透传。
                 let mut out = self.epgs.clone();
                 ensure_array(&mut out, "goodList");
-                set_field(&mut out, "newFlag", json!([]));
                 out
             }
             ShopListKind::Rep => {
+                // 官方 REP 载荷带 newFlag，原样透传。
                 let mut out = self.rep.clone();
                 ensure_array(&mut out, "goodList");
                 raise_avail_to_bought(&mut out, state, "REP");
-                set_field(&mut out, "newFlag", json!([]));
                 out
             }
             ShopListKind::Skin => {
@@ -285,12 +293,7 @@ impl ShopTables {
                 ensure_array(&mut out, "goodList");
                 out
             }
-            ShopListKind::Gp => {
-                let mut out = self.gp.clone();
-                set_field(&mut out, "condtionTriggerGroup", json!([]));
-                set_field(&mut out, "conditionChooseGroup", json!([]));
-                out
-            }
+            ShopListKind::Gp => self.gp_list(package, state, now),
             ShopListKind::Furni => {
                 let mut out = self.furni.clone();
                 ensure_array(&mut out, "goods");
@@ -304,6 +307,132 @@ impl ShopTables {
                 filter_voucher_skin_goods(&mut out, package);
                 json!({ "goodList": out.get("goodList").cloned().unwrap_or_else(|| json!([])) })
             }
+        }
+    }
+
+    /// GP 礼包商店列表（切片 161）：官方响应载荷 + 内容包目录校验 + 时间窗/等级过滤。
+    ///
+    /// 不下发：目录外 goodId（月卡 goodId 由内容包根字段 `ShopMonthlySubGoodId` 单独放行）、
+    /// 已过期组/商品、未达 `playerLevel` 的等级包。周期组对象始终补齐（客户端
+    /// `PeriodicityGroup` 不能为 null）；自选/条件组官方恒空。
+    pub fn gp_list(
+        &self,
+        package: Option<&Package>,
+        state: &mut PlayerState,
+        now: i64,
+    ) -> Value {
+        let mut out = self.gp.clone();
+        if !out.is_object() {
+            out = json!({});
+        }
+        ensure_gp_group(&mut out, "weeklyGroup");
+        ensure_gp_group(&mut out, "monthlyGroup");
+        for (group_key, sub) in [("weeklyGroup", "weekly"), ("monthlyGroup", "monthly")] {
+            let group_id = out
+                .get(group_key)
+                .and_then(|group| group.get("groupId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let group_open = out
+                .get(group_key)
+                .is_some_and(|group| gp_window_open(group, now));
+            let mut kept: Vec<(String, Value)> = Vec::new();
+            if group_open {
+                if let Some(packages) = out
+                    .get(group_key)
+                    .and_then(|group| group.get("packages"))
+                    .and_then(Value::as_object)
+                {
+                    for (good_id, pack) in packages {
+                        if !self.gp_pack_sellable(package, state, now, good_id, pack, sub) {
+                            continue;
+                        }
+                        if let Some(pack_group) = pack.get("groupId").and_then(Value::as_str) {
+                            if !group_id.is_empty() && pack_group != group_id {
+                                continue;
+                            }
+                        }
+                        kept.push((good_id.clone(), pack.clone()));
+                    }
+                }
+            }
+            let mut packages = Map::new();
+            for (good_id, pack) in kept {
+                packages.insert(good_id, pack);
+            }
+            if let Some(group) = out.get_mut(group_key).and_then(Value::as_object_mut) {
+                group.insert("packages".to_string(), Value::Object(packages));
+            }
+        }
+        for key in ["monthlySub", "levelGP", "oneTimeGP"] {
+            let sub = match key {
+                "monthlySub" => "monthlySub",
+                "levelGP" => "level",
+                _ => "oneTime",
+            };
+            let mut retained: Vec<Value> = Vec::new();
+            if let Some(packages) = out.get(key).and_then(Value::as_array) {
+                for pack in packages {
+                    let good_id = pack
+                        .get("goodId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if self.gp_pack_sellable(package, state, now, good_id, pack, sub) {
+                        retained.push(pack.clone());
+                    }
+                }
+            }
+            set_field(&mut out, key, Value::Array(retained));
+        }
+        set_field(&mut out, "chooseGroup", json!([]));
+        set_field(&mut out, "condtionTriggerGroup", json!([]));
+        set_field(&mut out, "conditionChooseGroup", json!([]));
+        out
+    }
+
+    /// GP 礼包是否可下发/可购买（列表与购买共用，保证两侧口径一致）。
+    ///
+    /// `sub` 是存档分档键（weekly/monthly/monthlySub/level/oneTime/choose）：周期组还要过组窗口；
+    /// 等级包按存档 `status.level`；月卡要求 goodId 等于内容包根字段（它不在 ShopGPDataDict）。
+    pub fn gp_pack_sellable(
+        &self,
+        package: Option<&Package>,
+        state: &mut PlayerState,
+        now: i64,
+        good_id: &str,
+        pack: &Value,
+        sub: &str,
+    ) -> bool {
+        if !gp_good_known(package, good_id) {
+            return false;
+        }
+        if matches!(sub, "weekly" | "monthly") {
+            let group_key = if sub == "weekly" {
+                "weeklyGroup"
+            } else {
+                "monthlyGroup"
+            };
+            let Some(group) = self.gp.get(group_key) else {
+                return false;
+            };
+            if !gp_window_open(group, now) {
+                return false;
+            }
+        }
+        if !gp_window_open(pack, now) {
+            return false;
+        }
+        match sub {
+            // 月卡购买链路是支付回调写 status.monthlySubscription*，私服未实现订阅账本：
+            // 只下发不售卖（见 tmp/s161/NOTES.md §3）。
+            "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
+            "level" => {
+                let player_level = state.get_i64(&["status", "level"]).unwrap_or(0);
+                let required = pack.get("playerLevel").and_then(value_i64).unwrap_or(0);
+                required <= player_level
+            }
+            _ => true,
         }
     }
 
@@ -465,6 +594,165 @@ fn retain_open_goods(value: &mut Value, now: i64) {
         return;
     };
     goods.retain(|good| good_window_open(good, now));
+}
+
+/// 补齐 GP 周期组对象（客户端 `PeriodicityGroup` 不能为 null；缺字段按无期限/空包处理）。
+fn ensure_gp_group(value: &mut Value, key: &str) {
+    let missing = !value
+        .as_object()
+        .is_some_and(|map| map.get(key).is_some_and(Value::is_object));
+    if missing {
+        set_field(
+            value,
+            key,
+            json!({ "groupId": "", "startDateTime": -1, "endDateTime": -1, "packages": {} }),
+        );
+        return;
+    }
+    if let Some(group) = value.get_mut(key).and_then(Value::as_object_mut) {
+        group
+            .entry("groupId".to_string())
+            .or_insert_with(|| json!(""));
+        group
+            .entry("startDateTime".to_string())
+            .or_insert_with(|| json!(-1));
+        group
+            .entry("endDateTime".to_string())
+            .or_insert_with(|| json!(-1));
+        if !group.get("packages").is_some_and(Value::is_object) {
+            group.insert("packages".to_string(), json!({}));
+        }
+    }
+}
+
+/// GP 对象时间窗：官方载荷用 `startDateTime/endDateTime`（-1/0 表示无期限）。
+fn gp_window_open(value: &Value, now: i64) -> bool {
+    if let Some(start) = value.get("startDateTime").and_then(value_i64) {
+        if start > 0 && now < start {
+            return false;
+        }
+    }
+    if let Some(end) = value.get("endDateTime").and_then(value_i64) {
+        if end > 0 && now > end {
+            return false;
+        }
+    }
+    true
+}
+
+/// GP 目录校验：goodId 必须在内容包 `ShopGPDataDict`；月卡 goodId 由根字段单独指定。
+///
+/// 内容包未加载时无法校验（纯静态降级/单测），保持旧行为放行。
+fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
+    let Some(package) = package else {
+        return true;
+    };
+    if good_id.is_empty() {
+        return false;
+    }
+    if package
+        .record(SHOP_TABLE, SHOP_GP_CONTAINER, good_id)
+        .is_some()
+    {
+        return true;
+    }
+    monthly_sub_good_id(Some(package)).is_some_and(|known| known == good_id)
+}
+
+/// 内容包根字段 `ShopMonthlySubGoodId`（月卡 goodId 的唯一权威来源）。
+fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
+    let package = package?;
+    let root = package.root_record(SHOP_TABLE, SHOP_CLIENT_CLASS)?;
+    let id = root.str("ShopMonthlySubGoodId")?;
+    if id.is_empty() {
+        return None;
+    }
+    Some(id.to_string())
+}
+
+/// GP 周期组轮转（切片 161）：官方 pdd 实证——周/月组 id 变化时改写
+/// `shop.GP.<sub>` 为 `{curGroupId: 新组, info: []}`（清掉上一期限购账本）。
+///
+/// 幂等：同组重复调用不改状态；返回是否发生轮转（调用方据此写 WAL，崩溃重放按同一
+/// 载荷/时戳重算）。组窗口未开放时不轮转（fail-closed，避免把有效期内的账本改成过期组）。
+pub fn refresh_gp_shop(
+    state: &mut PlayerState,
+    tables: &ShopTables,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let mut changed = false;
+    for (group_key, sub) in [("weeklyGroup", "weekly"), ("monthlyGroup", "monthly")] {
+        let Some(group) = tables.gp.get(group_key) else {
+            continue;
+        };
+        let Some(group_id) = group.get("groupId").and_then(Value::as_str) else {
+            continue;
+        };
+        if group_id.is_empty() || !gp_window_open(group, now) {
+            continue;
+        }
+        let current = state
+            .get_str(&["shop", "GP", sub, "curGroupId"])
+            .unwrap_or_default();
+        if current == group_id {
+            continue;
+        }
+        state.set_value(
+            &["shop", "GP", sub],
+            json!({ "curGroupId": group_id, "info": [] }),
+        )?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// 资质凭证区（LS）期次轮转（切片 164）：官服 getLowGoodList 的 playerDataDelta 实证——
+/// 服务端按当前期次改写 `shop.LS={curShopId,curGroupId,info:[],lggCostTotal:0}`。
+///
+/// 期次 id 从载荷 `groups[0]` 推导（`lggShdShopnumber91_Group_1` ⇒ shopId
+/// `lggShdShopnumber91`）；shopEndTime 已过则不轮转（fail-closed，避免把存档改成过期期次）。
+/// 幂等：期次/分组一致时不写状态；返回是否发生轮转（调用方据此写 WAL）。
+pub fn refresh_ls_shop(
+    state: &mut PlayerState,
+    tables: &ShopTables,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let Some(low) = tables.low.as_object() else {
+        return Ok(false);
+    };
+    let Some(group_id) = low
+        .get("groups")
+        .and_then(Value::as_array)
+        .and_then(|groups| groups.first())
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(false);
+    };
+    let Some((shop_id, _)) = group_id.split_once("_Group_") else {
+        return Ok(false);
+    };
+    if shop_id.is_empty() {
+        return Ok(false);
+    }
+    let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
+    if end > 0 && now > end {
+        return Ok(false);
+    }
+    let cur_shop = state
+        .get_str(&["shop", "LS", "curShopId"])
+        .unwrap_or_default();
+    let cur_group = state
+        .get_str(&["shop", "LS", "curGroupId"])
+        .unwrap_or_default();
+    if cur_shop == shop_id && cur_group == group_id {
+        return Ok(false);
+    }
+    state.set_value(&["shop", "LS", "curShopId"], json!(shop_id))?;
+    state.set_value(&["shop", "LS", "curGroupId"], json!(group_id))?;
+    state.set_value(&["shop", "LS", "info"], json!([]))?;
+    state.set_value(&["shop", "LS", "lggCostTotal"], json!(0))?;
+    Ok(true)
 }
 
 /// REP：`availCount` 抬到已购数量，避免客户端 `RemainCount = availCount - 已购` 为负。

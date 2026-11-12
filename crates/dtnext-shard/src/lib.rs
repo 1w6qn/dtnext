@@ -111,7 +111,7 @@ use persist::{
     OP_SHOP_BUY_CASH_GOOD, OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_SKIN_GOOD,
     OP_SHOP_BUY_GACHA_SKIN_GOOD, OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_DECOMPOSE_POTENTIAL,
     OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
-    OP_SHOP_REFRESH_MONTHLY,
+    OP_SHOP_REFRESH_MONTHLY, OP_SHOP_REFRESH_GP,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -7089,6 +7089,25 @@ impl ShardWorker {
                 Err(err) => tracing::warn!(uid, error = %err, "refresh monthly shop on list failed"),
             }
         }
+        // 切片 161：GP 周/月组轮转（官方 playerDataDelta 实证：组 id 变化时改写
+        // shop.GP.{weekly,monthly} 为 {curGroupId,info:[]}）。与凭证区月度轮转同一模式：
+        // 列表端点推进 + 写 WAL，崩溃后按记录时戳重放（幂等）。
+        // 切片 164：LS 期次轮转（官服 getLowGoodList 的 playerDataDelta 实证：
+        // 期次变更时改写 shop.LS={curShopId,curGroupId,info:[],lggCostTotal:0}）。
+        let mut ls_rotated = false;
+        if kind == dtnext_rules::ShopListKind::Low {
+            match dtnext_rules::refresh_ls_shop(&mut player.player, &tables, now) {
+                Ok(changed) => ls_rotated = changed,
+                Err(err) => tracing::warn!(uid, error = %err, "refresh ls shop on list failed"),
+            }
+        }
+        let mut gp_rotated = false;
+        if kind == dtnext_rules::ShopListKind::Gp {
+            match dtnext_rules::refresh_gp_shop(&mut player.player, &tables, now) {
+                Ok(changed) => gp_rotated = changed,
+                Err(err) => tracing::warn!(uid, error = %err, "refresh gp shop on list failed"),
+            }
+        }
         // charIdList 目前不参与过滤（参考实现同样忽略，见 docs/research/shop-read-spec.md R5）。
         let _ = &char_id_list;
         let body = tables.list_body(
@@ -7104,10 +7123,16 @@ impl ShardWorker {
             .map(|list| list.len())
             .sum::<usize>();
         let part = player.take_delta_part();
-        if shop_rotated {
+        if shop_rotated || ls_rotated {
             // 轮转已落到内存，补一条 WAL：崩溃后按同一基线+ts 重放，保证轮转与后续购买
             // 记录按原顺序生效（重放幂等）。player 借用已随 take_delta_part 结束。
-            self.log_record(now, uid, OP_SHOP_REFRESH_MONTHLY, &[]);
+            // payload 带 ls 标志区分「LS 期次轮转」与「凭证区月度轮转」（切片 164）。
+            let payload = serde_json::to_vec(&serde_json::json!({ "ls": ls_rotated }))
+                .unwrap_or_default();
+            self.log_record(now, uid, OP_SHOP_REFRESH_MONTHLY, &payload);
+        }
+        if gp_rotated {
+            self.log_record(now, uid, OP_SHOP_REFRESH_GP, &[]);
         }
         tracing::info!(?kind, item_count, "shop list");
         let bytes = Self::depot_merged_body(body, &part)?;
@@ -7207,6 +7232,24 @@ impl ShardWorker {
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
         let gacha = self.gacha.clone();
+        // 切片 164：LS 购买前先做期次轮转并单独写 WAL（重放时先重放轮转记录、
+        // 再重放购买记录，二者顺序一致；规则层内部再调一次为幂等空操作）。
+        let ls_rotated = if list_kind == dtnext_rules::ShopListKind::Low {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            match dtnext_rules::refresh_ls_shop(&mut player.player, &tables, now) {
+                Ok(changed) => changed,
+                Err(err) => {
+                    tracing::warn!(uid, error = %err, "refresh ls shop on buy failed");
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        if ls_rotated {
+            let payload = serde_json::to_vec(&serde_json::json!({ "ls": true })).unwrap_or_default();
+            self.log_record(now, uid, OP_SHOP_REFRESH_MONTHLY, &payload);
+        }
         let outcome = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::buy_store_good(
@@ -11573,6 +11616,36 @@ fn apply_record(
                     error = %err,
                     "replay refresh monthly shop failed"
                 );
+            }
+            // 切片 164：同一记录可携带 LS 期次轮转（payload.ls=true）。
+            let ls_rotated = record_payload(record)
+                .and_then(|payload| payload.get("ls").and_then(serde_json::Value::as_bool))
+                .unwrap_or(false);
+            if ls_rotated {
+                if let Some(shop) = shop {
+                    if let Err(err) = dtnext_rules::refresh_ls_shop(state, shop, record.ts) {
+                        tracing::warn!(
+                            seq = record.seq,
+                            uid = %record.uid,
+                            error = %err,
+                            "replay refresh ls shop failed"
+                        );
+                    }
+                }
+            }
+        }
+        OP_SHOP_REFRESH_GP => {
+            // 列表端点触发的 GP 周/月组轮转：重放按同一官方载荷（内容包外置
+            // GPGoodList.json）与记录时戳重算，幂等（组 id 未变时不写状态）。
+            if let Some(shop) = shop {
+                if let Err(err) = dtnext_rules::refresh_gp_shop(state, shop, record.ts) {
+                    tracing::warn!(
+                        seq = record.seq,
+                        uid = %record.uid,
+                        error = %err,
+                        "replay refresh gp shop failed"
+                    );
+                }
             }
         }
         OP_SHOP_BUY_LOW_GOOD
