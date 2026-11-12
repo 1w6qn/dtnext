@@ -1,0 +1,1460 @@
+//! 集成战略 V2（/rlv2/*）开局链：createGame / giveUpGame / chooseInitialRelic /
+//! chooseInitialRecruitSet（切片 172）。
+//!
+//! 证据优先级（本文件所有取舍都按这个顺序）：
+//! 1. 官服抓包 D:/develop/DoctorateTs/reference/tmp/rlv2_*.json：线上键名与形状以抓包为准；
+//! 2. 2.7.71 真实存档 D:/develop/DoctorateTs/data/user/databases/1.json 的 rlv2 分区：
+//!    NONE 空态与 outer 各节形状以存档为准（抓包比存档老一版，缺 hpShowState/expeditionDetails）；
+//! 3. 参考实现 D:/develop/DoctorateTs/app/game/modules/roguelike（game-init.ts / events.ts /
+//!    status.ts / inventory.ts / modules/*.ts）与 docs/research/rlv2-slice1-behavior.md；
+//! 4. 内容包 roguelike_topic_table 是主题数值的唯一权威来源：Init 行、BandRef、RecruitGrps /
+//!    RecruitTickets、Modules.ModuleConsts 一律现读，禁止写死主题常量
+//!    （参考实现的 band_length 常量已被内容包证明过时，见 tmp/rlv2/slice1-data.md 第 4.1 节）。
+//!
+//! 切片 172 只落「开局前四步」。finishEvent 需要按主题生成 zone1 地图（官方按主题 adapter
+//! 排布节点，抓包与参考实现在 map.zones 键上还有 1000+ 与层号的分歧），留待切片 173；
+//! 本模块产出的 current 形状即为切片 173 的起点。
+//!
+//! 已知偏差（都在这里一次说清，别在别处再猜）：
+//! - 不叠加科技树 outbuff / 难度灯火：property 只用 Init 行原值（官服抓包 hp7/capacity7/gold21
+//!   与 san70、dice count 3 都是 veteran 账号的科技树+难度结果），本实现给基础值 san100、
+//!   dice 数由 DicePredefines 决定。
+//! - 生成随机（SUPPORT 选项、随机招募组、band 变体）用 now+theme+select 的确定性种子，
+//!   WAL 重放同一个 now 复算一致，随机结果不进 payload。
+//! - monthTeam / challenge / activity 等「玩到才出现」的 outer 节不预建（官方存档里
+//!   rogue_5/rogue_6 也确实没有 monthTeam）。
+
+use dtnext_data::{Package, Record};
+use dtnext_state::PlayerState;
+use serde_json::{json, Map, Value};
+
+use crate::workshop_synth::{SeededRng, WorkshopRng};
+use crate::RuleError;
+
+const RLV2_TABLE: &str = "roguelike_topic_table";
+const RLV2_DETAILS: &str = "Details";
+const RLV2_MODULES: &str = "Modules";
+/// 傀影与猩红孤钻的结局键不带主题数字（ro_ending_1），其余主题 ro<N>_ending_1。
+const ROGUE1_ENDING: &str = "ro_ending_1";
+
+/// createGame 请求（契约 RoguelikeTopicCreateGameRequest）。
+pub struct CreateGameArgs {
+    pub theme: String,
+    pub mode: String,
+    pub mode_grade: i64,
+    pub predefined_id: Option<String>,
+    pub activity_id: Option<String>,
+}
+
+/// 放弃对局的结果：无对局时官方回 200 result=1（不是 400）。
+pub enum GiveUpOutcome {
+    Cleared,
+    NoRun,
+}
+
+/// 内容包 Relics 条目里的一个 buff：Key 是效果名，Blackboard 是键值对表。
+struct RelicBuff {
+    key: String,
+    entries: Vec<(String, Option<f64>, Option<String>)>,
+}
+
+impl RelicBuff {
+    fn num(&self, key: &str) -> Option<f64> {
+        self.entries
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .and_then(|(_, num, _)| *num)
+    }
+
+    fn text(&self, key: &str) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .and_then(|(_, _, text)| text.clone())
+    }
+}
+
+/// 内容包里 band 升级组的一行（BandRef）。
+#[derive(Clone)]
+struct BandRefRow {
+    band_level: i64,
+    normal_band_id: String,
+}
+
+/// createGame：整体覆盖 current 八节，随后生成开局 pending 事件链；返回 pushMessage 列表。
+pub fn create_game(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    args: &CreateGameArgs,
+) -> Result<Vec<Value>, RuleError> {
+    let theme = args.theme.as_str();
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let requested_mode = normalize_mode_name(args.mode.as_str())
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
+    // CHALLENGE（深入探索）只有该主题登记了专属 init 行时才保留模式；否则归一为 NORMAL
+    // （参考实现 game-init.ts 同口径：rogue_6 没有 CHALLENGE 行）。
+    let mut mode = requested_mode;
+    if mode == "CHALLENGE"
+        && find_init_row(
+            &detail,
+            mode,
+            args.mode_grade,
+            args.predefined_id.as_deref(),
+        )
+        .is_none()
+    {
+        mode = "NORMAL";
+    }
+    let Some(init) = find_init_row(&detail, mode, args.mode_grade, args.predefined_id.as_deref())
+    else {
+        return Err(RuleError::bad_request(format!(
+            "未知集成战略难度：{}/{}",
+            args.mode, args.mode_grade
+        )));
+    };
+    // property.level/exp 官方 create 不重置（跨局沿用），覆盖前先取旧值。
+    let previous = state.get(&["rlv2", "current", "player", "property"]);
+    ensure_outer_theme(state, pkg, theme, &detail, &init)?;
+
+    // 官方 createGame 会把 outer.record.last 刷成本次开局时间（抓包 outer 的 record 就是
+    // 唯一的「必带」节之一）。
+    state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
+    let record = state
+        .get(&["rlv2", "outer", theme, "record"])
+        .unwrap_or(Value::Null);
+    let support = has_reached_zone3(&record);
+    let legacy: Vec<String> = record
+        .get("legacy")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let gift_items = init_gift_items(pkg, theme, &legacy);
+
+    let mut total_step = 3i64;
+    if !gift_items.is_empty() {
+        total_step += 1;
+    }
+    if support {
+        total_step += 1;
+    }
+    let mut pending: Vec<Value> = Vec::new();
+    let mut step = 1i64;
+    pending.push(pending_event(
+        "GAME_INIT_RELIC",
+        step,
+        json!({
+            "initRelic": {
+                "step": [step, total_step],
+                "items": init_relic_items(state, theme, &detail, &init),
+            }
+        }),
+    ));
+    step += 1;
+    if !gift_items.is_empty() {
+        pending.push(pending_event(
+            "GAME_INIT_GIFT",
+            step,
+            json!({ "initGift": { "step": [step, total_step], "items": gift_items } }),
+        ));
+        step += 1;
+    }
+    if support {
+        pending.push(pending_event(
+            "GAME_INIT_SUPPORT",
+            step,
+            json!({
+                "initSupport": {
+                    "step": [step, total_step],
+                    "scene": {
+                        "id": startbuff_scene(theme),
+                        "choices": startbuff_choices(pkg, theme, &detail, now),
+                    }
+                }
+            }),
+        ));
+        step += 1;
+    }
+    pending.push(pending_event(
+        "GAME_INIT_RECRUIT_SET",
+        step,
+        json!({
+            "initRecruitSet": {
+                "step": [step, total_step],
+                "option": vec_strings(&init, "InitialRecruitGroup"),
+            }
+        }),
+    ));
+    step += 1;
+    pending.push(pending_event(
+        "GAME_INIT_RECRUIT",
+        step,
+        json!({
+            "initRecruit": {
+                "step": [step, total_step],
+                "tickets": [],
+                "showChar": [],
+                "team": null,
+            }
+        }),
+    ));
+
+    let player = json!({
+        "state": "INIT",
+        "property": init_property(&init, previous.as_ref()),
+        "cursor": { "zone": 0, "position": null },
+        "trace": [],
+        "pending": pending,
+        "status": { "bankPut": 0 },
+        "toEnding": default_ending(theme),
+        "chgEnding": false,
+        "hpShowState": "NORMAL",
+    });
+
+    let mut game = Map::new();
+    game.insert("mode".into(), json!(mode));
+    game.insert(
+        "predefined".into(),
+        match args.predefined_id.as_deref() {
+            Some(id) if !id.is_empty() => json!(id),
+            _ => Value::Null,
+        },
+    );
+    game.insert("theme".into(), json!(theme));
+    // 官方抓包 outer 只有 support（该账号 legacy 为空）；legacy 非空才写，避免伪造历史。
+    let outer_game = if legacy.is_empty() {
+        json!({ "support": support })
+    } else {
+        json!({ "support": support, "legacy": legacy })
+    };
+    game.insert("outer".into(), outer_game);
+    game.insert("start".into(), json!(now));
+    game.insert("modeGrade".into(), json!(args.mode_grade));
+    game.insert(
+        "equivalentGrade".into(),
+        json!(equivalent_grade(&detail, mode, args.mode_grade)),
+    );
+    if let Some(activity) = args.activity_id.as_deref().filter(|a| !a.is_empty()) {
+        game.insert("activity".into(), json!(activity));
+    }
+
+    let current = json!({
+        "player": player,
+        "map": { "zones": {} },
+        "troop": {
+            "chars": {},
+            "expedition": [],
+            "expeditionDetails": {},
+            "expeditionReturn": null,
+            "hasExpeditionReturn": false,
+        },
+        "inventory": {
+            "relic": {},
+            "recruit": {},
+            "trap": null,
+            "consumable": {},
+            "exploreTool": {},
+        },
+        "game": Value::Object(game),
+        "buff": { "tmpHP": 0, "capsule": null, "squadBuff": [] },
+        "record": { "brief": null },
+        "module": module_state(
+            pkg,
+            theme,
+            mode,
+            args.mode_grade,
+            args.predefined_id.as_deref(),
+        ),
+    });
+    state.set_value(&["rlv2", "current"], current)?;
+
+    // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
+    let mut pushes = Vec::new();
+    // 黑流树海（rogue_6）createGame 官方必带 rlv2ScrapLimit（参考实现 game-init.ts 同口径）。
+    if theme == "rogue_6" {
+        pushes.push(json!({ "path": "rlv2ScrapLimit", "payload": {} }));
+    }
+    Ok(pushes)
+}
+
+/// 选择开局分队（GAME_INIT_RELIC 事件）。无 pending / 非法 select 时静默 no-op
+/// （官方：chooseInitialRelic 非法 select 不报错）。
+pub fn choose_initial_relic(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    select: &str,
+) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(event_index) = pending
+        .iter()
+        .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RELIC"))
+    else {
+        return Ok(());
+    };
+    let Some(relic) = pending[event_index]
+        .get("content")
+        .and_then(|c| c.get("initRelic"))
+        .and_then(|c| c.get("items"))
+        .and_then(|items| items.get(select))
+    else {
+        return Ok(());
+    };
+    let relic_id = relic
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if relic_id.is_empty() {
+        return Ok(());
+    }
+    let count = relic.get("count").and_then(Value::as_i64).unwrap_or(1);
+    // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
+    let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, select);
+
+    let mut inventory = state
+        .get(&["rlv2", "current", "inventory"])
+        .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
+    let mut relic_map = inventory
+        .get("relic")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let index = next_slot_index(relic_map.keys(), "r_", 0);
+    relic_map.insert(
+        index.clone(),
+        json!({ "index": index, "id": granted_id, "count": count, "ts": now }),
+    );
+    if let Some(obj) = inventory.as_object_mut() {
+        obj.insert("relic".into(), Value::Object(relic_map));
+    }
+
+    // 分队效果里能直接落 current 的三类：set_dice / level_limitation_up / immediate_reward。
+    // recruit_cost、upgrade_cost、battle_extra_reward 等属对局内 buff 注册表（切片 173+）。
+    let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
+    let mut module = state
+        .get(&["rlv2", "current", "module"])
+        .unwrap_or_else(|| json!({}));
+    if let Some(buffs) = relic_buffs(pkg, &theme, &granted_id) {
+        for buff in buffs {
+            match buff.key.as_str() {
+                "set_dice" => {
+                    if let Some(id) = buff.text("id") {
+                        let mut dice = module
+                            .get("dice")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        dice.insert("id".into(), json!(id));
+                        if !dice.contains_key("count") {
+                            dice.insert("count".into(), json!(1));
+                        }
+                        if let Some(obj) = module.as_object_mut() {
+                            obj.insert("dice".into(), Value::Object(dice));
+                        }
+                    }
+                }
+                "level_limitation_up" => {
+                    // 内容包 blackboard 键是 up（不是 delta）。
+                    let up = buff.num("up").unwrap_or(0.0) as i64;
+                    let cur = property
+                        .get("maxLevel")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(10);
+                    if let Some(obj) = property.as_object_mut() {
+                        obj.insert("maxLevel".into(), json!(cur + up));
+                    }
+                }
+                "immediate_reward" => {
+                    let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
+                        continue;
+                    };
+                    apply_resource_gain(&mut property, &id, amount as i64);
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(obj) = player.as_object_mut() {
+        obj.insert("property".into(), property);
+        let rest: Vec<Value> = pending
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != event_index)
+            .map(|(_, e)| e.clone())
+            .collect();
+        obj.insert("pending".into(), Value::Array(rest));
+    }
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    state.set_value(&["rlv2", "current", "module"], module)?;
+    Ok(())
+}
+
+/// 选择开局招募组合（GAME_INIT_RECRUIT_SET）→ 发 3 张职业招募券。
+///
+/// 官方顺序：先校验有对局（无局 400 RLV2_NO_ACTIVE_GAME），再判断 RECRUIT pending 不存在
+/// 或 tickets 非空时幂等返回；成功时删除 RECRUIT_SET 事件、按 select 发券，
+/// 最后把券 index 写回 GAME_INIT_RECRUIT 的 tickets。
+pub fn choose_initial_recruit_set(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    select: &str,
+) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(game_mode) = state
+        .get(&["rlv2", "current", "game", "mode"])
+        .and_then(|v| v.as_str().map(str::to_string))
+    else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(recruit_index) = pending
+        .iter()
+        .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RECRUIT"))
+    else {
+        return Ok(());
+    };
+    let tickets_empty = pending[recruit_index]
+        .get("content")
+        .and_then(|c| c.get("initRecruit"))
+        .and_then(|c| c.get("tickets"))
+        .and_then(Value::as_array)
+        .map(|t| t.is_empty())
+        .unwrap_or(false);
+    if !tickets_empty {
+        return Ok(());
+    }
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let picked = pick_recruit_tickets(pkg, &theme, &detail, select, &game_mode, now);
+
+    let mut inventory = state
+        .get(&["rlv2", "current", "inventory"])
+        .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
+    let mut recruit_map = inventory
+        .get("recruit")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut tickets = Vec::new();
+    for ticket in &picked {
+        let index = next_slot_index(recruit_map.keys(), "t_", 1);
+        recruit_map.insert(
+            index.clone(),
+            json!({
+                "index": index,
+                "id": ticket,
+                "state": 0,
+                "list": [],
+                "result": null,
+                "ts": now,
+                "from": "initial",
+                "mustExtra": 0,
+                "needAssist": true,
+            }),
+        );
+        tickets.push(json!(index));
+    }
+    if let Some(obj) = inventory.as_object_mut() {
+        obj.insert("recruit".into(), Value::Object(recruit_map));
+    }
+
+    if let Some(obj) = player.as_object_mut() {
+        let mut rest: Vec<Value> = Vec::new();
+        for (i, e) in pending.iter().enumerate() {
+            if i == recruit_index {
+                let mut event = e.clone();
+                if let Some(init) = event
+                    .get_mut("content")
+                    .and_then(|c| c.get_mut("initRecruit"))
+                    .and_then(Value::as_object_mut)
+                {
+                    init.insert("tickets".into(), Value::Array(tickets.clone()));
+                }
+                rest.push(event);
+            } else if e.get("type").and_then(Value::as_str) != Some("GAME_INIT_RECRUIT_SET") {
+                rest.push(e.clone());
+            }
+        }
+        obj.insert("pending".into(), Value::Array(rest));
+    }
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    Ok(())
+}
+
+/// 放弃当前对局。
+///
+/// 官方有两种响应形状（同一天的抓包）：对局中放弃 = 结算 pending（GAME_SETTLE +
+/// state=PENDING，17KB）；僵尸态放弃 = current 八节置 null（474B）。切片 172 只做后者的
+/// 清空语义（finishEvent/gameSettle 都还没实现，无法生成结算摘要）；结算页随 gameSettle
+/// 切片补，届时本函数改为写 current.record={brief,record} + GAME_SETTLE pending。
+pub fn give_up_game(state: &mut PlayerState) -> Result<GiveUpOutcome, RuleError> {
+    let has_run = current_theme(state).is_some();
+    if !has_run {
+        return Ok(GiveUpOutcome::NoRun);
+    }
+    let cleared = json!({
+        "player": null,
+        "record": null,
+        "map": null,
+        "troop": null,
+        "inventory": null,
+        "game": null,
+        "buff": null,
+        "module": null,
+    });
+    state.set_value(&["rlv2", "current"], cleared)?;
+    Ok(GiveUpOutcome::Cleared)
+}
+
+// ---------------------------------------------------------------------------
+// 内容包读取
+// ---------------------------------------------------------------------------
+
+/// 把请求里的 mode 归一为内容包的 ModeId 枚举名。接受枚举名，也接受数字字符串。
+fn normalize_mode_name(mode: &str) -> Option<&'static str> {
+    match mode.trim().to_ascii_uppercase().as_str() {
+        "EASY" | "1" => Some("EASY"),
+        "NORMAL" | "2" => Some("NORMAL"),
+        "MONTH_TEAM" | "5" => Some("MONTH_TEAM"),
+        "CHALLENGE" | "6" => Some("CHALLENGE"),
+        _ => None,
+    }
+}
+
+/// ModeId 数值（schema enum Torappu.RoguelikeTopicMode：EASY=1/NORMAL=2/HARD=3/NORML_END=4/
+/// MONTH_TEAM=5/CHALLENGE=6；Init 表里实际只出现 1/2/5/6）。
+fn mode_id(mode: &str) -> i64 {
+    match mode {
+        "EASY" => 1,
+        "NORMAL" => 2,
+        "MONTH_TEAM" => 5,
+        "CHALLENGE" => 6,
+        _ => 2,
+    }
+}
+
+/// 按 (ModeId, ModeGrade, PredefinedId) 三元组选 Init 行。
+///
+/// - NORMAL/EASY：ModeGrade 精确匹配，null 是独立的一行（按 0 比较，与参考实现一致）；
+/// - MONTH_TEAM/CHALLENGE：ModeGrade 为 null，按 PredefinedId 匹配（month_team_N /
+///   rogue_N_challenge_NN）。
+fn find_init_row<'a>(
+    detail: &Record<'a>,
+    mode: &str,
+    mode_grade: i64,
+    predefined: Option<&str>,
+) -> Option<Record<'a>> {
+    let init = detail.list("Init")?;
+    let want_id = mode_id(mode);
+    let predefined = predefined.unwrap_or("");
+    for i in 0..init.len() {
+        let Some(row) = init.table(i) else { continue };
+        if row.i64("ModeId") != Some(want_id) {
+            continue;
+        }
+        let row_grade = row.i64("ModeGrade").unwrap_or(0);
+        let row_predefined = row.str("PredefinedId").unwrap_or("");
+        let matched = if want_id == 2 || want_id == 1 {
+            row_grade == mode_grade
+        } else {
+            row_predefined == predefined
+        };
+        if matched {
+            return Some(row);
+        }
+    }
+    None
+}
+
+/// 读 record 里的 vec:string 字段（缺失返回空）。
+fn vec_strings(record: &Record<'_>, field: &str) -> Vec<String> {
+    let Some(list) = record.list(field) else {
+        return Vec::new();
+    };
+    (0..list.len())
+        .filter_map(|i| list.str(i).map(str::to_string))
+        .collect()
+}
+
+/// 开局 property。hp.current/max 取 InitialHp/InitialMaxHp（MaxHp 为 null 时回退 Hp，
+/// rogue_1 全表如此）；level/exp 不重置（官方 create 沿用上一局）。
+fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Value {
+    let hp = init.i64("InitialHp").unwrap_or(0);
+    let max_hp = init.i64("InitialMaxHp").unwrap_or(hp);
+    let gold = init.i64("InitialGold").unwrap_or(0);
+    // InitialPopulation 在 MONTH_TEAM/CHALLENGE 行可为 null；回退到普通难度默认 6（推断）。
+    let population = init.i64("InitialPopulation").unwrap_or(6);
+    let capacity = init.i64("InitialSquadCapacity").unwrap_or(6);
+    let shield = init.i64("InitialShield").unwrap_or(0);
+    let level = previous
+        .and_then(|p| p.get("level"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let exp = previous
+        .and_then(|p| p.get("exp"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    json!({
+        "exp": exp,
+        "level": level,
+        "maxLevel": 10,
+        "hp": { "current": hp, "max": max_hp },
+        "gold": gold,
+        "shield": shield,
+        "capacity": capacity,
+        "population": { "cost": 0, "max": population },
+        "conPerfectBattle": 0,
+    })
+}
+
+/// 结局键：rogue_1 是 ro_ending_1，其余 ro<N>_ending_1。
+fn default_ending(theme: &str) -> String {
+    let num = theme.strip_prefix("rogue_").unwrap_or("1");
+    let num: i64 = num.parse().unwrap_or(1);
+    if num <= 1 {
+        ROGUE1_ENDING.to_string()
+    } else {
+        format!("ro{num}_ending_1")
+    }
+}
+
+/// 等价难度：Difficulties 里 ModeDifficulty 与 Grade 都对得上的行的 EquivalentGrade，
+/// 缺失时退回请求难度（普通难度 grade 15 的官服抓包 equivalentGrade=15）。
+fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {
+    let Some(rows) = detail.list("Difficulties") else {
+        return mode_grade;
+    };
+    let want = mode_id(mode);
+    for i in 0..rows.len() {
+        let Some(row) = rows.table(i) else { continue };
+        if row.i64("ModeDifficulty") != Some(want) {
+            continue;
+        }
+        if row.i64("Grade").unwrap_or(0) != mode_grade {
+            continue;
+        }
+        return row.i64("EquivalentGrade").unwrap_or(mode_grade);
+    }
+    mode_grade
+}
+
+/// 是否到达过第 3 层（决定 outer.support：官方 createGame 的归航信标支持开关）。
+///
+/// 参考实现按 stageCnt 键匹配 ro<N>_[ne]_[23]_ / ro<N>_(b|c)_[23]；这里手写同样的判断，
+/// 不引入正则依赖。
+fn has_reached_zone3(record: &Value) -> bool {
+    let Some(stage_cnt) = record.get("stageCnt").and_then(Value::as_object) else {
+        return false;
+    };
+    stage_cnt.keys().any(|key| {
+        let Some((head, tail)) = key.split_once('_') else {
+            return false;
+        };
+        if !head.starts_with("ro") || !head[2..].chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        let mut parts = tail.split('_');
+        let Some(kind) = parts.next() else { return false };
+        let Some(num) = parts.next().and_then(|n| n.parse::<i64>().ok()) else {
+            return false;
+        };
+        match kind {
+            // ro<N>_n_2_5 / ro<N>_e_3_1：层号之后还有节点号。
+            "n" | "e" => num >= 2 && parts.next().is_some(),
+            // ro<N>_b_3 / ro<N>_c_2：节点号就是层号。
+            "b" | "c" => num >= 2,
+            _ => false,
+        }
+    })
+}
+
+/// 建立/补齐 outer.<theme> 的节。只补缺失键，已有值一律不动（真实档历史不能覆盖）。
+///
+/// 形状以 2.7.71 真实存档为准：collect 12 个字典、bank/bp/buff/mission 的 NONE 初值、
+/// record 的 last/stageCnt/bandCnt（rogue_3..6 另有 bandGrade）。monthTeam/challenge/
+/// activity 不预建（存档里 rogue_5/rogue_6 也没有 monthTeam）。
+fn ensure_outer_theme(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    init: &Record<'_>,
+) -> Result<(), RuleError> {
+    let existing = state.get(&["rlv2", "outer", theme]);
+    let mut outer = existing
+        .as_ref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut collect = outer
+        .get("collect")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for key in [
+        "relic",
+        "capsule",
+        "activeTool",
+        "bgm",
+        "pic",
+        "chat",
+        "band",
+        "buff",
+        "endBook",
+        "mode",
+        "recruitSet",
+        "chatV2",
+    ] {
+        if !collect.contains_key(key) {
+            collect.insert(key.to_string(), json!({}));
+        }
+    }
+    // collect.band：keys = InitialBandRelic ∪ BandRef.ItemId；基础分队 state=1，进阶分队 0。
+    // 已有 band 条目绝不重写（真实档 22 条全是已解锁 state=1）。
+    let mut band = collect
+        .get("band")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let band_refs = band_ref_rows(detail);
+    let mut band_ids: Vec<String> = vec_strings(init, "InitialBandRelic");
+    for (id, _) in &band_refs {
+        if !band_ids.contains(id) {
+            band_ids.push(id.clone());
+        }
+    }
+    for id in band_ids {
+        if band.contains_key(&id) {
+            continue;
+        }
+        let level = band_refs
+            .iter()
+            .find(|(key, _)| key == &id)
+            .map(|(_, row)| row.band_level)
+            .unwrap_or(0);
+        band.insert(
+            id,
+            json!({ "state": if level == 0 { 1 } else { 0 }, "progress": null }),
+        );
+    }
+    collect.insert("band".into(), Value::Object(band));
+    outer.insert("collect".into(), Value::Object(collect));
+
+    outer
+        .entry("bank".to_string())
+        .or_insert_with(|| json!({ "show": false, "current": 0, "record": 0, "reward": {} }));
+    outer
+        .entry("bp".to_string())
+        .or_insert_with(|| json!({ "point": 0, "reward": {} }));
+    outer.entry("buff".to_string()).or_insert_with(
+        || json!({ "pointOwned": 0, "pointCost": 0, "unlocked": {}, "score": 0 }),
+    );
+    outer.entry("mission".to_string()).or_insert_with(
+        || json!({ "updateId": "", "refresh": 0, "list": [] }),
+    );
+    if !outer.contains_key("record") {
+        let mut record = Map::new();
+        record.insert("last".into(), json!(0));
+        record.insert("stageCnt".into(), json!({}));
+        record.insert("bandCnt".into(), json!({}));
+        record.insert("bandGrade".into(), json!({}));
+        outer.insert("record".into(), Value::Object(record));
+    }
+
+    let _ = pkg; // 目前的初值都来自 Init/BandRef，保留参数方便后续切片接 ModuleConsts。
+    state.set_value(&["rlv2", "outer", theme], Value::Object(outer))?;
+    Ok(())
+}
+
+/// BandRef（band 升级组）：ItemId → (BandLevel, NormalBandId)。没有 Bands 表，这是唯一来源。
+fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
+    let Some(rows) = detail.list("BandRef") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for i in 0..rows.len() {
+        let Some(entry) = rows.table(i) else { continue };
+        let Some(value) = entry.table("Value") else {
+            continue;
+        };
+        let Some(item_id) = value.str("ItemId").map(str::to_string) else {
+            continue;
+        };
+        out.push((
+            item_id,
+            BandRefRow {
+                band_level: value.i64("BandLevel").unwrap_or(0),
+                normal_band_id: value.str("NormalBandId").unwrap_or("").to_string(),
+            },
+        ));
+    }
+    out
+}
+
+/// GAME_INIT_RELIC 的候选 items（键 "0".."n"，值 {id,count:1}）。
+///
+/// 官方行为（抓包 + 参考实现）：collect.band 未初始化时全给；已初始化时只给已解锁
+/// （state==1）的，而且进阶分队只保留每组最高阶（抓包里 22 个候选只剩 13 个：
+/// 基础 10 + band_14/18/22）。这里两个条件都实现，fresh 账号因此只看到基础 10 个。
+fn init_relic_items(
+    state: &mut PlayerState,
+    theme: &str,
+    detail: &Record<'_>,
+    init: &Record<'_>,
+) -> Value {
+    let ids = vec_strings(init, "InitialBandRelic");
+    let band = state
+        .get(&["rlv2", "outer", theme, "collect", "band"])
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let band_refs = band_ref_rows(detail);
+    let max_level: std::collections::HashMap<String, i64> = {
+        let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        for (id, row) in &band_refs {
+            if row.normal_band_id.is_empty() {
+                continue;
+            }
+            let level = row.band_level;
+            let _ = id;
+            map.entry(row.normal_band_id.clone())
+                .and_modify(|cur| *cur = (*cur).max(level))
+                .or_insert(level);
+        }
+        map
+    };
+    let mut items = Map::new();
+    let mut slot = 0i64;
+    for id in ids {
+        if !band.is_empty() {
+            let Some(entry) = band.get(&id) else { continue };
+            let unlocked = entry.get("state").and_then(Value::as_i64) == Some(1);
+            if !unlocked {
+                continue;
+            }
+            // 进阶分队只出该组的最高阶（抓包里 22 个候选只剩 13 个：band_14/18/22 +
+            // 不属于任何升级组的基础 band_1..10；band_11/15/19 这种组内 0 阶也被挡掉）。
+            if let Some((_, row)) = band_refs.iter().find(|(key, _)| key == &id) {
+                let top = max_level
+                    .get(&row.normal_band_id)
+                    .copied()
+                    .unwrap_or(row.band_level);
+                if row.band_level != top {
+                    continue;
+                }
+            }
+        }
+        items.insert(
+            slot.to_string(),
+            json!({ "id": id, "count": 1 }),
+        );
+        slot += 1;
+    }
+    Value::Object(items)
+}
+
+/// GAME_INIT_GIFT：outer.record.legacy 里每个 legacy 藏品的 init_gift 效果合并成 items
+/// （按物品 id 聚合，保持首次出现顺序）。只有 veteran 账号（到达过第 3 层）才可能有 legacy。
+fn init_gift_items(pkg: &Package, theme: &str, legacy: &[String]) -> Vec<Value> {
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for id in legacy {
+        let Some(buffs) = relic_buffs(pkg, theme, id) else {
+            continue;
+        };
+        for buff in buffs {
+            if buff.key != "init_gift" {
+                continue;
+            }
+            let (Some(item), Some(count)) = (buff.text("id"), buff.num("count")) else {
+                continue;
+            };
+            let count = count as i64;
+            if count <= 0 {
+                continue;
+            }
+            if !counts.contains_key(&item) {
+                order.push(item.clone());
+            }
+            *counts.entry(item).or_insert(0) += count;
+        }
+    }
+    order
+        .into_iter()
+        .map(|id| {
+            let count = counts.get(&id).copied().unwrap_or(1);
+            json!({ "id": id, "count": count })
+        })
+        .collect()
+}
+
+/// 在 Details.<theme>.Relics 里按 id 找藏品记录。
+fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> Option<Record<'a>> {
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
+    let relics = detail.list("Relics")?;
+    for i in 0..relics.len() {
+        let entry = relics.table(i)?;
+        if entry.str("Key") == Some(relic_id) {
+            return entry.table("Value");
+        }
+    }
+    None
+}
+
+/// 藏品效果表：Buffs 每行 Key 是效果名，Blackboard 是 list<Blackboard_DataPair>。
+fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBuff>> {
+    let relic = find_relic(pkg, theme, relic_id)?;
+    let buffs = relic.list("Buffs")?;
+    let mut out = Vec::new();
+    for i in 0..buffs.len() {
+        let Some(buff) = buffs.table(i) else { continue };
+        let Some(key) = buff.str("Key").map(str::to_string) else {
+            continue;
+        };
+        let mut entries = Vec::new();
+        if let Some(pairs) = buff.list("Blackboard") {
+            for j in 0..pairs.len() {
+                let Some(pair) = pairs.table(j) else { continue };
+                let Some(pkey) = pair.str("Key").map(str::to_string) else {
+                    continue;
+                };
+                // Value 是 float 字段：数值型 blackboard 用它；文本型用 ValueStr。
+                let num = pair.f32("Value").map(f64::from);
+                let text = pair.str("ValueStr").map(str::to_string);
+                entries.push((pkey, num, text));
+            }
+        }
+        out.push(RelicBuff { key, entries });
+    }
+    Some(out)
+}
+
+/// 逐行全表扫描的开销说明：Relics 每个主题最多 576 行，开局只调 1~2 次，不做索引。
+
+/// band 变体：内容包里存在 "<id>_<数字>" 形式的藏品时，按确定性种子选一个
+/// （参考实现 pickBandGrant 对 rogue_5_band_23 这么做；其它 band 没有变体就原样返回）。
+fn pick_band_grant(pkg: &Package, theme: &str, relic_id: &str, now: i64, select: &str) -> String {
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
+        return relic_id.to_string();
+    };
+    let Some(relics) = detail.list("Relics") else {
+        return relic_id.to_string();
+    };
+    let prefix = format!("{relic_id}_");
+    let mut variants: Vec<String> = Vec::new();
+    for i in 0..relics.len() {
+        let Some(entry) = relics.table(i) else { continue };
+        let Some(key) = entry.str("Key") else { continue };
+        let Some(suffix) = key.strip_prefix(&prefix) else {
+            continue;
+        };
+        if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+            variants.push(key.to_string());
+        }
+    }
+    if variants.is_empty() {
+        return relic_id.to_string();
+    }
+    variants.sort();
+    let mut rng = SeededRng::new(seed(now, theme, select));
+    let picked = (rng.next_f64() * variants.len() as f64) as usize;
+    variants
+        .get(picked.min(variants.len() - 1))
+        .cloned()
+        .unwrap_or_else(|| relic_id.to_string())
+}
+
+/// 分队 immediate_reward 落到 property（资源型物品 id 的后缀即资源名）。
+fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i64) {
+    if amount == 0 {
+        return;
+    }
+    let Some(obj) = property.as_object_mut() else {
+        return;
+    };
+    let add_i64 = |obj: &mut Map<String, Value>, key: &str, amount: i64| {
+        let cur = obj.get(key).and_then(Value::as_i64).unwrap_or(0);
+        obj.insert(key.to_string(), json!(cur + amount));
+    };
+    if item_id.ends_with("_hpmax") {
+        if let Some(hp) = obj.get("hp").and_then(Value::as_object).cloned() {
+            let mut hp = hp;
+            add_i64(&mut hp, "max", amount);
+            obj.insert("hp".into(), Value::Object(hp));
+        }
+    } else if item_id.ends_with("_hp") {
+        if let Some(hp) = obj.get("hp").and_then(Value::as_object).cloned() {
+            let mut hp = hp;
+            add_i64(&mut hp, "current", amount);
+            add_i64(&mut hp, "max", amount);
+            obj.insert("hp".into(), Value::Object(hp));
+        }
+    } else if item_id.ends_with("_population") {
+        if let Some(pop) = obj.get("population").and_then(Value::as_object).cloned() {
+            let mut pop = pop;
+            add_i64(&mut pop, "max", amount);
+            obj.insert("population".into(), Value::Object(pop));
+        }
+    } else if item_id.ends_with("_squad_capacity") {
+        add_i64(obj, "capacity", amount);
+    } else if item_id.ends_with("_gold") {
+        add_i64(obj, "gold", amount);
+    } else if item_id.ends_with("_exp") {
+        add_i64(obj, "exp", amount);
+    } else if item_id.ends_with("_shield") {
+        add_i64(obj, "shield", amount);
+    }
+}
+
+/// 下一个槽位号：r_0/r_1（藏品，官方抓包首件是 r_0）、t_1/t_2（招募券，官方首张是 t_1）。
+fn next_slot_index<'a>(keys: impl Iterator<Item = &'a String>, prefix: &str, start: i64) -> String {
+    let mut max: Option<i64> = None;
+    for key in keys {
+        let Some(rest) = key.strip_prefix(prefix) else {
+            continue;
+        };
+        let Ok(num) = rest.parse::<i64>() else { continue };
+        max = Some(max.map_or(num, |cur: i64| cur.max(num)));
+    }
+    format!("{prefix}{}", max.map_or(start, |cur| cur + 1))
+}
+
+/// 确定性种子（FNV-1a）：now + theme + select。实时与 WAL 重放用同一个 now ⇒ 同一序列。
+fn seed(now: i64, theme: &str, select: &str) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    for bytes in [
+        now.to_le_bytes().as_slice(),
+        theme.as_bytes(),
+        select.as_bytes(),
+    ] {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    hash
+}
+
+/// 从候选里按确定性顺序取 n 个不重复项。
+fn pick_n(rng_seed: u64, candidates: &[String], n: usize) -> Vec<String> {
+    if candidates.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let mut pool = candidates.to_vec();
+    let mut rng = SeededRng::new(rng_seed);
+    // Fisher-Yates：确定性打乱后取前 n 个。
+    for i in (1..pool.len()).rev() {
+        let j = (rng.next_f64() * (i + 1) as f64) as usize;
+        pool.swap(i, j.min(i));
+    }
+    pool.truncate(n.min(pool.len()));
+    pool
+}
+
+// ---------------------------------------------------------------------------
+// 招募券
+// ---------------------------------------------------------------------------
+
+/// 中文职业 → 招募券 id 里的英文职业名（RecruitTickets 的键后缀）。
+const PROFESSIONS: [(&str, &str); 8] = [
+    ("先锋", "pioneer"),
+    ("近卫", "warrior"),
+    ("重装", "tank"),
+    ("狙击", "sniper"),
+    ("术师", "caster"),
+    ("医疗", "medic"),
+    ("辅助", "support"),
+    ("特种", "special"),
+];
+
+/// 随机组优先用的三张券（参考实现：5star + quad_melee + quad_ranged 都在包里才用）。
+const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
+
+fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
+    let Some(tickets) = detail.list("RecruitTickets") else {
+        return Vec::new();
+    };
+    let prefix = format!("{theme}_recruit_ticket_");
+    let mut out = Vec::new();
+    for i in 0..tickets.len() {
+        let Some(entry) = tickets.table(i) else { continue };
+        let Some(key) = entry.str("Key") else { continue };
+        if let Some(rest) = key.strip_prefix(&prefix) {
+            if rest.chars().any(|c| c.is_ascii_alphabetic()) {
+                out.push(rest.to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn ticket_id(theme: &str, suffix: &str) -> String {
+    format!("{theme}_recruit_ticket_{suffix}")
+}
+
+/// 招募组的 Desc（中文说明是唯一线索：RecruitGrps 只有 Name/Desc/IconId，没有职业字段）。
+fn recruit_group_desc(detail: &Record<'_>, group: &str) -> Option<String> {
+    let rows = detail.list("RecruitGrps")?;
+    for i in 0..rows.len() {
+        let entry = rows.table(i)?;
+        if entry.str("Key") != Some(group) {
+            continue;
+        }
+        return entry.table("Value")?.str("Desc").map(str::to_string);
+    }
+    None
+}
+
+/// 按 select 决定发哪几张招募券。
+///
+/// - 含「随机」的组：month_team_N → 随机 2 张职业券；其余随机组 → 5star/quad_melee/
+///   quad_ranged（三张都在包内时），否则随机 3 张职业券；
+/// - 写明「X、Y招募券各一张」的组：按职业映射各一张；
+/// - 写明「各两张」的组（rogue_1 challenge 的 c4/c5）：每个职业两张；
+/// - 都不命中：随机 3 张职业券（官方兜底行为）。
+fn pick_recruit_tickets(
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    select: &str,
+    game_mode: &str,
+    now: i64,
+) -> Vec<String> {
+    let _ = pkg;
+    let pool = ticket_pool(detail, theme);
+    let base_pool: Vec<String> = {
+        let mut base: Vec<String> = PROFESSIONS
+            .iter()
+            .map(|(_, en)| ticket_id(theme, en))
+            .filter(|id| {
+                pool.iter()
+                    .any(|suffix| ticket_id(theme, suffix) == *id)
+            })
+            .collect();
+        base.sort();
+        base
+    };
+    let rng_seed = seed(now, theme, select);
+    let desc = recruit_group_desc(detail, select).unwrap_or_default();
+    if desc.is_empty() {
+        return pick_n(rng_seed, &base_pool, 3);
+    }
+    if desc.contains("随机") {
+        if select.starts_with("recruit_group_m") || game_mode == "MONTH_TEAM" {
+            return pick_n(rng_seed, &base_pool, 2);
+        }
+        let preferred: Vec<String> = RANDOM_TICKETS
+            .iter()
+            .map(|suffix| ticket_id(theme, suffix))
+            .filter(|id| pool.iter().any(|suffix| ticket_id(theme, suffix) == *id))
+            .collect();
+        if preferred.len() == RANDOM_TICKETS.len() {
+            return preferred;
+        }
+        return pick_n(rng_seed, &base_pool, 3);
+    }
+    // 按中文职业名在 Desc 里出现的先后顺序取券。
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for (cn, en) in PROFESSIONS {
+        if let Some(pos) = desc.find(cn) {
+            let id = ticket_id(theme, en);
+            if pool.iter().any(|suffix| ticket_id(theme, suffix) == id) {
+                hits.push((pos, id));
+            }
+        }
+    }
+    hits.sort_by_key(|(pos, _)| *pos);
+    let repeat = if desc.contains("各两张") { 2 } else { 1 };
+    let mut out = Vec::new();
+    for (_, id) in hits {
+        for _ in 0..repeat {
+            out.push(id.clone());
+        }
+    }
+    if out.is_empty() {
+        return pick_n(rng_seed, &base_pool, 3);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 模块初值
+// ---------------------------------------------------------------------------
+
+/// Modules.<theme> 的 current.module 初值。
+///
+/// 没有模块初值表：除 DicePredefines 外，所有模块字段在内容包里只有常量/候选池。
+/// 形状照参考实现 modules/*.ts 的 toJSON 抄；数值能读 ModuleConsts 的就读包
+/// （rogue_4 负重阈值 5/5、rogue_5 冻结费用档位数），读不到才用参考实现常量并注明。
+fn module_state(pkg: &Package, theme: &str, mode: &str, mode_grade: i64, predefined: Option<&str>) -> Value {
+    let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) else {
+        return json!({});
+    };
+    let mut out = Map::new();
+    if module.table("SanCheck").is_some() {
+        // 满灯火 100；官服抓包的 70 是难度灯火扣减（切片 172 不叠难度）。
+        out.insert("san".into(), json!({ "sanity": 100 }));
+    }
+    if let Some(dice) = module.table("Dice") {
+        let count = dice_predefine_count(&dice, mode, mode_grade, predefined);
+        out.insert("dice".into(), json!({ "id": "", "count": count }));
+    }
+    if module.table("Chaos").is_some() {
+        // curMaxValue=4 来自参考实现（内容包只有 ChaosRanges 的 8/7/4 三档与 MaxChaosLevel=8，
+        // 没有初值字段；先用参考实现值，等官服 createGame 抓包校正）。
+        out.insert(
+            "chaos".into(),
+            json!({
+                "value": 0,
+                "level": 0,
+                "curMaxValue": 4,
+                "chaosList": [],
+                "predict": "",
+                "deltaChaos": { "dValue": 0, "preLevel": 0, "afterLevel": 0, "dChaos": [] },
+                "lastBattleGain": 0,
+            }),
+        );
+    }
+    if module.table("TotemBuff").is_some() {
+        out.insert(
+            "totem".into(),
+            json!({ "totemPiece": [], "predictTotemId": "rogue_3_totem_B_E2" }),
+        );
+    }
+    if module.table("Vision").is_some() {
+        out.insert("vision".into(), json!({ "value": 0, "isMax": false }));
+    }
+    if let Some(fragment) = module.table("Fragment") {
+        let (limit, over) = fragment_thresholds(&fragment);
+        out.insert(
+            "fragment".into(),
+            json!({
+                "totalWeight": 0,
+                "limitWeight": limit,
+                "overWeight": over,
+                "fragments": {},
+                "troopWeights": {},
+                "troopCarry": [],
+                "currInspiration": null,
+                "inspirationUsed": 0,
+                "battleInspirationUsed": 0,
+            }),
+        );
+    }
+    if module.table("Disaster").is_some() {
+        out.insert(
+            "disaster".into(),
+            json!({ "curDisaster": null, "disperseStep": 0 }),
+        );
+    }
+    if module.table("NodeUpgrade").is_some() {
+        out.insert("nodeUpgrade".into(), json!({ "nodeTypeInfoMap": {} }));
+    }
+    if let Some(copper) = module.table("Copper") {
+        out.insert(
+            "copper".into(),
+            json!({
+                "bag": {},
+                "redrawCost": 2,
+                "redrawFreeze": copper_freeze_slots(&copper),
+                "redrawFreezeCnt": 0,
+                "forcedRerollUses": {},
+                "exchangeTransformed": [],
+                "drawTimes": 0,
+                "lowOnlyDraws": 0,
+            }),
+        );
+    }
+    if module.table("Wrath").is_some() {
+        out.insert("wrath".into(), json!({ "wraths": [], "newWrath": -1 }));
+    }
+    if module.table("Sky").is_some() {
+        // 天空（界园）八节照参考实现；candle 模块参考实现跳过（Candle 组件不需要下发状态）。
+        out.insert(
+            "sky".into(),
+            json!({
+                "zones": {},
+                "activeZone": null,
+                "returnZone": 0,
+                "returnNode": null,
+                "secretOnceUsed": [],
+                "curNode": null,
+                "allRewardDone": [],
+                "enterCount": 0,
+                "skyBattleWins": 0,
+            }),
+        );
+    }
+    if module.table("GridZone").is_some() {
+        out.insert(
+            "gridZone".into(),
+            json!({ "zones": {}, "stepRemain": 20, "needConfirmStepZero": false }),
+        );
+    }
+    if module.table("Weather").is_some() {
+        out.insert(
+            "weather".into(),
+            json!({
+                "currentMain": "",
+                "currentSub": "",
+                "eye": "",
+                "effectArea": {},
+                "weatherStep": 0,
+            }),
+        );
+    }
+    if module.table("Scrap").is_some() {
+        out.insert(
+            "scrap".into(),
+            json!({
+                "activeVehicle": { "isWalk": true },
+                "inventory": {},
+                "limit": 10,
+            }),
+        );
+    }
+    Value::Object(out)
+}
+
+/// Dice 初始个数：DicePredefines 里 (ModeId, ModeGrade, PredefinedId) 对得上的行，缺失为 1。
+fn dice_predefine_count(
+    dice: &Record<'_>,
+    mode: &str,
+    mode_grade: i64,
+    predefined: Option<&str>,
+) -> i64 {
+    let Some(rows) = dice.list("DicePredefines") else {
+        return 1;
+    };
+    let want = mode_id(mode);
+    let predefined = predefined.unwrap_or("");
+    for i in 0..rows.len() {
+        let Some(row) = rows.table(i) else { continue };
+        if row.i64("ModeId") != Some(want) {
+            continue;
+        }
+        if row.i64("ModeGrade").unwrap_or(0) != mode_grade {
+            continue;
+        }
+        if row.str("PredefinedId").unwrap_or("") != predefined {
+            continue;
+        }
+        return row.i64("InitialDiceCount").unwrap_or(1);
+    }
+    1
+}
+
+/// rogue_4 思维负荷阈值：内容包 ModuleConsts 明确给 5/5（参考实现硬编码 3/4 已过时）。
+fn fragment_thresholds(fragment: &Record<'_>) -> (i64, i64) {
+    let Some(consts) = fragment.table("ModuleConsts") else {
+        return (5, 5);
+    };
+    let limit = consts.i64("LimitWeightThresholdValue").unwrap_or(5);
+    let over = consts.i64("OverWeightThresholdValue").unwrap_or(5);
+    (limit, over)
+}
+
+/// rogue_5 重抽冻结档位数：ModuleConsts.CopperDrawFreezeCostCount 的长度（本包 [1,5] → 2）。
+fn copper_freeze_slots(copper: &Record<'_>) -> i64 {
+    let Some(consts) = copper.table("ModuleConsts") else {
+        return 2;
+    };
+    consts
+        .list("CopperDrawFreezeCostCount")
+        .map(|list| list.len() as i64)
+        .unwrap_or(2)
+}
+
+// ---------------------------------------------------------------------------
+// 事件与状态小工具
+// ---------------------------------------------------------------------------
+
+/// 开局 pending 事件：{index:"e_N", type, content}，N 从 0 开始。
+fn pending_event(event_type: &str, step: i64, content: Value) -> Value {
+    json!({
+        "index": format!("e_{}", step - 1),
+        "type": event_type,
+        "content": content,
+    })
+}
+
+/// 当前对局主题（NONE/空态返回 None）。
+fn current_theme(state: &mut PlayerState) -> Option<String> {
+    state
+        .get(&["rlv2", "current", "game", "theme"])
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|theme| !theme.is_empty())
+}
+
+/// 开局支援场景 id：rogue_1 没有 ro 前缀（scene_startbuff_enter），其余 scene_ro<N>_startbuff_enter。
+fn startbuff_scene(theme: &str) -> String {
+    let num = theme.strip_prefix("rogue_").unwrap_or("1");
+    if num == "1" {
+        "scene_startbuff_enter".to_string()
+    } else {
+        format!("scene_ro{num}_startbuff_enter")
+    }
+}
+
+/// 开局支援的三个选项：从该主题 choice_*startbuff_* 里确定性取 3 个（rogue_6 只取 1..6，
+/// 与参考实现一致——它的基础支援选项就是 6 个）。
+fn startbuff_choices(pkg: &Package, theme: &str, detail: &Record<'_>, now: i64) -> Value {
+    let _ = pkg;
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(choices) = detail.list("Choices") {
+        for i in 0..choices.len() {
+            let Some(entry) = choices.table(i) else { continue };
+            let Some(key) = entry.str("Key") else { continue };
+            if !key.contains("startbuff") {
+                continue;
+            }
+            if theme == "rogue_6" {
+                let suffix = key.rsplit('_').next().unwrap_or("");
+                match suffix.parse::<i64>() {
+                    Ok(num) if num > 6 => continue,
+                    Ok(_) => {}
+                    Err(_) => continue,
+                }
+            }
+            candidates.push(key.to_string());
+        }
+    }
+    candidates.sort();
+    let picked = pick_n(seed(now, theme, "startbuff"), &candidates, 3);
+    let mut map = Map::new();
+    for id in picked {
+        map.insert(id, json!(1));
+    }
+    Value::Object(map)
+}

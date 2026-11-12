@@ -1217,4 +1217,14 @@ pub const OP_SHOP_REFRESH_MONTHLY: u16 = 212;
 /// 幂等）。列表端点触发组 id 变化时写一条，保证崩溃后轮转与购买记录按原顺序生效。
 pub const OP_SHOP_REFRESH_GP: u16 = 213;
 
+/// /rlv2/createGame（payload {theme,mode,modeGrade,predefinedId,activityId}；重放用
+/// record.ts 作 now，pending 里的确定性随机因此与实时一致）。
+pub const OP_RLV2_CREATE_GAME: u16 = 214;
+/// /rlv2/chooseInitialRelic（payload {select}）。
+pub const OP_RLV2_CHOOSE_INITIAL_RELIC: u16 = 215;
+/// /rlv2/chooseInitialRecruitSet（payload {select}）。
+pub const OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET: u16 = 216;
+/// /rlv2/giveUpGame（payload 空）。
+pub const OP_RLV2_GIVE_UP_GAME: u16 = 217;
+
 
