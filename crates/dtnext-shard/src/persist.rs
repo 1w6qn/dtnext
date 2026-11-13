@@ -1240,5 +1240,7 @@ pub const OP_RLV2_CHOOSE_BATTLE_REWARD: u16 = 222;
 pub const OP_RLV2_FINISH_BATTLE_REWARD: u16 = 223;
 /// /rlv2/moveTo（payload {to:{x,y}}；重放用 record.ts 作 now 复算 fts/场景/商店随机）。
 pub const OP_RLV2_MOVE_TO: u16 = 224;
+/// /rlv2/selectChoice（payload {choice}；重放用 record.ts 作 now 复算发奖/链式场景/进层地图）。
+pub const OP_RLV2_SELECT_CHOICE: u16 = 225;
 
 

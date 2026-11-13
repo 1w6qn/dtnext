@@ -125,7 +125,7 @@ use persist::{
     OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
     OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT, OP_RLV2_CONFIRM_PREDICT,
     OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
-    OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO,
+    OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2053,6 +2053,13 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         to: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/selectChoice（WAL op=225；payload {choice}）。
+    Rlv2SelectChoice {
+        uid: String,
+        now: i64,
+        choice: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4628,6 +4635,15 @@ fn run_shard(
             }
             ShardRequest::Rlv2MoveTo { uid, now, to, reply } => {
                 let out = worker.rlv2_move_to(&uid, now, &to);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2SelectChoice {
+                uid,
+                now,
+                choice,
+                reply,
+            } => {
+                let out = worker.rlv2_select_choice(&uid, now, &choice);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12173,6 +12189,28 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 模块 #182：/rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
+    fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::select_choice(&mut player.player, &package, now, choice)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_SELECT_CHOICE, &payload);
+        tracing::info!(choice, items = outcome.items.len(), "rlv2 selectChoice");
+        let items = serde_json::to_vec(&outcome.items).unwrap_or_else(|_| b"[]".to_vec());
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_select_choice_body(&items, part.as_bytes())),
+            gzip: false,
+        })
+    }
     /// 模块 #176：/rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
     fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
         {
@@ -12853,7 +12891,6 @@ fn apply_record(
                 );
             }
         }
-
         OP_RLV2_MOVE_TO => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -12871,6 +12908,26 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 moveTo failed"
+                );
+            }
+        }
+        OP_RLV2_SELECT_CHOICE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let choice = payload
+                .get("choice")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::select_choice(state, package, record.ts, choice) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 selectChoice failed"
                 );
             }
         }

@@ -478,6 +478,8 @@ pub enum Handler {
     Rlv2MoveAndBattleStart,
     /// `rlv2-move-to`
     Rlv2MoveTo,
+    /// `rlv2-select-choice`
+    Rlv2SelectChoice,
     /// `rune-battle-finish`
     RuneBattleFinish,
     /// `rune-battle-start`
@@ -698,7 +700,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 321;
+pub const ENDPOINT_COUNT: usize = 322;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -924,6 +926,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/giveUpGame", path: "/rlv2/giveUpGame", method: Method::Post, request: Some("RoguelikeTopicGiveUpGameRequest"), response: "RoguelikeTopicGiveUpGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GiveUpGame), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/moveAndBattleStart", path: "/rlv2/moveAndBattleStart", method: Method::Post, request: Some("RoguelikeStartBattleRequest"), response: "RoguelikeStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2MoveAndBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/moveTo", path: "/rlv2/moveTo", method: Method::Post, request: Some("RoguelikeMoveToRequest"), response: "RoguelikeMoveToResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2MoveTo), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/selectChoice", path: "/rlv2/selectChoice", method: Method::Post, request: Some("RoguelikeSelectChoiceRequest"), response: "RoguelikeSelectChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2SelectChoice), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
@@ -1317,7 +1320,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_SHOP_REFRESH", path: "/rlv2/refreshShop", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_ROLL_NODE", path: "/rlv2/rerollNode", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_SACRIFICE_CHOICE", path: "/rlv2/sacrificeChoice", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_SELECT_CHOICE", path: "/rlv2/selectChoice", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_SELECT_CHOICE", path: "/rlv2/selectChoice", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_TOPIC_PIN", path: "/rlv2/setPinned", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_SHOP_ACTION", path: "/rlv2/shopAction", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_SHOP_BATTLE_START", path: "/rlv2/shopBattleStart", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -5805,6 +5808,23 @@ pub mod request {
         }
     }
 
+    /// /rlv2/selectChoice 的请求体（RoguelikeSelectChoiceRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeSelectChoiceRequest {
+        pub choice: String,
+    }
+
+    impl RoguelikeSelectChoiceRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                choice: body.required_string(&["choice"])?,
+            })
+        }
+    }
+
     /// /rune/battleFinish 的请求体（RuneFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RuneFinishBattleRequest {
@@ -9312,6 +9332,14 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/selectChoice 的响应体（成功状态 200）。
+    pub fn rlv2_select_choice_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rune/battleFinish 的响应体（成功状态 200）。
     pub fn rune_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, from: i64, to: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9847,5 +9875,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 270;
+    pub const RESPONSE_COUNT: usize = 271;
 }
