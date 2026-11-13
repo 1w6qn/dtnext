@@ -1289,6 +1289,7 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
             "ticket" => ty == 7,
             "tool" => ty == 13,
             "vision" => ty == 28,
+            "fragment" => ty == 33,
             "boss_relic" => ty == 9 && key.contains("_boss_"),
             _ => false,
         };
@@ -1528,7 +1529,16 @@ fn build_shop_content(
     } else {
         format!("zone_{zone}_shop")
     };
-    let half = id == "default_shop";
+    // 半价店按主题抓包（docs/research/rlv2-shop-data.md §3.3/§3.4）：
+    // r3 = default_shop/zone_6_shop，r4 = zone_6_shop；r2 不按店半价，由每件的 rd 决定；
+    // r1 没有抓包，沿用旧口径（default_shop 半价）并标 WEAK。
+    let theme_no = theme_number(theme);
+    let half = match theme_no {
+        2 => false,
+        3 => id == "default_shop" || id == "zone_6_shop",
+        4 => id == "zone_6_shop",
+        _ => id == "default_shop",
+    };
     let mut rng = SeededRng::new(seed(
         now,
         theme,
@@ -1540,7 +1550,7 @@ fn build_shop_content(
     take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs);
     take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
     take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs);
-    if theme_number(theme) == 3 {
+    if theme_no == 3 {
         take_shop_item(detail, theme, "relic", 16, &mut rng, &mut specs);
     }
     if has("bank_reward_4") {
@@ -1559,13 +1569,34 @@ fn build_shop_content(
         .iter()
         .enumerate()
         .map(|(index, (item_id, cost))| {
-            let (price, orig, retain) = if half {
-                (cost / 2, *cost, 0.5)
+            let base = *cost;
+            // 折扣比例（priceCount = ceil(origCost * ratio)）：
+            // - r2：按件 rd ∈ {0.4, 1, 1.5}（抓包 141 条里 14/111/13 条；0 只出现在全零清空快照）；
+            // - r3/r4：半价店 ratio=0.5，其余 1；
+            // - 其余主题（含 r1）：沿用旧口径 half → 0.5。
+            let ratio = if theme_no == 2 {
+                r2_price_ratio(&mut rng)
+            } else if half {
+                0.5
             } else {
-                (*cost, *cost, 1.0)
+                1.0
             };
-            let retain_value = if half {
-                json!(retain)
+            let price = ((base as f64) * ratio).ceil() as i64;
+            let display = if theme_no == 2 { ratio != 1.0 } else { half };
+            // _retainDiscount 的口径（抓包）：
+            // - r2：写 rd 本身；
+            // - r3/r4：无论全价/半价都写 1，折扣由 displayPriceChg 表达（§7.2#3）；
+            // - r1（无抓包）：半价店写 0.5，其余 1。
+            let retain = if theme_no == 2 {
+                if ratio == 1.0 {
+                    json!(1)
+                } else {
+                    json!(ratio)
+                }
+            } else if theme_no == 3 || theme_no == 4 {
+                json!(1)
+            } else if half {
+                json!(0.5)
             } else {
                 json!(1)
             };
@@ -1575,34 +1606,71 @@ fn build_shop_content(
                 "count": 1,
                 "priceId": format!("{theme}_gold"),
                 "priceCount": price,
-                "origCost": orig,
-                "displayPriceChg": half,
-                "_retainDiscount": retain_value,
+                "origCost": base,
+                "displayPriceChg": display,
+                "_retainDiscount": retain,
             })
         })
         .collect();
+    // r4 回收列表：原始抓包每个商店都有 recycleGoods（f_1..f_N、fragment 池、price=origCost=1/2、
+    // 无折扣、count=1；长度按店 5-12）。内容包没有回收价表，价格 1/2 与条数按抓包分布拟合（WEAK）。
+    let recycle: Vec<Value> = if theme_no == 4 {
+        let pool = item_pool(detail, theme, "fragment");
+        if pool.is_empty() {
+            Vec::new()
+        } else {
+            let count = match id.as_str() {
+                "zone_6_shop" => 7 + rng_below(&mut rng, 2),
+                "default_shop" => 8 + rng_below(&mut rng, 5),
+                _ => 5 + rng_below(&mut rng, 4),
+            };
+            (0..count)
+                .map(|index| {
+                    let pick = rng_below(&mut rng, pool.len());
+                    let item_id = pool[pick.min(pool.len() - 1)].clone();
+                    let price = if rng_chance(&mut rng, 0.29) { 2 } else { 1 };
+                    json!({
+                        "index": format!("f_{}", index + 1),
+                        "itemId": item_id,
+                        "priceId": format!("{theme}_gold"),
+                        "priceCount": price,
+                        "origCost": price,
+                        "displayPriceChg": false,
+                        "count": 1,
+                    })
+                })
+                .collect()
+        }
+    } else {
+        Vec::new()
+    };
     let open = has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3");
     let can_withdraw = open && has("bank_reward_1");
     let can_battle = has("bank_reward_2");
     let refresh_cnt = if has("bank_reward_5") { 1 } else { 0 };
-    let withdraw_method = if theme_number(theme) == 2 {
+    let withdraw_method = if theme_no == 2 {
         "exchange"
     } else {
         "fee_add"
     };
-    let refresh_method = if theme_number(theme) == 2 {
+    let refresh_method = if theme_no == 2 {
         "dice"
     } else {
         "direct"
     };
-    json!({
-        "bank": {
-            "open": open,
-            "canPut": open,
-            "canWithdraw": can_withdraw,
-            "withdraw": 0,
-            "cost": if theme_number(theme) == 2 { 0 } else { 1 },
-        },
+    let mut bank = json!({
+        "open": open,
+        "canPut": open,
+        "canWithdraw": can_withdraw,
+        "withdraw": 0,
+        "cost": if theme_no == 2 { 0 } else { 1 },
+    });
+    // r4 抓包 bank 多一个 withdrawLimit=20（44/44 快照）；其它主题无抓包，不输出。
+    if theme_no == 4 {
+        bank["withdrawLimit"] = json!(20);
+    }
+    let mut shop = json!({
+        "bank": bank,
         "id": id,
         "goods": goods,
         "canBattle": can_battle,
@@ -1612,7 +1680,24 @@ fn build_shop_content(
         "withdrawMethod": withdraw_method,
         "refreshMethod": refresh_method,
         "_done": false,
-    })
+    });
+    if theme_no == 4 {
+        shop["recycleGoods"] = json!(recycle);
+    }
+    shop
+}
+
+/// r2 每件商品的折扣 rd（抓包 r2 141 条：rd=1 111 条、0.4 14 条、1.5 13 条；
+/// 0 只出现在全零清空/免费特殊快照，不参与生成）。
+fn r2_price_ratio(rng: &mut SeededRng) -> f64 {
+    let x = rng.next_f64();
+    if x < 0.101 {
+        0.4
+    } else if x < 0.195 {
+        1.5
+    } else {
+        1.0
+    }
 }
 
 /// 往商店商品表里按类别随机取一件（池空时跳过）。
