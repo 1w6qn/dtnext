@@ -1242,5 +1242,11 @@ pub const OP_RLV2_FINISH_BATTLE_REWARD: u16 = 223;
 pub const OP_RLV2_MOVE_TO: u16 = 224;
 /// /rlv2/selectChoice（payload {choice}；重放用 record.ts 作 now 复算发奖/链式场景/进层地图）。
 pub const OP_RLV2_SELECT_CHOICE: u16 = 225;
+/// /rlv2/activeRecruitTicket（payload {id}；重放用 record.ts 作 now 复算候选 list）。
+pub const OP_RLV2_ACTIVE_RECRUIT_TICKET: u16 = 226;
+/// /rlv2/recruitChar（payload {ticketIndex,optionId}；候选与希望都在存档里，重放确定）。
+pub const OP_RLV2_RECRUIT_CHAR: u16 = 227;
+/// /rlv2/closeRecruitTicket（payload {id}）。
+pub const OP_RLV2_CLOSE_RECRUIT_TICKET: u16 = 228;
 
 
