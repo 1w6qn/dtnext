@@ -1773,6 +1773,12 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > 其余口径：未知奖励组/已领取组静默返回（官方无错误码，参考实现同口径）；`done` 先置 1 再发奖（重放幂等靠它）；EXP 走 `PlayerLevelTable` 循环升级但**无三星 +3**（三星加成在 battleFinish 已结算）；奖励**生成**只有参考实现单源，本片只消费不生成。
 >
+> **第一百八十一切片（rlv2 moveTo：非战斗节点与 key 边）**
+>
+> 1. **moveTo 的权威输入只有 `to`**：51 份官方响应里请求恒 `{to:{x,y}}`；服务端按坐标找当前层节点、校验 next 邻接、写 `cursor/trace/state`，响应只回 `current{player,map}`（key 边再加 `inventory`）。
+> 2. **`position=null` 是层入口而非异常**：入口列的合法 x 是该层最小 x 列；把 null 当「任意位置」会让客户端越过入口列直接跳到中段。
+> 3. **层推进属于 `selectChoice`/事件结算，不属于 moveTo**：moveTo 只产 SCENE/BATTLE_SHOP 事件；把 `{zone+1,position:null}` 写进 moveTo 会让层终点在事件未结算时提前开新层。
+> 4. **内容包没有商品与选项权重**：BATTLE_SHOP 的 `goods/priceId` 与 SCENE 的选项子集只能从抓包拟合，必须标 WEAK 并写清偏差，不能冒充官方数据。
 > **第一百八十切片（rlv2 地图 2..7 层：zone1 冻结、同 seed 可复算）**
 >
 > 扩展生成器时把 zone1 的输出锁成硬门，比「看代码觉得没变」可靠：`tmp/s180/verify.mjs` 先对 HEAD 跑 24 条 zone1 基线，再要求新生成器逐字节相同。层间种子用 `fnv1a(seed,"map|zone|{theme}|{zone}")` 重新派生，保证「同 seed 同层同结果」与「层间不相关」。没有抓包的层（rogue_1/4/5/6 的 ≥2 层）只能按参考实现投影，必须在文档里写明是投影而不是官方形状。
