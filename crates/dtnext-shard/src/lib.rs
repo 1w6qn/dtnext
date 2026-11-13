@@ -127,7 +127,7 @@ use persist::{
     OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
     OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
     OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_RECRUIT_CHAR, OP_RLV2_CLOSE_RECRUIT_TICKET,
-    OP_RLV2_DICE_CHOICE, OP_RLV2_GAME_SETTLE,
+    OP_RLV2_DICE_CHOICE, OP_RLV2_GAME_SETTLE, OP_RLV2_BUY_GOODS, OP_RLV2_LEAVE_SHOP,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2096,6 +2096,19 @@ pub enum ShardRequest {
     /// /rlv2/gameSettle（阶段 2；WAL op=230，payload 空）。
     /// 结算响应需强制下发 current 全量与 outer.<theme> 五节，故不同于普通 delta 端点。
     Rlv2GameSettle {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/buyGoods（WAL op=231；payload {select}）。
+    Rlv2BuyGoods {
+        uid: String,
+        now: i64,
+        select: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/leaveShop（WAL op=232；payload 空）。
+    Rlv2LeaveShop {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
@@ -4723,6 +4736,19 @@ fn run_shard(
             }
             ShardRequest::Rlv2GameSettle { uid, now, reply } => {
                 let out = worker.rlv2_game_settle(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2BuyGoods {
+                uid,
+                now,
+                select,
+                reply,
+            } => {
+                let out = worker.rlv2_buy_goods(&uid, now, &select);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2LeaveShop { uid, now, reply } => {
+                let out = worker.rlv2_leave_shop(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12463,6 +12489,54 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 切片 188：/rlv2/buyGoods（{select:["N"],leave:0}；校验-扣费-发货，400 时零变更）。
+    fn rlv2_buy_goods(&mut self, uid: &str, now: i64, select: &[String]) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_shop::buy_goods(&mut player.player, &package, now, select)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_BUY_GOODS, &payload);
+        }
+        tracing::info!(select = ?select, changed, "rlv2 buyGoods");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_buy_goods_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 切片 188：/rlv2/leaveShop（清 BATTLE_SHOP；层末进下一层并生成入口事件）。
+    fn rlv2_leave_shop(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_shop::leave_shop(&mut player.player, &package, now)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            self.log_record(now, uid, OP_RLV2_LEAVE_SHOP, &[]);
+        }
+        tracing::info!(changed, "rlv2 leaveShop");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_leave_shop_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -13268,6 +13342,48 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 gameSettle failed"
+                );
+            }
+        }
+        OP_RLV2_BUY_GOODS => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let select = payload
+                .get("select")
+                .and_then(serde_json::Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2_shop::buy_goods(state, package, record.ts, &select)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 buyGoods failed"
+                );
+            }
+        }
+        OP_RLV2_LEAVE_SHOP => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2_shop::leave_shop(state, package, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 leaveShop failed"
                 );
             }
         }
