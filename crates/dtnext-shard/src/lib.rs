@@ -126,6 +126,7 @@ use persist::{
     OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT, OP_RLV2_CONFIRM_PREDICT,
     OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
     OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
+    OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_RECRUIT_CHAR, OP_RLV2_CLOSE_RECRUIT_TICKET,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2060,6 +2061,28 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         choice: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/activeRecruitTicket（WAL op=226；payload {id}）。
+    Rlv2ActiveRecruitTicket {
+        uid: String,
+        now: i64,
+        id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/recruitChar（WAL op=227；payload {ticketIndex,optionId}）。
+    Rlv2RecruitChar {
+        uid: String,
+        now: i64,
+        ticket_index: String,
+        option_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/closeRecruitTicket（WAL op=228；payload {id}）。
+    Rlv2CloseRecruitTicket {
+        uid: String,
+        now: i64,
+        id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4644,6 +4667,34 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.rlv2_select_choice(&uid, now, &choice);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ActiveRecruitTicket {
+                uid,
+                now,
+                id,
+                reply,
+            } => {
+                let out = worker.rlv2_active_recruit_ticket(&uid, now, &id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2RecruitChar {
+                uid,
+                now,
+                ticket_index,
+                option_id,
+                reply,
+            } => {
+                let out = worker.rlv2_recruit_char(&uid, now, &ticket_index, &option_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2CloseRecruitTicket {
+                uid,
+                now,
+                id,
+                reply,
+            } => {
+                let out = worker.rlv2_close_recruit_ticket(&uid, now, &id);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12227,6 +12278,88 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 切片 184：/rlv2/activeRecruitTicket（state0→1，生成候选并前插 RECRUIT）。
+    fn rlv2_active_recruit_ticket(&mut self, uid: &str, now: i64, id: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::active_recruit_ticket(&mut player.player, &package, now, id)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_ACTIVE_RECRUIT_TICKET, &payload);
+        }
+        tracing::info!(id, changed, "rlv2 activeRecruitTicket");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_active_recruit_ticket_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 切片 184：/rlv2/recruitChar（chars + delta；成功时扣希望并写 troop）。
+    fn rlv2_recruit_char(
+        &mut self,
+        uid: &str,
+        now: i64,
+        ticket_index: &str,
+        option_id: &str,
+    ) -> ShardResult {
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::recruit_char(&mut player.player, ticket_index, option_id)
+                .map_err(ShardError::from)?
+        };
+        if outcome.changed {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "ticketIndex": ticket_index,
+                "optionId": option_id,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_RECRUIT_CHAR, &payload);
+        }
+        tracing::info!(
+            ticket_index,
+            option_id,
+            changed = outcome.changed,
+            "rlv2 recruitChar"
+        );
+        let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_recruit_char_body(&chars, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 切片 184：/rlv2/closeRecruitTicket（state→3、list=[]，票保留）。
+    fn rlv2_close_recruit_ticket(&mut self, uid: &str, now: i64, id: &str) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::close_recruit_ticket(&mut player.player, id)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_CLOSE_RECRUIT_TICKET, &payload);
+        }
+        tracing::info!(id, changed, "rlv2 closeRecruitTicket");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_close_recruit_ticket_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -12928,6 +13061,68 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 selectChoice failed"
+                );
+            }
+        }
+        OP_RLV2_ACTIVE_RECRUIT_TICKET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let id = payload
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::active_recruit_ticket(state, package, record.ts, id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 activeRecruitTicket failed"
+                );
+            }
+        }
+        OP_RLV2_RECRUIT_CHAR => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let ticket_index = payload
+                .get("ticketIndex")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let option_id = payload
+                .get("optionId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::recruit_char(state, ticket_index, option_id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 recruitChar failed"
+                );
+            }
+        }
+        OP_RLV2_CLOSE_RECRUIT_TICKET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let id = payload
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::close_recruit_ticket(state, id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 closeRecruitTicket failed"
                 );
             }
         }

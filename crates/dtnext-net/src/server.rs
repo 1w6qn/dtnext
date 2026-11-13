@@ -5479,6 +5479,57 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2ActiveRecruitTicket => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeActivateTicketRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ActiveRecruitTicket {
+                uid: uid_for_shard,
+                now,
+                id: request.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2RecruitChar => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeRecruitCharRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2RecruitChar {
+                uid: uid_for_shard,
+                now,
+                ticket_index: request.ticket_index,
+                option_id: request.option_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2CloseRecruitTicket => {
+            let Ok(request) = dtnext_contract::request::RoguelikeCloseTicketRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2CloseRecruitTicket {
+                uid: uid_for_shard,
+                now,
+                id: request.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2BattleFinish => {
             let Ok(request) = dtnext_contract::request::RoguelikeFinishBattleRequest::parse(&body)
             else {
