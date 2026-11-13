@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：326 条 `implemented` 路由的语义比对（**全部已审计**：328 行判定，含跨模块重复判定；按路径去重覆盖 implemented 326 条）。
+> 范围：327 条 `implemented` 路由的语义比对（**全部已审计**：329 行判定，含跨模块重复判定；按路径去重覆盖 implemented 327 条）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
 
@@ -16,12 +16,12 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 + moveTo + selectChoice + 招募链 + diceChoice 16 条） | 16 | 3 | 13 | 0 | 0 | 0 |
+| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 + moveTo + selectChoice + 招募链 + diceChoice + gameSettle 17 条） | 17 | 3 | 14 | 0 | 0 | 0 |
 | retro（回溯 3 条） | 3 | 1 | 2 | 0 | 0 | 0 |
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
-| **合计** | **328** | **201** | **113** | **1** | **0** | **13** |
+| **合计** | **329** | **201** | **114** | **1** | **0** | **13** |
 
-（328 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 326 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+（329 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 327 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -1015,7 +1015,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 判定：rlv2 行数不变（未接网不计路由），细节 15 与 R31。
 - 关键公式：detail 7 行 → raw=Σ第二列 → `score=floor(raw×factor)`（factor 读 `Difficulties.ScoreFactor`，HARD 回退 (NORMAL,4) 单样本 WEAK）；`buff=1.2000000000000002` 字面量；`bp.cnt=floor(score×buff)`、`bp.to=min(TokenNum,from+cnt)`；accumulation 上限 rogue_2=22400/rogue_3=20000（真实档触顶实测 WEAK）；detailStr 用 zlib stored（rules 无 flate2），`zones[].steps` 留空。
 - 验证：6 份官方抓包（2047/2125/2233/2403/706/264）逐字段 **48 PASS / 0 FAIL**；detailStr Node `zlib.inflate` 6/6 + 结构断言 **68 PASS / 0 FAIL**；`cargo build -p dtnext-rules --all-targets` 0 warning；Lead 复核并提交 740a368。
-- 阶段2 待办：battleFinish 失败/终战与 giveUpGame 写 `GAME_SETTLE` pending、`/rlv2/gameSettle` 端点 + WAL + forced delta、二次调用错误码映射。
+- 阶段2 已落地（见四之一百零六）。
 
 ## 四之一百零五、第一百八十六切片：rlv2 diceChoice（LEAVE/REROLL）
 
@@ -1026,11 +1026,27 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s187/probe.mjs` **109 断言 / 0 FAIL**（debug/隔离 release/干净 worktree patch release 三处一致）；Lead 在独立 worktree（HEAD b49eee9+补丁）构建并复跑 109/0，回归 s179 90/0、s181 37/0、s182 94/0、s183 66/0、s184 71/0、s185 106/0；PERF diceChoice p95 1-2ms。
 - 遗留 WEAK：REROLL 不重生成 mutation/reward/virtue、组特异效果（group9 金币/group5 商店/VIRTUE）未实现、生成器仍占位（M 阶段）。
 
+## 四之一百零六、第一百八十五切片（阶段2）：rlv2 gameSettle 接网
+
+- 性质：端点接线切片（`POST /rlv2/gameSettle` 由 planned→implemented），契约 327 endpoints / 348 codes / **322 covered** / 348 mappings（该路由不在客户端 `ServiceCode.cs`，不计 covered，与 createGame/giveUpGame 同）。
+- 实现：`rlv2_settle.rs:82` `game_settle` 消费 pending 头部 `GAME_SETTLE`（无 pending 400）；`rlv2.rs:537` `give_up_game` 对局中放弃写 `current.record={brief}` + `GAME_SETTLE{success:0,result,detailStr,popReport:false}`；`:1768` `battle_finish` 失败/终战写结算事件（success 0/1、popReport=success==1、detailStr 由 `build_detail_str` 生成），胜利非终战仍走 `BATTLE_REWARD`；`persist.rs` `OP_RLV2_GAME_SETTLE=230`；shard 变体/dispatch/worker/重放/`take_delta_part_with_forced`；net handler。
+- 判定：rlv2 17 条 3 OK / 14 WEAK（gameSettle 记 WEAK），无 DEV/BUG/MISSING；细节 17 与 R31。
+- 验证：`tmp/s186/probe.mjs` **108 断言 / 0 FAIL**（无局 400、giveUp 写 GAME_SETTLE、端点全响应形状与 forced delta（current 八节 null、outer 五节重发）、无 pending 400、battleFinish 失败/终战两阶段 crafted seed、真实档零差异、kill -9 重放 save/current 逐字节一致 4 处）；隔离 worktree all-targets/release 0 warning；Lead 独立复跑 108/0，回归 s182 94/0。
+- 遗留 WEAK：CHALLENGE 的 `game.challenge` 只有 res706 单份、`detailStr` 未采集字段为结构性空值、`outer` 三点数恒同源、`record.items` 回退口径。
+
+## 四之一百零七、第一百八十七切片：rlv2 BATTLE_SHOP 价格/折扣/回收口径
+
+- 性质：规则口径修正切片（不新增端点、契约不变 327/348/322/348）。
+- 实现：`rlv2.rs` `build_shop_content`——`priceCount=ceil(origCost×ratio)`（原 floor 半价，r3 半价店 boss 藏品 1 成本被算成 0）；半价店集合按主题（r3 `default_shop`/`zone_6_shop`、r4 `zone_6_shop`、r2 不按店半价而是每件 `rd∈{0.4,1,1.5}`）；`_retainDiscount` 与实付分离（r2 写 rd、r3/r4 恒 1 由 `displayPriceChg` 表达）；r4 新增 `recycleGoods`（f_1..N、fragment 池、`priceCount=origCost∈{1,2}`、count=1）与 `bank.withdrawLimit=20`；r1/r5/r6 无抓包沿用旧口径标 WEAK。
+- 判定：rlv2 行数不变（无新路由）；细节见 [rlv2.md](rlv2.md) 附十与 R20。
+- 验证：122 份商店快照离线复算 r2 141 条 3 违例（均为 0 元特殊快照）/r3 371 条 0 违例/r4 417 条 0 违例；`tmp/s188/probe.mjs` **224 断言 / 0 FAIL**（真实档 syncData 两次逐字节一致、r2/r3/r4 各店 goods 逐件核对、r3 半价店 boss 藏品 1→1 证明 ceil、r4 recycle/withdrawLimit 全核对）；Lead 在 settle+shop 合并树复跑 224/0、回归 s182 94/0。
+- 遗留 WEAK：r4 goods 仍 5 件（抓包 9/10 且含 FRAGMENT）、recycle 售价 1/2 无包内来源、r2 rd 触发规则未知、r1/r5/r6 无抓包、baseCost 例外未做。
+
 ## 五、未覆盖路由
 
-**未覆盖（按实现路径去重）：0 条 —— implemented 326 条全部已审。**
+**未覆盖（按实现路径去重）：0 条 —— implemented 327 条全部已审。**
 
-`/rlv2` 15 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计、`diceChoice` 由第一百八十六切片实现并审计（合计 3 OK / 13 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
+`/rlv2` 16 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计、`diceChoice` 由第一百八十六切片实现并审计、`gameSettle` 由第一百八十五切片阶段2 实现并审计（合计 3 OK / 14 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG，修后按 19 OK / 5 WEAK 计）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
 
