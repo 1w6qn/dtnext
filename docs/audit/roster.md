@@ -347,7 +347,7 @@
 - /retro/getRetroTrailReward
 - /retro/unlockRetroBlock
 
-## rlv2 (11) — 已审：3 OK / 8 WEAK（见 [rlv2.md](rlv2.md)）
+## rlv2 (12) — 已审：3 OK / 9 WEAK（见 [rlv2.md](rlv2.md)）
 
 - /rlv2/createGame
 - /rlv2/chooseInitialRelic
@@ -360,6 +360,7 @@
 - /rlv2/chooseBattleReward
 - /rlv2/finishBattleReward
 - /rlv2/moveTo
+- /rlv2/selectChoice
 
 ## recalRune (3)
 

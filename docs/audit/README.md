@@ -54,12 +54,12 @@
 | storyreview | [storyreview.md](storyreview.md) | 5 | 2/3/0/0/0 |
 | charBuild | [charbuild.md](charbuild.md) | 24 | 19/5/0/0/0 |
 | misc | [misc.md](misc.md) | 4 | 2/2/0/0/0 |
-| rlv2 | [rlv2.md](rlv2.md) | 11 | 3/8/0/0/0 |
+| rlv2 | [rlv2.md](rlv2.md) | 12 | 3/9/0/0/0 |
 | retro | [gapaudit.md](gapaudit.md) | 3 | 1/2/0/0/0 |
 | char | [gapaudit.md](gapaudit.md) | 1 | 1/0/0/0/0 |
-| **合计** | — | **323** | **201/108/1/0/13** |
+| **合计** | — | **324** | **201/109/1/0/13** |
 
-按路径去重覆盖 implemented 321 条：`/rlv2` 11 条（开局链 4 条 + `finishEvent` + `confirmPredict` + `moveAndBattleStart` + `battleFinish` + `chooseBattleReward` + `finishBattleReward`）与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四/一百七十五/一百七十六/一百七十七/一百七十八切片补审，无未覆盖路由。
+按路径去重覆盖 implemented 322 条：`/rlv2` 12 条（开局链 4 条 + `finishEvent` + `confirmPredict` + `moveAndBattleStart` + `battleFinish` + `chooseBattleReward` + `finishBattleReward` + `moveTo` + `selectChoice`）与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四/一百七十五/一百七十六/一百七十七/一百七十八切片补审，无未覆盖路由。
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 

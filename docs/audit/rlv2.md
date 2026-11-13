@@ -1,7 +1,7 @@
-# 集成战略 rlv2（11 条路由）语义审计
+# 集成战略 rlv2（12 条路由）语义审计
 
-> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计，第 7/8 条 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish` 由第一百七十七切片实现并审计；第 9/10 条 `/rlv2/chooseBattleReward` 与 `/rlv2/finishBattleReward` 由第一百七十八切片实现并审计，并回填第一百七十七切片的奖励骨架；第 11 条 `/rlv2/moveTo` 由第一百八十一切片实现并审计（全文 11 条）。
-> 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言。
+> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计，第 7/8 条 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish` 由第一百七十七切片实现并审计；第 9/10 条 `/rlv2/chooseBattleReward` 与 `/rlv2/finishBattleReward` 由第一百七十八切片实现并审计，并回填第一百七十七切片的奖励骨架；第 11 条 `/rlv2/moveTo` 由第一百八十一切片实现并审计，第 12 条 `/rlv2/selectChoice` 由第一百八十二切片实现并审计（全文 12 条）。
+> 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言、切片182 `tmp/s183/probe.mjs` 66 断言。
 > 判据优先级：**内容包数据 ≈ 官方抓包 > 客户端 wire > 参考实现**。参考实现的错误注释与「官服抓包校准」记录可作为抓包结论的旁证，但不算独立证据。
 > 档位：OK=语义与权威依据一致；WEAK=方向对但缺分支/字段/边界；DEV=偏离权威依据；BUG=会造成可见错误结果；MISSING=整块语义缺失。
 > 说明：本条只读审计；切片172 的实现未改动（本切片只改了 giveUpGame 无对局时的 `result` 形状与契约元数据，见「附：本切片顺带修正」）。
@@ -10,9 +10,9 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| rlv2（开局链 4 + finishEvent + confirmPredict + moveAndBattleStart + battleFinish + chooseBattleReward + finishBattleReward + moveTo） | 11 | 3 | 8 | 0 | 0 | 0 |
+| rlv2（开局链 4 + finishEvent + confirmPredict + moveAndBattleStart + battleFinish + chooseBattleReward + finishBattleReward + moveTo + selectChoice） | 12 | 3 | 9 | 0 | 0 | 0 |
 
-一句话：**10 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；8 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃只做僵尸态清空（缺 17KB `GAME_SETTLE`，依赖 `gameSettle`）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）、`moveAndBattleStart` 的 `diceRoll`/`boxInfo` 只是骨架且 stage 选择规则为推断、`battleFinish` 的战斗奖励组只发空骨架、`chooseBattleReward` 只消费不生成奖励、`finishBattleReward` 不处理层终点转 PENDING 的 2/51 样本、`moveTo` 的 SCENE 选项子集与 BATTLE_SHOP 商品是抓包拟合且层推进未接线。
+一句话：**10 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；9 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃只做僵尸态清空（缺 17KB `GAME_SETTLE`，依赖 `gameSettle`）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）、`moveAndBattleStart` 的 `diceRoll`/`boxInfo` 只是骨架且 stage 选择规则为推断、`battleFinish` 的战斗奖励组只发空骨架、`chooseBattleReward` 只消费不生成奖励、`finishBattleReward` 不处理层终点转 PENDING 的 2/51 样本、`moveTo` 的 SCENE 选项子集与 BATTLE_SHOP 商品是抓包拟合、`selectChoice` 的链式场景 choices 靠 family 拟合且 DICE/EXPEDITION/TELEPORT 只有形状。
 
 TOP 遗留（按优先级）：
 
@@ -39,6 +39,7 @@ TOP 遗留（按优先级）：
 | 7 | /rlv2/moveAndBattleStart | `RoguelikeStartBattleRequest`{to:{x,y},stageId,squad}（dump.cs:131517）；契约 body `{to:json(required), stage_id?, squad?}`、response_layout 顶层 `battleId`（compat）+ delta | `rlv2.rs` `move_and_battle_start`；shard `lib.rs` worker（op=220）+ 重放；net `server.rs` handler | **WEAK** | 56 份官方响应：顶层 `{battleId, playerDataDelta}`，delta 只含 `modified.rlv2.current{player,map}`；`cursor.position=to`、`trace` 追加、`state=PENDING`、`pending` 前插 `BATTLE{state:1,chestCnt:0,goldTrapCnt:0,diceRoll,sanity,boxInfo,tmpChar,unKeepBuff}`；「to 权威」= 目标节点没有 `stage` 时补 `stage`+`fts`（res1065 样本 `{"index":"0",...,"stage":"ro3_n_1_2","fts":...}`）。WEAK：`diceRoll` 写 `[1]`（官方样本 `[2]`，骰子模块未实现）、`boxInfo`/`tmpChar` 空骨架、`stageId`/`squad` 不消费（客户端本地选择）、关卡池选择规则为推断（R12）；开战只覆盖战斗节点，非战斗节点需 `moveTo`（未实现）。 |
 | 8 | /rlv2/battleFinish | `RoguelikeFinishBattleRequest`{battleLog,data,battleData,rlv2Data}；`data`=AES-128-CBC 战报（key=md5(常量+`pushFlags.status`)、hex 末 16B IV）；契约 body `data` required、response_layout 只有 delta | `rlv2.rs` `battle_finish_with_data`/`battle_finish`/`apply_battle_exp`；shard op=221+重放；net handler | **WEAK** | 56 份官方响应：成功只有 `playerDataDelta`；`completeState>=2` 胜、1 败；胜且非终战 → `pending` 该 BATTLE 换成 `BATTLE_REWARD{earn:{damage,hp,shield,exp,populationMax,squadCapacity,maxHpUp},rewards,show,state:0}` 并即时写 `property.exp/level`（res116：exp+14、populationMax 4、level 1→2）；失败/终战 → `GAME_SETTLE{success}`。WEAK：`rewards:[]` 空骨架（R13）、`earn.damage/hp/shield` 恒 0、`GAME_SETTLE.brief/record` 空、`show:"1"`、不写 `map`（官方在 `finishBattleReward` 才展开）。 |
 | 9 | /rlv2/chooseBattleReward | `RoguelikeSelectRewardRequest`{index:int,sub:int}（dump.cs:131992）、`RoguelikeSelectRewardResponse : PlayerDeltaResponse`（dump.cs:132005）；契约 body `{index:i64 required, sub:i64 required}`、envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs` `choose_battle_reward`（组/子项选择 + `Items.Type` 分发表发奖）；shard `lib.rs` worker（op=222）+ 重放；net `server.rs` handler | **WEAK** | 76 份官方 choose 响应：delta 只含 `modified.rlv2.current{player,record,inventory}`（选券时 `inventory` 才有变化）；组形状 `{index,items:[{sub,id,count}],done,exDrop?}`，多选组样本 `{"index":6,...,"done":0}`。本实现：未知组/已领组静默 no-op（与参考实现同口径）、`done` 先置 1、子项必须按 `sub` 精确匹配（不匹配则静默 no-op，与参考实现 `reward.ts:21-22` 一致；QA19 M1 修）、按内容包 `Items` 的 `Type` 分发（RELIC 走 `r_N` 槽、LOCKED_TREASURE 扣钥匙、招募券写 `t_N` 并前插 RECRUIT pending）、EXP 走等级表循环。WEAK = ① 奖励**生成**仍是空骨架（第一百七十七切片）——本片只消费不生成；② 招募券只写 `state=0/list=[]`（官方 `state=1` + 服务端候选）；③ `LOCKED_TREASURE` 只实现带 `_actual_id` 的钥匙路径（骰子路径未实现）；④ `show` 语义未实现（官方 1..14 同场固定）。 |
+| 12 | /rlv2/selectChoice | `RoguelikeSelectChoiceRequest`{choice:string}（dump.cs/CS 2.7.71）、`RoguelikeSelectChoiceResponse : PlayerDeltaResponse`{items:List<RoguelikeItemBundle{id,count}>}；契约 body `{choice:string}` required、response_layout `items(json)` + `playerDataDelta`、envelope delta | `rlv2.rs`「场景选项结算（切片 182）」段 `select_choice`；net `server.rs:5515`；shard worker `lib.rs:12458`（WAL op=225，重放 `lib.rs:13180`） | **WEAK** | 89 组官方抓包：15 份 PENDING+新 SCENE、16 份 WAIT_MOVE+map 全量、13 份 PENDING+非 SCENE（DICE/DICE+SCENE/RECRUIT+SCENE/BATTLE）；层推进确由 selectChoice 触发（response242：zone2 结算后 `cursor={zone:3,position:null}`、map zones 1/2/3、pending DICE）。本实现 `tmp/s183/probe.mjs` 66/0：LEAVE 按「本层最大 x 列」进层、WISH 奖励移入 DICE、EXPEDITION/BATTLE/链式 SCENE/INIT 支援、items `{id,count}`、kill -9 重放全等。WEAK：DICE 结算与骰值不追官方随机、链式场景 choices 按 family 拟合、独立场景/TELEPORT/特区/MISSION 未实现。 |
 | 11 | /rlv2/moveTo | `RoguelikeMoveToRequest`{to:{x,y}}（2.7.71 客户端端点常量；契约 body `{to:json}` required、envelope delta、`type_source:internal`） | `rlv2.rs:879` `move_to`；net `server.rs:5501`；shard worker `lib.rs:12416`（WAL op=224，重放 `lib.rs:13123`） | **WEAK** | 51 份官方 moveTo 抓包：请求恒 `{to:{x,y}}`；响应只 `playerDataDelta.modified.rlv2.current{player,map}`（key 边再带 `inventory`）；`cursor=to`、`trace` 追加、`state=PENDING`、目标节点补 `fts`、`pending` 前插 SCENE/BATTLE_SHOP。本实现 `tmp/s182/probe.mjs` 94/0：真实档零差异、非法目标 400 不改档、SCENE `choices` 家族子集与 `choiceAdditional.rewards`、BATTLE_SHOP 形状、key 边扣钥匙 5→4、kill -9 重放一致。WEAK：choices 子集/预 roll 是抓包拟合、`selectChoice` 未实现 ⇒ 层推进不接线、SHOP(8) 与 BATTLE_SHOP(4096) 同形属投影、rogue_1/4/5/6 无抓包按同规则投影。 |
 | 10 | /rlv2/finishBattleReward | `RoguelikeFinishRewardRequest` 空体（dump.cs:209341 附近）、`RoguelikeFinishRewardResponse : PlayerDeltaResponse`；契约 body 空、envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs` `finish_battle_reward`（删 BATTLE_REWARD → WAIT_MOVE）；shard worker（op=223）+ 重放；net handler | **WEAK** | 官方 51 份 finish：49 份回 `state=WAIT_MOVE + pending=[]` 并展开/更新 `map`（已存在节点 `fts` 不变，后续节点补 `stage`/`type`），另 2 份在层终点清奖励后立刻转 `PENDING`（DICE/PREDICT）。本实现只做「清 BATTLE_REWARD + WAIT_MOVE」，不写 `map`（map 展开是后续切片），也不处理层终点分支。 |
 
@@ -132,7 +133,16 @@ TOP 遗留（按优先级）：
 - **SCENE**：`scene_<stem>_enter` + `choices{choice_<stem>_N:1/0}`（家族子集 2~4）+ `choiceAdditional{choice_x:{rewards:[]}}`（生成时预 roll）；`ro2` 的 `task`（MISSION）奖励池不在 `Items` 表 ⇒ 不 roll。
 - **BATTLE_SHOP**：`bank/goods[{id,itemId,count,priceId,priceCount,origCost}]/canBattle/hasBoss/refreshCnt/showRefresh/withdrawMethod/refreshMethod/_done`；内容包无商品来源，按参考实现 + 抓包投影（WEAK）；`SHOP(8)` 与 `BATTLE_SHOP(4096)` 同形属投影。
 - **战斗节点必须走 `moveAndBattleStart`**：本路由对含战斗类型位的节点回 400「目标节点不是非战斗节点」，避免绕过战斗。
-- **层推进不接线**：官方在 zone_end 节点 pending 结算（`selectChoice`/事件结算）后把 `cursor` 置 `{zone+1,position:null}` 并追加新层；本切片只产事件，`selectChoice` 未实现，层终点会停在 PENDING（WEAK，见 R18）。
+- **层推进不接线**：层推进实际由 `selectChoice` 的 LEAVE 触发（第一百八十二切片取证：判据是「当前节点位于本层最大 x 列」，不是 `zone_end` 标志——n=243 停留节点是 WISH）；本切片只产事件，层终点会停在 PENDING，等 selectChoice 结算（R18）。
+
+### 12) selectChoice：层推进判据是「本层最大 x 列」而不是 zone_end（WEAK）
+
+- **判据修正**：官方 89 组抓包里，LEAVE 后进层的样本（n=243/425）都停在「本层最大 x 列」的节点（n=243 是 WISH type=512，不是 zone_end）；停在 x<max 的样本（n=159/343）都是 WAIT_MOVE。本实现按 `当前节点 x == 本层最大 x` 进层，`generate_zone(zone+1)` 合并 map，`cursor={zone+1,position:null}`。
+- **事件生成**：普通 NEXT/TRADE + `FuncIconId=battle` → `BATTLE{state:0}`；WISH 的 `choiceAdditional[choice].rewards` 不下发 items，而是塞进随后 DICE 的 `dice.result.reward`；EXPEDITION 生成 `[EXPEDITION{_originEventIndex,_choiceId}, 原 SCENE 事件复用 index]`；链式 SCENE 按 `NextSceneId` 生成新 SCENE。
+- **开局支援**：`GAME_INIT_SUPPORT` 的 scene 在 `content.initSupport.scene`（不是 `content.scene`）；结算后只移除 SUPPORT 事件、`player.state` 保持 `INIT`。
+- **items**：官方 `RoguelikeItemBundle` 只有 `{id,count}`（无 type），11/44 份非空；本实现按内容包 `displayData.itemID` 优先、`FuncIconId` 映射兜底，金额从描述串 `<@theme.get>N</>` 解析。
+- **WAL**：payload 只存 `{choice}`，重放用 `record.ts` 复算；发奖后按 event index 精确移除旧事件（防 `gain_recruit_ticket` 前插 RECRUIT 打乱下标）。
+- **WEAK**：DICE 结算（`/rlv2/diceChoice`）不在本片，DICE 事件只保证形状、骰值由 `(now,theme,seq)` 派生不追官方随机；链式场景 choices 子集按 family 拟合（内容包无 scene→choices 显式映射）；独立场景（independent=true）、TELEPORT/特区（zone_s_*）、MISSION 奖励与任务/红点进度未实现。
 
 ## 未验证 / 待证
 
@@ -158,6 +168,11 @@ TOP 遗留（按优先级）：
 - **R18**：zone_end 层推进与 `selectChoice` 未实现——moveTo 只产事件，层终点会停在 PENDING；官方「层末 pending 结算后 cursor={zone+1,position:null} + 追加新层」的触发点未抓包。
 - **R19**：迷雾主题 masked 节点（`visibility=2`）无法还原，`moveAndBattleStart` 拒绝 `visibility=2` 的战斗节点（切片177 遗留，rogue_3 第二场战斗会卡）；`moveAndBattleStart` 也不扣 key 边道具（切片177 遗留）。
 - **R20**：rogue_1/4/5/6 无 moveTo 抓包，按同规则投影；BATTLE_SHOP 的商品/价格无内容包来源。
+
+- **R21**：链式场景的 choices 子集与独立场景（independent=true）来源未取证——本实现按 `choice_<scene 去 scene_/尾数字>_*` 家族里 `NextSceneId` 为空的终结项拟合，无候选时只给 `choice_leave`。
+- **R22**：DICE 事件的 `diceEventId/diceRoll` 官方随机值未追（本实现由 `(now,theme,seq)` 派生）；`sancheck` 的 `rerollCount=1` 只有形状证据。
+- **R23**：TELEPORT/JUMP/JUMP_PROB 与特区地图（zone_s_*）生成无口径，本实现直接 400；`zone_s_*` 的节点/事件形状未取证。
+- **R24**：MISSION/红点（nodeMission/innerMission）随 selectChoice 的进度变化未实现；`choice_deterministic_item` 的 icon→道具映射（key/hpmax/gold/population/vision/…）为拟合，金额解析失败按 1。
 
 ## 附：本切片顺带修正（契约/元数据，非路由语义）
 
@@ -213,3 +228,11 @@ TOP 遗留（按优先级）：
 - QA20 复核发现两处提交缺陷并修正（`d3e848f`）：切片181 首提交漏了 WAL op224 重放臂（kill -9 后 moveTo 丢失，隔离实验 s182 91/3，补臂后 94/0），且误纳入并行会话的管理后台 `handle_control` 块（干净 HEAD 构建 26 errors）；修正后干净 worktree 下 `cargo build --workspace --all-targets` 与 release 均 EXIT 0。教训：hunk 过滤必须按内容锚定而不是按序号。
 - QA20 待修（已排切片182）：`chooseBattleReward` 的 no-op（未知组/已 done/sub 不匹配）仍写 op222 空 WAL 记录（重放无副作用，但不符合「no-op 不写 WAL」）；修法为 rules 返回 changed 标志、worker 仅在 true 时 `log_record`。
 - 遗留 WEAK：见细节 11 与 R17-R20（selectChoice/层推进、迷雾 visibility、SHOP 投影、无抓包主题）。
+
+## 附七：第一百八十二切片（selectChoice）落地状态
+
+- 契约：321→322 endpoints、covered 317→318、type mappings 348 不变；`/rlv2/selectChoice` 为 `source:"client-observed"`、`type_source:"internal"`。
+- 接线：WAL op=225（`persist.rs`），shard 变体/dispatch/worker/重放，net `Handler::Rlv2SelectChoice`。
+- 同片修复 QA20：S1（`to` 规范化为 `{x,y}` 后写 cursor/trace，多余字段不落盘）、M3（`choose_battle_reward` 返回 changed，worker 只在 true 时写 op222，no-op 不再写空 WAL）。
+- 验证：`tmp/s183/probe.mjs` 66/0（9 个 case：链式/进层/EXPEDITION/BATTLE/WISH/INIT 支援/规范化；SIGKILL 重放 player/map/inventory 全等；p50 1.92ms/p95 3.46ms）；回归 `tmp/s182` 94/0、`tmp/s181` 37/0、`tmp/s179` 90/0、`tmp/qa19/probe_rev.mjs` 73/0；干净 worktree build all-targets/release EXIT 0。
+- 遗留 WEAK：见细节 12 与 R21-R24。

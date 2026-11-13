@@ -1779,6 +1779,14 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 2. **`position=null` 是层入口而非异常**：入口列的合法 x 是该层最小 x 列；把 null 当「任意位置」会让客户端越过入口列直接跳到中段。
 > 3. **层推进属于 `selectChoice`/事件结算，不属于 moveTo**：moveTo 只产 SCENE/BATTLE_SHOP 事件；把 `{zone+1,position:null}` 写进 moveTo 会让层终点在事件未结算时提前开新层。
 > 4. **内容包没有商品与选项权重**：BATTLE_SHOP 的 `goods/priceId` 与 SCENE 的选项子集只能从抓包拟合，必须标 WEAK 并写清偏差，不能冒充官方数据。
+> **第一百八十二切片（rlv2 selectChoice：层推进判据是「本层最大 x 列」，不是 zone_end）**
+>
+> 第一百八十一切片留下一条错判：以为层推进只发生在 `zone_end:true` 的节点。89 组官方 selectChoice 抓包把这条推翻了——n=243 停在 `(4,1)`（本层最大 x 列）的节点是 **WISH type=512**，不是 zone_end；n=159/343 停在 x=3/2（<max）则一律 WAIT_MOVE。结论：**层末的判据是「本层最大 x 列」，不是节点标志位**；抓包能同时证伪「参考实现这么说」和「上一轮我们这么以为」。
+>
+> 其余口径：WISH 的 `choiceAdditional[choice].rewards` 不下发 items，而是塞进随后 DICE 事件的 `dice.result.reward`；`GAME_INIT_SUPPORT` 的 scene 在 `content.initSupport.scene`（不是 `content.scene`），结算后只移除 SUPPORT 事件、`player.state` 保持 INIT；发奖后按 event index **精确**移除旧事件（`gain_recruit_ticket` 会前插 RECRUIT，按位置删会删错）。
+>
+> 另一条工程教训：**no-op 不要写 WAL**。`chooseBattleReward` 对未知组/已领组/sub 不匹配都返回成功（官方无错误码），第一版无条件记 op222，WAL 从 66B 涨到 151B 且重放时要再判一次；改成返回 `changed: bool`、只有 true 才记，重放路径语义不变。
+
 > **第一百八十切片（rlv2 地图 2..7 层：zone1 冻结、同 seed 可复算）**
 >
 > 扩展生成器时把 zone1 的输出锁成硬门，比「看代码觉得没变」可靠：`tmp/s180/verify.mjs` 先对 HEAD 跑 24 条 zone1 基线，再要求新生成器逐字节相同。层间种子用 `fnv1a(seed,"map|zone|{theme}|{zone}")` 重新派生，保证「同 seed 同层同结果」与「层间不相关」。没有抓包的层（rogue_1/4/5/6 的 ≥2 层）只能按参考实现投影，必须在文档里写明是投影而不是官方形状。

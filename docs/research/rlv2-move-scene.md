@@ -11,7 +11,7 @@
 1. **moveTo 请求极简**：请求体只有 {"to":{"x":..,"y":..}}；响应是标准 PlayerDeltaResponse（modified.rlv2.current，deleted 为空），cursor.position 立即等于请求的 to，player.state 变为 PENDING，trace 追加一项 [抓包][dump]。
 2. **51 对有效样本**（rogue_3 41 对、rogue_2 10 对）：每次 moveTo 只前进一格；落点若是普通节点，pending 为 SCENE 或 BATTLE_SHOP；**没有任何一对落点是战斗节点**——战斗节点只能走 /rlv2/moveAndBattleStart [抓包][参考]。
 3. **响应地图是完整 zones 快照**：modified.rlv2.current.map.zones 每次都带全部已进入层（不是增量），节点字段只有 index/pos/next/type/visibility/stage?/zone_end?/attach?/fts?，没有 state 字段 [抓包]。
-4. **层推进不在 moveTo 里完成**：上一步落在 zone_end 节点的 pending 结算后（selectChoice / finishEvent）才 checkZoneEnd：cursor={zone:N+1,position:null}、map 追加新层、rogue_3 额外生成 PREDICT pending，confirmPredict 后才是 WAIT_MOVE，此时下一次 moveTo 由客户端从新层入口列中任选 [抓包][参考]。
+4. **层推进不在 moveTo 里完成**：上一步的 pending 结算后（selectChoice / finishEvent）才 checkZoneEnd。~~判据是 zone_end 节点~~ **修正（第一百八十二切片取证）**：判据是「当前节点位于本层最大 x 列」，不是 `zone_end` 标志（n=243 停在 (4,1) 的是 WISH type=512；n=159/343 在 x<max 一律 WAIT_MOVE）：cursor={zone:N+1,position:null}、map 追加新层、rogue_3 额外生成 PREDICT pending，confirmPredict 后才是 WAIT_MOVE，此时下一次 moveTo 由客户端从新层入口列中任选 [抓包][参考]。
 5. **特殊区键值规则**：普通层 zone_N 键=1..7；portal 特殊区键 = 8 + gameConst.portalZones 数组下标（如 zone_s_3_1a_1→9、zone_s_2_2a_2→88），节点的 id 是内容区 id 而非层键 [抓包][内容包]。
 6. **SCENE 的 choices 是家族严格子集**：实测 2~4 个（家族 2~16 个不等），剔除 type=LEAVE，NEXT/关键项常驻，其余随机；值 1/0，0 表示条件未满足但需展示（lockedCoverDesc 有文案）[抓包]。**内容包没有 scene→choice 映射、也没有权重/数量字段，该子集规则无法从内容包推导**——本任务最大风险。
 7. **choiceAdditional.rewards 在生成 SCENE 时预 roll 并定格**（不能按 reference 全空实现）：chest/task/wish 等随机奖励项在服务端生成场景时就写入 choiceAdditional[choice].rewards [抓包][参考]。
@@ -56,7 +56,7 @@ PlayerRoguelikePlayerState：NONE=0 / INIT=1 / PENDING=2 / WAIT_MOVE=3（dump.cs
 - cursor.position 置为 to；trace 追加 {zone,position}（长度 4~17 的中局样本，每次 +1）[抓包]。
 - 落点节点写入 fts（首次到达时间戳，秒）；已访问节点保留 fts，不会再次刷新 [抓包]。
 - 同层邻接节点的 next/visibility/type 可能随侦察揭示而变化：未揭示节点在 rogue_3 中为 type=256(UNKNOWN) + visibility=1(HIDE_INVISIBLE)/2(HIDE_BATTLE)，x=0 列多为真实 type；落点节点显示真实 type（如 4096/512/32768）。抓包未观察到一次 moveTo 内把多个 UNKNOWN 揭成真实 type 的完整样本，仅有局部 delta [抓包]。
-- zone_end:true 标记层末节点；落在它上面时 pending 是事件内容，结算后才推进（§1.5）。
+- zone_end:true 标记层末节点；落在它上面时 pending 是事件内容，结算后才推进（§1.5）。**注意：结算判据不是这个标志，而是「本层最大 x 列」**（第一百八十二切片抓包修正）。
 - attach 是节点附加效果（如 node_effect_G_E2_a、node_effect_boss），在 map 快照与 pending 场景中同时出现；语义未完全取证（疑为层末/首领修饰）[抓包][推断]。
 
 ### 1.5 层推进时序（关键实测链）
@@ -71,7 +71,7 @@ moveTo(1818)           -> 落 z3 入口 (0,2)，pending BATTLE_SHOP default_shop
 
 要点：
 
-- 推进发生在**上一步 cursor 所在 zone_end 节点的 pending 全部结算之后**，不是 moveTo 请求里；moveTo 本身从不改 cursor.zone 的层号（除新层入口首步）。
+- 推进发生在**上一步 cursor 所在节点的 pending 全部结算之后**（判据=本层最大 x 列，见 §1.4 修正），不是 moveTo 请求里；moveTo 本身从不改 cursor.zone 的层号（除新层入口首步）。
 - checkZoneEnd 行为：生成下一层（map 追加完整层）→ cursor={zone:N+1,position:null} → rogue_3 额外发 PREDICT pending → 其他主题直接 WAIT_MOVE（参考 event.ts:355-447；本仓 rlv2.rs:581-609 已实现 INIT 版）。
 - map 快照里新层在生成时即全量下发（含 UNKNOWN 占位节点），所以客户端能在 position=null 时点入口。
 - 若 zone 数达到主题上限，结算流程不同（本仓未实现，抓包样本未覆盖末层）[推断]。

@@ -7014,3 +7014,14 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   6. **hunk 过滤按内容锚定，不要按序号**：切片181 首次提交按 `-U0` 的序号取 hunk，默认上下文下相邻改动已合并，结果漏掉 WAL 重放臂、误纳入并行会话的管理后台块（干净 HEAD 构建 26 errors）。正确做法是每个 hunk 打印「首行新增内容」核对语义，提交后在 `git worktree add --detach` 的干净树里 build/release 验证一次。
   7. **QA 的隔离实验是定位「提交完整性」的最快路径**：QA 在 HEAD 快照上只补一个 hunk 就复现 91→94，直接证明缺陷来自提交拆分而不是实现语义。
   5. **层推进不要塞进 moveTo**：官方在 zone_end 的 pending 结算后才追加新层，moveTo 只负责「走到节点 + 产事件」；提前推进会让客户端在未结算事件时丢状态。
+
+## 第一百八十二切片：rlv2 selectChoice —— 层末判据、no-op WAL 与「拟合要写清」
+
+- 切片耗时：`rlv2.rs` +652 行（`select_choice` + SCENE 结算 helper）、persist op=225、shard/net/契约接线；端到端约 2.5 小时（含 QA20 两项修复与提交拆分）。
+- 实测：selectChoice p50 1.92ms / p95 3.46ms（n=5，release，含 WAL）；链式 SCENE 与进层均为纯函数 + 一次 map 合并。
+- 教训：
+  1. **层末判据要用「最大 x 列」而不是标志位**：上一轮按 `zone_end:true` 建模，抓包 n=243 直接打脸（停在最大 x 列的 WISH 节点离开即进层）；n=159/343 在 x<max 都是 WAIT_MOVE。标志位是生成器给的装饰，几何位置才是结算依据。
+  2. **no-op 不要写 WAL**：官方对未知奖励组/已领组/sub 不匹配都返回成功，第一版无条件记 op222，WAL 66→151B 且重放要再判一次；改成返回 `changed: bool` 只有 true 才记，重放语义不变（QA20 M3）。
+  3. **事件数组的删除要按 index 精确删**：`gain_recruit_ticket` 会前插 RECRUIT 事件，发奖后再按「第一个 SCENE」删会删错；先记下旧 event index，发完奖按 index 删。
+  4. **层推进的 map 合并要一次性写全 zones**：官方响应每次都回完整 zones 快照（含新层 UNKNOWN 占位），只写新层会让客户端在 `position=null` 时找不到入口。
+  5. **抓包能同时证伪参考实现与上一轮结论**：WISH 奖励落点、INIT 支援 scene 路径、层末判据三处都是「上一轮推断 + 本轮抓包修正」；拟合项必须在审计表里逐条写偏差，不能只写「已实现」。
