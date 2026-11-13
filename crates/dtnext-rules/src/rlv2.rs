@@ -614,6 +614,41 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     Ok(())
 }
 
+/// 确认预测（/rlv2/confirmPredict，切片 176）。
+///
+/// 官方 15 份抓包：请求恒空体，响应只有 `playerDataDelta`，`modified.rlv2.current` 只含
+/// `player`/`record`/`map`；状态从 `PENDING` + `pending=[PREDICT]` 变为 `WAIT_MOVE` + `pending=[]`，
+/// 其余 player 字段不变。本实现只写 `current.player`（record/map 与进层时相同，属上下文节）。
+pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    // 真实档无对局时 current.player.state == "NONE"（其余 player 字段是默认值），
+    // 因此「有没有对局」只能看 state，不能只看 current.player 是否存在。
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("PREDICT"))
+    else {
+        return Err(RuleError::bad_request("当前没有待确认的预测"));
+    };
+    pending.remove(pos);
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!("WAIT_MOVE");
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    Ok(())
+}
 // ---------------------------------------------------------------------------
 // 内容包读取
 // ---------------------------------------------------------------------------

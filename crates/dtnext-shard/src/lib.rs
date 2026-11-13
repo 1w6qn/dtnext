@@ -123,7 +123,7 @@ use persist::{
     OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
     OP_SHOP_REFRESH_MONTHLY, OP_SHOP_REFRESH_GP,
     OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
-    OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT,
+    OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT, OP_RLV2_CONFIRM_PREDICT,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2008,6 +2008,12 @@ pub enum ShardRequest {
     },
     /// /rlv2/finishEvent（WAL op=218；进入第 1 层，payload 空）。
     Rlv2FinishEvent {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/confirmPredict（WAL op=219；确认预测，payload 空）。
+    Rlv2ConfirmPredict {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
@@ -4555,6 +4561,10 @@ fn run_shard(
             }
             ShardRequest::Rlv2FinishEvent { uid, now, reply } => {
                 let out = worker.rlv2_finish_event(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ConfirmPredict { uid, now, reply } => {
+                let out = worker.rlv2_confirm_predict(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -11955,6 +11965,22 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 模块 #176：/rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
+    fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::confirm_predict(&mut player.player).map_err(ShardError::from)?;
+        }
+        self.log_record(now, uid, OP_RLV2_CONFIRM_PREDICT, &[]);
+        tracing::info!("rlv2 confirmPredict");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_confirm_predict_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -12510,6 +12536,16 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 finishEvent failed"
+                );
+            }
+        }
+        OP_RLV2_CONFIRM_PREDICT => {
+            if let Err(err) = dtnext_rules::rlv2::confirm_predict(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 confirmPredict failed"
                 );
             }
         }

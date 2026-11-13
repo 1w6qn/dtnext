@@ -14828,6 +14828,34 @@
       "surface": "generic"
     },
     {
+      "service": "rlv2/confirmPredict",
+      "path": "/rlv2/confirmPredict",
+      "method": "POST",
+      "request": "RoguelikeConfirmPredictRequest",
+      "response": "RoguelikeConfirmPredictResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "rlv2-confirm-predict",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
       "service": "rlv2/chooseInitialRelic",
       "path": "/rlv2/chooseInitialRelic",
       "method": "POST",
