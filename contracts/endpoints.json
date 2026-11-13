@@ -15091,6 +15091,43 @@
       }
     },
     {
+      "service": "rlv2/moveTo",
+      "path": "/rlv2/moveTo",
+      "method": "POST",
+      "request": "RoguelikeMoveToRequest",
+      "response": "RoguelikeMoveToResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "to",
+            "wire": [
+              "to"
+            ],
+            "ty": "json",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-move-to",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "rlv2/battleFinish",
       "path": "/rlv2/battleFinish",
       "method": "POST",

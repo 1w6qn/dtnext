@@ -1238,5 +1238,7 @@ pub const OP_RLV2_BATTLE_FINISH: u16 = 221;
 pub const OP_RLV2_CHOOSE_BATTLE_REWARD: u16 = 222;
 /// /rlv2/finishBattleReward（payload 空；清 BATTLE_REWARD 并回到 WAIT_MOVE）。
 pub const OP_RLV2_FINISH_BATTLE_REWARD: u16 = 223;
+/// /rlv2/moveTo（payload {to:{x,y}}；重放用 record.ts 作 now 复算 fts/场景/商店随机）。
+pub const OP_RLV2_MOVE_TO: u16 = 224;
 
 

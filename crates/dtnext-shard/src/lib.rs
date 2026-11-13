@@ -125,7 +125,7 @@ use persist::{
     OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
     OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT, OP_RLV2_CONFIRM_PREDICT,
     OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
-    OP_RLV2_FINISH_BATTLE_REWARD,
+    OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2046,6 +2046,13 @@ pub enum ShardRequest {
     Rlv2FinishBattleReward {
         uid: String,
         now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/moveTo（WAL op=224；payload {to}）。
+    Rlv2MoveTo {
+        uid: String,
+        now: i64,
+        to: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4617,6 +4624,10 @@ fn run_shard(
             }
             ShardRequest::Rlv2FinishBattleReward { uid, now, reply } => {
                 let out = worker.rlv2_finish_battle_reward(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2MoveTo { uid, now, to, reply } => {
+                let out = worker.rlv2_move_to(&uid, now, &to);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -11646,6 +11657,91 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         ))
     }
 
+    /// 执行一条管理面控制命令（只读；失败只回错误，不改变分片状态）。
+    fn handle_control(&mut self, req: ControlRequest) {
+        match req {
+            ControlRequest::Ping { reply } => {
+                let _ = reply.send(Ok(ControlReply::Pong));
+            }
+            ControlRequest::Stats { reply } => {
+                let _ = reply.send(Ok(ControlReply::Stats(self.control_stats())));
+            }
+            ControlRequest::ListPlayers { limit, reply } => {
+                let _ = reply.send(Ok(ControlReply::Players(self.control_list_players(limit))));
+            }
+            ControlRequest::PlayerMeta { uid, reply } => {
+                let _ = reply.send(self.control_player_meta(&uid));
+            }
+            ControlRequest::ReadPartition { uid, key, reply } => {
+                let _ = reply.send(self.control_read_partition(&uid, &key));
+            }
+        }
+    }
+
+    /// 分片概要：只做计数/元数据读取，不动玩家状态。
+    fn control_stats(&self) -> ControlStats {
+        let (store_ok, wal_bytes, log_dir) = match self.store.as_ref() {
+            // 读目录失败时 wal_bytes 记 0；store_ok 与 log_dir 仍如实给出，降级可见。
+            Some(store) => (
+                true,
+                store_log_bytes(&store.dir),
+                Some(store.dir.to_string_lossy().into_owned()),
+            ),
+            None => (false, 0, None),
+        };
+        ControlStats {
+            players: self.players.len(),
+            max_players: self.max_players,
+            store_ok,
+            wal_bytes,
+            log_dir,
+        }
+    }
+
+    /// 列出当前驻留内存的玩家 uid；limit 夹到 1..=10000，不物化新玩家。
+    fn control_list_players(&self, limit: usize) -> Vec<ControlPlayer> {
+        let limit = limit.clamp(1, 10_000);
+        self.players
+            .keys()
+            .take(limit)
+            .map(|uid| ControlPlayer { uid: uid.clone() })
+            .collect()
+    }
+
+    /// 玩家元信息：Phase 1 允许按需物化（管理面查单个玩家详情时容忍一次
+    /// 快照/WAL 加载与重放）；Phase 2 若要做全量巡检，应换成不改 LRU 的只读枚举。
+    fn control_player_meta(&mut self, uid: &str) -> ControlResult {
+        validate_control_token(uid, "uid")?;
+        let player = self
+            .player_mut(uid)
+            .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+        let version = player.player.version();
+        let partitions = player.player.partition_keys().map(str::to_owned).collect();
+        Ok(ControlReply::PlayerMeta(Some(ControlPlayerMeta {
+            uid: uid.to_owned(),
+            version,
+            partitions,
+        })))
+    }
+
+    /// 读单个分区的完整 JSON 字节；分区不存在回 None，超过 1 MiB 回错误。
+    fn control_read_partition(&mut self, uid: &str, key: &str) -> ControlResult {
+        validate_control_token(uid, "uid")?;
+        validate_control_token(key, "partition key")?;
+        let player = self
+            .player_mut(uid)
+            .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+        let mut out = Vec::new();
+        if !player.player.append_partition_json(key, &mut out) {
+            return Ok(ControlReply::Partition(None));
+        }
+        // 单分区上限 1 MiB：正常分区（如 dungeon 约 263KB）不会触发，超限视为存档异常。
+        if out.len() > 1024 * 1024 {
+            return Err(ControlError::new("partition too large"));
+        }
+        Ok(ControlReply::Partition(Some(out)))
+    }
+
     /// 取玩家；不存在则先从持久化状态物化（快照/cold/种子 + 尾部 WAL 重放）。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
         self.access_seq += 1;
@@ -12128,6 +12224,33 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_finish_battle_reward_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #181：/rlv2/moveTo（普通移动；官方响应只有 playerDataDelta）。
+    fn rlv2_move_to(
+        &mut self,
+        uid: &str,
+        now: i64,
+        to: &serde_json::Value,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::move_to(&mut player.player, &package, now, to)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "to": to })).unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_MOVE_TO, &payload);
+        tracing::info!(?to, "rlv2 moveTo");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_move_to_body(part.as_bytes())),
             gzip: false,
         })
     }
