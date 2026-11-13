@@ -12110,14 +12110,16 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        {
+        let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::rlv2::choose_battle_reward(&mut player.player, &package, now, index, sub)
-                .map_err(ShardError::from)?;
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({ "index": index, "sub": sub }))
+                .unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_CHOOSE_BATTLE_REWARD, &payload);
         }
-        let payload = serde_json::to_vec(&serde_json::json!({ "index": index, "sub": sub }))
-            .unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_CHOOSE_BATTLE_REWARD, &payload);
         tracing::info!(index, sub, "rlv2 chooseBattleReward");
         let player = self.players.get_mut(uid).expect("player entry was just ensured");
         let part = player.take_delta_part();

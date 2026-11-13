@@ -811,6 +811,7 @@ pub fn move_and_battle_start(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let to = json!({ "x": x, "y": y });
     trace.push(json!({ "zone": zone, "position": to }));
     player["state"] = json!("PENDING");
     player["cursor"] = json!({ "zone": zone, "position": to });
@@ -1065,6 +1066,7 @@ pub fn move_to(
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let to = json!({ "x": x, "y": y });
         trace.push(json!({ "zone": zone, "position": to }));
         player["state"] = json!("PENDING");
         player["cursor"] = json!({ "zone": zone, "position": to });
@@ -3133,7 +3135,8 @@ fn grant_reward_item(
 ///
 /// 官方语义（docs/research/rlv2-combat-loop.md §2.3 + 76 份 choose 抓包）：
 /// - 请求 {index,sub}：index 选组、sub 选组内子项（同组多子项只在「多张券二选一」出现）；
-/// - 只把该组 done 置 1 并发该子项 items；已选组/未知组按参考实现静默返回（不改档）；
+/// - 只把该组 done 置 1 并发该子项 items；已选组/未知组按参考实现静默返回（不改档，返回 false）；
+/// - 返回 true 表示确实改了档，shard 只在 true 时写 WAL（QA20 M3）；
 /// - 发到招募券时前插 RECRUIT pending；EXP 走无三星加成的升级循环。
 pub fn choose_battle_reward(
     state: &mut PlayerState,
@@ -3141,7 +3144,7 @@ pub fn choose_battle_reward(
     now: i64,
     index: i64,
     sub: i64,
-) -> Result<(), RuleError> {
+) -> Result<bool, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -3170,7 +3173,7 @@ pub fn choose_battle_reward(
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
     else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(rewards) = pending[pos]
         .get("content")
@@ -3179,20 +3182,20 @@ pub fn choose_battle_reward(
         .and_then(Value::as_array)
         .cloned()
     else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(group_pos) = rewards
         .iter()
         .position(|group| group.get("index").and_then(Value::as_i64) == Some(index))
     else {
-        return Ok(());
+        return Ok(false);
     };
     let group = &rewards[group_pos];
     if group.get("done").and_then(Value::as_i64).unwrap_or(0) != 0 {
-        return Ok(());
+        return Ok(false);
     }
     let Some(items) = group.get("items").and_then(Value::as_array) else {
-        return Ok(());
+        return Ok(false);
     };
     // QA19 M1：sub 必须精确命中组内 item；不允许回退 items.first()（参考实现 reward.ts:21-22 不匹配即 no-op）。
     let Some(item) = items
@@ -3200,7 +3203,7 @@ pub fn choose_battle_reward(
         .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
         .cloned()
     else {
-        return Ok(());
+        return Ok(false);
     };
     if let Some(group) = pending[pos]
         .get_mut("content")
@@ -3224,7 +3227,7 @@ pub fn choose_battle_reward(
     )?;
     current["player"] = player;
     state.set_value(&["rlv2", "current"], current)?;
-    Ok(())
+    Ok(true)
 }
 
 /// 结束战斗奖励界面（/rlv2/finishBattleReward，切片 178）。
