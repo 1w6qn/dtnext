@@ -7001,3 +7001,14 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   1. **扩展生成器先冻结旧输出**：zone1 是已对拍过的 canonical 形状，先把 HEAD 的 24 条 zone1 输出存为基线，再要求新代码逐字节相同；否则「看起来没动」的网格常量调整会悄悄改掉已验收行为。
   2. **层间种子要重新派生，不要复用 zone1 种子**：`fnv1a(seed,"map|zone|{theme}|{zone}")` 保证同 seed 同层可复算、层间不相关；直接拿原 seed 分派会让不同层出现相同随机序列。
   3. **无抓包的层必须在文档里标「投影」**：rogue_1/4/5/6 的 ≥2 层只有参考实现，列高分布与模板选取无人能证伪；写成「官方形状」会误导后续审计。
+
+## 第一百八十一切片：rlv2 moveTo —— 层入口、key 边与「只产事件」
+
+- 切片耗时：`rlv2.rs` +697 行（move_to + SCENE/BATTLE_SHOP helper）、persist op=224、shard/net/契约接线；端到端约 2 小时（含 QA19 M1 修复与并行会话 hunk 过滤）。
+- 实测：moveTo p50 1.86ms / p95 2.14ms（n=6，release，含 WAL）；SCENE 生成纯函数、无 I/O。
+- 教训：
+  1. **层入口的 `position=null` 要单独建模**：第一版把 null 当「当前位置未知」直接跳过邻接校验，探针立刻抓到可以跳到中段；正确语义是「入口列 = 该层最小 x 列」。
+  2. **key 边扣费要放在写档之前**：钥匙不足必须 400 且不改档不写 WAL；先写 cursor 再扣费会留下「已移动但没付钥匙」的半状态。
+  3. **同文件并行切片的 hunk 过滤要看默认上下文**：`-U0` 看到的 hunk 数与 `git diff`（默认 3 行上下文）不同（相邻改动会被合并），按 `-U0` 的序号取 hunk 会取错/越界（本次 server.rs 只剩 5 个 hunk，取 index 5 生成空 patch → `patch with only garbage`）。以 `git diff` 的实际 hunk 列表为准。
+  4. **QA 的对抗结论要立刻回灌文档**：M1（sub 回退首项）修完后，审计表与 perf 教训同步改写；否则文档会继续把错误行为写成设计。
+  5. **层推进不要塞进 moveTo**：官方在 zone_end 的 pending 结算后才追加新层，moveTo 只负责「走到节点 + 产事件」；提前推进会让客户端在未结算事件时丢状态。

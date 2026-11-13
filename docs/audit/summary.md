@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：320 条 `implemented` 路由的语义比对（**全部已审计**：322 行判定，含跨模块重复判定；按路径去重覆盖 implemented 320 条）。
+> 范围：321 条 `implemented` 路由的语义比对（**全部已审计**：323 行判定，含跨模块重复判定；按路径去重覆盖 implemented 321 条）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
 
@@ -16,12 +16,12 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 10 条） | 10 | 3 | 7 | 0 | 0 | 0 |
+| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 + moveTo 11 条） | 11 | 3 | 8 | 0 | 0 | 0 |
 | retro（回溯 3 条） | 3 | 1 | 2 | 0 | 0 | 0 |
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
-| **合计** | **322** | **201** | **107** | **1** | **0** | **13** |
+| **合计** | **323** | **201** | **108** | **1** | **0** | **13** |
 
-（322 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 320 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+（323 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 321 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -961,14 +961,24 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 判定：**2 WEAK**（rlv2 10 条合计 **3 OK / 7 WEAK**）。WEAK = 奖励生成仍是空骨架（只有参考实现单源）、招募券只写 `state=0/list=[]`（官方 `state=1` + 服务端候选）、`finishBattleReward` 不处理层终点立刻转 PENDING 的 2/51 样本。
 - 关键坑：**`inventory`/`module`/`buff` 是 `rlv2.current` 的兄弟节**，第一版写进 `player` 导致钥匙/骰子全部读不到（探针 I1 立即失败）；修法是把 `current` 作为发奖上下文，`player` 单独传。
 - 契约/计数：endpoints 320（+2 implemented）、covered 316；审计面 320→**322 行 = 201 OK / 107 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 320 条全覆盖。
-- 验证：`tmp/s181/probe.mjs` 36/0（9 组奖励逐组断言、券/钥匙/骰子/HP 夹取、二次 finish 400、op222 kill -9 重放、两次 sync 逐字节相同、p50 0.34ms）；回归 s179 90/0、s178 43/0、s177 158/0、s176 51/0、s174 54/0；`contract.ps1 -Check` = 320/348/316/348。
+- 验证：`tmp/s181/probe.mjs` 37/0（9 组奖励逐组断言、券/钥匙/骰子/HP 夹取、二次 finish 400、op222 kill -9 重放、两次 sync 逐字节相同、p50 0.34ms）；回归 s179 90/0、s178 43/0、s177 158/0、s176 51/0、s174 54/0；`contract.ps1 -Check` = 320/348/316/348。
 
 ## 四之九十九、第一百八十切片：rlv2 地图第 2..7 层生成
 
 - 范围：`crates/dtnext-rules/src/rlv2_map.rs` 由 zone1 扩到 zone 2..7（rogue_1=6/rogue_2=7/rogue_3=7/rogue_4=8/rogue_5=8/rogue_6=6；超限 400）。非路由切片，审计面行数不变（仍 322 行）。
 - 实现：`generate_zone` 按主题上限分派；zone≥2 先用 `fnv1a(seed,"map|zone|{theme}|{zone}")` 重派生种子；zone1 六个原生成器未动，全部 call site 仍传 zone=1。
-- 判定：**扩展成立、未接线**（moveTo/层推进/持久化不在本片，属 WEAK 待后续切片）；rogue_1/4/5/6 的 ≥2 层、rogue_6 模板选取、`zone_s_*` 特殊区均为参考实现投影（无抓包）。
+- 判定：**扩展成立、未接线**（moveTo/层推进/持久化不在本片，属 WEAK 待后续切片；第一百八十一切片已接线 moveTo）；rogue_1/4/5/6 的 ≥2 层、rogue_6 模板选取、`zone_s_*` 特殊区均为参考实现投影（无抓包）。
 - 验证：`tmp/s180/verify.mjs` **21212 断言/0 FAIL**（zone1 六主题×4 seeds 与 HEAD 逐字节相同 + 2..7 层形状/连通/稳定性/上限报错 + 抓包列数对齐）。
+
+## 四之一百、第一百八十一切片：rlv2 moveTo（非战斗节点与 key 边）
+
+- 范围：新增 `/rlv2/moveTo`（此前无契约、无实现；契约 320→321 endpoints、covered 316→317）。官方取证：`docs/research/rlv2-move-scene.md`（367 行；51 份 moveTo 响应 = SCENE 20 + BATTLE_SHOP 3 + 其余非事件节点）与 2.7.71 `RoguelikeMoveToRequest{to}`。
+- 实现：`crates/dtnext-rules/src/rlv2.rs:879` `move_to`（WAIT_MOVE+空 pending、next 邻接/key 竖边扣 `UnlockRouteItemId×Count`、战斗节点 400、入口列 `position=null` 取该层最小 x）；SCENE/BATTLE_SHOP 生成 helper；delta 只写 `current{player,map}`（key 边加 `inventory`）；`persist.rs` op=224、shard worker/重放、net `Handler::Rlv2MoveTo`。
+- 判定：**1 WEAK**（rlv2 11 条合计 **3 OK / 8 WEAK**）。WEAK = SCENE 选项子集/预 roll 为抓包拟合、`selectChoice` 未实现 ⇒ zone_end 层推进不接线（只产事件）、BATTLE_SHOP 商品无内容包来源属投影、rogue_1/4/5/6 无抓包按同规则投影。
+- 同片修复 QA19 M1（`9ec41bb`）：`chooseBattleReward` 的 `sub` 改为精确匹配、不匹配 no-op（原先回退 `items.first()` 会「随机发一件奖励」）；`tmp/qa19/probe_rev.mjs` 73/0。
+- 契约/计数：endpoints 321（+1 implemented）、covered 317；审计面 322→**323 行 = 201 OK / 108 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 321 条全覆盖。
+- 验证：`tmp/s182/probe.mjs` **94/0**（真实档零差异、非法/非邻接/同点/战斗节点 400 不改档不写 WAL、SCENE 家族子集与 `choiceAdditional.rewards`、BATTLE_SHOP 形状、key 扣钥匙 5→4、kill -9 重放一致、p50 1.86ms/p95 2.14ms）；回归 `tmp/qa19/probe_rev.mjs` 73/0、`tmp/s181/probe.mjs` 37/0、`tmp/s179/probe.mjs` 90/0。
+
 
 ## 五、未覆盖路由
 

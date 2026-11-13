@@ -4,6 +4,8 @@
 > 证据分级：**[抓包]** 官方客户端与私服交互抓包（tmp/movescene/pairs.json 等）；**[内容包]** data/package/torappu 解包 excel；**[dump]** 客户端 dump.cs 线格式；**[参考]** DoctorateTs 参考实现；**[推断]** 由上述证据归纳，未直接证实。
 > 抓包资产：D:/develop/DoctorateTs/reference/tmp 下 103 个 rlv2_moveTo 文件；配对与聚合产物见 tmp/movescene/（pairs.json / scenes.json / shops.json / rows.json）。
 
+> **实施状态（第一百八十一切片，2026-11-13）**：`/rlv2/moveTo` 已实现（`crates/dtnext-rules/src/rlv2.rs:879`，WAL op=224，契约 321/317）。已落地：next 邻接与 key 竖边扣费、入口列 `position=null`、SCENE（家族子集 + `choiceAdditional` 预 roll）、BATTLE_SHOP 形状、delta 只写 `current{player,map}`。未落地/仍 WEAK：`selectChoice` 与 zone_end 层推进（moveTo 只产事件）、迷雾 `visibility=2`、BATTLE_SHOP 商品无内容包来源、rogue_1/4/5/6 无抓包按同规则投影。验证 `tmp/s182/probe.mjs` 94/0。
+
 ## 0 结论速览
 
 1. **moveTo 请求极简**：请求体只有 {"to":{"x":..,"y":..}}；响应是标准 PlayerDeltaResponse（modified.rlv2.current，deleted 为空），cursor.position 立即等于请求的 to，player.state 变为 PENDING，trace 追加一项 [抓包][dump]。
