@@ -1230,5 +1230,9 @@ pub const OP_RLV2_GIVE_UP_GAME: u16 = 217;
 pub const OP_RLV2_FINISH_EVENT: u16 = 218;
 /// /rlv2/confirmPredict（确认预测，payload 空）。
 pub const OP_RLV2_CONFIRM_PREDICT: u16 = 219;
+/// /rlv2/moveAndBattleStart（payload {to:{x,y},battleId}；重放用 record.ts 作 now 复算 stage/fts）。
+pub const OP_RLV2_MOVE_AND_BATTLE_START: u16 = 220;
+/// /rlv2/battleFinish（payload {completeState,killCnt,interrupt,giveUp}，已解密的权威结果）。
+pub const OP_RLV2_BATTLE_FINISH: u16 = 221;
 
 
