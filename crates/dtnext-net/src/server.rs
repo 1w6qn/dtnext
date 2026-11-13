@@ -5530,6 +5530,24 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+
+        Handler::Rlv2DiceChoice => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeDiceChoiceRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2DiceChoice {
+                uid: uid_for_shard,
+                now,
+                choice: request.choice,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2BattleFinish => {
             let Ok(request) = dtnext_contract::request::RoguelikeFinishBattleRequest::parse(&body)
             else {

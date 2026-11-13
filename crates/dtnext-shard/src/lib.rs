@@ -127,6 +127,7 @@ use persist::{
     OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
     OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
     OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_RECRUIT_CHAR, OP_RLV2_CLOSE_RECRUIT_TICKET,
+    OP_RLV2_DICE_CHOICE,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2083,6 +2084,13 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/diceChoice（WAL op=229；payload {choice}）。
+    Rlv2DiceChoice {
+        uid: String,
+        now: i64,
+        choice: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4695,6 +4703,15 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.rlv2_close_recruit_ticket(&uid, now, &id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2DiceChoice {
+                uid,
+                now,
+                choice,
+                reply,
+            } => {
+                let out = worker.rlv2_dice_choice(&uid, now, &choice);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12360,6 +12377,31 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 切片 186：/rlv2/diceChoice（LEAVE/REROLL；响应只有 playerDataDelta）。
+    fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::dice_choice(&mut player.player, &package, now, choice)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_DICE_CHOICE, &payload);
+        }
+        tracing::info!(choice, changed, "rlv2 diceChoice");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_dice_choice_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -13123,6 +13165,29 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 closeRecruitTicket failed"
+                );
+            }
+        }
+
+        OP_RLV2_DICE_CHOICE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let choice = payload
+                .get("choice")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::dice_choice(state, package, record.ts, choice)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 diceChoice failed"
                 );
             }
         }

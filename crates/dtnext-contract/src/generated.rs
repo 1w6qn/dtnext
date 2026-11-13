@@ -472,6 +472,8 @@ pub enum Handler {
     Rlv2ConfirmPredict,
     /// `rlv2-create-game`
     Rlv2CreateGame,
+    /// `rlv2-dice-choice`
+    Rlv2DiceChoice,
     /// `rlv2-finish-battle-reward`
     Rlv2FinishBattleReward,
     /// `rlv2-finish-event`
@@ -706,7 +708,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 325;
+pub const ENDPOINT_COUNT: usize = 326;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -929,6 +931,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/closeRecruitTicket", path: "/rlv2/closeRecruitTicket", method: Method::Post, request: Some("RoguelikeCloseTicketRequest"), response: "RoguelikeCloseTicketResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2CloseRecruitTicket), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/confirmPredict", path: "/rlv2/confirmPredict", method: Method::Post, request: Some("RoguelikeConfirmPredictRequest"), response: "RoguelikeConfirmPredictResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ConfirmPredict), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/createGame", path: "/rlv2/createGame", method: Method::Post, request: Some("RoguelikeTopicCreateGameRequest"), response: "RoguelikeTopicCreateGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2CreateGame), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/diceChoice", path: "/rlv2/diceChoice", method: Method::Post, request: Some("RoguelikeDiceChoiceRequest"), response: "RoguelikeDiceChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2DiceChoice), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/finishBattleReward", path: "/rlv2/finishBattleReward", method: Method::Post, request: Some("RoguelikeFinishRewardRequest"), response: "RoguelikeFinishRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2FinishBattleReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/finishEvent", path: "/rlv2/finishEvent", method: Method::Post, request: Some("RoguelikeFinishEventRequest"), response: "RoguelikeFinishEventResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2FinishEvent), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/giveUpGame", path: "/rlv2/giveUpGame", method: Method::Post, request: Some("RoguelikeTopicGiveUpGameRequest"), response: "RoguelikeTopicGiveUpGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GiveUpGame), auth: true, client_surface: false, client_types: false },
@@ -1312,7 +1315,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_TRADER_RETURN", path: "/rlv2/confirmTraderReturn", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_ZONE_REWARD", path: "/rlv2/confirmZoneReward", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_GILD_CHOICE", path: "/rlv2/copper/gild", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_DICE_CHOICE", path: "/rlv2/diceChoice", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_DICE_CHOICE", path: "/rlv2/diceChoice", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_EXPEDITION_CHOICE", path: "/rlv2/expeditionChoice", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_FINISH_REWARD", path: "/rlv2/finishBattleReward", kind: MatchKind::Exact, refs: 4, implemented: true },
         ServiceCode { code: "ROGUELIKE_FINISH_EVENT", path: "/rlv2/finishEvent", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -5771,6 +5774,23 @@ pub mod request {
         }
     }
 
+    /// /rlv2/diceChoice 的请求体（RoguelikeDiceChoiceRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeDiceChoiceRequest {
+        pub choice: String,
+    }
+
+    impl RoguelikeDiceChoiceRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                choice: body.required_string(&["choice"])?,
+            })
+        }
+    }
+
     /// /rlv2/finishBattleReward 的请求体（RoguelikeFinishRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeFinishRewardRequest {
@@ -9371,6 +9391,13 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/diceChoice 的响应体（成功状态 200）。
+    pub fn rlv2_dice_choice_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/finishBattleReward 的响应体（成功状态 200）。
     pub fn rlv2_finish_battle_reward_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9959,5 +9986,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 274;
+    pub const RESPONSE_COUNT: usize = 275;
 }
