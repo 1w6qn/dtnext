@@ -7061,3 +7061,18 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **重投是「同组档位」**：官方 19/19 符合「`DicePointMax` 升序取第一个 `roll<=max`」；骰面数读 `Dice.DiceFaceCount`（12 面 25 次重投出现 >6 证伪硬编码 6 面，8 面 15 次全 ≤8）。
 4. **随机端点的 WAL 正确性靠显式输入**：种子 `seed(now,theme,"dice-reroll|index|history_len|group")`，实时与重放共用 `record.ts`，kill -9 后 current 逐字段一致且不重复写 op229。
 5. **占位生成器决定了探针形状**：`dice_event_content` 仍随机且 `rerollCount=0`，探针只能注入合成 DICE 种子；真实 E2E 要等 M 阶段生成器落地，这个依赖必须写进 NOTES 而不是假装覆盖。
+## 第一百八十五切片阶段2：rlv2 gameSettle 接网 —— 结算是事件，端点只消费
+
+1. **结算写成 pending 事件，端点只消费**：giveUpGame / battleFinish（失败、终战）三条入口共用同一段生成代码；端点只把 pending 头部 GAME_SETTLE 变成 delta，WAL op230 payload 为空，重放确定性来自已落盘的 brief/record 与 outer 记账。
+2. **`covered` 按客户端 ServiceCode.cs 算**：gameSettle 与 createGame/giveUpGame 同属 topic 级常量（客户端没有），端点数 +1 而 covered 不变（322）——不要为凑覆盖伪造 service-code 行。
+3. **forced delta 要显式给兼容节**：官方响应顶层只有 playerDataDelta，但客户端结算页要 game/outer 两个兼容节；实现用 `take_delta_part_with_forced` 同时下发，current 八节置 null 走 deleted/默认。
+4. **二次调用必须 fail-closed**：结算成功后 current 已清，再调回 400「当前没有待结算的集成战略对局」且不写 WAL、不改档（探针 C25-C30）。
+5. **kill -9 覆盖要盯 save 而不是响应**：4 处重放断言全部比对落盘 save 的 current/outer 字节，响应字节相同但档不同说明重放路径没走同一函数。
+
+## 第一百八十七切片：rlv2 BATTLE_SHOP 价格口径 —— floor 会把 1 金币藏品算成免费
+
+1. **价格是 ceil 不是 floor**：`priceCount=ceil(origCost×ratio)`；r3 半价店 boss 藏品成本 1，floor 半价直接 0——371 条 r3 快照无一例外是 ceil（1→1、4→2）。
+2. **折扣与「保留折扣」是两个字段**：r3/r4 半价店 `_retainDiscount` 恒 1、折扣由 `displayPriceChg=true` 表达；r2 把每件 rd 写进 `_retainDiscount`、`displayPriceChg` 只在 rd≠1 时为真。混用会让显示价与实际扣费不一致。
+3. **同一主题的不同店不同规则**：r4 只有 `zone_6_shop` 半价、`default_shop` 全价；把「主题半价」当全局开关会在 default 店多扣一半。
+4. **只在有抓包的主题上输出新字段**：r4 的 recycleGoods/withdrawLimit 在 r1/r5/r6 没有样本，宁可沿用旧口径也不输出空数组（客户端按字段存在与否渲染回收页）。
+5. **离线快照复算先于探针**：122 份快照离线复算（r2 141/r3 371/r4 417 条）先定位 3 条 0 元特殊快照，再写在线探针，避免把「特殊快照」当实现 bug 反复改。

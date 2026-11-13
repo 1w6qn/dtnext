@@ -1779,6 +1779,20 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 2. **`position=null` 是层入口而非异常**：入口列的合法 x 是该层最小 x 列；把 null 当「任意位置」会让客户端越过入口列直接跳到中段。
 > 3. **层推进属于 `selectChoice`/事件结算，不属于 moveTo**：moveTo 只产 SCENE/BATTLE_SHOP 事件；把 `{zone+1,position:null}` 写进 moveTo 会让层终点在事件未结算时提前开新层。
 > 4. **内容包没有商品与选项权重**：BATTLE_SHOP 的 `goods/priceId` 与 SCENE 的选项子集只能从抓包拟合，必须标 WEAK 并写清偏差，不能冒充官方数据。
+> **第一百八十七切片（rlv2 BATTLE_SHOP：价格是 ceil 不是 floor，折扣与「保留折扣」是两个字段）**
+>
+> 半价店把 `priceCount` 写成 `cost/2`，在成本为 1 的 boss 藏品上直接算成 0——r3 的 371 条抓包快照全部是 `ceil(origCost×0.5)`（4→2、1→1）。**价格永远向上取整**，否则「1 金币藏品」会变成免费。
+>
+> 第二条：`_retainDiscount` 不是实付折扣。r3/r4 半价店的 `_retainDiscount` 恒为 1，折扣由 `displayPriceChg=true` 表达；r2 则把每件的 `rd`（0.4/1/1.5）写进 `_retainDiscount`、`displayPriceChg` 只在 `rd≠1` 时为真。把两者混成一个字段会让客户端显示价与实际扣费不一致。
+>
+> 第三条：r4 的 `recycleGoods` 与 `bank.withdrawLimit` 只在 r4 抓包里出现，内容包没有回收价表——价格 1/2 与条数只能按 122 份快照分布拟合并标 WEAK；没抓包的主题（r1/r5/r6）宁可沿用旧口径也不猜。
+> **第一百八十五切片阶段2（rlv2 gameSettle：结算是 pending 事件，端点只消费）**
+>
+> 结算不是「在端点里算分」，而是 `giveUpGame`/`battleFinish` 压一个 `GAME_SETTLE` pending、端点只消费它：失败、放弃、终战三条路径共用同一段生成代码，WAL 重放只需空 payload + 已落盘的 `brief/record` 就能复算 `outer` 记账。把结算逻辑放进端点会让三条入口各写一份，且重放要记录全部输入。
+>
+> 第二条：`popReport=success==1` 与 `detailStr` 一起压进事件——客户端用它们渲染结算页；`detailStr` 是 base64+zlib(stored)，本仓没有压缩依赖也要保证字节形状对得上（客户端 inflate 后才解析）。
+>
+> 第三条：`covered` 口径按客户端 `ServiceCode.cs` 算——`/rlv2/gameSettle` 与 `createGame`/`giveUpGame` 同属 topic 级常量（客户端没有），所以端点数 +1、covered 不变（322）；审计里不要为了凑 covered 伪造 service-code 行。
 > **第一百八十六切片（rlv2 diceChoice：骰子事件只消费队列头部，重投是「同组档位」不是重掷全部）**
 >
 > 骰子事件的协议约束藏在客户端行为里：`RoguelikeDicePage._EventOnComplete` 只在 `pending[0]` 是 `DICE` 时发请求，所以服务端必须严格校验「头部就是 DICE」并只消费它——把 DICE 当普通事件在队列里任意位置查找，会让后面的事件被提前结算。
