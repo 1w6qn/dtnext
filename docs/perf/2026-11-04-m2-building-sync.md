@@ -6961,3 +6961,12 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **生成器必须同时是重放器**：地图是随机的，但 WAL 重放只带 `ts`。做法是让随机完全由 `(now, theme, modeGrade)` 键控派生，生成函数保持纯函数——重放时 `record.ts` 即 `now`，于是不需要把整张图或 run seed 塞进 payload，也不会在崩溃后换一张地图。**只要输入都在 WAL 里，随机就必须是它们的纯函数。**
   4. **状态机按主题分叉要写进注释与审计**：rogue_3 进层后停在 `PENDING + PREDICT` 而不是 `WAIT_MOVE`；抓包里 12 份样本只有 rogue_3 这样。分叉实现时把「为什么」写在函数文档与 `docs/audit/rlv2.md`，后续切片才不会把 PREDICT 当残留 pending 清掉。
   5. **WEAK 要写清缺口而不是等下一片**：官方响应还有 `record`/`module`/`innerMission`/`population.cost`，本切片不写；在审计文档里逐条列「未写字段 + 依赖哪个切片」，比笼统标 WEAK 有用——它直接是下一片的任务清单。
+
+## 第一百七十六切片：rlv2 confirmPredict —— 状态判据与会话上下文节
+
+- 切片耗时：单路由，代码 ~120 行（rules 25 + shard 35 + net 20 + 契约/生成 40），探针 43 断言，端到端约 1.5 小时（含一次 release 构建 71s）。
+- 教训：
+  1. **「对象不存在」不等于「没有状态」**：真实档 `user.rlv2.current.player` 永远存在，默认 `state:"NONE"`。第一版按「player 缺失即无对局」判断，无局请求返回正确 400 但文案错（「当前没有待确认的预测」）；探针 A5 一跑就红。凡状态机判断，先找「空态」的显式值（`NONE`/`0`/`""`），再找对象是否存在。
+  2. **delta 的上下文节要单独裁决**：官方把内容未变的 `record`/`map` 也放进 `modified`，属于「重新下发上下文」而不是「写状态」。这类节不写不会让客户端出错（客户端本来就持有），但会让逐字节对拍失败——按 WEAK 记录并在审计里写清，比硬造一次 no-op 写入更诚实。
+  3. **空 payload 的 WAL 记录仍然要幂等**：op219 不带任何字段（状态迁移可由当前档重算），重放时必须保证「再调一次 confirmPredict 得 400、不回滚到 PENDING」；探针用「确认后 kill -9 → 重启 → 状态 WAIT_MOVE + 二次 400」两段断言锁住。
+  4. **generic surface 的契约写法**：`service-codes.json` 里没有的 code（createGame/giveUpGame/confirmPredict 这类 topic 级路由）不能硬塞 service code，否则 `contract.ps1 -Check` 的 covered 会虚高；正确写法是 `surface:"generic"` + `response_layout` 只声明 `playerDataDelta`，covered 保持 312。

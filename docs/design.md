@@ -1755,6 +1755,16 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > **补审抓到 M1：奖励类型分派缺两个分支**。回溯轨迹 1_3 发 `UNI_COLLECTION`（家具收藏包 `uni_set_pizza`）、1_5 发 `PLAYER_AVATAR`，而 `grant_reward` 只认 FURN/CHAR/…，其余全落到 `inventory_add`：16 件家具没到账、头像没写 `avatar.avatar_icon`、还把 `uni_set_pizza`/`avatar_activity_GK` 这两个「不是物品的 id」写进 inventory。修法照参考实现 `inventory.ts:646-676` 的「类型转换转发」范式：PLAYER_AVATAR 直接写 `{ts,src:"other"}`；UNI_COLLECTION 读内容包 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、内容物全 FURN），按枚举名逐条递归发放、响应 items 也展开；`retro_trail_reward` 改走 `grant_rewards` 才能拿到展开后的 items。**同一个 `grant_reward` 被任务/邮件/活动/回溯共用，所以这类缺陷不是「一个端点坏了」，而是所有奖励管线在遇到新 ItemType 时都会静默丢奖励——新增类型时必须先查参考实现的 handler 表。**
 >
 > 新增 `docs/audit/rlv2.md` 逐条判定 4 条路由：3 OK / 1 WEAK。OK 的依据是两条抓包 golden（选分队 `r_0=rogue_2_band_22`+`dice=rogue_2_dice_5`+`maxLevel 11`；选招募组 tank/caster/sniper 三券）；WEAK 是对局中放弃缺官方 17KB 结算 pending（`state=PENDING` + `GAME_SETTLE` + `record.brief`）——那要等 `finishEvent`/`gameSettle` 才有结算数据可写，硬造会让客户端停在无法收尾的 PENDING 态。验证 `tmp/s176/probe.mjs` 51 断言（含无对局不写 WAL、错误请求不写档、kill -9 两轮重放），回归 s174 54/0、s175 19/0。
+> **第一百七十六切片（rlv2 confirmPredict：没有对局时 player 不是缺失，而是 state=NONE）**
+>
+> `finishEvent` 让 rogue_3 停在 `PENDING + pending=[PREDICT]`，`confirmPredict` 是这条链的下一步：官方 15 份抓包都是「空请求体 → `playerDataDelta` 只含 `current.player`（`PENDING`→`WAIT_MOVE`、删 PREDICT），其余 player 字段逐值不变」。
+>
+> 实现里最容易写错的是**「没有对局」的判据**：真实档 `user.rlv2.current.player` 永远存在，只是默认对象 `state:"NONE"`。第一版沿用「player 缺失即无局」，于是无局请求回的是「当前没有待确认的预测」——错误文案不会让客户端崩，是探针把它抓出来的。结论：**状态机判断要落在 state 上，不要落在对象是否存在上**；同类默认值（`cursor{zone:0,position:null}`、`toEnding:""`）也不要当有效数据。
+>
+> 另一个取舍是 delta 的「上下文节」：官方把 `record`/`map` 一并放进 `modified`（内容不变），我们只写 `player`。客户端本来就持有这两节，语义等价，但响应节数比官方少——这类「无害但不逐字节一致」的差异按 WEAK 记，不硬造重写逻辑。
+>
+> 崩溃一致性按普通 outbox 处理：op219 payload 为空（纯状态迁移，可由当前档重算），重放必须幂等——重放后再调 `confirmPredict` 得到 400，不允许把 `WAIT_MOVE` 回滚成 `PENDING`，也不允许重复消费 PREDICT。
+
 > **第一百七十五切片（rlv2 finishEvent：地图生成器必须同时是重放器）**
 >
 > `finishEvent` 是开局链的最后一步：没有它，客户端选完分队/招募组后点「进入第一层」就断。官方取证有 12 份真实客户端响应，参考实现 `map.ts` 也有一整套生成算法——但**两者在 zone1 布局上冲突**：官方 rogue_1 zone1 是 6 列 13 节点（1/3/1/4/3/1），参考实现是 4 列 7 节点（x2 硬编码 2 个 INCIDENT、x3 一个 SHOP）；官方 rogue_2 中间列会出现 3 节点，参考实现受 `yMax[1]=2` 限制永远最多 2；官方 rogue_3 起点固定 2 个战斗节点、终点固定 2 个 `BATTLE_SHOP`。按既定证据优先级（内容包 ≈ 官方抓包 > 客户端 wire > 参考实现），全部按抓包实现，把参考实现降级为「边/类型权重/rogue_4/5/6 形状」的线索。**教训：参考实现是另一个人的复刻，它对官方行为的描述只在抓包没覆盖的地方最有用。**
