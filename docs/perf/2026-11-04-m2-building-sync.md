@@ -6981,3 +6981,23 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **宁可空骨架也不假造奖励**：胜利后的 `BATTLE_REWARD.rewards` 分组/金币/概率只有参考实现单源，抓包与内容包都无法证伪。留 `rewards:[]` 是「未实现」，客户端至少能显示继续；硬编一套看起来合理的奖励会污染经济、拉高回滚成本。**「未实现」是诚实的 WEAK，「看起来对」是危险的 DEV。**
   4. **探针的测量本身有副作用**：① `syncData` 会刷新 `pushFlags` 并写 WAL，WAL 字节断言之间夹一次 sync 就假失败；② 无局 `battleFinish` 先解密再判状态，要测状态错误文案必须用正确 `loginTime` 加密的合法战报；③ 真实 zone1 没有 boss 节点，终战分支只能用最小合成档。写断言前先问「这个调用还改了什么」。
   5. **并行会话共享工作区时，提交要靠 hunk 过滤**：本轮工作区同时存在另一条并行线的管理后台改动（新增 `crates/dtnext-manage/`、`ControlRequest` 等），`shard/lib.rs` 被两边同时修改。做法是从 `git diff` 的 16 个 hunk 里只取本切片的 5 个（use/变体/dispatch/worker/重放）生成 patch 后 `git apply --cached`，暂存后 grep 确认无 `ControlRequest`/`gui-design` 字样再提交。**「不要提交别人的改动」必须用机械过滤保证，不能靠人眼。**
+
+## 第一百七十八切片：rlv2 chooseBattleReward / finishBattleReward —— 背包在 current 下
+
+- 切片耗时：两路由 + 发奖分发表，代码 ~610 行（rules 490 + shard 115 + net 34 + 契约/生成 130），探针 36 断言；端到端约 2.5 小时（含一次因分层写错导致的探针排查）。
+- 实测：`chooseBattleReward` p50 0.34ms / p95 0.49ms、`finishBattleReward` p50 0.21ms / p95 0.28ms（debug 构建、frozen_time、单分片、合成档）。
+- 教训：
+  1. **先看真实存档的节层级，再写写回路径**：`rlv2.current` 有八节，`inventory/module/buff` 与 `player` 平级。第一版按「背包在玩家身上」写，种子档的钥匙读不到，探针在 I1 才炸；如果只在真实档跑「选金币」这一组，永远发现不了——**发奖测试必须覆盖每个背包/模块类分支**。
+  2. **`done` 是幂等键，不是展示字段**：官方没有撤销领取，重放时靠 `done=1` 跳过；先写 `done` 再发奖的顺序不能反（反过来崩溃会重复发奖）。
+  3. **子项选择要有确定性兜底**：请求 `sub` 找不到时取首项（官方样本里 sub 恒存在），避免客户端传错 sub 时整组奖励丢失。
+  4. **同文件多切片提交继续用 hunk 过滤**：本片 `server.rs` 只取 `@@ -5462` 一个 hunk、`shard/lib.rs` 只取 5 个（use/变体/dispatch/worker/重放），其余属于并行会话的管理后台改动；`git apply --cached` 后先 `git diff --cached --stat` 核对文件清单再提交。
+  5. **探针卡死先查残留进程，末尾要显式退出**：上一次超时被中断的探针会留下 `dtnext.exe` 占住端口/可执行文件，后续构建报 `failed to remove dtnext.exe`、探针 waitReady 命中旧服。出手前 `Get-Process dtnext | Stop-Process -Force`，再跑。另外探针末尾必须 `process.exit(0)`：最后保留的 dtnext 子进程会吊住 node 事件循环，`| Select-Object -Last N` 永远等不到 EOF，表现是「探针卡死」，实际日志里早就 `RESULT pass=36 fail=0`。
+
+## 第一百八十切片：rlv2 地图 2..7 层 —— zone1 冻结与层间种子
+
+- 切片耗时：单文件 `rlv2_map.rs` 801→1810 行，探针 21212 断言；端到端约 1.5 小时（主要是 zone1 逐字节基线）。
+- 实测：zone2..7 生成单次 < 1ms（纯函数、键控 RNG）；`verify.mjs` 全量 21k 断言约 40s。
+- 教训：
+  1. **扩展生成器先冻结旧输出**：zone1 是已对拍过的 canonical 形状，先把 HEAD 的 24 条 zone1 输出存为基线，再要求新代码逐字节相同；否则「看起来没动」的网格常量调整会悄悄改掉已验收行为。
+  2. **层间种子要重新派生，不要复用 zone1 种子**：`fnv1a(seed,"map|zone|{theme}|{zone}")` 保证同 seed 同层可复算、层间不相关；直接拿原 seed 分派会让不同层出现相同随机序列。
+  3. **无抓包的层必须在文档里标「投影」**：rogue_1/4/5/6 的 ≥2 层只有参考实现，列高分布与模板选取无人能证伪；写成「官方形状」会误导后续审计。
