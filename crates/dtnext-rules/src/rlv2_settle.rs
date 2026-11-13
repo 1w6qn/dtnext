@@ -21,7 +21,8 @@
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
 //! - detailStr 用纯 Rust zlib stored block（0x78 0x01，不压缩）而不是 deflate：客户端 inflate
 //!   能解，但体积大于官方；rules 的依赖里只有 base64 没有 flate2，阶段 2 若要压缩再评估依赖；
-//! - detailStr 结构只能 best-effort：current 里没有官方 steps 级数据，zones[].steps 先留空；
+//! - detailStr 按 V1 口径（lead m09980）：zones[].steps 由 player.trace 生成，未采集的
+//!   battle/scenes/shop/initial 细项留空，完整 run-log detailStr 另开切片；
 //! - game.challenge 只按 mode==CHALLENGE 生成空 items + mission{before=brief.innerMission,...}，
 //!   706 单样本；
 //! - record 不改写（官方还写 modeCnt/endingCnt/stageCnt/bandCnt/collect/history，阶段 D）。
@@ -423,12 +424,35 @@ fn truthy(value: Option<&Value>) -> bool {
 
 /// 生成 detailStr：base64(zlib(JSON))。
 ///
-/// 官方 backend 用 deflate；rules 依赖里没有 flate2，这里用 zlib 合法但**不压缩**的 stored
-/// block（0x78 0x01 + stored + adler32），客户端 inflate 能解。结构只能 best-effort：
-/// - rogue_1/3/4/5：{brief,troopChars,initial,zones}；
-/// - rogue_2：{brief,troopChars,san,virtue,mutation,dice,special}；
-/// zones 的 steps 级数据当前 current 没有，先留空数组（WEAK，阶段 2/3 补）。
-pub fn build_detail_str(theme: &str, brief: &Value, record: &Value) -> String {
+/// 官方 backend 用 deflate；rules 依赖里没有 flate2，这里用 zlib 合法但**不压缩**的
+/// stored block（0x78 0x01 + stored + adler32），客户端 inflate 能解。
+///
+/// V1 口径（lead m09980）：只写能从 current 真值推导的字段，未采集字段保留结构但留空
+/// （不写假 0/false），完整 run-log detailStr 另开切片补写点。
+/// - rogue_1/3/4/5：{brief,troopChars,initial,zones}；zones.index/zoneId/variation 取
+///   map.zones；pass = zoneId != brief.endZoneId；zones.steps 按 player.trace 生成
+///   {index = x*100+y, position, type, pass}；失败局终战层最后一个 step pass=false
+///   （官方 6 份样本 4/4）；initial 只有 mode/band 有真值，数组字段留空。
+/// - rogue_2：san.end 取 brief.endProperty.san、san.zone 留空；virtue 取 record.squadBuff；
+///   mutation.id 取 record.charBuff[0]（没有则空串）、mutation.chars 取 record.charBuff；
+///   dice / special 未采集，留空。
+pub fn build_detail_str(
+    state: &mut PlayerState,
+    theme: &str,
+    brief: &Value,
+    record: &Value,
+) -> String {
+    let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
+    let player = current
+        .get("player")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let map = current.get("map").cloned().unwrap_or_else(|| json!({}));
+    let trace = player
+        .get("trace")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let troop_chars = record
         .get("troopChars")
         .cloned()
@@ -437,9 +461,27 @@ pub fn build_detail_str(theme: &str, brief: &Value, record: &Value) -> String {
     object.insert("brief".into(), brief.clone());
     object.insert("troopChars".into(), troop_chars);
     if theme == "rogue_2" {
-        object.insert("san".into(), json!({ "end": 0, "zone": [] }));
-        object.insert("virtue".into(), json!([]));
-        object.insert("mutation".into(), json!({ "id": "", "chars": [] }));
+        let san_end = brief
+            .pointer("/endProperty/san")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let virtue = record
+            .get("squadBuff")
+            .filter(|value| value.is_array())
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let char_buff = record
+            .get("charBuff")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mutation_id = char_buff.first().map(value_text).unwrap_or_default();
+        object.insert("san".into(), json!({ "end": san_end, "zone": [] }));
+        object.insert("virtue".into(), virtue);
+        object.insert(
+            "mutation".into(),
+            json!({ "id": mutation_id, "chars": char_buff }),
+        );
         object.insert("dice".into(), json!([]));
         object.insert("special".into(), json!({}));
     } else {
@@ -449,32 +491,68 @@ pub fn build_detail_str(theme: &str, brief: &Value, record: &Value) -> String {
                 "mode": brief.get("mode").cloned().unwrap_or(Value::Null),
                 "band": brief.get("band").cloned().unwrap_or(Value::Null),
                 "relics": [],
-                "support": false,
                 "recruitSet": Value::Null,
                 "recruits": [],
                 "upgrades": [],
             }),
         );
-        let zones = record
-            .get("zones")
-            .and_then(Value::as_array)
-            .map(|zones| {
-                zones
-                    .iter()
-                    .map(|zone| {
-                        json!({
-                            "index": zone.get("index").cloned().unwrap_or(json!(0)),
-                            "zoneId": zone.get("zoneId").cloned().unwrap_or(Value::Null),
-                            "variation": zone.get("variation").cloned().unwrap_or_else(|| json!([])),
-                            "pass": false,
-                            "steps": [],
-                            "snapRecruits": [],
-                            "snapSettleCover": [],
-                        })
-                    })
-                    .collect::<Vec<Value>>()
-            })
+        let success = brief.get("success").and_then(Value::as_i64).unwrap_or(0);
+        let end_zone = brief
+            .get("endZoneId")
+            .and_then(Value::as_str)
             .unwrap_or_default();
+        let mut zones = Vec::new();
+        for zone in trace_zone_order(&trace) {
+            let base = record_zone(&map, zone);
+            let zone_id = base
+                .get("zoneId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let pass = end_zone.is_empty() || zone_id != end_zone;
+            let entries: Vec<&Value> = trace
+                .iter()
+                .filter(|entry| entry.get("zone").and_then(Value::as_i64) == Some(zone))
+                .collect();
+            let last = entries.len().saturating_sub(1);
+            let steps: Vec<Value> = entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    let x = entry
+                        .pointer("/position/x")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let y = entry
+                        .pointer("/position/y")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let node_type = trace_node(&map, entry)
+                        .and_then(|node| node.get("type"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let failed_tail = success != 1
+                        && !end_zone.is_empty()
+                        && zone_id == end_zone
+                        && index == last;
+                    json!({
+                        "index": format!("{}", x * 100 + y),
+                        "position": { "x": x, "y": y },
+                        "type": node_type,
+                        "pass": !failed_tail,
+                    })
+                })
+                .collect();
+            zones.push(json!({
+                "index": base.get("index").cloned().unwrap_or(json!(zone)),
+                "zoneId": zone_id,
+                "variation": base.get("variation").cloned().unwrap_or_else(|| json!([])),
+                "pass": pass,
+                "steps": steps,
+                "snapRecruits": [],
+                "snapSettleCover": [],
+            }));
+        }
         object.insert("zones".into(), Value::Array(zones));
     }
     let bytes = serde_json::to_vec(&Value::Object(object)).unwrap_or_else(|_| b"{}".to_vec());
@@ -574,3 +652,615 @@ fn invalid() -> RuleError {
 // RLV2_MODULES 暂未使用（vision/上限读取在 rlv2.rs 侧），保留常量便于阶段 2 增补。
 #[allow(dead_code)]
 const _RLV2_MODULES: &str = RLV2_MODULES;
+
+// ---------------------------------------------------------------------------
+// 阶段 2：结算摘要（battleFinish 失败/终战、giveUpGame 写 GAME_SETTLE 用）
+// ---------------------------------------------------------------------------
+
+/// 干员表（职业统计用）。
+const CHARACTER_TABLE: &str = "character_table";
+const CHARACTERS_CONTAINER: &str = "Characters";
+/// 内容包枚举：节点类型（record.cntArrivedNodeType 的键名）。
+const EVENT_TYPE_ENUM: &str = "enum__Torappu_RoguelikeEventType";
+/// 内容包枚举：干员职业（record.cntRecruitProfession 的键名）。
+const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
+
+/// 结算摘要：官方 GAME_SETTLE.content.result 的 brief / record 两段。
+pub struct SettleSummary {
+    pub theme: String,
+    pub brief: Value,
+    pub record: Value,
+}
+
+/// 生成 GAME_SETTLE 的 brief/record（battleFinish 失败/终战、giveUpGame 共用）。
+///
+/// 数据来源只有 rlv2.current（player/map/troop/inventory/buff/module）、
+/// dnExt.rlv2.battle.zone（终战所在层）与 dnExt.rlv2.run.*（战斗/击杀等计数）；
+/// 只读 state 不写档，同一 state+now 下结果确定（WAL 重放逐字节一致）。
+///
+/// 口径证据（官服 6 对抓包逐字段复算，见 tmp/s186/NOTES.md）：
+/// - cntZone / zones / cntArrivedNode 由 player.trace 推导（6/6）；
+/// - cntRecruitChar / cntRecruitFree / cntRecruitAssist / cntRecruitNpc /
+///   cntRecruitProfession 由 troop.chars 推导（6/6）；
+/// - cntPerfectBattle = dnExt.rlv2.run.perfectBattle（官方与 property.conPerfectBattle 5/6 不符）；
+/// - cntBattleNormal/Elite/Boss 与 cntKillEnemy 不能由 trace 推导（官方计数与到达数
+///   有 ±1 偏差），故走 dnExt 运行计数；
+/// - band = inventory.relic 里分队 id（抓包 706 与 264 佐证）；
+/// - endZoneId = 终战所在层（dnExt.rlv2.battle.zone），giveUp 时回退 cursor.zone
+///   （抓包 5/6 为 cursor.zone，702 的 zone_7 只能由终战层解释，WEAK）。
+pub fn build_summary(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    success: i64,
+) -> Result<SettleSummary, RuleError> {
+    let current = state.get(&["rlv2", "current"]).ok_or_else(no_run)?;
+    let theme = current_theme(&current).ok_or_else(invalid)?;
+    let game = current.get("game").cloned().unwrap_or_else(|| json!({}));
+    let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
+    let cursor = player.get("cursor").cloned().unwrap_or_else(|| json!({}));
+    let trace = player
+        .get("trace")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
+    let buff = current.get("buff").cloned().unwrap_or_else(|| json!({}));
+    let inventory = current
+        .get("inventory")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let map = current.get("map").cloned().unwrap_or_else(|| json!({}));
+    let troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
+
+    // dnExt 运行计数（阶段 2 由 move/battle/recruit 写点累加；缺失按 0）。
+    let battle_zone = crate::ext::ext_get_i64(state, &["rlv2", "battle", "zone"]);
+    let cnt_battle_normal = run_counter(state, &["rlv2", "run", "battles", "normal"]);
+    let cnt_battle_elite = run_counter(state, &["rlv2", "run", "battles", "elite"]);
+    let cnt_battle_boss = run_counter(state, &["rlv2", "run", "battles", "boss"]);
+    let cnt_kill_enemy = run_counter(state, &["rlv2", "run", "killEnemy"]);
+    let cnt_shop_buy = run_counter(state, &["rlv2", "run", "shopBuy"]);
+    let cnt_upgrade_char = run_counter(state, &["rlv2", "run", "upgradeChar"]);
+    let cnt_protect_box = run_counter(state, &["rlv2", "run", "protectBox"]);
+
+    // 基础属性。
+    let level = property.get("level").and_then(Value::as_i64).unwrap_or(0);
+    let hp = property
+        .pointer("/hp/current")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
+    let population_cost = property
+        .pointer("/population/cost")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let population_max = property
+        .pointer("/population/max")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    // 官方 record.cntPerfectBattle 与 property.conPerfectBattle 不同（6 对抓包 5 例不符：
+    // 2045 0/14、2125 0/1、2233 0/3、2403 0/4、264 3/5），以 dnExt 运行计数为准；
+    // 旧对局无计数时回退 property（WEAK：旧档的完美战数不可复原）。
+    let perfect_battle = crate::ext::ext_get_i64(state, &["rlv2", "run", "perfectBattle"])
+        .unwrap_or_else(|| {
+            property
+                .get("conPerfectBattle")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        });
+
+    // 分队 / 藏品 / 探索工具（inventory.relic 与 inventory.exploreTool 都是槽位对象）。
+    let (band, relic_list) = relic_and_band(&inventory);
+    let explore_tools = slot_id_list(inventory.get("exploreTool"));
+
+    // trace 推导：层数、层顺序、到达节点类型计数。
+    let zone_order = trace_zone_order(&trace);
+    let cnt_zone = zone_order.len() as i64;
+    let zones: Vec<Value> = zone_order
+        .iter()
+        .map(|zone| record_zone(&map, *zone))
+        .collect();
+    let mut cnt_arrived_node_type = Map::new();
+    for entry in &trace {
+        let node_type = trace_node(&map, entry)
+            .and_then(|node| node.get("type"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let name = pkg
+            .enum_name(EVENT_TYPE_ENUM, node_type)
+            .map(str::to_string)
+            .unwrap_or_else(|| node_type.to_string());
+        let next = cnt_arrived_node_type
+            .get(&name)
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        cnt_arrived_node_type.insert(name, json!(next + 1));
+    }
+
+    // troop.chars 推导：干员列表、招募数、招募类型分布、职业分布。
+    let troop_chars = collect_troop_chars(&troop);
+    let cnt_recruit_char = troop_chars.len() as i64;
+    let mut cnt_recruit_free = 0i64;
+    let mut cnt_recruit_assist = 0i64;
+    let mut cnt_recruit_npc = 0i64;
+    let mut cnt_recruit_profession = Map::new();
+    for item in &troop_chars {
+        match item.get("type").and_then(Value::as_str).unwrap_or("NORMAL") {
+            "FREE" => cnt_recruit_free += 1,
+            "ASSIST" => cnt_recruit_assist += 1,
+            // 官方把 THIRD_LOW（低星临时招募）计作 NPC 招募（6/6 抓包）。
+            "THIRD_LOW" => cnt_recruit_npc += 1,
+            _ => {}
+        }
+        if let Some(char_id) = item.get("charId").and_then(Value::as_str) {
+            if let Some(profession) = char_profession(pkg, char_id) {
+                let next = cnt_recruit_profession
+                    .get(&profession)
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                cnt_recruit_profession.insert(profession, json!(next + 1));
+            }
+        }
+    }
+
+    // 主题机制（vision/chaos/totem/squadBuff）。
+    let vision = module
+        .pointer("/vision/value")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let chaos = module
+        .pointer("/chaos/chaosList")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let totem_list: Vec<Value> = module
+        .pointer("/totem/totemPiece")
+        .and_then(Value::as_array)
+        .map(|pieces| {
+            pieces
+                .iter()
+                .filter_map(|piece| piece.get("id").cloned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let squad_buff = buff
+        .get("squadBuff")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+
+    // 结局：成功时读 player.toEnding（createGame 已按主题写入默认结局）。
+    let ending = if success == 1 {
+        player
+            .get("toEnding")
+            .and_then(Value::as_str)
+            .filter(|ending| !ending.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| settle_default_ending(&theme))
+    } else {
+        String::new()
+    };
+    let mode = game
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("NORMAL")
+        .to_string();
+    let mode_grade = game.get("modeGrade").and_then(Value::as_i64).unwrap_or(0);
+    let start_ts = game
+        .get("start")
+        .and_then(Value::as_i64)
+        .filter(|start| *start > 0)
+        .unwrap_or(now);
+    let cursor_zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(1);
+    let end_zone_id = battle_zone
+        .map(|zone| format!("zone_{zone}"))
+        .unwrap_or_else(|| format!("zone_{cursor_zone}"));
+
+    // endProperty：公共四键 + 主题附加（证据见函数文档）。
+    let mut end_property = Map::new();
+    end_property.insert("hp".into(), json!(hp));
+    end_property.insert("gold".into(), json!(gold));
+    end_property.insert("populationCost".into(), json!(population_cost));
+    end_property.insert("populationMax".into(), json!(population_max));
+    match theme.as_str() {
+        "rogue_2" => {
+            // 抓包：NORMAL 0 / CHALLENGE 100（264/706 两样本，WEAK）。
+            let san = if mode == "CHALLENGE" { 100 } else { 0 };
+            end_property.insert("san".into(), json!(san));
+        }
+        "rogue_3" => {
+            end_property.insert("vision".into(), json!(vision));
+            end_property.insert("chaos".into(), chaos.clone());
+        }
+        _ => {}
+    }
+
+    let (inner_mission, inner_mission_process) = inner_mission_fields(&player);
+    let mut brief = Map::new();
+    brief.insert("level".into(), json!(level));
+    brief.insert("over".into(), json!(true));
+    brief.insert("success".into(), json!(success));
+    brief.insert("ending".into(), json!(ending));
+    brief.insert("theme".into(), json!(theme));
+    brief.insert("mode".into(), json!(mode));
+    brief.insert(
+        "predefined".into(),
+        game.get("predefined").cloned().unwrap_or(Value::Null),
+    );
+    brief.insert("band".into(), json!(band));
+    brief.insert("startTs".into(), json!(start_ts));
+    brief.insert("endTs".into(), json!(now));
+    brief.insert("endZoneId".into(), json!(end_zone_id));
+    brief.insert("endProperty".into(), Value::Object(end_property));
+    brief.insert("innerMission".into(), json!(inner_mission));
+    brief.insert("innerMissionProcess".into(), inner_mission_process);
+    // 官方 rogue_1 / rogue_3 有该键（恒 null），rogue_2 没有（抓包逐键比对）。
+    if theme != "rogue_2" {
+        brief.insert(
+            "innerMissionProcessAddition".into(),
+            player
+                .get("innerMissionProcessAddition")
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+    }
+    brief.insert("modeGrade".into(), json!(mode_grade));
+
+    let mut record = Map::new();
+    record.insert("cntZone".into(), json!(cnt_zone));
+    record.insert("cntBattleNormal".into(), json!(cnt_battle_normal));
+    record.insert("cntBattleElite".into(), json!(cnt_battle_elite));
+    record.insert("cntBattleBoss".into(), json!(cnt_battle_boss));
+    record.insert("cntArrivedNode".into(), json!(trace.len() as i64));
+    record.insert("cntRecruitChar".into(), json!(cnt_recruit_char));
+    record.insert("cntUpgradeChar".into(), json!(cnt_upgrade_char));
+    record.insert("cntKillEnemy".into(), json!(cnt_kill_enemy));
+    record.insert("cntShopBuy".into(), json!(cnt_shop_buy));
+    record.insert("cntPerfectBattle".into(), json!(perfect_battle));
+    record.insert("cntProtectBox".into(), json!(cnt_protect_box));
+    record.insert("cntRecruitFree".into(), json!(cnt_recruit_free));
+    record.insert("cntRecruitAssist".into(), json!(cnt_recruit_assist));
+    record.insert("cntRecruitNpc".into(), json!(cnt_recruit_npc));
+    record.insert(
+        "cntRecruitProfession".into(),
+        Value::Object(cnt_recruit_profession),
+    );
+    record.insert("troopChars".into(), Value::Array(troop_chars));
+    record.insert(
+        "cntArrivedNodeType".into(),
+        Value::Object(cnt_arrived_node_type),
+    );
+    record.insert("relicList".into(), json!(relic_list));
+    // 官方 capsuleList 是运行期获得的胶囊 id 数组（2125 期望 ["rogue_1_capsule_3"]，
+    // 而 pre buff.capsule=null）=> 取自 dnExt 运行计数（参考 settle.ts:311 progress.capsules）。
+    let capsules = crate::ext::ext_get(state, &["rlv2", "run", "capsules"])
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
+    record.insert("capsuleList".into(), capsules);
+    record.insert("activeToolList".into(), json!([]));
+    if theme == "rogue_1" || theme == "rogue_3" {
+        record.insert("exploreToolList".into(), json!(explore_tools));
+    }
+    record.insert("zones".into(), Value::Array(zones));
+    record.insert("nodeMission".into(), node_mission_map(&player));
+    match theme.as_str() {
+        "rogue_2" => {
+            record.insert("squadBuff".into(), squad_buff);
+            // 官方 rogue_2 抓包恒 []（WEAK：未找到非空来源）。
+            record.insert("charBuff".into(), json!(char_buff_list(&troop)));
+        }
+        "rogue_3" => {
+            record.insert("totemList".into(), json!(totem_list));
+        }
+        _ => {}
+    }
+
+    Ok(SettleSummary {
+        theme,
+        brief: Value::Object(brief),
+        record: Value::Object(record),
+    })
+}
+
+/// 结算响应顶层 outer（官方抓包 7 键）。
+///
+/// mission.before/after 取局外本月委托槽位映射后的 mission 列表（本仓未实现月度
+/// 委托，恒空）；*Bp 的 from/to 是结算前后 BP 点数；gp 是演化算子净变化。
+pub fn build_settle_outer(outer_before: &Value, outer_after: &Value) -> Value {
+    let point_before = outer_get_i64(outer_before, "bp", "point");
+    let point_after = outer_get_i64(outer_after, "bp", "point");
+    let gp = outer_get_i64(outer_after, "buff", "pointOwned")
+        - outer_get_i64(outer_before, "buff", "pointOwned");
+    json!({
+        "mission": {
+            "before": outer_mission_list(outer_before),
+            "after": outer_mission_list(outer_after),
+        },
+        "missionBp": bp_entry(point_before, point_after),
+        "relicBp": bp_entry(point_before, point_after),
+        "totemBp": bp_entry(point_before, point_after),
+        "relicUnlock": [],
+        "totemUnlock": [],
+        "gp": gp,
+    })
+}
+
+fn bp_entry(before: i64, after: i64) -> Value {
+    json!({ "cnt": after - before, "from": before, "to": after })
+}
+
+/// 局外本月委托槽位 → mission 列表（结算协议下发 MissionItem 的 id，不是槽位）。
+fn outer_mission_list(outer: &Value) -> Vec<Value> {
+    outer
+        .pointer("/mission/list")
+        .and_then(Value::as_array)
+        .map(|slots| {
+            slots
+                .iter()
+                .map(|slot| slot.get("mission").cloned().unwrap_or(Value::Null))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn run_counter(state: &mut PlayerState, path: &[&str]) -> i64 {
+    crate::ext::ext_get_i64(state, path).unwrap_or(0)
+}
+
+/// dnExt.rlv2.run.* 运行计数累加（阶段 2 写点：battle_finish 的 battles/killEnemy/
+/// perfectBattle；其余计数暂未采集，见 NOTES 的 V1 缺口清单）。
+pub fn run_counter_add(state: &mut PlayerState, path: &[&str], delta: i64) {
+    let mut full: Vec<&str> = vec!["rlv2", "run"];
+    full.extend_from_slice(path);
+    let current = crate::ext::ext_get_i64(state, &full).unwrap_or(0);
+    let _ = crate::ext::ext_set_i64(state, &full, current + delta);
+}
+
+/// 键尾数字（槽位/编队序）：r_12 → 12；非数字结尾排在最前并保持原顺序。
+fn slot_number(key: &str) -> i64 {
+    let digits: String = key
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    digits.parse().unwrap_or(0)
+}
+
+/// 槽位对象按槽位数字升序取 id（inventory.relic / inventory.exploreTool）。
+fn slot_ids(object: Option<&Value>) -> Vec<String> {
+    let Some(map) = object.and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<&String> = map.keys().collect();
+    slots.sort_by_key(|key| slot_number(key));
+    slots
+        .into_iter()
+        .filter_map(|slot| map[slot].get("id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn slot_id_list(object: Option<&Value>) -> Vec<String> {
+    match object {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.get("id").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect(),
+        other => slot_ids(other),
+    }
+}
+
+/// inventory.relic → (分队 id, 藏品 id 列表)。
+/// 分队道具本身也算藏品槽（r_6 等），但官方 record.relicList 不含分队 id（702 抓包逐项比对）。
+fn relic_and_band(inventory: &Value) -> (String, Vec<String>) {
+    let relic = inventory.get("relic");
+    let mut band = String::new();
+    if let Some(map) = relic.and_then(Value::as_object) {
+        let mut slots: Vec<&String> = map.keys().collect();
+        slots.sort_by_key(|key| slot_number(key));
+        for slot in slots {
+            let Some(id) = map[slot].get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if band.is_empty() && id.split('_').any(|seg| seg == "band") {
+                band = id.to_string();
+            }
+        }
+    }
+    let relics = slot_ids(relic)
+        .into_iter()
+        .filter(|id| !is_band_relic(id))
+        .collect();
+    (band, relics)
+}
+
+fn is_band_relic(id: &str) -> bool {
+    id.split('_').any(|seg| seg == "band")
+}
+
+/// trace 中层的首次出现顺序。
+fn trace_zone_order(trace: &[Value]) -> Vec<i64> {
+    let mut order = Vec::new();
+    for entry in trace {
+        if let Some(zone) = entry.get("zone").and_then(Value::as_i64) {
+            if !order.contains(&zone) {
+                order.push(zone);
+            }
+        }
+    }
+    order
+}
+
+/// 按 trace 的 {zone,position} 找 map 节点（index = x*100+y；兜底按 pos 扫）。
+fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value> {
+    let zone = entry.get("zone").and_then(Value::as_i64)?;
+    let x = entry
+        .pointer("/position/x")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let y = entry
+        .pointer("/position/y")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let nodes = map
+        .get("zones")?
+        .get(zone.to_string().as_str())?
+        .get("nodes")?;
+    if let Some(node) = nodes.get(format!("{}", x * 100 + y).as_str()) {
+        return Some(node);
+    }
+    nodes.as_object()?.values().find(|node| {
+        node.pointer("/pos/x").and_then(Value::as_i64) == Some(x)
+            && node.pointer("/pos/y").and_then(Value::as_i64) == Some(y)
+    })
+}
+
+/// 结算 record.zones 的一项：map.zones.<zone> 的 id/index/variation。
+fn record_zone(map: &Value, zone: i64) -> Value {
+    let key = zone.to_string();
+    let Some(zone_value) = map.get("zones").and_then(|zones| zones.get(&key)) else {
+        return json!({
+            "index": zone,
+            "zoneId": format!("zone_{zone}"),
+            "variation": [],
+        });
+    };
+    json!({
+        "index": zone_value.get("index").and_then(Value::as_i64).unwrap_or(zone),
+        "zoneId": zone_value
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("zone_{zone}")),
+        "variation": zone_value.get("variation").cloned().unwrap_or_else(|| json!([])),
+    })
+}
+
+/// troop.chars → 官方 record.troopChars（按编队序号升序，仅 6 个字段）。
+fn collect_troop_chars(troop: &Value) -> Vec<Value> {
+    let Some(chars) = troop.get("chars").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<&String> = chars.keys().collect();
+    slots.sort_by_key(|key| slot_number(key));
+    slots
+        .into_iter()
+        .map(|slot| {
+            let char = &chars[slot];
+            json!({
+                "instId": char
+                    .get("instId")
+                    .map(value_text)
+                    .unwrap_or_else(|| slot.clone()),
+                "charId": char.get("charId").and_then(Value::as_str).unwrap_or(""),
+                "type": char.get("type").and_then(Value::as_str).unwrap_or("NORMAL"),
+                "upgradePhase": char.get("upgradePhase").and_then(Value::as_i64).unwrap_or(0),
+                "evolvePhase": char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0),
+                "level": char.get("level").and_then(Value::as_i64).unwrap_or(1),
+            })
+        })
+        .collect()
+}
+
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 干员职业枚举名（record.cntRecruitProfession 的键）。
+fn char_profession(pkg: &Package, char_id: &str) -> Option<String> {
+    let value = pkg
+        .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)?
+        .i64("Profession")?;
+    pkg.enum_name(PROFESSION_ENUM, value).map(str::to_string)
+}
+
+/// 默认结局键（与 rlv2::default_ending 同口径；本模块阶段 2 不能改 rlv2.rs，先就地复制）。
+fn settle_default_ending(theme: &str) -> String {
+    let num = theme.strip_prefix("rogue_").unwrap_or("1");
+    let num: i64 = num.parse().unwrap_or(1);
+    if num <= 1 {
+        String::from("ro_ending_1")
+    } else {
+        format!("ro{num}_ending_1")
+    }
+}
+
+/// brief.innerMission / innerMissionProcess：局内委托对象 `{tmpl, progress}` 变换为
+/// 布尔 + 进度数组（702 抓包：innerMission=true、innerMissionProcess=[33,15]）；
+/// 无委托时 false/null。
+fn inner_mission_fields(player: &Value) -> (bool, Value) {
+    // 702 抓包：player.innerMission 是数组 [{tmpl, progress}]，brief.innerMission=true、
+    // innerMissionProcess 取首个委托的 progress。
+    match player.get("innerMission") {
+        Some(Value::Array(items)) if !items.is_empty() => {
+            let progress = items[0]
+                .get("progress")
+                .cloned()
+                .or_else(|| player.get("innerMissionProcess").cloned())
+                .unwrap_or(Value::Null);
+            (true, progress)
+        }
+        Some(Value::Object(mission)) if !mission.is_empty() => {
+            (true, mission.get("progress").cloned().unwrap_or(Value::Null))
+        }
+        Some(Value::Bool(true)) => (
+            true,
+            player
+                .get("innerMissionProcess")
+                .cloned()
+                .unwrap_or(Value::Null),
+        ),
+        _ => (false, Value::Null),
+    }
+}
+
+/// player.nodeMission → 官方 record.nodeMission（`{任务 id: state}` 映射；702 抓包）。
+/// 已是映射形状的存档原样保留；缺失给空映射。
+fn node_mission_map(player: &Value) -> Value {
+    let Some(mission) = player.get("nodeMission") else {
+        return json!({});
+    };
+    if let (Some(id), Some(state)) = (
+        mission.get("id").and_then(Value::as_str),
+        mission.get("state"),
+    ) {
+        let mut map = Map::new();
+        map.insert(id.to_string(), state.clone());
+        return Value::Object(map);
+    }
+    match mission {
+        Value::Object(_) => mission.clone(),
+        _ => json!({}),
+    }
+}
+
+/// rogue_2 charBuff：编队干员身上的 mutation 列表（charBuff 数组）按编队序去重
+/// （264 抓包 record.charBuff=["rogue_2_mutation_2"]，706 为空）。
+fn char_buff_list(troop: &Value) -> Vec<String> {
+    let Some(chars) = troop.get("chars").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<&String> = chars.keys().collect();
+    slots.sort_by_key(|key| slot_number(key));
+    let mut out: Vec<String> = Vec::new();
+    for slot in slots {
+        let Some(buffs) = chars[slot].get("charBuff").and_then(Value::as_array) else {
+            continue;
+        };
+        for buff in buffs {
+            let Some(id) = buff.as_str() else { continue };
+            if !id.is_empty() && !out.iter().any(|seen| seen == id) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}

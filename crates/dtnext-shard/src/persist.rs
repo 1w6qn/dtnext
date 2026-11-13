@@ -1250,5 +1250,7 @@ pub const OP_RLV2_RECRUIT_CHAR: u16 = 227;
 pub const OP_RLV2_CLOSE_RECRUIT_TICKET: u16 = 228;
 /// /rlv2/diceChoice（payload {choice}；LEAVE/REROLL，重放用 record.ts 复算 REROLL 投点）。
 pub const OP_RLV2_DICE_CHOICE: u16 = 229;
+/// /rlv2/gameSettle（payload 空；消费 pending 里的 GAME_SETTLE，重放确定性来自已写入的 brief/record）。
+pub const OP_RLV2_GAME_SETTLE: u16 = 230;
 
 
