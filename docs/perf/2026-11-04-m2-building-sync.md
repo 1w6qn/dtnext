@@ -7025,3 +7025,15 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **事件数组的删除要按 index 精确删**：`gain_recruit_ticket` 会前插 RECRUIT 事件，发奖后再按「第一个 SCENE」删会删错；先记下旧 event index，发完奖按 index 删。
   4. **层推进的 map 合并要一次性写全 zones**：官方响应每次都回完整 zones 快照（含新层 UNKNOWN 占位），只写新层会让客户端在 `position=null` 时找不到入口。
   5. **抓包能同时证伪参考实现与上一轮结论**：WISH 奖励落点、INIT 支援 scene 路径、层末判据三处都是「上一轮推断 + 本轮抓包修正」；拟合项必须在审计表里逐条写偏差，不能只写「已实现」。
+
+## 第一百八十三切片：rlv2 迷雾 shadow 与 vision —— 公开面/真值分离、揭示可回退
+
+- 切片耗时：`rlv2.rs` +551/−95、`rlv2_map.rs` +142/−21；端到端约 3 小时（含抓包核对 11 份、探针 71 断言、5 个回归）。
+- 实测：s184 探针单轮 71 断言约 40s；真实档 syncData 零差异；迷雾重算（recompute_fog）在 moveTo/finishBattleReward 上为 O(节点数)，p50 未单独采样（远小于 WAL 落盘）。
+- 教训：
+  1. **公开面与真值必须是两套数据**：wire 上 `type=256+visibility` 只是渲染提示，真实 type/stage 存私有 shadow；把真值写进 wire 等于免费开图，把 masked 当普通节点又会让客户端点不动。
+  2. **揭示要可回退**：官方 1701→1703 会把未访问、不在 vision 窗口的列重新隐藏；实现成 `recompute_fog` 纯函数（visited ∪ [cx,cx+vision) ∪ BOSS 列）每次重算，比「在旧值上叠加」少一整类 bug。
+  3. **预分配代替重放随机**：finishBattleReward 需要给邻接战斗节点写 stage，但 WAL 重放没有 now/RNG；生成层时把隐藏战斗节点 stage 预分配到 shadow，结算只做拷贝，重放逐字节确定。
+  4. **vision 是账本不是显示值**：rogue_3 的 key 边扣的就是 `module.vision`，照搬「扣 consumable」会误报钥匙不足；初值来自分队 immediate_reward，难度再 -1。
+  5. **旧档降级要 fail-closed**：无 shadow 的中途档，masked 战斗目标宁可 400「缺少关卡信息」也不猜；猜错会开出错误关卡，比报错难查。
+  6. **探针的选点假设会随语义变化失效**：s179 的 pickBattleNode 原来按 type 直接挑战斗节点，迷雾后新层入口只允许第一列，必须更新为「入口列 + 已揭示列」；回归失败要先分辨「产品回归」还是「探针假设过期」。

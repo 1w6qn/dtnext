@@ -991,6 +991,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s183/probe.mjs` **66/0**（链式/进层/EXPEDITION/BATTLE/WISH/INIT 支援/坐标规范化；SIGKILL 重放 player/map/inventory 全等；p50 1.92ms/p95 3.46ms）；回归 `tmp/s182` 94/0、`tmp/s181` 37/0、`tmp/s179` 90/0、`tmp/qa19/probe_rev.mjs` 73/0；干净 worktree HEAD build all-targets/release EXIT 0。
 - 同轮调研（未提交前随 docs）：`docs/research/rlv2-game-settle.md`（gameSettle 全链缺失，建议 A→D 四步）、`docs/research/rlv2-fog-nodes.md`（迷雾 shadow 模型、第二场战斗卡住根因、vision 口径与 7 步修法）。
 
+## 四之一百零二、第一百八十三切片：rlv2 迷雾 shadow 与 vision
+
+- 性质：实现切片（既有 12 条路由的语义补全，不新增端点），修 QA21 S1。
+- 实现：`crates/dtnext-rules/src/rlv2_map.rs` 增 Grid shadow（`real_types/real_stages`）与 `generate_zone_with_truth`（仅 rogue_3 写 `dnExt.rlv2.truth`）；`rlv2.rs` 增 truth 读取、`vision_value`/`MaxVision` 上限、难度 `modeGrade>=12` 进 zone1/3/5 各 -1、`recompute_fog`（可回退）、`reveal_entry_layer`/`refresh_cursor_fog`、key 边扣 `module.vision`、moveTo/moveAndBattleStart 以 shadow 判真实 type/stage、`finishBattleReward` 预写邻接战斗节点 stage、VISION 奖励与分队初值 3；`next_event_index` 缺 `ext.rlv2.eventSeq` 时按 pending 最大 e_N+1（QA21 S1）。契约不变 322 endpoints / 318 covered。
+- 判定：rlv2 仍 12 条 3 OK / 9 WEAK（迷雾/vision 从 WEAK 转为已实现，细节 13）；无 DEV/BUG/MISSING。
+- 验证：`tmp/s184/probe.mjs` 71/0（真实档零差异、连续两场战斗打通、masked 不泄露真实 type/stage、vision 3→2、未访问列 re-hide、grade15 vision=2、旧档无 truth 400 禁猜且不写 WAL、导入官方档事件从 e_16 起、kill -9 两次重放 map/truth/vision 逐字节一致）；回归 s183 66/0、s182 94/0、s181 37/0、s179 90/0、s180 verify 21212/0；干净 worktree（HEAD+本切片）build all-targets/release EXIT 0。
+- 遗留 WEAK：`vision_limitation_up`、`zone_s_*` 特区、请求 `stageId` 不信任、旧档无 truth 只能 400（R25-R27）。
+
 ## 五、未覆盖路由
 
 **未覆盖（按实现路径去重）：0 条 —— implemented 322 条全部已审。**
