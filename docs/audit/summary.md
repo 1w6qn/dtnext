@@ -977,6 +977,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 判定：**1 WEAK**（rlv2 11 条合计 **3 OK / 8 WEAK**）。WEAK = SCENE 选项子集/预 roll 为抓包拟合、`selectChoice` 未实现 ⇒ zone_end 层推进不接线（只产事件）、BATTLE_SHOP 商品无内容包来源属投影、rogue_1/4/5/6 无抓包按同规则投影。
 - 同片修复 QA19 M1（`9ec41bb`）：`chooseBattleReward` 的 `sub` 改为精确匹配、不匹配 no-op（原先回退 `items.first()` 会「随机发一件奖励」）；`tmp/qa19/probe_rev.mjs` 73/0。
 - 契约/计数：endpoints 321（+1 implemented）、covered 317；审计面 322→**323 行 = 201 OK / 108 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 321 条全覆盖。
+- QA20 复核：切片181 首提交漏 WAL op224 重放臂、误纳入并行管理后台块，修正 `d3e848f`（干净 worktree build/release EXIT 0）；`chooseBattleReward` no-op 仍写 op222 待切片182 修。
 - 验证：`tmp/s182/probe.mjs` **94/0**（真实档零差异、非法/非邻接/同点/战斗节点 400 不改档不写 WAL、SCENE 家族子集与 `choiceAdditional.rewards`、BATTLE_SHOP 形状、key 扣钥匙 5→4、kill -9 重放一致、p50 1.86ms/p95 2.14ms）；回归 `tmp/qa19/probe_rev.mjs` 73/0、`tmp/s181/probe.mjs` 37/0、`tmp/s179/probe.mjs` 90/0。
 
 

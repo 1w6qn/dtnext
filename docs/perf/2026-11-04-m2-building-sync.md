@@ -7011,4 +7011,6 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   2. **key 边扣费要放在写档之前**：钥匙不足必须 400 且不改档不写 WAL；先写 cursor 再扣费会留下「已移动但没付钥匙」的半状态。
   3. **同文件并行切片的 hunk 过滤要看默认上下文**：`-U0` 看到的 hunk 数与 `git diff`（默认 3 行上下文）不同（相邻改动会被合并），按 `-U0` 的序号取 hunk 会取错/越界（本次 server.rs 只剩 5 个 hunk，取 index 5 生成空 patch → `patch with only garbage`）。以 `git diff` 的实际 hunk 列表为准。
   4. **QA 的对抗结论要立刻回灌文档**：M1（sub 回退首项）修完后，审计表与 perf 教训同步改写；否则文档会继续把错误行为写成设计。
+  6. **hunk 过滤按内容锚定，不要按序号**：切片181 首次提交按 `-U0` 的序号取 hunk，默认上下文下相邻改动已合并，结果漏掉 WAL 重放臂、误纳入并行会话的管理后台块（干净 HEAD 构建 26 errors）。正确做法是每个 hunk 打印「首行新增内容」核对语义，提交后在 `git worktree add --detach` 的干净树里 build/release 验证一次。
+  7. **QA 的隔离实验是定位「提交完整性」的最快路径**：QA 在 HEAD 快照上只补一个 hunk 就复现 91→94，直接证明缺陷来自提交拆分而不是实现语义。
   5. **层推进不要塞进 moveTo**：官方在 zone_end 的 pending 结算后才追加新层，moveTo 只负责「走到节点 + 产事件」；提前推进会让客户端在未结算事件时丢状态。
