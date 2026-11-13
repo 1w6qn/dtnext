@@ -5,7 +5,7 @@
 > 相关：rlv2-combat-loop.md、rlv2-battle-reward.md、rlv2-move-scene.md（BATTLE_SHOP 生成）、rlv2-game-settle.md（结算全量）。本文不重复。
 > 计数口径：文中 N 对/N 份指可成功配对的请求-响应；原始目录文件数含响应文件、旧命名与重复，故大于任务描述里的请求数。
 
-> **实施状态**：本文 16 条任务路由（nodeMission 拆 3 个端点后共 18 个 HTTP 路由）本仓**全部未实现**。contracts/endpoints.json 的 /rlv2 只有 12 条既有路由；14 条在 generated.rs 有 ServiceCode 但 implemented:false、request/response=null；buyGoods/leaveShop/battlePass-getReward/useTotem/gameSettle 连 ServiceCode 都没有。net/shard/rules 无 handler，WAL op 只到 225。
+> **实施状态**：写作时本文 16 条任务路由（nodeMission 拆 3 个端点后共 18 个 HTTP 路由）本仓**全部未实现**。后续进展：**招募链 3 条已由第一百八十四切片实现并审计**（`/rlv2/activeRecruitTicket`、`/rlv2/recruitChar`、`/rlv2/closeRecruitTicket`，WAL op=226/227/228，契约 325 endpoints/321 covered；`tmp/s185/probe.mjs` 106/0）；`gameSettle` 的**规则核心**已由第一百八十五切片交付（`rlv2_settle.rs`，6 份抓包 48/0，未接网）；`/rlv2/diceChoice` 的 wire/LEAVE/REROLL 取证见 `rlv2-dice-choice.md`（待实现），商店的官方 wire 与价格公式见 `rlv2-shop-data.md`。其余（diceChoice/buyGoods/leaveShop/battlePass/useTotem/gameSettle 端点）仍未实现。
 
 ## §0 结论速览
 

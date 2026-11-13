@@ -7037,3 +7037,20 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   4. **vision 是账本不是显示值**：rogue_3 的 key 边扣的就是 `module.vision`，照搬「扣 consumable」会误报钥匙不足；初值来自分队 immediate_reward，难度再 -1。
   5. **旧档降级要 fail-closed**：无 shadow 的中途档，masked 战斗目标宁可 400「缺少关卡信息」也不猜；猜错会开出错误关卡，比报错难查。
   6. **探针的选点假设会随语义变化失效**：s179 的 pickBattleNode 原来按 type 直接挑战斗节点，迷雾后新层入口只允许第一列，必须更新为「入口列 + 已揭示列」；回归失败要先分辨「产品回归」还是「探针假设过期」。
+
+## 第一百八十四切片：rlv2 招募链 —— 枚举序号 vs 位掩码、字符串 key vs 数字 instId
+
+1. **同名不同编码**：券的 `ProfessionList` 是 `ProfessionID` 序号（0..），角色表 `Profession` 是 `ProfessionCategory` 位掩码（`1<<id`）；直接相等比较会让票池串职业（坦克票拿到 42 个狙击、术师票 0 候选），必须按位掩码匹配。
+2. **同一编号两种类型**：`troop.chars` key 是字符串、`instId` 是数字；响应 `chars[0].instId` 是选项号字符串。把三者当同一个值会让客户端选中项与队伍实例错位。
+3. **候选形状按抓包，不按参考实现精简**：官方 `chars[0]` 与候选逐字段相等（保留 skills/equip/currentEquip）；E2 首次招募降 E1 满级。
+4. **确定性随机的边界要写清**：没有 run seed 时用 `seed(now,theme,"recruit-active|id")` 保证重放一致，但随机分布不可与官服逐次对拍——探针只能断言「同输入同输出 + 候选合法」。
+5. **幂等与 no-op 是两件事**：重复 active 返回空 delta 且不写 WAL；非法 optionId 返回 200 空 chars 且不改档——两者都不能顺手发奖/扣希望。
+6. **WAL 只记 changed=true**：active/recruit/close 三个 op 只在状态真变化时落日志，重放用 `record.ts` 作 now 复算候选；漏掉这个判断会让 kill -9 后重放多发候选/多扣希望。
+
+## 第一百八十五切片：rlv2 gameSettle 规则核心 —— 先对拍抓包，再接网
+
+1. **结算先做纯函数**：gameSettle 同时改 current/outer 并生成 17KB detailStr，先写成不接网的 `game_settle(state,pkg,now)`，用 6 份抓包 pre/expected 逐字段对拍（48 断言），阶段2 接线只关心 WAL/契约/forced delta。
+2. **浮点常量按抓包字面量**：官方 `buff=1.2000000000000002`（`1.0+0.2` 在 f64 恰好等于 1.2，拼不出）；factor 从 f32 读入必须按最短十进制串解析，否则 score/bp 整体偏移。
+3. **计分口径要区分「记录值」与「回退值」**：detail 行5/行6 用 `dnExt.rlv2.record` 的独立计数器，缺失时才回退 `inventory.relic/exploreTool/recruit`；用 `record.relicList`/`cntRecruitChar` 代替会与抓包不等价（2125 items=2 而 relicList=3；706 recruits=21 而 cntRecruitChar=16）。
+4. **压缩格式服从依赖现状**：rules 无 flate2，用 zlib stored block 客户端同样能 inflate；为「体积」加依赖不如先保证可解析。
+5. **二次调用要 fail-closed**：成功后再调 `game_settle` 返回 400（current 已清），避免重复记账 bp/buff。
