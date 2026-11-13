@@ -1755,6 +1755,18 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > **补审抓到 M1：奖励类型分派缺两个分支**。回溯轨迹 1_3 发 `UNI_COLLECTION`（家具收藏包 `uni_set_pizza`）、1_5 发 `PLAYER_AVATAR`，而 `grant_reward` 只认 FURN/CHAR/…，其余全落到 `inventory_add`：16 件家具没到账、头像没写 `avatar.avatar_icon`、还把 `uni_set_pizza`/`avatar_activity_GK` 这两个「不是物品的 id」写进 inventory。修法照参考实现 `inventory.ts:646-676` 的「类型转换转发」范式：PLAYER_AVATAR 直接写 `{ts,src:"other"}`；UNI_COLLECTION 读内容包 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、内容物全 FURN），按枚举名逐条递归发放、响应 items 也展开；`retro_trail_reward` 改走 `grant_rewards` 才能拿到展开后的 items。**同一个 `grant_reward` 被任务/邮件/活动/回溯共用，所以这类缺陷不是「一个端点坏了」，而是所有奖励管线在遇到新 ItemType 时都会静默丢奖励——新增类型时必须先查参考实现的 handler 表。**
 >
 > 新增 `docs/audit/rlv2.md` 逐条判定 4 条路由：3 OK / 1 WEAK。OK 的依据是两条抓包 golden（选分队 `r_0=rogue_2_band_22`+`dice=rogue_2_dice_5`+`maxLevel 11`；选招募组 tank/caster/sniper 三券）；WEAK 是对局中放弃缺官方 17KB 结算 pending（`state=PENDING` + `GAME_SETTLE` + `record.brief`）——那要等 `finishEvent`/`gameSettle` 才有结算数据可写，硬造会让客户端停在无法收尾的 PENDING 态。验证 `tmp/s176/probe.mjs` 51 断言（含无对局不写 WAL、错误请求不写档、kill -9 两轮重放），回归 s174 54/0、s175 19/0。
+> **第一百七十七切片（rlv2 moveAndBattleStart / battleFinish：编号是「创建次数」，战报只有 data 权威）**
+>
+> 战斗闭环的两个端点被 404 挡了很久，这一轮补齐。开战请求里 `stageId`/`squad` 都是客户端本地选择，**权威只有 `to` 坐标**——服务端按 `to` 从当前层地图取节点，节点没有 `stage` 就用内容包 `Stages` 前缀 `ro{N}_{n|e|b}_{zone}_` 键控挑一个写回去（连同 `fts`）。这不只是「少读两个字段」：把客户端传的 `stageId` 当权威会让重放依赖请求体里一个可伪造的串，而 `to` 加 WAL 里的 `ts` 就能把「挑哪个关卡」变成输入确定的纯函数。
+>
+> 结算请求里 `battleLog` 是 base64+ZIP 的 Journal、`data` 是 AES-128-CBC 战报，只有后者有 `completeState`。密钥不是常量：`key = md5("pM6Umv*^hVQuB6t&" + pushFlags.status)`（`loginTime` 存在玩家档里），`data` 是 hex(密文 || IV)。我们直接复用 `tower.rs` 里已经验证过的解密路径，而不是另写一份——**同一套加密格式在仓库里只应有一个实现**，否则下次格式细节修正会漏掉一族端点。`completeState>=2` 判胜（2 非完美 / 3 三星），三星额外 +3 经验并累加 `conPerfectBattle`。
+>
+> 最值得记的是 pending 的 `index:"e_N"`。它看起来像「第 N 个待办」，实际把同一账号的抓包按 seq 串起来会发现它是**事件创建计数器**：`createGame` 造 `e_0..e_2`（带支援 `e_3`），之后每发一次招募券新建一个 RECRUIT、索引继续加，`finishEvent` 造 `PREDICT e_6`，开战造 `BATTLE e_7`，结算造 `BATTLE_REWARD e_8`，一层层走到 `GAME_SETTLE e_22/e_45/e_55`。所以编号既不等于消费数、也不等于 `pending` 长度，wire 里还没有任何字段能表达它——**这类「客户端可见但服务端私有」的计数器必须自己持久化**（落 `dnExt["rlv2","eventSeq"]`），否则崩溃重放会把新事件重新编号成 `e_0`，与客户端已缓存的索引冲突。教训：先把编号规则从抓包链里证明出来，再决定要不要硬编码。
+>
+> 奖励组是这一片唯一主动留下的 WEAK：每关的 `rewards[]` 分组、金币公式、藏品/招募券概率只存在于参考实现 `battle.ts:664-1230`，没有任何内容包表或官方样本能证伪/证实（`show` 的 1..14 语义也不明）。硬编一套看起来合理的奖励比空 `rewards` 更糟——**空骨架至少是「未实现」，假奖励会污染经济且难回溯**。同理，胜利后地图展开官方发生在 `finishBattleReward`，本片不写 `map`；终战判定用 `zone_end || node.type&4`（zone1 唯一的 BATTLE_SHOP 终点带 `zone_end`，boss 节点靠类型位）。
+>
+> 探针这轮踩了三个坑，都是「加断言时才发现测量本身有副作用」：① `syncData` 自己会写 WAL（刷新 `pushFlags`），WAL 字节断言之间夹一次 sync 就会假失败；② 无局调用 `battleFinish` 会先解密再判状态，想测「当前没有进行中的战斗」必须用正确 `loginTime` 加密的合法战报；③ 真实 zone1 没有 boss 节点，终战分支只能用合成档（最小合法 `rlv2.current`）验证。**先想清楚每个断言在测什么副作用，再写断言。**
+>
 > **第一百七十六切片（rlv2 confirmPredict：没有对局时 player 不是缺失，而是 state=NONE）**
 >
 > `finishEvent` 让 rogue_3 停在 `PENDING + pending=[PREDICT]`，`confirmPredict` 是这条链的下一步：官方 15 份抓包都是「空请求体 → `playerDataDelta` 只含 `current.player`（`PENDING`→`WAIT_MOVE`、删 PREDICT），其余 player 字段逐值不变」。

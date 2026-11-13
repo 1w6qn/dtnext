@@ -1,7 +1,7 @@
-# 集成战略 rlv2（6 条路由）语义审计
+# 集成战略 rlv2（8 条路由）语义审计
 
-> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计（全文 6 条）。
-> 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`。
+> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计，第 7/8 条 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish` 由第一百七十七切片实现并审计（全文 8 条）。
+> 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言。
 > 判据优先级：**内容包数据 ≈ 官方抓包 > 客户端 wire > 参考实现**。参考实现的错误注释与「官服抓包校准」记录可作为抓包结论的旁证，但不算独立证据。
 > 档位：OK=语义与权威依据一致；WEAK=方向对但缺分支/字段/边界；DEV=偏离权威依据；BUG=会造成可见错误结果；MISSING=整块语义缺失。
 > 说明：本条只读审计；切片172 的实现未改动（本切片只改了 giveUpGame 无对局时的 `result` 形状与契约元数据，见「附：本切片顺带修正」）。
@@ -10,9 +10,9 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| rlv2（开局链 4 + finishEvent + confirmPredict） | 6 | 3 | 3 | 0 | 0 | 0 |
+| rlv2（开局链 4 + finishEvent + confirmPredict + moveAndBattleStart + battleFinish） | 8 | 3 | 5 | 0 | 0 | 0 |
 
-一句话：**6 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；3 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃只做僵尸态清空（缺 17KB `GAME_SETTLE`，依赖 `gameSettle`）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）。
+一句话：**8 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；5 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃只做僵尸态清空（缺 17KB `GAME_SETTLE`，依赖 `gameSettle`）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）、`moveAndBattleStart` 的 `diceRoll`/`boxInfo` 只是骨架且 stage 选择规则为推断、`battleFinish` 的战斗奖励组只发空骨架。
 
 TOP 遗留（按优先级）：
 
@@ -20,6 +20,8 @@ TOP 遗留（按优先级）：
 2. **createGame 的种子模式只落 `game.activity`（WEAK 级差异，但无客户端可达路径）**：官方 `activityId` 用于从 `outer[theme].activity.SEED_MODE[activityId].seed` 取本局预设参数（`rng.ts`）；本仓没有 `/rlv2/setSeed` 路由也没有种子活动数据，拿到 `activityId` 只写进 `game.activity`。等 setSeed 切片一起做，当前不单独判缺陷。
 3. **开局随机（分队变体、随机招募组）用 `now+theme+select` 派生种子**：官方用每局 run seed。因为本仓尚无 run seed（setSeed/createGame 未生成），随机只能按请求时刻派生；选择结果本身合法（都是包内合法项），只在「同一请求重放是否同结果」这类审计口径上有差异（WAL 重放用记录里的 `now`，因此重放一致）。随 setSeed 切片替换。
 4. **confirmPredict 的 delta 少 `record`/`map` 两节（WEAK）**：官方响应把内容未变的 `record`/`map` 也放回 `modified`；本实现只写 `player`。客户端已持有这两节，行为等价；若要逐字节对拍需照官方重发上下文节，成本极低但收益也低，暂记 WEAK。
+5. **battleFinish 的战斗奖励只有空骨架（WEAK，下一片最高优先）**：胜利后官方压入的 `BATTLE_REWARD.rewards` 是「按关卡生成的若干奖励组」，本实现固定 `rewards:[]`、`earn.damage/hp/shield=0`、`show:"1"`，且胜利后不写 `map` 展开。奖励生成只有参考实现单源（`battle.ts:664-1230`），内容包与抓包都无法证实；需在 `chooseBattleReward`/`finishBattleReward` 切片里用抓包反推分组与金币公式，先做「消费 + 发奖」再回填生成规则。
+6. **战斗闭环仍缺 `moveTo`/`gameSettle`（不是本切片的路由，但决定下一步）**：`moveAndBattleStart` 只处理战斗节点，非战斗节点（事件/商店/休息）走 `moveTo`，仍未实现；失败/终战压入的 `GAME_SETTLE` 需要 `gameSettle` 才能收尾。地图第 2..7 层生成与 SCENE/BATTLE_SHOP 的内容待 `docs/research/rlv2-move-scene.md`（367 行）落地。
 
 ## 逐路由判定
 
@@ -32,6 +34,8 @@ TOP 遗留（按优先级）：
 | 5 | /rlv2/finishEvent | 客户端 `RoguelikeFinishEventRequest` 空体（`RoguelikeFinishEventResponse` 只有基类 `PlayerDeltaResponse`）；契约 body `{}`、envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs:550` `finish_event`（state 机 + seed 派生）；地图 `rlv2_map.rs` `generate_zone`（800 行）；shard `lib.rs:11938`（op=218，重放 `lib.rs:12503`）；net `server.rs:5401` | **WEAK** | zone1 的 `map.zones` 键 `"1"`/`zone.index=1`/节点 `index=x*100+y`/节点字段白名单（index,pos,next,type + 可选 stage/visibility/zone_end）/`next` 排序/终点 `next:[]`/`zone_end` 均按抓包；rogue_2 5 列 7/9 节点、rogue_3 4 列 9/10 节点且非起点列 `type=256+visibility(1/2)`、rogue_1 6 列 13 节点均与 §6.9 canonical 图同构；状态机 rogue_1/2 → `WAIT_MOVE`+`pending=[]`+`cursor{zone:1,position:null}`+`trace=[]`，rogue_3 → `PENDING`+`PREDICT e_6`（与 `res_1061`/`res_1671` 一致）。WEAK = ① 官方响应还含 `record`（`{brief:null}`），我们只写 player+map；② rogue_3 官方改写 `module.totem.predictTotemId`/`vision.value` 并 `deleted.module.chaos.predict`，我们未写；③ rogue_4/5/6 无官方抓包，形状照参考实现投影（rogue_6 仅 single-exit 模板）；④ 重复 finishEvent 官方无抓包，我们回 400。 |
 | 6 | /rlv2/confirmPredict | 客户端 `RoguelikeConfirmPredictRequest` 空体（`RoguelikeConfirmPredictResponse` 只有基类 `PlayerDeltaResponse`）；`service-codes.json` 无该 code ⇒ 契约 `surface:"generic"`、body optional-object 空字段、envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs` `confirm_predict`（无局/无 PREDICT 双 400）；shard `lib.rs:11969` worker（op=219）+ 重放臂；net `server.rs:5415` 前 | **WEAK** | 官方 15 份 `rlv2_confirmPredict_response*.json`：请求恒空体、响应只有 `playerDataDelta`；`PENDING + pending=[{index:"e_6",type:"PREDICT"}]` → `WAIT_MOVE + pending=[]`，`property`/`cursor`/`trace`/`status`/`toEnding`/`chgEnding` 逐值不变，`deleted={}`。WEAK = 官方 delta 还有内容未变的 `record`/`map`，本实现只写 `player`；另：无对局判据是 `player.state=="NONE"`（真实档 player 永不缺失）。 |
 
+| 7 | /rlv2/moveAndBattleStart | `RoguelikeStartBattleRequest`{to:{x,y},stageId,squad}（dump.cs:131517）；契约 body `{to:json(required), stage_id?, squad?}`、response_layout 顶层 `battleId`（compat）+ delta | `rlv2.rs` `move_and_battle_start`；shard `lib.rs` worker（op=220）+ 重放；net `server.rs` handler | **WEAK** | 56 份官方响应：顶层 `{battleId, playerDataDelta}`，delta 只含 `modified.rlv2.current{player,map}`；`cursor.position=to`、`trace` 追加、`state=PENDING`、`pending` 前插 `BATTLE{state:1,chestCnt:0,goldTrapCnt:0,diceRoll,sanity,boxInfo,tmpChar,unKeepBuff}`；「to 权威」= 目标节点没有 `stage` 时补 `stage`+`fts`（res1065 样本 `{"index":"0",...,"stage":"ro3_n_1_2","fts":...}`）。WEAK：`diceRoll` 写 `[1]`（官方样本 `[2]`，骰子模块未实现）、`boxInfo`/`tmpChar` 空骨架、`stageId`/`squad` 不消费（客户端本地选择）、关卡池选择规则为推断（R12）；开战只覆盖战斗节点，非战斗节点需 `moveTo`（未实现）。 |
+| 8 | /rlv2/battleFinish | `RoguelikeFinishBattleRequest`{battleLog,data,battleData,rlv2Data}；`data`=AES-128-CBC 战报（key=md5(常量+`pushFlags.status`)、hex 末 16B IV）；契约 body `data` required、response_layout 只有 delta | `rlv2.rs` `battle_finish_with_data`/`battle_finish`/`apply_battle_exp`；shard op=221+重放；net handler | **WEAK** | 56 份官方响应：成功只有 `playerDataDelta`；`completeState>=2` 胜、1 败；胜且非终战 → `pending` 该 BATTLE 换成 `BATTLE_REWARD{earn:{damage,hp,shield,exp,populationMax,squadCapacity,maxHpUp},rewards,show,state:0}` 并即时写 `property.exp/level`（res116：exp+14、populationMax 4、level 1→2）；失败/终战 → `GAME_SETTLE{success}`。WEAK：`rewards:[]` 空骨架（R13）、`earn.damage/hp/shield` 恒 0、`GAME_SETTLE.brief/record` 空、`show:"1"`、不写 `map`（官方在 `finishBattleReward` 才展开）。 |
 ## 细节
 
 ### 1) giveUpGame 对局中结算（WEAK）
@@ -82,6 +86,22 @@ TOP 遗留（按优先级）：
 - **坑（探针抓到）**：真实档 `user.rlv2.current.player` 永远存在（默认 `state:"NONE"`、`cursor{zone:0,position:null}`），第一版沿用「player 缺失即无局」，导致无局请求回「当前没有待确认的预测」——错误文案不影响客户端，但语义错；判据必须落在 `state` 上。
 - WEAK 边界：官方把内容不变的 `record`/`map` 也放进 `modified`（重新下发），本实现只写 `player`。客户端已持有这两节，行为等价，但不逐字节一致；若要完全对拍需照官方重发上下文节。
 - 验证：`tmp/s178/probe.mjs` 43/0（含 rogue_3 全链、二次确认 400、finishEvent 后/确认后两处 kill -9 重放、rogue_2 无 PREDICT 400、p50 0.26ms）。
+### 7) moveAndBattleStart：to 权威 + 事件创建计数器（WEAK）
+
+- 官方请求 `RoguelikeStartBattleRequest`（dump.cs:131517）`{to,stageId,squad}`；**`to` 是唯一权威**：服务端按坐标取当前层节点，客户端本地选的关卡/编队不参与决策（也不校验）。
+- 节点没有 `stage` 时按内容包 `Stages` Key 前缀过滤：`ro{N}_{n|e|b}_{zone}_`（`node.type&4` 取 b、`type&2` 取 e、否则 n），保持包内顺序（禁止排序），键控 RNG seed=`seed(now,theme,"battle-stage|zone|x|y")`；随后写 `node.stage` 与 `node.fts=now`，其余节点不动。
+- `pending` 前插 `BATTLE`，`content.battle` 只写 `{state:1,chestCnt:0,goldTrapCnt:0,diceRoll:[1],boxInfo:{},tmpChar:[],sanity,unKeepBuff:[]}`；`sanity` 读 `module.san.sanity`（缺省 100）。官方样本 `diceRoll` 是 `[2]`（初始 1 枚 + 分队加成），本仓骰子模块未实现，故写 `[1]`。
+- `battleId` 是会话标识（UUID 形串，两段 FNV hex + `11ee-ae17`），持久化进 `dnExt["rlv2","battle"]` 供 `battleFinish` 校验，不下发到 wire。
+- **事件计数器**：`index:"e_N"` 是事件**创建**计数（抓包链 `e_0..e_55`），落 `dnExt["rlv2","eventSeq"]`；`createGame` 记初始 pending 条数，`next_event_index` 取旧值并 +1。本仓无 `activeRecruitTicket`/`recruitChar` 路由 ⇒ 同一开局链的 PREDICT 索引比官方少 3（官方 `e_6`、本仓 `e_4`），探针按 createGame 响应 pending 条数推导期望值。
+- 错误路径（全部 400 且不改档、不写 WAL）：无局「当前没有进行中的集成战略对局」、非 `WAIT_MOVE`「当前不处于可移动状态」、`pending` 非空、`cursor.zone` 为 0、缺 `to`/坐标非法、目标节点不存在「目标节点不存在」、非战斗节点「目标节点不是战斗节点」、关卡池为空「该节点没有可用的战斗关卡」。
+
+### 8) battleFinish：AES 战报是唯一判定源（WEAK）
+
+- 解密复用 `crates/dtnext-rules/src/tower.rs:1317` `login_time_of` 与 `:1322` `decrypt_battle_data`（AES-128-CBC/Pkcs7，key=`md5("pM6Umv*^hVQuB6t&"+loginTime)`，data hex 末 16B 为 IV）；report 顶层取 `completeState/killCnt/interrupt/giveUp`。`battleLog` 是 base64+ZIP Journal，**不参与判定**。
+- 胜（`completeState>=2`）且非终战：`apply_battle_exp` 即时入账——`earn.exp` = `PlayerLevelTable[level+1].Exp`（缺省 10）加上三星 +3；升级循环（`level<maxLevel && exp>=row.Exp`）逐级扣阈值，累加 `property.population.max`/`capacity`/`hp.max+hp.current`；三星 `conPerfectBattle+1`。`earn.populationMax/squadCapacity/maxHpUp` 是本次升级的总增量。
+- **终战判定 `zone_end || node.type&4`**：zone1 唯一的 `BATTLE_SHOP` 终点带 `zone_end`，boss 节点靠类型位；终战无论胜负都压 `GAME_SETTLE{success:victory?1:0,result:{brief:{},record:{}},detailStr:{},popReport:{}}`。
+- 合法性：必须 `state=="PENDING"` 且 `pending` 里有 `BATTLE` 且 `dnExt["rlv2","battle"]` 存在；否则 400「当前没有进行中的集成战略战斗」。战报解密失败/字段缺失 → 400「战斗数据无效」。注意实现先解密再判状态，所以无局请求也需要合法加密数据才能测到状态错误文案（探针坑）。
+- WAL op221 payload 只存 `completeState/killCnt/interrupt/giveUp`（不存整份战报），重放确定性复算；fts 幂等——重放不会二次加经验。
 ## 未验证 / 待证
 
 - **R1**：rogue_6 createGame 必带 `rlv2ScrapLimit` 推送——证据来自参考实现注释中的官服抓包结论，本仓抓包语料只有 rogue_2。
@@ -95,6 +115,9 @@ TOP 遗留（按优先级）：
 - **R9**：rogue_3 迷雾初始揭示列数取决于 `module.vision`（抓包 res_1061 揭示 2 列、res_1671 只揭示 1 列）；本实现固定只揭示 x0，vision 推进留给谜雾切片。
 - **R10**：官方 finishEvent 的 `record`/`module`/`innerMission` 节未实现（见细节 5），WEAK 的主要来源。
 - **R11**：confirmPredict 的官方抓到都是 rogue_3；其他主题若也有 PREDICT（例如后续层/事件）本实现同样消费，但未验证；另外 PREDICT 的 `content.predict` 非空形状（真实预测选项）未抓包。
+- **R12**：moveAndBattleStart 的关卡池选择规则是推断——「按节点坐标键控 RNG + 前缀/类型位过滤」没有任何官方样本能证明与官服同分布（抓包只能看到服务端最终下发的 `stage`）；官方是否校验客户端传来的 `stageId` 也未取证（本实现按 `to` 权威，不读 `stageId`）。
+- **R13**：战斗奖励组生成（`rewards[]` 的分组/数量、金币公式、藏品与招募券概率、`show` 的 1..14 语义）只有参考实现单源（`battle.ts:664-1230`），抓包与内容包都无法证实；本切片只发空骨架。
+- **R14**：`earn.damage/hp/shield` 与战报内伤害/击杀统计的映射未取证（本实现恒 0）；`killCnt` 已从战报读出并计入 `completeState` 路径之外，但未写入任何响应字段。
 
 ## 附：本切片顺带修正（契约/元数据，非路由语义）
 
@@ -126,3 +149,10 @@ TOP 遗留（按优先级）：
 - 契约：`contracts/endpoints.json` 新增 `/rlv2/confirmPredict`（`surface:"generic"`、body optional-object 空字段、response_layout 只有 `playerDataDelta`）；重生成 `generated.rs` 后 `contract.ps1 -Check` = 316 endpoints / 348 codes / **312 covered** / 348 mappings。
 - 探针：`tmp/s178/probe.mjs` **43 断言 / 0 FAIL**（无局 400 不写 WAL、rogue_3 全链 delta 只含 `current.player`、其余节逐字节不变、二次 400、两处 kill -9 重放、rogue_2 无 PREDICT 400、p50 0.26ms/p95 0.33ms）；回归 `tmp/s177` 158/0、`tmp/s176` 51/0、`tmp/s174` 54/0。
 - 后续：`/rlv2/moveTo`、`/rlv2/moveAndBattleStart`、`/rlv2/battleFinish`、`/rlv2/chooseBattleReward`、`/rlv2/finishBattleReward`、`/rlv2/gameSettle` 仍为 planned；战斗闭环调研见 `docs/research/rlv2-combat-loop.md`（进行中）。
+
+## 附四：第一百七十七切片（moveAndBattleStart / battleFinish）落地状态
+
+- 代码：`crates/dtnext-rules/src/rlv2.rs` 新增 `move_and_battle_start`、`battle_finish_with_data`、`battle_finish`、`apply_battle_exp` 与 `next_event_index`/`set_event_seq`（`dnExt["rlv2","eventSeq"]`；`create_game`/`finish_event` 同步改）；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_MOVE_AND_BATTLE_START=220`/`OP_RLV2_BATTLE_FINISH=221`，`crates/dtnext-shard/src/lib.rs` worker 与重放臂；`crates/dtnext-net/src/server.rs` 新增 `Handler::Rlv2MoveAndBattleStart`/`Handler::Rlv2BattleFinish`。
+- 契约：`contracts/endpoints.json` 两条 `planned→implemented`（`/rlv2/moveAndBattleStart` response_layout = 顶层 `battleId` + `playerDataDelta`；`/rlv2/battleFinish` 只有 `playerDataDelta`，body `data` required）；重生成后 `contract.ps1 -Check` = 318 endpoints / 348 codes / **314 covered** / 348 mappings。
+- 探针：`tmp/s179/probe.mjs` **90 断言 / 0 FAIL**（真实档零差异、三星/二星/败三分支、错误路径、op220/op221 两处 kill -9 重放、p50 0.7/0.9ms）；回归 `tmp/s177` 158/0（C4 已按事件创建计数修正）、`tmp/s178` 43/0、`tmp/s176` 51/0、`tmp/s174` 54/0；build all-targets/release 0 warning。
+- 后续：`chooseBattleReward`/`finishBattleReward`（奖励组生成 + `map` 展开 + `show` 语义）、`moveTo`/SCENE/BATTLE_SHOP（证据见 `docs/research/rlv2-move-scene.md`）、`gameSettle`（`GAME_SETTLE` 收尾与结算页）。

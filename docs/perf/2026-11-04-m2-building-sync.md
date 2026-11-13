@@ -6970,3 +6970,14 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   2. **delta 的上下文节要单独裁决**：官方把内容未变的 `record`/`map` 也放进 `modified`，属于「重新下发上下文」而不是「写状态」。这类节不写不会让客户端出错（客户端本来就持有），但会让逐字节对拍失败——按 WEAK 记录并在审计里写清，比硬造一次 no-op 写入更诚实。
   3. **空 payload 的 WAL 记录仍然要幂等**：op219 不带任何字段（状态迁移可由当前档重算），重放时必须保证「再调一次 confirmPredict 得 400、不回滚到 PENDING」；探针用「确认后 kill -9 → 重启 → 状态 WAIT_MOVE + 二次 400」两段断言锁住。
   4. **generic surface 的契约写法**：`service-codes.json` 里没有的 code（createGame/giveUpGame/confirmPredict 这类 topic 级路由）不能硬塞 service code，否则 `contract.ps1 -Check` 的 covered 会虚高；正确写法是 `surface:"generic"` + `response_layout` 只声明 `playerDataDelta`，covered 保持 312。
+
+## 第一百七十七切片：rlv2 moveAndBattleStart / battleFinish —— 创建计数器与加密战报
+
+- 切片耗时：两路由 + 战斗经验的等级表落地，代码 ~880 行（rules 620 + shard 180 + net 40 + 契约/生成 40），探针 90 断言；端到端约 4 小时（含两次 release 构建与一次抓包链重排）。
+- 实测：`moveAndBattleStart` p50 0.7ms / p95 0.9ms、`battleFinish` p50 0.9ms / p95 1.2ms（debug 构建、frozen_time、单分片、合成档；battleFinish 含 AES 解密与等级表遍历）。
+- 教训：
+  1. **wire 里没有的计数器必须自己持久化**：`pending[].index` 形如 `e_7`，看起来像「第 7 个待办」，但把 479 份抓包按 seq 串起来才知道它是**事件创建计数**（`createGame` 造 `e_0..e_2`，每次发招募券再加，`finishEvent` 造 `PREDICT e_6`，开战 `BATTLE e_7`，结算 `BATTLE_REWARD e_8`…一路到 `GAME_SETTLE e_55`）。它既不等于消费数也不等于 `pending` 长度，wire 里也没有字段能表达。实现落 `dnExt["rlv2","eventSeq"]` 并让 `create_game` 记录初始条数；否则崩溃重放把新事件重新编号成 `e_0`，与客户端缓存冲突。
+  2. **同一套加密格式只允许一个实现**：`battleFinish` 的 `data` 是 AES-128-CBC/Pkcs7（key=`md5("pM6Umv*^hVQuB6t&"+pushFlags.status)`、hex 末 16B IV），`battleLog` 只是 base64+ZIP 的 Journal。直接复用 `tower.rs` 的 `login_time_of`/`decrypt_battle_data`：格式细节（密钥前缀、IV 位置、hex 拼接顺序）很容易在第二份实现里写歪，而写歪的表现只是「战报无效」400，没人会立刻发现。
+  3. **宁可空骨架也不假造奖励**：胜利后的 `BATTLE_REWARD.rewards` 分组/金币/概率只有参考实现单源，抓包与内容包都无法证伪。留 `rewards:[]` 是「未实现」，客户端至少能显示继续；硬编一套看起来合理的奖励会污染经济、拉高回滚成本。**「未实现」是诚实的 WEAK，「看起来对」是危险的 DEV。**
+  4. **探针的测量本身有副作用**：① `syncData` 会刷新 `pushFlags` 并写 WAL，WAL 字节断言之间夹一次 sync 就假失败；② 无局 `battleFinish` 先解密再判状态，要测状态错误文案必须用正确 `loginTime` 加密的合法战报；③ 真实 zone1 没有 boss 节点，终战分支只能用最小合成档。写断言前先问「这个调用还改了什么」。
+  5. **并行会话共享工作区时，提交要靠 hunk 过滤**：本轮工作区同时存在另一条并行线的管理后台改动（新增 `crates/dtnext-manage/`、`ControlRequest` 等），`shard/lib.rs` 被两边同时修改。做法是从 `git diff` 的 16 个 hunk 里只取本切片的 5 个（use/变体/dispatch/worker/重放）生成 patch 后 `git apply --cached`，暂存后 grep 确认无 `ControlRequest`/`gui-design` 字样再提交。**「不要提交别人的改动」必须用机械过滤保证，不能靠人眼。**
