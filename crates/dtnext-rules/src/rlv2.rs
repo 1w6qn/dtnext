@@ -246,6 +246,8 @@ pub fn create_game(
         game.insert("activity".into(), json!(activity));
     }
 
+    // 外 buff 解锁表（P5：初始掷骰次数叠加 display_dice_point）。
+    let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
     let current = json!({
         "player": player,
         "map": { "zones": {} },
@@ -272,6 +274,7 @@ pub fn create_game(
             mode,
             args.mode_grade,
             args.predefined_id.as_deref(),
+            unlocked.as_ref(),
         ),
     });
     let initial_events = pending.len() as i64;
@@ -3096,7 +3099,14 @@ fn pick_recruit_tickets(
 /// 没有模块初值表：除 DicePredefines 外，所有模块字段在内容包里只有常量/候选池。
 /// 形状照参考实现 modules/*.ts 的 toJSON 抄；数值能读 ModuleConsts 的就读包
 /// （rogue_4 负重阈值 5/5、rogue_5 冻结费用档位数），读不到才用参考实现常量并注明。
-fn module_state(pkg: &Package, theme: &str, mode: &str, mode_grade: i64, predefined: Option<&str>) -> Value {
+fn module_state(
+    pkg: &Package,
+    theme: &str,
+    mode: &str,
+    mode_grade: i64,
+    predefined: Option<&str>,
+    unlocked: Option<&Value>,
+) -> Value {
     let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) else {
         return json!({});
     };
@@ -3106,7 +3116,9 @@ fn module_state(pkg: &Package, theme: &str, mode: &str, mode_grade: i64, predefi
         out.insert("san".into(), json!({ "sanity": 100 }));
     }
     if let Some(dice) = module.table("Dice") {
-        let count = dice_predefine_count(&dice, mode, mode_grade, predefined);
+        // 官方 createGame 2/2：predefine 1 + 已解锁 outbuff 的 display_dice_point。
+        let count = dice_predefine_count(&dice, mode, mode_grade, predefined)
+            + unlocked_dice_points(pkg, theme, unlocked);
         out.insert("dice".into(), json!({ "id": "", "count": count }));
     }
     if module.table("Chaos").is_some() {
@@ -3252,6 +3264,73 @@ fn dice_predefine_count(
         return row.i64("InitialDiceCount").unwrap_or(1);
     }
     1
+}
+
+/// outer.<theme>.buff.unlocked 里某外 buff 是否已解锁（值可能是 1 / true / 对象）。
+fn buff_unlocked(unlocked: Option<&Value>, buff_id: &str) -> bool {
+    let Some(map) = unlocked.and_then(Value::as_object) else {
+        return false;
+    };
+    match map.get(buff_id) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(num)) => num.as_i64().unwrap_or(1) > 0,
+        Some(_) => true,
+    }
+}
+
+/// 已解锁外 buff 的 display_dice_point 总和（「命运认同」初始掷骰次数+1）。
+///
+/// 官方 createGame 2/2 与同账号快照：predefine 1 + outbuff_38/43 各 1 = 3。
+/// 只有 rogue_2 有 Dice 模块，其成长树在 CustomizeData.Rl02.Developments。
+fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) -> i64 {
+    if theme != "rogue_2" {
+        return 0;
+    }
+    let Some(map) = unlocked.and_then(Value::as_object) else {
+        return 0;
+    };
+    if map.is_empty() {
+        return 0;
+    }
+    let Some(root) = pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable") else {
+        return 0;
+    };
+    let Some(developments) = root
+        .table("CustomizeData")
+        .and_then(|customize| customize.table("Rl02"))
+        .and_then(|rl02| rl02.list("Developments"))
+    else {
+        return 0;
+    };
+    let mut total = 0;
+    for i in 0..developments.len() {
+        let Some(row) = developments.table(i) else {
+            continue;
+        };
+        let Some(node_id) = row.str("Key") else {
+            continue;
+        };
+        if !buff_unlocked(unlocked, node_id) {
+            continue;
+        }
+        let Some(value) = row.table("Value") else {
+            continue;
+        };
+        let Some(display) = value.list("BuffDisplayInfo") else {
+            continue;
+        };
+        for j in 0..display.len() {
+            let Some(item) = display.table(j) else {
+                continue;
+            };
+            if item.str("DisplayType") != Some("display_dice_point") {
+                continue;
+            }
+            total += item.i64("DisplayNum").unwrap_or(0);
+        }
+    }
+    total
 }
 
 /// rogue_4 思维负荷阈值：内容包 ModuleConsts 明确给 5/5（参考实现硬编码 3/4 已过时）。
@@ -4039,8 +4118,9 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
 /// - REROLL：仅 rerollCount>0 且 module.dice.count>0；count-1、旧 result 进 _history、
 ///   同 index 同规则组重投、rerollCount-1、保持 PENDING。
 ///
-/// 本切片只打通端点与结算；REROLL 的新结果按内容包 DiceEvents 的 DicePointMax 档位重选，
-/// 但**不重新生成** mutation/reward（原生成器占位，M 阶段改 dice_event_content）。
+/// REROLL 与生成器共用 roll_dice_result（同组重投、按 DicePointMax 档位重选、
+/// 重新生成 mutation/virtue，旧 reward 原样保留）；成功重投后写 run 级 diceRerollUsed。
+/// LEAVE 同时把 result.virtue 登记进 current.buff.squadBuff（M 子项：启示生效）。
 pub fn dice_choice(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4101,6 +4181,26 @@ pub fn dice_choice(
             let mut troop_changed = false;
             if let Some(mutation) = old_result.get("mutation") {
                 troop_changed = apply_dice_mutation(&mut current, mutation);
+            }
+            // 启示（result.virtue 是 string[]）：登记到 current.buff.squadBuff，
+            // 客户端战斗内读取；同 id 只登记一次（叠层规则无抓包，WEAK）。
+            if let Some(virtues) = old_result.get("virtue").and_then(Value::as_array) {
+                let mut buff = current
+                    .get("buff")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "tmpHP": 0, "capsule": null, "squadBuff": [] }));
+                let mut squad = buff
+                    .get("squadBuff")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for virtue in virtues.iter().filter_map(Value::as_str) {
+                    if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
+                        squad.push(json!(virtue));
+                    }
+                }
+                buff["squadBuff"] = Value::Array(squad);
+                current["buff"] = buff;
             }
             let rewards = old_result
                 .get("reward")
@@ -4181,12 +4281,6 @@ pub fn dice_choice(
             if dice_count <= 0 {
                 return Err(RuleError::bad_request("骰子数量不足，无法重投"));
             }
-            let dice_id = module
-                .get("dice")
-                .and_then(|dice| dice.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
             let mut history = dice
                 .get("_history")
                 .and_then(Value::as_array)
@@ -4200,12 +4294,15 @@ pub fn dice_choice(
                 now,
                 &event_index,
                 history_len,
-                &dice_id,
+                &current,
+                &detail,
                 &old_result,
             );
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
-            dice["rerollCount"] = json!(reroll_count - 1);
+            dice["rerollCount"] = json!((reroll_count - 1).max(0));
+            // 「自我审视」是本局限一次的能力：用过即写 run 级标记（随 player 持久化）。
+            player["diceRerollUsed"] = json!(true);
             event["content"]["dice"] = dice;
             if let Some(module_dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
                 module_dice.insert("count".into(), json!(dice_count - 1));
@@ -4311,16 +4408,268 @@ fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 {
     6
 }
 
-/// REROLL 的新 result：同规则组按 DicePointMax 升序取第一个 roll<=max 的事件。
+/// DiceResultShowType：1=排异、2=启示（schema enum__Torappu_DiceResultShowType）。
+const DICE_SHOW_MUTATION: i64 = 1;
+const DICE_SHOW_VIRTUE: i64 = 2;
+/// DiceResultClass.VERYBAD：排异人数 2（其余 1）。
+const DICE_CLASS_VERYBAD: i64 = 0;
+/// 「自我审视」outbuff：进入新区域灯火检定每场一次的重掷能力。
+const DICE_REROLL_BUFF: &str = "rogue_2_outbuff_36";
+
+/// 灯火档：SanRanges 里最小 SanMax >= 当前 san（抓包 san=100→g1、65→g2、0→g4）。
+fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<String> {
+    let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
+    let ranges = module.table("SanCheck")?.list("SanRanges")?;
+    let mut best: Option<(i64, String)> = None;
+    for i in 0..ranges.len() {
+        let Some(row) = ranges.table(i) else {
+            continue;
+        };
+        let Some(group) = row.str("DiceGroupId") else {
+            continue;
+        };
+        // 内容包把 SanMax=0 这一档编码成 null（enum 默认值不落盘），按 0 处理。
+        let max_san = row.i64("SanMax").unwrap_or(0);
+        if max_san < san {
+            continue;
+        }
+        if best
+            .as_ref()
+            .map(|(max, _)| max_san < *max)
+            .unwrap_or(true)
+        {
+            best = Some((max_san, group.to_string()));
+        }
+    }
+    best.map(|(_, group)| group)
+}
+
+/// CHALLENGE（深海）灯火档 = 基础灯火组 +18（g1..g4 → g19..g22；抓包 run2 一局）。
+fn challenge_group(group: &str) -> Option<String> {
+    let num = group
+        .strip_prefix("rogue_2_dicegroup_")?
+        .parse::<i64>()
+        .ok()?;
+    if (1..=4).contains(&num) {
+        Some(format!("rogue_2_dicegroup_{}", num + 18))
+    } else {
+        None
+    }
+}
+
+/// 场景选项 → DiceChoices 组（WISH：choice_ro2_wish_1..7 → g8）。
+fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Option<String> {
+    let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
+    let choices = module.table("Dice")?.list("DiceChoices")?;
+    for i in 0..choices.len() {
+        let Some(row) = choices.table(i) else {
+            continue;
+        };
+        if row.str("Key") == Some(choice) {
+            return row.str("Value").map(str::to_string);
+        }
+    }
+    None
+}
+
+/// 本局是否仍可「自我审视」重掷：outbuff_36 已解锁且 run 级标记未用。
+fn free_reroll_available(unlocked: Option<&Value>, player: &Value) -> bool {
+    if !buff_unlocked(unlocked, DICE_REROLL_BUFF) {
+        return false;
+    }
+    !player
+        .get("diceRerollUsed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// module.dice.id（空串 = 尚未拿到骰子，按 6 面回退）。
+fn current_dice_id(current: &Value) -> String {
+    current
+        .get("module")
+        .and_then(|module| module.get("dice"))
+        .and_then(|dice| dice.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// 排异候选干员：troop.chars 中 charBuff 为空的 instId（每人最多一种、永久）。
+fn mutation_candidates(current: &Value) -> Vec<String> {
+    let Some(chars) = current
+        .get("troop")
+        .and_then(|troop| troop.get("chars"))
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (inst_id, character) in chars {
+        let busy = character
+            .get("charBuff")
+            .and_then(Value::as_array)
+            .map(|buffs| !buffs.is_empty())
+            .unwrap_or(false);
+        if !busy {
+            out.push(inst_id.clone());
+        }
+    }
+    out
+}
+
+/// 排异池：CharBuffData 中 BuffType==MUTATION(1) 的 id（19 号 EVOLUTION 不抽）。
+fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
+    let Some(rows) = detail.list("CharBuffData") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for i in 0..rows.len() {
+        let Some(row) = rows.table(i) else {
+            continue;
+        };
+        let (Some(key), Some(value)) = (row.str("Key"), row.table("Value")) else {
+            continue;
+        };
+        if value.i64("BuffType") == Some(1) {
+            out.push(key.to_string());
+        }
+    }
+    out
+}
+
+/// 启示池：SquadBuffData 全部 id（rogue_2_virtue_1..14）。
+fn virtue_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
+    let Some(rows) = detail.list("SquadBuffData") else {
+        return Vec::new();
+    };
+    let prefix = format!("{theme}_virtue_");
+    let mut out = Vec::new();
+    for i in 0..rows.len() {
+        let Some(row) = rows.table(i) else {
+            continue;
+        };
+        if let Some(key) = row.str("Key") {
+            if key.starts_with(&prefix) {
+                out.push(key.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// 统一投点 + 档位选择 + 效果生成。
 ///
-/// 抓包 19/19 符合该档位算法；旧 result 的 mutation/reward 不重新生成（S 阶段 WEAK）。
+/// - 面数：module.dice.id → DiceFaceCount（空 id 回退 6）；
+/// - 档位：组内 DicePointMax 升序取第一个 roll<=max（19/19 抓包），无候选回退最大档；
+/// - 效果：MUTATION 按 DiceResultClass 取 1/2 名未排异干员 + 同事件共用一个排异 id；
+///   VIRTUE 从启示池抽 1 个（result.virtue 为 string[]）。
+///
+/// seed_key 由调用方给（dice|<seq> / dice-reroll|<index>|<hist>|<group>），
+/// now+theme+seed_key 全由持久化输入派生，WAL 重放一致。
+fn roll_dice_result(
+    pkg: &Package,
+    theme: &str,
+    now: i64,
+    current: &Value,
+    detail: &Record<'_>,
+    group: &str,
+    seed_key: &str,
+) -> (i64, Map<String, Value>) {
+    let face = dice_face_count(pkg, theme, &current_dice_id(current));
+    let mut rng = SeededRng::new(seed(now, theme, seed_key));
+    let roll = 1 + rng_below(&mut rng, face.max(1) as usize) as i64;
+    let mut best: Option<(i64, String, i64, i64)> = None;
+    let mut fallback: Option<(i64, String, i64, i64)> = None;
+    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+        if let Some(dice) = module.table("Dice") {
+            if let Some(rows) = dice.list("DiceEvents") {
+                for i in 0..rows.len() {
+                    let Some(row) = rows.table(i) else {
+                        continue;
+                    };
+                    let Some(value) = row.table("Value") else {
+                        continue;
+                    };
+                    if value.str("DiceGroupId") != Some(group) {
+                        continue;
+                    }
+                    let Some(event_id) = value.str("DiceEventId") else {
+                        continue;
+                    };
+                    let point_max = value.i64("DicePointMax").unwrap_or(0);
+                    let class = value.i64("DiceResultClass").unwrap_or(2);
+                    let show = value.i64("ShowType").unwrap_or(0);
+                    if point_max >= roll
+                        && best
+                            .as_ref()
+                            .map(|(max, ..)| point_max < *max)
+                            .unwrap_or(true)
+                    {
+                        best = Some((point_max, event_id.to_string(), class, show));
+                    }
+                    if fallback
+                        .as_ref()
+                        .map(|(max, ..)| point_max > *max)
+                        .unwrap_or(true)
+                    {
+                        fallback = Some((point_max, event_id.to_string(), class, show));
+                    }
+                }
+            }
+        }
+    }
+    let mut result = Map::new();
+    result.insert("diceRoll".into(), json!(roll));
+    if let Some((_, event_id, class, show)) = best.or(fallback) {
+        result.insert("diceEventId".into(), json!(event_id));
+        result.insert("diceRuleGroupId".into(), json!(group));
+        if show == DICE_SHOW_MUTATION {
+            let count = if class == DICE_CLASS_VERYBAD { 2 } else { 1 };
+            let candidates = mutation_candidates(current);
+            let chars = pick_n(
+                seed(now, theme, &format!("dice-mutation|{seed_key}")),
+                &candidates,
+                count,
+            );
+            let pool = mutation_pool(detail);
+            let mutation = pick_n(
+                seed(now, theme, &format!("dice-mutation-id|{seed_key}")),
+                &pool,
+                1,
+            );
+            if let (Some(mutation_id), false) = (mutation.first(), chars.is_empty()) {
+                result.insert(
+                    "mutation".into(),
+                    json!({ "id": mutation_id, "chars": chars }),
+                );
+            }
+        } else if show == DICE_SHOW_VIRTUE {
+            let pool = virtue_pool(detail, theme);
+            let virtue = pick_n(
+                seed(now, theme, &format!("dice-virtue|{seed_key}")),
+                &pool,
+                1,
+            );
+            if let Some(virtue_id) = virtue.first() {
+                result.insert("virtue".into(), json!([virtue_id]));
+            }
+        }
+    } else {
+        result.insert("diceEventId".into(), json!(""));
+        result.insert("diceRuleGroupId".into(), json!(group));
+    }
+    (roll, result)
+}
+
+/// REROLL 的新 result：同规则组重投；旧 result 的 reward 原样保留（WISH 透传奖励）。
 fn dice_reroll_result(
     pkg: &Package,
     theme: &str,
     now: i64,
     event_index: &str,
     history_len: i64,
-    dice_id: &str,
+    current: &Value,
+    detail: &Record<'_>,
     old_result: &Value,
 ) -> Value {
     let old_event = old_result
@@ -4333,10 +4682,9 @@ fn dice_reroll_result(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let mut events: Vec<(i64, String, String)> = Vec::new();
-    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
-        if let Some(dice) = module.table("Dice") {
-            if let Some(rows) = dice.list("DiceEvents") {
+    if group.is_empty() {
+        if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+            if let Some(rows) = module.table("Dice").and_then(|dice| dice.list("DiceEvents")) {
                 for i in 0..rows.len() {
                     let Some(row) = rows.table(i) else {
                         continue;
@@ -4344,15 +4692,11 @@ fn dice_reroll_result(
                     let Some(value) = row.table("Value") else {
                         continue;
                     };
-                    let Some(event_id) = value.str("DiceEventId") else {
+                    if value.str("DiceEventId") != Some(old_event.as_str()) {
                         continue;
-                    };
-                    let rule_group = value.str("DiceGroupId").unwrap_or_default().to_string();
-                    let point_max = value.i64("DicePointMax").unwrap_or(0);
-                    if group.is_empty() && event_id == old_event {
-                        group = rule_group.clone();
                     }
-                    events.push((point_max, event_id.to_string(), rule_group));
+                    group = value.str("DiceGroupId").unwrap_or_default().to_string();
+                    break;
                 }
             }
         }
@@ -4360,35 +4704,12 @@ fn dice_reroll_result(
     if group.is_empty() {
         return old_result.clone();
     }
-    let face = dice_face_count(pkg, theme, dice_id);
-    let mut rng = SeededRng::new(seed(
-        now,
-        theme,
-        &format!("dice-reroll|{event_index}|{history_len}|{group}"),
-    ));
-    let roll = 1 + rng_below(&mut rng, face.max(1) as usize) as i64;
-    let mut best: Option<(i64, String)> = None;
-    let mut fallback: Option<(i64, String)> = None;
-    for (point_max, event_id, rule_group) in &events {
-        if rule_group != &group {
-            continue;
-        }
-        if *point_max >= roll && best.as_ref().map(|(max, _)| point_max < max).unwrap_or(true) {
-            best = Some((*point_max, event_id.clone()));
-        }
-        if fallback.as_ref().map(|(max, _)| point_max > max).unwrap_or(true) {
-            fallback = Some((*point_max, event_id.clone()));
-        }
+    let seed_key = format!("dice-reroll|{event_index}|{history_len}|{group}");
+    let (_, mut result) = roll_dice_result(pkg, theme, now, current, detail, &group, &seed_key);
+    if let Some(reward) = old_result.get("reward") {
+        result.insert("reward".into(), reward.clone());
     }
-    let event_id = best
-        .or(fallback)
-        .map(|(_, event_id)| event_id)
-        .unwrap_or(old_event);
-    json!({
-        "diceRoll": roll,
-        "diceEventId": event_id,
-        "diceRuleGroupId": group,
-    })
+    Value::Object(result)
 }
 
 
@@ -4667,6 +4988,62 @@ pub fn choose_battle_reward(
         &item,
         now,
     )?;
+    // 漂流秘匣：选到 LOCKED_TREASURE 立刻开一次 g9 骰子（抓包 302/324：sub=1 的
+    // rogue_2_treasure → count-1 且 pending[0]=DICE group9）；次数不足则不掷。
+    let treasure = roguelike_item_type(
+        pkg,
+        &detail,
+        item.get("id").and_then(Value::as_str).unwrap_or(""),
+    )
+    .unwrap_or_default();
+    if theme.as_str() == "rogue_2" && treasure == "LOCKED_TREASURE" {
+        let left = current
+            .get("module")
+            .and_then(|module| module.get("dice"))
+            .and_then(|dice| dice.get("count"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if left > 0 {
+            if let Some(dice) = current
+                .get_mut("module")
+                .and_then(|module| module.get_mut("dice"))
+                .and_then(Value::as_object_mut)
+            {
+                dice.insert("count".into(), json!(left - 1));
+            }
+            let seq = next_event_index(state)?;
+            let content = dice_event_content(
+                pkg,
+                &theme,
+                now,
+                seq,
+                &current,
+                &detail,
+                "rogue_2_dicegroup_9",
+                false,
+                0,
+                Vec::new(),
+            );
+            let mut pending_now = player
+                .get("pending")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let insert_at = pending_now
+                .iter()
+                .position(|event| {
+                    event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD")
+                })
+                .unwrap_or(0);
+            pending_now.insert(
+                insert_at,
+                json!({ "index": format!("e_{seq}"), "type": "DICE", "content": content }),
+            );
+            player["pending"] = Value::Array(pending_now);
+            player["state"] = json!("PENDING");
+            set_event_seq(state, seq + 1)?;
+        }
+    }
     current["player"] = player;
     // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
     refresh_cursor_fog(state, &mut current)?;
@@ -4875,51 +5252,29 @@ fn grant_choice_item(
 
 /// DICE 事件内容（官方形状见 tmp/s183/pairs_raw.json 的 DICE 行）。
 ///
-/// WEAK：完整骰子结算（diceChoice 端点）不在本切片；这里只生成合法的待处理事件，
-/// 骰面/事件 id 由 (now, theme, event_seq) 确定性派生，WAL 重放一致。
+/// 组由调用方按来源决定（灯火/CHALLENGE/秘匣/WISH），面数、投点、档位与 mutation/virtue
+/// 由 roll_dice_result 统一生成；WAL 重放按同一 (now, seed_key) 复算一致。
 fn dice_event_content(
     pkg: &Package,
     theme: &str,
     now: i64,
     event_seq: i64,
-    sancheck: bool,
+    current: &Value,
+    detail: &Record<'_>,
+    group: &str,
+    is_sancheck: bool,
     reroll_count: i64,
     reward: Vec<Value>,
 ) -> Value {
-    let mut rng = SeededRng::new(seed(now, theme, &format!("dice|{event_seq}")));
-    let mut event_id = String::new();
-    let mut group_id = String::new();
-    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
-        if let Some(dice) = module.table("Dice") {
-            if let Some(rows) = dice.list("DiceEvents") {
-                let mut pool: Vec<(String, String)> = Vec::new();
-                for i in 0..rows.len() {
-                    let Some(row) = rows.table(i) else {
-                        continue;
-                    };
-                    let Some(key) = row.str("Key") else {
-                        continue;
-                    };
-                    let group = row
-                        .table("Value")
-                        .and_then(|value| value.str("DiceGroupId"))
-                        .unwrap_or_default()
-                        .to_string();
-                    pool.push((key.to_string(), group));
-                }
-                if !pool.is_empty() {
-                    let pick = rng_below(&mut rng, pool.len());
-                    event_id = pool[pick].0.clone();
-                    group_id = pool[pick].1.clone();
-                }
-            }
-        }
-    }
-    let roll = 1 + rng_below(&mut rng, 6) as i64;
-    let mut result = Map::new();
-    result.insert("diceRoll".into(), json!(roll));
-    result.insert("diceEventId".into(), json!(event_id));
-    result.insert("diceRuleGroupId".into(), json!(group_id));
+    let (_, mut result) = roll_dice_result(
+        pkg,
+        theme,
+        now,
+        current,
+        detail,
+        group,
+        &format!("dice|{event_seq}"),
+    );
     if !reward.is_empty() {
         result.insert("reward".into(), Value::Array(reward));
     }
@@ -4927,7 +5282,7 @@ fn dice_event_content(
         "dice": {
             "result": Value::Object(result),
             "rerollCount": reroll_count,
-            "_isSancheck": sancheck,
+            "_isSancheck": is_sancheck,
             "_done": false,
             "_history": [],
         }
@@ -5255,13 +5610,58 @@ pub fn select_choice(
                         next_state = "PENDING";
                     }
                     "rogue_2" => {
-                        events.push(json!({
-                            "index": format!("e_{seq}"),
-                            "type": "DICE",
-                            "content": dice_event_content(pkg, &theme, now, seq, true, 1, Vec::new()),
-                        }));
-                        set_event_seq(state, seq + 1)?;
-                        next_state = "PENDING";
+                        // 官方：zone0→1 的层推进不产生灯火检定，zone>=1 才有 DICE。
+                        if zone >= 1 {
+                            let san = current
+                                .get("module")
+                                .and_then(|module| module.get("san"))
+                                .and_then(|san| san.get("sanity"))
+                                .and_then(Value::as_i64)
+                                .unwrap_or(100);
+                            let base = sancheck_group(pkg, &theme, san)
+                                .unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
+                            let mode = current
+                                .get("game")
+                                .and_then(|game| game.get("mode"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let group = if mode == "CHALLENGE" {
+                                challenge_group(&base).unwrap_or(base)
+                            } else {
+                                base
+                            };
+                            let unlocked = state.get(&[
+                                "rlv2",
+                                "outer",
+                                theme.as_str(),
+                                "buff",
+                                "unlocked",
+                            ]);
+                            let reroll_count =
+                                if free_reroll_available(unlocked.as_ref(), &player) {
+                                    1
+                                } else {
+                                    0
+                                };
+                            events.push(json!({
+                                "index": format!("e_{seq}"),
+                                "type": "DICE",
+                                "content": dice_event_content(
+                                    pkg,
+                                    &theme,
+                                    now,
+                                    seq,
+                                    &current,
+                                    &detail,
+                                    &group,
+                                    true,
+                                    reroll_count,
+                                    Vec::new(),
+                                ),
+                            }));
+                            set_event_seq(state, seq + 1)?;
+                            next_state = "PENDING";
+                        }
                     }
                     _ => {}
                 }
@@ -5285,11 +5685,24 @@ pub fn select_choice(
             next_state = "PENDING";
         }
         CHOICE_WISH | CHOICE_WISH_ALL => {
+            let group = group_for_choice(pkg, &theme, choice)
+                .unwrap_or_else(|| "rogue_2_dicegroup_8".to_string());
             let seq = next_event_index(state)?;
             events.push(json!({
                 "index": format!("e_{seq}"),
                 "type": "DICE",
-                "content": dice_event_content(pkg, &theme, now, seq, false, 0, dice_rewards),
+                "content": dice_event_content(
+                    pkg,
+                    &theme,
+                    now,
+                    seq,
+                    &current,
+                    &detail,
+                    &group,
+                    false,
+                    0,
+                    dice_rewards,
+                ),
             }));
             events.push(chain_scene_event(&detail, &data.next_scene, seq + 1));
             set_event_seq(state, seq + 2)?;
