@@ -272,7 +272,10 @@ pub fn create_game(
             args.predefined_id.as_deref(),
         ),
     });
+    let initial_events = pending.len() as i64;
     state.set_value(&["rlv2", "current"], current)?;
+    // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
+    set_event_seq(state, initial_events)?;
 
     // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
     let mut pushes = Vec::new();
@@ -573,6 +576,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         state.set_value(&["rlv2", "current", "player"], player)?;
         return Ok(());
     }
+    let consumed = pending.len() as i64;
+    let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
     let mode_grade = state
         .get(&["rlv2", "current", "game", "modeGrade"])
         .and_then(|value| value.as_i64())
@@ -593,17 +598,18 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             dst.insert(key.clone(), zone.clone());
         }
     }
-    let (next_state, next_pending) = if theme == "rogue_3" {
+    let (next_state, next_pending, next_seq) = if theme == "rogue_3" {
         (
             "PENDING",
             vec![json!({
-                "index": "e_6",
+                "index": format!("e_{event_seq}"),
                 "type": "PREDICT",
                 "content": { "predict": {} }
             })],
+            event_seq + 1,
         )
     } else {
-        ("WAIT_MOVE", Vec::new())
+        ("WAIT_MOVE", Vec::new(), event_seq)
     };
     player["state"] = json!(next_state);
     player["cursor"] = json!({ "zone": 1, "position": null });
@@ -611,6 +617,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     player["pending"] = Value::Array(next_pending);
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
+    set_event_seq(state, next_seq)?;
     Ok(())
 }
 
@@ -649,6 +656,503 @@ pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
     state.set_value(&["rlv2", "current", "player"], player)?;
     Ok(())
 }
+// ---------------------------------------------------------------------------
+// 移动开战与战斗结算（切片 177）
+// ---------------------------------------------------------------------------
+
+/// 一场战斗的权威结果：battleFinish 请求里的 data（AES 战报）解密后得到。
+#[derive(Debug, Clone, Copy)]
+pub struct BattleOutcome {
+    pub complete_state: i64,
+    pub kill_cnt: i64,
+    pub interrupt: bool,
+    pub give_up: bool,
+}
+
+impl BattleOutcome {
+    fn perfect(&self) -> bool {
+        self.complete_state == 3
+    }
+
+    fn victory(&self) -> bool {
+        self.complete_state >= 2
+    }
+}
+
+/// 战斗结算后的走向（供 shard 记录日志/审计）。
+#[derive(Debug, Clone, Copy)]
+pub struct BattleFinishOutcome {
+    pub victory: bool,
+    pub final_battle: bool,
+}
+
+/// 内容包 PlayerLevelTable 的一行（达到该级所需经验与该级效果）。
+struct LevelRow {
+    level: i64,
+    exp: i64,
+    population_up: i64,
+    squad_capacity_up: i64,
+    max_hp_up: i64,
+}
+
+/// 移动到目标节点并开战（/rlv2/moveAndBattleStart，切片 177）。
+///
+/// 官方口径（docs/research/rlv2-combat-loop.md §2.1）：
+/// - to 是权威输入：按坐标找当前层节点，取节点 stage 为实际关卡；
+/// - 响应顶层额外回 battleId，目标节点补 fts=now；
+/// - cursor=to、trace 追加一条、state=PENDING，pending 前插 BATTLE；
+/// - 请求里的 stageId/squad 官方参考实现不消费，本实现同样忽略（WEAK：官服是否校验未知）。
+pub fn move_and_battle_start(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    to: &Value,
+) -> Result<String, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
+        return Err(RuleError::bad_request("当前不处于可移动状态"));
+    }
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !pending.is_empty() {
+        return Err(RuleError::bad_request("当前还有未处理的事件"));
+    }
+    let zone = player
+        .get("cursor")
+        .and_then(|cursor| cursor.get("zone"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if zone <= 0 {
+        return Err(RuleError::bad_request("当前不在地图层"));
+    }
+    let (Some(x), Some(y)) = (
+        to.get("x").and_then(Value::as_i64),
+        to.get("y").and_then(Value::as_i64),
+    ) else {
+        return Err(RuleError::bad_request("目标坐标不完整"));
+    };
+    let Some(mut map) = state.get(&["rlv2", "current", "map"]) else {
+        return Err(RuleError::bad_request("当前没有地图"));
+    };
+    let zone_key = zone.to_string();
+    let node_index = {
+        let nodes = map
+            .get("zones")
+            .and_then(|zones| zones.get(&zone_key))
+            .and_then(|z| z.get("nodes"))
+            .and_then(Value::as_object)
+            .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
+        nodes
+            .iter()
+            .find(|(_, node)| {
+                node.get("pos").and_then(|pos| pos.get("x")).and_then(Value::as_i64) == Some(x)
+                    && node
+                        .get("pos")
+                        .and_then(|pos| pos.get("y"))
+                        .and_then(Value::as_i64)
+                        == Some(y)
+            })
+            .map(|(index, _)| index.clone())
+            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?
+    };
+    let (node_type, existing_stage) = {
+        let node = map
+            .get("zones")
+            .and_then(|zones| zones.get(&zone_key))
+            .and_then(|z| z.get("nodes"))
+            .and_then(|nodes| nodes.get(&node_index))
+            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+        (
+            node.get("type").and_then(Value::as_i64).unwrap_or(0),
+            node.get("stage")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        )
+    };
+    // 战斗节点：官方事件位标志 BATTLE_NORMAL=1 / BATTLE_ELITE=2 / BATTLE_BOSS=4；
+    // 迷雾节点（type=256）无法从地图判断真实类型，必须已有 stage 才允许开战（WEAK）。
+    let is_battle = node_type & 0b111 != 0;
+    if !is_battle && existing_stage.is_none() {
+        return Err(RuleError::bad_request("目标节点不是战斗节点"));
+    }
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let stage_id = match existing_stage {
+        Some(stage) => stage,
+        None => pick_battle_stage(&detail, &theme, zone, x, y, node_type, now)?,
+    };
+    let battle_id = battle_id_for(now, &theme, zone, x, y);
+    {
+        let node = map
+            .get_mut("zones")
+            .and_then(|zones| zones.get_mut(&zone_key))
+            .and_then(|z| z.get_mut("nodes"))
+            .and_then(|nodes| nodes.get_mut(&node_index))
+            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+        node["stage"] = json!(stage_id);
+        node["fts"] = json!(now);
+    }
+    let event_index = next_event_index(state)?;
+    let sanity = state
+        .get(&["rlv2", "current", "module", "san", "sanity"])
+        .and_then(|value| value.as_i64())
+        .unwrap_or(100);
+    let mut trace = player
+        .get("trace")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    trace.push(json!({ "zone": zone, "position": to }));
+    player["state"] = json!("PENDING");
+    player["cursor"] = json!({ "zone": zone, "position": to });
+    player["trace"] = Value::Array(trace);
+    player["pending"] = json!([{
+        "index": format!("e_{event_index}"),
+        "type": "BATTLE",
+        "content": { "battle": {
+            "state": 1,
+            "chestCnt": 0,
+            "goldTrapCnt": 0,
+            "diceRoll": [1],
+            "boxInfo": {},
+            "tmpChar": [],
+            "sanity": sanity,
+            "unKeepBuff": [],
+        } }
+    }]);
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "map"], map)?;
+    crate::ext::ext_set(
+        state,
+        &["rlv2", "battle"],
+        json!({
+            "battleId": battle_id,
+            "stage": stage_id,
+            "zone": zone,
+            "position": { "x": x, "y": y },
+            "node": node_index,
+            "ts": now,
+        }),
+    )?;
+    Ok(battle_id)
+}
+
+/// 解密并结算一场集成战略战斗（/rlv2/battleFinish，切片 177）。
+pub fn battle_finish_with_data(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    data: &str,
+) -> Result<(BattleOutcome, BattleFinishOutcome), RuleError> {
+    let login_time = crate::tower::login_time_of(state);
+    let report = crate::tower::decrypt_battle_data(data, login_time)
+        .map_err(|_| RuleError::bad_request("战斗数据无效"))?;
+    let outcome = BattleOutcome {
+        complete_state: report
+            .get("completeState")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        kill_cnt: report.get("killCnt").and_then(Value::as_i64).unwrap_or(0),
+        interrupt: report
+            .get("interrupt")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        give_up: report
+            .get("giveUp")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    let finish = battle_finish(state, pkg, now, &outcome)?;
+    Ok((outcome, finish))
+}
+
+/// 结算一场集成战略战斗（已拿到权威结果，WAL 重放直接走这里）。
+///
+/// 官方口径（§2.2）：completeState>=2 胜、1 败；胜利把 BATTLE 换成
+/// BATTLE_REWARD（exp/等级即时入账），失败或终战换成 GAME_SETTLE；
+/// battleFinish 不写 map。奖励组生成留切片 178（此处返回空 rewards 骨架，标 WEAK）。
+pub fn battle_finish(
+    state: &mut PlayerState,
+    pkg: &Package,
+    _now: i64,
+    outcome: &BattleOutcome,
+) -> Result<BattleFinishOutcome, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if player.get("state").and_then(Value::as_str) != Some("PENDING") {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略战斗"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(position) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE"))
+    else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略战斗"));
+    };
+    let Some(snapshot) = crate::ext::ext_get(state, &["rlv2", "battle"]) else {
+        return Err(RuleError::bad_request("战斗上下文已丢失"));
+    };
+    let zone = snapshot.get("zone").and_then(Value::as_i64).unwrap_or(0);
+    let node_index = snapshot
+        .get("node")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let node = state.get(&[
+        "rlv2",
+        "current",
+        "map",
+        "zones",
+        &zone.to_string(),
+        "nodes",
+        &node_index,
+    ]);
+    let node_type = node
+        .as_ref()
+        .and_then(|node| node.get("type"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let zone_end = node
+        .as_ref()
+        .and_then(|node| node.get("zone_end"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let final_battle = zone_end || node_type & 4 != 0;
+    let victory = outcome.victory();
+    let event_index = next_event_index(state)?;
+    let event = if victory && !final_battle {
+        let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+            return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+        };
+        let rows = player_level_table(&detail);
+        let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
+        let earn = apply_battle_exp(&mut property, &rows, outcome.perfect());
+        player["property"] = property;
+        json!({
+            "index": format!("e_{event_index}"),
+            "type": "BATTLE_REWARD",
+            "content": { "battleReward": {
+                "earn": earn,
+                "rewards": [],
+                "show": "1",
+                "state": 0,
+            } }
+        })
+    } else {
+        let success = if victory { 1 } else { 0 };
+        json!({
+            "index": format!("e_{event_index}"),
+            "type": "GAME_SETTLE",
+            "content": {
+                "success": success,
+                "result": { "brief": {}, "record": {} },
+                "detailStr": {},
+                "popReport": {},
+            }
+        })
+    };
+    pending[position] = event;
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!("PENDING");
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    crate::ext::ext_remove(state, &["rlv2", "battle"])?;
+    Ok(BattleFinishOutcome {
+        victory,
+        final_battle,
+    })
+}
+
+/// 指挥经验与升级：返回官方 earn 形状（exp / populationMax / squadCapacity / maxHpUp）。
+///
+/// 口径（docs/research/rlv2-combat-loop.md §2.2 + 参考实现 inventory.ts:levelUpOnce）：
+/// 基础经验 = 达到下一级所需经验（+三星 3），达到阈值逐级升级并扣该级需求；
+/// 每级把 populationUp/squadCapacityUp/maxHpUp 加到对应属性；earn 是实际增量。
+/// WEAK：不叠藏品/分队经验加成（up_reward），内容包没有该口径的权威表。
+fn apply_battle_exp(property: &mut Value, rows: &[LevelRow], perfect: bool) -> Value {
+    let mut level = property.get("level").and_then(Value::as_i64).unwrap_or(1);
+    let max_level = property
+        .get("maxLevel")
+        .and_then(Value::as_i64)
+        .unwrap_or(i64::MAX);
+    let next_req = rows
+        .iter()
+        .find(|row| row.level == level + 1)
+        .map(|row| row.exp)
+        .unwrap_or(10);
+    let gained = next_req + if perfect { 3 } else { 0 };
+    let before_exp = property.get("exp").and_then(Value::as_i64).unwrap_or(0);
+    let before_level = level;
+    let mut exp = before_exp + gained;
+    let mut population_up = 0i64;
+    let mut squad_capacity_up = 0i64;
+    let mut max_hp_up = 0i64;
+    while level < max_level {
+        let Some(row) = rows.iter().find(|row| row.level == level + 1) else {
+            break;
+        };
+        if row.exp <= 0 || exp < row.exp {
+            break;
+        }
+        exp -= row.exp;
+        level += 1;
+        population_up += row.population_up;
+        squad_capacity_up += row.squad_capacity_up;
+        max_hp_up += row.max_hp_up;
+    }
+    let add = |value: &mut Value, key: &str, amount: i64| {
+        if amount == 0 {
+            return;
+        }
+        if let Some(obj) = value.as_object_mut() {
+            let current = obj.get(key).and_then(Value::as_i64).unwrap_or(0);
+            obj.insert(key.to_string(), json!(current + amount));
+        }
+    };
+    add(property, "exp", exp - before_exp);
+    add(property, "level", level - before_level);
+    if population_up != 0 {
+        if let Some(population) = property.get_mut("population") {
+            add(population, "max", population_up);
+        }
+    }
+    if squad_capacity_up != 0 {
+        add(property, "capacity", squad_capacity_up);
+    }
+    if max_hp_up != 0 {
+        if let Some(hp) = property.get_mut("hp") {
+            add(hp, "max", max_hp_up);
+            add(hp, "current", max_hp_up);
+        }
+    }
+    if perfect {
+        add(property, "conPerfectBattle", 1);
+    }
+    json!({
+        "damage": 0,
+        "hp": 0,
+        "shield": 0,
+        "exp": gained,
+        "populationMax": population_up,
+        "squadCapacity": squad_capacity_up,
+        "maxHpUp": max_hp_up,
+    })
+}
+
+/// 内容包 DetailConst.PlayerLevelTable（dict<等级, PlayerLevelData>）。
+fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
+    let Some(consts) = detail.table("DetailConst") else {
+        return Vec::new();
+    };
+    let Some(rows) = consts.list("PlayerLevelTable") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for i in 0..rows.len() {
+        let Some(entry) = rows.table(i) else { continue };
+        let (Some(level), Some(value)) = (entry.i64("Key"), entry.table("Value")) else {
+            continue;
+        };
+        out.push(LevelRow {
+            level,
+            exp: value.i64("Exp").unwrap_or(0),
+            population_up: value.i64("PopulationUp").unwrap_or(0),
+            squad_capacity_up: value.i64("SquadCapacityUp").unwrap_or(0),
+            max_hp_up: value.i64("MaxHpUp").unwrap_or(0),
+        });
+    }
+    out.sort_by_key(|row| row.level);
+    out
+}
+
+/// 目标战斗节点的关卡 id：按节点类型从内容包 Stages 的对应前缀池里确定性取一个。
+///
+/// 官方在开战响应里才给节点补 stage（生成地图时只有起点带 stage），具体选关规则未知
+/// => 这里用 (now,theme,zone,坐标) 的确定性种子，保证 WAL 重放同一 now 复算一致（WEAK）。
+fn pick_battle_stage(
+    detail: &Record<'_>,
+    theme: &str,
+    zone: i64,
+    x: i64,
+    y: i64,
+    node_type: i64,
+    now: i64,
+) -> Result<String, RuleError> {
+    let Some(num) = theme.strip_prefix("rogue_") else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let kind = if node_type & 4 != 0 {
+        "b"
+    } else if node_type & 2 != 0 {
+        "e"
+    } else {
+        "n"
+    };
+    let prefix = format!("ro{num}_{kind}_{zone}_");
+    let pool = stage_pool(detail, &prefix);
+    if pool.is_empty() {
+        return Err(RuleError::bad_request("该节点没有可用的战斗关卡"));
+    }
+    let rng_seed = seed(now, theme, &format!("battle-stage|{zone}|{x}|{y}"));
+    let mut rng = SeededRng::new(rng_seed);
+    let index = (rng.next_f64() * pool.len() as f64) as usize;
+    Ok(pool[index.min(pool.len() - 1)].clone())
+}
+
+/// 内容包 Stages 的 Key 向量按前缀过滤（保持内容包顺序）。
+fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(list) = detail.list("Stages") else {
+        return out;
+    };
+    for i in 0..list.len() {
+        let Some(entry) = list.table(i) else { continue };
+        let Some(key) = entry.str("Key") else { continue };
+        if key.starts_with(prefix) {
+            out.push(key.to_string());
+        }
+    }
+    out
+}
+
+/// 顶层 battleId：官方是 UUID 文本；本实现用 (now,theme,层,坐标) 的确定性哈希，
+/// WAL 重放同一 now 得到同一 id（客户端只当不透明字符串）。
+fn battle_id_for(now: i64, theme: &str, zone: i64, x: i64, y: i64) -> String {
+    let high = seed(now, theme, &format!("battleId|{zone}|{x}|{y}"));
+    let low = seed(now, theme, &format!("battleId2|{zone}|{x}|{y}"));
+    let hex = format!("{high:016x}{low:016x}");
+    format!("{}-{}-11ee-ae17-{}", &hex[0..8], &hex[8..12], &hex[20..32])
+}
+
+/// 下一个 pending 事件序号（官方 e_N 是全局事件计数，wire 无字段，服务端私有持久化）。
+fn next_event_index(state: &mut PlayerState) -> Result<i64, RuleError> {
+    let current = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(0);
+    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], current + 1)?;
+    Ok(current)
+}
+
+/// 覆盖式写入当前事件序号（createGame/finishEvent 的起点）。
+fn set_event_seq(state: &mut PlayerState, value: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], value)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 内容包读取
 // ---------------------------------------------------------------------------
