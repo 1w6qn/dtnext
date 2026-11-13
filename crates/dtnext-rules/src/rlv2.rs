@@ -2497,10 +2497,10 @@ pub fn choose_battle_reward(
     let Some(items) = group.get("items").and_then(Value::as_array) else {
         return Ok(());
     };
+    // QA19 M1：sub 必须精确命中组内 item；不允许回退 items.first()（参考实现 reward.ts:21-22 不匹配即 no-op）。
     let Some(item) = items
         .iter()
         .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
-        .or_else(|| items.first())
         .cloned()
     else {
         return Ok(());

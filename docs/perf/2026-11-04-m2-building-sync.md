@@ -6989,7 +6989,7 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 - 教训：
   1. **先看真实存档的节层级，再写写回路径**：`rlv2.current` 有八节，`inventory/module/buff` 与 `player` 平级。第一版按「背包在玩家身上」写，种子档的钥匙读不到，探针在 I1 才炸；如果只在真实档跑「选金币」这一组，永远发现不了——**发奖测试必须覆盖每个背包/模块类分支**。
   2. **`done` 是幂等键，不是展示字段**：官方没有撤销领取，重放时靠 `done=1` 跳过；先写 `done` 再发奖的顺序不能反（反过来崩溃会重复发奖）。
-  3. **子项选择要有确定性兜底**：请求 `sub` 找不到时取首项（官方样本里 sub 恒存在），避免客户端传错 sub 时整组奖励丢失。
+  3. **不要为非法 `sub` 发明兜底**：第一版在 `sub` 不匹配时取 `items.first()` 并发奖，QA19 用参考实现 `reward.ts:21-22` 证明官方是精确匹配 no-op——兜底会把「客户端传错 sub」变成「随机发一件奖励」，属于可见错误。非法输入应静默无副作用。
   4. **同文件多切片提交继续用 hunk 过滤**：本片 `server.rs` 只取 `@@ -5462` 一个 hunk、`shard/lib.rs` 只取 5 个（use/变体/dispatch/worker/重放），其余属于并行会话的管理后台改动；`git apply --cached` 后先 `git diff --cached --stat` 核对文件清单再提交。
   5. **探针卡死先查残留进程，末尾要显式退出**：上一次超时被中断的探针会留下 `dtnext.exe` 占住端口/可执行文件，后续构建报 `failed to remove dtnext.exe`、探针 waitReady 命中旧服。出手前 `Get-Process dtnext | Stop-Process -Force`，再跑。另外探针末尾必须 `process.exit(0)`：最后保留的 dtnext 子进程会吊住 node 事件循环，`| Select-Object -Last N` 永远等不到 EOF，表现是「探针卡死」，实际日志里早就 `RESULT pass=36 fail=0`。
 
