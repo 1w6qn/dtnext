@@ -1,5 +1,7 @@
 # rlv2 rogue_3 迷雾节点语义取证报告（visibility/type/stage/vision）
 
+> **实施状态（第一百八十三切片，2026-11-13）**：本文 §5 的 7 步修法已落地（`crates/dtnext-rules/src/rlv2_map.rs` 的 Grid shadow/`generate_zone_with_truth`，`rlv2.rs` 的 `recompute_fog`/`reveal_entry_layer`/`refresh_cursor_fog`/`spend_route_key`、moveTo/moveAndBattleStart 用 shadow、`finishBattleReward` 预写邻接战斗 stage、VISION 奖励与难度惩罚、eventSeq 兜底）。验证 `tmp/s184/probe.mjs` 71/0；遗留：`vision_limitation_up`、`zone_s_*` 特区、请求 stageId 不信任、旧档无 truth 只能 400。
+
 > task-133 / 只读调研 / 2026-11-13
 > 结论对象：`/rlv2/moveTo`、`/rlv2/moveAndBattleStart` 在 rogue_3（萨米）迷雾地图上的行为，以及 `module.vision` 的推进。
 > 证据分级：**[抓包]** 官方客户端与官服交互的响应原文（`D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`）；**[内容包]** `D:/develop/DoctorateTs/data/excel/roguelike_topic_table.json`；**[dump]** 2.7.71 反编译 C#（`D:/develop/DoctorateTs/reference/arknights-2.7.71-csharp`）；**[参考]** `D:/develop/DoctorateTs/app/game/modules/roguelike`（参考实现，部分注释自标待验证）；**[本仓]** 当前 Rust 代码；**[推断]** 由上述证据归纳，未直接证实。

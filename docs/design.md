@@ -1779,6 +1779,16 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 2. **`position=null` 是层入口而非异常**：入口列的合法 x 是该层最小 x 列；把 null 当「任意位置」会让客户端越过入口列直接跳到中段。
 > 3. **层推进属于 `selectChoice`/事件结算，不属于 moveTo**：moveTo 只产 SCENE/BATTLE_SHOP 事件；把 `{zone+1,position:null}` 写进 moveTo 会让层终点在事件未结算时提前开新层。
 > 4. **内容包没有商品与选项权重**：BATTLE_SHOP 的 `goods/priceId` 与 SCENE 的选项子集只能从抓包拟合，必须标 WEAK 并写清偏差，不能冒充官方数据。
+> **第一百八十三切片（rlv2 迷雾：公开面与真值必须分离，揭示可回退）**
+>
+> 迷雾不是「少发几个字段」，而是**两套地图**：客户端看到的 `type=256(UNKNOWN)+visibility` 只是渲染提示（2=战斗位、1=普通位），真实 `type/stage` 存在服务端私有 `dnExt.rlv2.truth`。把真值写进 wire 等于免费开图；把 masked 节点当普通节点又会让客户端点不动。第一版在旧档（无 truth）上试图「猜」真实类型，结论是**宁可直接 400「迷雾节点缺少关卡信息」也不猜**——猜错会开出错误的关卡，比报错难查得多。
+>
+> 第二条：**揭示是可回退的**。1701→1703 证明官方会把「不在当前 vision 窗口、也未访问」的列重新隐藏；单调揭示会让客户端提前看到未来布局。实现因此把揭示做成 `recompute_fog` 纯函数（visited(fts>0) ∪ [cursor_x, cursor_x+vision) ∪ BOSS 列），每次响应重算，而不是在旧值上叠加。
+>
+> 第三条：**预分配而不是重放随机**。`finishBattleReward` 要把 `cursor` 邻接的战斗节点 stage 写进公开地图，但 WAL 重放时没有 `now`/RNG 可用；做法是生成层时就把隐藏战斗节点的 stage 预分配到 shadow，结算时只做拷贝，重放因此逐字节确定。
+>
+> 第四条：**vision 是账本不是显示值**。rogue_3 的 key 边扣的正是 `module.vision`（`UnlockRouteItemId=rogue_3_vision`），照搬「扣 consumable」会误报钥匙不足；vision 初值来自分队 `immediate_reward`，难度 `modeGrade>=12` 再进 zone1/3/5 各 -1。
+
 > **第一百八十二切片（rlv2 selectChoice：层推进判据是「本层最大 x 列」，不是 zone_end）**
 >
 > 第一百八十一切片留下一条错判：以为层推进只发生在 `zone_end:true` 的节点。89 组官方 selectChoice 抓包把这条推翻了——n=243 停在 `(4,1)`（本层最大 x 列）的节点是 **WISH type=512**，不是 zone_end；n=159/343 停在 x=3/2（<max）则一律 WAIT_MOVE。结论：**层末的判据是「本层最大 x 列」，不是节点标志位**；抓包能同时证伪「参考实现这么说」和「上一轮我们这么以为」。
