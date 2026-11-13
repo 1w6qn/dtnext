@@ -2553,6 +2553,8 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
 
 
 - 第一百八十一切片：rlv2 `/rlv2/moveTo`（非战斗节点 SCENE/BATTLE_SHOP、next 邻接、key 竖边扣 `UnlockRouteItemId×Count`、入口列 `position=null`；WAL op=224，契约 321 endpoints / 317 covered）。同片修复 QA19 M1：`chooseBattleReward` 的 `sub` 必须精确匹配，不匹配 no-op（原先回退首项会随机发奖）。探针 `tmp/s182/probe.mjs` 94/0，真实档零差异、非法目标不改档不写 WAL、SCENE/BATTLE_SHOP 形状、key 扣钥匙 5→4、kill -9 重放一致。遗留：`selectChoice` 未实现 ⇒ zone_end 层推进不接线；迷雾 `visibility=2`、SHOP 投影、无抓包主题仍 WEAK。
+- 第一百八十二切片：rlv2 `/rlv2/selectChoice`（场景选项结算：LEAVE 按「本层最大 x 列」推进下一层、WISH 奖励移入随后 DICE、EXPEDITION/BATTLE/链式 SCENE、`GAME_INIT_SUPPORT` 支援事件、items `{id,count}`；WAL op=225，契约 322 endpoints / 318 covered）。同片修 QA20 两项：`chooseBattleReward` 的 no-op（未知组/done/sub 不匹配）不再写空 op222；`moveTo`/`moveAndBattleStart` 的 `to` 规范化为 `{x,y}` 后落盘。探针 `tmp/s183/probe.mjs` 66/0（kill -9 重放 player/map/inventory 全等）。关键取证修正：层推进判据是「当前节点在本层最大 x 列」，不是 `zone_end` 标志（n=243 停留节点是 WISH）。遗留：DICE 完整结算与骰值、链式场景 choices（family 拟合）、独立场景/TELEPORT/特区/MISSION 仍 WEAK。
+
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；
