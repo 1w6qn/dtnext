@@ -1234,5 +1234,9 @@ pub const OP_RLV2_CONFIRM_PREDICT: u16 = 219;
 pub const OP_RLV2_MOVE_AND_BATTLE_START: u16 = 220;
 /// /rlv2/battleFinish（payload {completeState,killCnt,interrupt,giveUp}，已解密的权威结果）。
 pub const OP_RLV2_BATTLE_FINISH: u16 = 221;
+/// /rlv2/chooseBattleReward（payload {index,sub}；领取一组战斗奖励）。
+pub const OP_RLV2_CHOOSE_BATTLE_REWARD: u16 = 222;
+/// /rlv2/finishBattleReward（payload 空；清 BATTLE_REWARD 并回到 WAIT_MOVE）。
+pub const OP_RLV2_FINISH_BATTLE_REWARD: u16 = 223;
 
 

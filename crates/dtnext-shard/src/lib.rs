@@ -124,7 +124,8 @@ use persist::{
     OP_SHOP_REFRESH_MONTHLY, OP_SHOP_REFRESH_GP,
     OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
     OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT, OP_RLV2_CONFIRM_PREDICT,
-    OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH,
+    OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
+    OP_RLV2_FINISH_BATTLE_REWARD,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2031,6 +2032,20 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         data: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/chooseBattleReward（WAL op=222；payload {index,sub}）。
+    Rlv2ChooseBattleReward {
+        uid: String,
+        now: i64,
+        index: i64,
+        sub: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/finishBattleReward（WAL op=223；payload 空）。
+    Rlv2FinishBattleReward {
+        uid: String,
+        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4588,6 +4603,20 @@ fn run_shard(
             }
             ShardRequest::Rlv2BattleFinish { uid, now, data, reply } => {
                 let out = worker.rlv2_battle_finish(&uid, now, &data);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ChooseBattleReward {
+                uid,
+                now,
+                index,
+                sub,
+                reply,
+            } => {
+                let out = worker.rlv2_choose_battle_reward(&uid, now, index, sub);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2FinishBattleReward { uid, now, reply } => {
+                let out = worker.rlv2_finish_battle_reward(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12057,6 +12086,52 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 模块 #178：/rlv2/chooseBattleReward（领取一组战斗奖励；官方响应只有 playerDataDelta）。
+    fn rlv2_choose_battle_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        index: i64,
+        sub: i64,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::choose_battle_reward(&mut player.player, &package, now, index, sub)
+                .map_err(ShardError::from)?;
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({ "index": index, "sub": sub }))
+            .unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_CHOOSE_BATTLE_REWARD, &payload);
+        tracing::info!(index, sub, "rlv2 chooseBattleReward");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_choose_battle_reward_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
+    fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
+        {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::finish_battle_reward(&mut player.player)
+                .map_err(ShardError::from)?;
+        }
+        self.log_record(now, uid, OP_RLV2_FINISH_BATTLE_REWARD, &[]);
+        tracing::info!("rlv2 finishBattleReward");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_finish_battle_reward_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #176：/rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
     fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
         {
@@ -12696,6 +12771,44 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 battleFinish failed"
+                );
+            }
+        }
+        OP_RLV2_CHOOSE_BATTLE_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2::choose_battle_reward(
+                state,
+                package,
+                record.ts,
+                payload
+                    .get("index")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0),
+                payload
+                    .get("sub")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0),
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 chooseBattleReward failed"
+                );
+            }
+        }
+        OP_RLV2_FINISH_BATTLE_REWARD => {
+            if let Err(err) = dtnext_rules::rlv2::finish_battle_reward(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 finishBattleReward failed"
                 );
             }
         }
