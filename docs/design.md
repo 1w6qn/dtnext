@@ -1779,6 +1779,22 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 2. **`position=null` 是层入口而非异常**：入口列的合法 x 是该层最小 x 列；把 null 当「任意位置」会让客户端越过入口列直接跳到中段。
 > 3. **层推进属于 `selectChoice`/事件结算，不属于 moveTo**：moveTo 只产 SCENE/BATTLE_SHOP 事件；把 `{zone+1,position:null}` 写进 moveTo 会让层终点在事件未结算时提前开新层。
 > 4. **内容包没有商品与选项权重**：BATTLE_SHOP 的 `goods/priceId` 与 SCENE 的选项子集只能从抓包拟合，必须标 WEAK 并写清偏差，不能冒充官方数据。
+> **第一百八十四切片（rlv2 招募链：枚举序号不是位掩码，字符串 key 与数字 instId 不能混用）**
+>
+> 招募券的 `ProfessionList` 存的是 `ProfessionID` **枚举序号**（WARRIOR=0/SNIPER=1/TANK=2/MEDIC=3/SUPPORT=4/CASTER=5…），而 `character_table.Characters[].Profession` 是 `ProfessionCategory` **位掩码**（`1<<ProfessionID`，术师=32）。两者直接相等比较会让「坦克票」拿到 42 个狙击、术师票 0 个候选——这类「同名不同编码」的数据坑只有按位掩码还原才能通过票池非空/职业分布的断言。
+>
+> 第二条：**同一个「编号」在两个容器里是两种类型**。`troop.chars` 的 key 是 `"1"/"2"/"3"` 字符串、`instId` 是数字 1/2/3（官方抓包），而 `recruitChar` 响应里的 `chars[0].instId` 保留的是**选项号字符串**。把两者当同一个值会让客户端选中项与队伍实例对不上；实现里分开处理（响应原样回候选、入队时重编号）。
+>
+> 第三条：**候选形状按抓包而不是参考实现精简**。参考实现把 `skills/equip` 清空，官方抓包 res1051 的 `chars[0]` 与 res1049 候选逐字段相等；实现保留 `skills/equip/currentEquip`，并把 E2 干员首次招募降为 E1 满级（`gamedata_const.MaxLevel[rarity][1]`、`exp=0`）。希望成本曲线内容包没有表，只能按参考实现拟合并标 WEAK。
+>
+> **第一百八十五切片（rlv2 gameSettle：结算是纯函数，先对拍抓包再接网）**
+>
+> 结算同时改 `current`（清空八节）与 `outer`（bp/buff 记账），还要生成 17KB 的 `detailStr`——把它先做成**不接网的纯函数**，用 6 份官方抓包的 pre/expected 逐字段对拍（48 断言），比先接端点再调试快得多，也让阶段2 的接线只关心 WAL/契约/forced delta。
+>
+> 第二条：**浮点常量要按抓包字面量写**。官方 `buff=1.2000000000000002`，而 `1.0+0.2` 在 f64 里恰好等于 1.2，拼不出该值；factor 从内容包 f32 读入时必须按最短十进制串解析（`1.2f32 as f64` 会变 `1.2000000476837158`），否则 score/bp 会整体偏移。
+>
+> 第三条：**zlib 压缩不是必须的，inflate 兼容才是**。rules 依赖里没有 flate2，用 zlib stored block（0x78 0x01 + BTYPE=00 + adler32）客户端同样能 inflate；体积偏大是已知 WEAK，先不为此加依赖。
+>
 > **第一百八十三切片（rlv2 迷雾：公开面与真值必须分离，揭示可回退）**
 >
 > 迷雾不是「少发几个字段」，而是**两套地图**：客户端看到的 `type=256(UNKNOWN)+visibility` 只是渲染提示（2=战斗位、1=普通位），真实 `type/stage` 存在服务端私有 `dnExt.rlv2.truth`。把真值写进 wire 等于免费开图；把 masked 节点当普通节点又会让客户端点不动。第一版在旧档（无 truth）上试图「猜」真实类型，结论是**宁可直接 400「迷雾节点缺少关卡信息」也不猜**——猜错会开出错误的关卡，比报错难查得多。

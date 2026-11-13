@@ -3,6 +3,8 @@
 > 范围：<code>POST /rlv2/gameSettle</code> 的 wire、状态机、pending <code>GAME_SETTLE</code> 形状、<code>brief/record/score</code> 字段来源、<code>detailStr</code>、结算奖励与现有 Rust 接入点。
 > 证据分级：**[抓包]** 官方 2.7.71 真实客户端响应；**[读码]** 本仓或参考实现源码；**[内容包]** 2.7.71 内容包字段；**[推断]** 由上述证据推导；**[WEAK]** 只有单一来源或样本不足。
 > 抓包目录：<code>D:/develop/DoctorateTs/reference/tmp/</code>。本文只读取证，不涉及代码改动。
+>
+> **实施状态（第一百八十五切片阶段1）**：规则核心已落地 `crates/dtnext-rules/src/rlv2_settle.rs`（576 行，`game_settle` + `build_detail_str`），6 份官方抓包逐字段对拍 48/0、detailStr `zlib.inflate` 68/0；**尚未接网**（`/rlv2/gameSettle` 契约仍 planned，battleFinish/giveUpGame 写 `GAME_SETTLE` pending 与 WAL/forced delta 属阶段2）。本文 §2 的 `brief/record/score` 来源与 §5 的 `detailStr` 结构已按本文口径实现；HARD scoreFactor、`buff` 常量来源、buff.score 上限与 `zones.steps` 仍为 WEAK（见 `docs/audit/rlv2.md` 细节 15 / R31）。
 
 ## 0. 结论速览
 
