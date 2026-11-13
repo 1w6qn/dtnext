@@ -1252,5 +1252,9 @@ pub const OP_RLV2_CLOSE_RECRUIT_TICKET: u16 = 228;
 pub const OP_RLV2_DICE_CHOICE: u16 = 229;
 /// /rlv2/gameSettle（payload 空；消费 pending 里的 GAME_SETTLE，重放确定性来自已写入的 brief/record）。
 pub const OP_RLV2_GAME_SETTLE: u16 = 230;
+/// /rlv2/buyGoods（payload {select,leave}；重放用 record.ts 复算招募券候选）。
+pub const OP_RLV2_BUY_GOODS: u16 = 231;
+/// /rlv2/leaveShop（payload 空；重放用 record.ts 复算进层地图与入口事件）。
+pub const OP_RLV2_LEAVE_SHOP: u16 = 232;
 
 

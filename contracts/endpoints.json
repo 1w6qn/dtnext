@@ -15431,5 +15431,77 @@
       },
       "surface": "generic"
     }
+,
+    {
+      "service": "rlv2/buyGoods",
+      "path": "/rlv2/buyGoods",
+      "method": "POST",
+      "request": "RoguelikeShopBuyGoodsRequest",
+      "response": "RoguelikeShopBuyGoodsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "select",
+            "wire": [
+              "select"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "leave",
+            "wire": [
+              "leave"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-buy-goods",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/leaveShop",
+      "path": "/rlv2/leaveShop",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeShopLeaveResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-leave-shop",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    }
   ]
 }
