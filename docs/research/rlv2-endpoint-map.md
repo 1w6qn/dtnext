@@ -4,7 +4,7 @@
 - 范围：主题 roguelike_2..roguelike_6（rlv2）HTTP 端点全量、pending 事件全量、缺失端点的阻塞分级与串行实现建议
 - 证据等级：A＝抓包实测或源码可逐行核对；B＝参考实现/文档结论，与抓包不冲突；C＝按命名/枚举/客户端类推断，未实测
 - 并行提示：写作时 task-137（diceChoice 取证）、task-139（招募链实现）等切片在并行推进；本表「本仓状态」是写作时快照，后续提交可能改变（尤其 P0-1 招募族）。
-- 结论先行：客户端 2.7.71 共 63 条 rlv2 路由，线上 2.7.91 再拆出 2 条，合计 65 条；本仓写作时仅实现 12 条。**后续进展（第一百八十四/一百八十五切片）**：招募链 3 条已实现（15 条 implemented、50 条未实现，契约 325 endpoints/321 covered），`gameSettle` 规则核心已交付但端点未接网；`/rlv2/diceChoice` 与商店族仍未实现。Lead 的 e2e 探针实测：新局第二场战斗后的 wish 场景 `selectChoice` 会立刻压入 `[DICE, SCENE]`，`POST /rlv2/diceChoice` 返回 404 —— **骰子是招募之后最紧的阻塞点**。详见 §3。
+- 结论先行：客户端 2.7.71 共 63 条 rlv2 路由，线上 2.7.91 再拆出 2 条，合计 65 条；本仓写作时仅实现 12 条。**后续进展（第一百八十四/一百八十五/一百八十六切片）**：招募链 3 条与 `/rlv2/diceChoice`（LEAVE/REROLL）已实现（**16 条 implemented、49 条未实现，契约 326 endpoints/322 covered**），`gameSettle` 规则核心已交付但端点未接网；商店族（shopAction/buyGoods/leaveShop/refreshShop）仍未实现。Lead 的 e2e 探针实测：新局第二场战斗后的 wish 场景 `selectChoice` 会立刻压入 `[DICE, SCENE]`；diceChoice 落地后该卡点已通（LEAVE 消费 DICE、SCENE 保留），**下一卡点是商店族与 gameSettle 接线**。详见 §3。
 
 ## 0 计数对账
 
@@ -13,8 +13,8 @@
 | 客户端 2.7.71 路由 | 63 | ServiceCode.cs 37 + RoguelikeTopicService 9 + RL06Service 7 + RL05Service 3 + RL04Service 5 + RL03Service 2 |
 | 线上 2.7.91 新增路由 | 2 | /rlv2/buyGoods、/rlv2/leaveShop（2.7.71 只有 /rlv2/shopAction） |
 | 路由合计 | 65 | §1 全表 |
-| 本仓已实现 | 12 | createGame、giveUpGame、confirmPredict、chooseInitialRelic、chooseInitialRecruitSet、finishEvent、chooseBattleReward、finishBattleReward、moveAndBattleStart、moveTo、selectChoice、battleFinish |
-| 本仓未实现 | 53 | 其中 20 条有抓包正样本，33 条只有类/schema |
+| 本仓已实现 | 16 | createGame、giveUpGame、confirmPredict、chooseInitialRelic、chooseInitialRecruitSet、finishEvent、chooseBattleReward、finishBattleReward、moveAndBattleStart、moveTo、selectChoice、battleFinish、activeRecruitTicket、recruitChar、closeRecruitTicket、diceChoice |
+| 本仓未实现 | 49 | 其中 16 条有抓包正样本，33 条只有类/schema |
 | pending 枚举（非 NONE） | 27 | dump.cs:143124-143156，值 0..26 |
 | 有 content 的 pending 类型 | 26 | 27 减去无 content 的 GAME_INIT_END；其中 PREDICT 是 2.7.91 客户端新增（2.7.71 dump 的 Content 无 predict 字段） |
 | 抓包实测出现的 pending 类型 | 14 | §2 标注；787 响应/803 pending 口径（docs/research/rlv2-combat-loop.md:286） |
@@ -33,11 +33,11 @@
 | /rlv2/chooseInitialRelic | RoguelikeSelectInitialRelicRequest{select} | RoguelikeSelectInitialRelicResponse（delta） | 10/10/1 | 已实现 | 消费 GAME_INIT_RELIC | 是 |
 | /rlv2/chooseInitialRecruitSet | RoguelikeSelectInitialRecruitSetRequest{select} | RoguelikeSelectInitialRecruitSetResponse（delta） | 10/10/1 | 已实现 | 消费 GAME_INIT_RECRUIT_SET；生成 3 张初始招募券并回写 GAME_INIT_RECRUIT.tickets（本仓 rlv2.rs:469-522） | 是 |
 | /rlv2/chooseInitialExploreTool | RoguelikeSelectInitialExploreToolRequest{select} | RoguelikeSelectInitialExploreToolResponse（delta） | 0/0/0 | 未实现 | 消费 GAME_INIT_EXPLORE_TOOL（深入调查类主题开局才有） | 条件 |
-| /rlv2/activeRecruitTicket | RoguelikeActivateTicketRequest{id} | RoguelikeActivateTicketResponse（delta） | 28/28/1 | 未实现 | 初始招募第一步：ticket.state=1、list=可选干员，并（参考实现）插入 RECRUIT pending | 是（P0-1） |
+| /rlv2/activeRecruitTicket | RoguelikeActivateTicketRequest{id} | RoguelikeActivateTicketResponse（delta） | 28/28/1 | 已实现（WEAK） | 初始招募第一步：ticket.state=1、list=可选干员，并（参考实现）插入 RECRUIT pending | 是（P0-1） |
 | /rlv2/getTicketAssistList | RoguelikeGetTicketAssistListRequest{ticketIndex,profession} | RoguelikeGetTicketAssistListResponse（delta） | 14/14/0 | 未实现 | UI：助战干员列表（无 pending） | 否（可选） |
 | /rlv2/recruitAssistChar | RoguelikeRecruitAssistCharRequest{ticketIndex,profession,assistUid,assistCharId} | RoguelikeRecruitAssistCharResponse（delta+chars） | 6/6/0 | 未实现 | UI：选助战并写入 ticket | 否（可选） |
-| /rlv2/recruitChar | RoguelikeRecruitCharRequest{ticketIndex,optionId} | RoguelikeRecruitCharResponse（delta+chars） | 87/87/1 | 未实现 | 消费 GAME_INIT_RECRUIT / RECRUIT；写 troop.chars 与 ticket.result | 是（P0-1） |
-| /rlv2/closeRecruitTicket | RoguelikeCloseTicketRequest{id} | RoguelikeCloseTicketResponse（delta） | 2/2/0 | 未实现 | UI：取消招募（ticket 置空） | 否（可选） |
+| /rlv2/recruitChar | RoguelikeRecruitCharRequest{ticketIndex,optionId} | RoguelikeRecruitCharResponse（delta+chars） | 87/87/1 | 已实现（WEAK） | 消费 GAME_INIT_RECRUIT / RECRUIT；写 troop.chars 与 ticket.result | 是（P0-1） |
+| /rlv2/closeRecruitTicket | RoguelikeCloseTicketRequest{id} | RoguelikeCloseTicketResponse（delta） | 2/2/0 | 已实现（WEAK） | UI：取消招募（ticket 置空） | 否（可选） |
 | /rlv2/stashRecruitTicket | RoguelikeStashTicketRequest{index} | RoguelikeStashTicketResponse（delta） | 0/0/0 | 未实现 | 存券（招募票收纳，跨招募使用） | 否（可选） |
 | /rlv2/useStashedTicket | RoguelikeStashedTicketUseRequest{id} | RoguelikeStashedTicketUseResponse（delta） | 0/0/0 | 未实现 | 消费 USE_STASHED_TICKET（推断） | 否（可选） |
 | /rlv2/finishEvent | RoguelikeFinishEventRequest（空体） | RoguelikeFinishEventResponse（delta） | 11/11/1 | 已实现（WEAK） | 消费 GAME_INIT_GIFT / GAME_INIT_END / 残留 RECRUIT；进第 1 层并生成地图 | 是 |
@@ -75,7 +75,7 @@
 | 路由 | 请求类 | 响应类（额外顶层） | 抓包 req/res/裸 | 本仓 | 触发的 pending / UI 动作 | 阻塞主循环 |
 | --- | --- | --- | --- | --- | --- | --- |
 | /rlv2/selectChoice | RoguelikeSelectChoiceRequest{choice} | RoguelikeSelectChoiceResponse（delta+items） | 89/89/1 | 已实现（WEAK） | 消费 SCENE / GAME_INIT_SUPPORT；战斗类 choice 插 BATTLE，事件类可链式生成 SCENE | 是 |
-| /rlv2/diceChoice | RoguelikeDiceChoiceRequest{choice} | RoguelikeDiceChoiceResponse（delta） | 19/19/1 | 未实现 | 消费 DICE（主题骰子/战斗判定） | 条件（DICE 出现时，实测 19 例） |
+| /rlv2/diceChoice | RoguelikeDiceChoiceRequest{choice} | RoguelikeDiceChoiceResponse（delta） | 19/19/1 | 已实现（WEAK） | 消费 DICE（主题骰子/战斗判定） | 条件（DICE 出现时，实测 19 例） |
 | /rlv2/sacrificeChoice | RoguelikeSacrificeRequest{choice,leave} | RoguelikeSacrificeResponse（delta） | 0/0/0 | 未实现 | 消费 SACRIFICE | 条件（节点出现时） |
 | /rlv2/expeditionChoice | RoguelikeExpeditionRequest{choice,leave} | RoguelikeExpeditionResponse（delta） | 2/2/1 | 未实现 | 消费 EXPEDITION（实测 2 例） | 条件 |
 | /rlv2/game/confirmExpeditonReturn | RoguelikeExpedReturnRequest（空体） | RoguelikeExpedReturnResponse（delta） | 2/2/1 | 未实现 | 远征归位 | 条件 |

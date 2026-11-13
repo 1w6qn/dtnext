@@ -1779,6 +1779,15 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 2. **`position=null` 是层入口而非异常**：入口列的合法 x 是该层最小 x 列；把 null 当「任意位置」会让客户端越过入口列直接跳到中段。
 > 3. **层推进属于 `selectChoice`/事件结算，不属于 moveTo**：moveTo 只产 SCENE/BATTLE_SHOP 事件；把 `{zone+1,position:null}` 写进 moveTo 会让层终点在事件未结算时提前开新层。
 > 4. **内容包没有商品与选项权重**：BATTLE_SHOP 的 `goods/priceId` 与 SCENE 的选项子集只能从抓包拟合，必须标 WEAK 并写清偏差，不能冒充官方数据。
+> **第一百八十六切片（rlv2 diceChoice：骰子事件只消费队列头部，重投是「同组档位」不是重掷全部）**
+>
+> 骰子事件的协议约束藏在客户端行为里：`RoguelikeDicePage._EventOnComplete` 只在 `pending[0]` 是 `DICE` 时发请求，所以服务端必须严格校验「头部就是 DICE」并只消费它——把 DICE 当普通事件在队列里任意位置查找，会让后面的事件被提前结算。
+>
+> 第二条：**发奖会改 pending 队列**。LEAVE 的 `result.reward` 里可能含招募券，发奖时 `RECRUIT` 会**前插**到队列头部；第一版按位置 0 删除 DICE，删掉的正是新插进来的 RECRUIT。正确顺序是「先发奖、再重读 pending、按事件 `index` 精确移除」。这类「结算副作用改变自身输入」的坑，靠单测很难覆盖，只能靠真实链路的 delta 断言。
+>
+> 第三条：**重投不是重掷全部，而是同组档位重选**。官方 19/19 REROLL 样本都符合「按 `DicePointMax` 升序取第一个 `roll <= max` 的事件」，且骰面数来自 `module.dice.id → Dice.DiceFaceCount`（12 面骰 25 次重投出现 >6 直接证伪硬编码 6 面）。S 阶段只重选事件、不重生成 mutation/reward/virtue（旧结果只进 `_history`），因为官方唯一 REROLL 样本的旧结果没有 mutation，无法验证效果重生成，宁可留 WEAK 也不猜。
+>
+> 第四条：**随机必须可重放**。种子用 `seed(now, theme, "dice-reroll|index|history_len|group")`，实时路径与 WAL 重放共用 `record.ts`，kill -9 前后 `current` 逐字段一致且不重复写 op229——「随机端点」的 WAL 重放正确性不靠记录结果，而靠把随机输入全部显式化。
 > **第一百八十四切片（rlv2 招募链：枚举序号不是位掩码，字符串 key 与数字 instId 不能混用）**
 >
 > 招募券的 `ProfessionList` 存的是 `ProfessionID` **枚举序号**（WARRIOR=0/SNIPER=1/TANK=2/MEDIC=3/SUPPORT=4/CASTER=5…），而 `character_table.Characters[].Profession` 是 `ProfessionCategory` **位掩码**（`1<<ProfessionID`，术师=32）。两者直接相等比较会让「坦克票」拿到 42 个狙击、术师票 0 个候选——这类「同名不同编码」的数据坑只有按位掩码还原才能通过票池非空/职业分布的断言。

@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：325 条 `implemented` 路由的语义比对（**全部已审计**：327 行判定，含跨模块重复判定；按路径去重覆盖 implemented 325 条）。
+> 范围：326 条 `implemented` 路由的语义比对（**全部已审计**：328 行判定，含跨模块重复判定；按路径去重覆盖 implemented 326 条）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
 
@@ -16,12 +16,12 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 + moveTo + selectChoice + 招募链 15 条） | 15 | 3 | 12 | 0 | 0 | 0 |
+| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 + moveTo + selectChoice + 招募链 + diceChoice 16 条） | 16 | 3 | 13 | 0 | 0 | 0 |
 | retro（回溯 3 条） | 3 | 1 | 2 | 0 | 0 | 0 |
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
-| **合计** | **327** | **201** | **112** | **1** | **0** | **13** |
+| **合计** | **328** | **201** | **113** | **1** | **0** | **13** |
 
-（327 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 325 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+（328 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 326 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -1017,11 +1017,20 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：6 份官方抓包（2047/2125/2233/2403/706/264）逐字段 **48 PASS / 0 FAIL**；detailStr Node `zlib.inflate` 6/6 + 结构断言 **68 PASS / 0 FAIL**；`cargo build -p dtnext-rules --all-targets` 0 warning；Lead 复核并提交 740a368。
 - 阶段2 待办：battleFinish 失败/终战与 giveUpGame 写 `GAME_SETTLE` pending、`/rlv2/gameSettle` 端点 + WAL + forced delta、二次调用错误码映射。
 
+## 四之一百零五、第一百八十六切片：rlv2 diceChoice（LEAVE/REROLL）
+
+- 性质：新增端点切片（`POST /rlv2/diceChoice`），契约 326 endpoints / 348 codes / **322 covered** / 348 mappings。
+- 实现：`crates/dtnext-rules/src/rlv2.rs` 新增 `dice_choice`（:3916）与 `apply_dice_mutation`/`dice_face_count`/`dice_reroll_result`；`crates/dtnext-shard/src/persist.rs` 新增 `OP_RLV2_DICE_CHOICE=229`，`lib.rs` 变体/dispatch/worker/重放；`crates/dtnext-net/src/server.rs` 新增 handler；契约新增一条（body `choice:string required`、response_layout 只有 `playerDataDelta`）。
+- 判定：rlv2 16 条 3 OK / 13 WEAK（diceChoice 记 WEAK），无 DEV/BUG/MISSING；细节 16 与 R32-R35。
+- 关键实现事实：LEAVE 应用 `result.mutation`→`troop.chars[instId].charBuff`、逐件 `grant_reward_item` 发奖，**发奖后重读 pending 再按事件 index 移除 DICE**（发奖可能前插 RECRUIT），剩余 pending 空→`WAIT_MOVE`；REROLL 扣 `module.dice.count`、旧 result 进 `_history`、按 `DicePointMax` 档位重投、`rerollCount-1`、保持 `PENDING`，面数读 `Dice.DiceFaceCount`（12/8 面实测）；种子 `seed(now,theme,"dice-reroll|index|history_len|group")` 保证实时/重放一致。
+- 验证：`tmp/s187/probe.mjs` **109 断言 / 0 FAIL**（debug/隔离 release/干净 worktree patch release 三处一致）；Lead 在独立 worktree（HEAD b49eee9+补丁）构建并复跑 109/0，回归 s179 90/0、s181 37/0、s182 94/0、s183 66/0、s184 71/0、s185 106/0；PERF diceChoice p95 1-2ms。
+- 遗留 WEAK：REROLL 不重生成 mutation/reward/virtue、组特异效果（group9 金币/group5 商店/VIRTUE）未实现、生成器仍占位（M 阶段）。
+
 ## 五、未覆盖路由
 
-**未覆盖（按实现路径去重）：0 条 —— implemented 325 条全部已审。**
+**未覆盖（按实现路径去重）：0 条 —— implemented 326 条全部已审。**
 
-`/rlv2` 15 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计（合计 3 OK / 12 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
+`/rlv2` 15 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计、`diceChoice` 由第一百八十六切片实现并审计（合计 3 OK / 13 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG，修后按 19 OK / 5 WEAK 计）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
 

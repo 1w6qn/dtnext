@@ -7054,3 +7054,10 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **计分口径要区分「记录值」与「回退值」**：detail 行5/行6 用 `dnExt.rlv2.record` 的独立计数器，缺失时才回退 `inventory.relic/exploreTool/recruit`；用 `record.relicList`/`cntRecruitChar` 代替会与抓包不等价（2125 items=2 而 relicList=3；706 recruits=21 而 cntRecruitChar=16）。
 4. **压缩格式服从依赖现状**：rules 无 flate2，用 zlib stored block 客户端同样能 inflate；为「体积」加依赖不如先保证可解析。
 5. **二次调用要 fail-closed**：成功后再调 `game_settle` 返回 400（current 已清），避免重复记账 bp/buff。
+## 第一百八十六切片：rlv2 diceChoice —— 头部事件协议与可重放随机
+
+1. **pending 是队列，不是集合**：客户端只在 `pending[0]` 是 DICE 时发请求；服务端严格校验头部并只消费头部，否则后面的 SCENE/RECRUIT 会被提前结算。
+2. **结算副作用会改变自身输入**：LEAVE 的 reward 可能前插 RECRUIT，必须「先发奖 → 重读 pending → 按事件 index 移除 DICE」；按位置 0 删会删掉刚插入的 RECRUIT（探针 case D 专门覆盖）。
+3. **重投是「同组档位」**：官方 19/19 符合「`DicePointMax` 升序取第一个 `roll<=max`」；骰面数读 `Dice.DiceFaceCount`（12 面 25 次重投出现 >6 证伪硬编码 6 面，8 面 15 次全 ≤8）。
+4. **随机端点的 WAL 正确性靠显式输入**：种子 `seed(now,theme,"dice-reroll|index|history_len|group")`，实时与重放共用 `record.ts`，kill -9 后 current 逐字段一致且不重复写 op229。
+5. **占位生成器决定了探针形状**：`dice_event_content` 仍随机且 `rerollCount=0`，探针只能注入合成 DICE 种子；真实 E2E 要等 M 阶段生成器落地，这个依赖必须写进 NOTES 而不是假装覆盖。
