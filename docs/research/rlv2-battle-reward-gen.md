@@ -6,6 +6,8 @@
 - 内容包：data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793（roguelike_topic_table）
 - 只读调研；未改产品代码、契约、其它 docs，未 git commit
 
+> **实施状态（第一百八十九切片，2026-11-13，已落地）**：§1 骨架层与 §8 数值/概率拟合已实现为 `crates/dtnext-rules/src/rlv2_reward.rs`（`build_rewards`/`battle_base_exp`/`VICTORY_EXP_BONUS=3`），`rlv2.rs` `battle_finish` 用 `battleData.leftHp` 计算 `earn.damage/hp/shield`、`isPerfect=damage==0`（§8.3 纠错已生效）、升级按 `PlayerLevelTable`；WAL payload 增 `leftHp`；探针 `tmp/s190/probe.mjs` 109/0。残余 WEAK：组数/概率为拟合、未观测关卡线性 fallback、`earn.shield` 近似、旧 WAL 无 leftHp。
+
 ## 0. 结论摘要
 
 当前切片 177 在胜利时写入 rewards: [] 空骨架（crates/dtnext-rules/src/rlv2.rs:1764-1773），这是玩家可见的空奖励。官方 BATTLE_REWARD 的生成规则可以拆成两层：
