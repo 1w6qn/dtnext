@@ -210,4 +210,6 @@ TOP 遗留（按优先级）：
 - 接线：WAL op=224（`persist.rs`），shard 变体/dispatch/worker/重放（重放用 `record.ts` 复算），net `Handler::Rlv2MoveTo`。
 - 验证：`tmp/s182/probe.mjs` 94/0（真实档零差异、非法目标不改档不写 WAL、SCENE/BATTLE_SHOP 形状、key 扣钥匙、kill -9 重放、p50 1.86ms/p95 2.14ms）；回归 `tmp/qa19/probe_rev.mjs` 73/0、`tmp/s181/probe.mjs` 37/0、`tmp/s179/probe.mjs` 90/0。
 - 同片修复 QA19 M1（9ec41bb）：`chooseBattleReward` 的 `sub` 精确匹配；细节 9 与逐路由表 9 已同步。
+- QA20 复核发现两处提交缺陷并修正（`d3e848f`）：切片181 首提交漏了 WAL op224 重放臂（kill -9 后 moveTo 丢失，隔离实验 s182 91/3，补臂后 94/0），且误纳入并行会话的管理后台 `handle_control` 块（干净 HEAD 构建 26 errors）；修正后干净 worktree 下 `cargo build --workspace --all-targets` 与 release 均 EXIT 0。教训：hunk 过滤必须按内容锚定而不是按序号。
+- QA20 待修（已排切片182）：`chooseBattleReward` 的 no-op（未知组/已 done/sub 不匹配）仍写 op222 空 WAL 记录（重放无副作用，但不符合「no-op 不写 WAL」）；修法为 rules 返回 changed 标志、worker 仅在 true 时 `log_record`。
 - 遗留 WEAK：见细节 11 与 R17-R20（selectChoice/层推进、迷雾 visibility、SHOP 投影、无抓包主题）。
