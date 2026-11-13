@@ -2537,6 +2537,21 @@ hyper 1.x 在请求体未被消费时会关闭连接；原先 syncData/syncStatu
   - 验证：新增 `tmp/s179/probe.mjs` **90 断言全绿**（真实档 syncData 零差异且无 dnExt 泄漏、无局调用不改档、开战 delta 只含 `rlv2.current{player,map}` 且目标节点 `stage`/`fts` 正确与其余节点逐字节不变、三星/二星/败三条分支的 exp/人口/等级与 `BATTLE_REWARD`/`GAME_SETTLE` 形状、错误路径全 400 且不写 WAL、op220/op221 两处 kill -9 重放幂等、p50 0.7ms/0.9ms）；回归 `tmp/s177` 158/0（C4 已改为按 createGame 的 pending 条数推导索引）、`tmp/s178` 43/0、`tmp/s176` 51/0、`tmp/s174` 54/0；build all-targets/release 0 warning；`contract.ps1 -Check` = 318 endpoints / 348 codes / **314 covered** / 348 mappings。
   - 取舍：战斗奖励组（每关 `rewards[]` 的分组、金币、藏品/招募券概率、`show` 语义）**只有参考实现单源**（`battle.ts:664-1230`），本片只发空 `rewards` 骨架并保留 `earn`（判 WEAK，留给 `chooseBattleReward`/`finishBattleReward` 切片）；`earn.damage/hp/shield` 恒 0、`GAME_SETTLE` 的 `brief/record` 空（等 `gameSettle` 切片）；胜利后的 `map` 展开官方在 `finishBattleReward` 才写，本片不写 map；`diceRoll` 写 `[1]`（官方样本有 `[2]`，骰子模块未实现）、`boxInfo` 空骨架；`stageId`/`squad` 不消费（官方以 `to` 为准）；zone1 没有 boss 节点，终战分支只能用合成档验证。
 
+- 第一百七十八切片：rlv2 `chooseBattleReward` + `finishBattleReward`（WAL op=222/223，契约 320 endpoints / 316 covered）。
+  - 动机：第一百七十七切片只把胜利后的 `BATTLE_REWARD` 压进 pending，客户端点「选择奖励」就是 404，战斗奖励界面无法收尾，整局仍卡在 PENDING。
+  - 证据：并行调研 `docs/research/rlv2-battle-reward.md`（350 行）——56 份 `battleFinish` 拆成 51 组 `BATTLE_REWARD` + 5 份 `GAME_SETTLE`、183 组/224 项，组大小 1/2/3=147/31/5、多选组 36 个；76 份 `chooseBattleReward` 响应只改 `rlv2.current{player,record,inventory}`；`RoguelikeSelectRewardRequest{index,sub}`、`RoguelikeFinishRewardRequest` 空体（dump.cs:131992/132005、209337/209341）。`battle_extra_reward` 的 hp/dice/key/vision/treasure/capsule 官方放进奖励组而非 `earn`。
+  - 改法：`crates/dtnext-rules/src/rlv2.rs` 新增 `choose_battle_reward`（按 `rewards[].index` 找组、`items[].sub` 选子项；未知组/已领组静默 no-op；`done` 先置 1 再按内容包 `Items.Type` 发奖：GOLD/HP/HPMAX/POPULATION/EXP（`PlayerLevelTable` 升级循环、无三星加成）/SQUAD_CAPACITY/SHIELD/RELIC/RECRUIT_TICKET/LOCKED_TREASURE（扣钥匙）/DICE_POINT/CAPSULE/BP_POINT 与 consumable 兜底；发招募券时前插 `RECRUIT` pending 并复用事件创建计数器）与 `finish_battle_reward`（删 `BATTLE_REWARD`、`state=WAIT_MOVE`）。**背包与骰子/胶囊是 `rlv2.current` 的兄弟节**（`inventory`/`module`/`buff`），发奖函数以 `current` 为单位传参，不能写进 `player`。接线：`OP_RLV2_CHOOSE_BATTLE_REWARD=222`/`OP_RLV2_FINISH_BATTLE_REWARD=223` + worker/重放、net 两个 handler、契约两条 planned→implemented 并重生成（320 endpoints / 316 covered）。
+  - 验证：新增 `tmp/s181/probe.mjs` **36 断言全绿**（真实种子档 9 组奖励逐组：金币 21→23、HP 夹到 max、EXP 升 2 级余 10、population +4、relic `r_0`、`sub=1` 选狙击券并前插 `RECRUIT e_0`、钥匙 5→4 且发 `r_1`、population 只加一次、sub=1 只发容量、dice 3→5、finish 回 WAIT_MOVE 且 RECRUIT 保留、二次 finish 400、缺 `sub`/坏 body 400、op222 kill -9 重放不重复发奖、两次 sync 逐字节相同、p50 0.34ms/p95 0.49ms）；回归 s179 90/0、s178 43/0、s177 158/0、s176 51/0、s174 54/0；`contract.ps1 -Check` = 320/348/316/348。
+  - 取舍：奖励**生成**（分组/金币公式/概率/`show` 1..14）仍只有参考实现单源，本片只做「消费 + 发奖」，生成仍是第一百七十七切片的空骨架（WEAK）；招募券只写 `state=0/list=[]`（官方是 `state=1` + 服务端摇出的候选，需招募流程切片）；`LOCKED_TREASURE` 只实现带 `_actual_id` 的钥匙路径（骰子路径未实现）；`finishBattleReward` 只清奖励回 WAIT_MOVE，官方另有 2/51 样本在层终点立刻转 `PENDING`（DICE/PREDICT，等层推进切片）。
+
+- 第一百八十切片：rlv2 地图第 2..7 层生成（zone1 逐字节冻结，尚未接线层推进）。
+  - 动机：第一百七十五切片只生成 zone1，`finishEvent` 进入第二层后地图为空，客户端走到层末没有下一层可展开。
+  - 证据：参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/map.ts` 的列高/边/终点投影 + 抓包层规模（rogue_2 z2..5/z7 列数 5/6/6/7/4、层尾 2/1/2/1/1；rogue_3 z2..5 列数 4/5/5/6、层尾 2/1/3/1/1）；rogue_1/4/5/6 第 ≥2 层无抓包。
+  - 改法：`crates/dtnext-rules/src/rlv2_map.rs` 801→1810 行，`generate_zone` 支持 zone 1..各主题上限（rogue_1=6/rogue_2=7/rogue_3=7/rogue_4=8/rogue_5=8/rogue_6=6，超限 400），zone≥2 先 `fnv1a(seed,"map|zone|{theme}|{zone}")` 再分派；zone1 六个原生成器与键串不变，全部调用点仍传 zone=1。
+  - 验证：`tmp/s180/verify.mjs` **21212 断言/0 FAIL**（zone1 六主题×4 seeds 与 HEAD 基线逐字节相同、2..7 层键/节点字段 allowlist/`next` 目标存在/终点无出边/列间连通/同 seed 两次逐字节一致/层数上限报错，以及与抓包列数/层尾对齐）。
+  - 取舍：第 ≥2 层的列高分布、rogue_6 模板选取、`zone_s_*` 特殊区仍为推断（WEAK）；本片不动 `rlv2.rs`，moveTo/层推进/持久化留给下一切片。
+
+
 - 尚未做：building 64/64、social 13/13、mission 6/6、mail 5/5、reslock 4/4、medal 2/2、businessCard 2/2、
    storyreview 5/5、story 1/1、templateTrap 1/1、performanceStory 1/1、survey 1/1、admin 2/2、vecBreakV2 1/1、depot 8/8、tower 12/12、recalRune 3/3、
    homeTheme/background/setting/npcAudio/charRotation/online/retro/invite/mailCollection 各自整域完成、shop **34/34**、templateShop **2/2**、pay **6/6**、user **23/23**（SDK 会话端点见第七十六切片）、captcha **1/1**、trainingGround **2/2**（首个战斗内核族端点，见第七十七切片）；

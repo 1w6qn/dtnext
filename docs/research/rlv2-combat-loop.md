@@ -8,6 +8,8 @@
 > **实施状态（第一百七十七切片）**：本文件 §2.1/§2.2 已实现——`moveAndBattleStart`（`to` 权威、目标节点补 `stage`+`fts`、前插 `BATTLE`、事件创建计数器落 `dnExt["rlv2","eventSeq"]`）与 `battleFinish`（AES 战报判定、`completeState>=2` 为胜、`BATTLE_REWARD`/`GAME_SETTLE` 分支、`PlayerLevelTable` 升级与三星经验），WAL op=220/221，探针 `tmp/s179/probe.mjs` 90 断言全绿。
 > 已实现但判 WEAK：`rewards[]` 只有空骨架（§2.4 的奖励组生成仍未做）、`earn.damage/hp/shield` 恒 0、`GAME_SETTLE.brief/record` 空、`diceRoll`/`boxInfo` 骨架、胜利后 `map` 展开（§2.5）未做；`stageId`/`squad` 不消费。
 > 尚未实现：`chooseBattleReward`/`finishBattleReward`（§2.3-§2.5 即二者 spec）、`moveTo`/SCENE/BATTLE_SHOP（见 `docs/research/rlv2-move-scene.md`）、`gameSettle`。
+>
+> **实施状态（第一百七十八切片，2026-11-13）**：§2.3/§2.4 已实现——`chooseBattleReward`（按组/子项消费、`done` 幂等、内容包 `Items.Type` 发奖分发表、招募券前插 RECRUIT）与 `finishBattleReward`（清 BATTLE_REWARD → WAIT_MOVE）。判 WEAK：奖励**生成**（§4 的金币/概率/show 算法）仍未回填，`rewards` 仍为空骨架；`finishBattleReward` 不写 `map`、不处理层终点 2/51 转 PENDING 分支。地图第 2..7 层生成已由第一百八十切片完成（`rlv2_map.rs`，未接线 `moveTo`）。仍未实现：`moveTo`/SCENE/BATTLE_SHOP、`gameSettle`。
 > 取证修正：§2.1 的 pending index 经第一百七十七切片用 479 份抓包按 seq 串实——它是**事件创建计数**（`e_0..e_55`）而非消费数，实现必须把它当服务端私有状态持久化，不能按 `pending.len()` 重算。
 
 ## §0 结论速览

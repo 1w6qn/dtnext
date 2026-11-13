@@ -1767,6 +1767,16 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > 探针这轮踩了三个坑，都是「加断言时才发现测量本身有副作用」：① `syncData` 自己会写 WAL（刷新 `pushFlags`），WAL 字节断言之间夹一次 sync 就会假失败；② 无局调用 `battleFinish` 会先解密再判状态，想测「当前没有进行中的战斗」必须用正确 `loginTime` 加密的合法战报；③ 真实 zone1 没有 boss 节点，终战分支只能用合成档（最小合法 `rlv2.current`）验证。**先想清楚每个断言在测什么副作用，再写断言。**
 >
+> **第一百七十八切片（rlv2 chooseBattleReward / finishBattleReward：背包在 current 下，不在 player 里）**
+>
+> 官方存档的 `rlv2.current` 是 `{player,record,map,inventory,game,troop,buff,module}` 八节，`inventory`/`module`/`buff` 与 `player` 平级。第一版把奖励写进 `player.inventory`，探针在「钥匙 5→4」处立刻炸：种子档的钥匙在 `current.inventory`，实现读不到 ⇒ 所有背包类奖励都写进了玩家自己新造的假背包。**发奖函数必须以 `current` 为单位传参**，`player` 只是它的一节；同理 `DICE_POINT` 写 `current.module.dice.count`、`CAPSULE` 写 `current.buff.capsule`。
+>
+> 其余口径：未知奖励组/已领取组静默返回（官方无错误码，参考实现同口径）；`done` 先置 1 再发奖（重放幂等靠它）；EXP 走 `PlayerLevelTable` 循环升级但**无三星 +3**（三星加成在 battleFinish 已结算）；奖励**生成**只有参考实现单源，本片只消费不生成。
+>
+> **第一百八十切片（rlv2 地图 2..7 层：zone1 冻结、同 seed 可复算）**
+>
+> 扩展生成器时把 zone1 的输出锁成硬门，比「看代码觉得没变」可靠：`tmp/s180/verify.mjs` 先对 HEAD 跑 24 条 zone1 基线，再要求新生成器逐字节相同。层间种子用 `fnv1a(seed,"map|zone|{theme}|{zone}")` 重新派生，保证「同 seed 同层同结果」与「层间不相关」。没有抓包的层（rogue_1/4/5/6 的 ≥2 层）只能按参考实现投影，必须在文档里写明是投影而不是官方形状。
+>
 > **第一百七十六切片（rlv2 confirmPredict：没有对局时 player 不是缺失，而是 state=NONE）**
 >
 > `finishEvent` 让 rogue_3 停在 `PENDING + pending=[PREDICT]`，`confirmPredict` 是这条链的下一步：官方 15 份抓包都是「空请求体 → `playerDataDelta` 只含 `current.player`（`PENDING`→`WAIT_MOVE`、删 PREDICT），其余 player 字段逐值不变」。
