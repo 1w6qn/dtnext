@@ -12182,6 +12182,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "killCnt": report.kill_cnt,
             "interrupt": report.interrupt,
             "giveUp": report.give_up,
+            "leftHp": report.left_hp,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
@@ -13079,6 +13080,9 @@ fn apply_record(
                     .get("giveUp")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
+                left_hp: payload
+                    .get("leftHp")
+                    .and_then(serde_json::Value::as_i64),
             };
             if let Err(err) =
                 dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
