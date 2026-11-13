@@ -15355,6 +15355,43 @@
           }
         ]
       }
+    },
+    {
+      "service": "rlv2/diceChoice",
+      "path": "/rlv2/diceChoice",
+      "method": "POST",
+      "request": "RoguelikeDiceChoiceRequest",
+      "response": "RoguelikeDiceChoiceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "choice",
+            "wire": [
+              "choice"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-dice-choice",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }

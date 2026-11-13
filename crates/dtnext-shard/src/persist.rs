@@ -1248,5 +1248,7 @@ pub const OP_RLV2_ACTIVE_RECRUIT_TICKET: u16 = 226;
 pub const OP_RLV2_RECRUIT_CHAR: u16 = 227;
 /// /rlv2/closeRecruitTicket（payload {id}）。
 pub const OP_RLV2_CLOSE_RECRUIT_TICKET: u16 = 228;
+/// /rlv2/diceChoice（payload {choice}；LEAVE/REROLL，重放用 record.ts 复算 REROLL 投点）。
+pub const OP_RLV2_DICE_CHOICE: u16 = 229;
 
 

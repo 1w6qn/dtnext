@@ -3903,6 +3903,367 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
     Ok(true)
 }
 
+/// /rlv2/diceChoice（切片 186）：DICE pending 的 LEAVE / REROLL。
+///
+/// 官方抓包（docs/research/rlv2-dice-choice.md §3-§4）：
+/// - LEAVE：把 result.mutation 写进 troop.chars[instId].charBuff、result.reward 逐件发放，
+///   按事件 index 移除 DICE；剩余 pending 非空 → PENDING，否则 WAIT_MOVE。
+/// - REROLL：仅 rerollCount>0 且 module.dice.count>0；count-1、旧 result 进 _history、
+///   同 index 同规则组重投、rerollCount-1、保持 PENDING。
+///
+/// 本切片只打通端点与结算；REROLL 的新结果按内容包 DiceEvents 的 DicePointMax 档位重选，
+/// 但**不重新生成** mutation/reward（原生成器占位，M 阶段改 dice_event_content）。
+pub fn dice_choice(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    choice: &str,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
+    let Some(mut event) = pending.first().cloned() else {
+        return Err(RuleError::bad_request("当前没有待处理的骰子事件"));
+    };
+    if event.get("type").and_then(Value::as_str) != Some("DICE") {
+        return Err(RuleError::bad_request("当前没有待处理的骰子事件"));
+    }
+    let event_index = event
+        .get("index")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let Some(mut dice) = event
+        .get("content")
+        .and_then(|content| content.get("dice"))
+        .cloned()
+    else {
+        return Err(RuleError::bad_request("骰子事件内容缺失"));
+    };
+    let Some(old_result) = dice.get("result").cloned() else {
+        return Err(RuleError::bad_request("骰子结果缺失"));
+    };
+    match choice {
+        "LEAVE" => {
+            let inventory_before = current.get("inventory").cloned();
+            let module_before = current.get("module").cloned();
+            let buff_before = current.get("buff").cloned();
+            let mut troop_changed = false;
+            if let Some(mutation) = old_result.get("mutation") {
+                troop_changed = apply_dice_mutation(&mut current, mutation);
+            }
+            let rewards = old_result
+                .get("reward")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for reward in rewards {
+                grant_reward_item(
+                    state,
+                    pkg,
+                    &theme,
+                    &detail,
+                    &mut player,
+                    &mut current,
+                    &reward,
+                    now,
+                )?;
+            }
+            // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
+            let mut pending = player
+                .get("pending")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(pos) = pending.iter().position(|event| {
+                event.get("index").and_then(Value::as_str) == Some(event_index.as_str())
+                    && event.get("type").and_then(Value::as_str) == Some("DICE")
+            }) {
+                pending.remove(pos);
+            }
+            let next_state = if pending.is_empty() {
+                "WAIT_MOVE"
+            } else {
+                "PENDING"
+            };
+            player["state"] = json!(next_state);
+            player["pending"] = Value::Array(pending);
+            current["player"] = player;
+            let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+            state.set_value(&["rlv2", "current", "player"], player)?;
+            if troop_changed {
+                if let Some(troop) = current.get("troop").cloned() {
+                    state.set_value(&["rlv2", "current", "troop"], troop)?;
+                }
+            }
+            if current.get("inventory") != inventory_before.as_ref() {
+                if let Some(inventory) = current.get("inventory").cloned() {
+                    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+                }
+            }
+            // DICE_POINT 奖励改 module.dice.count、CAPSULE 改 buff，均属 current 兄弟节点。
+            if current.get("module") != module_before.as_ref() {
+                if let Some(module) = current.get("module").cloned() {
+                    state.set_value(&["rlv2", "current", "module"], module)?;
+                }
+            }
+            if current.get("buff") != buff_before.as_ref() {
+                if let Some(buff) = current.get("buff").cloned() {
+                    state.set_value(&["rlv2", "current", "buff"], buff)?;
+                }
+            }
+            Ok(true)
+        }
+        "REROLL" => {
+            let reroll_count = dice
+                .get("rerollCount")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if reroll_count <= 0 {
+                return Err(RuleError::bad_request("当前骰子没有可重投次数"));
+            }
+            let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
+            let dice_count = module
+                .get("dice")
+                .and_then(|dice| dice.get("count"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if dice_count <= 0 {
+                return Err(RuleError::bad_request("骰子数量不足，无法重投"));
+            }
+            let dice_id = module
+                .get("dice")
+                .and_then(|dice| dice.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let mut history = dice
+                .get("_history")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            history.push(old_result.clone());
+            let history_len = history.len() as i64;
+            let new_result = dice_reroll_result(
+                pkg,
+                &theme,
+                now,
+                &event_index,
+                history_len,
+                &dice_id,
+                &old_result,
+            );
+            dice["result"] = new_result;
+            dice["_history"] = Value::Array(history);
+            dice["rerollCount"] = json!(reroll_count - 1);
+            event["content"]["dice"] = dice;
+            if let Some(module_dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
+                module_dice.insert("count".into(), json!(dice_count - 1));
+            }
+            let mut pending = pending;
+            pending[0] = event;
+            player["state"] = json!("PENDING");
+            player["pending"] = Value::Array(pending);
+            current["player"] = player;
+            current["module"] = module;
+            let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+            let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
+            state.set_value(&["rlv2", "current", "player"], player)?;
+            state.set_value(&["rlv2", "current", "module"], module)?;
+            Ok(true)
+        }
+        other => Err(RuleError::bad_request(format!(
+            "未知的骰子选项：{other}（仅 LEAVE/REROLL）"
+        ))),
+    }
+}
+
+/// 把 DICE result.mutation 写进对局 troop：chars 是 troop.chars 的 instId 字符串键。
+///
+/// 每名干员最多一种排异（参考实现 buff.ts gainMutation）；charBuff 非空时跳过（WEAK）。
+fn apply_dice_mutation(current: &mut Value, mutation: &Value) -> bool {
+    let mutation_id = mutation
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let chars = mutation
+        .get("chars")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if mutation_id.is_empty() || chars.is_empty() {
+        return false;
+    }
+    let mut troop = current
+        .get("troop")
+        .cloned()
+        .unwrap_or_else(|| json!({ "chars": {} }));
+    let Some(mut troop_chars) = troop
+        .get("chars")
+        .and_then(Value::as_object)
+        .cloned()
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for char_key in chars.iter().filter_map(Value::as_str) {
+        let Some(character) = troop_chars.get_mut(char_key).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let buff = character.entry("charBuff").or_insert_with(|| json!([]));
+        if !buff.is_array() {
+            *buff = json!([]);
+        }
+        let Some(buff_list) = buff.as_array_mut() else {
+            continue;
+        };
+        if !buff_list.is_empty() {
+            continue;
+        }
+        buff_list.push(json!(mutation_id));
+        changed = true;
+    }
+    if changed {
+        troop["chars"] = Value::Object(troop_chars);
+        current["troop"] = troop;
+    }
+    changed
+}
+
+/// module.dice.id → Dice.DiceFaceCount；读不到时按官方抓包常见值 6 面回退（WEAK）。
+fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 {
+    if dice_id.is_empty() {
+        return 6;
+    }
+    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+        if let Some(dice) = module.table("Dice") {
+            if let Some(rows) = dice.list("Dice") {
+                for i in 0..rows.len() {
+                    let Some(row) = rows.table(i) else {
+                        continue;
+                    };
+                    if row.str("Key") != Some(dice_id) {
+                        continue;
+                    }
+                    if let Some(face) = row
+                        .table("Value")
+                        .and_then(|value| value.i64("DiceFaceCount"))
+                    {
+                        if face > 0 {
+                            return face;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    6
+}
+
+/// REROLL 的新 result：同规则组按 DicePointMax 升序取第一个 roll<=max 的事件。
+///
+/// 抓包 19/19 符合该档位算法；旧 result 的 mutation/reward 不重新生成（S 阶段 WEAK）。
+fn dice_reroll_result(
+    pkg: &Package,
+    theme: &str,
+    now: i64,
+    event_index: &str,
+    history_len: i64,
+    dice_id: &str,
+    old_result: &Value,
+) -> Value {
+    let old_event = old_result
+        .get("diceEventId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mut group = old_result
+        .get("diceRuleGroupId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mut events: Vec<(i64, String, String)> = Vec::new();
+    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+        if let Some(dice) = module.table("Dice") {
+            if let Some(rows) = dice.list("DiceEvents") {
+                for i in 0..rows.len() {
+                    let Some(row) = rows.table(i) else {
+                        continue;
+                    };
+                    let Some(value) = row.table("Value") else {
+                        continue;
+                    };
+                    let Some(event_id) = value.str("DiceEventId") else {
+                        continue;
+                    };
+                    let rule_group = value.str("DiceGroupId").unwrap_or_default().to_string();
+                    let point_max = value.i64("DicePointMax").unwrap_or(0);
+                    if group.is_empty() && event_id == old_event {
+                        group = rule_group.clone();
+                    }
+                    events.push((point_max, event_id.to_string(), rule_group));
+                }
+            }
+        }
+    }
+    if group.is_empty() {
+        return old_result.clone();
+    }
+    let face = dice_face_count(pkg, theme, dice_id);
+    let mut rng = SeededRng::new(seed(
+        now,
+        theme,
+        &format!("dice-reroll|{event_index}|{history_len}|{group}"),
+    ));
+    let roll = 1 + rng_below(&mut rng, face.max(1) as usize) as i64;
+    let mut best: Option<(i64, String)> = None;
+    let mut fallback: Option<(i64, String)> = None;
+    for (point_max, event_id, rule_group) in &events {
+        if rule_group != &group {
+            continue;
+        }
+        if *point_max >= roll && best.as_ref().map(|(max, _)| point_max < max).unwrap_or(true) {
+            best = Some((*point_max, event_id.clone()));
+        }
+        if fallback.as_ref().map(|(max, _)| point_max > max).unwrap_or(true) {
+            fallback = Some((*point_max, event_id.clone()));
+        }
+    }
+    let event_id = best
+        .or(fallback)
+        .map(|(_, event_id)| event_id)
+        .unwrap_or(old_event);
+    json!({
+        "diceRoll": roll,
+        "diceEventId": event_id,
+        "diceRuleGroupId": group,
+    })
+}
+
+
 /// 发放一件战斗奖励物品（官方分发表按 items[id].type 走，参考实现 inventory.ts:338-680）。
 ///
 /// 已落地类型：GOLD/HP/HPMAX/POPULATION/EXP/SQUAD_CAPACITY/SHIELD/KEY_POINT/DICE_POINT/
