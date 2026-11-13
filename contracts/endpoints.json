@@ -14957,6 +14957,79 @@
       }
     },
     {
+      "service": "rlv2/chooseBattleReward",
+      "path": "/rlv2/chooseBattleReward",
+      "method": "POST",
+      "request": "RoguelikeSelectRewardRequest",
+      "response": "RoguelikeSelectRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "sub",
+            "wire": [
+              "sub"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-choose-battle-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/finishBattleReward",
+      "path": "/rlv2/finishBattleReward",
+      "method": "POST",
+      "request": "RoguelikeFinishRewardRequest",
+      "response": "RoguelikeFinishRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "rlv2-finish-battle-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "rlv2/moveAndBattleStart",
       "path": "/rlv2/moveAndBattleStart",
       "method": "POST",
