@@ -701,13 +701,11 @@ pub struct BattleOutcome {
     pub kill_cnt: i64,
     pub interrupt: bool,
     pub give_up: bool,
+    /// 战报 battleData.leftHp；缺失时按战斗前满血处理。
+    pub left_hp: Option<i64>,
 }
 
 impl BattleOutcome {
-    fn perfect(&self) -> bool {
-        self.complete_state == 3
-    }
-
     fn victory(&self) -> bool {
         self.complete_state >= 2
     }
@@ -1758,6 +1756,10 @@ pub fn battle_finish_with_data(
             .get("giveUp")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        left_hp: report
+            .pointer("/battleData/leftHp")
+            .and_then(Value::as_i64)
+            .or_else(|| report.get("leftHp").and_then(Value::as_i64)),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -1767,7 +1769,7 @@ pub fn battle_finish_with_data(
 ///
 /// 官方口径（§2.2）：completeState>=2 胜、1 败；胜利把 BATTLE 换成
 /// BATTLE_REWARD（exp/等级即时入账），失败或终战换成 GAME_SETTLE；
-/// battleFinish 不写 map。奖励组生成留切片 178（此处返回空 rewards 骨架，标 WEAK）。
+/// battleFinish 不写 map。胜利奖励组由 rlv2_reward 生成（切片 189）。
 pub fn battle_finish(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1824,6 +1826,30 @@ pub fn battle_finish(
         .unwrap_or(false);
     let final_battle = zone_end || node_type & 4 != 0;
     let victory = outcome.victory();
+    let stage_id = snapshot
+        .get("stage")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    // 战报只给剩余生命（battleData.leftHp）；护盾损失按吸收伤害近似（WEAK）。
+    let hp_before = player
+        .pointer("/property/hp/current")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let hp_max = player
+        .pointer("/property/hp/max")
+        .and_then(Value::as_i64)
+        .unwrap_or(hp_before);
+    let shield_before = player
+        .pointer("/property/shield")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let left_hp = outcome
+        .left_hp
+        .unwrap_or(hp_before)
+        .clamp(0, hp_max.max(hp_before));
+    let damage = (hp_before - left_hp).max(0);
+    let shield_loss = damage.min(shield_before.max(0));
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
     let battle_slot = if node_type & 4 != 0 {
@@ -1838,25 +1864,44 @@ pub fn battle_finish(
     if let Some(slot) = battle_slot {
         crate::rlv2_settle::run_counter_add(state, &["battles", slot], 1);
     }
-    crate::rlv2_settle::run_counter_add(state, &["perfectBattle"], i64::from(outcome.perfect()));
+    let perfect_battle = victory && damage == 0;
+    crate::rlv2_settle::run_counter_add(state, &["perfectBattle"], i64::from(perfect_battle));
     crate::rlv2_settle::run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
     let event = if victory && !final_battle {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
+        let rewards = crate::rlv2_reward::build_rewards(
+            &detail,
+            &theme,
+            zone,
+            node_type,
+            &stage_id,
+            seed(now, &theme, "battle_reward"),
+        );
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let earn = apply_battle_exp(&mut property, &rows, outcome.perfect());
+        let base_exp = crate::rlv2_reward::battle_base_exp(&theme, zone, &stage_id);
+        let earn = apply_battle_exp(
+            &mut property,
+            &rows,
+            base_exp,
+            hp_before,
+            shield_before,
+            damage,
+            shield_loss,
+        );
         player["property"] = property;
         json!({
             "index": format!("e_{event_index}"),
             "type": "BATTLE_REWARD",
             "content": { "battleReward": {
                 "earn": earn,
-                "rewards": [],
-                "show": "1",
+                "rewards": rewards,
+                "show": "2",
                 "state": 0,
+                "isPerfect": i64::from(damage == 0),
             } }
         })
     } else {
@@ -1895,24 +1940,27 @@ pub fn battle_finish(
     })
 }
 
-/// 指挥经验与升级：返回官方 earn 形状（exp / populationMax / squadCapacity / maxHpUp）。
+/// 指挥经验与升级：返回官方 earn 形状（damage/hp/shield/exp/populationMax/squadCapacity/maxHpUp）。
 ///
-/// 口径（docs/research/rlv2-combat-loop.md §2.2 + 参考实现 inventory.ts:levelUpOnce）：
-/// 基础经验 = 达到下一级所需经验（+三星 3），达到阈值逐级升级并扣该级需求；
-/// 每级把 populationUp/squadCapacityUp/maxHpUp 加到对应属性；earn 是实际增量。
+/// 口径（docs/research/rlv2-battle-reward-gen.md §5，抓包 61 个唯一关卡）：
+/// 基础经验 = 关卡表值（rlv2_reward::battle_base_exp）+ 胜利固定 3，与是否完美无关；
+/// 达到阈值逐级升级并扣该级需求；每级把 populationUp/squadCapacityUp/maxHpUp 加到对应属性。
 /// WEAK：不叠藏品/分队经验加成（up_reward），内容包没有该口径的权威表。
-fn apply_battle_exp(property: &mut Value, rows: &[LevelRow], perfect: bool) -> Value {
+fn apply_battle_exp(
+    property: &mut Value,
+    rows: &[LevelRow],
+    base_exp: i64,
+    hp_before: i64,
+    shield_before: i64,
+    damage: i64,
+    shield_loss: i64,
+) -> Value {
     let mut level = property.get("level").and_then(Value::as_i64).unwrap_or(1);
     let max_level = property
         .get("maxLevel")
         .and_then(Value::as_i64)
         .unwrap_or(i64::MAX);
-    let next_req = rows
-        .iter()
-        .find(|row| row.level == level + 1)
-        .map(|row| row.exp)
-        .unwrap_or(10);
-    let gained = next_req + if perfect { 3 } else { 0 };
+    let gained = base_exp + crate::rlv2_reward::VICTORY_EXP_BONUS;
     let before_exp = property.get("exp").and_then(Value::as_i64).unwrap_or(0);
     let before_level = level;
     let mut exp = before_exp + gained;
@@ -1957,13 +2005,27 @@ fn apply_battle_exp(property: &mut Value, rows: &[LevelRow], perfect: bool) -> V
             add(hp, "current", max_hp_up);
         }
     }
-    if perfect {
+    if damage != 0 {
+        let hp_after = (hp_before - damage).max(0);
+        if let Some(hp) = property.get_mut("hp") {
+            if let Some(obj) = hp.as_object_mut() {
+                obj.insert("current".to_string(), json!(hp_after));
+            }
+        }
+    }
+    if shield_loss != 0 {
+        let shield_after = (shield_before - shield_loss).max(0);
+        if let Some(obj) = property.as_object_mut() {
+            obj.insert("shield".to_string(), json!(shield_after));
+        }
+    }
+    if damage == 0 {
         add(property, "conPerfectBattle", 1);
     }
     json!({
-        "damage": 0,
-        "hp": 0,
-        "shield": 0,
+        "damage": damage,
+        "hp": -damage,
+        "shield": -shield_loss,
         "exp": gained,
         "populationMax": population_up,
         "squadCapacity": squad_capacity_up,
