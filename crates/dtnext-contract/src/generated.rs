@@ -460,6 +460,8 @@ pub enum Handler {
     Rlv2ChooseInitialRecruitSet,
     /// `rlv2-choose-initial-relic`
     Rlv2ChooseInitialRelic,
+    /// `rlv2-confirm-predict`
+    Rlv2ConfirmPredict,
     /// `rlv2-create-game`
     Rlv2CreateGame,
     /// `rlv2-finish-event`
@@ -686,7 +688,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 315;
+pub const ENDPOINT_COUNT: usize = 316;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -903,6 +905,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/retro/unlockRetroBlock", path: "/retro/unlockRetroBlock", method: Method::Post, request: Some("RetroUnlockRetroBlockRequest"), response: "RetroUnlockRetroBlockResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RetroUnlockBlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/chooseInitialRecruitSet", path: "/rlv2/chooseInitialRecruitSet", method: Method::Post, request: Some("RoguelikeSelectInitialRecruitSetRequest"), response: "RoguelikeSelectInitialRecruitSetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRecruitSet), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/chooseInitialRelic", path: "/rlv2/chooseInitialRelic", method: Method::Post, request: Some("RoguelikeSelectInitialRelicRequest"), response: "RoguelikeSelectInitialRelicResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRelic), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/confirmPredict", path: "/rlv2/confirmPredict", method: Method::Post, request: Some("RoguelikeConfirmPredictRequest"), response: "RoguelikeConfirmPredictResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ConfirmPredict), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/createGame", path: "/rlv2/createGame", method: Method::Post, request: Some("RoguelikeTopicCreateGameRequest"), response: "RoguelikeTopicCreateGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2CreateGame), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/finishEvent", path: "/rlv2/finishEvent", method: Method::Post, request: Some("RoguelikeFinishEventRequest"), response: "RoguelikeFinishEventResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2FinishEvent), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/giveUpGame", path: "/rlv2/giveUpGame", method: Method::Post, request: Some("RoguelikeTopicGiveUpGameRequest"), response: "RoguelikeTopicGiveUpGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GiveUpGame), auth: true, client_surface: false, client_types: false },
@@ -5626,6 +5629,20 @@ pub mod request {
         }
     }
 
+    /// /rlv2/confirmPredict 的请求体（RoguelikeConfirmPredictRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeConfirmPredictRequest {
+    }
+
+    impl RoguelikeConfirmPredictRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /rlv2/createGame 的请求体（RoguelikeTopicCreateGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicCreateGameRequest {
@@ -9120,6 +9137,13 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/confirmPredict 的响应体（成功状态 200）。
+    pub fn rlv2_confirm_predict_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/createGame 的响应体（成功状态 200）。
     pub fn rlv2_create_game_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9678,5 +9702,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 264;
+    pub const RESPONSE_COUNT: usize = 265;
 }

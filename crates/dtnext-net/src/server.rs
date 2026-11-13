@@ -5412,6 +5412,20 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2ConfirmPredict => {
+            if dtnext_contract::request::RoguelikeConfirmPredictRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ConfirmPredict {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RefreshTags => {
             let Some(req) =
                 dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()
