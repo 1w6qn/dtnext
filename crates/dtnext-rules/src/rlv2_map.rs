@@ -117,6 +117,20 @@ pub fn generate_zone(
     zone: i64,
     seed: u64,
 ) -> Result<Value, RuleError> {
+    generate_zone_with_truth(pkg, theme, zone, seed).map(|(public, _)| public)
+}
+
+/// 同 generate_zone，并额外返回迷雾主题（rogue_3）的服务端真相：
+/// {"nodes":{<index>:{"type":..[,"stage":..]}}}；非迷雾主题返回 None。
+///
+/// 真相由调用方写入 dnExt.rlv2.truth.<zone_key>，永不下发客户端；公开层仍是
+/// 「入口列可见、其余列 type=256 + visibility」的官方线格式。
+pub fn generate_zone_with_truth(
+    pkg: &Package,
+    theme: &str,
+    zone: i64,
+    seed: u64,
+) -> Result<(Value, Option<Value>), RuleError> {
     if zone < 1 {
         return Err(RuleError::bad_request(format!("非法层号：{zone}")));
     }
@@ -137,28 +151,37 @@ pub fn generate_zone(
             "主题 {theme} 只有 {max_zone} 层，请求第 {zone} 层"
         )));
     }
+    let mist = theme == "rogue_3";
     if zone == 1 {
-        return match theme {
-            "rogue_1" => Ok(grid_rogue1(&detail, seed).into_zone()),
-            "rogue_2" => Ok(grid_rogue2(&detail, seed).into_zone()),
-            "rogue_3" => Ok(grid_rogue3(&detail, seed).into_zone()),
-            "rogue_4" => Ok(grid_rogue4(&detail, seed).into_zone()),
-            "rogue_5" => Ok(grid_rogue5(&detail, seed).into_zone()),
-            "rogue_6" => Ok(grid_rogue6(&detail, seed)),
-            other => Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
+        if theme == "rogue_6" {
+            return Ok((grid_rogue6(&detail, seed), None));
+        }
+        let grid = match theme {
+            "rogue_1" => grid_rogue1(&detail, seed),
+            "rogue_2" => grid_rogue2(&detail, seed),
+            "rogue_3" => grid_rogue3(&detail, seed),
+            "rogue_4" => grid_rogue4(&detail, seed),
+            "rogue_5" => grid_rogue5(&detail, seed),
+            other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
         };
+        let truth = mist.then(|| grid.truth());
+        return Ok((grid.into_zone(), truth));
     }
     // 第 >=2 层：先按 (theme, zone) 派生层内种子，生成器内部所有键控 RNG 都以此 seed 为根。
     let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
-    match theme {
-        "rogue_1" => Ok(grid_rogue1_zone(&detail, zone, seed).into_zone()),
-        "rogue_2" => Ok(grid_rogue2_zone(&detail, zone, seed).into_zone()),
-        "rogue_3" => Ok(grid_rogue3_zone(&detail, zone, seed).into_zone()),
-        "rogue_4" => Ok(grid_rogue4_zone(&detail, zone, seed).into_zone()),
-        "rogue_5" => Ok(grid_rogue5_zone(&detail, zone, seed).into_zone()),
-        "rogue_6" => Ok(grid_rogue6_zone(&detail, zone, seed)),
-        other => Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
+    if theme == "rogue_6" {
+        return Ok((grid_rogue6_zone(&detail, zone, seed), None));
     }
+    let grid = match theme {
+        "rogue_1" => grid_rogue1_zone(&detail, zone, seed),
+        "rogue_2" => grid_rogue2_zone(&detail, zone, seed),
+        "rogue_3" => grid_rogue3_zone(&detail, zone, seed),
+        "rogue_4" => grid_rogue4_zone(&detail, zone, seed),
+        "rogue_5" => grid_rogue5_zone(&detail, zone, seed),
+        other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
+    };
+    let truth = mist.then(|| grid.truth());
+    Ok((grid.into_zone(), truth))
 }
 
 /// 同列纵向边策略。
@@ -186,6 +209,10 @@ struct Grid {
     heights: Vec<usize>,
     types: Vec<Vec<i64>>,
     stages: Vec<Vec<Option<String>>>,
+    /// 迷雾主题的服务端真相：公开节点被覆盖成 UNKNOWN 前的真实类型（不进 wire）。
+    real_types: Vec<Vec<i64>>,
+    /// 迷雾主题的服务端真相：隐藏战斗节点在生成时预分配的关卡，供 finishBattleReward 拷贝。
+    real_stages: Vec<Vec<Option<String>>>,
     visibility: Vec<Vec<Option<i64>>>,
     zone_end: Vec<Vec<bool>>,
     next: Vec<Vec<Vec<(usize, usize, bool)>>>,
@@ -202,6 +229,8 @@ impl Grid {
     ) -> Self {
         let types = heights.iter().map(|h| vec![INCIDENT; *h]).collect();
         let stages = heights.iter().map(|h| vec![None; *h]).collect();
+        let real_types = heights.iter().map(|h| vec![INCIDENT; *h]).collect();
+        let real_stages = heights.iter().map(|h| vec![None; *h]).collect();
         let visibility = heights.iter().map(|h| vec![None; *h]).collect();
         let zone_end = heights.iter().map(|h| vec![false; *h]).collect();
         let next = heights.iter().map(|h| vec![Vec::new(); *h]).collect();
@@ -215,6 +244,8 @@ impl Grid {
             heights,
             types,
             stages,
+            real_types,
+            real_stages,
             visibility,
             zone_end,
             next,
@@ -223,10 +254,36 @@ impl Grid {
 
     fn set_type(&mut self, x: usize, y: usize, ty: i64) {
         self.types[x][y] = ty;
+        self.real_types[x][y] = ty;
     }
 
     fn set_stage(&mut self, x: usize, y: usize, stage: String) {
-        self.stages[x][y] = Some(stage);
+        self.stages[x][y] = Some(stage.clone());
+        self.real_stages[x][y] = Some(stage);
+    }
+
+    /// 把公开节点改写成迷雾态：type=256 + visibility，公开 stage 清空；
+    /// 真实 type/stage 保留在 shadow（real_types/real_stages），由 dnExt 真相驱动揭示。
+    fn mask_node(&mut self, x: usize, y: usize, hidden_kind: i64) {
+        self.types[x][y] = UNKNOWN;
+        self.stages[x][y] = None;
+        self.visibility[x][y] = Some(hidden_kind);
+    }
+
+    /// 服务端真相（shadow）：{"nodes":{<index>:{"type":..[,"stage":..]}}}。
+    fn truth(&self) -> Value {
+        let mut nodes = Map::new();
+        for x in 0..self.heights.len() {
+            for y in 0..self.heights[x] {
+                let mut node = Map::new();
+                node.insert("type".into(), json!(self.real_types[x][y]));
+                if let Some(stage) = &self.real_stages[x][y] {
+                    node.insert("stage".into(), json!(stage));
+                }
+                nodes.insert(format!("{}", x * 100 + y), Value::Object(node));
+            }
+        }
+        json!({ "nodes": Value::Object(nodes) })
     }
 
     fn set_visibility(&mut self, x: usize, y: usize, value: i64) {
@@ -552,25 +609,49 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64) -> Grid {
     grid.set_type(3, 0, BATTLE_SHOP);
     grid.set_type(3, 1, BATTLE_SHOP);
     grid.build_edges(false, Vertical::From(1));
+    // 隐藏战斗节点的关卡在生成时预分配（shadow）：finishBattleReward 只做拷贝，
+    // WAL 重放（无 now）不产生 RNG。
+    for x in 1..=2 {
+        for y in 0..grid.heights[x] {
+            list_assign_battle_stage(&mut grid, detail, "rogue_3", 1, seed, x, y);
+        }
+    }
     for x in 0..grid.heights.len() {
         for y in 0..grid.heights[x] {
-            let raw = grid.types[x][y];
             if x == 0 {
                 grid.set_visibility(x, y, 0);
                 continue;
             }
-            let hidden_kind = if raw == BATTLE_NORMAL || raw == BATTLE_ELITE {
-                2
-            } else {
-                1
-            };
-            grid.set_type(x, y, UNKNOWN);
-            grid.set_visibility(x, y, hidden_kind);
+            let hidden_kind = hidden_kind_of(grid.real_types[x][y]);
+            grid.mask_node(x, y, hidden_kind);
         }
     }
     grid.set_zone_end(3, 0);
     grid.set_zone_end(3, 1);
     grid
+}
+
+/// 按节点自身真实类型补 stage（战斗节点由 assign_battle_stage 决定关卡池）。
+fn list_assign_battle_stage(
+    grid: &mut Grid,
+    detail: &Record<'_>,
+    theme: &str,
+    zone: i64,
+    seed: u64,
+    x: usize,
+    y: usize,
+) {
+    let ty = grid.real_types[x][y];
+    assign_battle_stage(grid, detail, theme, zone, seed, x, y, ty);
+}
+
+/// 迷雾态 visibility 枚举：战斗位（NORMAL/ELITE/BOSS）=2，其余=1。
+fn hidden_kind_of(ty: i64) -> i64 {
+    if ty & 0b111 != 0 {
+        2
+    } else {
+        1
+    }
 }
 
 /// rogue_4：萨卡兹固定布局 2/2/2/1，无 zone_end（照参考实现）。
@@ -1094,19 +1175,12 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
     // 与第 1 层一致；被遮蔽节点不带 stage（本引擎暂无「移动后揭示」写回，见 NOTES §风险）。
     for x in 0..grid.heights.len() {
         for y in 0..grid.heights[x] {
-            let raw = grid.types[x][y];
             if x == 0 {
                 grid.set_visibility(x, y, 0);
                 continue;
             }
-            let hidden_kind = if raw == BATTLE_NORMAL || raw == BATTLE_ELITE {
-                2
-            } else {
-                1
-            };
-            grid.set_type(x, y, UNKNOWN);
-            grid.set_visibility(x, y, hidden_kind);
-            grid.stages[x][y] = None;
+            let hidden_kind = hidden_kind_of(grid.real_types[x][y]);
+            grid.mask_node(x, y, hidden_kind);
         }
     }
     grid
