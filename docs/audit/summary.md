@@ -1,6 +1,6 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：315 条 `implemented` 路由的语义比对（**全部已审计**：317 行判定，含跨模块重复判定；按路径去重覆盖 implemented 315 条）。
+> 范围：318 条 `implemented` 路由的语义比对（**全部已审计**：320 行判定，含跨模块重复判定；按路径去重覆盖 implemented 318 条）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
 
@@ -16,12 +16,12 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| rlv2（集成战略开局链 + 进层 5 条） | 5 | 3 | 2 | 0 | 0 | 0 |
+| rlv2（集成战略开局链 + 进层/预测 + 战斗 8 条） | 8 | 3 | 5 | 0 | 0 | 0 |
 | retro（回溯 3 条） | 3 | 1 | 2 | 0 | 0 | 0 |
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
-| **合计** | **317** | **201** | **102** | **1** | **0** | **13** |
+| **合计** | **320** | **201** | **105** | **1** | **0** | **13** |
 
-（317 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 315 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+（320 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 318 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -938,6 +938,14 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 关键裁决：**抓包优先于参考实现**——官方 rogue_1 zone1 是 6 列（参考实现硬编码 4 列）、rogue_2 中间列可 3 节点、rogue_3 起点 2 战 + 层末 2 个 BATTLE_SHOP，均按抓包实现。
 - 契约/计数：endpoints 315（+1 implemented）、covered 311→312；审计面 316→**317 行 = 201 OK / 102 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 315 条全覆盖。
 - 验证：`tmp/s177/probe.mjs` 158/0（六主题、kill -9 前后 zone 逐字节一致、WAL 重放、真实档 syncData 零差异、p50 0.4ms）；回归 s176 51/0、s174 54/0；build all-targets/release 0 warning；contract -Check 315/348/312/348。
+## 四之九十七、第一百七十七切片：rlv2 moveAndBattleStart 与 battleFinish（战斗闭环入口）
+
+- 范围：新增 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish`（此前均 planned；契约 316→318 endpoints、covered 312→314）。官方取证：`docs/research/rlv2-combat-loop.md`（420 行；56 份 `moveAndBattleStart` + 56 份 `battleFinish` 响应、2.7.71 客户端请求/响应类、参考实现 `battle.ts:552-1230`），以及把 479 份 rlv2 抓包按 seq 串出的 pending index 链。
+- 实现：`crates/dtnext-rules/src/rlv2.rs` 新增 `move_and_battle_start`（`to` 权威、节点补 `stage`+`fts`、前插 `BATTLE`、事件创建计数器落 `dnExt["rlv2","eventSeq"]`）、`battle_finish_with_data`（复用 `tower.rs` 的 `login_time_of`/`decrypt_battle_data` 解 AES 战报）、`battle_finish`（胜且非终战 → `apply_battle_exp` + `BATTLE_REWARD` 骨架；败/终战 → `GAME_SETTLE`）、`apply_battle_exp`（`DetailConst.PlayerLevelTable` 循环升级，三星 +3 经验）；`crates/dtnext-shard/src/persist.rs` op=220/221 + worker/重放；`crates/dtnext-net/src/server.rs` 两个 handler。
+- 判定：**2 WEAK**（rlv2 8 条合计 **3 OK / 5 WEAK**）。OK 的部分：响应顶层只有 `battleId`+`playerDataDelta`、delta 只写 `current{player,map}`、`cursor`/`trace`/`PENDING`/`BATTLE` 形状、`completeState>=2` 判定、三星经验与人口/容量的等级表口径、全部错误路径 400 不改档、op220/op221 重放幂等。WEAK：战斗奖励组固定空骨架（生成规则只有参考实现单源）、`earn.damage/hp/shield` 恒 0、`GAME_SETTLE.brief/record` 空、`diceRoll` 写 `[1]`（官方样本 `[2]`）、`boxInfo`/`tmpChar` 空、`stageId`/`squad` 不消费、胜利后不写 `map`（官方在 `finishBattleReward` 才展开）。
+- 关键裁决：① pending 的 `index:"e_N"` 是**事件创建计数器**而非消费数（官方同一条链 `e_0..e_55`）⇒ wire 无该字段，必须服务端私有持久化，否则重放把新事件重编号成 `e_0`；② `data` 的 AES 战报是唯一判定源（`battleLog` 只是 base64+ZIP 的 Journal）；③ 终战判定 `zone_end || node.type&4`；④ 奖励组宁可留空骨架也不假造——假奖励会污染经济且难回溯。
+- 契约/计数：endpoints 318（+2 implemented）、covered 314；审计面 318→**320 行 = 201 OK / 105 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 318 条全覆盖。
+- 验证：`tmp/s179/probe.mjs` 90/0（真实档 syncData 零差异、开战 delta 节数与节点 `stage`/`fts`、三星/二星/败三分支、错误路径不写 WAL、op220/op221 两处 kill -9 重放、p50 0.7ms/0.9ms）；回归 `tmp/s177` 158/0（C4 索引改为按 createGame 的 pending 条数推导）、`tmp/s178` 43/0、`tmp/s176` 51/0、`tmp/s174` 54/0；build all-targets/release 0 warning；`contract.ps1 -Check` = 318/348/314/348。
 ## 四之九十六、第一百七十六切片：rlv2 confirmPredict（预测确认）
 
 - 范围：新增 `/rlv2/confirmPredict`（此前无路由，契约 315→316 endpoints；`surface:"generic"` 不计 covered，312 不变）。官方取证：15 份 `rlv2_confirmPredict_response*.json`（空请求体；响应只含 `playerDataDelta`，`current.player` 从 `PENDING + pending=[PREDICT]` 到 `WAIT_MOVE + pending=[]`，其余字段逐值不变）+ 2.7.71 客户端 `RoguelikeConfirmPredictRequest/Response`（空体、只有基类 `PlayerDeltaResponse`）。
@@ -948,9 +956,9 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：`tmp/s178/probe.mjs` 43/0（含两处 kill -9 重放、二次 400、rogue_2 无 PREDICT、p50 0.26ms/p95 0.33ms）；回归 s177 158/0、s176 51/0、s174 54/0；build all-targets/release 0 warning；contract -Check 316/348/312/348。
 ## 五、未覆盖路由
 
-**未覆盖（按实现路径去重）：0 条 —— implemented 316 条全部已审。**
+**未覆盖（按实现路径去重）：0 条 —— implemented 318 条全部已审。**
 
-`/rlv2` 6 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计（合计 3 OK / 3 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
+`/rlv2` 8 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计（合计 3 OK / 5 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG，修后按 19 OK / 5 WEAK 计）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
 
