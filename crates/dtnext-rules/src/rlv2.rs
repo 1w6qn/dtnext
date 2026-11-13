@@ -278,6 +278,8 @@ pub fn create_game(
     state.set_value(&["rlv2", "current"], current)?;
     // 新局重新生成迷雾真相，清掉上一局残留（dnExt 不随 current 覆盖）。
     clear_rlv2_truth(state)?;
+    // 结算摘要用的局内运行计数（dnExt.rlv2.run.*）随新局清零。
+    crate::ext::ext_remove(state, &["rlv2", "run"])?;
     // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
     set_event_seq(state, initial_events)?;
 
@@ -525,29 +527,42 @@ pub fn choose_initial_recruit_set(
     Ok(())
 }
 
-/// 放弃当前对局。
+/// 放弃当前对局（切片 186 阶段 2）：写 current.record.brief + GAME_SETTLE pending。
 ///
-/// 官方有两种响应形状（同一天的抓包）：对局中放弃 = 结算 pending（GAME_SETTLE +
-/// state=PENDING，17KB）；僵尸态放弃 = current 八节置 null（474B）。切片 172 只做后者的
-/// 清空语义（finishEvent/gameSettle 都还没实现，无法生成结算摘要）；结算页随 gameSettle
-/// 切片补，届时本函数改为写 current.record={brief,record} + GAME_SETTLE pending。
-pub fn give_up_game(state: &mut PlayerState) -> Result<GiveUpOutcome, RuleError> {
-    let has_run = current_theme(state).is_some();
-    if !has_run {
+/// 官方抓包（rlv2_giveUpGame_response262.json）：响应 delta 是 current.player（state=PENDING、
+/// pending 只剩一条 GAME_SETTLE）+ current.record={brief}；GAME_SETTLE.content =
+/// {success:0,result:{brief,record},detailStr,popReport:false}。放弃不直接清 current，
+/// 由随后的 /rlv2/gameSettle 消费这个 pending（阶段 1 的 game_settle 已实现）。
+/// 无对局（无 current.game）时保持旧语义 NoRun（不写档、shard 不写 WAL）。
+pub fn give_up_game(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<GiveUpOutcome, RuleError> {
+    if current_theme(state).is_none() {
         return Ok(GiveUpOutcome::NoRun);
     }
-    let cleared = json!({
-        "player": null,
-        "record": null,
-        "map": null,
-        "troop": null,
-        "inventory": null,
-        "game": null,
-        "buff": null,
-        "module": null,
+    let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;
+    let detail_str = crate::rlv2_settle::build_detail_str(
+        state,
+        &summary.theme,
+        &summary.brief,
+        &summary.record,
+    );
+    let event_index = next_event_index(state)?;
+    let event = json!({
+        "index": format!("e_{event_index}"),
+        "type": "GAME_SETTLE",
+        "content": {
+            "success": 0,
+            "result": { "brief": summary.brief.clone(), "record": summary.record },
+            "detailStr": detail_str,
+            "popReport": false,
+        }
     });
-    state.set_value(&["rlv2", "current"], cleared)?;
-    clear_rlv2_truth(state)?;
+    state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;
+    state.set_value(&["rlv2", "current", "player", "state"], json!("PENDING"))?;
+    state.set_value(&["rlv2", "current", "record"], json!({ "brief": summary.brief }))?;
     Ok(GiveUpOutcome::Cleared)
 }
 
@@ -1668,7 +1683,7 @@ pub fn battle_finish_with_data(
 pub fn battle_finish(
     state: &mut PlayerState,
     pkg: &Package,
-    _now: i64,
+    now: i64,
     outcome: &BattleOutcome,
 ) -> Result<BattleFinishOutcome, RuleError> {
     let Some(theme) = current_theme(state) else {
@@ -1721,6 +1736,22 @@ pub fn battle_finish(
         .unwrap_or(false);
     let final_battle = zone_end || node_type & 4 != 0;
     let victory = outcome.victory();
+    // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
+    // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
+    let battle_slot = if node_type & 4 != 0 {
+        Some("boss")
+    } else if node_type & 2 != 0 {
+        Some("elite")
+    } else if node_type & 1 != 0 {
+        Some("normal")
+    } else {
+        None
+    };
+    if let Some(slot) = battle_slot {
+        crate::rlv2_settle::run_counter_add(state, &["battles", slot], 1);
+    }
+    crate::rlv2_settle::run_counter_add(state, &["perfectBattle"], i64::from(outcome.perfect()));
+    crate::rlv2_settle::run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
     let event = if victory && !final_battle {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
@@ -1742,14 +1773,26 @@ pub fn battle_finish(
         })
     } else {
         let success = if victory { 1 } else { 0 };
+        let summary = crate::rlv2_settle::build_summary(state, pkg, now, success)?;
+        let detail_str = crate::rlv2_settle::build_detail_str(
+            state,
+            &summary.theme,
+            &summary.brief,
+            &summary.record,
+        );
+        // 官方 battleFinish 把结算摘要写进 current.record.brief（抓包 702）。
+        state.set_value(
+            &["rlv2", "current", "record"],
+            json!({ "brief": summary.brief.clone() }),
+        )?;
         json!({
             "index": format!("e_{event_index}"),
             "type": "GAME_SETTLE",
             "content": {
                 "success": success,
-                "result": { "brief": {}, "record": {} },
-                "detailStr": {},
-                "popReport": {},
+                "result": { "brief": summary.brief, "record": summary.record },
+                "detailStr": detail_str,
+                "popReport": success == 1,
             }
         })
     };

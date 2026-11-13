@@ -127,7 +127,7 @@ use persist::{
     OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
     OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
     OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_RECRUIT_CHAR, OP_RLV2_CLOSE_RECRUIT_TICKET,
-    OP_RLV2_DICE_CHOICE,
+    OP_RLV2_DICE_CHOICE, OP_RLV2_GAME_SETTLE,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2091,6 +2091,13 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         choice: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/gameSettle（阶段 2；WAL op=230，payload 空）。
+    /// 结算响应需强制下发 current 全量与 outer.<theme> 五节，故不同于普通 delta 端点。
+    Rlv2GameSettle {
+        uid: String,
+        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4712,6 +4719,10 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.rlv2_dice_choice(&uid, now, &choice);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2GameSettle { uid, now, reply } => {
+                let out = worker.rlv2_game_settle(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12065,11 +12076,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 模块 #172：/rlv2/giveUpGame（官方僵尸态：八节置 null；无对局同样回 result="ok" 且不写 WAL）。
+    /// 模块 #172 / 切片 186：/rlv2/giveUpGame（阶段 2 写 current.record.brief + GAME_SETTLE pending；
+    /// 无对局回 result="ok" 且不写 WAL/不写状态）。
     fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let outcome = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::give_up_game(&mut player.player).map_err(ShardError::from)?
+            dtnext_rules::rlv2::give_up_game(&mut player.player, &package, now)
+                .map_err(ShardError::from)?
         };
         let result = match outcome {
             dtnext_rules::rlv2::GiveUpOutcome::Cleared => {
@@ -12398,6 +12415,49 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_dice_choice_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 阶段 2：/rlv2/gameSettle（消费 pending 里的 GAME_SETTLE；响应 game/outer/playerDataDelta）。
+    fn rlv2_game_settle(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let (outcome, outer_before) = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let theme = player
+                .player
+                .get(&["rlv2", "current", "game", "theme"])
+                .and_then(|value| value.as_str().map(str::to_string));
+            let outer_before = theme
+                .as_ref()
+                .and_then(|theme| player.player.get(&["rlv2", "outer", theme.as_str()]))
+                .unwrap_or_else(|| serde_json::json!({}));
+            let outcome =
+                dtnext_rules::rlv2_settle::game_settle(&mut player.player, &package, now)
+                    .map_err(ShardError::from)?;
+            (outcome, outer_before)
+        };
+        let outer = dtnext_rules::rlv2_settle::build_settle_outer(&outer_before, &outcome.outer);
+        self.log_record(now, uid, OP_RLV2_GAME_SETTLE, &[]);
+        tracing::info!(theme = %outcome.theme, "rlv2 gameSettle");
+        let game_bytes = serde_json::to_vec(&outcome.game).unwrap_or_default();
+        let outer_bytes = serde_json::to_vec(&outer).unwrap_or_default();
+        // 官方结算 delta 恒带 current 全量（八节 null）与 outer.<theme> 五节全量。
+        let forced: [&[&str]; 2] = [
+            &["rlv2", "current"],
+            &["rlv2", "outer", outcome.theme.as_str()],
+        ];
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part_with_forced(&forced);
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_game_settle_body(
+                &game_bytes,
+                &outer_bytes,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -12938,7 +12998,10 @@ fn apply_record(
             }
         }
         OP_RLV2_GIVE_UP_GAME => {
-            if let Err(err) = dtnext_rules::rlv2::give_up_game(state) {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2::give_up_game(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -13188,6 +13251,19 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 diceChoice failed"
+                );
+            }
+        }
+        OP_RLV2_GAME_SETTLE => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2_settle::game_settle(state, package, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 gameSettle failed"
                 );
             }
         }
@@ -21722,6 +21798,18 @@ impl PlayerWorker {
         match self.player.take_delta_json() {
             Some(json) => delta_part(&json).unwrap_or_else(|| {
                 tracing::warn!("unexpected delta shape; falling back to empty delta");
+                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+            }),
+            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
+        }
+    }
+
+    /// 同 `take_delta_part`，但把 forced 路径一起强制下发（即使是未标脏的整节）。
+    /// 官方 gameSettle 响应必须带 current 全量与 outer.<theme> 五节。
+    fn take_delta_part_with_forced(&mut self, forced: &[&[&str]]) -> String {
+        match self.player.take_delta_json_with_forced(forced) {
+            Some(json) => delta_part(&json).unwrap_or_else(|| {
+                tracing::warn!("unexpected forced delta shape; falling back to empty delta");
                 String::from_utf8_lossy(EMPTY_DELTA).into_owned()
             }),
             None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),

@@ -5548,6 +5548,22 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2GameSettle => {
+            let Ok(_request) =
+                dtnext_contract::request::RoguelikeTopicGameSettleRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2GameSettle {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2BattleFinish => {
             let Ok(request) = dtnext_contract::request::RoguelikeFinishBattleRequest::parse(&body)
             else {

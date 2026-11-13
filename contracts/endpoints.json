@@ -15392,6 +15392,44 @@
           }
         ]
       }
+    },
+    {
+      "service": "rlv2/gameSettle",
+      "path": "/rlv2/gameSettle",
+      "method": "POST",
+      "request": "RoguelikeTopicGameSettleRequest",
+      "response": "RoguelikeTopicGameSettleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "rlv2-game-settle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "game",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "outer",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
     }
   ]
 }
