@@ -5,6 +5,7 @@
 > 证据分级：A=抓包/内容包直接可复现；B=参考实现或反编译类；C=推断/未验证。
 > 数据文件：`tmp/rlv2/shop-goods.json`（本报告所有表格的机器可读版本）。
 > **实施状态（第一百八十七切片，2026-11-13）**：§3.3/§3.4 的价格与折扣口径已落地（`priceCount=ceil(origCost×ratio)`、半价店按主题、r2 每件 rd、`_retainDiscount` 与实付分离、r4 `recycleGoods` 与 `bank.withdrawLimit=20`），122 份快照离线复算 r3/r4 零违例、探针 `tmp/s188/probe.mjs` 224/0。残余 WEAK：r4 goods 数量（抓包 9/10 且含 FRAGMENT）、recycle 售价无包内来源、r1/r5/r6 无抓包。
+> **实施状态（第一百八十八切片，2026-11-13）**：§2/§4 的消费侧已落地——`/rlv2/buyGoods`（多件 select、整体校验后统一扣费发货、招募券前插 RECRUIT）与 `/rlv2/leaveShop`（清 BATTLE_SHOP，本层末列推进下一层）在 `crates/dtnext-rules/src/rlv2_shop.rs`，WAL op=231/232，探针 `tmp/s189/probe.mjs` 114/0。残余：refreshShop/shopAction/shopBattleStart/bank*/confirmTraderReturn 未实现。
 
 ## 0. 结论摘要
 

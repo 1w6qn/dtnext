@@ -1818,6 +1818,30 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > 第三条：**zlib 压缩不是必须的，inflate 兼容才是**。rules 依赖里没有 flate2，用 zlib stored block（0x78 0x01 + BTYPE=00 + adler32）客户端同样能 inflate；体积偏大是已知 WEAK，先不为此加依赖。
 >
+> **第一百八十八切片（rlv2 商店消费：校验与扣费必须整体前置，退出商店是层推进的另一个入口）**
+>
+> 第一百八十八切片把商店从「只生成」推到「能买能走」，两条口径都是抓包定的：buyGoods 的 select 是**一次请求可买多件**的列表，官方对未知/重复/售罄组合直接静默 no-op，本仓选择 fail-closed（400 且零变更）——差异记 WEAK，因为「扣一半再失败」是玩家不可接受的。
+>
+> 第二条：**leaveShop 不是「关页面」，是层推进的第二个入口**。本层最后一列离开商店要生成下一层（r3 先 PREDICT、r2 先 DICE），与 selectChoice 的 LEAVE 共用同一段「本层最大 x 列」判据；把它写成「清 pending 回 WAIT_MOVE」会让玩家在层末原地打转。
+>
+> 第三条：**多件扣费要么全成要么全不成**。实现先按 select 逐件校验（存在/未售罄/未买过）再统一扣 gold、再统一发货；任何一步失败都在改档之前返回。
+
+> **第一百八十九切片（rlv2 战斗奖励：isPerfect 是 damage==0，不是 completeState==3）**
+>
+> 旧判据 `BattleOutcome::perfect()` 用 `complete_state==3` 当「完美战」，23 份 r4 raw 对拍把它推翻了：`08-25` 是 completeState=2 但 damage=0 且官方 isPerfect=1，`08-47` 是 completeState=2 且 damage=2 时 isPerfect=0；duel 两场 completeState=3、miss=12、damage=0 也是 isPerfect=1。**isPerfect 与 conPerfectBattle 都按「本场目标生命未损失」判**，completeState 只表示漏怪。
+>
+> 第二条：**奖励生成必须是纯函数**。组数/类别/金币/关卡 exp 全部由 `seed(now, theme, "battle_reward")` 派生，WAL 只记 `leftHp` 这类原始输入，重放重跑同一函数——否则 live 与重放会生成不同奖励组，kill -9 后玩家会看到奖励「变脸」。
+>
+> 第三条：**没采集的字段不要假装算出来**。`earn.shield` 用 `min(damage, shield_before)` 近似（战报无 shield 字段，官方样本里 -1/-3 无法解释），宁可标 WEAK 也不编一个「看起来对」的公式。
+
+> **第一百九十切片（rlv2 骰子：组来源是数据驱动，SanMax=0 的 null 档是第一轮 5 条 FAIL 的坑）**
+>
+> 骰子不是随机数，是**三层查表**：面数读 `Dice.DiceFaceCount`（内容包为空时回退 6）、档位组按组内 `DicePointMax` 升序取第一个 `roll<=max`、组来源由场景决定（灯火按 `SanRanges` 找最小 `SanMax>=san` 的档、CHALLENGE 固定 +18、秘匣 g9、WISH 查 `DiceChoices`、REROLL 沿用旧组）。
+>
+> 第一版在灯火档上错 5 条断言：内容包里 `SanMax:0` 的档写成 `null`，按「null 跳过」处理会让低 san 落进错误档；正确口径是 **null 当 0**，它才是第一档的边界。
+>
+> 第二条：**重投次数是 run 级私有账本**。`rerollCount` 由 `isSancheck && outbuff_36 && !player.diceRerollUsed` 决定，createGame 初始 = 1 + `display_dice_point`；把它当「每场重置」会让玩家白嫖重投，写进 player 又会被客户端看到不该看到的字段——所以放 `dnExt.rlv2.run`。
+
 > **第一百八十三切片（rlv2 迷雾：公开面与真值必须分离，揭示可回退）**
 >
 > 迷雾不是「少发几个字段」，而是**两套地图**：客户端看到的 `type=256(UNKNOWN)+visibility` 只是渲染提示（2=战斗位、1=普通位），真实 `type/stage` 存在服务端私有 `dnExt.rlv2.truth`。把真值写进 wire 等于免费开图；把 masked 节点当普通节点又会让客户端点不动。第一版在旧档（无 truth）上试图「猜」真实类型，结论是**宁可直接 400「迷雾节点缺少关卡信息」也不猜**——猜错会开出错误的关卡，比报错难查得多。

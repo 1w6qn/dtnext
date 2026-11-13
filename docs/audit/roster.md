@@ -1,4 +1,4 @@
-# 已实现路由清单（315 条，按家族分组；全部已审计）
+# 已实现路由清单（329 条，按家族分组；全部已审计）
 
 来源：contracts/endpoints.json 中 state=implemented 的条目。
 
@@ -347,7 +347,7 @@
 - /retro/getRetroTrailReward
 - /retro/unlockRetroBlock
 
-## rlv2 (17) — 已审：3 OK / 14 WEAK（见 [rlv2.md](rlv2.md)）
+## rlv2 (19) — 已审：3 OK / 16 WEAK（见 [rlv2.md](rlv2.md)）
 
 - /rlv2/createGame
 - /rlv2/chooseInitialRelic
@@ -366,6 +366,8 @@
 - /rlv2/closeRecruitTicket
 - /rlv2/diceChoice
 - /rlv2/gameSettle
+- /rlv2/buyGoods
+- /rlv2/leaveShop
 
 ## recalRune (3)
 

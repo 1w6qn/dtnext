@@ -1,8 +1,8 @@
-# 已实现路由语义对齐审计（318 条，已全部审计）
+# 已实现路由语义对齐审计（331 条，已全部审计）
 
 ## 目的
 
-把仓库里**已经实现**的全部路由（318 条，见 [roster.md](roster.md)；已全部审计：320 行判定，含跨模块重复判定）逐族核对语义，找出
+把仓库里**已经实现**的全部路由（331 条，见 [roster.md](roster.md)；已全部审计：333 行判定，含跨模块重复判定）逐族核对语义，找出
 「与官服行为不一致 / 参考实现简化后照抄 / 数值或条件和游戏数据不符」的地方，产出可执行的修复清单。
 
 ## 判据优先级（重要）
@@ -54,12 +54,12 @@
 | storyreview | [storyreview.md](storyreview.md) | 5 | 2/3/0/0/0 |
 | charBuild | [charbuild.md](charbuild.md) | 24 | 19/5/0/0/0 |
 | misc | [misc.md](misc.md) | 4 | 2/2/0/0/0 |
-| rlv2 | [rlv2.md](rlv2.md) | 17 | 3/14/0/0/0 |
+| rlv2 | [rlv2.md](rlv2.md) | 19 | 3/16/0/0/0 |
 | retro | [gapaudit.md](gapaudit.md) | 3 | 1/2/0/0/0 |
 | char | [gapaudit.md](gapaudit.md) | 1 | 1/0/0/0/0 |
-| **合计** | — | **329** | **201/114/1/0/13** |
+| **合计** | — | **331** | **201/116/1/0/13** |
 
-按路径去重覆盖 implemented 327 条：`/rlv2` 17 条（开局链 4 条 + `finishEvent` + `confirmPredict` + `moveAndBattleStart` + `battleFinish` + `chooseBattleReward` + `finishBattleReward` + `moveTo` + `selectChoice` + `activeRecruitTicket`/`recruitChar`/`closeRecruitTicket` + `diceChoice` + `gameSettle`）与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四/一百七十五/一百七十六/一百七十七/一百七十八切片补审，无未覆盖路由。
+按路径去重覆盖 implemented 329 条：`/rlv2` 19 条（开局链 4 条 + `finishEvent` + `confirmPredict` + `moveAndBattleStart` + `battleFinish` + `chooseBattleReward` + `finishBattleReward` + `moveTo` + `selectChoice` + `activeRecruitTicket`/`recruitChar`/`closeRecruitTicket` + `diceChoice` + `gameSettle` + `buyGoods` + `leaveShop`）与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四/一百七十五/一百七十六/一百七十七/一百七十八切片补审，无未覆盖路由。
 
 跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
 
