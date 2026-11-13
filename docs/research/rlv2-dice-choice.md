@@ -1,7 +1,10 @@
 # rlv2 diceChoice 取证：wire、pending 形状、choice 语义与内容包映射
 
 > 范围：明日方舟 2.7.71 客户端 + 官方抓包（`D:/develop/DoctorateTs/reference/tmp`）+ 内容包 `roguelike_topic_table`（导出 JSON 与项目内 `.fbo` 同源）。
-> 本文件只调研 `/rlv2/diceChoice`，不新增/修改产品代码。证据等级：**A**=客户端反编译类或内容包字段直读；**B**=官方抓包直接观测或与内容包规则 100% 对拍；**C**=参考实现/推断/未验证。
+> 本文件只调研 `/rlv2/diceChoice`，不新增/修改产品代码。
+
+> **实施状态（第一百八十六切片，提交 36a44e3）**：S 阶段已落地——新增 `POST /rlv2/diceChoice`（LEAVE/REROLL），LEAVE 应用 mutation/reward 并按事件 index 移除头部 DICE，REROLL 扣 `module.dice.count`、按 `DicePointMax` 档位重投、`rerollCount-1`，面数读 `Dice.DiceFaceCount`，种子 `seed(now,theme,"dice-reroll|index|history_len|group")`；WAL op=229，契约 326 endpoints/322 covered，探针 `tmp/s187/probe.mjs` 109/0。未落地（M 阶段）：`dice_event_content` 生成器仍占位（全事件随机/固定 6 面/不选组）、REROLL 不重生成 mutation/reward/virtue、组特异效果（group9 金币/group5 商店/VIRTUE）。
+证据等级：**A**=客户端反编译类或内容包字段直读；**B**=官方抓包直接观测或与内容包规则 100% 对拍；**C**=参考实现/推断/未验证。
 
 ## 0. 结论速览
 
