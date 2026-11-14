@@ -1273,6 +1273,12 @@ pub const OP_RLV2_BANK_PUT: u16 = 236;
 pub const OP_RLV2_BANK_WITHDRAW: u16 = 237;
 /// /rlv2/confirmTraderReturn（payload 空；消费已持久化 status.traderReturn）。
 pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 238;
+/// /rlv2/chooseInitialExploreTool（payload {select}；消费已持久化 GAME_INIT_EXPLORE_TOOL pending）。
+pub const OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL: u16 = 248;
+/// /rlv2/setPinned（payload {id}；幂等写顶层 rlv2.pinned）。
+pub const OP_RLV2_SET_PINNED: u16 = 249;
+/// /rlv2/nodeMission/giveUp（payload 空；nodeMission.state=3 + WAIT_MOVE）。
+pub const OP_RLV2_NODE_MISSION_GIVE_UP: u16 = 250;
 
 /// /rlv2/battlePass/getReward（payload {theme,rewards}；重放同参数，发放时间戳取 record.ts）。
 pub const OP_RLV2_BP_GET_REWARD: u16 = 246;

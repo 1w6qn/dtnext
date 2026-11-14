@@ -5384,6 +5384,54 @@ async fn handle(
                 .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2ChooseInitialExploreTool => {
+            let Some(req) =
+                dtnext_contract::request::RoguelikeSelectInitialExploreToolRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out =
+                send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ChooseInitialExploreTool {
+                    uid: uid_for_shard,
+                    now,
+                    select: req.select,
+                    reply,
+                })
+                .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2SetPinned => {
+            let Some(req) = dtnext_contract::request::RoguelikePinTopicRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2SetPinned {
+                uid: uid_for_shard,
+                now,
+                id: req.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2NodeMissionGiveUp => {
+            if dtnext_contract::request::RoguelikeGiveUpNodeMissionRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2NodeMissionGiveUp {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2GiveUpGame => {
             if dtnext_contract::request::RoguelikeTopicGiveUpGameRequest::parse(&body).is_err() {
                 return Ok(bad_request());

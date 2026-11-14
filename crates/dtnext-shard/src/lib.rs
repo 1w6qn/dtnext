@@ -135,6 +135,7 @@ use persist::{
     OP_RLV2_USE_TOTEM,
     OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_NODE_MISSION_CLOSE_TIP, OP_RLV2_NODE_MISSION_CONFIRM,
     OP_RLV2_GET_TICKET_ASSIST_LIST,
+    OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, OP_RLV2_SET_PINNED, OP_RLV2_NODE_MISSION_GIVE_UP,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2009,6 +2010,26 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         select: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/chooseInitialExploreTool（WAL op=248）。
+    Rlv2ChooseInitialExploreTool {
+        uid: String,
+        now: i64,
+        select: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/setPinned（WAL op=249）。
+    Rlv2SetPinned {
+        uid: String,
+        now: i64,
+        id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/nodeMission/giveUp（WAL op=250）。
+    Rlv2NodeMissionGiveUp {
+        uid: String,
+        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// /rlv2/giveUpGame（WAL op=217；无对局时不写 WAL）。
@@ -4761,6 +4782,28 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.rlv2_choose_initial_recruit_set(&uid, now, &select);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ChooseInitialExploreTool {
+                uid,
+                now,
+                select,
+                reply,
+            } => {
+                let out = worker.rlv2_choose_initial_explore_tool(&uid, now, &select);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2SetPinned {
+                uid,
+                now,
+                id,
+                reply,
+            } => {
+                let out = worker.rlv2_set_pinned(&uid, now, &id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2NodeMissionGiveUp { uid, now, reply } => {
+                let out = worker.rlv2_node_mission_give_up(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Rlv2GiveUpGame { uid, now, reply } => {
@@ -12325,6 +12368,71 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 切片 198：/rlv2/chooseInitialExploreTool（消费 GAME_INIT_EXPLORE_TOOL pending）。
+    fn rlv2_choose_initial_explore_tool(&mut self, uid: &str, now: i64, select: &str) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::choose_initial_explore_tool(&mut player.player, now, select)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, &payload);
+        }
+        tracing::info!(select, changed, "rlv2 chooseInitialExploreTool");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_choose_initial_explore_tool_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 切片 198：/rlv2/setPinned（写顶层 rlv2.pinned；无 current 依赖）。
+    fn rlv2_set_pinned(&mut self, uid: &str, now: i64, id: &str) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::set_pinned(&mut player.player, &package, id)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_SET_PINNED, &payload);
+        }
+        tracing::info!(id, changed, "rlv2 setPinned");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_set_pinned_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 切片 198：/rlv2/nodeMission/giveUp（nodeMission.state=3 + WAIT_MOVE）。
+    fn rlv2_node_mission_give_up(&mut self, uid: &str, now: i64) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::give_up_node_mission(&mut player.player)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            self.log_record(now, uid, OP_RLV2_NODE_MISSION_GIVE_UP, &[]);
+        }
+        tracing::info!(changed, "rlv2 nodeMission giveUp");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_node_mission_give_up_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #172 / 切片 186：/rlv2/giveUpGame（阶段 2 写 current.record.brief + GAME_SETTLE pending；
     /// 无对局回 result="ok" 且不写 WAL/不写状态）。
     fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -13734,6 +13842,55 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 chooseInitialRecruitSet failed"
+                );
+            }
+        }
+        OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let select = payload
+                .get("select")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::choose_initial_explore_tool(state, record.ts, select)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 chooseInitialExploreTool failed"
+                );
+            }
+        }
+        OP_RLV2_SET_PINNED => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let id = payload
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::set_pinned(state, package, id) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 setPinned failed"
+                );
+            }
+        }
+        OP_RLV2_NODE_MISSION_GIVE_UP => {
+            if let Err(err) = dtnext_rules::rlv2::give_up_node_mission(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 nodeMission giveUp failed"
                 );
             }
         }
