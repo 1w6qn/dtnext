@@ -15502,6 +15502,196 @@
         ]
       },
       "surface": "generic"
+    },
+    {
+      "service": "rlv2/refreshShop",
+      "path": "/rlv2/refreshShop",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeShopRefreshResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-refresh-shop",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/shopAction",
+      "path": "/rlv2/shopAction",
+      "method": "POST",
+      "request": "RoguelikeShopActionRequest",
+      "response": "RoguelikeShopActionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "buy",
+            "wire": [
+              "buy"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "recycle",
+            "wire": [
+              "recycle"
+            ],
+            "ty": "string-list",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "leave",
+            "wire": [
+              "leave"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-shop-action",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/shopBattleStart",
+      "path": "/rlv2/shopBattleStart",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeShopBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-shop-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/bankPut",
+      "path": "/rlv2/bankPut",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeBankPutResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-bank-put",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/bankWithdraw",
+      "path": "/rlv2/bankWithdraw",
+      "method": "POST",
+      "request": "RoguelikeBankWithdrawRequest",
+      "response": "RoguelikeBankWithdrawResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-bank-withdraw",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/confirmTraderReturn",
+      "path": "/rlv2/confirmTraderReturn",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeTraderReturnResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "reference",
+      "type_source": "internal",
+      "handler": "rlv2-confirm-trader-return",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
     }
   ]
 }

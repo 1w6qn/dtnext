@@ -695,3 +695,845 @@ fn dice_event_content(pkg: &Package, theme: &str, now: i64, event_seq: i64) -> V
         }
     })
 }
+
+// ---------------------------------------------------------------------------
+// 切片 191：/rlv2/refreshShop、/rlv2/shopAction、/rlv2/shopBattleStart、
+// /rlv2/bankPut、/rlv2/bankWithdraw、/rlv2/confirmTraderReturn。
+//
+// 抓包口径（docs/research/rlv2-recruit-dice-shop.md §2 / tmp/s192 证据）：
+// - refreshShop：r2 扣 1 个 module.dice.count、refreshCnt 1→0、货架不变但前插
+//   DICE(rogue_2_dicegroup_5)；diceChoice LEAVE 的同一请求里直接换货。
+//   其它主题直接换货、不扣费、无 DICE；refreshCnt 归 0。
+// - shopAction 是官方真实路由（{buy,recycle,leave}），buy/leave 与 buyGoods/leaveShop
+//   共用实现；recycle 按抓包卖 module.fragment 里的思绪（gold += value、
+//   totalWeight -= weight、货架 recycleGoods 删同名）。
+// - shopBattleStart：前插 BATTLE(state 0 + addExcludeList=当前货架 itemId)。
+// - bankPut：扣 1 gold、current/totalPut/record/show/status.bankPut 更新，按
+//   details.<theme>.bankRewards 门槛解锁 reward（UNLOCK_ITEM 发对应内容包物品）。
+// - bankWithdraw：r2 withdrawMethod=exchange 1:1（cost 后置=withdraw，按抓包）；
+//   其它主题沿用参考实现费率（第 n 次 n 点、单次上限 7，余额不足截断）。
+// - confirmTraderReturn：只消费 player.status.traderReturn（leaveShop 不生成，
+//   全抓包 0 命中，生成侧 WEAK），逐件 grant 后清空并回 WAIT_MOVE。
+// ---------------------------------------------------------------------------
+
+/// r2 商店刷新骰的规则组（与 rlv2.rs 同值；dicegroup_5 只有 9/10/11 三个事件）。
+const SHOP_REFRESH_DICE_GROUP: &str = "rogue_2_dicegroup_5";
+/// dnExt 序号：[rlv2,shopRefreshSeq]，仅非 r2 直接换货使用；随快照/WAL 持久化。
+const SHOP_REFRESH_SEQ: &[&str] = &["rlv2", "shopRefreshSeq"];
+
+/// /rlv2/refreshShop：刷新当前 BATTLE_SHOP 货架。
+pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if is_idle(&player) {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = shop_event_position(&pending) else {
+        return Err(RuleError::bad_request("当前不在商店"));
+    };
+    let refresh_cnt = pending[pos]
+        .get("content")
+        .and_then(|content| content.get("battleShop"))
+        .and_then(|shop| shop.get("refreshCnt"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if refresh_cnt <= 0 {
+        // 抓包没有二次刷新的样本；官方对无效操作多为静默 no-op，这里按 no-op 处理。
+        return Ok(false);
+    }
+    if theme_number(&theme) == 2 {
+        // r2：先扣骰子并推出 DICE，货架在 diceChoice LEAVE 时换（官方两段式）。
+        let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
+        let dice_count = module
+            .get("dice")
+            .and_then(|dice| dice.get("count"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if dice_count <= 0 {
+            return Ok(false);
+        }
+        if let Some(dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
+            dice.insert("count".into(), json!(dice_count - 1));
+        }
+        if let Some(shop) = pending[pos]
+            .get_mut("content")
+            .and_then(|content| content.get_mut("battleShop"))
+            .and_then(Value::as_object_mut)
+        {
+            shop.insert("refreshCnt".into(), json!(0));
+        }
+        let event_seq = next_event_index(state)?;
+        let content = shop_refresh_dice_content(pkg, &theme, now, event_seq, &current);
+        let mut events: Vec<Value> = Vec::with_capacity(pending.len() + 1);
+        events.push(json!({
+            "index": format!("e_{event_seq}"),
+            "type": "DICE",
+            "content": content,
+        }));
+        events.extend(pending);
+        player["state"] = json!("PENDING");
+        player["pending"] = Value::Array(events);
+        current["player"] = player;
+        current["module"] = module;
+        let player_out = current.get("player").cloned().unwrap_or_else(|| json!({}));
+        let module_out = current.get("module").cloned().unwrap_or_else(|| json!({}));
+        state.set_value(&["rlv2", "current", "player"], player_out)?;
+        state.set_value(&["rlv2", "current", "module"], module_out)?;
+        return Ok(true);
+    }
+    // 其它主题：直接重建货架；bank 的 withdraw/cost 是本次商店访问的动态字段，保留。
+    let Some((zone_key, node)) = cursor_node(&current) else {
+        return Ok(false);
+    };
+    let zone = zone_key.parse::<i64>().unwrap_or(0);
+    let reward_keys = state
+        .get(&["rlv2", "outer", theme.as_str(), "bank", "reward"])
+        .as_ref()
+        .and_then(Value::as_object)
+        .map(|reward| reward.keys().cloned().collect::<Vec<String>>())
+        .unwrap_or_default();
+    let event_index = pending[pos]
+        .get("index")
+        .and_then(Value::as_str)
+        .and_then(|index| index.strip_prefix("e_"))
+        .and_then(|digits| digits.parse::<i64>().ok())
+        .unwrap_or(0);
+    let seq = crate::ext::ext_get_i64(state, SHOP_REFRESH_SEQ).unwrap_or(0);
+    let mut new_shop = crate::rlv2::build_shop_content(
+        &detail,
+        &theme,
+        zone,
+        &node,
+        &reward_keys,
+        now,
+        event_index,
+    );
+    if let (Some(old_bank), Some(new_bank)) = (
+        pending[pos]
+            .get("content")
+            .and_then(|content| content.get("battleShop"))
+            .and_then(|shop| shop.get("bank")),
+        new_shop.get_mut("bank"),
+    ) {
+        for key in ["withdraw", "cost"] {
+            if let Some(value) = old_bank.get(key) {
+                new_bank[key] = value.clone();
+            }
+        }
+    }
+    new_shop["refreshCnt"] = json!(0);
+    new_shop["showRefresh"] = json!(true);
+    pending[pos]["content"]["battleShop"] = new_shop;
+    player["pending"] = Value::Array(pending);
+    current["player"] = player;
+    let player_out = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    state.set_value(&["rlv2", "current", "player"], player_out)?;
+    crate::ext::ext_set_i64(state, SHOP_REFRESH_SEQ, seq.saturating_add(1))?;
+    Ok(true)
+}
+
+/// 官方 /rlv2/shopAction：{buy,recycle,leave} 三选一，复用 buyGoods/recycle/leaveShop。
+pub fn shop_action(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    buy: &[String],
+    recycle: &[String],
+    leave: i64,
+) -> Result<bool, RuleError> {
+    if !buy.is_empty() {
+        return buy_goods(state, pkg, now, buy);
+    }
+    if !recycle.is_empty() {
+        return sell_fragments(state, recycle);
+    }
+    if leave != 0 {
+        return leave_shop(state, pkg, now);
+    }
+    Err(RuleError::bad_request("未指定商店操作"))
+}
+
+struct SellPlan {
+    index: String,
+    value: i64,
+    weight: i64,
+}
+
+/// r4 思绪回收（shopAction.recycle）：按抓包改 module.fragment / property.gold /
+/// shop.recycleGoods，delta 由调用方统一 take_delta_part。
+fn sell_fragments(state: &mut PlayerState, recycle: &[String]) -> Result<bool, RuleError> {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if is_idle(&player) {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = shop_event_position(&pending) else {
+        return Err(RuleError::bad_request("当前不在商店"));
+    };
+    let mut plans: Vec<SellPlan> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in recycle {
+        let index = raw.trim();
+        if index.is_empty() || !seen.insert(index.to_string()) {
+            continue;
+        }
+        let Some(entry) = current
+            .get("module")
+            .and_then(|module| module.get("fragment"))
+            .and_then(|fragment| fragment.get("fragments"))
+            .and_then(|fragments| fragments.get(index))
+        else {
+            return Err(RuleError::bad_request(format!("思绪不存在：{index}")));
+        };
+        if entry
+            .get("used")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Err(RuleError::bad_request(format!("思绪已使用：{index}")));
+        }
+        plans.push(SellPlan {
+            index: index.to_string(),
+            value: entry.get("value").and_then(Value::as_i64).unwrap_or(0),
+            weight: entry.get("weight").and_then(Value::as_i64).unwrap_or(0),
+        });
+    }
+    if plans.is_empty() {
+        return Err(RuleError::bad_request("未选择任何思绪"));
+    }
+    let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
+    let total_weight: i64 = plans.iter().map(|plan| plan.weight).sum();
+    let total_gold: i64 = plans.iter().map(|plan| plan.value).sum();
+    if let Some(fragment) = module.get_mut("fragment").and_then(Value::as_object_mut) {
+        if let Some(fragments) = fragment
+            .get_mut("fragments")
+            .and_then(Value::as_object_mut)
+        {
+            for plan in &plans {
+                fragments.remove(&plan.index);
+            }
+        }
+        let weight = fragment
+            .get("totalWeight")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        fragment.insert(
+            "totalWeight".into(),
+            json!(weight.saturating_sub(total_weight).max(0)),
+        );
+    }
+    add_property_i64(&mut player, "gold", total_gold);
+    let mut pending = pending;
+    if let Some(goods) = pending[pos]
+        .get_mut("content")
+        .and_then(|content| content.get_mut("battleShop"))
+        .and_then(|shop| shop.get_mut("recycleGoods"))
+        .and_then(Value::as_array_mut)
+    {
+        goods.retain(|good| {
+            let index = good.get("index").and_then(Value::as_str).unwrap_or("");
+            !plans.iter().any(|plan| plan.index == index)
+        });
+    }
+    player["pending"] = Value::Array(pending);
+    current["player"] = player;
+    current["module"] = module;
+    let player_out = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    let module_out = current.get("module").cloned().unwrap_or_else(|| json!({}));
+    state.set_value(&["rlv2", "current", "player"], player_out)?;
+    state.set_value(&["rlv2", "current", "module"], module_out)?;
+    Ok(true)
+}
+
+/// /rlv2/shopBattleStart：前插 BATTLE 事件（state 0，addExcludeList=当前货架）。
+pub fn shop_battle_start(
+    state: &mut PlayerState,
+    _pkg: &Package,
+    _now: i64,
+) -> Result<bool, RuleError> {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if is_idle(&player) {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = shop_event_position(&pending) else {
+        return Err(RuleError::bad_request("当前不在商店"));
+    };
+    if pending.iter().any(|event| {
+        event.get("type").and_then(Value::as_str) == Some("BATTLE")
+    }) {
+        return Ok(false);
+    }
+    let exclude: Vec<String> = pending[pos]
+        .get("content")
+        .and_then(|content| content.get("battleShop"))
+        .and_then(|shop| shop.get("goods"))
+        .and_then(Value::as_array)
+        .map(|goods| {
+            goods
+                .iter()
+                .filter_map(|good| good.get("itemId").and_then(Value::as_str))
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let event_seq = next_event_index(state)?;
+    pending.insert(
+        0,
+        json!({
+            "index": format!("e_{event_seq}"),
+            "type": "BATTLE",
+            "content": { "battle": { "state": 0, "addExcludeList": exclude } },
+        }),
+    );
+    player["state"] = json!("PENDING");
+    player["pending"] = Value::Array(pending);
+    current["player"] = player;
+    let player_out = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    state.set_value(&["rlv2", "current", "player"], player_out)?;
+    Ok(true)
+}
+
+/// /rlv2/bankPut：每次投 1 gold，按 details.<theme>.bankRewards 解锁档位。
+pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if is_idle(&player) {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let Some(mut bank) = state.get(&["rlv2", "outer", theme.as_str(), "bank"]) else {
+        return Ok(false);
+    };
+    if !bank.is_object() {
+        return Ok(false);
+    }
+    let gold = player
+        .get("property")
+        .and_then(|property| property.get("gold"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if gold < 1 {
+        return Ok(false);
+    }
+    add_property_i64(&mut player, "gold", -1);
+    let current_put = bank.get("current").and_then(Value::as_i64).unwrap_or(0);
+    let total_put = bank
+        .get("totalPut")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .saturating_add(1);
+    let record = bank
+        .get("record")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(current_put.saturating_add(1));
+    bank["current"] = json!(current_put.saturating_add(1));
+    bank["totalPut"] = json!(total_put);
+    bank["record"] = json!(record);
+    bank["show"] = json!(true);
+    if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
+        let puts = status.get("bankPut").and_then(Value::as_i64).unwrap_or(0);
+        status.insert("bankPut".into(), json!(puts.saturating_add(1)));
+    } else {
+        player["status"] = json!({ "bankPut": 1 });
+    }
+    let inventory_before = current.get("inventory").cloned();
+    let module_before = current.get("module").cloned();
+    let mut tickets: Vec<String> = Vec::new();
+    if let Some(rows) = detail.list("BankRewards") {
+        let mut unlocked: Vec<(String, i64, String, String)> = Vec::new();
+        for i in 0..rows.len() {
+            let Some(row) = rows.table(i) else { continue };
+            let (Some(reward_id), Some(threshold)) = (
+                row.str("RewardId").or_else(|| row.str("rewardId")),
+                row.i64("UnlockGoldCnt").or_else(|| row.i64("unlockGoldCnt")),
+            ) else {
+                continue;
+            };
+            // 2.7.71 内容包里 RewardType 是 FBS 数字枚举（1 UNLOCK_ITEM / 2 ADD_SHOP_POS /
+            // 3 UNLOCK_WITHDRAW / 4 UNLOCK_SHOP_BATTLE），参考实现的字符串来自 Excel 层；
+            // 两种形态都接受，避免真实包只写 reward 不发货。
+            let reward_type = row
+                .str("RewardType")
+                .or_else(|| row.str("rewardType"))
+                .map(str::to_string)
+                .or_else(|| {
+                    row.i64("RewardType").map(|code| {
+                        match code {
+                            1 => "UNLOCK_ITEM",
+                            2 => "ADD_SHOP_POS",
+                            3 => "UNLOCK_WITHDRAW",
+                            4 => "UNLOCK_SHOP_BATTLE",
+                            _ => "",
+                        }
+                        .to_string()
+                    })
+                })
+                .unwrap_or_default();
+            let desc = row
+                .str("Desc")
+                .or_else(|| row.str("desc"))
+                .unwrap_or("");
+            unlocked.push((reward_id.to_string(), threshold, reward_type.to_string(), desc.to_string()));
+        }
+        unlocked.sort_by_key(|(_, threshold, _, _)| *threshold);
+        if !bank.get("reward").map(Value::is_object).unwrap_or(false) {
+            bank["reward"] = json!({});
+        }
+        for (reward_id, threshold, reward_type, desc) in unlocked {
+            if total_put < threshold {
+                continue;
+            }
+            if bank
+                .get("reward")
+                .and_then(|reward| reward.get(&reward_id))
+                .is_some()
+            {
+                continue;
+            }
+            bank["reward"][reward_id.as_str()] = json!(1);
+            if reward_type == "UNLOCK_ITEM" {
+                if let Some(item_id) = item_id_from_desc(&detail, &desc) {
+                    grant_shop_item(
+                        pkg,
+                        &detail,
+                        &theme,
+                        &mut current,
+                        &mut player,
+                        &item_id,
+                        1,
+                        now,
+                        &mut tickets,
+                    )?;
+                }
+            }
+        }
+    }
+    state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    if current.get("inventory") != inventory_before.as_ref() {
+        if let Some(inventory) = current.get("inventory").cloned() {
+            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+    }
+    if current.get("module") != module_before.as_ref() {
+        if let Some(module) = current.get("module").cloned() {
+            state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+    }
+    for ticket_index in tickets {
+        let _ = crate::rlv2::active_recruit_ticket(state, pkg, now, &ticket_index);
+    }
+    Ok(true)
+}
+
+/// /rlv2/bankWithdraw：取回存款（r2 exchange 1:1；其它主题 fee_add 阶梯费率）。
+pub fn bank_withdraw(
+    state: &mut PlayerState,
+    pkg: &Package,
+    _now: i64,
+    count: Option<i64>,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if is_idle(&player) {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let Some(mut bank) = state.get(&["rlv2", "outer", theme.as_str(), "bank"]) else {
+        return Ok(false);
+    };
+    if !bank.is_object() {
+        return Ok(false);
+    }
+    let bank_current = bank.get("current").and_then(Value::as_i64).unwrap_or(0);
+    if bank_current <= 0 {
+        return Ok(false);
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = shop_event_position(&pending) else {
+        return Err(RuleError::bad_request("当前不在商店"));
+    };
+    let Some(mut shop_bank) = pending[pos]
+        .get("content")
+        .and_then(|content| content.get("battleShop"))
+        .and_then(|shop| shop.get("bank"))
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    let want = count.unwrap_or(1).max(0).min(bank_current);
+    if want <= 0 {
+        return Ok(false);
+    }
+    let draws_before = shop_bank
+        .get("withdraw")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let draw_limit = shop_bank
+        .get("withdrawLimit")
+        .and_then(Value::as_i64)
+        .filter(|limit| *limit > 0)
+        .unwrap_or(i64::MAX);
+    let theme_no = theme_number(&theme);
+    let bank_limit = detail
+        .table("GameConst")
+        .and_then(|consts| consts.i64("BankDrawLimit"))
+        .unwrap_or(0);
+    let fee_cap = if theme_no == 1 {
+        1
+    } else if bank_limit > 0 {
+        7
+    } else {
+        1
+    };
+    let mut taken = 0i64;
+    let mut spent = 0i64;
+    for k in 0..want {
+        if draws_before.saturating_add(k) >= draw_limit {
+            break;
+        }
+        let fee = if theme_no == 2 {
+            1
+        } else {
+            (draws_before + k + 1).clamp(1, fee_cap)
+        };
+        if bank_current - spent < fee {
+            break;
+        }
+        spent += fee;
+        taken += 1;
+    }
+    if taken <= 0 {
+        return Ok(false);
+    }
+    bank["current"] = json!(bank_current - spent);
+    add_property_i64(&mut player, "gold", taken);
+    let withdraw_after = draws_before.saturating_add(taken);
+    shop_bank["withdraw"] = json!(withdraw_after);
+    shop_bank["cost"] = if theme_no == 2 {
+        json!(withdraw_after)
+    } else {
+        json!(withdraw_after.saturating_add(1).clamp(1, fee_cap))
+    };
+    pending[pos]["content"]["battleShop"]["bank"] = shop_bank;
+    player["pending"] = Value::Array(pending);
+    current["player"] = player;
+    let player_out = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    state.set_value(&["rlv2", "current", "player"], player_out)?;
+    state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
+    Ok(true)
+}
+
+/// /rlv2/confirmTraderReturn：消费 status.traderReturn 并发货，清空后回 WAIT_MOVE。
+pub fn confirm_trader_return(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if is_idle(&player) {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let Some(trader) = player
+        .get("status")
+        .and_then(|status| status.get("traderReturn"))
+        .and_then(Value::as_object)
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    if trader.is_empty() {
+        return Ok(false);
+    }
+    let inventory_before = current.get("inventory").cloned();
+    let module_before = current.get("module").cloned();
+    let mut tickets: Vec<String> = Vec::new();
+    for item in trader.values() {
+        let Some(item_id) = item.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
+        grant_shop_item(
+            pkg,
+            &detail,
+            &theme,
+            &mut current,
+            &mut player,
+            item_id,
+            count,
+            now,
+            &mut tickets,
+        )?;
+    }
+    if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
+        status.remove("traderReturn");
+    }
+    player["state"] = json!("WAIT_MOVE");
+    current["player"] = player;
+    let player_out = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    state.set_value(&["rlv2", "current", "player"], player_out)?;
+    if current.get("inventory") != inventory_before.as_ref() {
+        if let Some(inventory) = current.get("inventory").cloned() {
+            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+    }
+    if current.get("module") != module_before.as_ref() {
+        if let Some(module) = current.get("module").cloned() {
+            state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+    }
+    for ticket_index in tickets {
+        let _ = crate::rlv2::active_recruit_ticket(state, pkg, now, &ticket_index);
+    }
+    Ok(true)
+}
+
+/// 商店刷新骰：从 DiceEvents 里只取 dicegroup_5（max 4/6/12），按档位选事件。
+/// 组内 ShowType 全为 0，无 mutation/virtue；seed 由 (now, event_seq) 派生。
+fn shop_refresh_dice_content(
+    pkg: &Package,
+    theme: &str,
+    now: i64,
+    event_seq: i64,
+    current: &Value,
+) -> Value {
+    let faces = current_dice_faces(pkg, theme, current);
+    let mut rng = SeededRng::new(seed(now, theme, &format!("shop-refresh|{event_seq}")));
+    let roll = 1 + rng_below(&mut rng, faces.max(1) as usize) as i64;
+    let mut best: Option<(i64, String)> = None;
+    let mut fallback: Option<(i64, String)> = None;
+    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+        if let Some(dice) = module.table("Dice") {
+            if let Some(rows) = dice.list("DiceEvents") {
+                for i in 0..rows.len() {
+                    let Some(row) = rows.table(i) else { continue };
+                    let Some(value) = row.table("Value") else { continue };
+                    if value.str("DiceGroupId") != Some(SHOP_REFRESH_DICE_GROUP) {
+                        continue;
+                    }
+                    let Some(event_id) = value.str("DiceEventId") else {
+                        continue;
+                    };
+                    let point_max = value.i64("DicePointMax").unwrap_or(0);
+                    if point_max >= roll
+                        && best
+                            .as_ref()
+                            .map(|(max, _)| point_max < *max)
+                            .unwrap_or(true)
+                    {
+                        best = Some((point_max, event_id.to_string()));
+                    }
+                    if fallback
+                        .as_ref()
+                        .map(|(max, _)| point_max > *max)
+                        .unwrap_or(true)
+                    {
+                        fallback = Some((point_max, event_id.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    let event_id = best
+        .or(fallback)
+        .map(|(_, event_id)| event_id)
+        .unwrap_or_default();
+    json!({
+        "dice": {
+            "result": {
+                "diceRoll": roll,
+                "diceEventId": event_id,
+                "diceRuleGroupId": SHOP_REFRESH_DICE_GROUP,
+            },
+            "rerollCount": 0,
+            "_isSancheck": false,
+            "_done": false,
+            "_history": [],
+        }
+    })
+}
+
+/// module.dice.id → Dice.DiceFaceCount（空 id / 读不到回退 6）。
+fn current_dice_faces(pkg: &Package, theme: &str, current: &Value) -> i64 {
+    let dice_id = current
+        .get("module")
+        .and_then(|module| module.get("dice"))
+        .and_then(|dice| dice.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if dice_id.is_empty() {
+        return 6;
+    }
+    if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
+        if let Some(dice) = module.table("Dice") {
+            if let Some(rows) = dice.list("Dice") {
+                for i in 0..rows.len() {
+                    let Some(row) = rows.table(i) else { continue };
+                    if row.str("Key") != Some(dice_id) {
+                        continue;
+                    }
+                    if let Some(face) = row
+                        .table("Value")
+                        .and_then(|value| value.i64("DiceFaceCount"))
+                    {
+                        if face > 0 {
+                            return face;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    6
+}
+
+/// diceChoice LEAVE 的商店换货钩子（由 rlv2::dice_choice 在同一函数内调用）。
+/// 只改 pending 里 BATTLE_SHOP 的 battleShop；随机性只用已持久化的 DICE event index，
+/// WAL 重放与 live 逐字节一致。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_shop_refresh_dice(
+    _pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    pending: &mut Vec<Value>,
+    current: &Value,
+    now: i64,
+    dice_event_index: &str,
+    reward_keys: &[String],
+) -> Result<bool, RuleError> {
+    let Some(pos) = shop_event_position(pending) else {
+        return Ok(false);
+    };
+    let Some((zone_key, node)) = cursor_node(current) else {
+        return Ok(false);
+    };
+    let zone = zone_key.parse::<i64>().unwrap_or(0);
+    let event_index = dice_event_index
+        .strip_prefix("e_")
+        .and_then(|digits| digits.parse::<i64>().ok())
+        .unwrap_or(0);
+    let mut new_shop = crate::rlv2::build_shop_content(
+        detail,
+        theme,
+        zone,
+        &node,
+        reward_keys,
+        now,
+        event_index,
+    );
+    let old_bank = pending[pos]
+        .get("content")
+        .and_then(|content| content.get("battleShop"))
+        .and_then(|shop| shop.get("bank"))
+        .cloned();
+    if let (Some(old_bank), Some(new_bank)) = (old_bank, new_shop.get_mut("bank")) {
+        for key in ["withdraw", "cost"] {
+            if let Some(value) = old_bank.get(key) {
+                new_bank[key] = value.clone();
+            }
+        }
+    }
+    // 换货后本次刷新的次数已用尽；抓包换货前后 refreshCnt 均为 0。
+    new_shop["refreshCnt"] = json!(0);
+    new_shop["showRefresh"] = json!(true);
+    pending[pos]["content"]["battleShop"] = new_shop;
+    Ok(true)
+}
+
+/// 从 bankRewards.desc 的【名称】找内容包 Items 的 Key（UNLOCK_ITEM 用）。
+fn item_id_from_desc(detail: &Record<'_>, desc: &str) -> Option<String> {
+    let (start, _) = desc.char_indices().find(|(_, ch)| *ch == '【')?;
+    let rest = &desc[start + '【'.len_utf8()..];
+    let (end, _) = rest.char_indices().find(|(_, ch)| *ch == '】')?;
+    let name = &rest[..end];
+    if name.is_empty() {
+        return None;
+    }
+    let rows = detail.list("Items")?;
+    for i in 0..rows.len() {
+        let Some(row) = rows.table(i) else { continue };
+        let Some(key) = row.str("Key") else { continue };
+        let Some(value) = row.table("Value") else { continue };
+        if value.str("Name") == Some(name) || value.str("name") == Some(name) {
+            return Some(key.to_string());
+        }
+    }
+    None
+}
+
+fn theme_number(theme: &str) -> i64 {
+    theme
+        .strip_prefix("rogue_")
+        .and_then(|rest| rest.parse::<i64>().ok())
+        .unwrap_or(0)
+}

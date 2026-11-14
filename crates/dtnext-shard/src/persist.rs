@@ -1257,4 +1257,17 @@ pub const OP_RLV2_BUY_GOODS: u16 = 231;
 /// /rlv2/leaveShop（payload 空；重放用 record.ts 复算进层地图与入口事件）。
 pub const OP_RLV2_LEAVE_SHOP: u16 = 232;
 
+/// /rlv2/refreshShop（payload 空；重放用 record.ts 复算 r2 骰子/货架）。
+pub const OP_RLV2_REFRESH_SHOP: u16 = 233;
+/// /rlv2/shopAction（payload {buy,recycle,leave}；官方聚合路由，重放与 buy/leave 同源）。
+pub const OP_RLV2_SHOP_ACTION: u16 = 234;
+/// /rlv2/shopBattleStart（payload 空；addExcludeList 来自已持久化货架）。
+pub const OP_RLV2_SHOP_BATTLE_START: u16 = 235;
+/// /rlv2/bankPut（payload 空；投入与解锁档位均为确定性计算）。
+pub const OP_RLV2_BANK_PUT: u16 = 236;
+/// /rlv2/bankWithdraw（payload {count}；重放复算取款与费率）。
+pub const OP_RLV2_BANK_WITHDRAW: u16 = 237;
+/// /rlv2/confirmTraderReturn（payload 空；消费已持久化 status.traderReturn）。
+pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 238;
+
 

@@ -1510,7 +1510,7 @@ fn roll_choice_rewards(
 /// WEAK：id/withdrawMethod/refreshMethod/折扣触发均无内容包来源（§3），这里按抓包
 /// 规律投影：普通层 zone_<layer>_shop、attach 商店 default_shop（半价）、
 /// 1 券 + 1 战术道具 + 分层藏品，bank 档位决定 bank/canBattle/showRefresh。
-fn build_shop_content(
+pub(crate) fn build_shop_content(
     detail: &Record<'_>,
     theme: &str,
     zone: i64,
@@ -1648,7 +1648,10 @@ fn build_shop_content(
     let open = has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3");
     let can_withdraw = open && has("bank_reward_1");
     let can_battle = has("bank_reward_2");
-    let refresh_cnt = if has("bank_reward_5") { 1 } else { 0 };
+    // refreshCnt（抓包 r2/r3/r4）：绝大多数首次进店即为 1，刷新后归 0；
+    // 旧口径 has("bank_reward_5") 与抓包不符（未解锁 reward_5 也是 1）。
+    // r1 无抓包，沿用默认 1 并标 WEAK（切片 191 经 Lead 批准）。
+    let refresh_cnt = 1;
     let withdraw_method = if theme_no == 2 {
         "exchange"
     } else {
@@ -4243,6 +4246,12 @@ pub fn dice_choice(
     let Some(old_result) = dice.get("result").cloned() else {
         return Err(RuleError::bad_request("骰子结果缺失"));
     };
+    // 商店刷新骰（rogue_2_dicegroup_5）的 LEAVE 要在同一请求内直接换货；
+    // 记录该组 id，供下方换货钩子判定（组只来自本局已持久化的 DICE result）。
+    let refresh_dice_group = old_result
+        .get("diceRuleGroupId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     match choice {
         "LEAVE" => {
             let inventory_before = current.get("inventory").cloned();
@@ -4300,6 +4309,26 @@ pub fn dice_choice(
                     && event.get("type").and_then(Value::as_str) == Some("DICE")
             }) {
                 pending.remove(pos);
+            }
+            // 切片 191：商店刷新骰 LEAVE 直接换货。钩子必须在本函数内（worker/WAL
+            // 重放同一路径），且只用已持久化的 DICE event index 派生随机性。
+            if refresh_dice_group.as_deref() == Some(RLV2_SHOP_REFRESH_DICE_GROUP) {
+                let reward_keys = state
+                    .get(&["rlv2", "outer", theme.as_str(), "bank", "reward"])
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .map(|reward| reward.keys().cloned().collect::<Vec<String>>())
+                    .unwrap_or_default();
+                crate::rlv2_shop::apply_shop_refresh_dice(
+                    pkg,
+                    &theme,
+                    &detail,
+                    &mut pending,
+                    &current,
+                    now,
+                    &event_index,
+                    &reward_keys,
+                )?;
             }
             let next_state = if pending.is_empty() {
                 "WAIT_MOVE"
@@ -4485,6 +4514,8 @@ const DICE_SHOW_VIRTUE: i64 = 2;
 const DICE_CLASS_VERYBAD: i64 = 0;
 /// 「自我审视」outbuff：进入新区域灯火检定每场一次的重掷能力。
 const DICE_REROLL_BUFF: &str = "rogue_2_outbuff_36";
+/// r2 商店刷新骰的规则组（refreshShop 生成、diceChoice LEAVE 换货）。
+const RLV2_SHOP_REFRESH_DICE_GROUP: &str = "rogue_2_dicegroup_5";
 
 /// 灯火档：SanRanges 里最小 SanMax >= 当前 san（抓包 san=100→g1、65→g2、0→g4）。
 fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<String> {
