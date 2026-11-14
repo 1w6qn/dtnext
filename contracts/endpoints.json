@@ -15776,6 +15776,58 @@
         ]
       },
       "surface": "generic"
+    },
+    {
+      "service": "rlv2/battlePass/getReward",
+      "path": "/rlv2/battlePass/getReward",
+      "method": "POST",
+      "request": "RoguelikeBattlePassGetRewardRequest",
+      "response": "RoguelikeBattlePassGetRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "theme",
+            "wire": [
+              "theme"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "rewards",
+            "wire": [
+              "rewards"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-battle-pass-get-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
     }
   ]
 }

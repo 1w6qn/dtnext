@@ -464,6 +464,8 @@ pub enum Handler {
     Rlv2BankWithdraw,
     /// `rlv2-battle-finish`
     Rlv2BattleFinish,
+    /// `rlv2-battle-pass-get-reward`
+    Rlv2BattlePassGetReward,
     /// `rlv2-buy-goods`
     Rlv2BuyGoods,
     /// `rlv2-choose-battle-reward`
@@ -730,7 +732,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 337;
+pub const ENDPOINT_COUNT: usize = 338;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -949,6 +951,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/bankPut", path: "/rlv2/bankPut", method: Method::Post, request: None, response: "RoguelikeBankPutResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BankPut), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/bankWithdraw", path: "/rlv2/bankWithdraw", method: Method::Post, request: Some("RoguelikeBankWithdrawRequest"), response: "RoguelikeBankWithdrawResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BankWithdraw), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/battleFinish", path: "/rlv2/battleFinish", method: Method::Post, request: Some("RoguelikeFinishBattleRequest"), response: "RoguelikeFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/battlePass/getReward", path: "/rlv2/battlePass/getReward", method: Method::Post, request: Some("RoguelikeBattlePassGetRewardRequest"), response: "RoguelikeBattlePassGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BattlePassGetReward), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/buyGoods", path: "/rlv2/buyGoods", method: Method::Post, request: Some("RoguelikeShopBuyGoodsRequest"), response: "RoguelikeShopBuyGoodsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BuyGoods), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/chooseBattleReward", path: "/rlv2/chooseBattleReward", method: Method::Post, request: Some("RoguelikeSelectRewardRequest"), response: "RoguelikeSelectRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseBattleReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/chooseInitialRecruitSet", path: "/rlv2/chooseInitialRecruitSet", method: Method::Post, request: Some("RoguelikeSelectInitialRecruitSetRequest"), response: "RoguelikeSelectInitialRecruitSetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRecruitSet), auth: true, client_surface: true, client_types: false },
@@ -5715,6 +5718,25 @@ pub mod request {
         }
     }
 
+    /// /rlv2/battlePass/getReward 的请求体（RoguelikeBattlePassGetRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeBattlePassGetRewardRequest {
+        pub theme: String,
+        pub rewards: Vec<String>,
+    }
+
+    impl RoguelikeBattlePassGetRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                theme: body.required_string(&["theme"])?,
+                rewards: body.required_string_list(&["rewards"])?,
+            })
+        }
+    }
+
     /// /rlv2/buyGoods 的请求体（RoguelikeShopBuyGoodsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeShopBuyGoodsRequest {
@@ -9499,6 +9521,14 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/battlePass/getReward 的响应体（成功状态 200）。
+    pub fn rlv2_battle_pass_get_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/buyGoods 的响应体（成功状态 200）。
     pub fn rlv2_buy_goods_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -10204,5 +10234,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 286;
+    pub const RESPONSE_COUNT: usize = 287;
 }

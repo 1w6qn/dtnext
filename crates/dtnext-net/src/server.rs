@@ -5643,6 +5643,24 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2BattlePassGetReward => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeBattlePassGetRewardRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2BattlePassGetReward {
+                uid: uid_for_shard,
+                now,
+                theme: request.theme,
+                rewards: request.rewards,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2RefreshShop => {
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();

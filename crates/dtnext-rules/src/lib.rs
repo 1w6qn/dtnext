@@ -49,6 +49,7 @@ pub mod retro;
 pub mod reslock;
 pub mod rlv2;
 pub mod rlv2_expedition;
+pub mod rlv2_bp;
 pub mod rlv2_map;
 pub mod rlv2_reward;
 pub mod rlv2_settle;
@@ -171,6 +172,7 @@ pub use gacha::{
     ten_advanced_gacha, GachaTables, PoolInfo, GACHA_DETAIL_FILE, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
+pub use rlv2_bp::{get_battle_pass_reward, BattlePassRewardOutcome};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data, MedalRewardOutcome};
 pub use medal_progress::{
     apply_battle_counters, apply_battle_medal_vals, apply_battle_medals, record_battle_stats,
