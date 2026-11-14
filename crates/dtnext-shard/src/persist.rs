@@ -1277,6 +1277,9 @@ pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 238;
 /// /rlv2/battlePass/getReward（payload {theme,rewards}；重放同参数，发放时间戳取 record.ts）。
 pub const OP_RLV2_BP_GET_REWARD: u16 = 246;
 
+/// /rlv2/useTotem（payload {totemIndex,nodeIndex}；重放用 record.ts 复算自动选点与额外节点）。
+pub const OP_RLV2_USE_TOTEM: u16 = 247;
+
 /// /rlv2/readEndingChange（payload 空；只清 player.chgEnding，重放幂等）。
 pub const OP_RLV2_READ_ENDING_CHANGE: u16 = 239;
 /// /rlv2/nodeMission/closeTip（payload 空；只置 nodeMission.tip=true）。

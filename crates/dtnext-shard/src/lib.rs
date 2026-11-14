@@ -132,6 +132,7 @@ use persist::{
     OP_RLV2_REFRESH_SHOP, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_BANK_PUT,
     OP_RLV2_BANK_WITHDRAW, OP_RLV2_CONFIRM_TRADER_RETURN,
     OP_RLV2_BP_GET_REWARD,
+    OP_RLV2_USE_TOTEM,
     OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_NODE_MISSION_CLOSE_TIP, OP_RLV2_NODE_MISSION_CONFIRM,
     OP_RLV2_GET_TICKET_ASSIST_LIST,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
@@ -2215,6 +2216,14 @@ pub enum ShardRequest {
         profession: String,
         assist_uid: String,
         assist_char_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/useTotem（WAL op=247；payload {totemIndex,nodeIndex}）。
+    Rlv2UseTotem {
+        uid: String,
+        now: i64,
+        totem_index: Vec<String>,
+        node_index: Option<Vec<String>>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4953,6 +4962,16 @@ fn run_shard(
                     &assist_uid,
                     &assist_char_id,
                 );
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2UseTotem {
+                uid,
+                now,
+                totem_index,
+                node_index,
+                reply,
+            } => {
+                let out = worker.rlv2_use_totem(&uid, now, &totem_index, node_index.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12792,6 +12811,45 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 切片 196：/rlv2/useTotem（密文板宣告；400 时零变更，成功 delta 恒带 record）。
+    fn rlv2_use_totem(
+        &mut self,
+        uid: &str,
+        now: i64,
+        totem_index: &[String],
+        node_index: Option<&[String]>,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let request = dtnext_rules::rlv2_totem::UseTotemRequest {
+            totem_index: totem_index.to_vec(),
+            node_index: node_index.map(<[String]>::to_vec),
+        };
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_totem::use_totem(&mut player.player, &package, now, &request)
+                .map_err(ShardError::from)?
+        };
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "totemIndex": request.totem_index,
+            "nodeIndex": request.node_index,
+        }))
+        .unwrap_or_default();
+        self.log_record(now, uid, OP_RLV2_USE_TOTEM, &payload);
+        let node_bytes = serde_json::to_vec(&outcome.node_index).unwrap_or_default();
+        tracing::info!(totem = ?request.totem_index, nodes = ?outcome.node_index, "rlv2 useTotem");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        // 官方响应 delta 恒带 current.record（抓包 7/7），即使本端点未改它。
+        let forced: [&[&str]; 1] = [&["rlv2", "current", "record"]];
+        let part = player.take_delta_part_with_forced(&forced);
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_use_totem_body(&node_bytes, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 切片 191：/rlv2/refreshShop（r2 扣骰+推 DICE；其它主题直接换货）。
     fn rlv2_refresh_shop(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
@@ -14249,6 +14307,48 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 getTicketAssistList failed"
+                );
+            }
+        }
+        OP_RLV2_USE_TOTEM => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let totem_index = payload
+                .get("totemIndex")
+                .and_then(serde_json::Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default();
+            let node_index = payload
+                .get("nodeIndex")
+                .and_then(serde_json::Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                });
+            let request = dtnext_rules::rlv2_totem::UseTotemRequest {
+                totem_index,
+                node_index,
+            };
+            if let Err(err) = dtnext_rules::rlv2_totem::use_totem(state, package, record.ts, &request)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 useTotem failed"
                 );
             }
         }
