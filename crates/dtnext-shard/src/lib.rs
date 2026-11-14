@@ -12257,11 +12257,15 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
+    /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD；层终点推进下一层并生成入口事件）。
     fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::finish_battle_reward(&mut player.player)
+            dtnext_rules::rlv2::finish_battle_reward(&mut player.player, &package, now)
                 .map_err(ShardError::from)?;
         }
         self.log_record(now, uid, OP_RLV2_FINISH_BATTLE_REWARD, &[]);
@@ -13198,7 +13202,10 @@ fn apply_record(
             }
         }
         OP_RLV2_FINISH_BATTLE_REWARD => {
-            if let Err(err) = dtnext_rules::rlv2::finish_battle_reward(state) {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2::finish_battle_reward(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
