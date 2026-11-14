@@ -83,6 +83,53 @@ struct BandRefRow {
     normal_band_id: String,
 }
 
+/// 内容包 ExploreTools 的条目 id（保持内容包键序；客户端 select 下标即此顺序）。
+///
+/// 参考实现 events.ts:95-108 challengeExploreToolItems：键即物品 id（值带 TrapId/TrapDesc），
+/// 本仓只把选项透传给客户端，战斗内效果由客户端按 inventory.exploreTool 的 id 渲染。
+fn explore_tool_ids(detail: &Record<'_>) -> Vec<String> {
+    let Some(list) = detail.list("ExploreTools") else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for index in 0..list.len() {
+        let Some(entry) = list.table(index) else {
+            continue;
+        };
+        let mut id = entry.str("Key").unwrap_or_default();
+        if id.is_empty() {
+            if let Some(value) = entry.table("Value") {
+                id = value.str("ItemId").unwrap_or_default();
+            }
+        }
+        if !id.is_empty() {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// 下一个未占用的槽位号（官方 nextExploreToolIndex 口径：从 0 起找最小空号）。
+fn next_free_slot(map: &Map<String, Value>, prefix: &str) -> String {
+    let mut used = std::collections::BTreeSet::new();
+    for key in map.keys() {
+        let Some(rest) = key.strip_prefix(prefix) else {
+            continue;
+        };
+        let Ok(number) = rest.parse::<i64>() else {
+            continue;
+        };
+        if number >= 0 {
+            used.insert(number);
+        }
+    }
+    let mut number = 0i64;
+    while used.contains(&number) {
+        number += 1;
+    }
+    format!("{prefix}{number}")
+}
+
 /// createGame：整体覆盖 current 八节，随后生成开局 pending 事件链；返回 pushMessage 列表。
 pub fn create_game(
     state: &mut PlayerState,
@@ -138,12 +185,23 @@ pub fn create_game(
         })
         .unwrap_or_default();
     let gift_items = init_gift_items(pkg, theme, &legacy);
+    // 深入调查（CHALLENGE）开局调查装备：官方 init 行没有该字段，由服务端在开局队列末尾
+    // 追加 GAME_INIT_EXPLORE_TOOL（参考实现 events.ts:95-108 challengeExploreToolItems；
+    // 当前内容包只有 rogue_3 的 ExploreTools 非空）。
+    let explore_tools = if mode == "CHALLENGE" {
+        explore_tool_ids(&detail)
+    } else {
+        Vec::new()
+    };
 
     let mut total_step = 3i64;
     if !gift_items.is_empty() {
         total_step += 1;
     }
     if support {
+        total_step += 1;
+    }
+    if !explore_tools.is_empty() {
         total_step += 1;
     }
     let mut pending: Vec<Value> = Vec::new();
@@ -206,6 +264,24 @@ pub fn create_game(
             }
         }),
     ));
+    step += 1;
+
+    if !explore_tools.is_empty() {
+        let mut items = Map::new();
+        for (index, id) in explore_tools.iter().enumerate() {
+            items.insert(index.to_string(), json!({ "id": id, "count": 1 }));
+        }
+        pending.push(pending_event(
+            "GAME_INIT_EXPLORE_TOOL",
+            step,
+            json!({
+                "initExploreTool": {
+                    "step": [step, total_step],
+                    "items": items,
+                }
+            }),
+        ));
+    }
 
     let player = json!({
         "state": "INIT",
@@ -530,6 +606,84 @@ pub fn choose_initial_recruit_set(
     Ok(())
 }
 
+/// 选择开局调查装备（GAME_INIT_EXPLORE_TOOL，深入调查主题独占）。
+///
+/// 官方语义（game-init.ts:638-649）：只有存在 GAME_INIT_EXPLORE_TOOL pending 时有效；
+/// select 是 content.initExploreTool.items 的下标字符串（不是 itemId），无事件/越界都静默
+/// no-op。成功时移除此 pending、把 items[select] 写入 inventory.exploreTool 的 e_N 槽、
+/// state=WAIT_MOVE。无对局回 400（与其它 rlv2 端点同口径）。
+pub fn choose_initial_explore_tool(
+    state: &mut PlayerState,
+    now: i64,
+    select: &str,
+) -> Result<bool, RuleError> {
+    if current_theme(state).is_none() {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(event_index) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("GAME_INIT_EXPLORE_TOOL"))
+    else {
+        return Ok(false);
+    };
+    let Some(item) = pending[event_index]
+        .get("content")
+        .and_then(|content| content.get("initExploreTool"))
+        .and_then(|tool| tool.get("items"))
+        .and_then(|items| items.get(select))
+    else {
+        return Ok(false);
+    };
+    let item_id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+    if item_id.is_empty() {
+        return Ok(false);
+    }
+    let count = item
+        .get("count")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+
+    let mut inventory = state
+        .get(&["rlv2", "current", "inventory"])
+        .unwrap_or_else(|| json!({ "exploreTool": {} }));
+    let mut tools = inventory
+        .get("exploreTool")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let index = next_free_slot(&tools, "e_");
+    tools.insert(
+        index.clone(),
+        json!({ "index": index, "id": item_id, "count": count, "ts": now }),
+    );
+    if let Some(obj) = inventory.as_object_mut() {
+        obj.insert("exploreTool".into(), Value::Object(tools));
+    }
+
+    if let Some(obj) = player.as_object_mut() {
+        let rest: Vec<Value> = pending
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| *idx != event_index)
+            .map(|(_, event)| event.clone())
+            .collect();
+        obj.insert("pending".into(), Value::Array(rest));
+        obj.insert("state".into(), json!("WAIT_MOVE"));
+    }
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    Ok(true)
+}
+
 /// 放弃当前对局（切片 186 阶段 2）：写 current.record.brief + GAME_SETTLE pending。
 ///
 /// 官方抓包（rlv2_giveUpGame_response262.json）：响应 delta 是 current.player（state=PENDING、
@@ -567,6 +721,48 @@ pub fn give_up_game(
     state.set_value(&["rlv2", "current", "player", "state"], json!("PENDING"))?;
     state.set_value(&["rlv2", "current", "record"], json!({ "brief": summary.brief }))?;
     Ok(GiveUpOutcome::Cleared)
+}
+
+/// 置顶主题（写玩家顶层 rlv2.pinned，无 current 依赖）。
+///
+/// 官方语义（game-init.ts:37-48）：id 必须是 RoguelikeTopicTable.details 里登记的主题；
+/// 参考实现旧版（bp_rlv2.py:1623-1633）不校验，这里按 TS 做 fail-closed 400。
+pub fn set_pinned(state: &mut PlayerState, pkg: &Package, id: &str) -> Result<bool, RuleError> {
+    if pkg.record(RLV2_TABLE, RLV2_DETAILS, id).is_none() {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{id}")));
+    }
+    Ok(state.set_value(&["rlv2", "pinned"], json!(id))?)
+}
+
+/// 放弃节点任务（/rlv2/nodeMission/giveUp）。
+///
+/// 官方语义（logic.ts:539-543）：current.player.nodeMission 存在则 state=3（放弃）；无论
+/// 是否存在都把 player.state 置 WAIT_MOVE。不清 innerMission/pending（抓包与参考均未做，
+/// 是否清 innerMission 未验证，标 WEAK）。无对局回 400。
+pub fn give_up_node_mission(state: &mut PlayerState) -> Result<bool, RuleError> {
+    if current_theme(state).is_none() {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let mut changed = false;
+    if let Some(mission) = player.get_mut("nodeMission") {
+        if mission.is_object() {
+            if mission.get("state").and_then(Value::as_i64) != Some(3) {
+                mission["state"] = json!(3);
+                changed = true;
+            }
+        }
+    }
+    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
+        player["state"] = json!("WAIT_MOVE");
+        changed = true;
+    }
+    if changed {
+        state.set_value(&["rlv2", "current", "player"], player)?;
+    }
+    Ok(changed)
 }
 
 /// 进入第 1 层（/rlv2/finishEvent，切片 175）。

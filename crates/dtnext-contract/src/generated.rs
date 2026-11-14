@@ -470,6 +470,8 @@ pub enum Handler {
     Rlv2BuyGoods,
     /// `rlv2-choose-battle-reward`
     Rlv2ChooseBattleReward,
+    /// `rlv2-choose-initial-explore-tool`
+    Rlv2ChooseInitialExploreTool,
     /// `rlv2-choose-initial-recruit-set`
     Rlv2ChooseInitialRecruitSet,
     /// `rlv2-choose-initial-relic`
@@ -508,6 +510,8 @@ pub enum Handler {
     Rlv2NodeMissionCloseTip,
     /// `rlv2-node-mission-confirm`
     Rlv2NodeMissionConfirm,
+    /// `rlv2-node-mission-give-up`
+    Rlv2NodeMissionGiveUp,
     /// `rlv2-read-ending-change`
     Rlv2ReadEndingChange,
     /// `rlv2-recruit-assist-char`
@@ -518,6 +522,8 @@ pub enum Handler {
     Rlv2RefreshShop,
     /// `rlv2-select-choice`
     Rlv2SelectChoice,
+    /// `rlv2-set-pinned`
+    Rlv2SetPinned,
     /// `rlv2-shop-action`
     Rlv2ShopAction,
     /// `rlv2-shop-battle-start`
@@ -744,7 +750,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 344;
+pub const ENDPOINT_COUNT: usize = 347;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -966,6 +972,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/battlePass/getReward", path: "/rlv2/battlePass/getReward", method: Method::Post, request: Some("RoguelikeBattlePassGetRewardRequest"), response: "RoguelikeBattlePassGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BattlePassGetReward), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/buyGoods", path: "/rlv2/buyGoods", method: Method::Post, request: Some("RoguelikeShopBuyGoodsRequest"), response: "RoguelikeShopBuyGoodsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2BuyGoods), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/chooseBattleReward", path: "/rlv2/chooseBattleReward", method: Method::Post, request: Some("RoguelikeSelectRewardRequest"), response: "RoguelikeSelectRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseBattleReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/chooseInitialExploreTool", path: "/rlv2/chooseInitialExploreTool", method: Method::Post, request: Some("RoguelikeSelectInitialExploreToolRequest"), response: "RoguelikeSelectInitialExploreToolResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "reference", handler: Some(Handler::Rlv2ChooseInitialExploreTool), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/chooseInitialRecruitSet", path: "/rlv2/chooseInitialRecruitSet", method: Method::Post, request: Some("RoguelikeSelectInitialRecruitSetRequest"), response: "RoguelikeSelectInitialRecruitSetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRecruitSet), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/chooseInitialRelic", path: "/rlv2/chooseInitialRelic", method: Method::Post, request: Some("RoguelikeSelectInitialRelicRequest"), response: "RoguelikeSelectInitialRelicResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ChooseInitialRelic), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/closeRecruitTicket", path: "/rlv2/closeRecruitTicket", method: Method::Post, request: Some("RoguelikeCloseTicketRequest"), response: "RoguelikeCloseTicketResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2CloseRecruitTicket), auth: true, client_surface: true, client_types: false },
@@ -985,11 +992,13 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/moveTo", path: "/rlv2/moveTo", method: Method::Post, request: Some("RoguelikeMoveToRequest"), response: "RoguelikeMoveToResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2MoveTo), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/nodeMission/closeTip", path: "/rlv2/nodeMission/closeTip", method: Method::Post, request: None, response: "RoguelikeReadMissionTipResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2NodeMissionCloseTip), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/nodeMission/confirm", path: "/rlv2/nodeMission/confirm", method: Method::Post, request: None, response: "RoguelikeConfirmNodeMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2NodeMissionConfirm), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/nodeMission/giveUp", path: "/rlv2/nodeMission/giveUp", method: Method::Post, request: Some("RoguelikeGiveUpNodeMissionRequest"), response: "RoguelikeGiveUpNodeMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "reference", handler: Some(Handler::Rlv2NodeMissionGiveUp), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/readEndingChange", path: "/rlv2/readEndingChange", method: Method::Post, request: None, response: "RoguelikeReadEndingChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ReadEndingChange), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/recruitAssistChar", path: "/rlv2/recruitAssistChar", method: Method::Post, request: Some("RoguelikeRecruitAssistCharRequest"), response: "RoguelikeRecruitAssistCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RecruitAssistChar), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/recruitChar", path: "/rlv2/recruitChar", method: Method::Post, request: Some("RoguelikeRecruitCharRequest"), response: "RoguelikeRecruitCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RecruitChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/refreshShop", path: "/rlv2/refreshShop", method: Method::Post, request: None, response: "RoguelikeShopRefreshResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RefreshShop), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/selectChoice", path: "/rlv2/selectChoice", method: Method::Post, request: Some("RoguelikeSelectChoiceRequest"), response: "RoguelikeSelectChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2SelectChoice), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/setPinned", path: "/rlv2/setPinned", method: Method::Post, request: Some("RoguelikePinTopicRequest"), response: "RoguelikePinTopicResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "reference", handler: Some(Handler::Rlv2SetPinned), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/shopAction", path: "/rlv2/shopAction", method: Method::Post, request: Some("RoguelikeShopActionRequest"), response: "RoguelikeShopActionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ShopAction), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/shopBattleStart", path: "/rlv2/shopBattleStart", method: Method::Post, request: None, response: "RoguelikeShopBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ShopBattleStart), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/useTotem", path: "/rlv2/useTotem", method: Method::Post, request: Some("RoguelikeUseTotemRequest"), response: "RoguelikeUseTotemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2UseTotem), auth: true, client_surface: false, client_types: false },
@@ -1362,7 +1371,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_BANK_WITHDRAW", path: "/rlv2/bankWithdraw", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_BATTLE_FINISH", path: "/rlv2/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "ROGUELIKE_SELECT_REWARD", path: "/rlv2/chooseBattleReward", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "ROGUELIKE_CHOOSE_INITIAL_EXPLORE_TOOL", path: "/rlv2/chooseInitialExploreTool", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_CHOOSE_INITIAL_EXPLORE_TOOL", path: "/rlv2/chooseInitialExploreTool", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_RECRUIT_SET", path: "/rlv2/chooseInitialRecruitSet", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_RELIC", path: "/rlv2/chooseInitialRelic", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_CLOSE_TICKET", path: "/rlv2/closeRecruitTicket", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1379,7 +1388,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_MOVE_TO", path: "/rlv2/moveTo", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_READ_MISSION_TIP", path: "/rlv2/nodeMission/closeTip", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_CONFIRM_NODE_MISSION", path: "/rlv2/nodeMission/confirm", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "ROGUELIKE_GIVE_UP_NODE_MISSION", path: "/rlv2/nodeMission/giveUp", kind: MatchKind::Segment, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_GIVE_UP_NODE_MISSION", path: "/rlv2/nodeMission/giveUp", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_ENDING_CHANGE_READ", path: "/rlv2/readEndingChange", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_RECRUIT_ASSIST_CHAR", path: "/rlv2/recruitAssistChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_RECRUIT_CHAR", path: "/rlv2/recruitChar", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1387,7 +1396,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_ROLL_NODE", path: "/rlv2/rerollNode", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_SACRIFICE_CHOICE", path: "/rlv2/sacrificeChoice", kind: MatchKind::Exact, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_SELECT_CHOICE", path: "/rlv2/selectChoice", kind: MatchKind::Segment, refs: 0, implemented: true },
-        ServiceCode { code: "ROGUELIKE_TOPIC_PIN", path: "/rlv2/setPinned", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_TOPIC_PIN", path: "/rlv2/setPinned", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SHOP_ACTION", path: "/rlv2/shopAction", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SHOP_BATTLE_START", path: "/rlv2/shopBattleStart", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SPECIAL_ZONE_LEAVE", path: "/rlv2/specialZone/leave", kind: MatchKind::Exact, refs: 0, implemented: false },
@@ -5793,6 +5802,23 @@ pub mod request {
         }
     }
 
+    /// /rlv2/chooseInitialExploreTool 的请求体（RoguelikeSelectInitialExploreToolRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeSelectInitialExploreToolRequest {
+        pub select: String,
+    }
+
+    impl RoguelikeSelectInitialExploreToolRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                select: body.required_string(&["select"])?,
+            })
+        }
+    }
+
     /// /rlv2/chooseInitialRecruitSet 的请求体（RoguelikeSelectInitialRecruitSetRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectInitialRecruitSetRequest {
@@ -6046,6 +6072,20 @@ pub mod request {
         }
     }
 
+    /// /rlv2/nodeMission/giveUp 的请求体（RoguelikeGiveUpNodeMissionRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeGiveUpNodeMissionRequest {
+    }
+
+    impl RoguelikeGiveUpNodeMissionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /rlv2/recruitAssistChar 的请求体（RoguelikeRecruitAssistCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeRecruitAssistCharRequest {
@@ -6101,6 +6141,23 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice: body.required_string(&["choice"])?,
+            })
+        }
+    }
+
+    /// /rlv2/setPinned 的请求体（RoguelikePinTopicRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikePinTopicRequest {
+        pub id: String,
+    }
+
+    impl RoguelikePinTopicRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
             })
         }
     }
@@ -9622,6 +9679,13 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/chooseInitialExploreTool 的响应体（成功状态 200）。
+    pub fn rlv2_choose_initial_explore_tool_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/chooseInitialRecruitSet 的响应体（成功状态 200）。
     pub fn rlv2_choose_initial_recruit_set_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9762,6 +9826,13 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/nodeMission/giveUp 的响应体（成功状态 200）。
+    pub fn rlv2_node_mission_give_up_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/readEndingChange 的响应体（成功状态 200）。
     pub fn rlv2_read_ending_change_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -9796,6 +9867,13 @@ pub mod response {
     pub fn rlv2_select_choice_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/setPinned 的响应体（成功状态 200）。
+    pub fn rlv2_set_pinned_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -10357,5 +10435,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 293;
+    pub const RESPONSE_COUNT: usize = 296;
 }

@@ -16069,6 +16069,107 @@
         ]
       },
       "surface": "generic"
+    },
+    {
+      "service": "rlv2/chooseInitialExploreTool",
+      "path": "/rlv2/chooseInitialExploreTool",
+      "method": "POST",
+      "request": "RoguelikeSelectInitialExploreToolRequest",
+      "response": "RoguelikeSelectInitialExploreToolResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "reference",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "select",
+            "wire": [
+              "select"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-choose-initial-explore-tool",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/setPinned",
+      "path": "/rlv2/setPinned",
+      "method": "POST",
+      "request": "RoguelikePinTopicRequest",
+      "response": "RoguelikePinTopicResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "reference",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-set-pinned",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/nodeMission/giveUp",
+      "path": "/rlv2/nodeMission/giveUp",
+      "method": "POST",
+      "request": "RoguelikeGiveUpNodeMissionRequest",
+      "response": "RoguelikeGiveUpNodeMissionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "reference",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "rlv2-node-mission-give-up",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }
