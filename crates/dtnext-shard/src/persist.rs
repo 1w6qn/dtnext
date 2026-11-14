@@ -1277,4 +1277,15 @@ pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 238;
 /// /rlv2/battlePass/getReward（payload {theme,rewards}；重放同参数，发放时间戳取 record.ts）。
 pub const OP_RLV2_BP_GET_REWARD: u16 = 246;
 
+/// /rlv2/readEndingChange（payload 空；只清 player.chgEnding，重放幂等）。
+pub const OP_RLV2_READ_ENDING_CHANGE: u16 = 239;
+/// /rlv2/nodeMission/closeTip（payload 空；只置 nodeMission.tip=true）。
+pub const OP_RLV2_NODE_MISSION_CLOSE_TIP: u16 = 240;
+/// /rlv2/nodeMission/confirm（payload 空；重放用 record.ts 复算任务奖励场景候选）。
+pub const OP_RLV2_NODE_MISSION_CONFIRM: u16 = 241;
+/// /rlv2/getTicketAssistList（payload {ticketIndex,profession}；当前只回空助战数组）。
+pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 242;
+/// /rlv2/recruitAssistChar（fail-closed，无成功写档；op 号保留，社交数据接入后启用）。
+#[allow(dead_code)] // 当前 fail-closed 不写 WAL，保留 op 号避免后续重排。
+pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 243;
 

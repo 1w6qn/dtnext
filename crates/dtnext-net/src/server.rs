@@ -5775,6 +5775,77 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2ReadEndingChange => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ReadEndingChange {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2NodeMissionCloseTip => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2NodeMissionCloseTip {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2NodeMissionConfirm => {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2NodeMissionConfirm {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2GetTicketAssistList => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeGetTicketAssistListRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2GetTicketAssistList {
+                uid: uid_for_shard,
+                now,
+                ticket_index: request.ticket_index,
+                profession: request.profession,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2RecruitAssistChar => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeRecruitAssistCharRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2RecruitAssistChar {
+                uid: uid_for_shard,
+                now,
+                ticket_index: request.ticket_index,
+                profession: request.profession,
+                assist_uid: request.assist_uid,
+                assist_char_id: request.assist_char_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RefreshTags => {
             let Some(req) =
                 dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()
