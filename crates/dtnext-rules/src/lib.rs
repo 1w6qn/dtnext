@@ -48,6 +48,7 @@ pub mod recruit;
 pub mod retro;
 pub mod reslock;
 pub mod rlv2;
+pub mod rlv2_expedition;
 pub mod rlv2_map;
 pub mod rlv2_reward;
 pub mod rlv2_settle;

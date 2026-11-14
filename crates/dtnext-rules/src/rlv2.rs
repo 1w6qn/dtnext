@@ -2372,7 +2372,7 @@ fn recompute_fog(
 }
 
 /// 进层初始揭示：入口列起 max(1, vision-1) 列（vision3→2 列、vision2→1 列）。
-fn reveal_entry_layer(
+pub(crate) fn reveal_entry_layer(
     state: &mut PlayerState,
     zone_key: &str,
     map: &mut Value,
@@ -4820,7 +4820,7 @@ fn dice_reroll_result(
 /// RELIC/RECRUIT_TICKET/UPGRADE_TICKET/LOCKED_TREASURE/CAPSULE/BP_POINT；
 /// 机制计数类（ACTIVE_TOOL/CUSTOM_TICKET/FRAGMENT 等）统一落 inventory.consumable（WEAK：
 /// rogue_4 构想按缕存在 module.fragment，本实现没有该模块的状态机）。
-fn grant_reward_item(
+pub(crate) fn grant_reward_item(
     state: &mut PlayerState,
     pkg: &Package,
     theme: &str,

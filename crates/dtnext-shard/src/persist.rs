@@ -1256,6 +1256,10 @@ pub const OP_RLV2_GAME_SETTLE: u16 = 230;
 pub const OP_RLV2_BUY_GOODS: u16 = 231;
 /// /rlv2/leaveShop（payload 空；重放用 record.ts 复算进层地图与入口事件）。
 pub const OP_RLV2_LEAVE_SHOP: u16 = 232;
+/// /rlv2/expeditionChoice（payload {choice,leave}；纯确定性：结果场景来自内容包 NextSceneId）。
+pub const OP_RLV2_EXPEDITION_CHOICE: u16 = 244;
+/// /rlv2/game/confirmExpeditonReturn（payload 空；重放读存档内 expeditionReturn，record.ts 作 now）。
+pub const OP_RLV2_CONFIRM_EXPEDITION_RETURN: u16 = 245;
 
 /// /rlv2/refreshShop（payload 空；重放用 record.ts 复算 r2 骰子/货架）。
 pub const OP_RLV2_REFRESH_SHOP: u16 = 233;

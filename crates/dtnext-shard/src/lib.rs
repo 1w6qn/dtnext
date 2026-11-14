@@ -128,6 +128,7 @@ use persist::{
     OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
     OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_RECRUIT_CHAR, OP_RLV2_CLOSE_RECRUIT_TICKET,
     OP_RLV2_DICE_CHOICE, OP_RLV2_GAME_SETTLE, OP_RLV2_BUY_GOODS, OP_RLV2_LEAVE_SHOP,
+    OP_RLV2_EXPEDITION_CHOICE, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
     OP_RLV2_REFRESH_SHOP, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_BANK_PUT,
     OP_RLV2_BANK_WITHDRAW, OP_RLV2_CONFIRM_TRADER_RETURN,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
@@ -2111,6 +2112,20 @@ pub enum ShardRequest {
     },
     /// /rlv2/leaveShop（WAL op=232；payload 空）。
     Rlv2LeaveShop {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/expeditionChoice（WAL op=244；payload {choice,leave}）。
+    Rlv2ExpeditionChoice {
+        uid: String,
+        now: i64,
+        choice: String,
+        leave: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/game/confirmExpeditonReturn（WAL op=245；payload 空，重放读存档内 expeditionReturn）。
+    Rlv2ConfirmExpeditionReturn {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
@@ -4791,6 +4806,20 @@ fn run_shard(
             }
             ShardRequest::Rlv2LeaveShop { uid, now, reply } => {
                 let out = worker.rlv2_leave_shop(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ExpeditionChoice {
+                uid,
+                now,
+                choice,
+                leave,
+                reply,
+            } => {
+                let out = worker.rlv2_expedition_choice(&uid, now, &choice, leave);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ConfirmExpeditionReturn { uid, now, reply } => {
+                let out = worker.rlv2_confirm_expedition_return(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Rlv2RefreshShop { uid, now, reply } => {
@@ -12778,6 +12807,74 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             gzip: false,
         })
     }
+    /// 切片 194：/rlv2/expeditionChoice（{choice,leave}；EXPEDITION pending 换成结果 SCENE，响应带 result=1）。
+    fn rlv2_expedition_choice(&mut self, uid: &str, now: i64, choice: &str, leave: bool) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_expedition::expedition_choice(
+                &mut player.player,
+                &package,
+                choice,
+                leave,
+            )
+            .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "choice": choice,
+                "leave": leave,
+            }))
+            .unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_EXPEDITION_CHOICE, &payload);
+        }
+        tracing::info!(choice, leave, changed, "rlv2 expeditionChoice");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 切片 194：/rlv2/game/confirmExpeditonReturn（结算归来；响应 pushMessage + delta）。
+    fn rlv2_confirm_expedition_return(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_expedition::confirm_expedition_return(
+                &mut player.player,
+                &package,
+                now,
+            )
+            .map_err(ShardError::from)?
+        };
+        if outcome.changed {
+            self.log_record(now, uid, OP_RLV2_CONFIRM_EXPEDITION_RETURN, &[]);
+        }
+        tracing::info!(changed = outcome.changed, "rlv2 confirmExpeditonReturn");
+        let push = serde_json::to_vec(&serde_json::json!([{
+            "path": "rlv2LoseCharBuff",
+            "payload": { "charList": outcome.char_list },
+        }]))
+        .unwrap_or_default();
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_confirm_expedition_return_body(
+                &push,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
 
 }
 
@@ -13629,6 +13726,48 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 leaveShop failed"
+                );
+            }
+        }
+
+        OP_RLV2_EXPEDITION_CHOICE => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let choice = payload
+                .get("choice")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let leave = payload
+                .get("leave")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if let Err(err) = dtnext_rules::rlv2_expedition::expedition_choice(
+                state, package, choice, leave,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 expeditionChoice failed"
+                );
+            }
+        }
+        OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::rlv2_expedition::confirm_expedition_return(state, package, record.ts)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 confirmExpeditonReturn failed"
                 );
             }
         }
