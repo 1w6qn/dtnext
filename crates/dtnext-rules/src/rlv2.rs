@@ -2094,7 +2094,13 @@ fn pick_battle_stage(
         "n"
     };
     let prefix = format!("ro{num}_{kind}_{zone}_");
-    let pool = stage_pool(detail, &prefix);
+    let mut pool = stage_pool(detail, &prefix);
+    if pool.is_empty() {
+        // 终局层（rogue_2 的 zone 7、rogue_3 的 zone 7 等）内容包只给首领关卡池
+        // ro{num}_b_{zone}（键无后缀，如 ro2_b_7），没有普通/精英池；
+        // => 退回首领池（WEAK：官方终局层选关规则未知，抓包未见该层普通战斗）。
+        pool = stage_pool_exact(detail, &format!("ro{num}_b_{zone}"));
+    }
     if pool.is_empty() {
         return Err(RuleError::bad_request("该节点没有可用的战斗关卡"));
     }
@@ -2102,6 +2108,25 @@ fn pick_battle_stage(
     let mut rng = SeededRng::new(rng_seed);
     let index = (rng.next_f64() * pool.len() as f64) as usize;
     Ok(pool[index.min(pool.len() - 1)].clone())
+}
+
+/// 内容包 Stages 的 Key 向量按「键等于 base 或以 base_ 开头」过滤（保持内容包顺序）。
+///
+/// 官方关卡键有两种形状：带后缀的 `ro2_n_1_2`，和无后缀的终局首领 `ro2_b_7`。
+fn stage_pool_exact(detail: &Record<'_>, base: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(list) = detail.list("Stages") else {
+        return out;
+    };
+    let prefixed = format!("{base}_");
+    for i in 0..list.len() {
+        let Some(entry) = list.table(i) else { continue };
+        let Some(key) = entry.str("Key") else { continue };
+        if key == base || key.starts_with(&prefixed) {
+            out.push(key.to_string());
+        }
+    }
+    out
 }
 
 /// 内容包 Stages 的 Key 向量按前缀过滤（保持内容包顺序）。
