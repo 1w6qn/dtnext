@@ -1824,8 +1824,16 @@ pub fn battle_finish(
         .and_then(|node| node.get("zone_end"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let final_battle = zone_end || node_type & 4 != 0;
     let victory = outcome.victory();
+    // 终战判据（切片 192 取证）：全库 battleFinish 产 GAME_SETTLE 的样本共 6 份，唯一胜利
+    // 样本 response702 位于该局最后一层（cursor zone5）的 zone_end 首领；其余 5 份均为失败。
+    // 官方语义：失败即终战；胜利只有「当前层已是最后一层且节点是层终点」才直接结算，
+    // 否则发 BATTLE_REWARD（层末反例 response476：zone3 层末 boss type=4/zone_end=true 仍是奖励）。
+    // WEAK：官方终局层取决于结局藏品（常规 5 层、ED 放开 6/7），本仓暂用生成上限（rlv2_map::max_zone）。
+    let last_zone = crate::rlv2_map::max_zone(&theme)
+        .map(|max| zone >= max)
+        .unwrap_or(false);
+    let final_battle = !victory || (zone_end && last_zone);
     let stage_id = snapshot
         .get("stage")
         .and_then(Value::as_str)
@@ -5113,12 +5121,22 @@ pub fn choose_battle_reward(
     Ok(true)
 }
 
-/// 结束战斗奖励界面（/rlv2/finishBattleReward，切片 178）。
+/// 结束战斗奖励界面（/rlv2/finishBattleReward，切片 178 / 192）。
 ///
-/// 官方 51 份 finish 抓包：49 份 state=WAIT_MOVE + pending 清空并展开 map；另有 2 份在层终点
-/// 立刻转入 PENDING（DICE/PREDICT）。本切片只做「清 BATTLE_REWARD + WAIT_MOVE」，
-/// 层终点事件生成留后续切片（WEAK，见 docs/research/rlv2-combat-loop.md §2.4）。
-pub fn finish_battle_reward(state: &mut PlayerState) -> Result<(), RuleError> {
+/// 官方 51 份 finish 抓包：49 份 state=WAIT_MOVE（未到层终点）；2 份在层终点立刻转入
+/// PENDING 并生成下一层地图（response492 rogue_2 → DICE、res_1911 rogue_3 → PREDICT，
+/// cursor={zone+1,position:null}，新层入口按 vision 揭示）。
+///
+/// 最后一层的胜利战斗在 battle_finish 已直接转 GAME_SETTLE，不会走到这里；
+/// 若仍请求层终点推进到超过主题层数，按坏请求拒绝（防御）。
+pub fn finish_battle_reward(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -5140,16 +5158,138 @@ pub fn finish_battle_reward(state: &mut PlayerState) -> Result<(), RuleError> {
     else {
         return Err(RuleError::bad_request("当前没有待领取的战斗奖励"));
     };
+    let consumed_index = pending[pos]
+        .get("index")
+        .and_then(Value::as_str)
+        .unwrap_or("e_0")
+        .to_string();
     pending.remove(pos);
-    player["pending"] = Value::Array(pending);
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    player["pending"] = Value::Array(pending.clone());
     player["state"] = json!("WAIT_MOVE");
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
-    // 可见的战斗节点补齐预分配关卡（第二场战斗可直接开）。
-    if let Some(mut current) = state.get(&["rlv2", "current"]) {
+    current["player"] = player;
+    // 非层终点：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾
+    // （官方 1687/1701；可见的战斗节点补齐预分配关卡，第二场战斗可直接开）。
+    let cursor_x = current
+        .pointer("/player/cursor/position/x")
+        .and_then(Value::as_i64);
+    let zone = current
+        .pointer("/player/cursor/zone")
+        .and_then(Value::as_i64);
+    let layer_end = match (cursor_x, zone) {
+        (Some(x), Some(zone)) => x >= zone_last_column(&current, &zone.to_string()),
+        _ => false,
+    };
+    if !layer_end {
         refresh_cursor_fog(state, &mut current)?;
-        state.set_value(&["rlv2", "current", "map"], current["map"].clone())?;
+        state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
+        if let Some(map) = current.get("map").cloned() {
+            state.set_value(&["rlv2", "current", "map"], map)?;
+        }
+        return Ok(());
     }
+    let zone = zone.unwrap_or(0);
+    let next_zone = zone + 1;
+    let max_zone = crate::rlv2_map::max_zone(&theme).unwrap_or(0);
+    if next_zone > max_zone {
+        return Err(RuleError::bad_request("已到达集成战略最后一层"));
+    }
+    let map_seed = seed(now, &theme, &format!("zone|{next_zone}|{consumed_index}"));
+    let (generated, truth) =
+        crate::rlv2_map::generate_zone_with_truth(pkg, &theme, next_zone, map_seed)?;
+    let mut map = current
+        .get("map")
+        .cloned()
+        .unwrap_or_else(|| json!({ "zones": {} }));
+    merge_generated_zones(&mut map, &generated);
+    let next_key = next_zone.to_string();
+    // rogue_3：新层真相写 dnExt（后续 moveTo/moveAndBattleStart 以 shadow 为准），
+    // 并按当前 vision 揭示入口列（res_1911 入口 2 列可见 = vision3 的 vision-1）。
+    if let Some(truth) = truth {
+        crate::ext::ext_set(state, &["rlv2", "truth", next_key.as_str()], truth)?;
+        let vision = current_vision(&current);
+        reveal_entry_layer(state, &next_key, &mut map, vision)?;
+    }
+    current["map"] = map;
+    current["player"]["cursor"] = json!({ "zone": next_zone, "position": null });
+    // 层入口事件与 select_choice 的层推进保持一致：rogue_3 PREDICT、rogue_2 DICE
+    // （zone>=1 的进层灯火检定，CHALLENGE 走 challenge 组）。
+    let mut events: Vec<Value> = Vec::new();
+    let mut next_state = "WAIT_MOVE";
+    match theme.as_str() {
+        "rogue_3" => {
+            let seq = next_event_index(state)?;
+            events.push(json!({
+                "index": format!("e_{seq}"),
+                "type": "PREDICT",
+                "content": { "predict": {} },
+            }));
+            set_event_seq(state, seq + 1)?;
+            next_state = "PENDING";
+        }
+        "rogue_2" => {
+            let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+                return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+            };
+            let san = current
+                .get("module")
+                .and_then(|module| module.get("san"))
+                .and_then(|san| san.get("sanity"))
+                .and_then(Value::as_i64)
+                .unwrap_or(100);
+            let base = sancheck_group(pkg, &theme, san)
+                .unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
+            let mode = current
+                .get("game")
+                .and_then(|game| game.get("mode"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let group = if mode == "CHALLENGE" {
+                challenge_group(&base).unwrap_or(base)
+            } else {
+                base
+            };
+            let unlocked = state.get(&[
+                "rlv2",
+                "outer",
+                theme.as_str(),
+                "buff",
+                "unlocked",
+            ]);
+            let reroll_count = if free_reroll_available(unlocked.as_ref(), &current["player"]) {
+                1
+            } else {
+                0
+            };
+            let seq = next_event_index(state)?;
+            events.push(json!({
+                "index": format!("e_{seq}"),
+                "type": "DICE",
+                "content": dice_event_content(
+                    pkg,
+                    &theme,
+                    now,
+                    seq,
+                    &current,
+                    &detail,
+                    &group,
+                    true,
+                    reroll_count,
+                    Vec::new(),
+                ),
+            }));
+            set_event_seq(state, seq + 1)?;
+            next_state = "PENDING";
+        }
+        _ => {}
+    }
+    pending.extend(events);
+    current["player"]["state"] = json!(next_state);
+    current["player"]["pending"] = Value::Array(pending);
+    state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
+    state.set_value(&["rlv2", "current", "map"], current["map"].clone())?;
     Ok(())
 }
 
@@ -5430,6 +5570,18 @@ fn cursor_node(current: &Value) -> Option<(String, Value)> {
         }
     }
     None
+}
+
+/// 一层地图的最大列号（层终点判据；无节点返回 0）。
+fn zone_last_column(current: &Value, zone_key: &str) -> i64 {
+    current
+        .get("map")
+        .and_then(|map| map.get("zones"))
+        .and_then(|zones| zones.get(zone_key))
+        .and_then(|zone| zone.get("nodes"))
+        .and_then(Value::as_object)
+        .map(|nodes| nodes.values().filter_map(node_pos_x).max().unwrap_or(0))
+        .unwrap_or(0)
 }
 
 /// 把 generate_zone 的 {"zones":{...}} 合并进 current.map。

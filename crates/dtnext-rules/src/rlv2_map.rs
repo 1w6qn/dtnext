@@ -105,6 +105,23 @@ fn fnv1a(seed: u64, key: &str) -> u64 {
     hash
 }
 
+/// 主题的最大层数（本仓地图生成上限，同时作为 battle_finish 终战与
+/// finishBattleReward 层推进共用的「最后一层」判据）。
+///
+/// WEAK：官方常规终局层为第 5 层，结局藏品再放开 6/7/8，且隐藏层走 PORTAL 往返；
+/// 本仓为线性层推进、尚未实现结局层开放与隐藏层机制，暂以生成上限作为终局层。
+pub fn max_zone(theme: &str) -> Option<i64> {
+    match theme {
+        "rogue_1" => Some(6),
+        "rogue_2" => Some(7),
+        "rogue_3" => Some(7),
+        "rogue_4" => Some(8),
+        "rogue_5" => Some(8),
+        "rogue_6" => Some(6),
+        _ => None,
+    }
+}
+
 /// 生成第 zone 层地图节：{"zones":{<key>:{id,index,nodes,variation[,type]}}}。
 ///
 /// - 第 1 层沿用切片 175 的固定形状（输出逐字节冻结，见 tmp/s180/NOTES.md）；
@@ -137,14 +154,8 @@ pub fn generate_zone_with_truth(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
-    let max_zone = match theme {
-        "rogue_1" => 6,
-        "rogue_2" => 7,
-        "rogue_3" => 7,
-        "rogue_4" => 8,
-        "rogue_5" => 8,
-        "rogue_6" => 6,
-        other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
+    let Some(max_zone) = max_zone(theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     if zone > max_zone {
         return Err(RuleError::bad_request(format!(
