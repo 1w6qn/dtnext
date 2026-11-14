@@ -1274,4 +1274,7 @@ pub const OP_RLV2_BANK_WITHDRAW: u16 = 237;
 /// /rlv2/confirmTraderReturn（payload 空；消费已持久化 status.traderReturn）。
 pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 238;
 
+/// /rlv2/battlePass/getReward（payload {theme,rewards}；重放同参数，发放时间戳取 record.ts）。
+pub const OP_RLV2_BP_GET_REWARD: u16 = 246;
+
 

@@ -131,6 +131,7 @@ use persist::{
     OP_RLV2_EXPEDITION_CHOICE, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
     OP_RLV2_REFRESH_SHOP, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_BANK_PUT,
     OP_RLV2_BANK_WITHDRAW, OP_RLV2_CONFIRM_TRADER_RETURN,
+    OP_RLV2_BP_GET_REWARD,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2168,6 +2169,14 @@ pub enum ShardRequest {
     Rlv2ConfirmTraderReturn {
         uid: String,
         now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/battlePass/getReward（WAL op=246；payload {theme,rewards}）。
+    Rlv2BattlePassGetReward {
+        uid: String,
+        now: i64,
+        theme: String,
+        rewards: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4856,6 +4865,16 @@ fn run_shard(
             }
             ShardRequest::Rlv2ConfirmTraderReturn { uid, now, reply } => {
                 let out = worker.rlv2_confirm_trader_return(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2BattlePassGetReward {
+                uid,
+                now,
+                theme,
+                rewards,
+                reply,
+            } => {
+                let out = worker.rlv2_battle_pass_get_reward(&uid, now, &theme, &rewards);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12600,6 +12619,53 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
+    /// 切片 195：/rlv2/battlePass/getReward（{theme,rewards}；逐条处理、逐条跳过，有实际发放才写 WAL）。
+    fn rlv2_battle_pass_get_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        theme: &str,
+        rewards: &[String],
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let outcome = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_bp::get_battle_pass_reward(
+                &mut player.player,
+                &package,
+                now,
+                theme,
+                rewards,
+            )
+            .map_err(ShardError::from)?
+        };
+        // 全部跳过（空 rewards / 已领 / 非法）是合法 no-op：不改档、不写 WAL。
+        if outcome.changed {
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "theme": theme, "rewards": rewards }))
+                    .unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_BP_GET_REWARD, &payload);
+        }
+        tracing::info!(theme, count = rewards.len(), "rlv2 battlePass getReward");
+        let items: Vec<serde_json::Value> =
+            outcome.items.iter().map(|item| item.to_json()).collect();
+        let items = serde_json::to_vec(&items).map_err(|err| ShardError::internal(err.to_string()))?;
+        // 官方 delta 带 bp 全量 map（已领 id 全量下发），故强制下发 outer.<theme>。
+        let forced: [&[&str]; 1] = [&["rlv2", "outer", theme]];
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part_with_forced(&forced);
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_battle_pass_get_reward_body(
+                &items,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
     /// 切片 188：/rlv2/buyGoods（{select:["N"],leave:0}；校验-扣费-发货，400 时零变更）。
     fn rlv2_buy_goods(&mut self, uid: &str, now: i64, select: &[String]) -> ShardResult {
         let package = self
@@ -13768,6 +13834,44 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 confirmExpeditonReturn failed"
+                );
+            }
+        }
+
+        OP_RLV2_BP_GET_REWARD => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let theme = payload
+                .get("theme")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let rewards = payload
+                .get("rewards")
+                .and_then(serde_json::Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2_bp::get_battle_pass_reward(
+                state,
+                package,
+                record.ts,
+                theme,
+                &rewards,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 battlePass getReward failed"
                 );
             }
         }
