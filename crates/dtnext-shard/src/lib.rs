@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dtnext_contract::encode::EMPTY_DELTA;
+use dtnext_contract::encode::{body, Part, EMPTY_DELTA};
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_mail::{MailItem, MailState, MailTemplate};
@@ -132,6 +132,8 @@ use persist::{
     OP_RLV2_REFRESH_SHOP, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_BANK_PUT,
     OP_RLV2_BANK_WITHDRAW, OP_RLV2_CONFIRM_TRADER_RETURN,
     OP_RLV2_BP_GET_REWARD,
+    OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_NODE_MISSION_CLOSE_TIP, OP_RLV2_NODE_MISSION_CONFIRM,
+    OP_RLV2_GET_TICKET_ASSIST_LIST,
     OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
@@ -2177,6 +2179,42 @@ pub enum ShardRequest {
         now: i64,
         theme: String,
         rewards: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/readEndingChange（WAL op=239；payload 空）。
+    Rlv2ReadEndingChange {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/nodeMission/closeTip（WAL op=240；payload 空）。
+    Rlv2NodeMissionCloseTip {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/nodeMission/confirm（WAL op=241；payload 空）。
+    Rlv2NodeMissionConfirm {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/getTicketAssistList（WAL op=242；payload {ticketIndex,profession}）。
+    Rlv2GetTicketAssistList {
+        uid: String,
+        now: i64,
+        ticket_index: String,
+        profession: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /rlv2/recruitAssistChar（fail-closed，不写 WAL；op=243 保留）。
+    Rlv2RecruitAssistChar {
+        uid: String,
+        now: i64,
+        ticket_index: String,
+        profession: String,
+        assist_uid: String,
+        assist_char_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
@@ -4875,6 +4913,46 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.rlv2_battle_pass_get_reward(&uid, now, &theme, &rewards);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ReadEndingChange { uid, now, reply } => {
+                let out = worker.rlv2_read_ending_change(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2NodeMissionCloseTip { uid, now, reply } => {
+                let out = worker.rlv2_node_mission_close_tip(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2NodeMissionConfirm { uid, now, reply } => {
+                let out = worker.rlv2_node_mission_confirm(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2GetTicketAssistList {
+                uid,
+                now,
+                ticket_index,
+                profession,
+                reply,
+            } => {
+                let out = worker.rlv2_get_ticket_assist_list(&uid, now, &ticket_index, &profession);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2RecruitAssistChar {
+                uid,
+                now: _,
+                ticket_index,
+                profession,
+                assist_uid,
+                assist_char_id,
+                reply,
+            } => {
+                let out = worker.rlv2_recruit_assist_char(
+                    &uid,
+                    &ticket_index,
+                    &profession,
+                    &assist_uid,
+                    &assist_char_id,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -12942,6 +13020,130 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
 
+    /// 切片 193：/rlv2/readEndingChange（只清 chgEnding；WAL op=239）。
+    ///
+    /// 契约合并前用 encode::body 临时拼 PlayerDeltaResponse 信封；合并生成
+    /// response::rlv2_read_ending_change_body 后替换。
+    fn rlv2_read_ending_change(&mut self, uid: &str, now: i64) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_node::read_ending_change(&mut player.player)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            self.log_record(now, uid, OP_RLV2_READ_ENDING_CHANGE, &[]);
+        }
+        tracing::info!(changed, "rlv2 readEndingChange");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            gzip: false,
+        })
+    }
+
+    /// 切片 193：/rlv2/nodeMission/closeTip（只置 tip=true；WAL op=240）。
+    fn rlv2_node_mission_close_tip(&mut self, uid: &str, now: i64) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_node::close_node_mission_tip(&mut player.player)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            self.log_record(now, uid, OP_RLV2_NODE_MISSION_CLOSE_TIP, &[]);
+        }
+        tracing::info!(changed, "rlv2 nodeMission closeTip");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            gzip: false,
+        })
+    }
+
+    /// 切片 193：/rlv2/nodeMission/confirm（state 1→2 + 前插任务奖励 SCENE；WAL op=241）。
+    fn rlv2_node_mission_confirm(&mut self, uid: &str, now: i64) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_node::confirm_node_mission(&mut player.player, &package, now)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            self.log_record(now, uid, OP_RLV2_NODE_MISSION_CONFIRM, &[]);
+        }
+        tracing::info!(changed, "rlv2 nodeMission confirm");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            gzip: false,
+        })
+    }
+
+    /// 切片 193：/rlv2/getTicketAssistList（追加空 assistList；WAL op=242）。
+    fn rlv2_get_ticket_assist_list(
+        &mut self,
+        uid: &str,
+        now: i64,
+        ticket_index: &str,
+        profession: &str,
+    ) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2_node::get_ticket_assist_list(
+                &mut player.player,
+                ticket_index,
+                profession,
+            )
+            .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload = serde_json::json!({
+                "ticketIndex": ticket_index,
+                "profession": profession,
+            });
+            let payload = serde_json::to_vec(&payload).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_GET_TICKET_ASSIST_LIST, &payload);
+        }
+        tracing::info!(changed, %ticket_index, %profession, "rlv2 getTicketAssistList");
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            gzip: false,
+        })
+    }
+
+    /// 切片 193：/rlv2/recruitAssistChar（社交数据未接入 → 400 fail-closed，不写档）。
+    fn rlv2_recruit_assist_char(
+        &mut self,
+        uid: &str,
+        ticket_index: &str,
+        profession: &str,
+        assist_uid: &str,
+        assist_char_id: &str,
+    ) -> ShardResult {
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        dtnext_rules::rlv2_node::recruit_assist_char(
+            &mut player.player,
+            ticket_index,
+            profession,
+            assist_uid,
+            assist_char_id,
+        )
+        .map_err(ShardError::from)?;
+        // 当前不可达（规则层恒 Err）；保留统一回包以便社交数据接入后改为成功路径。
+        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let part = player.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            gzip: false,
+        })
+    }
 }
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -13987,6 +14189,66 @@ fn apply_record(
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 confirmTraderReturn failed"
+                );
+            }
+        }
+        OP_RLV2_READ_ENDING_CHANGE => {
+            if let Err(err) = dtnext_rules::rlv2_node::read_ending_change(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 readEndingChange failed"
+                );
+            }
+        }
+        OP_RLV2_NODE_MISSION_CLOSE_TIP => {
+            if let Err(err) = dtnext_rules::rlv2_node::close_node_mission_tip(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 nodeMission closeTip failed"
+                );
+            }
+        }
+        OP_RLV2_NODE_MISSION_CONFIRM => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) =
+                dtnext_rules::rlv2_node::confirm_node_mission(state, package, record.ts)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 nodeMission confirm failed"
+                );
+            }
+        }
+        OP_RLV2_GET_TICKET_ASSIST_LIST => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let ticket_index = payload
+                .get("ticketIndex")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let profession = payload
+                .get("profession")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2_node::get_ticket_assist_list(
+                state,
+                ticket_index,
+                profession,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 getTicketAssistList failed"
                 );
             }
         }

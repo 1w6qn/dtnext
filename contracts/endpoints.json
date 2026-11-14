@@ -15828,6 +15828,194 @@
         ]
       },
       "surface": "generic"
+    },
+    {
+      "service": "rlv2/readEndingChange",
+      "path": "/rlv2/readEndingChange",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeReadEndingChangeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-read-ending-change",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/nodeMission/closeTip",
+      "path": "/rlv2/nodeMission/closeTip",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeReadMissionTipResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-node-mission-close-tip",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/nodeMission/confirm",
+      "path": "/rlv2/nodeMission/confirm",
+      "method": "POST",
+      "request": null,
+      "response": "RoguelikeConfirmNodeMissionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "handler": "rlv2-node-mission-confirm",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/getTicketAssistList",
+      "path": "/rlv2/getTicketAssistList",
+      "method": "POST",
+      "request": "RoguelikeGetTicketAssistListRequest",
+      "response": "RoguelikeGetTicketAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "ticket_index",
+            "wire": [
+              "ticketIndex"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "profession",
+            "wire": [
+              "profession"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-get-ticket-assist-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/recruitAssistChar",
+      "path": "/rlv2/recruitAssistChar",
+      "method": "POST",
+      "request": "RoguelikeRecruitAssistCharRequest",
+      "response": "RoguelikeRecruitAssistCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "ticket_index",
+            "wire": [
+              "ticketIndex"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "profession",
+            "wire": [
+              "profession"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "assist_uid",
+            "wire": [
+              "assistUid"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "assist_char_id",
+            "wire": [
+              "assistCharId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-recruit-assist-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "chars",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
     }
   ]
 }
