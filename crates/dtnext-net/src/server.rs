@@ -5846,6 +5846,24 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2UseTotem => {
+            let Ok(request) =
+                dtnext_contract::request::RoguelikeUseTotemRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2UseTotem {
+                uid: uid_for_shard,
+                now,
+                totem_index: request.totem_index,
+                node_index: request.node_index,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RefreshTags => {
             let Some(req) =
                 dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()

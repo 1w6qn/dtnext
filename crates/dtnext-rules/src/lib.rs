@@ -55,6 +55,7 @@ pub mod rlv2_reward;
 pub mod rlv2_settle;
 pub mod rlv2_node;
 pub mod rlv2_shop;
+pub mod rlv2_totem;
 pub mod reset;
 pub mod resource_points;
 pub mod room;
