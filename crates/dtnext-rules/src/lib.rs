@@ -7,6 +7,7 @@ pub mod blob_source;
 pub mod accrue;
 pub mod battle;
 pub mod campaign;
+mod calendar;
 pub mod char_growth;
 pub mod business_card;
 pub mod char_grant;

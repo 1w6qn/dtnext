@@ -13217,6 +13217,8 @@ struct ShardStore {
     /// 快照之后、尚未物化进 players 的 WAL 记录（按 uid 分组）。
     pending: HashMap<String, Vec<Record>>,
     wal: WalWriter,
+    /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
+    wal_failed: bool,
     /// 下一条 WAL 记录的序号。
     next_seq: u64,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
@@ -13270,6 +13272,7 @@ impl ShardStore {
             db,
             pending: recovery.pending,
             wal: recovery.wal,
+            wal_failed: false,
             next_seq: recovery.next_seq,
             snapshot_seq: recovery.snapshot_seq,
             last_snapshot_at: Instant::now(),
@@ -13289,17 +13292,27 @@ impl ShardStore {
     }
 
     fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
-        match self.wal.append(ts, uid, op, payload) {
-            Ok(()) => {
-                self.next_seq = self.wal.seq();
-                self.dirty.insert(uid.to_string());
-            }
-            Err(err) => tracing::warn!(
+        if let Err(err) = self.append_checked(ts, uid, op, payload) {
+            tracing::warn!(
                 shard = self.shard_id,
                 error = %err,
                 "append wal failed"
-            ),
+            );
         }
+    }
+
+    /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
+    fn append_checked(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Result<()> {
+        if self.wal_failed {
+            anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
+        }
+        if let Err(err) = self.wal.append(ts, uid, op, payload) {
+            self.wal_failed = true;
+            return Err(err);
+        }
+        self.next_seq = self.wal.seq();
+        self.dirty.insert(uid.to_string());
+        Ok(())
     }
 
     /// 物化一个玩家：状态库分区行 > 种子，然后按序重放 seq >= base_seq 的尾部记录。
