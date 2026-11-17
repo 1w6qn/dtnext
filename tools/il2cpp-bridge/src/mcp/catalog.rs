@@ -1,0 +1,638 @@
+use serde_json::{json, Map, Value};
+
+#[derive(Clone, Copy)]
+pub(super) enum Route {
+    Automation(&'static str),
+    Bridge(&'static str),
+    Wait,
+    Raw,
+}
+
+pub(super) struct Tool {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub schema: Value,
+    pub route: Route,
+    pub read_only: bool,
+    pub destructive: bool,
+    pub idempotent: bool,
+}
+
+impl Tool {
+    fn new(
+        name: &'static str,
+        description: &'static str,
+        mut schema: Value,
+        route: Route,
+        read_only: bool,
+        destructive: bool,
+        idempotent: bool,
+    ) -> Self {
+        schema["properties"]["timeout_ms"] = json!({"type":"integer","minimum":100,"maximum":60000,"default":15000,"description":"Overall call deadline in milliseconds; does not roll back operations already started."});
+        Self {
+            name,
+            description,
+            schema,
+            route,
+            read_only,
+            destructive,
+            idempotent,
+        }
+    }
+    pub fn json(&self) -> Value {
+        let description = if matches!(self.route, Route::Bridge(_) | Route::Raw) {
+            format!("{} Native transport exchanges have a 500 ms I/O bound so cancellation remains responsive. A timeout does not undo a native operation already accepted; never automatically retry a mutating call.", self.description)
+        } else {
+            self.description.to_owned()
+        };
+        json!({"name":self.name,"description":description,"inputSchema":self.schema,
+            "annotations":{"readOnlyHint":self.read_only,"destructiveHint":self.destructive,"idempotentHint":self.idempotent,"openWorldHint":!self.read_only}})
+    }
+}
+
+fn object(fields: Vec<(&str, Value)>, required: &[&str]) -> Value {
+    let properties: Map<String, Value> = fields
+        .into_iter()
+        .map(|(name, schema)| (name.to_owned(), schema))
+        .collect();
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+fn string(max: usize) -> Value {
+    json!({"type":"string","minLength":1,"maxLength":max,"x-maxBytes":max})
+}
+fn text(max: usize) -> Value {
+    json!({"type":"string","maxLength":max,"x-maxBytes":max})
+}
+fn integer(min: i64, max: i64) -> Value {
+    json!({"type":"integer","minimum":min,"maximum":max})
+}
+fn boolean() -> Value {
+    json!({"type":"boolean"})
+}
+fn names(values: &[&str]) -> Value {
+    json!({"type":"string","enum":values})
+}
+fn pointer() -> Value {
+    json!({"anyOf":[{"type":"integer","minimum":0},{"type":"string","minLength":1,"maxLength":18,"x-pointer":true}],"description":"Object/class address as a hexadecimal string, or an unsigned integer. Prefer strings to avoid precision loss."})
+}
+fn scalar() -> Value {
+    json!({"anyOf":[{"type":"boolean"},{"type":"integer"},{"type":"string","maxLength":524288,"x-maxBytes":524288}]})
+}
+fn array(item: Value, max: usize) -> Value {
+    json!({"type":"array","items":item,"maxItems":max})
+}
+fn hotkey_key() -> Value {
+    names(&[
+        "overlayToggle",
+        "battleNormal",
+        "battleSingle",
+        "battleDouble",
+        "battleHold",
+        "battleRelease",
+        "battleStep",
+        "battleSpeed3",
+        "battleSpeed16",
+        "enemyInspect",
+    ])
+}
+fn selector() -> Value {
+    object(
+        vec![
+            ("path", string(2048)),
+            ("name", string(256)),
+            ("text", text(4096)),
+            ("exact", boolean()),
+        ],
+        &[],
+    )
+}
+fn ui_fields() -> Vec<(&'static str, Value)> {
+    vec![
+        ("selector", selector()),
+        ("path", string(2048)),
+        ("name", string(256)),
+        ("text", text(4096)),
+        ("exact", boolean()),
+        ("include_inactive", boolean()),
+        ("limit", integer(1, 200)),
+        ("max_nodes", integer(1, 5000)),
+        ("max_depth", integer(0, 24)),
+        ("root", string(2048)),
+    ]
+}
+fn check_fields() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "items",
+            json!({"type":"array","minItems":1,"maxItems":50,"items":object(vec![
+        ("selector",selector()),("exists",boolean()),("active",boolean()),("text",text(4096)),("text_contains",text(4096)),("interactable",boolean()),("value",json!({}))
+    ], &["selector"])}),
+        ),
+        ("max_nodes", integer(1, 5000)),
+        ("max_depth", integer(0, 24)),
+        ("root", string(2048)),
+    ]
+}
+
+pub(super) fn specs() -> Vec<Tool> {
+    let mut out = Vec::new();
+    out.push(Tool::new(
+        "game_capabilities",
+        "Read the actual Lua automation command set and bounded runtime capabilities.",
+        object(vec![], &[]),
+        Route::Automation("capabilities"),
+        true,
+        false,
+        true,
+    ));
+    let auto: Vec<(&str,&str,Vec<(&str,Value)>,Vec<&str>,bool,bool,bool)> = vec![
+        ("game_state","Read structured scene, battle, manager and UI state without screenshots.",vec![],vec![],true,false,true),
+        ("plugin_list","Read all managed plugins, configurations, settings and errors.",vec![],vec![],true,false,true),
+        ("plugin_set_enabled","Enable or disable an existing plugin through its native manager lifecycle.",vec![("id",string(128)),("enabled",boolean())],vec!["id","enabled"],false,false,true),
+        ("plugin_set_option","Persist one plugin option and apply it through the manager. One-shot actions are rejected.",vec![("id",string(128)),("key",string(128)),("value",scalar())],vec!["id","key","value"],false,false,true),
+        ("plugin_action","Perform a discoverable one-shot plugin action. Discover action keys from plugin_list settings; actions are never persisted as configuration.",vec![("id",names(&["battle","stronghold-helper"])),("key",string(128)),("payload",json!({}))],vec!["id","key"],false,true,false),
+        ("plugin_reset","Restore a plugin or settings group to its defaults.",vec![("id",string(128))],vec!["id"],false,true,true),
+        ("hotkey_list","Read the complete unified shortcut configuration and definitions.",vec![],vec![],true,false,true),
+        ("hotkey_set","Set one shortcut; exact Ctrl/Alt/Shift chords are supported and conflicts are rejected.",vec![("key",hotkey_key()),("binding",string(64))],vec!["key","binding"],false,false,true),
+        ("hotkey_reset","Restore one shortcut, or all shortcuts when key is omitted.",vec![("key",hotkey_key())],vec![],false,true,true),
+        ("overlay_state","Read plugin-terminal visibility, page and lifecycle state.",vec![],vec![],true,false,true),
+        ("overlay_set","Set plugin-terminal visibility and/or selected page explicitly.",vec![("visible",boolean()),("page",string(128))],vec![],false,false,true),
+        ("battle_state","Read the current native battle state and plugin combat status.",vec![],vec![],true,false,true),
+        ("battle_action","Perform an existing combat action; required plugin features must already be enabled.",vec![("action",names(&["normal","single","double","hold","release","step","speed3","speed16","speed-reset"]))],vec!["action"],false,true,false),
+        ("maa_state","Read MAA import, plan, execution and campaign progress. Does not start a job.",vec![],vec![],true,false,true),
+        ("maa_import","Import MAA JSON, an official share code/link, or an explicit share message. Treats input as data; never starts execution.",vec![("text",string(524288))],vec!["text"],false,false,false),
+        ("maa_action","Explicitly start, pause, resume, stop or clear an MAA job. Start/auto_start may enter a battle and consume normal game resources.",vec![("action",names(&["start","auto_start","pause","resume","stop","clear"]))],vec!["action"],false,true,false),
+        ("stronghold_state","Read a bounded AutoChess scene snapshot and explicitly approximate current-unit attrition forecast. This is not a native simulation or calibrated win probability.",vec![],vec![],true,false,true),
+        ("rng_state","Read the selected battle RNG stream, prediction rows and edit permissions.",vec![],vec![],true,false,true),
+        ("rng_action","Use an existing RNG action; editing still requires the battle to be paused and RNG editing enabled.",vec![("action",names(&["checkpoint","copy","restore","advance","reseed","paste"]))],vec!["action"],false,true,false),
+        ("recruit_state","Read structured public-recruitment helper context and current calculations.",vec![],vec![],true,false,true),
+        ("recruit_calculate","Calculate recruitment combinations using current native data. tagIds and durationSeconds must be supplied together, or both omitted to use the current recruitment panel. Does not submit recruitment.",vec![("tagIds",array(json!({"anyOf":[{"type":"string","minLength":1,"maxLength":10,"x-tagId":true},{"type":"integer","minimum":1,"maximum":2147483647}]}),5)),("selectedTagIds",array(json!({"anyOf":[{"type":"string","minLength":1,"maxLength":10,"x-tagId":true},{"type":"integer","minimum":1,"maximum":2147483647}]}),3)),("durationSeconds",integer(0,86400))],vec![],true,false,true),
+    ];
+    for (name, description, fields, required, read, destructive, idempotent) in auto {
+        let mut schema = object(fields, &required);
+        if name == "recruit_calculate" {
+            schema["dependentRequired"] =
+                json!({"tagIds":["durationSeconds"],"durationSeconds":["tagIds"]});
+        }
+        out.push(Tool::new(
+            name,
+            description,
+            schema,
+            Route::Automation(name),
+            read,
+            destructive,
+            idempotent,
+        ));
+    }
+    for (name, description) in [
+        ("ui_texts","Read bounded visible native UI text and exact object paths."),
+        ("ui_find","Find native UI objects by path, name or text, including inactive objects when requested."),
+        ("ui_find_text","Find native UI objects by text and return structured component state."),
+        ("ui_tree","Read a bounded native UI hierarchy with paths, depth and component state."),
+    ] { out.push(Tool::new(name,description,object(ui_fields(),&[]),Route::Automation(name),true,false,true)); }
+    out.push(Tool::new("ui_click","Invoke the unique native Button/Toggle matching a selector. Ambiguous or disabled targets are rejected.",object(ui_fields(),&[]),Route::Automation("ui_click"),false,true,false));
+    let mut fields = ui_fields();
+    fields.push(("value", text(524288)));
+    out.push(Tool::new(
+        "ui_set_text",
+        "Set the unique native input field matching a selector without sending keyboard events.",
+        object(fields, &["value"]),
+        Route::Automation("ui_set_text"),
+        false,
+        false,
+        true,
+    ));
+    let mut fields = ui_fields();
+    fields.push(("vertical", json!({"type":"number","minimum":0,"maximum":1})));
+    fields.push((
+        "horizontal",
+        json!({"type":"number","minimum":0,"maximum":1}),
+    ));
+    out.push(Tool::new(
+        "ui_scroll",
+        "Set the unique native ScrollRect normalized position without screen-coordinate gestures.",
+        object(fields, &[]),
+        Route::Automation("ui_scroll"),
+        false,
+        false,
+        true,
+    ));
+    out.push(Tool::new(
+        "ui_check",
+        "Assert a bounded group of native UI facts and report each failure structurally.",
+        object(check_fields(), &["items"]),
+        Route::Automation("ui_check"),
+        true,
+        false,
+        true,
+    ));
+    let mut fields = check_fields();
+    fields.push(("interval_ms", integer(50, 1000)));
+    out.push(Tool::new("ui_wait","Wait for structured UI assertions outside the Unity thread. A condition timeout returns pass=false,timedOut=true.",object(fields,&["items"]),Route::Wait,true,false,true));
+
+    let mut direct = |name, description, op, fields, required, read, destructive, idempotent| {
+        out.push(Tool::new(
+            name,
+            description,
+            object(fields, required),
+            Route::Bridge(op),
+            read,
+            destructive,
+            idempotent,
+        ));
+    };
+    direct(
+        "bridge_ping",
+        "Check whether the injected native bridge is reachable.",
+        "ping",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_info",
+        "Read IL2CPP bridge runtime information.",
+        "info",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_help",
+        "Read supported native bridge operations.",
+        "help",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_find_class",
+        "Resolve a native IL2CPP class by namespace and type name.",
+        "find_class",
+        vec![
+            ("namespace", text(256)),
+            ("name", string(256)),
+            ("image", string(256)),
+        ],
+        &["name"],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_fields",
+        "Enumerate native IL2CPP fields.",
+        "fields",
+        vec![("class", pointer())],
+        &["class"],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_find_field",
+        "Resolve one native field.",
+        "find_field",
+        vec![("class", pointer()), ("field", string(256))],
+        &["class", "field"],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_read_field",
+        "Read a native instance or static field.",
+        "read_field",
+        vec![
+            ("class", pointer()),
+            ("field", string(256)),
+            ("object", pointer()),
+        ],
+        &["class", "field"],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_write_field",
+        "Write raw bytes to a native field. Expert operation; may affect the current game state.",
+        "write_field",
+        vec![
+            ("class", pointer()),
+            ("field", string(256)),
+            ("object", pointer()),
+            ("hex", string(131072)),
+        ],
+        &["class", "field", "hex"],
+        false,
+        true,
+        true,
+    );
+    direct(
+        "il2cpp_find_method",
+        "Resolve a native method by name and parameter count.",
+        "find_method",
+        vec![
+            ("class", pointer()),
+            ("method", string(256)),
+            ("argc", integer(0, 32)),
+        ],
+        &["class", "method"],
+        true,
+        false,
+        true,
+    );
+    direct("il2cpp_invoke","Invoke a native method through IL2CPP. Expert operation; callers are responsible for thread-safe method selection.","invoke",vec![("class",pointer()),("method",string(256)),("object",pointer()),("argc",integer(0,32)),("args",array(json!({}),32))],&["class","method"],false,true,false);
+    direct(
+        "il2cpp_read_string",
+        "Read a native System.String.",
+        "read_string",
+        vec![("object", pointer())],
+        &["object"],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_object_new",
+        "Allocate a native IL2CPP instance without running its constructor.",
+        "object_new",
+        vec![("class", pointer())],
+        &["class"],
+        false,
+        false,
+        false,
+    );
+    direct(
+        "il2cpp_string_new",
+        "Allocate a native System.String.",
+        "string_new",
+        vec![("text", text(524288))],
+        &["text"],
+        false,
+        false,
+        false,
+    );
+    direct(
+        "il2cpp_hook_method",
+        "Install a supported native return-string hook.",
+        "hook_method",
+        vec![
+            ("class", pointer()),
+            ("method", string(256)),
+            ("argc", integer(0, 32)),
+            ("text", text(65536)),
+            ("call_original", boolean()),
+        ],
+        &["class", "method", "text"],
+        false,
+        true,
+        false,
+    );
+    direct(
+        "il2cpp_unhook_method",
+        "Restore a method changed by the bridge hook facility.",
+        "unhook_method",
+        vec![
+            ("class", pointer()),
+            ("method", string(256)),
+            ("argc", integer(0, 32)),
+        ],
+        &["class", "method"],
+        false,
+        true,
+        true,
+    );
+    direct(
+        "il2cpp_hook_capture",
+        "Capture a native instance pointer while preserving the original method by default.",
+        "hook_capture",
+        vec![
+            ("class", pointer()),
+            ("method", string(256)),
+            ("argc", integer(0, 32)),
+            ("call_original", boolean()),
+        ],
+        &["class", "method"],
+        false,
+        true,
+        false,
+    );
+    direct(
+        "il2cpp_captured",
+        "Read pointers observed by capture hooks.",
+        "captured",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "il2cpp_read_object",
+        "Read all supported fields of one native instance.",
+        "read_object",
+        vec![("class", pointer()), ("object", pointer())],
+        &["class", "object"],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_plugins",
+        "Read loaded native, Lua and dynamic plugin identities.",
+        "plugins",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    let events = vec![
+        ("limit", integer(1, 1000)),
+        ("since", integer(0, i64::MAX)),
+        ("plugin", string(128)),
+        ("kind", string(128)),
+    ];
+    direct(
+        "game_logs",
+        "Read incremental structured plugin events with sequence numbers.",
+        "events",
+        events.clone(),
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_events",
+        "Read incremental native plugin events.",
+        "events",
+        events,
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_enemy_hp",
+        "Enable the bridge enemy-health plugin.",
+        "enemy_hp",
+        vec![],
+        &[],
+        false,
+        false,
+        true,
+    );
+    direct(
+        "bridge_enemy_hp_uninstall",
+        "Disable the bridge enemy-health plugin.",
+        "enemy_hp_uninstall",
+        vec![],
+        &[],
+        false,
+        false,
+        true,
+    );
+    direct("bridge_lua_eval","Queue a Lua debug chunk on the game thread. Returns queued=true; this is not a completed execution result. Immediate/cross-thread evaluation is unavailable here.","lua_eval",vec![("code",string(524288)),("chunk",string(256))],&["code"],false,true,false);
+    direct(
+        "bridge_lua_status",
+        "Read Lua queue, hook, environment and execution counters.",
+        "lua_status",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_lua_uninstall",
+        "Uninstall the bridge Lua hooks and cancel pending runtime jobs.",
+        "lua_uninstall",
+        vec![],
+        &[],
+        false,
+        true,
+        true,
+    );
+    direct(
+        "bridge_trace_hooks",
+        "List native trace hooks owned by the bridge.",
+        "trace_hooks",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_trace_unhook_all",
+        "Restore all bridge trace hooks.",
+        "trace_unhook_all",
+        vec![],
+        &[],
+        false,
+        true,
+        true,
+    );
+    direct(
+        "bridge_overlay",
+        "Read the native overlay driver status.",
+        "overlay",
+        vec![],
+        &[],
+        true,
+        false,
+        true,
+    );
+    direct(
+        "bridge_overlay_toggle",
+        "Queue a toggle of the plugin terminal; use overlay_set for idempotent visibility changes.",
+        "overlay_toggle",
+        vec![],
+        &[],
+        false,
+        false,
+        false,
+    );
+    direct(
+        "bridge_overlay_clear",
+        "Clear the plugin-terminal log view.",
+        "overlay_clear",
+        vec![],
+        &[],
+        false,
+        true,
+        true,
+    );
+    direct("network_monitor","Read or control HTTP/TCP capture including in-process HGSDK/Qt HTTP, details and exports. Start/stop return queued status; use plugin_set_enabled for acknowledged lifecycle changes.","network",vec![
+        ("action",names(&["status","list","detail","clear","export","start","stop"])),
+        ("payload",object(vec![("limit",integer(1,500)),("since",integer(0,i64::MAX)),("seq",integer(1,i64::MAX)),("filter",text(4096)),("format",names(&["har","json"]))],&[]))
+    ],&[],false,true,false);
+    let raw = object(
+        vec![
+            (
+                "op",
+                names(&[
+                    "ping",
+                    "help",
+                    "info",
+                    "find_class",
+                    "fields",
+                    "find_field",
+                    "read_field",
+                    "write_field",
+                    "find_method",
+                    "invoke",
+                    "read_string",
+                    "object_new",
+                    "string_new",
+                    "hook_method",
+                    "unhook_method",
+                    "hook_capture",
+                    "captured",
+                    "read_object",
+                    "plugins",
+                    "events",
+                    "enemy_hp",
+                    "enemy_hp_uninstall",
+                    "lua_eval",
+                    "lua_status",
+                    "lua_uninstall",
+                    "trace_hooks",
+                    "trace_unhook_all",
+                    "overlay",
+                    "overlay_toggle",
+                    "overlay_clear",
+                    "network",
+                    "automation",
+                ]),
+            ),
+            ("class", pointer()),
+            ("object", pointer()),
+            ("field", string(256)),
+            ("method", string(256)),
+            ("name", text(65536)),
+            ("namespace", text(256)),
+            ("image", string(256)),
+            ("argc", integer(0, 32)),
+            ("hex", string(131072)),
+            ("args", array(json!({}), 32)),
+            ("call_original", boolean()),
+            ("limit", integer(0, 1000)),
+            ("since", integer(0, i64::MAX)),
+            ("kind", string(128)),
+            ("code", string(524288)),
+            ("chunk", string(256)),
+        ],
+        &["op"],
+    );
+    out.push(Tool::new("bridge_request","Send any supported native bridge request as structured JSON. No arbitrary shell or cross-thread Lua execution. Prefer the named tools when available.",object(vec![("request",raw)],&["request"]),Route::Raw,false,true,false));
+    out
+}

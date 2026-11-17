@@ -162,13 +162,10 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
     // 1. Pin and hash the official input, exactly like `build.py`.
     let input_sha256 = zip::sha256_file(&opts.input_apk)?;
     match &opts.expect_sha256 {
-        Some(expected) if *expected != input_sha256 => bail!(
-            "input APK sha256 mismatch: expected {expected}, got {input_sha256}"
-        ),
-        Some(expected) => checks.push(Check::pass(
-            "input-sha256",
-            format!("{expected} (pinned)"),
-        )),
+        Some(expected) if *expected != input_sha256 => {
+            bail!("input APK sha256 mismatch: expected {expected}, got {input_sha256}")
+        }
+        Some(expected) => checks.push(Check::pass("input-sha256", format!("{expected} (pinned)"))),
         None => checks.push(Check::fail(
             "input-sha256",
             "no pinned hash supplied (--expect-sha256); result is not reproducible",
@@ -213,22 +210,22 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
     let (bytes, ca_resource_id, ca_member) =
         match arsc::add_file_resource(&arsc_bytes, CA_MEMBER, "arklocal_ca") {
             Ok((bytes, id)) => (bytes, id, CA_MEMBER.to_string()),
-            Err(raw_err) => match arsc::add_file_resource(
-                &arsc_bytes,
-                "res/xml/arklocal_ca.pem",
-                "arklocal_ca",
-            ) {
-                Ok((bytes, id)) => (bytes, id, "res/xml/arklocal_ca.pem".to_string()),
-                Err(xml_err) => bail!(
-                    "cannot allocate a file resource for the CA (raw: {raw_err:#}; xml: {xml_err:#})"
-                ),
-            },
+            Err(raw_err) => {
+                match arsc::add_file_resource(&arsc_bytes, "res/xml/arklocal_ca.pem", "arklocal_ca")
+                {
+                    Ok((bytes, id)) => (bytes, id, "res/xml/arklocal_ca.pem".to_string()),
+                    Err(xml_err) => bail!(
+                "cannot allocate a file resource for the CA (raw: {raw_err:#}; xml: {xml_err:#})"
+            ),
+                }
+            }
         };
     arsc_bytes = bytes;
 
     // Redirect the client's own NSC when it has one (official APK); otherwise
     // allocate a fresh `xml` file resource for fixtures without one.
-    let official_nsc = arsc::find_file_resource(&arsc_bytes, "res/xml/network_security_config.xml")?;
+    let official_nsc =
+        arsc::find_file_resource(&arsc_bytes, "res/xml/network_security_config.xml")?;
     let nsc_resource_id = match official_nsc {
         Some(_) => {
             let (bytes, _index) = arsc::redirect_file_resource(
@@ -277,13 +274,20 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
     replacements.insert("resources.arsc".to_string(), arsc_bytes);
 
     let mut additions = vec![
-        zip::AddEntry::Deflated { name: NSC_MEMBER.to_string(), data: nsc::build(&opts.hosts, ca_resource_id, opts.system_anchors)? },
-        zip::AddEntry::Deflated { name: ca_member.clone(), data: ca_pem.into_bytes() },
+        zip::AddEntry::Deflated {
+            name: NSC_MEMBER.to_string(),
+            data: nsc::build(&opts.hosts, ca_resource_id, opts.system_anchors)?,
+        },
+        zip::AddEntry::Deflated {
+            name: ca_member.clone(),
+            data: ca_pem.into_bytes(),
+        },
     ];
     if let Some(module) = &opts.module_apk {
         additions.push(zip::AddEntry::Stored {
             name: MODULE_MEMBER.to_string(),
-            data: std::fs::read(module).with_context(|| format!("read module APK {}", module.display()))?,
+            data: std::fs::read(module)
+                .with_context(|| format!("read module APK {}", module.display()))?,
         });
     }
     if !opts.extra_dex.is_empty() {
@@ -296,24 +300,35 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         }
     }
     for entry in &opts.entries {
-        let data = std::fs::read(&entry.path)
-            .with_context(|| format!("read {}", entry.path.display()))?;
+        let data =
+            std::fs::read(&entry.path).with_context(|| format!("read {}", entry.path.display()))?;
         additions.push(if entry.stored {
-            zip::AddEntry::Stored { name: entry.name.clone(), data }
+            zip::AddEntry::Stored {
+                name: entry.name.clone(),
+                data,
+            }
         } else {
-            zip::AddEntry::Deflated { name: entry.name.clone(), data }
+            zip::AddEntry::Deflated {
+                name: entry.name.clone(),
+                data,
+            }
         });
     }
 
-    let spec = zip::RewriteSpec { drop_signatures: true, replacements, additions };
+    let spec = zip::RewriteSpec {
+        drop_signatures: true,
+        replacements,
+        additions,
+    };
     let rewritten = opts.build_dir.join("rewritten.apk");
     let digests = zip::rewrite(&opts.input_apk, &rewritten, &spec)?;
-    let retained_members = digests.len().saturating_sub(
-        spec.additions.len(),
-    );
+    let retained_members = digests.len().saturating_sub(spec.additions.len());
     checks.push(Check::pass(
         "zip-rewrite",
-        format!("{} members written, {retained_members} retained", digests.len()),
+        format!(
+            "{} members written, {retained_members} retained",
+            digests.len()
+        ),
     ));
 
     // 9. Alignment before signing (signing must stay last).
@@ -326,20 +341,30 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
 
     // 10. Sign, then re-verify everything against the final file.
     let signed = sign::sign_apk(&signer, &aligned, &opts.output_apk, opts.min_sdk)?;
-    checks.push(Check::pass("signature-v2", if signed.v2 { "present" } else { "missing" }));
-    checks.push(Check::pass("signature-v3", if signed.v3 { "present" } else { "missing" }));
+    checks.push(Check::pass(
+        "signature-v2",
+        if signed.v2 { "present" } else { "missing" },
+    ));
+    checks.push(Check::pass(
+        "signature-v3",
+        if signed.v3 { "present" } else { "missing" },
+    ));
     checks.push(Check::pass(
         "signer-cert",
         format!("{} ({})", signer.subject(), signed.cert_sha256),
     ));
 
     match zip::verify_members(&opts.output_apk, &digests) {
-        Ok(()) => checks.push(Check::pass("member-digests", format!("{} members", digests.len()))),
+        Ok(()) => checks.push(Check::pass(
+            "member-digests",
+            format!("{} members", digests.len()),
+        )),
         Err(err) => checks.push(Check::fail("member-digests", err.to_string())),
     }
     checks.push(match sign::verify_apk(&opts.output_apk) {
         Ok(v) => {
-            let ok = v.v2 && v.v3 && v.cert_sha256.as_deref() == Some(signer.cert_sha256().as_str());
+            let ok =
+                v.v2 && v.v3 && v.cert_sha256.as_deref() == Some(signer.cert_sha256().as_str());
             let detail = format!(
                 "v2={} v3={} signers={} cert={}",
                 v.v2,
@@ -347,14 +372,20 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
                 v.signers,
                 v.cert_sha256.as_deref().unwrap_or("<none>")
             );
-            if ok { Check::pass("signature-verify", detail) } else { Check::fail("signature-verify", detail) }
+            if ok {
+                Check::pass("signature-verify", detail)
+            } else {
+                Check::fail("signature-verify", detail)
+            }
         }
         Err(err) => Check::fail("signature-verify", err.to_string()),
     });
-    checks.push(match zip::check_alignment(&opts.output_apk, opts.alignment) {
-        Ok(()) => Check::pass("output-alignment", format!("{}", opts.alignment)),
-        Err(err) => Check::fail("output-alignment", err.to_string()),
-    });
+    checks.push(
+        match zip::check_alignment(&opts.output_apk, opts.alignment) {
+            Ok(()) => Check::pass("output-alignment", format!("{}", opts.alignment)),
+            Err(err) => Check::fail("output-alignment", err.to_string()),
+        },
+    );
 
     // 11. Read the identity back out of the produced APK.
     let out_manifest = zip::read_member(&opts.output_apk, "AndroidManifest.xml")?;
@@ -370,7 +401,10 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         Check::fail("manifest-nsc", "android:networkSecurityConfig missing")
     });
     checks.push(match zip::read_member(&opts.output_apk, NSC_MEMBER) {
-        Ok(bytes) => Check::pass("nsc-member", format!("{NSC_MEMBER} ({} bytes)", bytes.len())),
+        Ok(bytes) => Check::pass(
+            "nsc-member",
+            format!("{NSC_MEMBER} ({} bytes)", bytes.len()),
+        ),
         Err(err) => Check::fail("nsc-member", err.to_string()),
     });
 
@@ -468,14 +502,21 @@ pub fn verify(apk: &Path, report: Option<&Path>) -> Result<VerifyOutcome> {
                 format!("expected {}, got {sha256}", expected.output_sha256),
             )
         });
-        checks.push(if expected.signer_cert_sha256 == signature.cert_sha256.clone().unwrap_or_default() {
-            Check::pass("report-signer", expected.signer_cert_sha256.clone())
-        } else {
-            Check::fail("report-signer", "certificate mismatch".to_string())
-        });
+        checks.push(
+            if expected.signer_cert_sha256 == signature.cert_sha256.clone().unwrap_or_default() {
+                Check::pass("report-signer", expected.signer_cert_sha256.clone())
+            } else {
+                Check::fail("report-signer", "certificate mismatch".to_string())
+            },
+        );
     }
 
-    Ok(VerifyOutcome { checks, manifest, signature, sha256 })
+    Ok(VerifyOutcome {
+        checks,
+        manifest,
+        signature,
+        sha256,
+    })
 }
 
 /// `<output>.apk` -> `<output>.apk.build.json`, matching `build.py`.
@@ -528,9 +569,17 @@ fn load_or_create(dir: &Path, stem: &str, subject: &str) -> Result<sign::Signer>
 fn next_dex_index(apk: &Path) -> Result<usize> {
     let mut max = 0usize;
     for member in zip::list_members(apk)? {
-        let Some(rest) = member.strip_prefix("classes") else { continue };
-        let Some(digits) = rest.strip_suffix(".dex") else { continue };
-        let index = if digits.is_empty() { 1 } else { digits.parse::<usize>()? };
+        let Some(rest) = member.strip_prefix("classes") else {
+            continue;
+        };
+        let Some(digits) = rest.strip_suffix(".dex") else {
+            continue;
+        };
+        let index = if digits.is_empty() {
+            1
+        } else {
+            digits.parse::<usize>()?
+        };
         max = max.max(index);
     }
     Ok(max + 1)

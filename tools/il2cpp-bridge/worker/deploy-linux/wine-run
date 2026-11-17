@@ -1,0 +1,42 @@
+#!/bin/sh
+# Private, offline experiment. Never uses the production checkin data directory.
+set -u
+ROOT=/opt/ark-native-worker/20261115/wine
+STATE=/var/lib/ark-native-worker
+export HOME="$STATE/home"
+export XDG_CACHE_HOME="$STATE/cache"
+export WINEPREFIX="${ARK_WINE_PREFIX:-$STATE/prefix-v2}"
+export WINEARCH=win64
+export WINEDEBUG="${WINEDEBUG:--all}"
+export WINEDLLOVERRIDES='mscoree,mshtml='
+export WINELOADER="$ROOT/usr/lib/x86_64-linux-gnu/wine/wine"
+export WINESERVER="$ROOT/usr/lib/x86_64-linux-gnu/wine/wineserver"
+export WINEDLLPATH="$ROOT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows:$ROOT/usr/lib/x86_64-linux-gnu/wine"
+export LD_LIBRARY_PATH="/opt/ark-native-worker/20261115/x11/usr/lib/x86_64-linux-gnu:$ROOT/usr/lib/x86_64-linux-gnu"
+export FONTCONFIG_FILE=/opt/ark-native-worker/20261115/fontconfig.xml
+mkdir -p "$HOME" "$XDG_CACHE_HOME"
+export DISPLAY=:99
+export XKB_CONFIG_ROOT=/opt/ark-native-worker/20261115/x11/usr/share/X11/xkb
+/opt/ark-native-worker/20261115/x11/usr/bin/Xvfb :99 -screen 0 640x480x24 \
+  -nolisten tcp -extension GLX -xkbdir "$XKB_CONFIG_ROOT" >"$STATE/xvfb.log" 2>&1 &
+xvfb_pid=$!
+cleanup() {
+  "$WINESERVER" -k >/dev/null 2>&1 || true
+  "$WINESERVER" -w >/dev/null 2>&1 || true
+  kill "$xvfb_pid" >/dev/null 2>&1 || true
+  wait "$xvfb_pid" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+attempt=0
+while [ ! -S /tmp/.X11-unix/X99 ]; do
+  attempt=$((attempt+1))
+  if [ "$attempt" -ge 60 ] || ! kill -0 "$xvfb_pid" 2>/dev/null; then
+    cat "$STATE/xvfb.log" >&2
+    exit 70
+  fi
+  sleep 0.05
+done
+"$WINELOADER" "$@"
+status=$?
+exit "$status"

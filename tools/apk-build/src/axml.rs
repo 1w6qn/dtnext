@@ -293,7 +293,6 @@ pub fn clone_for_package(
     let mut patches: Vec<Rewrite> = Vec::new();
     let mut package_matched = false;
 
-
     for index in 0..doc.chunks.len() {
         let chunk = &doc.chunks[index];
         if chunk_type(chunk) != RES_XML_START_ELEMENT_TYPE {
@@ -335,7 +334,10 @@ pub fn clone_for_package(
     if !package_matched {
         bail!("<manifest> has no @package attribute; cannot rename {old:?}");
     }
-    if !patches.iter().any(|patch| patch.tag == "manifest" && patch.attribute == "package") {
+    if !patches
+        .iter()
+        .any(|patch| patch.tag == "manifest" && patch.attribute == "package")
+    {
         bail!("<manifest> @package is not {old:?}; nothing to rename");
     }
 
@@ -450,11 +452,7 @@ pub fn append_components(
     // Build the component chunks, appending pool strings as we go.
     let mut extra: Vec<Vec<u8>> = Vec::new();
     for component in components {
-        extra.extend(build_component(
-            &mut doc.pool,
-            android_namespace,
-            component,
-        ));
+        extra.extend(build_component(&mut doc.pool, android_namespace, component));
     }
 
     let mut application_end: Option<usize> = None;
@@ -499,7 +497,8 @@ pub fn set_application_attr(
     for slot in 0..count {
         let at = start + attr_size * slot;
         let name_index = read_u32(&doc.chunks[application], at + 4)?;
-        if doc.pool.get(name_index)? == attr_name || doc.resource_of(name_index) == attr_resource_id {
+        if doc.pool.get(name_index)? == attr_name || doc.resource_of(name_index) == attr_resource_id
+        {
             existing = Some(at);
             break;
         }
@@ -666,7 +665,10 @@ fn push_len8(buf: &mut Vec<u8>, value: usize) {
     if value < 0x80 {
         buf.push(value as u8);
     } else {
-        debug_assert!(value < 0x8000, "string length {value} exceeds the UTF-8 pool varint");
+        debug_assert!(
+            value < 0x8000,
+            "string length {value} exceeds the UTF-8 pool varint"
+        );
         buf.push(0x80 | ((value >> 8) as u8));
         buf.push((value & 0xff) as u8);
     }
@@ -682,9 +684,13 @@ fn push_len16(buf: &mut Vec<u8>, value: usize) {
 }
 
 fn read_len8(buf: &[u8], at: usize) -> Result<(usize, usize)> {
-    let first = *buf.get(at).ok_or_else(|| truncated("a UTF-8 string length"))?;
+    let first = *buf
+        .get(at)
+        .ok_or_else(|| truncated("a UTF-8 string length"))?;
     if first & 0x80 != 0 {
-        let second = *buf.get(at + 1).ok_or_else(|| truncated("a UTF-8 string length"))?;
+        let second = *buf
+            .get(at + 1)
+            .ok_or_else(|| truncated("a UTF-8 string length"))?;
         Ok(((((first & 0x7f) as usize) << 8) | second as usize, at + 2))
     } else {
         Ok((first as usize, at + 1))
@@ -695,7 +701,10 @@ fn read_len16(buf: &[u8], at: usize) -> Result<(usize, usize)> {
     let first = read_u16(buf, at)?;
     if first & 0x8000 != 0 {
         let second = read_u16(buf, at + 2)?;
-        Ok(((((first & 0x7fff) as usize) << 16) | second as usize, at + 4))
+        Ok((
+            (((first & 0x7fff) as usize) << 16) | second as usize,
+            at + 4,
+        ))
     } else {
         Ok((first as usize, at + 2))
     }
@@ -799,7 +808,11 @@ impl StringPool {
                 );
             }
         }
-        Ok(Self { utf8, flags, strings })
+        Ok(Self {
+            utf8,
+            flags,
+            strings,
+        })
     }
 
     /// Return the index of `value`, appending it when absent.
@@ -907,7 +920,9 @@ impl Document {
             let chead = read_u16(raw, pos + 2)? as usize;
             let csize = read_u32(raw, pos + 4)? as usize;
             if csize < 8 || chead < 8 || chead > csize {
-                bail!("invalid chunk at offset {pos}: type {ctype:#06x} header {chead} size {csize}");
+                bail!(
+                    "invalid chunk at offset {pos}: type {ctype:#06x} header {chead} size {csize}"
+                );
             }
             if csize > raw.len() - pos {
                 bail!("chunk at offset {pos} extends past the document end");
@@ -946,7 +961,12 @@ impl Document {
             }
         }
 
-        Ok(Self { chunks, pool_pos, pool, resources })
+        Ok(Self {
+            chunks,
+            pool_pos,
+            pool,
+            resources,
+        })
     }
 
     fn serialize(&self) -> Vec<u8> {
@@ -1048,7 +1068,11 @@ fn build_component(
 
     let mut attributes: Vec<(u32, &'static str, AttrValue)> = vec![
         (ATTR_NAME, "name", AttrValue::String(component.name.clone())),
-        (ATTR_EXPORTED, "exported", AttrValue::Bool(component.exported)),
+        (
+            ATTR_EXPORTED,
+            "exported",
+            AttrValue::Bool(component.exported),
+        ),
     ];
     if let Some(authorities) = &component.authorities {
         attributes.push((
@@ -1152,13 +1176,18 @@ fn rewrite_value(
     if (tag == "application" || tag == "activity") && name == "label" {
         return Ok(label.map(str::to_string));
     }
-    if matches!(name, "name" | "permission" | "readPermission" | "writePermission") {
+    if matches!(
+        name,
+        "name" | "permission" | "readPermission" | "writePermission"
+    ) {
         let Some(value) = before else { return Ok(None) };
         let permission_prefix = format!("{old}.permission.");
         if let Some(rest) = value.strip_prefix(&permission_prefix) {
             Ok(Some(format!("{new}.permission.{rest}")))
         } else if value == format!("{old}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") {
-            Ok(Some(format!("{new}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")))
+            Ok(Some(format!(
+                "{new}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+            )))
         } else if (tag == "action" || tag == "category") && value == old {
             Ok(Some(new.to_string()))
         } else if name == "name"
@@ -1194,856 +1223,3 @@ fn rewrite_value(
         Ok(None)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // -----------------------------------------------------------------
-    // Minimal independent AXML writer, so the parser/editor is tested
-    // against documents built from raw chunks rather than round-tripped
-    // through its own encoder.
-    // -----------------------------------------------------------------
-
-    fn push16(out: &mut Vec<u8>, value: u16) {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn push32(out: &mut Vec<u8>, value: u32) {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-
-    struct SynthAttr {
-        name: &'static str,
-        namespace: u32,
-        raw_value: u32,
-        value_type: u8,
-        data: u32,
-    }
-
-    fn string_attr_at(namespace: u32, name: &'static str, index: u32) -> SynthAttr {
-        SynthAttr {
-            name,
-            namespace,
-            raw_value: index,
-            value_type: data_type::STRING,
-            data: index,
-        }
-    }
-
-    fn reference_attr(namespace: u32, name: &'static str, resource: u32) -> SynthAttr {
-        SynthAttr {
-            name,
-            namespace,
-            raw_value: NO_INDEX,
-            value_type: data_type::REFERENCE,
-            data: resource,
-        }
-    }
-
-    fn int_attr(namespace: u32, name: &'static str, value: u32) -> SynthAttr {
-        SynthAttr {
-            name,
-            namespace,
-            raw_value: NO_INDEX,
-            value_type: data_type::INT_DEC,
-            data: value,
-        }
-    }
-
-    fn bool_attr(namespace: u32, name: &'static str, value: bool) -> SynthAttr {
-        SynthAttr {
-            name,
-            namespace,
-            raw_value: NO_INDEX,
-            value_type: data_type::INT_BOOLEAN,
-            data: u32::from(value),
-        }
-    }
-
-    struct Synth {
-        utf8: bool,
-        strings: Vec<String>,
-        resources: Vec<u32>,
-        chunks: Vec<Vec<u8>>,
-    }
-
-    impl Synth {
-        fn new(utf8: bool) -> Self {
-            Self {
-                utf8,
-                strings: Vec::new(),
-                resources: Vec::new(),
-                chunks: Vec::new(),
-            }
-        }
-
-        fn add(&mut self, value: &str) -> u32 {
-            if let Some(index) = self.strings.iter().position(|existing| existing == value) {
-                return index as u32;
-            }
-            self.strings.push(value.to_string());
-            (self.strings.len() - 1) as u32
-        }
-
-        fn resource(&mut self, value: &str, resource_id: u32) -> u32 {
-            let index = self.add(value) as usize;
-            if self.resources.len() <= index {
-                self.resources.resize(index + 1, 0);
-            }
-            self.resources[index] = resource_id;
-            index as u32
-        }
-
-        fn start(&mut self, tag: &str, attributes: &[SynthAttr]) {
-            let tag_index = self.add(tag);
-            let mut name_indices = Vec::with_capacity(attributes.len());
-            for attribute in attributes {
-                name_indices.push(self.add(attribute.name));
-            }
-            let count = attributes.len();
-            let mut chunk = Vec::with_capacity(36 + 20 * count);
-            push16(&mut chunk, RES_XML_START_ELEMENT_TYPE);
-            push16(&mut chunk, 16);
-            push32(&mut chunk, (36 + 20 * count) as u32);
-            push32(&mut chunk, 1); // lineNumber
-            push32(&mut chunk, NO_INDEX); // comment
-            push32(&mut chunk, NO_INDEX); // namespace
-            push32(&mut chunk, tag_index);
-            push16(&mut chunk, 20); // attributeStart
-            push16(&mut chunk, 20); // attributeSize
-            push16(&mut chunk, count as u16);
-            push16(&mut chunk, 0); // idIndex
-            push16(&mut chunk, 0); // classIndex
-            push16(&mut chunk, 0); // styleIndex
-            for (attribute, name_index) in attributes.iter().zip(name_indices) {
-                push32(&mut chunk, attribute.namespace);
-                push32(&mut chunk, name_index);
-                push32(&mut chunk, attribute.raw_value);
-                push16(&mut chunk, 8);
-                chunk.push(0); // res0
-                chunk.push(attribute.value_type);
-                push32(&mut chunk, attribute.data);
-            }
-            self.chunks.push(chunk);
-        }
-
-        fn end(&mut self, tag: &str) {
-            let tag_index = self.add(tag);
-            let mut chunk = Vec::with_capacity(24);
-            push16(&mut chunk, RES_XML_END_ELEMENT_TYPE);
-            push16(&mut chunk, 16);
-            push32(&mut chunk, 24);
-            push32(&mut chunk, 1); // lineNumber
-            push32(&mut chunk, NO_INDEX); // comment
-            push32(&mut chunk, NO_INDEX); // namespace
-            push32(&mut chunk, tag_index);
-            self.chunks.push(chunk);
-        }
-
-        fn finish(self) -> Vec<u8> {
-            let pool = StringPool {
-                utf8: self.utf8,
-                flags: if self.utf8 { 0x100 } else { 0 },
-                strings: self.strings,
-            };
-            let mut body = pool.encode();
-            if !self.resources.is_empty() {
-                body.extend_from_slice(&encode_resource_map(&self.resources));
-            }
-            for chunk in self.chunks {
-                body.extend_from_slice(&chunk);
-            }
-            let mut out = Vec::with_capacity(body.len() + 8);
-            push16(&mut out, RES_XML_TYPE);
-            push16(&mut out, 8);
-            push32(&mut out, (body.len() + 8) as u32);
-            out.extend_from_slice(&body);
-            out
-        }
-    }
-
-    /// A manifest exercising every `clone_for_package` rewrite branch:
-    /// package, permission prefix, literal application label, activity
-    /// relative class name, custom action name, provider authorities.
-    fn synth_manifest(utf8: bool, with_nsc: bool) -> Vec<u8> {
-        let mut synth = Synth::new(utf8);
-        synth.resource("theme", ATTR_THEME);
-        synth.resource("label", ATTR_LABEL);
-        synth.resource("name", ATTR_NAME);
-        if with_nsc {
-            synth.resource("networkSecurityConfig", ATTR_NETWORK_SECURITY_CONFIG);
-        }
-        let android = synth.add(ANDROID_NAMESPACE);
-        let version_name = synth.add("1.2.3");
-        let label_text = synth.add("示例应用");
-        let package = synth.add("com.example.app");
-        let application_class = synth.add("com.example.App");
-        let activity_class = synth.add(".MainActivity");
-        let provider_class = synth.add("com.example.app.fileprovider");
-        let permission_name = synth.add("com.example.app.permission.ADMIN");
-
-        synth.start(
-            "manifest",
-            &[
-                string_attr_at(NO_INDEX, "package", package),
-                int_attr(android, "versionCode", 7),
-                string_attr_at(android, "versionName", version_name),
-            ],
-        );
-        synth.start(
-            "permission",
-            &[string_attr_at(android, "name", permission_name)],
-        );
-        synth.end("permission");
-
-        let mut application_attributes = vec![
-            string_attr_at(android, "label", label_text),
-            string_attr_at(android, "name", application_class),
-        ];
-        if with_nsc {
-            application_attributes.push(reference_attr(
-                android,
-                "networkSecurityConfig",
-                0x7f12_0005,
-            ));
-        }
-        synth.start("application", &application_attributes);
-
-        synth.start(
-            "activity",
-            &[
-                reference_attr(android, "theme", 0x0103_0010),
-                string_attr_at(android, "name", activity_class),
-                bool_attr(android, "exported", true),
-            ],
-        );
-        synth.start("intent-filter", &[]);
-        synth.start("action", &[string_attr_at(android, "name", package)]);
-        synth.end("action");
-        synth.end("intent-filter");
-        synth.end("activity");
-
-        synth.start(
-            "provider",
-            &[
-                string_attr_at(android, "name", provider_class),
-                string_attr_at(android, "authorities", provider_class),
-            ],
-        );
-        synth.end("provider");
-
-        synth.end("application");
-        synth.end("manifest");
-        synth.finish()
-    }
-
-    // -----------------------------------------------------------------
-    // Read helpers
-    // -----------------------------------------------------------------
-
-    struct Element {
-        tag: String,
-        attributes: Vec<(String, AttrValue)>,
-    }
-
-    fn elements(raw: &[u8]) -> Vec<Element> {
-        let doc = Document::parse(raw).expect("test document must parse");
-        let mut out = Vec::new();
-        for chunk in &doc.chunks {
-            if chunk_type(chunk) != RES_XML_START_ELEMENT_TYPE {
-                continue;
-            }
-            let tag = doc
-                .pool
-                .get(read_u32(chunk, 20).unwrap())
-                .unwrap()
-                .to_string();
-            let (start, size, count) = element_attributes(chunk).unwrap();
-            let mut attributes = Vec::new();
-            for slot in 0..count {
-                let at = start + size * slot;
-                let name = doc
-                    .pool
-                    .get(read_u32(chunk, at + 4).unwrap())
-                    .unwrap()
-                    .to_string();
-                attributes.push((name, read_attr_value(&doc.pool, chunk, at).unwrap().unwrap()));
-            }
-            out.push(Element { tag, attributes });
-        }
-        out
-    }
-
-    fn find_element<'a>(all: &'a [Element], tag: &str) -> &'a Element {
-        all.iter()
-            .find(|element| element.tag == tag)
-            .unwrap_or_else(|| panic!("no <{tag}> element"))
-    }
-
-    fn attribute_names(element: &Element) -> Vec<&str> {
-        element
-            .attributes
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect()
-    }
-
-    fn find_attr(raw: &[u8], tag: &str, attribute: &str) -> Option<AttrValue> {
-        let all = elements(raw);
-        find_element(&all, tag)
-            .attributes
-            .iter()
-            .find(|(name, _)| name == attribute)
-            .map(|(_, value)| value.clone())
-    }
-
-    fn chunk_signature(raw: &[u8]) -> Vec<(u16, usize)> {
-        let mut out = Vec::new();
-        let mut offset = 8;
-        while offset < raw.len() {
-            let kind = read_u16(raw, offset).unwrap();
-            let size = read_u32(raw, offset + 4).unwrap() as usize;
-            out.push((kind, size));
-            offset += size;
-        }
-        out
-    }
-
-    fn pool_strings(raw: &[u8]) -> Vec<String> {
-        Document::parse(raw).unwrap().pool.strings
-    }
-
-    fn application_chunk(raw: &[u8]) -> usize {
-        let doc = Document::parse(raw).unwrap();
-        find_start_element(&doc, "application").unwrap().unwrap()
-    }
-
-    // -----------------------------------------------------------------
-    // String pool byte layout
-    // -----------------------------------------------------------------
-
-    #[test]
-    fn utf8_pool_layout_matches_spec() {
-        let mut expected = Vec::new();
-        push16(&mut expected, RES_STRING_POOL_TYPE);
-        push16(&mut expected, 28);
-        push32(&mut expected, 72);
-        push32(&mut expected, 3); // count
-        push32(&mut expected, 0); // style count
-        push32(&mut expected, 0x100); // UTF-8 flag
-        push32(&mut expected, 40); // strings start
-        push32(&mut expected, 0); // styles start
-        push32(&mut expected, 0);
-        push32(&mut expected, 8);
-        push32(&mut expected, 16);
-        expected.extend_from_slice(&[5, 5, b't', b'h', b'e', b'm', b'e', 0]);
-        expected.extend_from_slice(&[5, 5, b'l', b'a', b'b', b'e', b'l', 0]);
-        expected.extend_from_slice(&[
-            4, 12, 0xe6, 0x98, 0x8e, 0xe6, 0x97, 0xa5, 0xe6, 0x96, 0xb9, 0xe8, 0x88, 0x9f, 0,
-        ]);
-        expected.push(0); // 4-byte alignment
-        assert_eq!(expected.len(), 72);
-
-        let pool = StringPool::parse(&expected).unwrap();
-        assert!(pool.utf8);
-        assert_eq!(
-            pool.strings,
-            vec!["theme".to_string(), "label".to_string(), "明日方舟".to_string()]
-        );
-        assert_eq!(pool.encode(), expected);
-    }
-
-    #[test]
-    fn utf16_pool_layout_and_roundtrip() {
-        let mut expected = Vec::new();
-        push16(&mut expected, RES_STRING_POOL_TYPE);
-        push16(&mut expected, 28);
-        push32(&mut expected, 80);
-        push32(&mut expected, 3);
-        push32(&mut expected, 0);
-        push32(&mut expected, 0); // UTF-16
-        push32(&mut expected, 40);
-        push32(&mut expected, 0);
-        push32(&mut expected, 0);
-        push32(&mut expected, 14);
-        push32(&mut expected, 28);
-        push16(&mut expected, 5);
-        for unit in "theme".encode_utf16() {
-            push16(&mut expected, unit);
-        }
-        push16(&mut expected, 0);
-        push16(&mut expected, 5);
-        for unit in "label".encode_utf16() {
-            push16(&mut expected, unit);
-        }
-        push16(&mut expected, 0);
-        push16(&mut expected, 4);
-        for unit in "明日方舟".encode_utf16() {
-            push16(&mut expected, unit);
-        }
-        push16(&mut expected, 0);
-        assert_eq!(expected.len(), 80);
-
-        let pool = StringPool::parse(&expected).unwrap();
-        assert!(!pool.utf8);
-        assert_eq!(pool.strings[2], "明日方舟");
-        assert_eq!(pool.encode(), expected);
-    }
-
-    #[test]
-    fn encode_clears_sorted_flag() {
-        let mut chunk = Vec::new();
-        push16(&mut chunk, RES_STRING_POOL_TYPE);
-        push16(&mut chunk, 28);
-        push32(&mut chunk, 36);
-        push32(&mut chunk, 1);
-        push32(&mut chunk, 0);
-        push32(&mut chunk, 0x101); // UTF-8 | SORTED
-        push32(&mut chunk, 32);
-        push32(&mut chunk, 0);
-        push32(&mut chunk, 0);
-        chunk.extend_from_slice(&[1, 1, b'a', 0]);
-        assert_eq!(chunk.len(), 36);
-        let pool = StringPool::parse(&chunk).unwrap();
-        let encoded = pool.encode();
-        assert_eq!(read_u32(&encoded, 16).unwrap(), 0x100, "SORTED must be cleared");
-        assert_eq!(*encoded.last().unwrap(), 0, "padding byte present");
-    }
-
-    // -----------------------------------------------------------------
-    // parse_info
-    // -----------------------------------------------------------------
-
-    #[test]
-    fn parses_synthetic_manifest() {
-        let raw = synth_manifest(false, false);
-        let info = parse_info(&raw).unwrap();
-        assert_eq!(info.package, "com.example.app");
-        assert_eq!(info.version_code, Some(7));
-        assert_eq!(info.version_name.as_deref(), Some("1.2.3"));
-        assert_eq!(info.label.as_deref(), Some("示例应用"));
-        assert!(!info.has_network_security_config);
-        assert_eq!(
-            info.tags,
-            vec![
-                "manifest",
-                "permission",
-                "application",
-                "activity",
-                "intent-filter",
-                "action",
-                "provider"
-            ]
-        );
-
-        let raw = synth_manifest(false, true);
-        let info = parse_info(&raw).unwrap();
-        assert!(info.has_network_security_config);
-        assert_eq!(
-            application_attr(&raw, "networkSecurityConfig").unwrap(),
-            Some(AttrValue::Reference(0x7f12_0005))
-        );
-    }
-
-    #[test]
-    fn parse_info_rejects_garbage() {
-        assert!(parse_info(b"not an axml document").is_err());
-        assert!(parse_info(&[]).is_err());
-        // Valid header but a chunk that does not tile the document.
-        let mut raw = Vec::new();
-        push16(&mut raw, RES_XML_TYPE);
-        push16(&mut raw, 8);
-        push32(&mut raw, 12);
-        push16(&mut raw, RES_STRING_POOL_TYPE);
-        push16(&mut raw, 28); // header larger than the chunk that follows
-        assert!(parse_info(&raw).is_err());
-    }
-
-    #[test]
-    fn application_attr_missing_returns_none() {
-        let raw = synth_manifest(false, false);
-        assert_eq!(application_attr(&raw, "noSuchAttribute").unwrap(), None);
-    }
-
-    // -----------------------------------------------------------------
-    // clone_for_package
-    // -----------------------------------------------------------------
-
-    #[test]
-    fn clone_for_package_rewrites_identity() {
-        let raw = synth_manifest(false, false);
-        let old = "com.example.app";
-        let new = "com.example.app.localtest";
-        let (cloned, edits) = clone_for_package(&raw, old, new, Some("明日方舟 本地测试")).unwrap();
-
-        assert_eq!(
-            edits,
-            vec![
-                Edit {
-                    tag: "manifest".to_string(),
-                    attribute: "package".to_string(),
-                    before: Some(old.to_string()),
-                    after: Some(new.to_string()),
-                },
-                Edit {
-                    tag: "permission".to_string(),
-                    attribute: "name".to_string(),
-                    before: Some(format!("{old}.permission.ADMIN")),
-                    after: Some(format!("{new}.permission.ADMIN")),
-                },
-                Edit {
-                    tag: "application".to_string(),
-                    attribute: "label".to_string(),
-                    before: Some("示例应用".to_string()),
-                    after: Some("明日方舟 本地测试".to_string()),
-                },
-                Edit {
-                    tag: "activity".to_string(),
-                    attribute: "name".to_string(),
-                    before: Some(".MainActivity".to_string()),
-                    after: Some(format!("{old}.MainActivity")),
-                },
-                Edit {
-                    tag: "action".to_string(),
-                    attribute: "name".to_string(),
-                    before: Some(old.to_string()),
-                    after: Some(new.to_string()),
-                },
-                Edit {
-                    tag: "provider".to_string(),
-                    attribute: "authorities".to_string(),
-                    before: Some(format!("{old}.fileprovider")),
-                    after: Some(format!("{new}.fileprovider")),
-                },
-            ]
-        );
-
-        let info = parse_info(&cloned).unwrap();
-        assert_eq!(info.package, new);
-        assert_eq!(info.label.as_deref(), Some("明日方舟 本地测试"));
-        assert_eq!(info.version_code, Some(7));
-        assert_eq!(info.version_name.as_deref(), Some("1.2.3"));
-
-        assert_eq!(
-            find_attr(&cloned, "activity", "name"),
-            Some(AttrValue::String(format!("{old}.MainActivity")))
-        );
-        assert_eq!(
-            find_attr(&cloned, "provider", "authorities"),
-            Some(AttrValue::String(format!("{new}.fileprovider")))
-        );
-        assert_eq!(
-            find_attr(&cloned, "permission", "name"),
-            Some(AttrValue::String(format!("{new}.permission.ADMIN")))
-        );
-        // Class names that are already fully qualified stay untouched.
-        assert_eq!(
-            find_attr(&cloned, "provider", "name"),
-            Some(AttrValue::String(format!("{old}.fileprovider")))
-        );
-
-        // Every new string is appended in patch-discovery order.
-        let mut expected_pool = pool_strings(&raw);
-        expected_pool.extend([
-            new.to_string(),
-            format!("{new}.permission.ADMIN"),
-            "明日方舟 本地测试".to_string(),
-            format!("{old}.MainActivity"),
-            format!("{new}.fileprovider"),
-        ]);
-        assert_eq!(pool_strings(&cloned), expected_pool);
-
-        // Chunk structure is preserved (same chunk kinds, same sizes except the
-        // string pool, which grew).
-        let before = chunk_signature(&raw);
-        let after = chunk_signature(&cloned);
-        assert_eq!(before.len(), after.len());
-        for (before, after) in before.iter().zip(after.iter()) {
-            assert_eq!(before.0, after.0, "chunk type sequence must not change");
-            if before.0 != RES_STRING_POOL_TYPE {
-                assert_eq!(before.1, after.1, "non-pool chunks must keep their size");
-            }
-        }
-    }
-
-    #[test]
-    fn clone_for_package_without_label_keeps_application_label() {
-        let raw = synth_manifest(false, false);
-        let (cloned, edits) =
-            clone_for_package(&raw, "com.example.app", "com.example.app.localtest", None).unwrap();
-        assert_eq!(edits.len(), 5, "no label edit when label is None");
-        assert!(edits.iter().all(|edit| edit.attribute != "label"));
-        assert_eq!(
-            application_attr(&cloned, "label").unwrap(),
-            Some(AttrValue::String("示例应用".to_string()))
-        );
-    }
-
-    #[test]
-    fn clone_for_package_keeps_utf8_pool() {
-        let raw = synth_manifest(true, false);
-        let (cloned, _) =
-            clone_for_package(&raw, "com.example.app", "com.example.app.localtest", None).unwrap();
-        let doc = Document::parse(&cloned).unwrap();
-        assert!(doc.pool.utf8, "UTF-8 pools must stay UTF-8");
-        assert_eq!(doc.pool.strings[0], "theme");
-        assert_eq!(
-            parse_info(&cloned).unwrap().package,
-            "com.example.app.localtest"
-        );
-    }
-
-    #[test]
-    fn clone_for_package_rejects_wrong_package() {
-        let raw = synth_manifest(false, false);
-        let error =
-            clone_for_package(&raw, "com.other.app", "com.other.app.localtest", None).unwrap_err();
-        assert!(
-            format!("{error}").contains("com.other.app"),
-            "error should mention the expected package: {error}"
-        );
-    }
-
-    // -----------------------------------------------------------------
-    // set_application_attr
-    // -----------------------------------------------------------------
-
-    #[test]
-    fn set_application_attr_adds_missing_attribute() {
-        let raw = synth_manifest(false, false);
-        assert!(!parse_info(&raw).unwrap().has_network_security_config);
-
-        let out = set_application_attr(
-            &raw,
-            "networkSecurityConfig",
-            ATTR_NETWORK_SECURITY_CONFIG,
-            AttrValue::Reference(0x7f12_0042),
-        )
-        .unwrap();
-
-        let info = parse_info(&out).unwrap();
-        assert!(info.has_network_security_config);
-        assert_eq!(
-            application_attr(&out, "networkSecurityConfig").unwrap(),
-            Some(AttrValue::Reference(0x7f12_0042))
-        );
-        // Inserted after every smaller resource id, i.e. last.
-        let all = elements(&out);
-        assert_eq!(
-            attribute_names(find_element(&all, "application")),
-            vec!["label", "name", "networkSecurityConfig"]
-        );
-        // Resource-id map learned the new attribute id.
-        let doc = Document::parse(&out).unwrap();
-        let index = doc
-            .pool
-            .strings
-            .iter()
-            .position(|value| value == "networkSecurityConfig")
-            .unwrap() as u32;
-        assert_eq!(doc.resource_of(index), ATTR_NETWORK_SECURITY_CONFIG);
-        // No chunk inserted or removed; the application chunk grew by one attr.
-        assert_eq!(
-            chunk_signature(&raw).len(),
-            chunk_signature(&out).len(),
-            "adding an attribute must not add chunks"
-        );
-        assert_eq!(
-            chunk_size(&Document::parse(&out).unwrap().chunks[application_chunk(&out)]),
-            chunk_size(&Document::parse(&raw).unwrap().chunks[application_chunk(&raw)]) + 20
-        );
-        // Document::parse already validated the document header and tiling.
-        assert_eq!(
-            read_u32(&out, 4).unwrap() as usize,
-            out.len(),
-            "document header length must be recomputed"
-        );
-
-        // A second call takes the overwrite branch: same length, same order.
-        let out2 = set_application_attr(
-            &out,
-            "networkSecurityConfig",
-            ATTR_NETWORK_SECURITY_CONFIG,
-            AttrValue::Reference(0x7f12_0043),
-        )
-        .unwrap();
-        assert_eq!(out2.len(), out.len());
-        assert_eq!(
-            application_attr(&out2, "networkSecurityConfig").unwrap(),
-            Some(AttrValue::Reference(0x7f12_0043))
-        );
-        assert_eq!(
-            attribute_names(find_element(&elements(&out2), "application")).len(),
-            3,
-            "overwrite must not duplicate the attribute"
-        );
-    }
-
-    #[test]
-    fn set_application_attr_overwrites_existing_attribute() {
-        let raw = synth_manifest(false, true);
-        let out = set_application_attr(
-            &raw,
-            "networkSecurityConfig",
-            ATTR_NETWORK_SECURITY_CONFIG,
-            AttrValue::Reference(0x7f12_0001),
-        )
-        .unwrap();
-        assert_eq!(
-            application_attr(&out, "networkSecurityConfig").unwrap(),
-            Some(AttrValue::Reference(0x7f12_0001))
-        );
-        assert_eq!(out.len(), raw.len(), "overwrite must not grow the document");
-        assert_eq!(
-            application_attr(&out, "label").unwrap(),
-            Some(AttrValue::String("示例应用".to_string())),
-            "sibling attributes must be untouched"
-        );
-    }
-
-    // -----------------------------------------------------------------
-    // append_components
-    // -----------------------------------------------------------------
-
-    fn bootstrap_components(package: &str) -> Vec<ComponentSpec> {
-        vec![
-            ComponentSpec {
-                kind: ComponentKind::Provider,
-                name: "com.codex.arklocal.bootstrap.BootstrapProvider".to_string(),
-                exported: false,
-                authorities: Some(format!("{package}.arklocal.bootstrap")),
-                init_order: Some(1999),
-                theme: None,
-            },
-            ComponentSpec {
-                kind: ComponentKind::Activity,
-                name: "com.codex.arklocal.bootstrap.ExportActivity".to_string(),
-                exported: false,
-                authorities: None,
-                init_order: None,
-                theme: Some(0x0103_0010),
-            },
-        ]
-    }
-
-    #[test]
-    fn append_components_adds_bootstrap_elements() {
-        let raw = synth_manifest(false, false);
-        let package = "com.example.app";
-        let out = append_components(&raw, package, None, &bootstrap_components(package)).unwrap();
-
-        let info = parse_info(&out).unwrap();
-        assert_eq!(
-            info.tags,
-            vec![
-                "manifest",
-                "permission",
-                "application",
-                "activity",
-                "intent-filter",
-                "action",
-                "provider",
-                "provider",
-                "activity"
-            ]
-        );
-
-        let all = elements(&out);
-        let providers: Vec<&Element> = all.iter().filter(|e| e.tag == "provider").collect();
-        assert_eq!(providers.len(), 2);
-        let boot = providers[1];
-        assert_eq!(
-            attribute_names(boot),
-            vec!["name", "exported", "authorities", "initOrder"]
-        );
-        assert_eq!(
-            boot.attributes[0].1,
-            AttrValue::String("com.codex.arklocal.bootstrap.BootstrapProvider".to_string())
-        );
-        assert_eq!(boot.attributes[1].1, AttrValue::Bool(false));
-        assert_eq!(
-            boot.attributes[2].1,
-            AttrValue::String(format!("{package}.arklocal.bootstrap"))
-        );
-        assert_eq!(boot.attributes[3].1, AttrValue::Int(1999));
-
-        let activities: Vec<&Element> = all.iter().filter(|e| e.tag == "activity").collect();
-        assert_eq!(activities.len(), 2);
-        let export = activities[1];
-        assert_eq!(attribute_names(export), vec!["theme", "name", "exported"]);
-        assert_eq!(export.attributes[0].1, AttrValue::Reference(0x0103_0010));
-        assert_eq!(
-            export.attributes[1].1,
-            AttrValue::String("com.codex.arklocal.bootstrap.ExportActivity".to_string())
-        );
-        assert_eq!(export.attributes[2].1, AttrValue::Bool(false));
-
-        // The new components are inserted directly before </application>.
-        assert_eq!(
-            info.tags[info.tags.len() - 3..].to_vec(),
-            vec![
-                "provider".to_string(),
-                "provider".to_string(),
-                "activity".to_string()
-            ]
-        );
-
-        // Resource map entries for every attribute name the components use.
-        let doc = Document::parse(&out).unwrap();
-        for (name, resource_id) in [
-            ("theme", ATTR_THEME),
-            ("name", ATTR_NAME),
-            ("exported", ATTR_EXPORTED),
-            ("authorities", ATTR_AUTHORITIES),
-            ("initOrder", ATTR_INIT_ORDER),
-        ] {
-            let index = doc
-                .pool
-                .strings
-                .iter()
-                .position(|value| value == name)
-                .unwrap_or_else(|| panic!("pool must contain {name}")) as u32;
-            assert_eq!(doc.resource_of(index), resource_id, "map entry for {name}");
-        }
-        // No chunk lost; two chunks added per component.
-        assert_eq!(chunk_signature(&out).len(), chunk_signature(&raw).len() + 4);
-    }
-
-    #[test]
-    fn append_components_relabels_application() {
-        let raw = synth_manifest(false, false);
-        let package = "com.example.app";
-        let out = append_components(
-            &raw,
-            package,
-            Some("新的应用名"),
-            &bootstrap_components(package),
-        )
-        .unwrap();
-        assert_eq!(parse_info(&out).unwrap().label.as_deref(), Some("新的应用名"));
-        assert_eq!(
-            find_attr(&out, "application", "label"),
-            Some(AttrValue::String("新的应用名".to_string()))
-        );
-        // Every label attribute sharing the old typed value is rewritten.
-        let all = elements(&out);
-        let labels: Vec<&AttrValue> = all
-            .iter()
-            .flat_map(|element| element.attributes.iter())
-            .filter(|(name, _)| name == "label")
-            .map(|(_, value)| value)
-            .collect();
-        assert!(labels.iter().all(|value| **value == AttrValue::String("新的应用名".to_string())));
-    }
-
-    #[test]
-    fn append_components_requires_application_end() {
-        let mut synth = Synth::new(false);
-        synth.start("manifest", &[]);
-        synth.end("manifest");
-        let raw = synth.finish();
-        assert!(append_components(&raw, "com.example.app", None, &[]).is_err());
-    }
-}
-

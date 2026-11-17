@@ -1,0 +1,181 @@
+-- Opt-in loopback game service. Native trace replacements defer void login
+-- methods to the existing main-thread queue; no xLua hotfix delegates or SDK
+-- credentials are persisted. Resource/bootstrap routes remain unchanged.
+local B=DTNEXT_BATTLE
+local M={name='local-service',enabled=false,installed=false,options={port=8443},hooks={},intervalMs=500,phase='disabled'}
+local configFields={'gameServerUrl','sdkServerUrl','u8ServerUrl','hotUpdateUrl','htUdtVerUrl',
+  'remoteConfigUrl','announceUrl','preAnnounceUrl','serviceLicenseUrl','officialUrl',
+  'packageDownloadUrlAndroid','packageDownloadUrlIOS','devsdk'}
+local function signature(config)
+  local values={}
+  for _,key in ipairs(configFields) do
+    local text=tostring(B.get(config,key)); values[#values+1]=#text..':'..text
+  end
+  return table.concat(values,'|')
+end
+local function invoke(action)
+  -- xLua exposes System.Action as callable userdata, without an Invoke member.
+  return action()
+end
+function M:network()
+  local N=CS.Torappu.Network
+  B.privateAccess(N.Networker)
+  return B.get(N.Networker,'instance'),N
+end
+function M:route()
+  local net,N=self:network()
+  if not net then self.phase='waiting-for-network'; return false end
+  if self.owner and self.owner~=net then
+    if self.loginStarted then error('本地会话网络对象已变化，请重启客户端',0) end
+    self.owner=nil
+  end
+  local map=B.get(net,'m_overrideNetworkConfigs')
+  local priority=B.enum(N.NetworkConfigPriority.HIGHEST) or 5
+  if not map then error('当前客户端缺少原生网络配置容器',0) end
+  if not self.owner then
+    local uid=B.get(net,'uid')
+    if uid~=nil and uid~='' then error('已有登录会话，请重启客户端后连接本地服务',0) end
+    if map:ContainsKey(priority) then error('最高优先级网络配置已被其他来源占用',0) end
+    self.owner=net
+  end
+  if self.applied and (not map:ContainsKey(priority) or signature(map[priority])~=self.appliedSignature) then
+    error('本地服务路由已被其他来源改写，停止本地登录',0)
+  end
+  local base
+  for i=priority-1,0,-1 do if map:ContainsKey(i) then base=map[i]; break end end
+  if not base then self.phase='waiting-for-routing'; self.ready=false; return false end
+  local baseSignature=signature(base)
+  if not self.applied or self.baseSignature~=baseSignature then
+    -- OverrideNetworkOptions selects a whole struct, not a per-field merge.
+    -- Preserve the complete lower-priority route and refresh when bootstrap
+    -- replaces it, so CDN/version/license/SDK routes never become localhost.
+    local config=N.Networker.Configuration()
+    for _,key in ipairs(configFields) do local value=B.get(base,key); if value~=nil then config[key]=value end end
+    config.gameServerUrl=self.endpoint
+    net:OverrideNetworkOptions(config,N.NetworkConfigPriority.HIGHEST)
+    self.applied=true; self.baseSignature=baseSignature; self.appliedSignature=signature(config)
+  end
+  if B.get(B.get(net,'networkConfig'),'gameServerUrl')~=self.endpoint then
+    error('原生网络配置没有接受本地服务地址',0)
+  end
+  self.ready=true
+  if not self.loginStarted then self.phase='ready' end
+  return true
+end
+function M:guard(fn,...)
+  if not self.enabled then return end
+  local ok,err=pcall(fn,self,...)
+  if not ok then self.error=tostring(err); self.phase='error'; self.ready=false end
+end
+function M:installHook(method,original,fn,class)
+  local code,err=dtnext.trace_hook('Torappu.UI.Login',class or 'LoginViewController',method,1,original,
+    function(...) self:guard(fn,...) end,true)
+  if not code then error(err or ('无法挂接本地登录入口 '..method),0) end
+  self.hooks[#self.hooks+1]=code; self.installed=true
+end
+function M:configure(options)
+  local port=options.port or 8443
+  if type(port)~='number' or port~=math.floor(port) or port<1024 or port>65535 then error('本地服务端口必须为 1024–65535 的整数',0) end
+  if self.loginStarted and (port~=self.options.port or options.enabled==false) then error('本地会话已开始；连接设置将在正常退出客户端后生效',0) end
+  if self.enabled and port~=self.options.port then self:disable() end
+  self.options=options; self.endpoint='http://127.0.0.1:'..port
+end
+function M:enable()
+  if self.enabled then return end
+  self.enabled=true; self.error=nil; self.phase='preparing'
+  local ok,err=pcall(function()
+    self:installHook('_SDKLoginImpl',false,function(self,controller,nextStep)
+      if not self:route() then error('网络对象尚未就绪，请稍后重试',0) end
+      if nextStep==nil then error('原生登录后续步骤缺失',0) end
+      -- The native dispatcher has already deferred this beyond the caller's
+      -- coroutine stack, retaining the managed Action until this call returns.
+      -- The SDK continuation immediately plays a loading voice. Local identity
+      -- can reach it before the lazy CharWordDB is initialized; initialize the
+      -- official table rather than skipping native audio or the login state.
+      local voices=CS.Torappu.CharWordDB.instance
+      if not voices.inited and not CS.Torappu.DB.DBLoader.LoadTable(voices) then
+        error('本地登录所需的语音数据表加载失败',0)
+      end
+      self.phase='local-identity'; self.loginStarted=true
+      invoke(nextStep)
+    end)
+    self:installHook('_InvokeU8Auth',false,function(self,controller)
+      if not self:route() then error('网络对象尚未就绪',0) end
+      B.privateAccess(CS.Torappu.UI.Login.LoginViewController)
+      self.loginStarted=true; self.phase='logging-in'
+      controller:_UpdateSDKIdAndLogin('1','dtnext-local')
+    end)
+    self:installHook('_LoginServiceSuccess',true,function(self,_,response)
+      if self.loginStarted then
+        if B.number(B.get(response,'result'))==0 then self.phase='syncing'
+        else self.error='本地服务拒绝登录'; self.phase='error' end
+      end
+    end)
+    self:installHook('_SyncDataServiceSuccess',true,function(self,_,response)
+      if self.loginStarted then
+        if B.number(B.get(response,'result'))==0 then self.phase='synced'; self.synced=true
+        else self.error='本地存档同步失败'; self.phase='error' end
+      end
+    end)
+    self:installHook('InvokeLicense',false,function(self,_,callback)
+      if not self.loginStarted or not self:route() then error('仅本地测试会话可以使用本地协议流程',0) end
+      if callback==nil then error('原生本地协议回调缺失',0) end
+      -- Local development has no official SDK session or agreement submission.
+      -- Complete this game's local continuation without writing SDK consent.
+      callback:NotifyRet(CS.Torappu.UI.Login.LoginNativeLicense.Failure.NONE)
+      self.localLicense=true
+    end,'LoginNativeLicense')
+    self:route()
+  end)
+  if not ok then
+    self.enabled=false; self.error=tostring(err); self.phase='error'
+    local cleaned,cleanupError=pcall(self.disable,self)
+    if not cleaned then self.error=self.error..'; '..tostring(cleanupError) end
+    error(self.error or err,0)
+  end
+end
+function M:update()
+  if not self.enabled then return end
+  self:guard(self.route)
+end
+function M:checkRouteOwnership()
+  if not self.applied then return true end
+  local net,N=self:network()
+  local map=B.get(net,'m_overrideNetworkConfigs')
+  local priority=B.enum(N.NetworkConfigPriority.HIGHEST) or 5
+  if not self.owner or net~=self.owner or not map or not map:ContainsKey(priority) or
+    signature(map[priority])~=self.appliedSignature then
+    error('本地服务路由已被其他来源改写，不能安全切换服务器',0)
+  end
+  return true
+end
+function M:disable()
+  if self.loginStarted then error('本地会话已开始；请正常退出客户端后切换服务，避免混用登录态',0) end
+  self:checkRouteOwnership()
+  self.enabled=false; self.ready=false
+  local errors={}
+  for i=#self.hooks,1,-1 do
+    local ok,result,err=pcall(dtnext.trace_unhook,self.hooks[i])
+    if ok and result==true then table.remove(self.hooks,i) else errors[#errors+1]=tostring(err or result or '本地登录入口清理失败') end
+  end
+  if self.owner and self.applied then
+    local ok,err=pcall(function()
+      local _,N=self:network(); local map=self.owner.m_overrideNetworkConfigs
+      local priority=B.enum(N.NetworkConfigPriority.HIGHEST) or 5
+      if map:ContainsKey(priority) and signature(map[priority])==self.appliedSignature then
+        self.owner:OverrideNetworkOptions(nil,N.NetworkConfigPriority.HIGHEST)
+      end
+    end)
+    if not ok then errors[#errors+1]=tostring(err) else self.owner=nil; self.applied=nil; self.baseSignature=nil; self.appliedSignature=nil end
+  end
+  self.installed=#self.hooks>0 or self.applied==true
+  if #errors>0 then self.error=table.concat(errors,'; '); error(self.error,0) end
+  self.owner=nil; self.applied=nil; self.baseSignature=nil; self.appliedSignature=nil
+  self.phase='disabled'
+end
+function M:state()
+  return {enabled=self.enabled,installed=self.installed,ready=self.ready==true,phase=self.phase,
+    endpoint=self.endpoint or 'http://127.0.0.1:8443',synced=self.synced==true,
+    localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=false,error=self.error}
+end
+return B.register(M)

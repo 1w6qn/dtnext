@@ -20,7 +20,11 @@ use apk_build::build::{self, BuildOptions, InputEntry};
 use apk_build::{arsc, axml, report, sign, zip};
 
 #[derive(Parser)]
-#[command(name = "apk-build", version, about = "Repack an Arknights APK into a local-test APK")]
+#[command(
+    name = "apk-build",
+    version,
+    about = "Repack an Arknights APK into a local-test APK"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -155,7 +159,12 @@ fn run() -> Result<()> {
 fn keygen(args: KeygenArgs) -> Result<()> {
     std::fs::create_dir_all(&args.out_dir)?;
     let signer = write_identity(&args.out_dir, "sign", &args.subject, args.force)?;
-    let ca = write_identity(&args.out_dir, "ca", "CN=LocalArk local build CA", args.force)?;
+    let ca = write_identity(
+        &args.out_dir,
+        "ca",
+        "CN=LocalArk local build CA",
+        args.force,
+    )?;
     println!("signer: {} {}", signer.subject(), signer.cert_sha256());
     println!("ca:     {} {}", ca.subject(), ca.cert_sha256());
     println!("identity directory: {}", args.out_dir.display());
@@ -184,11 +193,19 @@ fn run_build(args: BuildArgs) -> Result<()> {
     let mut entries = Vec::new();
     for spec in &args.asset {
         let (name, path) = split_entry(spec)?;
-        entries.push(InputEntry { name, path, stored: false });
+        entries.push(InputEntry {
+            name,
+            path,
+            stored: false,
+        });
     }
     for spec in &args.stored {
         let (name, path) = split_entry(spec)?;
-        entries.push(InputEntry { name, path, stored: true });
+        entries.push(InputEntry {
+            name,
+            path,
+            stored: true,
+        });
     }
 
     // Bootstrap components, mirroring LocalArk's provider/activity pair. The
@@ -290,7 +307,10 @@ fn inspect(args: InspectArgs) -> Result<()> {
     println!("versionCode: {:?}", info.version_code);
     println!("versionName: {:?}", info.version_name);
     println!("label:       {:?}", info.label);
-    println!("networkSecurityConfig: {}", info.has_network_security_config);
+    println!(
+        "networkSecurityConfig: {}",
+        info.has_network_security_config
+    );
     println!("tags:        {}", info.tags.len());
 
     let arsc_bytes = zip::read_member(apk, "resources.arsc")?;

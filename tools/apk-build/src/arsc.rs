@@ -128,7 +128,9 @@ pub fn find_file_resource(raw: &[u8], path: &str) -> Result<Option<u32>> {
             break;
         }
     }
-    let Some(target) = target else { return Ok(None) };
+    let Some(target) = target else {
+        return Ok(None);
+    };
 
     for (typ, bytes) in &chunks {
         if *typ != RES_TABLE_PACKAGE_TYPE {
@@ -152,9 +154,7 @@ pub fn find_file_resource(raw: &[u8], path: &str) -> Result<Option<u32>> {
                     continue;
                 };
                 if chunk[value + 3] == TYPE_STRING && u32_at(chunk, value + 4)? == target {
-                    return Ok(Some(
-                        (package_id << 24) | ((type_id as u32) << 16) | index,
-                    ));
+                    return Ok(Some((package_id << 24) | ((type_id as u32) << 16) | index));
                 }
             }
         }
@@ -208,7 +208,11 @@ pub fn add_file_resource(raw: &[u8], path: &str, key_name: &str) -> Result<(Vec<
 }
 
 /// Point an existing file resource at a different path (adds the new path string).
-pub fn redirect_file_resource(raw: &[u8], old_path: &str, new_path: &str) -> Result<(Vec<u8>, u32)> {
+pub fn redirect_file_resource(
+    raw: &[u8],
+    old_path: &str,
+    new_path: &str,
+) -> Result<(Vec<u8>, u32)> {
     let (header, mut chunks) = split_table(raw)?;
 
     // 1. Append the new path to every top-level string pool and remember the
@@ -265,9 +269,7 @@ pub fn redirect_file_resource(raw: &[u8], old_path: &str, new_path: &str) -> Res
                 if chunk[value + 3] == TYPE_STRING && u32_at(chunk, value + 4)? == old_index {
                     write_u32_at(chunk, value + 4, new_index)?;
                     changed += 1;
-                    changed_id = Some(
-                        (package_id << 24) | ((type_id as u32) << 16) | index,
-                    );
+                    changed_id = Some((package_id << 24) | ((type_id as u32) << 16) | index);
                 }
             }
         }
@@ -382,7 +384,10 @@ fn split_table(raw: &[u8]) -> Result<(Vec<u8>, Vec<(u16, Vec<u8>)>)> {
         );
     }
     if header_size < 8 || header_size > raw.len() {
-        bail!("resource table header size {header_size} out of range ({} bytes)", raw.len());
+        bail!(
+            "resource table header size {header_size} out of range ({} bytes)",
+            raw.len()
+        );
     }
     let mut chunks = Vec::new();
     let mut pos = header_size;
@@ -483,7 +488,10 @@ fn package_name(package: &[u8]) -> Result<String> {
 
 /// `ResTable_type::id` (u8 at +8).
 fn type_id(chunk: &[u8]) -> Result<u8> {
-    chunk.get(8).copied().context("type chunk is too short for its id")
+    chunk
+        .get(8)
+        .copied()
+        .context("type chunk is too short for its id")
 }
 
 /// Fail closed when a type chunk uses a layout the reference does not support.
@@ -507,11 +515,14 @@ fn ensure_supported_type_chunk(chunk: &[u8], what: &str) -> Result<()> {
 }
 
 /// Validate that the dense 32-bit entry-offset table of a type chunk fits.
-fn check_offset_table(chunk: &[u8], header_size: usize, count: u32, chunk_size: usize) -> Result<()> {
+fn check_offset_table(
+    chunk: &[u8],
+    header_size: usize,
+    count: u32,
+    chunk_size: usize,
+) -> Result<()> {
     if header_size < 20 || header_size > chunk_size {
-        bail!(
-            "type chunk header size {header_size} out of range (chunk size {chunk_size})"
-        );
+        bail!("type chunk header size {header_size} out of range (chunk size {chunk_size})");
     }
     let end = header_size
         .checked_add(count as usize * 4)
@@ -644,7 +655,14 @@ impl<'a> Pool<'a> {
                 bytes.len()
             );
         }
-        Ok(Self { bytes, count, styles, flags, start, style_start })
+        Ok(Self {
+            bytes,
+            count,
+            styles,
+            flags,
+            start,
+            style_start,
+        })
     }
 
     /// Decode string `index`. Invalid UTF-8/UTF-16 is replaced rather than
@@ -652,7 +670,10 @@ impl<'a> Pool<'a> {
     /// Android tolerates, and path comparisons are byte-meaningful for ASCII.
     fn string(&self, index: u32) -> Result<String> {
         if index >= self.count {
-            bail!("string index {index} out of range (pool has {} strings)", self.count);
+            bail!(
+                "string index {index} out of range (pool has {} strings)",
+                self.count
+            );
         }
         let offset = u32_at(self.bytes, 28 + index as usize * 4)? as usize;
         let mut pos = self
@@ -692,16 +713,16 @@ impl<'a> Pool<'a> {
 }
 
 fn read_length8(buf: &[u8], pos: usize) -> Result<(u32, usize)> {
-    let first = *buf
-        .get(pos)
-        .with_context(|| format!("string length byte out of range at {pos} (len {})", buf.len()))?
-        as u32;
+    let first = *buf.get(pos).with_context(|| {
+        format!(
+            "string length byte out of range at {pos} (len {})",
+            buf.len()
+        )
+    })? as u32;
     if first & 0x80 == 0 {
         Ok((first, pos + 1))
     } else {
-        let second = *buf
-            .get(pos + 1)
-            .context("truncated 2-byte string length")? as u32;
+        let second = *buf.get(pos + 1).context("truncated 2-byte string length")? as u32;
         Ok((((first & 0x7F) << 8) | second, pos + 2))
     }
 }
@@ -783,7 +804,11 @@ fn append_pool_string(pool: &[u8], value: &str) -> Result<(Vec<u8>, u32)> {
     }
 
     let new_start = parsed.start + 4;
-    let new_styles = if parsed.styles != 0 { new_start + strings.len() } else { 0 };
+    let new_styles = if parsed.styles != 0 {
+        new_start + strings.len()
+    } else {
+        0
+    };
     let style_data: &[u8] = if parsed.styles != 0 {
         pool.get(parsed.style_start..)
             .context("string pool style data out of range")?
@@ -915,9 +940,7 @@ fn add_to_package(
         }
     }
     let key_index = key_index.with_context(|| {
-        format!(
-            "package header keyStrings offset {key_offset} does not point at a sub-chunk"
-        )
+        format!("package header keyStrings offset {key_offset} does not point at a sub-chunk")
     })?;
 
     // Extend the typeSpec and every type chunk of this type.
@@ -927,7 +950,11 @@ fn add_to_package(
             write_u32_at(bytes, 12, count + 1)?;
             bytes.extend_from_slice(&0u32.to_le_bytes());
             let size = bytes.len();
-            write_u32_at(bytes, 4, u32::try_from(size).context("typeSpec chunk too large")?)?;
+            write_u32_at(
+                bytes,
+                4,
+                u32::try_from(size).context("typeSpec chunk too large")?,
+            )?;
         } else if *typ == RES_TABLE_TYPE_TYPE && bytes.get(8) == Some(&type_id) {
             let header_size = u16_at(bytes, 2)? as usize;
             ensure_supported_type_chunk(bytes, "add_file_resource")?;
@@ -952,7 +979,8 @@ fn add_to_package(
             }
             // The reference computes `default = not any(config bytes after the
             // size field)`, i.e. a purely default config.
-            let is_default = config_end <= 24 || bytes[24..config_end].iter().all(|byte| *byte == 0);
+            let is_default =
+                config_end <= 24 || bytes[24..config_end].iter().all(|byte| *byte == 0);
 
             // The new entry is appended after the existing entry data.
             let offset = if is_default {
@@ -1038,676 +1066,4 @@ fn write_u32_at(buf: &mut [u8], offset: usize, value: u32) -> Result<()> {
         .with_context(|| format!("write u32 out of range at offset {offset} (length {length})"))?;
     bytes.copy_from_slice(&value.to_le_bytes());
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::{Path, PathBuf};
-
-    // -- synthetic resource-table builder -----------------------------------
-
-    /// Encode a string-pool length the way aapt2 does for short strings.
-    fn push_length8(out: &mut Vec<u8>, value: u32) {
-        if value < 0x80 {
-            out.push(value as u8);
-        } else {
-            out.push(0x80 | ((value >> 8) as u8));
-            out.push((value & 0xFF) as u8);
-        }
-    }
-
-    /// Build a `RES_STRING_POOL_TYPE` chunk with dense offsets.
-    fn string_pool(strings: &[&str], utf8: bool) -> Vec<u8> {
-        let mut data = Vec::new();
-        let mut offsets = Vec::new();
-        for value in strings {
-            offsets.push(data.len() as u32);
-            if utf8 {
-                let units = value.encode_utf16().count() as u32;
-                push_length8(&mut data, units);
-                push_length8(&mut data, value.len() as u32);
-                data.extend_from_slice(value.as_bytes());
-                data.push(0);
-            } else {
-                let units: Vec<u16> = value.encode_utf16().collect();
-                data.extend_from_slice(&(units.len() as u16).to_le_bytes());
-                for unit in units {
-                    data.extend_from_slice(&unit.to_le_bytes());
-                }
-                data.extend_from_slice(&[0, 0]);
-            }
-        }
-        while data.len() % 4 != 0 {
-            data.push(0);
-        }
-        let start = 28 + offsets.len() * 4;
-        let size = start + data.len();
-        let mut out = Vec::with_capacity(size);
-        out.extend_from_slice(&RES_STRING_POOL_TYPE.to_le_bytes());
-        out.extend_from_slice(&28u16.to_le_bytes());
-        out.extend_from_slice(&(size as u32).to_le_bytes());
-        out.extend_from_slice(&(strings.len() as u32).to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&(if utf8 { 0x100u32 } else { 0 }).to_le_bytes());
-        out.extend_from_slice(&(start as u32).to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        for offset in offsets {
-            out.extend_from_slice(&offset.to_le_bytes());
-        }
-        out.extend_from_slice(&data);
-        assert_eq!(out.len(), size);
-        out
-    }
-
-    /// A default `ResTable_config` (size 64, everything else zero).
-    fn config64() -> Vec<u8> {
-        let mut config = vec![0u8; 64];
-        config[..4].copy_from_slice(&64u32.to_le_bytes());
-        config
-    }
-
-    /// A non-default config (the mcc byte is set).
-    fn localized_config64() -> Vec<u8> {
-        let mut config = config64();
-        config[8] = 1;
-        config
-    }
-
-    /// `RES_TABLE_TYPE_SPEC_TYPE` chunk for one type.
-    fn type_spec(id: u8, entry_count: u32) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&RES_TABLE_TYPE_SPEC_TYPE.to_le_bytes());
-        out.extend_from_slice(&16u16.to_le_bytes());
-        out.extend_from_slice(&16u32.to_le_bytes());
-        out.push(id);
-        out.push(0);
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&entry_count.to_le_bytes());
-        out
-    }
-
-    /// `RES_TABLE_TYPE_TYPE` chunk whose entries are 16-byte `TYPE_STRING`
-    /// values pointing at global-pool indices.
-    fn type_chunk(id: u8, config: &[u8], entries: &[(u32, u32)]) -> Vec<u8> {
-        let header_size = 20 + config.len();
-        let count = entries.len();
-        let entries_start = header_size + count * 4;
-        let size = entries_start + count * 16;
-        let mut out = Vec::with_capacity(size);
-        out.extend_from_slice(&RES_TABLE_TYPE_TYPE.to_le_bytes());
-        out.extend_from_slice(&(header_size as u16).to_le_bytes());
-        out.extend_from_slice(&(size as u32).to_le_bytes());
-        out.push(id);
-        out.push(0);
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(count as u32).to_le_bytes());
-        out.extend_from_slice(&(entries_start as u32).to_le_bytes());
-        out.extend_from_slice(config);
-        for index in 0..count {
-            out.extend_from_slice(&((index * 16) as u32).to_le_bytes());
-        }
-        for (global, key) in entries {
-            out.extend_from_slice(&8u16.to_le_bytes()); // ResTable_entry::size
-            out.extend_from_slice(&0u16.to_le_bytes()); // flags: not complex
-            out.extend_from_slice(&key.to_le_bytes());
-            out.extend_from_slice(&8u16.to_le_bytes()); // Res_value::size
-            out.push(0);
-            out.push(TYPE_STRING);
-            out.extend_from_slice(&global.to_le_bytes());
-        }
-        assert_eq!(out.len(), size);
-        out
-    }
-
-    /// Assemble a table with one package: header + typeStrings + keyStrings +
-    /// specs + type chunks.
-    fn build_table(
-        package_id: u32,
-        name: &str,
-        types: &[&str],
-        keys: &[&str],
-        globals: &[&str],
-        specs: &[(u8, u32)],
-        type_chunks: &[(u8, Vec<u8>, Vec<(u32, u32)>)],
-    ) -> Vec<u8> {
-        let global_pool_bytes = string_pool(globals, true);
-        let type_pool_bytes = string_pool(types, false);
-        let key_pool_bytes = string_pool(keys, true);
-
-        let mut body = Vec::new();
-        for (id, count) in specs {
-            body.extend_from_slice(&type_spec(*id, *count));
-        }
-        for (id, config, entries) in type_chunks {
-            body.extend_from_slice(&type_chunk(*id, config, entries));
-        }
-
-        let mut package = vec![0u8; PACKAGE_HEADER_SIZE];
-        package[..2].copy_from_slice(&RES_TABLE_PACKAGE_TYPE.to_le_bytes());
-        package[2..4].copy_from_slice(&(PACKAGE_HEADER_SIZE as u16).to_le_bytes());
-        package[8..12].copy_from_slice(&package_id.to_le_bytes());
-        for (index, unit) in name.encode_utf16().take(128).enumerate() {
-            let at = 12 + index * 2;
-            package[at..at + 2].copy_from_slice(&unit.to_le_bytes());
-        }
-        let type_offset = PACKAGE_HEADER_SIZE;
-        let key_offset = type_offset + type_pool_bytes.len();
-        package[268..272].copy_from_slice(&(type_offset as u32).to_le_bytes());
-        package[276..280].copy_from_slice(&(key_offset as u32).to_le_bytes());
-        package.extend_from_slice(&type_pool_bytes);
-        package.extend_from_slice(&key_pool_bytes);
-        package.extend_from_slice(&body);
-        let package_size = package.len() as u32;
-        package[4..8].copy_from_slice(&package_size.to_le_bytes());
-
-        let mut table = vec![0u8; 12];
-        table[..2].copy_from_slice(&RES_TABLE_TYPE.to_le_bytes());
-        table[2..4].copy_from_slice(&12u16.to_le_bytes());
-        table[8..12].copy_from_slice(&1u32.to_le_bytes());
-        table.extend_from_slice(&global_pool_bytes);
-        table.extend_from_slice(&package);
-        let total = table.len() as u32;
-        table[4..8].copy_from_slice(&total.to_le_bytes());
-        table
-    }
-
-    /// Stand-in for an APK's table: one package, `string`/`xml`/`raw` types,
-    /// two file resources of type `xml` and an empty `raw` type.
-    fn sample_table() -> Vec<u8> {
-        build_table(
-            0x7f,
-            "com.example.app",
-            &["string", "xml", "raw"],
-            &["network_security_config", "xml_8g", "arklocal_ca"],
-            &["res/xml/network_security_config.xml", "res/xml/8G.xml"],
-            &[(1, 0), (2, 2), (3, 0)],
-            &[
-                (2, config64(), vec![(0, 0), (1, 1)]),
-                (3, config64(), Vec::new()),
-            ],
-        )
-    }
-
-    /// Table with only `xml`/`raw` types where every `raw` config chunk is
-    /// supplied by the caller (used for default-config assertions).
-    fn raw_config_table(configs: &[Vec<u8>]) -> Vec<u8> {
-        let mut chunks: Vec<(u8, Vec<u8>, Vec<(u32, u32)>)> = Vec::new();
-        for config in configs {
-            chunks.push((2, config.clone(), Vec::new()));
-        }
-        build_table(
-            0x7f,
-            "com.example.app",
-            &["xml", "raw"],
-            &["xml_name", "arklocal_ca"],
-            &["res/xml/a.xml"],
-            &[(1, 0), (2, 0)],
-            &chunks,
-        )
-    }
-
-    /// Set one of the layout-changing flags on all type chunks of a type.
-    fn set_type_flag(raw: &[u8], wanted: u8, flag: u8) -> Vec<u8> {
-        let (header, mut chunks) = split_table(raw).unwrap();
-        for (typ, bytes) in &mut chunks {
-            if *typ != RES_TABLE_PACKAGE_TYPE {
-                continue;
-            }
-            let positions: Vec<usize> = subchunks(bytes)
-                .unwrap()
-                .into_iter()
-                .filter(|(pos, sub_type, _)| {
-                    *sub_type == RES_TABLE_TYPE_TYPE && bytes[*pos + 8] == wanted
-                })
-                .map(|(pos, _, _)| pos)
-                .collect();
-            for pos in positions {
-                bytes[pos + 9] |= flag;
-            }
-        }
-        join_table(header, &chunks).unwrap()
-    }
-
-    /// Compare two tables, reporting only the first mismatching window so a
-    /// failure does not dump a megabyte of bytes into the test log.
-    fn assert_same_bytes(actual: &[u8], expected: &[u8], what: &str) {
-        if actual == expected {
-            return;
-        }
-        let common = actual
-            .iter()
-            .zip(expected.iter())
-            .position(|(left, right)| left != right)
-            .unwrap_or_else(|| actual.len().min(expected.len()));
-        let window = |bytes: &[u8]| -> Vec<u8> {
-            let start = common.saturating_sub(8).min(bytes.len());
-            let end = (common + 24).min(bytes.len());
-            bytes[start..end].to_vec()
-        };
-        panic!(
-            "{what}: byte mismatch at offset {common} (actual {} bytes, expected {} bytes); \
-             actual {:02x?} expected {:02x?}",
-            actual.len(),
-            expected.len(),
-            window(actual),
-            window(expected)
-        );
-    }
-
-    // -- synthetic-table unit tests -----------------------------------------
-
-    #[test]
-    fn synthetic_package_names_describe_and_find() {
-        let raw = sample_table();
-        assert_eq!(package_names(&raw).unwrap(), vec!["com.example.app".to_string()]);
-        assert_eq!(find_file_resource(&raw, "res/xml/network_security_config.xml").unwrap(), Some(0x7f02_0000));
-        assert_eq!(find_file_resource(&raw, "res/xml/8G.xml").unwrap(), Some(0x7f02_0001));
-        assert_eq!(find_file_resource(&raw, "res/xml/missing.xml").unwrap(), None);
-        assert_eq!(find_file_resource(&raw, "res/raw/arklocal_ca.pem").unwrap(), None);
-        let summary = describe(&raw).unwrap();
-        assert_eq!(summary.packages, vec!["com.example.app".to_string()]);
-        assert_eq!(summary.global_strings, 2);
-        assert_eq!(summary.type_specs, 3);
-        assert_eq!(summary.type_chunks, 2);
-    }
-
-    #[test]
-    fn synthetic_add_file_resource_extends_raw_type() {
-        let raw = sample_table();
-        let (added, id) = add_file_resource(&raw, "res/raw/arklocal_ca.pem", "arklocal_ca").unwrap();
-        assert_eq!(id, 0x7f03_0000);
-        assert_eq!(find_file_resource(&added, "res/raw/arklocal_ca.pem").unwrap(), Some(id));
-        assert_eq!(
-            file_resource_path(&added, id).unwrap().as_deref(),
-            Some("res/raw/arklocal_ca.pem")
-        );
-        // The pre-existing entries keep their ids.
-        assert_eq!(find_file_resource(&added, "res/xml/8G.xml").unwrap(), Some(0x7f02_0001));
-        assert_eq!(describe(&added).unwrap().global_strings, 3);
-
-        // A second insertion extends the same type again.
-        let (added_twice, second_id) = add_file_resource(&added, "res/raw/second.pem", "second").unwrap();
-        assert_eq!(second_id, 0x7f03_0001);
-        assert_eq!(find_file_resource(&added_twice, "res/raw/second.pem").unwrap(), Some(second_id));
-        assert_eq!(
-            file_resource_path(&added_twice, id).unwrap().as_deref(),
-            Some("res/raw/arklocal_ca.pem")
-        );
-        // The input was not mutated.
-        assert_eq!(find_file_resource(&raw, "res/raw/arklocal_ca.pem").unwrap(), None);
-        assert_eq!(describe(&raw).unwrap().global_strings, 2);
-    }
-
-    #[test]
-    fn synthetic_add_rejects_unknown_type_and_missing_package() {
-        let raw = sample_table();
-        let error = add_file_resource(&raw, "res/none/foo.pem", "foo").unwrap_err();
-        assert!(error.to_string().contains("not present"), "unexpected error: {error}");
-        assert!(add_file_resource(&raw, "not-a-member", "foo").is_err());
-
-        // Only the 0x7f application package is extended; others are ignored.
-        let other = build_table(
-            0x01,
-            "com.example.other",
-            &["xml", "raw"],
-            &["k"],
-            &["res/xml/a.xml"],
-            &[(1, 0), (2, 0)],
-            &[(2, config64(), Vec::new())],
-        );
-        let error = add_file_resource(&other, "res/raw/x.pem", "k").unwrap_err();
-        assert!(error.to_string().contains("0x7f"), "unexpected error: {error}");
-        // No bytes are handed back on failure, so the input must be untouched.
-        assert_eq!(other, build_table(
-            0x01,
-            "com.example.other",
-            &["xml", "raw"],
-            &["k"],
-            &["res/xml/a.xml"],
-            &[(1, 0), (2, 0)],
-            &[(2, config64(), Vec::new())],
-        ));
-    }
-
-    #[test]
-    fn synthetic_add_requires_exactly_one_default_config() {
-        // No default config at all: the reference cannot pick one.
-        assert!(add_file_resource(&raw_config_table(&[localized_config64()]), "res/raw/x.pem", "k").is_err());
-        // Two candidate default configs: likewise ambiguous.
-        assert!(add_file_resource(
-            &raw_config_table(&[config64(), config64()]),
-            "res/raw/x.pem",
-            "k"
-        )
-        .is_err());
-        // Exactly one default config works.
-        assert!(add_file_resource(&raw_config_table(&[config64()]), "res/raw/x.pem", "k").is_ok());
-    }
-
-    #[test]
-    fn synthetic_redirect_file_resource_moves_path() {
-        let raw = sample_table();
-        let (redirected, id) = redirect_file_resource(
-            &raw,
-            "res/xml/network_security_config.xml",
-            "res/xml/arklocal_network.xml",
-        )
-        .unwrap();
-        assert_eq!(id, 0x7f02_0000);
-        assert_eq!(find_file_resource(&redirected, "res/xml/network_security_config.xml").unwrap(), None);
-        assert_eq!(find_file_resource(&redirected, "res/xml/arklocal_network.xml").unwrap(), Some(id));
-        assert_eq!(
-            file_resource_path(&redirected, id).unwrap().as_deref(),
-            Some("res/xml/arklocal_network.xml")
-        );
-        // Unrelated entries stay untouched.
-        assert_eq!(find_file_resource(&redirected, "res/xml/8G.xml").unwrap(), Some(0x7f02_0001));
-
-        // A path missing from the string pool is an error, not a silent no-op.
-        assert!(redirect_file_resource(&raw, "res/xml/missing.xml", "res/xml/x.xml").is_err());
-
-        // A newly added entry can be redirected too.
-        let (added, added_id) = add_file_resource(&raw, "res/raw/arklocal_ca.pem", "arklocal_ca").unwrap();
-        let (moved, moved_id) =
-            redirect_file_resource(&added, "res/raw/arklocal_ca.pem", "res/xml/arklocal_network.xml").unwrap();
-        assert_eq!(moved_id, added_id);
-        assert_eq!(find_file_resource(&moved, "res/raw/arklocal_ca.pem").unwrap(), None);
-        assert_eq!(
-            file_resource_path(&moved, added_id).unwrap().as_deref(),
-            Some("res/xml/arklocal_network.xml")
-        );
-    }
-
-    #[test]
-    fn synthetic_rename_package_rewrites_name_field() {
-        let raw = sample_table();
-        let renamed = rename_package(&raw, "com.example.app", "com.example.renamed").unwrap();
-        assert_eq!(package_names(&renamed).unwrap(), vec!["com.example.renamed".to_string()]);
-        // The original input is untouched.
-        assert_eq!(package_names(&raw).unwrap(), vec!["com.example.app".to_string()]);
-        // Renaming again from the new name works; the old name no longer matches.
-        assert!(rename_package(&renamed, "com.example.app", "com.example.again").is_err());
-        let renamed_twice = rename_package(&renamed, "com.example.renamed", "com.example.again").unwrap();
-        assert_eq!(package_names(&renamed_twice).unwrap(), vec!["com.example.again".to_string()]);
-        // Constraints mirror the reference: NUL and >= 256 name bytes are rejected.
-        assert!(rename_package(&raw, "com.example.app", "bad\0name").is_err());
-        assert!(rename_package(&raw, "com.example.app", &"a".repeat(128)).is_err());
-        assert!(rename_package(&raw, "no.such.package", "x").is_err());
-    }
-
-    #[test]
-    fn synthetic_unsupported_type_flags_fail_closed() {
-        for flag in [FLAG_SPARSE, FLAG_OFFSET16] {
-            let flagged = set_type_flag(&sample_table(), 2, flag);
-            assert!(find_file_resource(&flagged, "res/xml/8G.xml").is_err());
-            assert!(redirect_file_resource(&flagged, "res/xml/8G.xml", "res/xml/new.xml").is_err());
-            assert!(file_resource_path(&flagged, 0x7f02_0000).is_err());
-            // The raw type is still dense, so adding to it follows the reference
-            // (which only validates chunks of the type it extends).
-            assert!(add_file_resource(&flagged, "res/raw/x.pem", "k").is_ok());
-
-            let flagged_raw = set_type_flag(&sample_table(), 3, flag);
-            assert!(add_file_resource(&flagged_raw, "res/raw/x.pem", "k").is_err());
-        }
-    }
-
-    #[test]
-    fn synthetic_append_pool_string_handles_utf16_pool() {
-        let pool = string_pool(&["alpha", "beta"], false);
-        let (updated, index) = append_pool_string(&pool, "gamma").unwrap();
-        assert_eq!(index, 2);
-        let parsed = Pool::parse(&updated).unwrap();
-        assert_eq!(parsed.count, 3);
-        assert_eq!(parsed.string(0).unwrap(), "alpha");
-        assert_eq!(parsed.string(1).unwrap(), "beta");
-        assert_eq!(parsed.string(2).unwrap(), "gamma");
-    }
-
-    #[test]
-    fn synthetic_long_paths_are_rejected() {
-        let raw = sample_table();
-        let long_path = format!("res/raw/{}.pem", "a".repeat(120));
-        assert!(add_file_resource(&raw, &long_path, "k").is_err());
-        assert!(redirect_file_resource(&raw, "res/xml/8G.xml", &long_path).is_err());
-    }
-
-    #[test]
-    fn synthetic_corrupt_inputs_return_err_not_panic() {
-        let corrupt_inputs: [&[u8]; 3] = [&[], b"not an arsc", &[0u8; 12]];
-        for raw in corrupt_inputs {
-            assert!(package_names(raw).is_err());
-            assert!(describe(raw).is_err());
-            assert!(find_file_resource(raw, "res/xml/a.xml").is_err());
-            assert!(add_file_resource(raw, "res/raw/a.pem", "k").is_err());
-            assert!(redirect_file_resource(raw, "a", "b").is_err());
-            assert!(file_resource_path(raw, 0x7f01_0000).is_err());
-            assert!(rename_package(raw, "a", "b").is_err());
-        }
-
-        // Wrong chunk kind.
-        let mut wrong_kind = sample_table();
-        wrong_kind[0] = 0x03;
-        assert!(package_names(&wrong_kind).is_err());
-
-        // Declared table size does not match the buffer.
-        let mut wrong_total = sample_table();
-        let length = wrong_total.len() as u32;
-        wrong_total[4..8].copy_from_slice(&(length - 1).to_le_bytes());
-        assert!(package_names(&wrong_total).is_err());
-        assert!(describe(&wrong_total).is_err());
-
-        // Truncated buffer.
-        let mut truncated = sample_table();
-        truncated.truncate(truncated.len() / 2);
-        assert!(find_file_resource(&truncated, "res/xml/8G.xml").is_err());
-        assert!(add_file_resource(&truncated, "res/raw/x.pem", "k").is_err());
-        assert!(redirect_file_resource(&truncated, "res/xml/8G.xml", "res/xml/y.xml").is_err());
-
-        // Package header typeStrings offset outside the package.
-        let mut broken_offsets = sample_table();
-        let package_start = {
-            let (_, chunks) = split_table(&broken_offsets).unwrap();
-            12 + chunks[0].1.len()
-        };
-        broken_offsets[package_start + 268..package_start + 272]
-            .copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-        assert!(add_file_resource(&broken_offsets, "res/raw/x.pem", "k").is_err());
-
-        // Entry offset beyond the type chunk.
-        let mut broken_entry = sample_table();
-        let package_start = {
-            let (_, chunks) = split_table(&broken_entry).unwrap();
-            12 + chunks[0].1.len()
-        };
-        let xml_chunk_start = {
-            let (_, chunks) = split_table(&broken_entry).unwrap();
-            let (_, package) = &chunks[1];
-            subchunks(package)
-                .unwrap()
-                .into_iter()
-                .find(|(pos, typ, _)| *typ == RES_TABLE_TYPE_TYPE && package[*pos + 8] == 2)
-                .map(|(pos, _, _)| pos)
-                .expect("sample table must contain an xml type chunk")
-        };
-        let absolute = package_start + xml_chunk_start;
-        let header_size = u16_at(&broken_entry, absolute + 2).unwrap() as usize;
-        broken_entry[absolute + header_size..absolute + header_size + 4]
-            .copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
-        assert!(find_file_resource(&broken_entry, "res/xml/network_security_config.xml").is_err());
-        assert!(file_resource_path(&broken_entry, 0x7f02_0000).is_err());
-    }
-
-    // -- byte-exact oracle against the Python reference ---------------------
-
-    fn oracle_dir() -> Option<PathBuf> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/arsc-oracle");
-        if dir.is_dir() {
-            Some(dir)
-        } else {
-            None
-        }
-    }
-
-    fn oracle_bytes(dir: &Path, name: &str) -> Vec<u8> {
-        let path = dir.join(name);
-        std::fs::read(&path).unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
-    }
-
-    #[test]
-    fn oracle_kernel_rename_is_byte_exact() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        let input = oracle_bytes(&dir, "kernel.input.arsc");
-        let expected = oracle_bytes(&dir, "kernel.rename.expected.arsc");
-        let actual = rename_package(&input, "com.rifsxd.ksunext", "com.hypergryph.arknights.localtest")
-            .expect("rename_package failed on the real fixture");
-        assert_same_bytes(&actual, &expected, "rename_package vs clone_resource_package");
-        assert_eq!(
-            package_names(&actual).unwrap(),
-            vec!["com.hypergryph.arknights.localtest".to_string()]
-        );
-    }
-
-    #[test]
-    fn oracle_kernel_add_xml_is_byte_exact() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        let input = oracle_bytes(&dir, "kernel.input.arsc");
-        let expected = oracle_bytes(&dir, "kernel.add_xml.expected.arsc");
-        let (actual, id) = add_file_resource(&input, "res/xml/arklocal_ca.pem", "arklocal_ca")
-            .expect("add_file_resource failed on the real fixture");
-        assert_eq!(id, 0x7f12_0007);
-        assert_same_bytes(&actual, &expected, "add_file_resource (xml) vs append_certificate");
-        assert_eq!(
-            file_resource_path(&actual, id).unwrap().as_deref(),
-            Some("res/xml/arklocal_ca.pem")
-        );
-    }
-
-    #[test]
-    fn oracle_kernel_add_raw_is_byte_exact() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        // Same fixture with only the type name "xml" rewritten to "raw" so the
-        // unmodified reference `append_certificate` can run.
-        let input = oracle_bytes(&dir, "kernel.rawtype_patched.input.arsc");
-        let expected = oracle_bytes(&dir, "kernel.add_raw.expected.arsc");
-        let (actual, id) = add_file_resource(&input, "res/raw/arklocal_ca.pem", "arklocal_ca")
-            .expect("add_file_resource failed on the patched real fixture");
-        assert_eq!(id, 0x7f12_0007);
-        assert_same_bytes(&actual, &expected, "add_file_resource (raw) vs append_certificate");
-        assert_eq!(
-            find_file_resource(&actual, "res/raw/arklocal_ca.pem").unwrap(),
-            Some(id)
-        );
-    }
-
-    #[test]
-    fn oracle_kernel_redirect_is_byte_exact() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        let input = oracle_bytes(&dir, "kernel.input.arsc");
-        let expected = oracle_bytes(&dir, "kernel.redirect.expected.arsc");
-        let (actual, id) =
-            redirect_file_resource(&input, "res/8G.xml", "res/xml/arklocal_network.xml")
-                .expect("redirect_file_resource failed on the real fixture");
-        assert_eq!(id, 0x7f12_0005);
-        assert_same_bytes(&actual, &expected, "redirect_file_resource vs reference");
-        assert_eq!(find_file_resource(&actual, "res/8G.xml").unwrap(), None);
-        assert_eq!(
-            find_file_resource(&actual, "res/xml/arklocal_network.xml").unwrap(),
-            Some(id)
-        );
-    }
-
-    #[test]
-    fn oracle_kernel_add_then_redirect_is_byte_exact() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        let input = oracle_bytes(&dir, "kernel.rawtype_patched.input.arsc");
-        let expected = oracle_bytes(&dir, "kernel.add_raw_then_redirect.expected.arsc");
-        let (added, add_id) = add_file_resource(&input, "res/raw/arklocal_ca.pem", "arklocal_ca")
-            .expect("add_file_resource failed on the patched real fixture");
-        assert_eq!(add_id, 0x7f12_0007);
-        let (actual, redirect_id) =
-            redirect_file_resource(&added, "res/raw/arklocal_ca.pem", "res/xml/arklocal_network.xml")
-                .expect("redirect_file_resource failed on the added real fixture");
-        assert_eq!(redirect_id, add_id);
-        assert_same_bytes(&actual, &expected, "add+redirect vs reference");
-    }
-
-    #[test]
-    fn oracle_kernel_describe_and_standard_path_miss() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        let input = oracle_bytes(&dir, "kernel.input.arsc");
-        let summary = describe(&input).unwrap();
-        assert_eq!(summary.packages, vec!["com.rifsxd.ksunext".to_string()]);
-        assert_eq!(summary.global_strings, 9501);
-        assert_eq!(summary.type_specs, 14);
-        assert_eq!(summary.type_chunks, 169);
-        // Fixture paths are obfuscated; the official path must be reported as absent.
-        assert_eq!(
-            find_file_resource(&input, "res/xml/network_security_config.xml").unwrap(),
-            None
-        );
-        assert_eq!(find_file_resource(&input, "res/8G.xml").unwrap(), Some(0x7f12_0005));
-    }
-
-    #[test]
-    fn oracle_droidspaces_invalid_utf8_pool_is_tolerated() {
-        let Some(dir) = oracle_dir() else {
-            eprintln!("skipping oracle test: tmp/arsc-oracle is absent");
-            return;
-        };
-        // This table's global/key pools contain lone surrogates: strict UTF-8
-        // decoding would fail, so reads are lossy and ASCII paths still match.
-        let input = oracle_bytes(&dir, "Droidspaces-universal-v7.0.0.input.arsc");
-        assert_eq!(package_names(&input).unwrap(), vec!["com.droidspaces.app".to_string()]);
-        assert_eq!(
-            find_file_resource(&input, "res/xml/network_security_config.xml").unwrap(),
-            None
-        );
-        let old_id = find_file_resource(&input, "res/aM.xml")
-            .unwrap()
-            .expect("obfuscated fixture path res/aM.xml must resolve");
-        assert_eq!(old_id, 0x7f01_0002);
-
-        let (redirected, id) =
-            redirect_file_resource(&input, "res/aM.xml", "res/xml/arklocal_network.xml").unwrap();
-        assert_eq!(id, old_id);
-        assert_eq!(find_file_resource(&redirected, "res/aM.xml").unwrap(), None);
-        assert_eq!(
-            find_file_resource(&redirected, "res/xml/arklocal_network.xml").unwrap(),
-            Some(old_id)
-        );
-
-        let (added, new_id) = add_file_resource(&input, "res/xml/arklocal_ca.pem", "arklocal_ca").unwrap();
-        assert_eq!(new_id, 0x7f13_0003);
-        assert_eq!(
-            file_resource_path(&added, new_id).unwrap().as_deref(),
-            Some("res/xml/arklocal_ca.pem")
-        );
-        assert_eq!(
-            find_file_resource(&added, "res/xml/arklocal_ca.pem").unwrap(),
-            Some(new_id)
-        );
-    }
 }

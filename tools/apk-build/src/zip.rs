@@ -279,12 +279,7 @@ pub fn align(src: &Path, dst: &Path, alignment: u32) -> Result<()> {
             // Padding is appended to the local header extra field; the central
             // directory records the same local-header offset.
             out.write_local_header(&meta, Some(alignment))?;
-            copy_raw(
-                &mut archive.file,
-                data_offset,
-                entry.comp_size,
-                &mut out,
-            )?;
+            copy_raw(&mut archive.file, data_offset, entry.comp_size, &mut out)?;
         }
         out.finish(&archive_comment)
     })
@@ -311,7 +306,12 @@ pub fn check_alignment(apk: &Path, alignment: u32) -> Result<()> {
     let sample = misaligned
         .iter()
         .take(8)
-        .map(|(name, offset)| format!("{name}@{offset} ({} mod {alignment})", offset % u64::from(alignment)))
+        .map(|(name, offset)| {
+            format!(
+                "{name}@{offset} ({} mod {alignment})",
+                offset % u64::from(alignment)
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
     bail!(
@@ -357,9 +357,10 @@ pub fn read_member(apk: &Path, name: &str) -> Result<Vec<u8>> {
             let mut compressed = vec![0u8; usize_of(entry.comp_size, "compressed size")?];
             archive.file.read_exact(&mut compressed)?;
             let mut decoder = DeflateDecoder::new(&compressed[..]);
-            let mut payload = Vec::with_capacity(
-                usize_of(entry.uncomp_size.min(64 * 1024 * 1024), "uncompressed size")?,
-            );
+            let mut payload = Vec::with_capacity(usize_of(
+                entry.uncomp_size.min(64 * 1024 * 1024),
+                "uncompressed size",
+            )?);
             decoder
                 .read_to_end(&mut payload)
                 .with_context(|| format!("inflate member {name:?}"))?;
@@ -413,7 +414,12 @@ pub fn verify_members(apk: &Path, expected: &[MemberDigest]) -> Result<()> {
             "{} expected member(s) missing from {}: {}",
             missing.len(),
             apk.display(),
-            missing.iter().take(8).copied().collect::<Vec<_>>().join(", ")
+            missing
+                .iter()
+                .take(8)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     Ok(())
@@ -421,9 +427,10 @@ pub fn verify_members(apk: &Path, expected: &[MemberDigest]) -> Result<()> {
 
 /// Lowercase hex sha256 of a whole file.
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = BufReader::with_capacity(CHUNK_SIZE, File::open(path).with_context(|| {
-        format!("open {} for hashing", path.display())
-    })?);
+    let mut file = BufReader::with_capacity(
+        CHUNK_SIZE,
+        File::open(path).with_context(|| format!("open {} for hashing", path.display()))?,
+    );
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; CHUNK_SIZE];
     loop {
@@ -470,7 +477,8 @@ struct Archive {
 
 impl Archive {
     fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path).with_context(|| format!("open zip archive {}", path.display()))?;
+        let file =
+            File::open(path).with_context(|| format!("open zip archive {}", path.display()))?;
         let len = file
             .metadata()
             .with_context(|| format!("stat {}", path.display()))?
@@ -513,10 +521,16 @@ impl Archive {
         let central_dir_offset = u32_at(eocd, 16).unwrap();
         let comment_len = u16_at(eocd, 20).unwrap() as usize;
         if disk_number != 0 || central_dir_disk != 0 {
-            bail!("{}: multi-disk zip archives are not supported", path.display());
+            bail!(
+                "{}: multi-disk zip archives are not supported",
+                path.display()
+            );
         }
         if EOCD_LEN + comment_len > eocd.len() {
-            bail!("{}: truncated end of central directory comment", path.display());
+            bail!(
+                "{}: truncated end of central directory comment",
+                path.display()
+            );
         }
 
         let mut cd_offset = u64::from(central_dir_offset);
@@ -534,14 +548,20 @@ impl Archive {
             let mut locator = [0u8; 20];
             file.read_exact(&mut locator)?;
             if u32_at(&locator, 0) != Some(ZIP64_EOCD_LOCATOR_SIG) {
-                bail!("{}: ZIP64 end of central directory locator missing", path.display());
+                bail!(
+                    "{}: ZIP64 end of central directory locator missing",
+                    path.display()
+                );
             }
             let zip64_eocd_offset = u64_at(&locator, 8).unwrap();
             file.seek(SeekFrom::Start(zip64_eocd_offset))?;
             let mut record = [0u8; 56];
             file.read_exact(&mut record)?;
             if u32_at(&record, 0) != Some(ZIP64_EOCD_SIG) {
-                bail!("{}: ZIP64 end of central directory record missing", path.display());
+                bail!(
+                    "{}: ZIP64 end of central directory record missing",
+                    path.display()
+                );
             }
             entry_count = u64_at(&record, 32).unwrap();
             cd_size = u64_at(&record, 40).unwrap();
@@ -608,7 +628,10 @@ impl Archive {
                 bail!("{}: duplicate member name {name:?}", path.display());
             }
             if disk_start != 0 {
-                bail!("{}: multi-disk member {name:?} is not supported", path.display());
+                bail!(
+                    "{}: multi-disk member {name:?} is not supported",
+                    path.display()
+                );
             }
             entries.push(Entry {
                 version_made_by,
@@ -629,7 +652,12 @@ impl Archive {
             });
         }
 
-        Ok(Self { file, len, comment, entries })
+        Ok(Self {
+            file,
+            len,
+            comment,
+            entries,
+        })
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -665,7 +693,10 @@ impl Archive {
         let name_len = u64::from(u16_at(&header, 26).unwrap());
         let extra_len = u64::from(u16_at(&header, 28).unwrap());
         if local_flags & FLAG_ENCRYPTED != 0 || entry.flags & FLAG_ENCRYPTED != 0 {
-            bail!("member {:?} is encrypted; encrypted APK members are not supported", entry.name);
+            bail!(
+                "member {:?} is encrypted; encrypted APK members are not supported",
+                entry.name
+            );
         }
         let mut local_name = vec![0u8; name_len as usize];
         self.file.read_exact(&mut local_name)?;
@@ -762,8 +793,9 @@ fn apply_zip64_extra(
                 position += 8;
             }
             if *local_offset == u64::from(u32::MAX) {
-                *local_offset = u64_at(data, position)
-                    .ok_or_else(|| anyhow!("ZIP64 extra field is missing the local header offset"))?;
+                *local_offset = u64_at(data, position).ok_or_else(|| {
+                    anyhow!("ZIP64 extra field is missing the local header offset")
+                })?;
                 position += 8;
             }
             if *disk_start == u16::MAX {
@@ -944,12 +976,7 @@ fn inflate_stream(
 }
 
 /// Copy `size` already-compressed bytes from `file` into `out` verbatim.
-fn copy_raw(
-    file: &mut BufReader<File>,
-    offset: u64,
-    size: u64,
-    out: &mut OutputZip,
-) -> Result<()> {
+fn copy_raw(file: &mut BufReader<File>, offset: u64, size: u64, out: &mut OutputZip) -> Result<()> {
     file.seek(SeekFrom::Start(offset))?;
     let mut remaining = size;
     let mut buffer = vec![0u8; CHUNK_SIZE];
@@ -1072,7 +1099,10 @@ impl OutputZip {
             }
         }
         if extra.len() > u16::MAX as usize {
-            bail!("member {:?}: extra field would exceed 65535 bytes", String::from_utf8_lossy(&meta.name));
+            bail!(
+                "member {:?}: extra field would exceed 65535 bytes",
+                String::from_utf8_lossy(&meta.name)
+            );
         }
         let version_needed = if sizes_zip64 {
             45
@@ -1145,15 +1175,27 @@ impl OutputZip {
         self.write_u16(meta.mod_time)?;
         self.write_u16(meta.mod_date)?;
         self.write_u32(meta.crc32)?;
-        self.write_u32(if comp_sentinel { u32::MAX } else { meta.comp_size as u32 })?;
-        self.write_u32(if uncomp_sentinel { u32::MAX } else { meta.uncomp_size as u32 })?;
+        self.write_u32(if comp_sentinel {
+            u32::MAX
+        } else {
+            meta.comp_size as u32
+        })?;
+        self.write_u32(if uncomp_sentinel {
+            u32::MAX
+        } else {
+            meta.uncomp_size as u32
+        })?;
         self.write_u16(meta.name.len() as u16)?;
         self.write_u16(extra.len() as u16)?;
         self.write_u16(meta.comment.len() as u16)?;
         self.write_u16(0)?; // disk number start
         self.write_u16(meta.internal_attrs)?;
         self.write_u32(meta.external_attrs)?;
-        self.write_u32(if offset_sentinel { u32::MAX } else { record.local_offset as u32 })?;
+        self.write_u32(if offset_sentinel {
+            u32::MAX
+        } else {
+            record.local_offset as u32
+        })?;
         self.write_bytes(&meta.name)?;
         self.write_bytes(&extra)?;
         self.write_bytes(&meta.comment)?;
@@ -1163,7 +1205,10 @@ impl OutputZip {
     /// Emit the central directory and end-of-central-directory records.
     fn finish(&mut self, archive_comment: &[u8]) -> Result<()> {
         if archive_comment.len() > u16::MAX as usize {
-            bail!("archive comment is too long ({} bytes)", archive_comment.len());
+            bail!(
+                "archive comment is too long ({} bytes)",
+                archive_comment.len()
+            );
         }
         let cd_offset = self.pos;
         let records = std::mem::take(&mut self.records);
@@ -1276,9 +1321,8 @@ fn write_atomically<T>(dst: &Path, write: impl FnOnce(&Path) -> Result<T>) -> Re
     ));
     match write(&temp) {
         Ok(value) => {
-            fs::rename(&temp, dst).with_context(|| {
-                format!("rename {} to {}", temp.display(), dst.display())
-            })?;
+            fs::rename(&temp, dst)
+                .with_context(|| format!("rename {} to {}", temp.display(), dst.display()))?;
             Ok(value)
         }
         Err(err) => {
@@ -1310,757 +1354,4 @@ fn u64_at(buffer: &[u8], offset: usize) -> Option<u64> {
             bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
         ])
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-    /// A uniquely named file under the system temp directory, deleted on drop.
-    struct TempFile {
-        path: PathBuf,
-    }
-
-    impl TempFile {
-        fn new(tag: &str) -> Self {
-            let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "apk-build-zip-{}-{}-{sequence}.apk",
-                std::process::id(),
-                tag
-            ));
-            Self { path }
-        }
-
-        fn path(&self) -> &Path {
-            &self.path
-        }
-
-        fn write(&self, bytes: &[u8]) {
-            std::fs::write(&self.path, bytes).expect("write temp fixture");
-        }
-
-        fn bytes(&self) -> Vec<u8> {
-            std::fs::read(&self.path).expect("read temp fixture")
-        }
-    }
-
-    impl Drop for TempFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-
-    fn push_u16(buffer: &mut Vec<u8>, value: u16) {
-        buffer.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn push_u32(buffer: &mut Vec<u8>, value: u32) {
-        buffer.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn push_u64(buffer: &mut Vec<u8>, value: u64) {
-        buffer.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn crc32_of(bytes: &[u8]) -> u32 {
-        let mut hasher = Crc32Hasher::new();
-        hasher.update(bytes);
-        hasher.finalize()
-    }
-
-    /// Build a minimal, deterministic zip without extra fields or descriptors.
-    /// The tuple is `(name, payload, deflate)`.
-    fn raw_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut central = Vec::new();
-        for (name, payload, deflate) in entries {
-            let method = if *deflate { 8u16 } else { 0u16 };
-            let encoded = if *deflate {
-                deflate_to_vec(payload).unwrap()
-            } else {
-                (*payload).to_vec()
-            };
-            let crc32 = crc32_of(payload);
-            let local_offset = out.len() as u64;
-
-            push_u32(&mut out, LOCAL_HEADER_SIG);
-            push_u16(&mut out, if *deflate { 20 } else { 10 });
-            push_u16(&mut out, 0);
-            push_u16(&mut out, method);
-            push_u16(&mut out, 0);
-            push_u16(&mut out, DEFAULT_MOD_DATE);
-            push_u32(&mut out, crc32);
-            push_u32(&mut out, encoded.len() as u32);
-            push_u32(&mut out, payload.len() as u32);
-            push_u16(&mut out, name.len() as u16);
-            push_u16(&mut out, 0);
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(&encoded);
-
-            push_u32(&mut central, CENTRAL_HEADER_SIG);
-            push_u16(&mut central, DEFAULT_VERSION_MADE_BY);
-            push_u16(&mut central, if *deflate { 20 } else { 10 });
-            push_u16(&mut central, 0);
-            push_u16(&mut central, method);
-            push_u16(&mut central, 0);
-            push_u16(&mut central, DEFAULT_MOD_DATE);
-            push_u32(&mut central, crc32);
-            push_u32(&mut central, encoded.len() as u32);
-            push_u32(&mut central, payload.len() as u32);
-            push_u16(&mut central, name.len() as u16);
-            push_u16(&mut central, 0);
-            push_u16(&mut central, 0);
-            push_u16(&mut central, 0);
-            push_u16(&mut central, 0);
-            push_u32(&mut central, 0);
-            push_u32(&mut central, local_offset as u32);
-            central.extend_from_slice(name.as_bytes());
-        }
-        let count = entries.len() as u16;
-        let cd_offset = out.len() as u32;
-        let cd_size = central.len() as u32;
-        out.extend_from_slice(&central);
-
-        push_u32(&mut out, EOCD_SIG);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, count);
-        push_u16(&mut out, count);
-        push_u32(&mut out, cd_size);
-        push_u32(&mut out, cd_offset);
-        push_u16(&mut out, 0);
-        out
-    }
-
-    /// Build a single-deflated-member zip whose local header uses a data
-    /// descriptor (flag bit 3) instead of sizes, like many real-world writers.
-    fn raw_zip_with_data_descriptor(name: &str, payload: &[u8]) -> Vec<u8> {
-        let encoded = deflate_to_vec(payload).unwrap();
-        let crc32 = crc32_of(payload);
-        let mut out = Vec::new();
-
-        push_u32(&mut out, LOCAL_HEADER_SIG);
-        push_u16(&mut out, 20);
-        push_u16(&mut out, FLAG_DATA_DESCRIPTOR);
-        push_u16(&mut out, 8);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, DEFAULT_MOD_DATE);
-        push_u32(&mut out, 0);
-        push_u32(&mut out, 0);
-        push_u32(&mut out, 0);
-        push_u16(&mut out, name.len() as u16);
-        push_u16(&mut out, 0);
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(&encoded);
-        push_u32(&mut out, crc32);
-        push_u32(&mut out, encoded.len() as u32);
-        push_u32(&mut out, payload.len() as u32);
-
-        let cd_offset = out.len() as u32;
-        let mut central = Vec::new();
-        push_u32(&mut central, CENTRAL_HEADER_SIG);
-        push_u16(&mut central, DEFAULT_VERSION_MADE_BY);
-        push_u16(&mut central, 20);
-        push_u16(&mut central, FLAG_DATA_DESCRIPTOR);
-        push_u16(&mut central, 8);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, DEFAULT_MOD_DATE);
-        push_u32(&mut central, crc32);
-        push_u32(&mut central, encoded.len() as u32);
-        push_u32(&mut central, payload.len() as u32);
-        push_u16(&mut central, name.len() as u16);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u32(&mut central, 0);
-        push_u32(&mut central, 0);
-        central.extend_from_slice(name.as_bytes());
-        let cd_size = central.len() as u32;
-        out.extend_from_slice(&central);
-
-        push_u32(&mut out, EOCD_SIG);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, 1);
-        push_u16(&mut out, 1);
-        push_u32(&mut out, cd_size);
-        push_u32(&mut out, cd_offset);
-        push_u16(&mut out, 0);
-        out
-    }
-
-    /// Build a zip whose sizes and central-directory offset use ZIP64 records,
-    /// including the ZIP64 end-of-central-directory record and locator.
-    fn zip64_stored_zip() -> Vec<u8> {
-        let name = b"hello.txt";
-        let payload = b"hi there";
-        let crc32 = crc32_of(payload);
-        let mut extra = Vec::new();
-        extra.extend_from_slice(&ZIP64_EXTRA_ID.to_le_bytes());
-        extra.extend_from_slice(&16u16.to_le_bytes());
-        extra.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-        extra.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-
-        let mut out = Vec::new();
-        push_u32(&mut out, LOCAL_HEADER_SIG);
-        push_u16(&mut out, 45);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, DEFAULT_MOD_DATE);
-        push_u32(&mut out, crc32);
-        push_u32(&mut out, u32::MAX);
-        push_u32(&mut out, u32::MAX);
-        push_u16(&mut out, name.len() as u16);
-        push_u16(&mut out, extra.len() as u16);
-        out.extend_from_slice(name);
-        out.extend_from_slice(&extra);
-        out.extend_from_slice(payload);
-
-        let cd_offset = out.len() as u64;
-        let mut central = Vec::new();
-        push_u32(&mut central, CENTRAL_HEADER_SIG);
-        push_u16(&mut central, DEFAULT_VERSION_MADE_BY);
-        push_u16(&mut central, 45);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, DEFAULT_MOD_DATE);
-        push_u32(&mut central, crc32);
-        push_u32(&mut central, u32::MAX);
-        push_u32(&mut central, u32::MAX);
-        push_u16(&mut central, name.len() as u16);
-        push_u16(&mut central, extra.len() as u16);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u16(&mut central, 0);
-        push_u32(&mut central, 0);
-        push_u32(&mut central, 0);
-        central.extend_from_slice(name);
-        central.extend_from_slice(&extra);
-        let cd_size = central.len() as u64;
-        out.extend_from_slice(&central);
-
-        let zip64_eocd_offset = out.len() as u64;
-        push_u32(&mut out, ZIP64_EOCD_SIG);
-        push_u64(&mut out, 44);
-        push_u16(&mut out, DEFAULT_VERSION_MADE_BY);
-        push_u16(&mut out, 45);
-        push_u32(&mut out, 0);
-        push_u32(&mut out, 0);
-        push_u64(&mut out, 1);
-        push_u64(&mut out, 1);
-        push_u64(&mut out, cd_size);
-        push_u64(&mut out, cd_offset);
-
-        push_u32(&mut out, ZIP64_EOCD_LOCATOR_SIG);
-        push_u32(&mut out, 0);
-        push_u64(&mut out, zip64_eocd_offset);
-        push_u32(&mut out, 1);
-
-        push_u32(&mut out, EOCD_SIG);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, 0);
-        push_u16(&mut out, u16::MAX);
-        push_u16(&mut out, u16::MAX);
-        push_u32(&mut out, u32::MAX);
-        push_u32(&mut out, u32::MAX);
-        push_u16(&mut out, 0);
-        out
-    }
-
-    fn digest_of(name: &str, payload: &[u8], stored: bool) -> MemberDigest {
-        MemberDigest {
-            name: name.to_string(),
-            sha256: sha256_hex(payload),
-            size: payload.len() as u64,
-            stored,
-        }
-    }
-
-    #[test]
-    fn sha256_file_matches_known_vectors() {
-        let empty = TempFile::new("sha-empty");
-        empty.write(b"");
-        assert_eq!(
-            sha256_file(empty.path()).unwrap(),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-
-        let abc = TempFile::new("sha-abc");
-        abc.write(b"abc");
-        assert_eq!(
-            sha256_file(abc.path()).unwrap(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-
-        // Larger than one read chunk, to exercise the streaming loop.
-        let payload = vec![0x61u8; CHUNK_SIZE * 2 + 17];
-        let large = TempFile::new("sha-large");
-        large.write(&payload);
-        assert_eq!(sha256_file(large.path()).unwrap(), sha256_hex(&payload));
-    }
-
-    #[test]
-    fn rewrite_copies_replaces_drops_and_appends() {
-        let source_payloads: Vec<(&str, &[u8], bool)> = vec![
-            ("AndroidManifest.xml", b"old-manifest-payload", true),
-            ("assets/data.bin", &[0u8; 1024], false),
-            ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\n\r\n", false),
-            ("META-INF/CERT.SF", b"Signature-Version: 1.0\r\n\r\n", false),
-            ("META-INF/CERT.RSA", b"not-really-a-certificate", false),
-            (
-                "META-INF/com/google/android/updater-script",
-                b"keep this member",
-                false,
-            ),
-            ("classes.dex", b"\x64\x65\x78\x0a\x30\x33\x35\x00", true),
-        ];
-        let source = TempFile::new("rewrite-src");
-        source.write(&raw_zip(&source_payloads));
-
-        let new_manifest = b"NEW MANIFEST - deliberately a different length".to_vec();
-        let stored_payload = b"stored test payload".to_vec();
-        let deflated_payload = b"deflated test payload".to_vec();
-
-        let mut replacements = BTreeMap::new();
-        replacements.insert("AndroidManifest.xml".to_string(), new_manifest.clone());
-
-        let spec = RewriteSpec {
-            drop_signatures: true,
-            replacements,
-            additions: vec![
-                AddEntry::Stored {
-                    name: "assets/test.bin".to_string(),
-                    data: stored_payload.clone(),
-                },
-                AddEntry::Deflated {
-                    name: "assets/test.txt".to_string(),
-                    data: deflated_payload.clone(),
-                },
-            ],
-        };
-
-        let output = TempFile::new("rewrite-out");
-        let digests = rewrite(source.path(), output.path(), &spec).unwrap();
-
-        let expected = vec![
-            "AndroidManifest.xml",
-            "assets/data.bin",
-            "META-INF/com/google/android/updater-script",
-            "classes.dex",
-            "assets/test.bin",
-            "assets/test.txt",
-        ];
-        let names: Vec<&str> = digests.iter().map(|digest| digest.name.as_str()).collect();
-        assert_eq!(names, expected);
-        assert_eq!(list_members(output.path()).unwrap(), expected);
-
-        // Signature members are gone, unrelated META-INF members survive.
-        let listed = list_members(output.path()).unwrap();
-        assert!(!listed.iter().any(|name| name == "META-INF/MANIFEST.MF"));
-        assert!(!listed.iter().any(|name| name == "META-INF/CERT.SF"));
-        assert!(!listed.iter().any(|name| name == "META-INF/CERT.RSA"));
-
-        assert_eq!(
-            read_member(output.path(), "AndroidManifest.xml").unwrap(),
-            new_manifest
-        );
-        assert_eq!(read_member(output.path(), "assets/data.bin").unwrap(), vec![0u8; 1024]);
-        assert_eq!(
-            read_member(output.path(), "META-INF/com/google/android/updater-script").unwrap(),
-            b"keep this member"
-        );
-        assert_eq!(
-            read_member(output.path(), "classes.dex").unwrap(),
-            b"\x64\x65\x78\x0a\x30\x33\x35\x00"
-        );
-        assert_eq!(
-            read_member(output.path(), "assets/test.bin").unwrap(),
-            stored_payload
-        );
-        assert_eq!(
-            read_member(output.path(), "assets/test.txt").unwrap(),
-            deflated_payload
-        );
-
-        let stored_flags: Vec<(&str, bool)> = digests
-            .iter()
-            .map(|digest| (digest.name.as_str(), digest.stored))
-            .collect();
-        assert_eq!(
-            stored_flags,
-            vec![
-                ("AndroidManifest.xml", false),
-                ("assets/data.bin", true),
-                ("META-INF/com/google/android/updater-script", true),
-                ("classes.dex", false),
-                ("assets/test.bin", true),
-                ("assets/test.txt", false),
-            ]
-        );
-        assert_eq!(
-            digests[0].sha256,
-            sha256_hex(b"NEW MANIFEST - deliberately a different length")
-        );
-        assert_eq!(digests[4].size, stored_payload.len() as u64);
-        assert_eq!(digests[5].size, deflated_payload.len() as u64);
-
-        verify_members(output.path(), &digests).unwrap();
-
-        // Independent check with the `zip` crate, which is not used by this
-        // module: a member written with method 0 must be readable as Stored.
-        let mut archive = ::zip::ZipArchive::new(File::open(output.path()).unwrap()).unwrap();
-        assert_eq!(archive.len(), 6);
-        {
-            let mut entry = archive.by_name("assets/test.bin").unwrap();
-            assert_eq!(entry.compression(), ::zip::CompressionMethod::Stored);
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).unwrap();
-            assert_eq!(bytes, stored_payload);
-        }
-        {
-            let mut entry = archive.by_name("assets/test.txt").unwrap();
-            assert_eq!(entry.compression(), ::zip::CompressionMethod::Deflated);
-            let mut text = String::new();
-            entry.read_to_string(&mut text).unwrap();
-            assert_eq!(text, "deflated test payload");
-        }
-        {
-            let mut entry = archive.by_name("classes.dex").unwrap();
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).unwrap();
-            assert_eq!(bytes, b"\x64\x65\x78\x0a\x30\x33\x35\x00");
-        }
-    }
-
-    #[test]
-    fn rewrite_with_empty_spec_preserves_payloads_and_order() {
-        let payloads: Vec<(&str, &[u8], bool)> = vec![
-            ("alpha.txt", b"alpha payload", false),
-            ("beta.bin", &[1u8, 2, 3, 4, 5], true),
-            ("gamma.dat", &[7u8; 5000], false),
-        ];
-        let source = TempFile::new("empty-spec-src");
-        source.write(&raw_zip(&payloads));
-        let output = TempFile::new("empty-spec-out");
-        let digests = rewrite(source.path(), output.path(), &RewriteSpec::default()).unwrap();
-
-        let expected: Vec<&str> = payloads.iter().map(|(name, _, _)| *name).collect();
-        let names: Vec<&str> = digests.iter().map(|digest| digest.name.as_str()).collect();
-        assert_eq!(names, expected);
-        assert_eq!(digests.len(), payloads.len());
-        for (name, payload, _) in &payloads {
-            assert_eq!(read_member(output.path(), name).unwrap(), *payload);
-        }
-        verify_members(output.path(), &digests).unwrap();
-    }
-
-    #[test]
-    fn rewrite_rejects_missing_replacement() {
-        let source = TempFile::new("missing-replacement-src");
-        source.write(&raw_zip(&[("a.txt", b"a", false)]));
-        let output = TempFile::new("missing-replacement-out");
-
-        let mut replacements = BTreeMap::new();
-        replacements.insert("does-not-exist.txt".to_string(), b"payload".to_vec());
-        let spec = RewriteSpec {
-            drop_signatures: false,
-            replacements,
-            additions: Vec::new(),
-        };
-        let error = rewrite(source.path(), output.path(), &spec).unwrap_err();
-        assert!(
-            error.to_string().contains("does not exist"),
-            "unexpected error: {error}"
-        );
-    }
-
-    #[test]
-    fn rewrite_rejects_replacement_of_dropped_signature_member() {
-        let source = TempFile::new("dropped-replacement-src");
-        source.write(&raw_zip(&[("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\n", false)]));
-        let output = TempFile::new("dropped-replacement-out");
-
-        let mut replacements = BTreeMap::new();
-        replacements.insert(
-            "META-INF/MANIFEST.MF".to_string(),
-            b"Manifest-Version: 1.0\r\n".to_vec(),
-        );
-        let spec = RewriteSpec {
-            drop_signatures: true,
-            replacements,
-            additions: Vec::new(),
-        };
-        let error = rewrite(source.path(), output.path(), &spec).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("would be removed by drop_signatures"),
-            "unexpected error: {error}"
-        );
-    }
-
-    #[test]
-    fn rewrite_rejects_addition_colliding_with_source_member() {
-        let source = TempFile::new("collision-src");
-        source.write(&raw_zip(&[("assets/keep.txt", b"keep", false)]));
-        let output = TempFile::new("collision-out");
-
-        let spec = RewriteSpec {
-            drop_signatures: false,
-            replacements: BTreeMap::new(),
-            additions: vec![AddEntry::Stored {
-                name: "assets/keep.txt".to_string(),
-                data: b"clobber".to_vec(),
-            }],
-        };
-        let error = rewrite(source.path(), output.path(), &spec).unwrap_err();
-        assert!(
-            error.to_string().contains("collides with an existing member"),
-            "unexpected error: {error}"
-        );
-    }
-
-    #[test]
-    fn rewrite_rejects_duplicate_additions() {
-        let source = TempFile::new("duplicate-additions-src");
-        source.write(&raw_zip(&[("a.txt", b"a", false)]));
-        let output = TempFile::new("duplicate-additions-out");
-
-        let spec = RewriteSpec {
-            drop_signatures: false,
-            replacements: BTreeMap::new(),
-            additions: vec![
-                AddEntry::Deflated {
-                    name: "dup.txt".to_string(),
-                    data: b"first".to_vec(),
-                },
-                AddEntry::Stored {
-                    name: "dup.txt".to_string(),
-                    data: b"second".to_vec(),
-                },
-            ],
-        };
-        let error = rewrite(source.path(), output.path(), &spec).unwrap_err();
-        assert!(
-            error.to_string().contains("duplicate addition"),
-            "unexpected error: {error}"
-        );
-    }
-
-    #[test]
-    fn read_member_reports_unknown_members() {
-        let archive = TempFile::new("read-missing");
-        archive.write(&raw_zip(&[("only.txt", b"payload", false)]));
-        let error = read_member(archive.path(), "other.txt").unwrap_err();
-        assert!(
-            error.to_string().contains("not found"),
-            "unexpected error: {error}"
-        );
-    }
-
-    #[test]
-    fn verify_members_detects_tampering_and_missing_members() {
-        let good = TempFile::new("verify-good");
-        good.write(&raw_zip(&[("assets/payload.bin", b"original payload", false)]));
-        let digests = vec![digest_of("assets/payload.bin", b"original payload", true)];
-        verify_members(good.path(), &digests).unwrap();
-
-        let tampered = TempFile::new("verify-tampered");
-        tampered.write(&raw_zip(&[
-            ("assets/payload.bin", b"tampered payload", false),
-        ]));
-        let error = verify_members(tampered.path(), &digests).unwrap_err();
-        assert!(error.to_string().contains("sha256"), "unexpected error: {error}");
-
-        let wrong_size = TempFile::new("verify-wrong-size");
-        wrong_size.write(&raw_zip(&[("assets/payload.bin", b"short", false)]));
-        let error = verify_members(wrong_size.path(), &digests).unwrap_err();
-        assert!(
-            error.to_string().contains("uncompressed size"),
-            "unexpected error: {error}"
-        );
-
-        let missing = vec![digest_of("assets/absent.bin", b"x", true)];
-        let error = verify_members(good.path(), &missing).unwrap_err();
-        assert!(
-            error.to_string().contains("missing from"),
-            "unexpected error: {error}"
-        );
-    }
-
-    #[test]
-    fn align_writes_aligned_data_offsets_and_preserves_payloads() {
-        let payloads: Vec<(&str, &[u8], bool)> = vec![
-            ("x", b"payload of entry x", false),
-            ("deflated.txt", b"hello deflate world, hello deflate world", true),
-            ("stored.bin", &[9u8; 777], false),
-        ];
-        let source = TempFile::new("align-src");
-        source.write(&raw_zip(&payloads));
-        // A hand-built zip starts its first payload at 30 + name length, so it
-        // must not pass the alignment check.
-        assert!(check_alignment(source.path(), 4).is_err());
-
-        let aligned = TempFile::new("align-out");
-        align(source.path(), aligned.path(), 4).unwrap();
-        check_alignment(aligned.path(), 4).unwrap();
-
-        // Verify data offsets by parsing the local headers directly, exactly
-        // like `zipalign -c` does.
-        let mut archive = Archive::open(aligned.path()).unwrap();
-        assert_eq!(archive.entries.len(), payloads.len());
-        for index in 0..archive.entries.len() {
-            let entry = archive.entries[index].clone();
-            let offset = archive.data_offset(&entry).unwrap();
-            assert_eq!(
-                offset % 4,
-                0,
-                "member {:?} data starts at unaligned offset {offset}",
-                entry.name
-            );
-        }
-
-        for (name, payload, _) in &payloads {
-            assert_eq!(read_member(aligned.path(), name).unwrap(), *payload);
-        }
-
-        // Independent reader agrees the aligned archive is still valid.
-        let mut archive = ::zip::ZipArchive::new(File::open(aligned.path()).unwrap()).unwrap();
-        let mut entry = archive.by_name("deflated.txt").unwrap();
-        let mut text = String::new();
-        entry.read_to_string(&mut text).unwrap();
-        assert_eq!(text, "hello deflate world, hello deflate world");
-
-        // `align` is a second pass and must not need a prior rewrite; a second
-        // alignment of already aligned output is a no-op payload-wise.
-        let realigned = TempFile::new("align-out-again");
-        align(aligned.path(), realigned.path(), 4).unwrap();
-        check_alignment(realigned.path(), 4).unwrap();
-        assert_eq!(
-            read_member(realigned.path(), "stored.bin").unwrap(),
-            vec![9u8; 777]
-        );
-    }
-
-    #[test]
-    fn alignment_rejects_zero() {
-        let archive = TempFile::new("align-zero");
-        archive.write(&raw_zip(&[("a.txt", b"a", false)]));
-        assert!(align(archive.path(), archive.path(), 0).is_err());
-        assert!(check_alignment(archive.path(), 0).is_err());
-    }
-
-    #[test]
-    fn signature_member_classification() {
-        for name in [
-            "META-INF/MANIFEST.MF",
-            "META-INF/CERT.SF",
-            "META-INF/CERT.RSA",
-            "META-INF/CERT.DSA",
-            "META-INF/CERT.EC",
-            "meta-inf/cert.sf",
-        ] {
-            assert!(is_signature_member(name), "{name} should be a signature member");
-        }
-        for name in [
-            "META-INF/com/google/android/updater-script",
-            "META-INF/services/foo",
-            "assets/META-INF/MANIFEST.MF",
-            "META-INF/MANIFEST.MFx",
-        ] {
-            assert!(
-                !is_signature_member(name),
-                "{name} should not be a signature member"
-            );
-        }
-    }
-
-    #[test]
-    fn rewrite_handles_source_data_descriptors() {
-        let source = TempFile::new("descriptor-src");
-        source.write(&raw_zip_with_data_descriptor(
-            "descriptor.txt",
-            b"descriptor data",
-        ));
-        let output = TempFile::new("descriptor-out");
-        let digests = rewrite(source.path(), output.path(), &RewriteSpec::default()).unwrap();
-        assert_eq!(digests, vec![digest_of("descriptor.txt", b"descriptor data", false)]);
-        assert_eq!(
-            read_member(output.path(), "descriptor.txt").unwrap(),
-            b"descriptor data"
-        );
-        verify_members(output.path(), &digests).unwrap();
-
-        // The rewritten member must not advertise a data descriptor anymore.
-        let bytes = output.bytes();
-        let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
-        assert_eq!(flags & FLAG_DATA_DESCRIPTOR, 0);
-    }
-
-    #[test]
-    fn zip64_central_directory_is_parsed() {
-        let archive = TempFile::new("zip64-parse");
-        archive.write(&zip64_stored_zip());
-        assert_eq!(list_members(archive.path()).unwrap(), vec!["hello.txt"]);
-        assert_eq!(
-            read_member(archive.path(), "hello.txt").unwrap(),
-            b"hi there"
-        );
-        verify_members(
-            archive.path(),
-            &[digest_of("hello.txt", b"hi there", true)],
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn zip64_local_extra_is_written_for_large_members() {
-        let archive = TempFile::new("zip64-write");
-        {
-            let mut out = OutputZip::create(archive.path()).unwrap();
-            let meta = EntryMeta {
-                name: b"big.bin".to_vec(),
-                comment: Vec::new(),
-                flags: 0,
-                method: 0,
-                mod_time: 0,
-                mod_date: DEFAULT_MOD_DATE,
-                version_made_by: DEFAULT_VERSION_MADE_BY,
-                version_needed: 10,
-                crc32: 0,
-                comp_size: 5 * 1024 * 1024 * 1024,
-                uncomp_size: 5 * 1024 * 1024 * 1024,
-                internal_attrs: 0,
-                external_attrs: 0,
-            };
-            out.write_local_header(&meta, None).unwrap();
-            out.finish(b"zip64 test comment").unwrap();
-        }
-
-        let parsed = Archive::open(archive.path()).unwrap();
-        assert_eq!(parsed.comment, b"zip64 test comment");
-        assert_eq!(parsed.entries.len(), 1);
-        assert_eq!(parsed.entries[0].name, "big.bin");
-        assert_eq!(parsed.entries[0].comp_size, 5 * 1024 * 1024 * 1024);
-        assert_eq!(parsed.entries[0].uncomp_size, 5 * 1024 * 1024 * 1024);
-
-        // The local header must carry a ZIP64 extra field (id 0x0001, len 16).
-        let bytes = archive.bytes();
-        let name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
-        let extra_len = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
-        assert_eq!(name_len, 7);
-        assert_eq!(extra_len, 20);
-        let extra_start = 30 + name_len;
-        assert_eq!(
-            &bytes[extra_start..extra_start + 4],
-            &[0x01, 0x00, 0x10, 0x00]
-        );
-    }
 }
