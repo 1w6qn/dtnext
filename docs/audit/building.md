@@ -1,5 +1,7 @@
 # building 审计
 
+> 2026-11-17 当前复核见 [基建补修与恢复报告](building-2026-11-17.md)。本页保留历史判据；其中线索投递、访客、分享奖励、信赖领取等结论已被后续实现更新，不能直接当作当前缺口清单。精确信赖自动生成与完整原生业务验收仍在进行。
+
 范围：docs/audit/roster.md 中 building 家族 63 条 /building/*，加跨模块的 /homeTheme/change、/background/setBackground、/npcAudio/changeLan、/setting/perf/setLowPower，共 67 条。
 判据优先级：内容包 data/pkg/7b477e.../ 第一权威 > prts.wiki > 参考实现（只作线索）。探针：crates/dtnext-data/examples/tmp_building_probe.rs（跑完已删除），读取 building_data / clue_data / favor_table / display_meta_table 根记录与房间 bean。
 
