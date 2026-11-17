@@ -25,6 +25,7 @@ pub mod formula_unlock;
 pub mod furniture;
 pub mod gacha;
 pub mod grant;
+pub mod gallery;
 pub mod intimacy;
 pub mod construction;
 pub mod home;

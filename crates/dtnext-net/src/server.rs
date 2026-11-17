@@ -62,6 +62,22 @@ async fn handle(
     if method == Method::GET {
         let ts = clock.server_time_seconds();
         return Ok(match handler {
+            Handler::GalleryThumbnail => {
+                let Some((uid, leaf_id, version)) = crate::gallery::query(req.uri().query().unwrap_or_default()) else { return Ok(bad_request()); };
+                let lookup_uid = uid.clone();
+                let out = send_to_shard(&state, &uid, |reply| ShardRequest::GalleryThumbnail { uid: lookup_uid, leaf_id, version, reply }).await;
+                match out {
+                    Some(Ok(reply)) => match crate::gallery::decode_image(&reply.bytes) {
+                        Some(bytes) => Response::builder().status(StatusCode::OK)
+                            .header(hyper::header::CONTENT_TYPE, "image/jpeg")
+                            .header(hyper::header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                            .header("X-Content-Type-Options", "nosniff")
+                            .body(Full::new(Bytes::from(bytes))).expect("valid gallery image"),
+                        None => not_found(&method, &path),
+                    },
+                    out => shard_reply(out, 200),
+                }
+            }
             Handler::ServerTime => json_ok(respond::server_time_body(ts)),
             Handler::ServerTimeAuth => json_ok(respond::server_time_body_auth(ts)),
             _ => not_found(&method, &path),
@@ -86,7 +102,15 @@ async fn handle(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.to_ascii_lowercase().contains("gzip"))
         .unwrap_or(false);
-    let body = read_body(req).await;
+    let content_type = req.headers().get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let origin = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<http::uri::Authority>().ok()).filter(|v| !v.as_str().contains('@'))
+        .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default();
+    let body = if path.starts_with("/gallery/") {
+        match http_body_util::Limited::new(req.into_body(), crate::gallery::BODY_LIMIT).collect().await {
+            Ok(body) => body.to_bytes(), Err(_) => return Ok(bad_request()),
+        }
+    } else { read_body(req).await };
 
     let uid = if endpoint.auth {
         match uid {
@@ -3096,6 +3120,19 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::GalleryGetFirstRewards | Handler::GalleryChangeMagazineSquad
+        | Handler::GallerySaveDiyMagazineV1 | Handler::GallerySaveDiyMagazineV2
+        | Handler::GalleryGetThumbnailUrl | Handler::GalleryGetCollectionRewards => {
+            let action = path.rsplit('/').next().unwrap_or_default().to_string();
+            let Some((args, thumbnail)) = crate::gallery::parse(&action, &content_type, &body) else { return Ok(bad_request()); };
+            if origin.is_empty() && action == "getThumbnailUrl" { return Ok(bad_request()); }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GalleryCommand {
+                uid: uid_for_shard, now, action, args, thumbnail, origin, reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::PerformanceStoryStartStory => {
             let Some(req) = dtnext_contract::request::PerformanceStoryRequest::parse(&body).ok()
             else {
@@ -6058,7 +6095,7 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ServerTime | Handler::ServerTimeAuth => Ok(not_found(&method, &path)),
+        Handler::ServerTime | Handler::ServerTimeAuth | Handler::GalleryThumbnail => Ok(not_found(&method, &path)),
     }
 }
 

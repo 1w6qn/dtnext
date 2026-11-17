@@ -1308,3 +1308,6 @@ pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 243;
 
 /// PRTS 初代危机合约归档：版本化 activity/dnExt 分区收据，独立于历史 op200/201。
 pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
+
+/// 形艺特辑：版本化状态与隐藏 JPEG 缩略图分区收据。
+pub const OP_GALLERY_COMMIT: u16 = 272;

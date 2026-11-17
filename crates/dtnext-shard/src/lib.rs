@@ -15,6 +15,7 @@ mod building;
 mod persist;
 mod shop_wal;
 mod rune;
+mod gallery;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -2252,6 +2253,9 @@ pub enum ShardRequest {
         node_index: Option<Vec<String>>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 形艺特辑业务与缩略图读取不推进无关周期。
+    GalleryCommand { uid: String, now: i64, action: String, args: serde_json::Value, thumbnail: Option<String>, origin: String, reply: oneshot::Sender<ShardResult> },
+    GalleryThumbnail { uid: String, leaf_id: String, version: i64, reply: oneshot::Sender<ShardResult> },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
 }
@@ -4165,6 +4169,14 @@ fn run_shard(
                     trap_domain_id.as_deref(),
                     trap_squad.as_deref(),
                 );
+                let _ = reply.send(out);
+            }
+            ShardRequest::GalleryCommand { uid, now, action, args, thumbnail, origin, reply } => {
+                let out = worker.gallery_command(&uid, now, &action, &args, thumbnail, &origin);
+                let _ = reply.send(out);
+            }
+            ShardRequest::GalleryThumbnail { uid, leaf_id, version, reply } => {
+                let out = worker.gallery_thumbnail(&uid, &leaf_id, version);
                 let _ = reply.send(out);
             }
             ShardRequest::PerformanceStoryStart {
@@ -13568,6 +13580,14 @@ fn apply_record(
     state: &mut PlayerState,
     record: &Record,
 ) {
+    if record.op == persist::OP_GALLERY_COMMIT {
+        if let Some(payload) = record_payload(record) {
+            if let Err(error) = gallery::replay(state, &payload) {
+                tracing::error!(seq = record.seq, %error, "replay gallery receipt failed");
+            }
+        }
+        return;
+    }
     if matches!(record.op, OP_SQUAD_FORMATION | OP_CHANGE_SQUAD_NAME | OP_UNLOCK_HIDE_STAGE
         | OP_FINISH_STORY_STAGE | OP_GET_MAINLINE_CACHE | OP_GET_COW_LEVEL_REWARD
         | OP_GET_MAINLINE_RECORD_REWARDS | OP_QUEST_SAVE_REPLAY)

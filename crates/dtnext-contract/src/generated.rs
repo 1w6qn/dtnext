@@ -350,6 +350,20 @@ pub enum Handler {
     SyncNormalGacha,
     /// `ten-advanced-gacha`
     TenAdvancedGacha,
+    /// `gallery-change-magazine-squad`
+    GalleryChangeMagazineSquad,
+    /// `gallery-get-collection-rewards`
+    GalleryGetCollectionRewards,
+    /// `gallery-get-first-rewards`
+    GalleryGetFirstRewards,
+    /// `gallery-get-thumbnail-url`
+    GalleryGetThumbnailUrl,
+    /// `gallery-save-diy-magazine-v1`
+    GallerySaveDiyMagazineV1,
+    /// `gallery-save-diy-magazine-v2`
+    GallerySaveDiyMagazineV2,
+    /// `gallery-thumbnail`
+    GalleryThumbnail,
     /// `server-time`
     ServerTime,
     /// `home-theme-change`
@@ -750,7 +764,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 347;
+pub const ENDPOINT_COUNT: usize = 354;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -912,6 +926,13 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/gacha/refreshTags", path: "/gacha/refreshTags", method: Method::Post, request: Some("RefreshTagsGachaRequest"), response: "RefreshTagsGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RefreshTags), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/syncNormalGacha", path: "/gacha/syncNormalGacha", method: Method::Post, request: Some("SyncNormalGachaRequest"), response: "SyncNormalGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncNormalGacha), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/gacha/tenAdvancedGacha", path: "/gacha/tenAdvancedGacha", method: Method::Post, request: Some("TenAdvancedGachaRequest"), response: "TenAdvancedGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TenAdvancedGacha), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/gallery/changeMagazineSquad", path: "/gallery/changeMagazineSquad", method: Method::Post, request: Some("ArtMagazineChangeMagazineSquadRequest"), response: "ArtMagazineChangeMagazineSquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::GalleryChangeMagazineSquad), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/getCollectionRewards", path: "/gallery/getCollectionRewards", method: Method::Post, request: Some("ArtMagazineGetCollectionRewardsRequest"), response: "ArtMagazineGetCollectionRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::GalleryGetCollectionRewards), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/getFirstRewards", path: "/gallery/getFirstRewards", method: Method::Post, request: Some("ArtMagazineGetFirstRewardsRequest"), response: "ArtMagazineGetFirstRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::GalleryGetFirstRewards), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/getThumbnailUrl", path: "/gallery/getThumbnailUrl", method: Method::Post, request: Some("ArtMagazineGetThumbnailUrlRequest"), response: "ArtMagazineGetThumbnailUrlResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::GalleryGetThumbnailUrl), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/saveDiyMagazineV1", path: "/gallery/saveDiyMagazineV1", method: Method::Post, request: Some("ArtMagazineSaveDiyMagazineV1Request"), response: "ArtMagazineSaveDiyMagazineV1Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::GallerySaveDiyMagazineV1), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/saveDiyMagazineV2", path: "/gallery/saveDiyMagazineV2", method: Method::Post, request: Some("ArtMagazineSaveDiyMagazineV2Request"), response: "ArtMagazineSaveDiyMagazineV2Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::GallerySaveDiyMagazineV2), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/thumbnail", path: "/gallery/thumbnail", method: Method::Get, request: None, response: "GalleryThumbnailImage", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server", handler: Some(Handler::GalleryThumbnail), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTime), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/homeTheme/change", path: "/homeTheme/change", method: Method::Post, request: Some("HomeThemeChangeRequest"), response: "HomeThemeChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::HomeThemeChange), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/invite/processInvite", path: "/invite/processInvite", method: Method::Post, request: Some("ProcessInviteRequest"), response: "ProcessInviteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::InviteProcess), auth: true, client_surface: true, client_types: false },
@@ -4752,6 +4773,109 @@ pub mod request {
                 pool_id: body.required_string(&["poolId"])?,
                 use_tkt: body.required_i64(&["useTkt"])?,
                 item_list: body.json(&["itemList"])?,
+            })
+        }
+    }
+
+    /// /gallery/changeMagazineSquad 的请求体（ArtMagazineChangeMagazineSquadRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ArtMagazineChangeMagazineSquadRequest {
+        pub squad: serde_json::Value,
+    }
+
+    impl ArtMagazineChangeMagazineSquadRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                squad: body.required_json(&["squad"])?,
+            })
+        }
+    }
+
+    /// /gallery/getCollectionRewards 的请求体（ArtMagazineGetCollectionRewardsRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ArtMagazineGetCollectionRewardsRequest {
+        pub set_id: String,
+        pub mission_id: String,
+    }
+
+    impl ArtMagazineGetCollectionRewardsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                set_id: body.required_string(&["setId"])?,
+                mission_id: body.required_string(&["missionId"])?,
+            })
+        }
+    }
+
+    /// /gallery/getFirstRewards 的请求体（ArtMagazineGetFirstRewardsRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ArtMagazineGetFirstRewardsRequest {
+    }
+
+    impl ArtMagazineGetFirstRewardsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /gallery/getThumbnailUrl 的请求体（ArtMagazineGetThumbnailUrlRequest；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ArtMagazineGetThumbnailUrlRequest {
+        pub id_list: serde_json::Value,
+    }
+
+    impl ArtMagazineGetThumbnailUrlRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.required_json(&["idList"])?,
+            })
+        }
+    }
+
+    /// /gallery/saveDiyMagazineV1 的请求体（ArtMagazineSaveDiyMagazineV1Request；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ArtMagazineSaveDiyMagazineV1Request {
+        pub magazine: serde_json::Value,
+        pub thumbnail: String,
+    }
+
+    impl ArtMagazineSaveDiyMagazineV1Request {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                magazine: body.required_json(&["magazine"])?,
+                thumbnail: body.required_string(&["thumbnail"])?,
+            })
+        }
+    }
+
+    /// /gallery/saveDiyMagazineV2 的请求体（ArtMagazineSaveDiyMagazineV2Request；body mode lenient）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ArtMagazineSaveDiyMagazineV2Request {
+        pub magazine: serde_json::Value,
+    }
+
+    impl ArtMagazineSaveDiyMagazineV2Request {
+        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                magazine: body.required_json(&["magazine"])?,
             })
         }
     }
@@ -9226,6 +9350,51 @@ pub mod response {
         ])
     }
 
+    /// /gallery/changeMagazineSquad 的响应体（成功状态 200）。
+    pub fn gallery_change_magazine_squad_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gallery/getCollectionRewards 的响应体（成功状态 200）。
+    pub fn gallery_get_collection_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("rewards", Part::Json(rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gallery/getFirstRewards 的响应体（成功状态 200）。
+    pub fn gallery_get_first_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("rewards", Part::Json(rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gallery/getThumbnailUrl 的响应体（成功状态 200）。
+    pub fn gallery_get_thumbnail_url_body(url: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("url", Part::Json(url)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gallery/saveDiyMagazineV1 的响应体（成功状态 200）。
+    pub fn gallery_save_diy_magazine_v1_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /gallery/saveDiyMagazineV2 的响应体（成功状态 200）。
+    pub fn gallery_save_diy_magazine_v2_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /homeTheme/change 的响应体（成功状态 200）。
     pub fn home_theme_change_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -10438,5 +10607,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 296;
+    pub const RESPONSE_COUNT: usize = 302;
 }
