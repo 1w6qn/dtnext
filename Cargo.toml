@@ -17,6 +17,8 @@ members = [
     "tools/apk-build",
     "tools/contract-gen",
     "tools/data-package",
+    "tools/il2cpp-bridge",
+    "tools/il2cpp-metadata",
     "tools/type-map-gen",
 ]
 
@@ -59,6 +61,12 @@ signature = "2"
 base64 = "0.22"
 hex = "0.4"
 rand = "0.8"
+
+[profile.dev.package.il2cpp-metadata]
+# 元数据/PE 解析是 CPU 密集的：debug 构建下 `find-fields`/`find-returns` 这种遍历
+# 几十万字段的命令会慢一个数量级。只给这个工具开优化，`cargo run -p il2cpp-metadata`
+# 不用加 `--release` 也够快；其它 crate 的 debug 构建不受影响。
+opt-level = 2
 
 [profile.release]
 lto = "thin"

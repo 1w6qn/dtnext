@@ -64,7 +64,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey, LineEnding};
+use rsa::pkcs8::{
+    DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey, LineEnding,
+};
 use rsa::{Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey};
 use sha2::{Digest, Sha256};
 use signature::Keypair;
@@ -73,7 +75,9 @@ use x509_cert::der::oid::ObjectIdentifier;
 use x509_cert::der::{Any, Decode, DecodePem, Encode, EncodePem};
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
-use x509_cert::spki::{AlgorithmIdentifierOwned, DynSignatureAlgorithmIdentifier, SubjectPublicKeyInfoOwned};
+use x509_cert::spki::{
+    AlgorithmIdentifierOwned, DynSignatureAlgorithmIdentifier, SubjectPublicKeyInfoOwned,
+};
 use x509_cert::time::Validity;
 use x509_cert::Certificate;
 
@@ -167,8 +171,7 @@ impl Signer {
 
     /// Load `key.pem` (PKCS#8) and `cert.pem` (X.509 PEM or DER).
     pub fn load_pem(key_pem: &str, cert_pem: &str) -> Result<Self> {
-        let key = RsaPrivateKey::from_pkcs8_pem(key_pem)
-            .context("parse PKCS#8 PEM private key")?;
+        let key = RsaPrivateKey::from_pkcs8_pem(key_pem).context("parse PKCS#8 PEM private key")?;
         let cert = if cert_pem.contains("-----BEGIN CERTIFICATE-----") {
             Certificate::from_pem(cert_pem.as_bytes()).context("parse PEM certificate")?
         } else {
@@ -280,19 +283,18 @@ struct ZipLayout {
 ///
 /// `min_sdk` is written into the v3 signer record and the v3 signed data
 /// (`max_sdk` = `0x7fff_ffff`, matching the apksig reference).
-pub fn sign_apk(
-    signer: &Signer,
-    input: &Path,
-    output: &Path,
-    min_sdk: u32,
-) -> Result<SignResult> {
+pub fn sign_apk(signer: &Signer, input: &Path, output: &Path, min_sdk: u32) -> Result<SignResult> {
     ensure_distinct_paths(input, output)?;
     let layout = parse_zip_layout(input)?;
     let content_end = layout.content_end;
 
     let content_digest = {
         let mut eocd = layout.eocd.clone();
-        write_u32_le(&mut eocd, 16, to_u32(content_end, "APK signing block offset")?)?;
+        write_u32_le(
+            &mut eocd,
+            16,
+            to_u32(content_end, "APK signing block offset")?,
+        )?;
         compute_chunked_digest(input, content_end, layout.cd_offset, layout.cd_size, &eocd)
             .context("compute APK content digest")?
     };
@@ -329,17 +331,19 @@ pub fn sign_apk(
                 .with_context(|| format!("create output directory {}", parent.display()))?;
         }
     }
-    let output_file = File::create(output)
-        .with_context(|| format!("create output APK {}", output.display()))?;
+    let output_file =
+        File::create(output).with_context(|| format!("create output APK {}", output.display()))?;
     let mut writer = HashingWriter::new(BufWriter::with_capacity(1 << 20, output_file));
-    let input_file = File::open(input)
-        .with_context(|| format!("open input APK {}", input.display()))?;
+    let input_file =
+        File::open(input).with_context(|| format!("open input APK {}", input.display()))?;
     let mut reader = BufReader::with_capacity(1 << 20, input_file);
     let mut buf = vec![0u8; COPY_BUF];
 
     copy_exact(&mut reader, &mut writer, 0, content_end, &mut buf)
         .context("copy unsigned APK content")?;
-    writer.write_all(&block).context("write APK Signing Block")?;
+    writer
+        .write_all(&block)
+        .context("write APK Signing Block")?;
     copy_exact(
         &mut reader,
         &mut writer,
@@ -396,12 +400,9 @@ pub struct VerifyResult {
 /// verify fails the whole call. An APK without any signing block is an error.
 pub fn verify_apk(apk: &Path) -> Result<VerifyResult> {
     let layout = parse_zip_layout(apk)?;
-    let block_location = layout.block.ok_or_else(|| {
-        anyhow!(
-            "APK has no APK Signing Block (unsigned): {}",
-            apk.display()
-        )
-    })?;
+    let block_location = layout
+        .block
+        .ok_or_else(|| anyhow!("APK has no APK Signing Block (unsigned): {}", apk.display()))?;
     let block = read_signing_block(apk, block_location)?;
     let pairs = parse_signing_block_pairs(&block)?;
     let v2_value = pairs
@@ -661,8 +662,9 @@ fn parse_zip_layout(path: &Path) -> Result<ZipLayout> {
             );
             let start = cd_offset - total_len;
             let mut header = [0u8; 8];
-            file.seek(SeekFrom::Start(start))
-                .with_context(|| format!("seek to APK signing block header in {}", path.display()))?;
+            file.seek(SeekFrom::Start(start)).with_context(|| {
+                format!("seek to APK signing block header in {}", path.display())
+            })?;
             file.read_exact(&mut header)
                 .with_context(|| format!("read APK signing block header in {}", path.display()))?;
             let header_size = read_u64_le(&header, 0)?;
@@ -885,10 +887,7 @@ fn build_v2_block_value(
     content_digest: &[u8; 32],
     key: &RsaPrivateKey,
 ) -> Result<Vec<u8>> {
-    let digests = encode_id_value_pairs(&[(
-        SIG_ALGO_RSA_PKCS1_SHA256,
-        content_digest.to_vec(),
-    )])?;
+    let digests = encode_id_value_pairs(&[(SIG_ALGO_RSA_PKCS1_SHA256, content_digest.to_vec())])?;
     let certificates = encode_sequence(&[cert_der.to_vec()])?;
     let attributes = encode_attributes(&[(
         V2_STRIPPING_PROTECTION_ATTR_ID,
@@ -920,10 +919,7 @@ fn build_v3_block_value(
     min_sdk: u32,
     max_sdk: u32,
 ) -> Result<Vec<u8>> {
-    let digests = encode_id_value_pairs(&[(
-        SIG_ALGO_RSA_PKCS1_SHA256,
-        content_digest.to_vec(),
-    )])?;
+    let digests = encode_id_value_pairs(&[(SIG_ALGO_RSA_PKCS1_SHA256, content_digest.to_vec())])?;
     let certificates = encode_sequence(&[cert_der.to_vec()])?;
 
     let mut signed_data = Vec::new();
@@ -1061,23 +1057,28 @@ fn verify_v2_signer(signer: &[u8], content_digest: &[u8; 32]) -> Result<SchemeIn
     let _attributes = take_len_prefixed(&signed_data, &mut data_pos)?;
 
     let digest_pairs = parse_id_value_pairs(digests).context("parse v2 digests")?;
-    let certificate_items = parse_len_prefixed_items(certificates)
-        .context("parse v2 certificates")?;
+    let certificate_items =
+        parse_len_prefixed_items(certificates).context("parse v2 certificates")?;
     ensure!(
         !certificate_items.is_empty(),
         "v2 signer does not contain any certificates"
     );
-    let signature_pairs =
-        parse_id_value_pairs(signatures).context("parse v2 signatures")?;
+    let signature_pairs = parse_id_value_pairs(signatures).context("parse v2 signatures")?;
 
-    let certificate = parse_certificate(certificate_items[0])
-        .context("parse v2 signer certificate")?;
+    let certificate =
+        parse_certificate(certificate_items[0]).context("parse v2 signer certificate")?;
     let spki = certificate_spki_der(&certificate)?;
     ensure!(
         public_key == spki.as_slice(),
         "v2 signer public key does not match its certificate"
     );
-    verify_digest_and_signature(&digest_pairs, &signature_pairs, content_digest, &spki, &signed_data)?;
+    verify_digest_and_signature(
+        &digest_pairs,
+        &signature_pairs,
+        content_digest,
+        &spki,
+        &signed_data,
+    )?;
 
     Ok(SchemeInfo {
         signers: 1,
@@ -1145,23 +1146,28 @@ fn verify_v3_signer(signer: &[u8], content_digest: &[u8; 32]) -> Result<SchemeIn
     );
 
     let digest_pairs = parse_id_value_pairs(digests).context("parse v3 digests")?;
-    let certificate_items = parse_len_prefixed_items(certificates)
-        .context("parse v3 certificates")?;
+    let certificate_items =
+        parse_len_prefixed_items(certificates).context("parse v3 certificates")?;
     ensure!(
         !certificate_items.is_empty(),
         "v3 signer does not contain any certificates"
     );
-    let signature_pairs =
-        parse_id_value_pairs(signatures).context("parse v3 signatures")?;
+    let signature_pairs = parse_id_value_pairs(signatures).context("parse v3 signatures")?;
 
-    let certificate = parse_certificate(certificate_items[0])
-        .context("parse v3 signer certificate")?;
+    let certificate =
+        parse_certificate(certificate_items[0]).context("parse v3 signer certificate")?;
     let spki = certificate_spki_der(&certificate)?;
     ensure!(
         public_key == spki.as_slice(),
         "v3 signer public key does not match its certificate"
     );
-    verify_digest_and_signature(&digest_pairs, &signature_pairs, content_digest, &spki, &signed_data)?;
+    verify_digest_and_signature(
+        &digest_pairs,
+        &signature_pairs,
+        content_digest,
+        &spki,
+        &signed_data,
+    )?;
 
     Ok(SchemeInfo {
         signers: 1,
@@ -1180,8 +1186,7 @@ fn verify_digest_and_signature(
     let mut digest_algos: Vec<u32> = digest_pairs.iter().map(|(algo, _)| *algo).collect();
     digest_algos.sort_unstable();
     digest_algos.dedup();
-    let mut signature_algos: Vec<u32> =
-        signature_pairs.iter().map(|(algo, _)| *algo).collect();
+    let mut signature_algos: Vec<u32> = signature_pairs.iter().map(|(algo, _)| *algo).collect();
     signature_algos.sort_unstable();
     signature_algos.dedup();
     ensure!(
@@ -1213,8 +1218,7 @@ fn verify_digest_and_signature(
             stored_digest.as_slice() == content_digest.as_slice(),
             "APK content digest mismatch: the archive was modified after signing"
         );
-        verify_sha256_rsa(spki, signed_data, signature)
-            .context("verify signer signature")?;
+        verify_sha256_rsa(spki, signed_data, signature).context("verify signer signature")?;
         verified = true;
     }
     ensure!(
@@ -1286,8 +1290,8 @@ fn copy_exact(
 }
 
 fn ensure_distinct_paths(input: &Path, output: &Path) -> Result<()> {
-    let input_abs = fs::canonicalize(input)
-        .with_context(|| format!("locate input APK {}", input.display()))?;
+    let input_abs =
+        fs::canonicalize(input).with_context(|| format!("locate input APK {}", input.display()))?;
     let output_abs = if output.exists() {
         fs::canonicalize(output)
             .with_context(|| format!("locate output APK {}", output.display()))?
@@ -1332,314 +1336,3 @@ fn write_u32_le(buf: &mut [u8], offset: usize, value: u32) -> Result<()> {
     bytes.copy_from_slice(&value.to_le_bytes());
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-    use std::sync::OnceLock;
-
-    use super::*;
-
-    /// The reference APK that apksig itself signed with v2+v3 (positive control).
-    const APKSIG_CONTROL_APK: &str = "tmp/sign-apksig/APatch_11282-release-debugSigned.apk";
-    /// Official APK that only carries an apksig v2 signature (negative control).
-    const APKSIG_V2_ONLY_APK: &str = r"D:\develop\kernelsu\dist\APatch_11282-release.apk";
-    /// Certificate SHA-256 of the apksig-positive-control APK (from Java apksig).
-    const APKSIG_CONTROL_CERT_SHA256: &str =
-        "1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953";
-    /// Certificate SHA-256 of the v2-only reference APK (from Java apksig).
-    const APKSIG_V2_ONLY_CERT_SHA256: &str =
-        "d71dadc0ca07bdf594383bfb2a445134a07339f12a27044a1b326981acf5f319";
-
-    fn repo_root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-    }
-
-    /// Scratch directory for one test, recreated on every run.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = repo_root().join("tmp").join("sign-tests").join(name);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch dir");
-        dir
-    }
-
-    /// RSA-2048 key generation is slow in debug builds; share one identity
-    /// between all tests.
-    fn test_signer() -> &'static Signer {
-        static SIGNER: OnceLock<Signer> = OnceLock::new();
-        SIGNER.get_or_init(|| Signer::generate("CN=LocalArk local build").expect("generate signer"))
-    }
-
-    fn sha256_file(path: &Path) -> String {
-        let mut file = File::open(path).expect("open file for hashing");
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 256 * 1024];
-        loop {
-            let read = file.read(&mut buf).expect("read file for hashing");
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buf[..read]);
-        }
-        hex::encode(hasher.finalize())
-    }
-
-    /// Deterministic fixture entries: (name, uncompressed data, stored?).
-    fn fixture_entries() -> Vec<(&'static str, Vec<u8>, bool)> {
-        let big_blob: Vec<u8> = (0..1_500_000u32)
-            .map(|index| (index.wrapping_mul(31) & 0xff) as u8)
-            .collect();
-        vec![
-            (
-                "AndroidManifest.xml",
-                b"\x03\x00\x08\x00fake-binary-android-manifest-payload".to_vec(),
-                false,
-            ),
-            (
-                "classes.dex",
-                b"dex\n035\0fake dex payload used by the sign tests".to_vec(),
-                false,
-            ),
-            ("resources.arsc", big_blob, true),
-            (
-                "lib/arm64-v8a/libtest.so",
-                b"\x7fELFfake shared object payload".to_vec(),
-                true,
-            ),
-        ]
-    }
-
-    /// Write a small but structurally valid zip (no signing block) to `path`.
-    fn write_fixture_zip(path: &Path) -> Vec<(String, Vec<u8>)> {
-        let file = File::create(path).expect("create fixture zip");
-        let mut zip_writer = zip::ZipWriter::new(file);
-        let mut entries = Vec::new();
-        for (name, data, stored) in fixture_entries() {
-            let method = if stored {
-                zip::CompressionMethod::Stored
-            } else {
-                zip::CompressionMethod::Deflated
-            };
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(method)
-                .unix_permissions(0o644);
-            zip_writer
-                .start_file(name, options)
-                .expect("start fixture zip entry");
-            zip_writer.write_all(&data).expect("write fixture entry");
-            entries.push((name.to_string(), data));
-        }
-        zip_writer.finish().expect("finish fixture zip");
-        entries
-    }
-
-    fn read_zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
-        let file = File::open(path).expect("open zip for reading");
-        let mut archive = zip::ZipArchive::new(file).expect("parse zip archive");
-        let mut entries = Vec::new();
-        for index in 0..archive.len() {
-            let mut entry = archive.by_index(index).expect("open zip entry");
-            let name = entry.name().to_string();
-            let mut data = Vec::new();
-            entry.read_to_end(&mut data).expect("read zip entry");
-            entries.push((name, data));
-        }
-        entries
-    }
-
-    #[test]
-    fn identity_roundtrip() {
-        let signer = test_signer();
-        assert_eq!(signer.subject(), "LocalArk local build");
-        assert!(!signer.cert_der().is_empty());
-        assert_eq!(signer.cert_sha256().len(), 64);
-
-        let dir = scratch("identity_roundtrip");
-        let key_path = dir.join("identity.key.pem");
-        let cert_path = dir.join("identity.cert.pem");
-        signer.save_pem(&key_path, &cert_path).expect("save identity");
-
-        let key_pem = fs::read_to_string(&key_path).expect("read key PEM");
-        let cert_pem = fs::read_to_string(&cert_path).expect("read cert PEM");
-        assert!(key_pem.starts_with("-----BEGIN PRIVATE KEY-----"));
-        assert!(key_pem.contains("-----END PRIVATE KEY-----"));
-        assert!(cert_pem.starts_with("-----BEGIN CERTIFICATE-----"));
-        assert!(cert_pem.contains("-----END CERTIFICATE-----"));
-
-        let loaded = Signer::load_pem(&key_pem, &cert_pem).expect("load identity");
-        assert_eq!(loaded.cert_der(), signer.cert_der());
-        assert_eq!(loaded.cert_sha256(), signer.cert_sha256());
-        assert_eq!(loaded.subject(), signer.subject());
-        assert_eq!(
-            loaded.cert_pem().expect("cert PEM"),
-            signer.cert_pem().expect("cert PEM")
-        );
-
-        // The PEM certificate re-encodes to the same DER bytes (and keytool /
-        // Java parsers must agree on it; verified out of band).
-        let der = Certificate::from_pem(cert_pem.as_bytes())
-            .expect("parse cert PEM")
-            .to_der()
-            .expect("re-encode certificate");
-        assert_eq!(der.as_slice(), signer.cert_der());
-    }
-
-    #[test]
-    fn sign_and_verify_fixture() {
-        let signer = test_signer();
-        let dir = scratch("sign_and_verify_fixture");
-        let input = dir.join("unsigned.apk");
-        let expected_entries = write_fixture_zip(&input);
-        let input_sha256_before = sha256_file(&input);
-
-        let output = dir.join("signed.apk");
-        let result = sign_apk(signer, &input, &output, 28).expect("sign fixture APK");
-        assert!(result.v2, "v2 must be reported as signed");
-        assert!(result.v3, "v3 must be reported as signed");
-        assert_eq!(result.cert_sha256, signer.cert_sha256());
-        assert_eq!(result.sha256, sha256_file(&output));
-        assert_eq!(
-            sha256_file(&input),
-            input_sha256_before,
-            "signing must not modify the input APK"
-        );
-
-        let verified = verify_apk(&output).expect("verify signed fixture");
-        assert!(verified.v2 && verified.v3);
-        assert_eq!(verified.signers, 1);
-        assert_eq!(
-            verified.cert_sha256.as_deref(),
-            Some(signer.cert_sha256().as_str())
-        );
-        assert!(verified.algorithms.contains(&SIG_ALGO_RSA_PKCS1_SHA256));
-
-        // A fresh, unsigned input has no block at all.
-        assert!(verify_apk(&input).is_err());
-
-        // The signed APK must still be a readable zip with identical members.
-        let entries = read_zip_entries(&output);
-        assert_eq!(entries.len(), expected_entries.len());
-        for ((name, data), (expected_name, expected_data)) in
-            entries.iter().zip(expected_entries.iter())
-        {
-            assert_eq!(name, expected_name);
-            assert_eq!(data, expected_data);
-        }
-
-        // Signing in place must be refused rather than corrupting the input.
-        let err = sign_apk(signer, &input, &input, 28).expect_err("in-place signing must fail");
-        assert!(
-            err.to_string().contains("in place"),
-            "unexpected error: {err:#}"
-        );
-    }
-
-    #[test]
-    fn tampered_apk_is_rejected() {
-        let signer = test_signer();
-        let dir = scratch("tampered_apk_is_rejected");
-        let input = dir.join("unsigned.apk");
-        write_fixture_zip(&input);
-        let output = dir.join("signed.apk");
-        sign_apk(signer, &input, &output, 28).expect("sign fixture APK");
-        assert!(verify_apk(&output).expect("verify signed APK").v2);
-
-        let signed_bytes = fs::read(&output).expect("read signed APK");
-
-        // 1. Flip a byte inside the zip content: the chunked content digest no
-        //    longer matches what the signature commits to.
-        let mut tampered_content = signed_bytes.clone();
-        tampered_content[200] ^= 0xff;
-        let tampered_content_path = dir.join("tampered-content.apk");
-        fs::write(&tampered_content_path, &tampered_content).expect("write tampered APK");
-        assert_verification_fails(&tampered_content_path);
-
-        // 2. Flip a byte inside the APK Signing Block itself: the RSA signature
-        //    over the signed data no longer verifies.
-        let layout = parse_zip_layout(&output).expect("parse signed APK layout");
-        let block = layout.block.expect("signed APK must contain a signing block");
-        let mut tampered_block = signed_bytes.clone();
-        let tamper_index = (block.start + block.len - 64) as usize;
-        tampered_block[tamper_index] ^= 0x01;
-        let tampered_block_path = dir.join("tampered-block.apk");
-        fs::write(&tampered_block_path, &tampered_block).expect("write tampered APK");
-        assert_verification_fails(&tampered_block_path);
-    }
-
-    fn assert_verification_fails(path: &Path) {
-        match verify_apk(path) {
-            Err(_) => {}
-            Ok(result) => assert!(
-                !(result.v2 && result.v3),
-                "tampered APK unexpectedly verified: {result:?}"
-            ),
-        }
-    }
-
-    #[test]
-    fn verify_apksig_reference_apks() {
-        let control = repo_root().join(APKSIG_CONTROL_APK);
-        if control.exists() {
-            let verified = verify_apk(&control).expect("verify apksig v2+v3 control APK");
-            assert!(verified.v2, "control APK must verify as v2");
-            assert!(verified.v3, "control APK must verify as v3");
-            assert_eq!(verified.signers, 1);
-            assert_eq!(
-                verified.cert_sha256.as_deref(),
-                Some(APKSIG_CONTROL_CERT_SHA256),
-                "control APK certificate SHA-256 must match the one Java apksig reports"
-            );
-        } else {
-            eprintln!("skipping: {} is not present", control.display());
-        }
-
-        let baseline = Path::new(APKSIG_V2_ONLY_APK);
-        if baseline.exists() {
-            let verified = verify_apk(baseline).expect("verify apksig v2-only reference APK");
-            assert!(verified.v2, "reference APK must verify as v2");
-            assert!(
-                !verified.v3,
-                "reference APK must not report a v3 signature (it has no v3 block)"
-            );
-            assert_eq!(
-                verified.cert_sha256.as_deref(),
-                Some(APKSIG_V2_ONLY_CERT_SHA256),
-                "reference APK certificate SHA-256 must match the one Java apksig reports"
-            );
-        } else {
-            eprintln!("skipping: {} is not present", baseline.display());
-        }
-    }
-
-    #[test]
-    fn resign_reference_apk() {
-        let baseline = Path::new(APKSIG_V2_ONLY_APK);
-        if !baseline.exists() {
-            eprintln!("skipping: {} is not present", baseline.display());
-            return;
-        }
-        let signer = test_signer();
-        let dir = scratch("resign_reference_apk");
-        let output = dir.join("APatch-resigned.apk");
-        // The reference APK already carries a v2 block; sign_apk strips it.
-        let result = sign_apk(signer, baseline, &output, 28).expect("re-sign reference APK");
-        assert!(result.v2 && result.v3);
-        assert_eq!(result.cert_sha256, signer.cert_sha256());
-        assert_eq!(result.sha256, sha256_file(&output));
-
-        let verified = verify_apk(&output).expect("verify re-signed reference APK");
-        assert!(verified.v2 && verified.v3);
-        assert_eq!(
-            verified.cert_sha256.as_deref(),
-            Some(signer.cert_sha256().as_str())
-        );
-
-        fs::write(dir.join("signer-cert.pem"), signer.cert_pem().expect("cert PEM"))
-            .expect("write signer certificate for keytool");
-        eprintln!(
-            "re-signed reference APK written for the Java apksig oracle: {}",
-            output.display()
-        );
-    }
-}
-

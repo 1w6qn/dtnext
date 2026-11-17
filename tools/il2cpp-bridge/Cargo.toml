@@ -1,0 +1,27 @@
+[package]
+name = "il2cpp-bridge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Windows / Android 进程内 IL2CPP 桥：字段、方法、Lua 插件与本地 JSON-RPC"
+default-run = "il2cpp-bridge"
+
+[lib]
+name = "il2cpp_bridge"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "il2cpp-bridge"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }

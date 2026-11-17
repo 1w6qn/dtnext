@@ -1,0 +1,15 @@
+{
+  "stage_name": "main_01-07",
+  "minimum_required": "v4.0",
+  "doc": {
+    "title": "MAA 导入演示（不执行战斗操作）",
+    "details": "仅重置计时、等待一秒并打印日志；不会部署、撤退、变速或释放技能。请手动进入 1-7 后再开始。"
+  },
+  "opers": [],
+  "groups": [],
+  "actions": [
+    { "type": "ResetStopwatch" },
+    { "type": "Output", "elapsed_time": 1000, "doc": "导入与计时演示完成；未发送战斗命令。" },
+    { "type": "SkillDaemon" }
+  ]
+}

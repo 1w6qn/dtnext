@@ -1,0 +1,637 @@
+-- Structured, on-demand automation. Called by the native main-thread queue only.
+-- No screen capture, coordinate guessing, background scans or Update hook.
+local A={}
+local handlers={}
+local function fail(message) error(tostring(message),0) end
+local function get(value,key,default)
+  local ok,result=pcall(function() return value[key] end)
+  if ok and result~=nil then return result end
+  return default
+end
+local function alive(value)
+  if value==nil then return false end
+  local ok,result=pcall(function() return CS.UnityEngine.Object.op_Implicit(value) end)
+  if ok then return result==true end
+  return pcall(function() return value.name end)
+end
+local function array(value) return setmetatable(value or {},{__jsonArray=true}) end
+local function integer(value,minimum,maximum,label,default)
+  if value==nil then return default end
+  if type(value)~='number' or value~=math.floor(value) or value<minimum or value>maximum then
+    fail(label..' must be an integer in '..minimum..'..'..maximum)
+  end
+  return value
+end
+local function stringValue(value,label,maximum,optional)
+  if optional and value==nil then return nil end
+  if type(value)~='string' or #value>(maximum or 1024) or (not optional and value=='') then
+    fail(label..' must be bounded text')
+  end
+  return value
+end
+local function bool(value,label,default)
+  if value==nil then return default end
+  if type(value)~='boolean' then fail(label..' must be boolean') end
+  return value
+end
+local function fields(params,allowed)
+  if type(params)~='table' then fail('parameters must be an object') end
+  for key in pairs(params) do
+    if type(key)~='string' or not allowed[key] then fail('unknown parameter: '..tostring(key)) end
+  end
+end
+local function safeCall(label,fn,...)
+  local ok,result,reason=pcall(fn,...)
+  if not ok then fail(label..': '..tostring(result)) end
+  return result,reason
+end
+local function manager()
+  if not DTNEXT_MANAGER then fail('plugin manager is not ready') end
+  return DTNEXT_MANAGER
+end
+local function plugin(id,method)
+  local result=(DTNEXT_PLUGINS or {})[id]
+  if not result or (method and type(result[method])~='function') then fail(id..' is not available') end
+  return result
+end
+-- Copy model data, excluding runtime references. Limits also reject cycles.
+local function data(value,depth,budget,seen)
+  depth=depth or 0; budget=budget or {left=30000}; seen=seen or {}
+  budget.left=budget.left-1
+  if depth>24 or budget.left<0 then fail('structured result limit exceeded') end
+  local kind=type(value)
+  if kind=='nil' or kind=='boolean' then return value end
+  if kind=='string' then return #value<=65536 and value or value:sub(1,65536) end
+  if kind=='number' then return value==value and value~=math.huge and value~=-math.huge and value or nil end
+  if kind~='table' then return nil end
+  if seen[value] then fail('cyclic structured result') end
+  seen[value]=true
+  local output={}
+  local isArray=(getmetatable(value) or {}).__jsonArray or #value>0
+  if isArray then
+    setmetatable(output,{__jsonArray=true})
+    for i=1,#value do output[i]=data(value[i],depth+1,budget,seen) end
+  else
+    for key,item in pairs(value) do
+      if type(key)=='string' or type(key)=='number' then
+        local converted=data(item,depth+1,budget,seen)
+        if converted~=nil then output[tostring(key)]=converted end
+      end
+    end
+  end
+  seen[value]=nil
+  return output
+end
+local function managedAction(key,payload,id)
+  local mgr=manager()
+  local ok,message=safeCall('plugin action',mgr.Action,mgr,id or 'battle',key,payload)
+  if not ok then fail(message or mgr.message or 'plugin action failed') end
+  return {accepted=true,message=message or mgr.message}
+end
+local function snapshot()
+  local mgr=manager()
+  local result=safeCall('plugin snapshot',mgr.Snapshot,mgr)
+  if type(result)~='table' then fail('plugin snapshot is not available') end
+  return result
+end
+handlers.plugin_list=function(p)
+  fields(p,{})
+  local mgr=manager(); local result=snapshot(); result.runtime=array()
+  local names={}; for name in pairs(DTNEXT_PLUGINS or {}) do names[#names+1]=name end; table.sort(names)
+  for _,name in ipairs(names) do
+    local item=DTNEXT_PLUGINS[name]
+    result.runtime[#result.runtime+1]={id=name,enabled=get(item,'enabled')==true,
+      installed=get(item,'installed')==true,error=get(item,'error'),config=mgr:Get(name),
+      hasView=type(item.view)=='function',hasAction=type(item.action)=='function'}
+  end
+  result.hotkeySettings=mgr.hotkeySettings; result.uiSettings=mgr.uiSettings
+  return result
+end
+handlers.plugin_set_enabled=function(p)
+  fields(p,{id=true,enabled=true}); stringValue(p.id,'id',128); bool(p.enabled,'enabled')
+  if p.enabled==nil then fail('enabled is required') end
+  local mgr=manager(); local ok,reason=safeCall('set enabled',mgr.SetEnabled,mgr,p.id,p.enabled)
+  if not ok then fail(reason or mgr.message or 'configuration was not saved') end
+  return {id=p.id,config=mgr:Get(p.id),message=mgr.message}
+end
+handlers.plugin_set_option=function(p)
+  fields(p,{id=true,key=true,value=true}); stringValue(p.id,'id',128); stringValue(p.key,'key',128)
+  local kind=type(p.value)
+  if kind~='boolean' and kind~='number' and kind~='string' then fail('value must be a scalar configuration value') end
+  local mgr=manager(); local ok,reason=safeCall('set option',mgr.SetOption,mgr,p.id,p.key,p.value)
+  if not ok then fail(reason or mgr.message or 'configuration was not saved') end
+  return {id=p.id,key=p.key,config=mgr:Get(p.id),message=mgr.message}
+end
+handlers.plugin_reset=function(p)
+  fields(p,{id=true}); stringValue(p.id,'id',128)
+  local mgr=manager(); local ok,reason=safeCall('reset configuration',mgr.Reset,mgr,p.id)
+  if not ok then fail(reason or mgr.message or 'configuration was not saved') end
+  return {id=p.id,config=mgr:Get(p.id),message=mgr.message}
+end
+handlers.plugin_action=function(p)
+  fields(p,{id=true,key=true,payload=true}); stringValue(p.id,'id',128); stringValue(p.key,'key',128)
+  if p.id~='battle' and p.id~='stronghold-helper' then fail('unsupported plugin action catalog') end
+  return managedAction(p.key,p.payload,p.id)
+end
+handlers.hotkey_list=function(p)
+  fields(p,{})
+  local mgr=manager(); return {bindings=mgr:Get('hotkeys'),settings=mgr.hotkeySettings}
+end
+handlers.hotkey_set=function(p)
+  fields(p,{key=true,binding=true}); stringValue(p.key,'key',128); stringValue(p.binding,'binding',64)
+  return handlers.plugin_set_option({id='hotkeys',key=p.key,value=p.binding})
+end
+handlers.hotkey_reset=function(p)
+  fields(p,{key=true})
+  if p.key==nil then return handlers.plugin_reset({id='hotkeys'}) end
+  stringValue(p.key,'key',128)
+  for _,setting in ipairs(manager().hotkeySettings or {}) do
+    if setting.key==p.key then return handlers.hotkey_set({key=p.key,binding=setting.default}) end
+  end
+  fail('unknown hotkey action')
+end
+handlers.overlay_state=function(p)
+  fields(p,{})
+  local overlay=DTNEXT_OVERLAY
+  return {available=overlay~=nil,visible=overlay and overlay.visible==true or false,
+    built=overlay and alive(overlay.root) or false,page=overlay and overlay.selected,
+    importOpen=overlay and overlay.importOpen==true or false,error=overlay and overlay.error}
+end
+handlers.overlay_set=function(p)
+  fields(p,{visible=true,page=true}); bool(p.visible,'visible')
+  local overlay=DTNEXT_OVERLAY
+  if not overlay or type(overlay.SetVisible)~='function' then fail('overlay is not available') end
+  if p.page~=nil then
+    stringValue(p.page,'page',128)
+    local allowed=p.page=='hotkeys' or p.page=='ui' or p.page=='logs'
+    for _,entry in ipairs(manager().catalog or {}) do if entry.id==p.page then allowed=true end end
+    if not allowed then fail('unknown overlay page') end
+    safeCall('select overlay page',overlay.Select,overlay,p.page)
+  end
+  if p.visible~=nil then safeCall('set overlay visibility',overlay.SetVisible,overlay,p.visible) end
+  return handlers.overlay_state({})
+end
+handlers.battle_state=function(p)
+  fields(p,{})
+  local B=DTNEXT_BATTLE
+  if not B or type(B.context)~='function' then return {available=false,reason='battle module is not ready'} end
+  local controller,ui=safeCall('battle context',B.context)
+  if not controller then return {available=false,inBattle=false} end
+  local time,frame
+  if type(B.time)=='function' then time,frame=safeCall('battle clock',B.time,controller) end
+  local tools=(DTNEXT_PLUGINS or {})['battle-tools']
+  return {available=true,inBattle=true,playing=get(controller,'isPlaying'),finished=get(controller,'isFinished'),
+    paused=get(ui,'isPaused'),time=time,frame=frame,timeScale=get(controller,'timeScale'),
+    speedLevel=B.enum and B.enum(get(controller,'speedLevel')) or tonumber(get(controller,'speedLevel')),
+    mode=tools and tools.mode}
+end
+handlers.battle_action=function(p)
+  fields(p,{action=true}); stringValue(p.action,'action',64)
+  local allowed={normal=true,single=true,double=true,hold=true,release=true,step=true,speed3=true,speed16=true,['speed-reset']=true}
+  if not allowed[p.action] then fail('unknown battle action') end
+  local item=plugin('battle-tools','action')
+  if not item.enabled then fail('battle tools are disabled') end
+  local B=DTNEXT_BATTLE; local controller=B and B.context and B.context()
+  if not controller or not alive(controller) then fail('no active battle') end
+  if (p.action=='speed3' and get(item.options,'allow3x')~=true) or (p.action=='speed16' and get(item.options,'allow16x')~=true) then fail('requested custom speed is not enabled') end
+  safeCall('battle action',item.action,item,p.action)
+  return {accepted=true,action=p.action,state=handlers.battle_state({})}
+end
+handlers.maa_state=function(p) fields(p,{}); local item=plugin('battle-copilot','view'); return safeCall('MAA state',item.view,item) end
+handlers.maa_import=function(p)
+  fields(p,{text=true}); stringValue(p.text,'text',512*1024)
+  if p.text:match('^%s*$') then fail('job code is empty') end
+  return managedAction('maaImportText',p.text)
+end
+handlers.maa_action=function(p)
+  fields(p,{action=true}); local actions={start='maaStart',auto_start='maaAutoStart',pause='maaPause',resume='maaResume',stop='maaStop',clear='maaClear'}
+  if not actions[p.action] then fail('unknown MAA action') end
+  return managedAction(actions[p.action])
+end
+handlers.stronghold_state=function(p) fields(p,{}); local item=plugin('stronghold-helper','view'); return safeCall('stronghold state',item.view,item) end
+handlers.rng_state=function(p) fields(p,{}); local item=plugin('battle-rng','view'); return safeCall('RNG state',item.view,item) end
+handlers.rng_action=function(p)
+  fields(p,{action=true}); local actions={checkpoint='rngCheckpoint',restore='rngRestore',advance='rngAdvance',copy='rngCopy',paste='rngPaste',reseed='rngReseed'}
+  if not actions[p.action] then fail('unknown RNG action') end
+  return managedAction(actions[p.action])
+end
+local function recruitContext()
+  local source=DTNEXT_RECRUIT_SOURCE
+  if not source or type(source.context)~='function' then fail('recruitment source is not available') end
+  return safeCall('recruitment context',source.context,source)
+end
+handlers.recruit_state=function(p)
+  fields(p,{})
+  local context,reason=recruitContext(); local item=(DTNEXT_PLUGINS or {})['recruit-helper']
+  return {available=context~=nil,reason=reason,enabled=item and item.enabled==true or false,
+    tagIds=context and array(context.tagIds),selectedTagIds=context and array(context.selectedTagIds),
+    durationSeconds=context and context.durationSeconds,slotId=context and context.slotId,
+    unsupportedReason=context and context.unsupportedReason,result=item and item.result,error=item and item.error}
+end
+handlers.recruit_calculate=function(p)
+  fields(p,{tagIds=true,selectedTagIds=true,durationSeconds=true})
+  local source=DTNEXT_RECRUIT_SOURCE; local calculator=DTNEXT_RECRUIT_CALCULATOR
+  if not source or type(source.load)~='function' or not calculator or type(calculator.calculate)~='function' then fail('recruitment calculator is not available') end
+  local context,reason
+  if p.tagIds~=nil or p.durationSeconds~=nil then
+    if type(p.tagIds)~='table' then fail('tagIds must be an array') end
+    integer(p.durationSeconds,0,86400,'durationSeconds'); if p.durationSeconds==nil then fail('durationSeconds is required with tagIds') end
+    context={tagIds=p.tagIds,selectedTagIds=p.selectedTagIds or {},durationSeconds=p.durationSeconds}
+  else
+    context,reason=recruitContext(); if not context then fail(reason or 'recruitment screen is not open') end
+    if context.unsupportedReason then fail(context.unsupportedReason) end
+    if p.selectedTagIds~=nil then context={tagIds=context.tagIds,selectedTagIds=p.selectedTagIds,durationSeconds=context.durationSeconds} end
+  end
+  if context.unsupportedReason then fail(context.unsupportedReason) end
+  local pool,poolError=safeCall('recruitment data',source.load,source)
+  if not pool then fail(poolError or 'recruitment pool is not ready') end
+  return safeCall('recruitment calculation',calculator.calculate,pool,context)
+end
+handlers.game_state=function(p)
+  fields(p,{})
+  local result={battle=handlers.battle_state({}),overlay=handlers.overlay_state({}),pluginsReady=DTNEXT_MANAGER~=nil}
+  local ok,scene=pcall(function() return CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene() end)
+  if ok and scene then result.scene={name=get(scene,'name'),buildIndex=get(scene,'buildIndex'),isLoaded=get(scene,'isLoaded')} end
+  local okTime,time=pcall(function() return CS.UnityEngine.Time.realtimeSinceStartup end)
+  if okTime then result.realtime=time end
+  local service=(DTNEXT_PLUGINS or {})['local-service']
+  if service and type(service.state)=='function' then result.localService=service:state() end
+  return result
+end
+
+-- UI is queried through native Transform/component state, never rendered pixels.
+local uiFields={selector=true,path=true,name=true,text=true,exact=true,include_inactive=true,limit=true,max_nodes=true,max_depth=true,root=true}
+local function options(p,extra)
+  local allowed={}; for key in pairs(uiFields) do allowed[key]=true end; for key in pairs(extra or {}) do allowed[key]=true end
+  fields(p,allowed)
+  local selector=p.selector or {path=p.path,name=p.name,text=p.text,exact=p.exact}
+  fields(selector,{path=true,name=true,text=true,exact=true})
+  for _,key in ipairs({'path','name','text'}) do if selector[key]~=nil then stringValue(selector[key],key,4096) end end
+  bool(selector.exact,'exact',true)
+  return {selector=selector,includeInactive=bool(p.include_inactive,'include_inactive',false),
+    limit=integer(p.limit,1,200,'limit',100),maxNodes=integer(p.max_nodes,1,5000,'max_nodes',1500),
+    maxDepth=integer(p.max_depth,0,24,'max_depth',24),root=stringValue(p.root,'root',4096,true)}
+end
+local function pathOf(transform)
+  local parts,seen={},{}
+  for _=1,64 do
+    if not transform then return table.concat(parts,'/') end
+    if seen[transform] then return nil end; seen[transform]=true
+    local name=get(transform,'name',get(get(transform,'gameObject'),'name'))
+    if type(name)~='string' then return nil end
+    table.insert(parts,1,name); transform=get(transform,'parent')
+  end
+  return nil
+end
+local function uiKind(name)
+  local ok,value=pcall(function()
+    if name=='TMP_Text' then return CS.TMPro.TMP_Text end
+    return CS.UnityEngine.UI[name]
+  end)
+  return ok and value or nil
+end
+local function component(go,kind)
+  if not kind then return nil end
+  local ok,value=pcall(function() return go:GetComponent(typeof(kind)) end)
+  return ok and alive(value) and value or nil
+end
+local function textOf(go)
+  for _,kind in ipairs({'Text','TMP_Text','InputField'}) do
+    local value=component(go,uiKind(kind)); local text=value and get(value,'text')
+    if type(text)=='string' then return text end
+  end
+end
+local function sceneObject(go)
+  local scene=get(go,'scene')
+  if not scene then return false end
+  local ok,valid=pcall(function() return scene:IsValid() end)
+  return ok and valid==true and get(scene,'isLoaded',true)==true
+end
+local function matches(text,wanted,exact)
+  if wanted==nil then return true end
+  if type(text)~='string' then return false end
+  return exact~=false and text==wanted or exact==false and text:find(wanted,1,true)~=nil
+end
+-- Resolve explicit paths from scene roots, including the persistent UI scene.
+-- Unrelated Transform counts must not make a small addressed panel unwritable.
+local function rootInventory(opts,shared)
+  if shared.inventoryAttempted then return shared.inventory end
+  shared.inventoryAttempted=true
+  local U=CS.UnityEngine
+  local ok,inventory=pcall(function()
+    local S=U.SceneManagement.SceneManager
+    local sceneCount=tonumber(S.sceneCount)
+    if not sceneCount or sceneCount<0 or sceneCount>64 or sceneCount~=math.floor(sceneCount) then return nil end
+    local out={roots={},seen={},scenes={}}
+    local function addScene(scene)
+      if not scene then return end
+      local valid=scene:IsValid()
+      if not valid or scene.isLoaded~=true then return end
+      local key=tostring(get(scene,'handle',scene.name))
+      if out.scenes[key] then return end; out.scenes[key]=true
+      local roots=scene:GetRootGameObjects(); local n=tonumber(roots.Length)
+      if not n or n<0 or n>5000 then fail('scene root enumeration exceeds the node budget') end
+      for index=0,n-1 do
+        local go=roots[index]; local transform=get(go,'transform')
+        if alive(go) and alive(transform) and not out.seen[transform] then
+          out.seen[transform]=true; out.roots[#out.roots+1]=transform
+          if #out.roots>5000 then fail('scene root enumeration exceeds the node budget') end
+        end
+      end
+    end
+    for index=0,sceneCount-1 do addScene(S.GetSceneAt(index)) end
+    local overlay=DTNEXT_OVERLAY
+    if overlay and alive(overlay.root) then addScene(get(overlay.root,'scene')) end
+    -- Canvas discovery is bounded and only needed once for this command/batch.
+    -- It finds DontDestroyOnLoad without enumerating every game Transform.
+    local canvases
+    if opts.includeInactive then canvases=U.Resources.FindObjectsOfTypeAll(typeof(U.Canvas))
+    else canvases=U.Object.FindObjectsOfType(typeof(U.Canvas)) end
+    local n=tonumber(canvases.Length)
+    if not n or n<0 or n>256 then return nil end
+    for index=0,n-1 do addScene(get(get(canvases[index],'gameObject'),'scene')) end
+    return out
+  end)
+  if ok then shared.inventory=inventory end
+  return shared.inventory
+end
+local function scopedScan(opts,onlyText,shared,inventory)
+  shared.seen=shared.seen or {}; shared.scanned=shared.scanned or 0
+  local result={nodes={},scanned=0,truncated=false,depthTruncated=false,scope='scene-roots'}
+  local function visit(transform)
+    if shared.seen[transform] then return true end
+    if shared.scanned>=opts.maxNodes then shared.truncated=true; return false end
+    shared.seen[transform]=true; shared.scanned=shared.scanned+1; return true
+  end
+  local function eachChild(transform,fn)
+    local count=tonumber(get(transform,'childCount'))
+    if not count or count<0 or count~=math.floor(count) then fail('native Transform children are unavailable') end
+    for index=0,count-1 do
+      local child=safeCall('read UI child',function() return transform:GetChild(index) end)
+      if alive(child) and not visit(child) then break end
+      if alive(child) then fn(child) end
+    end
+  end
+  local function resolve(path)
+    path=path:gsub('^/+',''):gsub('/+$','')
+    if path=='' or path:find('//',1,true) then fail('path must contain exact hierarchy segments') end
+    local segments={}; for part in path:gmatch('[^/]+') do segments[#segments+1]=part end
+    if #segments>64 then fail('path depth exceeds 64') end
+    local parents={}
+    for _,root in ipairs(inventory.roots) do
+      if not visit(root) then break end
+      if get(root,'name')==segments[1] then parents[#parents+1]=root end
+    end
+    for index=2,#segments do
+      local children={}
+      for _,parent in ipairs(parents) do
+        eachChild(parent,function(child) if get(child,'name')==segments[index] then children[#children+1]=child end end)
+      end
+      parents=children
+      if #parents==0 or shared.truncated then break end
+    end
+    return parents
+  end
+  local selector=opts.selector
+  local rootPath=opts.root and opts.root:gsub('^/+',''):gsub('/+$','')
+  local function emit(transform,depth)
+    local go=get(transform,'gameObject')
+    if not alive(go) then return end
+    local active=get(go,'activeInHierarchy')==true
+    if not opts.includeInactive and not active then return end
+    local path=pathOf(transform)
+    if not path or rootPath and path~=rootPath and path:sub(1,#rootPath+1)~=rootPath..'/' then return end
+    local text
+    if selector.text~=nil or onlyText then text=textOf(go) end
+    if matches(path,selector.path,true) and matches(get(go,'name'),selector.name,selector.exact)
+      and matches(text,selector.text,selector.exact) and (not onlyText or type(text)=='string' and text~='') then
+      result.nodes[#result.nodes+1]={go=go,transform=transform,path=path,text=text,depth=depth,active=active}
+    end
+  end
+  if selector.path~=nil then
+    local path=selector.path:gsub('^/+',''):gsub('/+$','')
+    for _,transform in ipairs(resolve(path)) do emit(transform,0) end
+  else
+    local roots=resolve(rootPath)
+    local pending={}
+    for index=#roots,1,-1 do pending[#pending+1]={transform=roots[index],depth=0} end
+    while #pending>0 and not shared.truncated do
+      local item=table.remove(pending)
+      if visit(item.transform) then
+        emit(item.transform,item.depth)
+        if item.depth<opts.maxDepth then
+          local children={}; eachChild(item.transform,function(child) children[#children+1]=child end)
+          for index=#children,1,-1 do pending[#pending+1]={transform=children[index],depth=item.depth+1} end
+        elseif tonumber(get(item.transform,'childCount',0))>0 then
+          result.depthTruncated=true; result.truncated=true
+        end
+      end
+    end
+  end
+  result.scanned=shared.scanned; result.truncated=result.truncated or shared.truncated==true
+  return result
+end
+local function scan(opts,onlyText,shared)
+  shared=shared or {}
+  if opts.root~=nil or opts.selector.path~=nil then
+    local inventory=rootInventory(opts,shared)
+    if inventory then return scopedScan(opts,onlyText,shared,inventory) end
+  end
+  local U=CS.UnityEngine
+  local all=safeCall('enumerate UI',function()
+    if opts.includeInactive then return U.Resources.FindObjectsOfTypeAll(typeof(U.Transform)) end
+    return U.Object.FindObjectsOfType(typeof(U.Transform))
+  end)
+  local length=tonumber(get(all,'Length'))
+  if not length or length<0 or length~=math.floor(length) then fail('UI enumeration did not return a native array') end
+  local result={nodes={},scanned=0,truncated=length>opts.maxNodes,depthTruncated=false}
+  local root=opts.root and opts.root:gsub('^/+',''):gsub('/+$','')
+  for index=0,math.min(length,opts.maxNodes)-1 do
+    result.scanned=result.scanned+1
+    local transform=get(all,index); local go=transform and get(transform,'gameObject')
+    if alive(transform) and alive(go) and (not opts.includeInactive or sceneObject(go)) then
+      local active=get(go,'activeInHierarchy')==true
+      if opts.includeInactive or active then
+        local path=pathOf(transform)
+        local inRoot=path and (not root or path==root or path:sub(1,#root+1)==root..'/')
+        if inRoot then
+          local relative=root and path:sub(#root+1):gsub('^/','') or path
+          local _,depth=relative:gsub('/',''); if root and relative~='' then depth=depth+1 end
+          if depth>opts.maxDepth then result.depthTruncated=true; result.truncated=true
+          else
+            local selector=opts.selector; local text
+            if selector.text~=nil or onlyText then text=textOf(go) end
+            if matches(path,selector.path,true) and matches(get(go,'name'),selector.name,selector.exact)
+              and matches(text,selector.text,selector.exact) and (not onlyText or type(text)=='string' and text~='') then
+              result.nodes[#result.nodes+1]={go=go,transform=transform,path=path,text=text,depth=depth,active=active}
+            end
+          end
+        end
+      end
+    end
+  end
+  return result
+end
+local function describe(node)
+  local result={path=node.path,name=get(node.go,'name'),activeInHierarchy=node.active,activeSelf=get(node.go,'activeSelf'),depth=node.depth}
+  local text=node.text or textOf(node.go)
+  if text then result.text=text:sub(1,4096); if #text>4096 then result.textTruncated=true end end
+  for _,kind in ipairs({'Button','Toggle','InputField','ScrollRect','Slider','Text','TMP_Text'}) do
+    local item=component(node.go,uiKind(kind))
+    if item then
+      result.type=result.type or kind
+      if get(item,'interactable')~=nil then result.interactable=get(item,'interactable')==true end
+      if kind=='InputField' then result.value=get(item,'text')
+      elseif kind=='Toggle' then result.value=get(item,'isOn')
+      elseif kind=='Slider' then result.value=get(item,'value')
+      elseif kind=='ScrollRect' then result.vertical=get(item,'verticalNormalizedPosition'); result.horizontal=get(item,'horizontalNormalizedPosition') end
+    end
+  end
+  result.type=result.type or 'Transform'
+  return result
+end
+local function scanResult(p,onlyText,key)
+  local opts=options(p); local found=scan(opts,onlyText); local rows=array()
+  for index=1,math.min(#found.nodes,opts.limit) do rows[#rows+1]=describe(found.nodes[index]) end
+  local out={count=#found.nodes,scanned=found.scanned,truncated=found.truncated or #found.nodes>opts.limit,depthTruncated=found.depthTruncated}
+  out[key]=rows; return out
+end
+handlers.ui_find=function(p) return scanResult(p,false,'matches') end
+handlers.ui_find_text=function(p)
+  local selector=p.selector or p
+  if selector.text==nil then fail('text selector is required') end
+  return scanResult(p,true,'matches')
+end
+handlers.ui_texts=function(p) return scanResult(p,true,'items') end
+handlers.ui_tree=function(p) return scanResult(p,false,'items') end
+local function target(p,extra,kinds)
+  local opts=options(p,extra); local selector=opts.selector
+  if selector.path==nil and selector.name==nil and selector.text==nil then fail('an explicit UI selector is required') end
+  local found=scan(opts,false)
+  if found.truncated then fail('UI scan was truncated; narrow root or increase bounded scan budget before writing') end
+  if #found.nodes~=1 then fail('UI selector must match exactly one object; matched '..#found.nodes) end
+  local node=found.nodes[1]; if not node.active then fail('UI target is inactive') end
+  local go=node.go
+  for _=1,25 do
+    for _,kind in ipairs(kinds) do
+      local item=component(go,uiKind(kind))
+      if item then
+        if get(item,'enabled',true)==false or get(item,'interactable',true)==false then fail('UI target is not interactable') end
+        local ok,value=pcall(function() return item:IsInteractable() end)
+        if ok and value==false then fail('UI target is blocked by its parent group') end
+        return item,kind,go,node
+      end
+    end
+    local parent=get(get(go,'transform'),'parent'); go=parent and get(parent,'gameObject')
+    if not go then break end
+  end
+  fail('UI target has no supported native control')
+end
+handlers.ui_click=function(p)
+  local item,kind,go,node=target(p,nil,{'Button','Toggle'})
+  safeCall('native UI click',function()
+    if kind=='Button' then item.onClick:Invoke() else item.isOn=not item.isOn end
+  end)
+  local result={clicked=true,type=kind,path=pathOf(go.transform),selectedPath=node.path}
+  if kind=='Toggle' then result.value=get(item,'isOn') end
+  return result
+end
+handlers.ui_set_text=function(p)
+  stringValue(p.value,'value',65536,true); if p.value==nil then fail('value is required') end
+  bool(p.submit,'submit',false)
+  local item,_,go=target(p,{value=true,submit=true},{'InputField'})
+  if get(item,'readOnly',false) then fail('input field is read-only') end
+  safeCall('set native UI text',function()
+    item.text=p.value
+    if p.submit then item.onEndEdit:Invoke(item.text); item:DeactivateInputField() end
+  end)
+  return {changed=true,path=pathOf(go.transform),value=get(item,'text'),submitted=p.submit==true}
+end
+handlers.ui_scroll=function(p)
+  local function position(value,label)
+    if value~=nil and (type(value)~='number' or value~=value or value<0 or value>1) then fail(label..' must be in 0..1') end
+  end
+  position(p.vertical,'vertical'); position(p.horizontal,'horizontal')
+  if p.vertical==nil and p.horizontal==nil then fail('vertical or horizontal is required') end
+  local item,_,go=target(p,{vertical=true,horizontal=true},{'ScrollRect'})
+  if p.vertical~=nil and get(item,'vertical')==false then fail('vertical scrolling is disabled') end
+  if p.horizontal~=nil and get(item,'horizontal')==false then fail('horizontal scrolling is disabled') end
+  safeCall('scroll native UI',function()
+    item:StopMovement()
+    if p.vertical~=nil then item.verticalNormalizedPosition=p.vertical end
+    if p.horizontal~=nil then item.horizontalNormalizedPosition=p.horizontal end
+  end)
+  return {scrolled=true,path=pathOf(go.transform),vertical=get(item,'verticalNormalizedPosition'),horizontal=get(item,'horizontalNormalizedPosition')}
+end
+handlers.ui_check=function(p)
+  fields(p,{items=true,max_nodes=true,max_depth=true,root=true})
+  if type(p.items)~='table' or #p.items<1 or #p.items>50 then fail('items must contain 1..50 checks') end
+  local count=0; for key in pairs(p.items) do count=count+1; if type(key)~='number' or key~=math.floor(key) or key<1 or key>#p.items then fail('items must be a dense array') end end
+  if count~=#p.items then fail('items must be a dense array') end
+  local out={pass=true,items=array()}
+  -- One bounded scene enumeration serves the whole batch.
+  local opts=options({include_inactive=true,max_nodes=p.max_nodes,max_depth=p.max_depth,root=p.root})
+  local shared={}; local allPaths=true
+  for _,check in ipairs(p.items) do
+    if type(check)~='table' or type(check.selector)~='table' or type(check.selector.path)~='string' then allPaths=false end
+  end
+  local pathBased=allPaths and rootInventory(opts,shared)~=nil
+  local found=not pathBased and scan(opts,false,shared) or nil
+  out.scanned=found and found.scanned or 0; out.truncated=found and found.truncated or false
+  for _,check in ipairs(p.items) do
+    fields(check,{selector=true,exists=true,active=true,text=true,text_contains=true,interactable=true,value=true})
+    if type(check.selector)~='table' then fail('each check requires a selector') end
+    local selector=options({selector=check.selector}).selector
+    if selector.path==nil and selector.name==nil and selector.text==nil then fail('each check requires an explicit selector') end
+    bool(check.exists,'exists'); bool(check.active,'active'); bool(check.interactable,'interactable')
+    stringValue(check.text,'text',4096,true); stringValue(check.text_contains,'text_contains',4096,true)
+    local nodes={}; local truncated=found and found.truncated
+    if pathBased then
+      local query=options({selector=selector,include_inactive=true,max_nodes=p.max_nodes,max_depth=p.max_depth,root=p.root})
+      local result=scan(query,false,shared); nodes=result.nodes; truncated=result.truncated
+      out.scanned=result.scanned; out.truncated=out.truncated or truncated
+    else
+      for _,node in ipairs(found.nodes) do
+        local text=(selector.text~=nil) and (node.text or textOf(node.go)) or nil
+        if matches(node.path,selector.path,true) and matches(get(node.go,'name'),selector.name,selector.exact) and matches(text,selector.text,selector.exact) then nodes[#nodes+1]=node end
+      end
+    end
+    local row={pass=true,count=#nodes,selector=selector}
+    local function reject(reason) row.pass=false; row.reason=reason end
+    if truncated then reject('scan_truncated')
+    elseif #nodes>1 then reject('ambiguous_selector')
+    elseif #nodes==0 then
+      if check.exists~=false then reject('not_found') end
+      if check.active~=nil or check.text~=nil or check.text_contains~=nil or check.interactable~=nil or check.value~=nil then reject('not_found') end
+    elseif check.exists==false then reject('still_exists')
+    else
+      row.actual=describe(nodes[1])
+      if check.active~=nil and row.actual.activeInHierarchy~=check.active then reject('active_mismatch')
+      elseif check.text~=nil and row.actual.text~=check.text then reject('text_mismatch')
+      elseif check.text_contains~=nil and (type(row.actual.text)~='string' or not row.actual.text:find(check.text_contains,1,true)) then reject('text_mismatch')
+      elseif check.interactable~=nil and row.actual.interactable~=check.interactable then reject('interactable_mismatch')
+      elseif check.value~=nil and row.actual.value~=check.value then reject('value_mismatch') end
+    end
+    if not row.pass then out.pass=false end
+    out.items[#out.items+1]=row
+  end
+  if out.truncated then
+    out.pass=false
+    for _,row in ipairs(out.items) do if row.pass then row.pass=false; row.reason='scan_truncated' end end
+  end
+  return out
+end
+handlers.capabilities=function(p) fields(p,{}); return {commands=array(A.commands),structured=true,screenshots=false} end
+A.commands={}; for name in pairs(handlers) do A.commands[#A.commands+1]=name end; table.sort(A.commands)
+function A.dispatch(command,params)
+  local handler=handlers[command]
+  if not handler then fail('unknown automation command: '..tostring(command)) end
+  local result=handler(params or {})
+  return data(result)
+end
+DTNEXT_AUTOMATION=A
+DTNEXT_AUTOMATION_CALL=function(command,params)
+  if not DTNEXT_BATTLE or type(DTNEXT_BATTLE.json)~='function' then fail('JSON encoder is not ready') end
+  return DTNEXT_BATTLE.json(A.dispatch(command,params))
+end
+return A

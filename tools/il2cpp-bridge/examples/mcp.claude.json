@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "doctorate-next": {
+      "command": "D:/develop/DoctorateNext/target/debug/il2cpp-bridge.exe",
+      "args": ["mcp"]
+    }
+  }
+}

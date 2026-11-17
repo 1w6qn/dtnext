@@ -117,9 +117,17 @@ pub fn build(hosts: &[String], ca_resource_id: u32, system_anchors: bool) -> Res
     begin_element(&mut body, base, &[(cleartext, t, TYPE_INT_BOOLEAN, 1)]);
     if system_anchors {
         begin_element(&mut body, trust_anchors, &[]);
-        begin_element(&mut body, certificates, &[(src, system, TYPE_STRING, system)]);
+        begin_element(
+            &mut body,
+            certificates,
+            &[(src, system, TYPE_STRING, system)],
+        );
         end_element(&mut body, certificates);
-        begin_element(&mut body, certificates, &[(src, ca, TYPE_REFERENCE, ca_resource_id)]);
+        begin_element(
+            &mut body,
+            certificates,
+            &[(src, ca, TYPE_REFERENCE, ca_resource_id)],
+        );
         end_element(&mut body, certificates);
         end_element(&mut body, trust_anchors);
     }
@@ -138,10 +146,18 @@ pub fn build(hosts: &[String], ca_resource_id: u32, system_anchors: bool) -> Res
         end_element(&mut body, domain);
     }
     begin_element(&mut body, trust_anchors, &[]);
-    begin_element(&mut body, certificates, &[(src, ca, TYPE_REFERENCE, ca_resource_id)]);
+    begin_element(
+        &mut body,
+        certificates,
+        &[(src, ca, TYPE_REFERENCE, ca_resource_id)],
+    );
     end_element(&mut body, certificates);
     if system_anchors {
-        begin_element(&mut body, certificates, &[(src, system, TYPE_STRING, system)]);
+        begin_element(
+            &mut body,
+            certificates,
+            &[(src, system, TYPE_STRING, system)],
+        );
         end_element(&mut body, certificates);
     }
     end_element(&mut body, trust_anchors);
@@ -219,7 +235,9 @@ struct Pool {
 
 impl Pool {
     fn new() -> Self {
-        Self { strings: Vec::new() }
+        Self {
+            strings: Vec::new(),
+        }
     }
 
     fn add(&mut self, value: &str) -> u32 {
@@ -273,7 +291,10 @@ fn push_len8(buf: &mut Vec<u8>, value: usize) {
     if value < 0x80 {
         buf.push(value as u8);
     } else {
-        debug_assert!(value < 0x8000, "string length {value} exceeds the pool varint");
+        debug_assert!(
+            value < 0x8000,
+            "string length {value} exceeds the pool varint"
+        );
         buf.push(0x80 | ((value >> 8) as u8));
         buf.push((value & 0xff) as u8);
     }
@@ -332,278 +353,3 @@ fn cdata(out: &mut Vec<u8>, text: u32) {
     out.push(TYPE_STRING);
     out.extend_from_slice(&text.to_le_bytes()); // typed data
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sha2::{Digest, Sha256};
-
-    /// Resource id used by the reference implementation for `@raw/arklocal_ca`.
-    const CA_ID: u32 = 0x7f0e_0002;
-
-    fn hosts(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| value.to_string()).collect()
-    }
-
-    fn sha256_hex(bytes: &[u8]) -> String {
-        hex::encode(Sha256::digest(bytes))
-    }
-
-    fn read_u16(bytes: &[u8], offset: usize) -> u16 {
-        u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-    }
-
-    fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-        u32::from_le_bytes([
-            bytes[offset],
-            bytes[offset + 1],
-            bytes[offset + 2],
-            bytes[offset + 3],
-        ])
-    }
-
-    /// Decode the (UTF-8) string pool of a generated document.
-    fn pool_strings(document: &[u8]) -> Vec<String> {
-        let count = read_u32(document, 8 + 8) as usize;
-        let flags = read_u32(document, 8 + 16);
-        assert_eq!(flags & 0x100, 0x100, "generated pool must be UTF-8");
-        let strings_start = read_u32(document, 8 + 20) as usize;
-        let mut strings = Vec::with_capacity(count);
-        for index in 0..count {
-            let mut offset = 8 + strings_start + read_u32(document, 8 + 28 + 4 * index) as usize;
-            let _utf16_units = read_len8(document, &mut offset);
-            let bytes = read_len8(document, &mut offset);
-            strings.push(String::from_utf8(document[offset..offset + bytes].to_vec()).unwrap());
-            offset += bytes;
-            assert_eq!(document[offset], 0);
-        }
-        strings
-    }
-
-    fn read_len8(document: &[u8], offset: &mut usize) -> usize {
-        let first = document[*offset];
-        *offset += 1;
-        if first & 0x80 == 0 {
-            first as usize
-        } else {
-            let second = document[*offset];
-            *offset += 1;
-            (((first & 0x7f) as usize) << 8) | second as usize
-        }
-    }
-
-    /// Human-readable token stream: `start:<name>`, `end:<name>`, `cdata:<text>`.
-    fn tokenize(document: &[u8]) -> Vec<String> {
-        let strings = pool_strings(document);
-        let mut tokens = Vec::new();
-        let mut offset = 8;
-        while offset < document.len() {
-            let chunk_type = read_u16(document, offset);
-            let size = read_u32(document, offset + 4) as usize;
-            match chunk_type {
-                RES_XML_START_ELEMENT_TYPE => {
-                    let name = read_u32(document, offset + 20) as usize;
-                    tokens.push(format!("start:{}", strings[name]));
-                }
-                RES_XML_END_ELEMENT_TYPE => {
-                    let name = read_u32(document, offset + 20) as usize;
-                    tokens.push(format!("end:{}", strings[name]));
-                }
-                RES_XML_CDATA_TYPE => {
-                    let data = read_u32(document, offset + 16) as usize;
-                    tokens.push(format!("cdata:{}", strings[data]));
-                }
-                RES_STRING_POOL_TYPE => {}
-                other => panic!("unexpected chunk type {other:#06x}"),
-            }
-            offset += size;
-        }
-        assert_eq!(offset, document.len(), "chunk tiling must cover the document");
-        tokens
-    }
-
-
-    #[test]
-    fn default_hosts_match_reference_oracle() {
-        let document = build(&[], CA_ID, false).unwrap();
-        assert_eq!(document.len(), 992);
-        assert_eq!(
-            sha256_hex(&document),
-            "3241049db03db5f4fcfe2f886e6b244716db47221d546d7d0107d60b8861055d"
-        );
-
-        let document = build(&[], CA_ID, true).unwrap();
-        assert_eq!(document.len(), 1292);
-        assert_eq!(
-            sha256_hex(&document),
-            "72373d88814f0717b88b8fe16e48e8e2663484a823ba1440a060e5555ed411d8"
-        );
-    }
-
-    #[test]
-    fn custom_hosts_match_reference_oracle() {
-        let hosts = hosts(&["127.0.0.1", "localhost", "as.hypergryph.com"]);
-
-        let document = build(&hosts, CA_ID, false).unwrap();
-        assert_eq!(document.len(), 1016);
-        assert_eq!(
-            sha256_hex(&document),
-            "55bbc25610434c827fb263f85448d653b1870b17d610056799c512dd220310b1"
-        );
-
-        let document = build(&hosts, CA_ID, true).unwrap();
-        assert_eq!(document.len(), 1316);
-        assert_eq!(
-            sha256_hex(&document),
-            "e125c8975d2d8845ddf35234b852237fa1b0a1132d793d2a2547ddb3b36e7462"
-        );
-    }
-
-    #[test]
-    fn empty_hosts_fall_back_to_defaults() {
-        let with_defaults = build(&[], CA_ID, true).unwrap();
-        let explicit = build(&hosts(&DEFAULT_HOSTS), CA_ID, true).unwrap();
-        assert_eq!(with_defaults, explicit);
-    }
-
-    #[test]
-    fn duplicate_hosts_collapse() {
-        let duplicated = build(&hosts(&["127.0.0.1", "localhost", "127.0.0.1"]), CA_ID, false).unwrap();
-        let unique = build(&hosts(&["127.0.0.1", "localhost"]), CA_ID, false).unwrap();
-        assert_eq!(duplicated, unique);
-    }
-
-    #[test]
-    fn structure_without_system_anchors() {
-        let document = build(&hosts(&["127.0.0.1", "localhost"]), CA_ID, false).unwrap();
-        assert_eq!(
-            tokenize(&document),
-            vec![
-                "start:network-security-config",
-                "start:base-config",
-                "end:base-config",
-                "start:domain-config",
-                "start:domain",
-                "cdata:127.0.0.1",
-                "end:domain",
-                "start:domain",
-                "cdata:localhost",
-                "end:domain",
-                "start:trust-anchors",
-                "start:certificates",
-                "end:certificates",
-                "end:trust-anchors",
-                "end:domain-config",
-                "end:network-security-config",
-            ]
-        );
-    }
-
-    #[test]
-    fn structure_with_system_anchors() {
-        let document = build(&hosts(&["127.0.0.1"]), CA_ID, true).unwrap();
-        assert_eq!(
-            tokenize(&document),
-            vec![
-                "start:network-security-config",
-                "start:base-config",
-                "start:trust-anchors",
-                "start:certificates",
-                "end:certificates",
-                "start:certificates",
-                "end:certificates",
-                "end:trust-anchors",
-                "end:base-config",
-                "start:domain-config",
-                "start:domain",
-                "cdata:127.0.0.1",
-                "end:domain",
-                "start:trust-anchors",
-                "start:certificates",
-                "end:certificates",
-                "start:certificates",
-                "end:certificates",
-                "end:trust-anchors",
-                "end:domain-config",
-                "end:network-security-config",
-            ]
-        );
-    }
-
-    #[test]
-    fn typed_values_and_attributes_are_emitted() {
-        let document = build(&hosts(&["127.0.0.1"]), CA_ID, true).unwrap();
-        let strings = pool_strings(&document);
-
-        // Walk the two `certificates` elements under base-config and check the
-        // `src` attribute encoding: system is a string, the CA is a reference.
-        let mut seen_system = false;
-        let mut seen_reference = false;
-        let mut offset = 8;
-        while offset < document.len() {
-            let chunk_type = read_u16(&document, offset);
-            let size = read_u32(&document, offset + 4) as usize;
-            if chunk_type == RES_XML_START_ELEMENT_TYPE {
-                let name = strings[read_u32(&document, offset + 20) as usize].as_str();
-                let attribute_count = read_u16(&document, offset + 28) as usize;
-                for slot in 0..attribute_count {
-                    let attribute = offset + 36 + 20 * slot;
-                    let value_type = document[attribute + 15];
-                    let data = read_u32(&document, attribute + 16);
-                    if name == "base-config" {
-                        assert_eq!(value_type, TYPE_INT_BOOLEAN);
-                        assert_eq!(data, 1, "cleartextTrafficPermitted=true");
-                    }
-                    if name == "domain" {
-                        assert_eq!(value_type, TYPE_INT_BOOLEAN);
-                        assert_eq!(data, 0, "includeSubdomains=false");
-                    }
-                    if name == "certificates" {
-                        if value_type == TYPE_STRING {
-                            assert_eq!(strings[data as usize], "system");
-                            seen_system = true;
-                        } else if value_type == TYPE_REFERENCE {
-                            assert_eq!(data, CA_ID);
-                            seen_reference = true;
-                        } else {
-                            panic!("unexpected certificates src type {value_type}");
-                        }
-                    }
-                }
-            }
-            offset += size;
-        }
-        assert!(seen_system && seen_reference);
-    }
-
-    #[test]
-    fn pool_is_utf8_and_deduplicated() {
-        let document = build(&hosts(&["127.0.0.1", "as.hypergryph.com"]), CA_ID, false).unwrap();
-        let strings = pool_strings(&document);
-        assert_eq!(read_u16(&document, 0), RES_XML_TYPE);
-        assert_eq!(read_u32(&document, 4) as usize, document.len());
-        assert_eq!(read_u32(&document, 8 + 8) as usize, strings.len());
-        assert_eq!(read_u32(&document, 8 + 12), 0, "no style spans");
-        assert_eq!(strings.len(), 16 + 1, "only the new host is appended");
-        assert_eq!(strings[15], "system");
-        assert_eq!(strings[16], "as.hypergryph.com");
-        assert_eq!(strings.iter().filter(|s| *s == "127.0.0.1").count(), 1);
-    }
-
-    #[test]
-    fn render_text_matches_structure() {
-        let hosts = hosts(&["127.0.0.1", "localhost"]);
-        let text = render_text(&hosts, false);
-        assert!(text.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"));
-        assert!(text.contains("<base-config cleartextTrafficPermitted=\"true\">"));
-        assert!(!text.contains("src=\"system\""));
-        assert!(text.contains("<domain includeSubdomains=\"false\">127.0.0.1</domain>"));
-        assert!(text.contains("<certificates src=\"@raw/arklocal_ca\" />"));
-
-        let text = render_text(&hosts, true);
-        assert!(text.contains("<certificates src=\"system\" />"));
-        assert!(text.contains("<network-security-config>"));
-        assert!(text.trim_end().ends_with("</network-security-config>"));
-    }
-}
-

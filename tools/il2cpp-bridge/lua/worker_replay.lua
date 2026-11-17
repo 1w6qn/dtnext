@@ -1,0 +1,359 @@
+-- Executed only by simulate-replay.py in its explicitly staged owned worker.
+-- Python supplies the bounded worker* bindings. No account/session data enters.
+-- Real LevelUtils/DB/team, original scene and AVG prefab, original Journal,
+-- deterministic ManualFrameTick, natural completion, official stats settings.
+local U=CS.UnityEngine
+assert(U.Application.isBatchMode,'not batch mode')
+assert(U.Application.productName=='DTWorker_','product isolation failed')
+assert(U.Application.persistentDataPath:gsub('\\','/'):match('/DTNextLab_/DTWorker_/?$'),'persistent isolation failed')
+assert(U.SystemInfo.graphicsDeviceType==U.Rendering.GraphicsDeviceType.Null,'graphics active')
+local dbOptions,luaOptions
+for _,row in ipairs({{'resource','Torappu.Resource.ResourceOptions'},
+ {'db','Torappu.DB.DBOptions'},{'lua','Torappu.Lua.LuaOptions'}}) do
+ local option=assert(U.Resources.Load('dtnext-worker/'..row[1]..'-options'),'missing '..row[1]..' options')
+ assert(option:GetType().FullName==row[2],'wrong option type')
+ if row[1]=='db' then dbOptions=option end
+ if row[1]=='lua' then luaOptions=option end
+end
+CS.Torappu.Resource.ResourceManagerEntry.SetImplementation()
+CS.Torappu.Resource.ResourceManager.InitIfNot()
+local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+local manager=typeof(CS.Torappu.Resource.ResourceManager):GetField('s_instance',flags):GetValue(nil)
+assert(manager~=nil and manager.inited,'resource manager did not initialize')
+local manifest=manager:GetType():GetField('<resManifest>k__BackingField',flags):GetValue(manager)
+assert(manifest~=nil,'resource manifest is null')
+local persistentRoot=CS.Torappu.RuntimePaths.PersistentRootPath():gsub('\\','/')
+assert(persistentRoot==U.Application.dataPath:gsub('\\','/')..'/PersistentData','native persistent root escaped owned worker data: '..persistentRoot)
+CS.Torappu.Resource.HotUpdateMgr.Init(false)
+assert(CS.Torappu.Config.DynamicConfig.instance:Load(),'dynamic config failed to load')
+workerPresentation.configure(workerPresentationProfile)
+local enabled=CS.Torappu.Config.DynamicConfig.instance.enableBattleLua
+assert(type(enabled)=='boolean','native battle Lua setting unavailable')
+local tableField=assert(dbOptions:GetType():GetField('tableAssets',flags),'DB tableAssets field missing')
+local originalTables=tableField:GetValue(dbOptions)
+assert(originalTables~=nil and originalTables.Length>0 and originalTables.Length<=128,'configured DB list invalid')
+local configuredDbCount=originalTables.Length
+local requestedOmissions,seenDbTypes,retainedDbTypes,omittedDbTypes,retainedDbTables={},{},{},{},{}
+for _,name in ipairs(workerOmitDbTypes) do
+ assert(not requestedOmissions[name],'duplicate requested DB omission: '..name)
+ requestedOmissions[name]=true
+end
+for i=0,originalTables.Length-1 do
+ local t=assert(originalTables[i],'null configured DB table')
+ local name=t:GetType().Name
+ assert(not seenDbTypes[name],'duplicate configured DB type: '..name)
+ seenDbTypes[name]=true
+ if requestedOmissions[name] then
+  omittedDbTypes[#omittedDbTypes+1]=name
+ else
+  retainedDbTypes[#retainedDbTypes+1]=name
+  retainedDbTables[#retainedDbTables+1]=t
+ end
+end
+for _,name in ipairs(workerOmitDbTypes) do
+ assert(seenDbTypes[name],'requested DB omission missing from native configuration: '..name)
+end
+assert(#retainedDbTables>0,'DB profile removed every table')
+if #workerOmitDbTypes>0 then
+ assert(workerDbProfile~='full','full DB profile cannot omit tables')
+ local selected=CS.System.Array.CreateInstance(originalTables:GetType():GetElementType(),#retainedDbTables)
+ for i=1,#retainedDbTables do selected:SetValue(retainedDbTables[i],i-1) end
+ tableField:SetValue(dbOptions,selected)
+end
+assert(CS.Torappu.DB.DBLoader.LoadTablesSync(true,false),'native synchronous DB loader failed')
+local tables=tableField:GetValue(dbOptions)
+assert(tables~=nil and tables.Length>0,'configured DB list is empty')
+assert(tables.Length==#retainedDbTypes,'DB loader changed selected table count')
+local ready,bypassed=0,{}
+for i=0,tables.Length-1 do
+ local t=assert(tables[i],'null DB table')
+ if t.inited then ready=ready+1 else
+  -- requireConfig is a struct, not a boolean. The native configuration can
+  -- explicitly bypass a table (currently FMOD); never silently allow others.
+  assert(t.requireConfig.bypass==true,'DB is not ready: '..t:GetType().FullName)
+  bypassed[#bypassed+1]=t:GetType().FullName
+ end
+end
+local characters=CS.Torappu.CharacterDB.instance
+local ids=characters.allCharacterIds
+assert(ids~=nil and ids.Count>0,'CharacterDB has no IDs')
+local keys=ids:GetEnumerator()
+assert(keys:MoveNext() and characters:ContainsKey(keys.Current),'CharacterDB cannot query its own key')
+
+
+local advancedJson=workerAdvancedJson
+local getter=typeof(CS.Torappu.AIRL.AIRLBattleLoader):GetMethod('get_plainTextConverter',flags)
+local converter=getter:Invoke(nil,flags,nil,nil,nil)
+local methods=typeof(CS.Torappu.DB.IConverter):GetMethods(flags)
+local deserialize
+for i=0,methods.Length-1 do
+ local m=methods[i]
+ if m.Name=='Deserialize' and m.IsGenericMethodDefinition and m:GetParameters().Length==1
+  and m:GetParameters()[0].ParameterType.FullName=='Torappu.DB.ConverterInput' then deserialize=m end
+end
+assert(deserialize,'native IConverter.Deserialize missing')
+local function decode(source,type)
+ local method=deserialize:MakeGenericMethod(type)
+ local args=CS.System.Array.CreateInstance(typeof(CS.System.Object),1)
+ local input=CS.Torappu.DB.ConverterInput();input.text=source;args:SetValue(input,0)
+ return method:Invoke(converter,flags,nil,args,nil)
+end
+local journalJson=workerJournalJson
+local journalType=typeof(CS.Torappu.Battle.BattleLogger):GetNestedType('Journal',flags)
+assert(journalType,'native Journal type missing')
+local journal=CS.Newtonsoft.Json.JsonConvert.DeserializeObject(journalJson,journalType)
+assert(journal~=nil and journal.squad.Count>0,'native Journal squad missing')
+local slots=decode(advancedJson,typeof(CS.Torappu.AdvancedCharacterInst):MakeArrayType())
+local level=CS.Torappu.Battle.LevelUtils.LoadLevel(workerLevelId)
+assert(level and level.levelId==workerLevelId,'official level load failed')
+local selectedOptionalRuneCount,appliedOptionalRuneCount=0,0
+local selectedRuneInput=CS.Torappu.RuneTable.PackedRuneInput()
+selectedRuneInput.runes=CS.System.Collections.Generic.List(CS.Torappu.RuneTable.PackedRuneData)()
+if journal.runeList and journal.runeList.Count>0 then
+ local selected=CS.System.Collections.Generic.List(typeof(CS.Torappu.LegacyInLevelRuneData))()
+ if level.runes then for i=0,level.runes.Length-1 do selected:Add(level.runes[i]) end end
+ for i=0,journal.runeList.Count-1 do
+  local key=journal.runeList[i]
+  local charm=CS.Torappu.CharmDB.instance:GetCharmDataById(key)
+  if charm then
+   assert(charm.runeData~=nil,'native charm definition has no rune data')
+   selectedRuneInput.runes:Add(charm.runeData)
+   appliedOptionalRuneCount=appliedOptionalRuneCount+1
+  else
+   assert(level.optionalRunes and level.optionalRunes:ContainsKey(key),'selected rune has no verified native charm or level definition: '..key)
+   local values=level.optionalRunes:get_Item(key)
+   assert(values~=nil and values.Count>0,'selected native optional rune has no definitions')
+   for j=0,values.Count-1 do selected:Add(values[j]);appliedOptionalRuneCount=appliedOptionalRuneCount+1 end
+  end
+  selectedOptionalRuneCount=selectedOptionalRuneCount+1
+ end
+ level.runes=selected:ToArray()
+end
+assert(slots.Length==journal.squad.Count and level~=nil,'snapshot/journal count differs')
+for i=0,slots.Length-1 do
+ local slot=slots:GetValue(i)
+ local inst=slot.inst
+ local original=journal.squad[i]
+ local query=CS.Torappu.CharQuery.FromSkinId(original.skinId)
+ assert(not query:IsEmpty() and not query.isToken,'SkinDB cannot resolve original operator skin')
+ assert((query.tmplId or '')==(original.tmplId or ''),'native template identity differs')
+ local data=assert(characters:GetValueOrDefault(query.charId),'mapped character missing')
+ assert(original.skillIndex>=-1 and original.skillIndex<data.skills.Length,'snapshot skill index invalid')
+ if original.skillIndex>=0 then
+  assert(data.skills[original.skillIndex].skillId==original.skillId,'snapshot skill differs from native DB')
+ else assert(original.skillId==nil or original.skillId=='','skill-less snapshot has a skill ID') end
+ inst.characterKey=query.charId
+ inst.playerInstId=original.charInstId
+ slot.inst=inst
+ slots:SetValue(slot,i)
+ assert(slots[i].inst.playerInstId==journal.squad[i].charInstId,'player instance ID was not restored')
+ assert(slots[i].inst.level>0 and (slots[i].skillIndex==-1 or slots[i].mainSkillLvl>0),'snapshot fields were dropped')
+end
+local side=CS.System.Enum.ToObject(typeof(CS.Torappu.PlayerSide),0)
+local difficultyType=typeof(CS.Torappu.LevelData):GetNestedType('Difficulty',flags)
+local difficulty=CS.System.Enum.ToObject(difficultyType,1)
+local nativeStages=CS.Torappu.StageDB.instance.instData.stages
+assert(nativeStages:ContainsKey(workerStageId),'recorded stage is absent from native StageDB')
+local nativeStage=nativeStages:get_Item(workerStageId)
+assert(nativeStage and nativeStage.levelId:lower()==workerLevelId:lower(),'native StageDB level differs from recorded level')
+difficulty=nativeStage.difficulty
+local team=CS.Torappu.Battle.BattleDataConverter.ConvertToBattlePlayerData(slots,level,difficulty,nil,false,side,true,false)
+assert(team~=nil and team.characters~=nil,'native team conversion returned null')
+assert(team.characters.Length==slots.Length,'native team character count differs')
+for i=0,slots.Length-1 do
+ local unit=team.characters[i]
+ assert(unit.level==slots[i].inst.level,'native level differs from snapshot')
+ assert(unit.evolvePhase==slots[i].inst.phase,'native phase differs from snapshot')
+ assert(unit.potentialRank==slots[i].inst.potentialRank,'native potential differs from snapshot')
+ assert(unit.favorBattlePhase==slots[i].inst.favorBattlePhase,'native favor differs from snapshot')
+ assert(unit.id==slots[i].inst.characterKey,'native character identity differs')
+ assert(unit.uniqueId==2147483648+journal.squad[i].charInstId,'native replay instance ID mapping differs')
+ if slots[i].skillIndex>=0 then
+  assert(unit.mainSkill~=nil and unit.mainSkill.level==slots[i].mainSkillLvl,'native effective skill level differs')
+ else assert(unit.mainSkill==nil or not unit.mainSkill.isValid,'skill-less snapshot acquired a valid skill') end
+end
+
+local playerList=CS.System.Collections.Generic.List(CS.Torappu.Battle.BattlePlayerData)()
+playerList:Add(team)
+assert(playerList.Count==1)
+local battleInOut=CS.Torappu.Battle.BattleInOut.instance
+local input=battleInOut.input
+local mode=CS.Torappu.Battle.GameModeMeta.DEFAULT
+mode.isDeterministic=true
+mode.allowManualTick=true
+input.battleId='owned-offline-worker'
+input.levelData=level
+input.playerDataList=playerList
+input.isAutoBattle=true
+input.autoBattleJournal=journal
+input.difficulty=difficulty
+input.diffGroup=nativeStage.diffGroup
+if selectedRuneInput.runes.Count>0 then
+ input.runeInput=selectedRuneInput
+ local charmMeta=CS.Torappu.Battle.BattleCharmMeta()
+ charmMeta.charmList=journal.runeList
+ input.charmMeta=charmMeta
+end
+input.gameModeMeta=mode
+battleInOut:SetInParams(input)
+assert(battleInOut.hasInput,'owned battle input inactive')
+local gradingOptions=assert(U.Resources.Load('dtnext-worker/grading-options'),'native GradingOptions missing')
+assert(gradingOptions:GetType().FullName=='Torappu.Grading.GradingOptions')
+local audioOptions=assert(U.Resources.Load('dtnext-worker/audio-options'))
+assert(audioOptions:GetType().FullName=='Torappu.Audio.AudioOptions')
+local avgPrefab=assert(U.Resources.Load('dtnext-worker/avg-controller'),'original AVG prefab alias missing')
+assert(avgPrefab:GetType().FullName=='UnityEngine.GameObject' and avgPrefab.name=='AVGController','wrong original AVG prefab')
+local avgObject=assert(U.Object.Instantiate(avgPrefab),'original AVG prefab instantiation failed')
+local avg=assert(avgObject:GetComponent(typeof(CS.Torappu.AVG.AVGController)),'instantiated AVGController missing')
+assert(not avgObject.activeSelf,'official AVG OnInit did not hide its own root')
+local nativeSceneId=CS.Torappu.Battle.LevelUtils.GetSceneName(level):lower()
+local canonicalSceneKey='scenes/'..nativeSceneId..'/'..nativeSceneId:match('([^/]+)$')
+local sceneKey=workerSceneKey or canonicalSceneKey
+assert(sceneKey==canonicalSceneKey,'selected scene differs from official LevelUtils mapping')
+local expectedSceneName=sceneKey:match('([^/]+)$')
+local operation=assert(CS.Torappu.Resource.ResourceManager.LoadSceneAsync(sceneKey,U.SceneManagement.LoadSceneMode.Additive),'scene load operation missing')
+local steps=0
+while not operation.isDone do
+ steps=steps+1
+ assert(steps<1800,'scene load did not complete')
+ coroutine.yield('load-real-battle-scene-'..steps)
+end
+local controllers=U.Resources.FindObjectsOfTypeAll(typeof(CS.Torappu.Battle.BattleController))
+assert(controllers.Length==1,'expected one real BattleController, got '..controllers.Length)
+local controller=controllers[0]
+local rows={'battle-scene-object-probe-v1','scene='..controller.gameObject.scene.name,
+ 'controllerGameObject='..controller.gameObject.name,'isPlaying='..tostring(controller.isPlaying),
+ 'controllerState='..tostring(controller.state),'graphicsDevice='..tostring(U.SystemInfo.graphicsDeviceType)}
+assert(controller.gameObject.scene.name==expectedSceneName,table.concat(rows,'\n'))
+assert(controller.gameObject.activeInHierarchy and not controller.isPlaying,table.concat(rows,'\n'))
+for _,row in ipairs({{'_map','Torappu.Battle.Map'},{'_factory','Torappu.Battle.BattleFactory'},{'_scheduler','Torappu.Battle.Scheduler'}}) do
+ local field=assert(controller:GetType():GetField(row[1],flags))
+ local value=assert(field:GetValue(controller),'missing real '..row[1])
+ assert(value:GetType().FullName==row[2],'wrong type '..row[1])
+ assert(value.gameObject.scene.name==controller.gameObject.scene.name,'cross-scene '..row[1])
+ rows[#rows+1]=row[1]..'='..value.gameObject.name
+end
+for _,type in ipairs({typeof(CS.Torappu.Battle.BattleLauncher),typeof(CS.Torappu.Battle.UI.UILoader)}) do
+ local objects=U.Resources.FindObjectsOfTypeAll(type)
+ local found=0
+ for i=0,objects.Length-1 do
+  local object=objects[i]
+  if object.gameObject.scene.name==expectedSceneName then
+   found=found+1
+   rows[#rows+1]=object:GetType().FullName..'.active='..tostring(object.gameObject.activeInHierarchy)
+   assert(not object.gameObject.activeInHierarchy,'automatic launcher/UI unexpectedly active')
+  end
+ end
+ assert(found==1,'expected one disabled startup object')
+end
+
+local cached=typeof(CS.Torappu.Battle.BattleController):GetField('s_cachedModeMeta',flags):GetValue(nil)
+assert(cached.isDeterministic and cached.allowManualTick,'initializer overwrote owned manual mode')
+assert(CS.Torappu.Battle.BattleController.isDeterministic,'global deterministic mode not set')
+controller:LoadAutoReplayGame(playerList,level,level.mapData,journal,difficulty)
+local nativeRuneCount=0
+local nativeRunes=controller.runeManager.runes:GetEnumerator()
+while nativeRunes:MoveNext() do nativeRuneCount=nativeRuneCount+1 end
+assert(selectedOptionalRuneCount==0 or nativeRuneCount>0,'selected optional runes were not activated natively')
+assert(controller.gameMode.allowManualTick,'loaded mode does not permit manual tick')
+rows[1]='native-replay-load-v1'
+rows[#rows+1]='nativeAVGControllerInstantiated=true'
+rows[#rows+1]='nativeAVGRootHidden=true'
+rows[#rows+1]='levelId='..level.levelId
+rows[#rows+1]='mapWidth='..level.mapData.width
+rows[#rows+1]='mapHeight='..level.mapData.height
+rows[#rows+1]='nativePlayers='..playerList.Count
+rows[#rows+1]='nativeCharacters='..team.characters.Length
+rows[#rows+1]='loadAutoReplayReturned=true'
+rows[#rows+1]='stateAfterLoad='..tostring(controller.state)
+rows[#rows+1]='isPlayingAfterLoad='..tostring(controller.isPlaying)
+local host=typeof(CS.Torappu.Battle.BattleController):GetField('m_externalPluginHost',flags):GetValue(controller)
+assert(host:GetType():GetField('m_checker',flags):GetValue(host),'native tutorial checker not initialized')
+assert(math.abs(U.Time.fixedDeltaTime-0.03333330154418945)<0.000000001,'official fixed step changed')
+rows[#rows+1]='nativeTutorialCheckerInitialized=true'
+local countBefore=CS.Torappu.Battle.BattleController.fixedFrameCnt
+local playBefore=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+local importantAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.randomImp)
+local trivialAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial)
+workerPresentation.apply()
+controller:StartGame()
+assert(controller.isPlaying and not controller.isFinished,'native StartGame did not enter playing')
+local ticks=0
+while not controller.isFinished do
+ assert(ticks<workerMaxTicks,'native battle exceeded explicit tick budget')
+ assert(controller.isPlaying,'native battle left playing without finish')
+ controller:ManualFrameTick(nil,false)
+ ticks=ticks+1
+ assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
+ if ticks%workerBatchTicks==0 then
+  workerPresentation.apply()
+  local c=CS.Torappu.Battle.BattleController.fixedFrameCnt
+  coroutine.yield('native-battle-frame-'..ticks)
+  assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
+ end
+end
+assert(ticks>3,'native battle finished without real simulation')
+local playAfter=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+assert(math.abs(playAfter-playBefore-ticks*U.Time.fixedDeltaTime)<0.0001,'native fixed time differs from tick count')
+local replay=assert(controller.replayController,'native replay controller disappeared')
+local pending=replay:GetType():GetField('m_pendingLogs',flags):GetValue(replay)
+local retry=replay:GetType():GetField('m_readyLogs',flags):GetValue(replay)
+assert(pending~=nil and retry~=nil,'native journal queues unavailable')
+assert(pending.Count==0 and retry.Count==0,'native replay finished with unconsumed or failed commands: pending='..pending.Count..', retry='..retry.Count)
+-- capture only reads the existing wrapper/seed arrays. No preview, advance,
+-- reseed, constructor, or RNG mutation is called by the worker.
+local importantState=workerRng.capture(CS.Torappu.Battle.BattleController.randomImp)
+local trivialState=workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial)
+local function sameBase(first,last)
+ if first.base.inext~=last.base.inext or first.base.inextp~=last.base.inextp then return false end
+ for i=1,56 do if first.base.seed[i]~=last.base.seed[i] then return false end end
+ return true
+end
+local importantBaseUnchanged=sameBase(importantAtStart,importantState)
+local trivialBaseUnchanged=sameBase(trivialAtStart,trivialState)
+assert(importantBaseUnchanged and trivialBaseUnchanged,'unexpected use of inherited System.Random state')
+local access=CS.Torappu.PlayerData.instance.accessToken
+assert(access==nil or access=='','owned worker unexpectedly has an access token')
+local stats=controller.logger:AchieveStats(controller)
+assert(stats~=nil,'native AchieveStats returned nil')
+local settings=typeof(CS.Torappu.PlayerDataRequestHandler):GetField('SERIALIZE_SETTINGS',flags):GetValue(nil)
+assert(settings,'native protocol serializer settings missing')
+local json=CS.Newtonsoft.Json.JsonConvert.SerializeObject(stats,CS.Newtonsoft.Json.Formatting.None,settings)
+assert(type(json)=='string' and #json>100 and #json<2*1024*1024,'native stats output size invalid')
+local outcome=controller.logger:AchieveJournal(controller).metadata
+local outcomeJson=CS.Newtonsoft.Json.JsonConvert.SerializeObject(outcome,CS.Newtonsoft.Json.Formatting.None,settings)
+local function number(value)return CS.Newtonsoft.Json.JsonConvert.SerializeObject(value)end
+local quote=CS.Newtonsoft.Json.JsonConvert.SerializeObject
+local function dbNamesJson(names)
+ local values={}
+ for i=1,#names do values[i]=quote(names[i]) end
+ return '['..table.concat(values,',')..']'
+end
+local dbProfileJson='{"name":'..quote(workerDbProfile)..',"configuredCount":'..configuredDbCount..',"retainedCount":'..#retainedDbTypes..',"omittedCount":'..#omittedDbTypes..',"retainedTypes":'..dbNamesJson(retainedDbTypes)..',"omittedTypes":'..dbNamesJson(omittedDbTypes)..'}'
+local function rngJson(state)
+ local function part(value)
+  local seeds={}
+  for i=1,#value.seed do seeds[i]=string.format('%.0f',value.seed[i]) end
+  return '{"inext":'..string.format('%.0f',value.inext)..',"inextp":'..string.format('%.0f',value.inextp)..',"seed":['..table.concat(seeds,',')..']}'
+ end
+ return '{"kind":'..quote(state.kind)..',"base":'..part(state.base)..(state.legacy and ',"legacy":'..part(state.legacy) or '')..'}'
+end
+local rngStates='{"important":'..rngJson(importantState)..',"trivial":'..rngJson(trivialState)..'}'
+local rngAtStart='{"important":'..rngJson(importantAtStart)..',"trivial":'..rngJson(trivialAtStart)..'}'
+local presentationJson=workerPresentation.report()
+presentationJson=presentationJson:sub(1,-2)..',"selectedOptionalRuneCount":'..selectedOptionalRuneCount..',"appliedOptionalRuneCount":'..appliedOptionalRuneCount..',"nativeRuneCount":'..nativeRuneCount..'}'
+local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..'}}'
+local out=assert(io.open(workerResultPath..'.partial','wb'))
+assert(out:write(resultJson));assert(out:close())
+assert(os.rename(workerResultPath..'.partial',workerResultPath))
+assert(U.SystemInfo.graphicsDeviceType==U.Rendering.GraphicsDeviceType.Null,'graphics became active')
+rows[1]='native-replay-stats-v1'
+rows[#rows+1]='nativeManualTicks='..ticks
+rows[#rows+1]='fixedPlayTime='..playAfter
+rows[#rows+1]='nativeState='..tostring(controller.state)
+rows[#rows+1]='nativeGameResult='..tostring(controller.gameResult)
+rows[#rows+1]='pendingLogs='..pending.Count
+rows[#rows+1]='retryLogs='..retry.Count
+rows[#rows+1]='nativeStatsBytes='..#json
+rows[#rows+1]='battleStatsProduced=true'
+return table.concat(rows,'\n')

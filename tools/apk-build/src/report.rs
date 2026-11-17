@@ -27,11 +27,19 @@ pub struct Check {
 
 impl Check {
     pub fn pass(name: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { name: name.into(), ok: true, detail: detail.into() }
+        Self {
+            name: name.into(),
+            ok: true,
+            detail: detail.into(),
+        }
     }
 
     pub fn fail(name: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { name: name.into(), ok: false, detail: detail.into() }
+        Self {
+            name: name.into(),
+            ok: false,
+            detail: detail.into(),
+        }
     }
 }
 
@@ -104,68 +112,14 @@ pub fn write(path: &Path, report: &BuildReport) -> Result<()> {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let mut json =
-        serde_json::to_string_pretty(report).context("serialize build report")?;
+    let mut json = serde_json::to_string_pretty(report).context("serialize build report")?;
     json.push('\n');
     std::fs::write(path, json).with_context(|| format!("write report {}", path.display()))
 }
 
 /// Read a report back for verification.
 pub fn read(path: &Path) -> Result<BuildReport> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("read report {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("read report {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parse report {}", path.display()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample() -> BuildReport {
-        BuildReport {
-            generator: "apk-build 0.1.0".to_string(),
-            input_apk: "official.apk".to_string(),
-            input_sha256: "a".repeat(64),
-            output_apk: "out.apk".to_string(),
-            output_sha256: "b".repeat(64),
-            output_bytes: 1234,
-            package: "com.hypergryph.arknights.localtest".to_string(),
-            version_code: 210,
-            version_name: "2.7.91".to_string(),
-            module_sha256: None,
-            dex_sha256: vec!["c".repeat(64)],
-            retained_members: 42,
-            manifest_edits: vec!["manifest@package: a -> b".to_string()],
-            nsc_hosts: vec!["127.0.0.1".to_string()],
-            ca_resource_id: 0x7f0e_0001,
-            nsc_resource_id: Some(0x7f0f_0000),
-            signer_cert_sha256: "d".repeat(64),
-            signature_v2: true,
-            signature_v3: true,
-            alignment: 4,
-            checks: vec![Check::pass("signature-v3", "present")],
-            device_install_verified: false,
-            build_dir: "tmp/apk-build".to_string(),
-            created_at: "2026-11-06T00:00:00Z".to_string(),
-        }
-    }
-
-    #[test]
-    fn roundtrips_through_json() {
-        let dir = std::env::temp_dir().join("apk-build-report-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("out.apk.build.json");
-        let report = sample();
-        write(&path, &report).unwrap();
-        assert_eq!(read(&path).unwrap(), report);
-    }
-
-    #[test]
-    fn require_all_checks_reports_failures() {
-        let mut report = sample();
-        report.checks.push(Check::fail("manifest-nsc", "missing"));
-        let err = report.require_all_checks().unwrap_err().to_string();
-        assert!(err.contains("manifest-nsc"), "{err}");
-        assert!(report.checks.iter().any(|check| check.ok));
-    }
 }

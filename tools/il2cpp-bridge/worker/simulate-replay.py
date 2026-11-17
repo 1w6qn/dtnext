@@ -1,0 +1,441 @@
+"""Run the verified ordinary 1-7 replay with the real owned Null-graphics worker.
+
+Input is prepare-replay.mjs JSON, with the original Journal intact. Native
+LevelUtils and CharQuery resolve actual local data; no account/config discovery,
+network battle, model simulation or historical-stat fallback is performed.
+Only the explicitly validated game build/profile is supported for now.
+"""
+from __future__ import annotations
+
+import argparse
+from copy import deepcopy
+import hashlib
+import importlib.util
+import json
+import math
+from pathlib import Path
+import stat
+import struct
+
+from replay_input import parse_request, build_bindings, ReplayInputError, MAX_REQUEST_BYTES
+
+MAX_RESULT_BYTES = 2 * 1024 * 1024
+MAX_SCRIPT_BYTES = 1024 * 1024
+MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+FIXED_STEP = 0.03333330154418945
+GAME_ASSEMBLY_SHA256 = "cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff"
+RESOURCE_INDEX_SHA256 = "89fa835c6bd08ebb9fa26daff025d4232ae87df58b50488bb0c2d0562d2e4651"
+SCENE_SHA256 = "0b5e583d99e2f080fe69adf5fdfa388749ac1579af00d8732a72e9b996d7c5c7"
+RESOURCE_FAILURES = ("can not load assetbundle:", "failed to read data for the assetbundle",
+                     "; failed to load asset:", "[objectpool] failed to create new object:")
+PRESENTATION_PROFILES = ("full", "minimal")
+# Exact Type.Name values observed in the 61-table native inventory retained at
+# tmp/worker-global-user-probe-36-db-required-state/native-report.json. These
+# are experimental opt-in omissions, not claims of cross-stage independence.
+DB_PROFILES = {
+    "full": (),
+    "battle-lite": ("HandbookInfoDB", "HandbookTeamDB", "GachaDB", "CheckInDB", "OpenServerDB",
+                    "ClueDB", "ShopClientDB", "StoryReviewDB", "StoryReviewMetaDB", "TipDB"),
+}
+DB_PROFILES["battle-lean"] = DB_PROFILES["battle-lite"] + (
+    "RoguelikeTopicDB", "BuildingDB", "ActivityDB", "SandboxPermDB", "RetroDB",
+    "MedalDB", "CrisisDB", "CrisisV2DB", "CampaignDB", "ReplicateDB", "CharmDB",
+    "ClimbTowerDB", "CooperateBattleDB", "ArkOdcDB", "CharMasterDB", "SpecialOperatorDB",
+    "LegionModeBuffDB", "BuildingLocalDataDB")
+# Real replay regression: EnemyHandBookDB is read by Scheduler._CreateEnemyItem;
+# CharWordDB is read when a deployed character triggers its birth audio.
+
+SPEC = importlib.util.spec_from_file_location("native_replay_probe_runner", Path(__file__).with_name("run-probe.py"))
+RUNNER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(RUNNER)
+
+
+class NativeReplayError(ValueError):
+    pass
+
+
+def _need(condition, message):
+    if not condition:
+        raise NativeReplayError(message)
+
+
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _integer(value, minimum=0, maximum=2**31 - 1):
+    return type(value) is int and minimum <= value <= maximum
+
+
+def _db_profile_names(db_profile):
+    _need(isinstance(db_profile, str) and db_profile in DB_PROFILES,
+          "Unknown native DB profile")
+    return DB_PROFILES[db_profile]
+
+
+def validate_db_profile(diagnostics, db_profile="full", allow_legacy_full=False):
+    expected = _db_profile_names(db_profile)
+    report = diagnostics.get("dbProfile")
+    # Keep direct validation of older full-profile artifacts compatible. New
+    # simulate() executions below require the generated script's actual report.
+    if report is None and db_profile == "full" and allow_legacy_full:
+        return
+    _need(isinstance(report, dict) and report.get("name") == db_profile,
+          "Native DB profile differs from requested profile or is missing")
+    retained, omitted = report.get("retainedTypes"), report.get("omittedTypes")
+    _need(isinstance(retained, list) and isinstance(omitted, list), "Native DB type arrays missing")
+    for names in (retained, omitted):
+        _need(len(names) <= 128 and all(isinstance(name, str) and 1 <= len(name) <= 128
+              and name.isascii() and name.replace("_", "").isalnum()
+              and not name[0].isdigit() for name in names), "Native DB type name invalid")
+        _need(len(set(names)) == len(names), "Native DB type names contain duplicates")
+    _need(retained and not set(retained).intersection(omitted), "Native DB retained/omitted types overlap or are empty")
+    _need(set(omitted) == set(expected), "Native DB omissions differ from the exact selected profile")
+    _need(_integer(report.get("configuredCount"), 1, 128)
+          and _integer(report.get("retainedCount"), 1, 128)
+          and _integer(report.get("omittedCount"), 0, 128)
+          and report["retainedCount"] == len(retained) and report["omittedCount"] == len(omitted)
+          and report["configuredCount"] == len(retained) + len(omitted),
+          "Native DB table counts disagree with actual type arrays")
+
+
+def _all_finite(value, depth=0):
+    _need(depth <= 96, "Native output exceeds JSON nesting limit")
+    if isinstance(value, dict):
+        for item in value.values():
+            _all_finite(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _all_finite(item, depth + 1)
+    elif type(value) in (int, float):
+        _need(_finite(value), "Native output has a nonfinite number")
+
+
+def validate_presentation(diagnostics, profile="full", allow_legacy_full=False):
+    _need(isinstance(profile, str) and profile in PRESENTATION_PROFILES, "Unknown presentation profile")
+    report = diagnostics.get("presentationProfile")
+    if report is None and profile == "full" and allow_legacy_full:
+        return
+    _need(isinstance(report, dict) and report.get("name") == profile,
+          "Native presentation profile differs from request or is missing")
+    if profile == "full":
+        return
+    for key in ("audioPreloadDisabled", "lazyAnimation", "meshUpdatesDisabled", "animationEventsRetained"):
+        _need(report.get(key) is True, "Native presentation assertion missing: " + key)
+    for key in ("skeletonObjects", "skeletonsWithoutMesh", "audioClipObjects", "loadedAudioClipObjects"):
+        _need(_integer(report.get(key), 0, 10000), "Invalid presentation object count: " + key)
+    _need(report["skeletonObjects"] > 0 and report["skeletonObjects"] == report["skeletonsWithoutMesh"]
+          and report["loadedAudioClipObjects"] == 0,
+          "Native presentation object counts disagree")
+
+
+def official_percent(progress):
+    """ComposeBattleRoundFinishData: float32 multiply, then Math.Round/even."""
+    _need(_finite(progress) and 0 <= progress <= 1, "Invalid native complete progress")
+    single = struct.unpack("<f", struct.pack("<f", progress))[0]
+    scaled = struct.unpack("<f", struct.pack("<f", single * 100.0))[0]
+    return int(round(scaled))
+
+
+def validate_result(value, request, max_ticks, db_profile="full", presentation_profile="full"):
+    _db_profile_names(db_profile)
+    if db_profile != "full":
+        _need(request.get("stageId") == "main_01-07"
+              and request.get("levelId") == "Obt/Main/level_main_01-07",
+              "Experimental DB profiles are limited to the verified ordinary 1-7 fixture")
+    _need(isinstance(value, dict), "Native result must be an object")
+    _all_finite(value)
+    _need(type(value.get("schemaVersion")) is int and value["schemaVersion"] == 1
+          and value.get("source") == "native-il2cpp" and value.get("completed") is True,
+          "Native worker did not report actual completed replay")
+    _need(value.get("stageId") == request["stageId"] and value.get("levelId") == request["levelId"],
+          "Native result stage/level differs from request")
+    stats, outcome, diagnostics = (value.get(name) for name in ("stats", "outcome", "diagnostics"))
+    _need(all(isinstance(x, dict) for x in (stats, outcome, diagnostics)), "Native result objects missing")
+    for flag in ("nullGraphics", "manualOnly", "emptySession"):
+        _need(diagnostics.get(flag) is True, "Native isolation assertion missing: " + flag)
+    validate_db_profile(diagnostics, db_profile, allow_legacy_full=True)
+    validate_presentation(diagnostics, presentation_profile, allow_legacy_full=True)
+    ticks = diagnostics.get("nativeTicks")
+    _need(_integer(ticks, 4, max_ticks), "Native tick count exceeds budget or is invalid")
+    _need(type(diagnostics.get("pendingLogs")) is int and diagnostics["pendingLogs"] == 0
+          and type(diagnostics.get("retryLogs")) is int and diagnostics["retryLogs"] == 0,
+          "Native replay has unconsumed or failed operations")
+    delta, elapsed = diagnostics.get("fixedDeltaTime"), value.get("completeTime")
+    _need(_finite(delta) and abs(delta - FIXED_STEP) < 1e-8, "Native fixed step differs from official TimeManager")
+    _need(_finite(elapsed) and elapsed > 0 and abs(elapsed - ticks * FIXED_STEP) < 0.001,
+          "Native complete time differs from actual fixed ticks")
+    for name in ("charStats", "enemyStats", "skillTrigStats"):
+        _need(isinstance(stats.get(name), list), "Native stats missing array: " + name)
+    for name in ("killedEnemiesCnt", "leftHp", "fixedPlayTime"):
+        _need(_integer(stats.get(name)), "Native stats invalid integer: " + name)
+    for name in ("totalDamage", "totalHeal"):
+        _need(_finite(stats.get(name)) and stats[name] >= 0, "Native stats invalid numeric value: " + name)
+    _need(stats.get("access") in (None, ""), "Owned native worker unexpectedly has session access")
+    _need(type(stats.get("autoReplayCancelled")) is int and stats["autoReplayCancelled"] == 0,
+          "Native replay was cancelled")
+    _need(isinstance(stats.get("hash"), str) and isinstance(stats.get("packageName"), str),
+          "Native runtime identity fields missing")
+    _need(abs(stats["fixedPlayTime"] - elapsed * 1000) < 1.01,
+          "Native stats fixedPlayTime is not the actual millisecond clock")
+    for name in ("killedEnemiesCnt", "validKilledEnemiesCnt", "missedEnemiesCnt", "remainingLifePoint"):
+        _need(_integer(outcome.get(name)), "Native outcome invalid integer: " + name)
+    _need(_integer(outcome.get("gameResult"), 1, 3), "Native game has not actually finished")
+    _need(_finite(outcome.get("standardPlayTime")) and abs(outcome["standardPlayTime"] - elapsed) < 0.001,
+          "Fresh native Journal time differs from actual simulation")
+    _need(outcome["killedEnemiesCnt"] == stats["killedEnemiesCnt"]
+          and outcome["remainingLifePoint"] == stats["leftHp"], "Native outcome and stats disagree")
+    rank, maximum_hp = value.get("battleRank"), value.get("maxLifePoint")
+    _need(_integer(rank, 1, 3) and _integer(maximum_hp, 1), "Native rank/life-point limit missing")
+    # Official common finish parser. This runner only permits natural completion
+    # and does not give up, so its separate isGiveUp downgrade cannot apply.
+    complete_state = 1 if rank == 3 and stats["leftHp"] < maximum_hp else rank
+    result = deepcopy(value)
+    result["finishOutcome"] = {"killCnt": outcome["killedEnemiesCnt"],
+                               "validKillCnt": outcome["validKilledEnemiesCnt"],
+                               "completeState": complete_state,
+                               "percent": official_percent(value.get("completeProgress"))}
+    return result
+
+
+def lua_string(value):
+    return '"' + "".join(f"\\{byte:03d}" for byte in value.encode("utf8")) + '"'
+
+
+def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full", presentation_profile="full"):
+    omitted_db_types = _db_profile_names(db_profile)
+    _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
+          "Unknown presentation profile")
+    prefix = "\n".join("local worker" + name[0].upper() + name[1:] + "=" + lua_string(bindings[name])
+                       for name in ("stageId", "levelId", "journalJson", "advancedJson"))
+    prefix += "\nlocal workerResultPath=" + lua_string(destination.as_posix())
+    prefix += f"\nlocal workerMaxTicks={max_ticks}\nlocal workerBatchTicks={batch_ticks}\n"
+    prefix += "local workerDbProfile=" + lua_string(db_profile) + "\n"
+    prefix += "local workerOmitDbTypes={" + ",".join(lua_string(name) for name in omitted_db_types) + "}\n"
+    rng_source = (Path(__file__).parent.parent / "lua/battle_rng.lua").read_text(encoding="utf8")
+    prefix += "local workerRng=(function()\n" + rng_source + "\nend)()\n"
+    presentation_source = (Path(__file__).parent.parent / "lua/worker_presentation.lua").read_text(encoding="utf8")
+    prefix += "local workerPresentationProfile=" + lua_string(presentation_profile) + "\n"
+    prefix += "local workerPresentation=(function()\n" + presentation_source + "\nend)()\n"
+    if "sceneKey" in bindings:
+        prefix += "local workerSceneKey=" + lua_string(bindings["sceneKey"]) + chr(10)
+    template = Path(__file__).parent.parent / "lua/worker_replay.lua"
+    script = prefix + template.read_text(encoding="utf8")
+    _need(len(script.encode("utf8")) <= MAX_SCRIPT_BYTES, "Generated native task exceeds the 1 MiB script limit")
+    return script
+
+
+def _no_reparse(path):
+    for part in (path, *path.parents):
+        if part.exists() or part.is_symlink():
+            info = part.lstat()
+            _need(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400,
+                  "Reparse points are not allowed in native worker paths")
+
+
+def _read(path, maximum):
+    _no_reparse(path)
+    _need(path.is_file() and 0 < path.stat().st_size <= maximum, "Input file is absent or exceeds byte limit: " + str(path))
+    with path.open("rb") as stream:
+        data = stream.read(maximum + 1)
+    _need(0 < len(data) <= maximum, "Input file changed beyond byte limit")
+    return data
+
+
+def _json(data):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            _need(key not in result, "Duplicate native JSON key")
+            result[key] = value
+        return result
+    def constant(_value):
+        raise NativeReplayError("Nonfinite native JSON number")
+    return json.loads(data.decode("utf-8-sig"), object_pairs_hook=pairs, parse_constant=constant)
+
+
+def _stage(stage):
+    manifest = _json(_read(stage / "stage-manifest.json", MAX_MANIFEST_BYTES))
+    _need(manifest.get("schemaVersion") == 1 and manifest.get("engineReady") is False
+          and Path(manifest["output"]).resolve() == stage, "Explicit isolated stage manifest is required")
+    source = Path(manifest["gameDir"]).resolve(strict=True)
+    _need(stage != source and source not in stage.parents, "Installed client cannot be executed as a worker")
+    runtime = manifest.get("runtimeVersionCheck", {})
+    _need(runtime.get("exactVersionMatch") is True and runtime.get("playerVersion") == "2021.3.39f1"
+          and runtime.get("sourceDataVersion") == "2021.3.39f1", "Only the verified global f1 runtime is supported")
+    resources = manifest.get("localResources", {})
+    _need(resources.get("manifestVersion") == "V079" and resources.get("indexSha256") == RESOURCE_INDEX_SHA256,
+          "Unvalidated local resource version")
+    profile = manifest.get("battleSceneProfile", {})
+    _need(profile.get("profileName") == "main-01-07" and profile.get("outputSha256") == SCENE_SHA256
+          and profile.get("changedSerializedBytes") == 2, "Verified original battle scene isolation profile required")
+    options = manifest.get("localOptionsExport", {})
+    _need(all(options.get(key) is True for key in
+              ("audioOptionsExported", "avgControllerPrefabExported", "gradingOptionsExported")),
+          "Native replay requires explicit audio, AVG prefab and grading options")
+    assembly = [row for row in manifest.get("files", []) if Path(row["destination"]).name == "GameAssembly.dll"]
+    _need(len(assembly) == 1 and assembly[0].get("stagedSha256") == GAME_ASSEMBLY_SHA256,
+          "Only the explicitly validated GameAssembly build is supported")
+    return manifest, source
+
+
+def _experimental_scene(stage, request):
+    from local_resources import resource_name
+    catalog = _json(_read(stage / "scene-catalog.json", MAX_MANIFEST_BYTES))
+    _need(catalog.get("schemaVersion") == 1 and catalog.get("experimental") is True,
+          "Explicit experimental scene catalog is required")
+    row = catalog.get("byStage", {}).get(request["stageId"], {})
+    _need(row.get("status") == "profiled" and row.get("levelId") == request["levelId"],
+          "Requested stage has no verified experimental scene profile: " + str(row.get("error", "missing scene")))
+    relative = Path(row.get("evidence", ""))
+    _need(not relative.is_absolute() and len(relative.parts) == 2 and relative.parts[0] == "scene-profiles"
+          and relative.suffix == ".json" and len(relative.stem) == 64, "Invalid scene evidence path")
+    proof_bytes = _read(stage / relative, MAX_MANIFEST_BYTES)
+    proof = _json(proof_bytes)
+    name = resource_name(row.get("bundleName"))
+    _need(name.startswith("scenes/") and name.endswith(".ab") and row.get("sceneKey") == name[:-3]
+          and proof.get("sceneKey") == row["sceneKey"] and proof.get("sceneBundleName") == name,
+          "Scene catalog and original bundle identity disagree")
+    _need(proof.get("profileName") in ("main-01-07", "experimental-native-scene-v1")
+          and proof.get("changedSerializedBytes") == 2
+          and proof.get("allObjectOffsetsSizesTypesPreserved") is True
+          and proof.get("allUnrelatedObjectBytesPreserved") is True, "Experimental scene invariants missing")
+    actual = hashlib.sha256(_read(stage / "worker_Data/StreamingAssets/AB/Windows" / name, 64*1024*1024)).hexdigest()
+    _need(actual == row.get("outputSha256") == proof.get("outputSha256"), "Experimental scene hash changed")
+    return {"sceneKey": row["sceneKey"], "sceneSha256": actual,
+            "evidenceSha256": hashlib.sha256(proof_bytes).hexdigest()}
+
+
+def simulate(stage, request_bytes, output, timeout=90, max_ticks=18000, batch_ticks=120, db_profile="full",
+             presentation_profile="full", *, experimental=False):
+    _db_profile_names(db_profile)
+    _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
+          "Unknown presentation profile")
+    _need(type(experimental) is bool and (not experimental or (db_profile == "full" and presentation_profile == "minimal")),
+          "Experimental multi-stage execution requires full DB and silent minimal presentation")
+    _need(_integer(timeout, 2, 120) and _integer(max_ticks, 4, 108000 if experimental else 18000) and _integer(batch_ticks, 1, 240),
+          "Invalid native timeout/tick budget")
+    request = parse_request(request_bytes, experimental=experimental)
+    bindings = build_bindings(request, experimental=experimental)
+    stage, output = Path(stage).absolute(), Path(output).absolute()
+    _no_reparse(stage)
+    _no_reparse(output)
+    stage = stage.resolve(strict=True)
+    manifest, source = _stage(stage)
+    scene_provenance = _experimental_scene(stage, request) if experimental else None
+    if scene_provenance:
+        bindings["sceneKey"] = scene_provenance["sceneKey"]
+    if presentation_profile == "minimal":
+        audio = manifest.get("audioSettingsProfile", {})
+        _need(audio.get("profileName") == "stock-global-f1-worker-disable-audio-v1"
+              and audio.get("targetDisableAudio") is True and audio.get("typedRoundtripVerified") is True
+              and audio.get("metadataPreserved") is True and _integer(audio.get("fieldOffset"), 0, 16 * 1024 * 1024),
+              "Minimal presentation requires an explicitly staged native audio-disabled profile")
+        manager = _read(stage / "worker_Data/globalgamemanagers", 16 * 1024 * 1024)
+        _need(audio["fieldOffset"] < len(manager) and manager[audio["fieldOffset"]] == 1,
+              "Native audio-disable field differs from verified stage evidence")
+    output = output.resolve(strict=False)
+    _need(output != source and source not in output.parents, "Output must not enter installed client")
+    _need(output != stage and output not in stage.parents and stage not in output.parents,
+          "Native output must be separate from the staged worker")
+    _need(not output.exists(), "Native output directory must not already exist")
+    destination = output / "native-result.json"
+    script = make_script(bindings, destination, max_ticks, batch_ticks, db_profile, presentation_profile)
+    output.mkdir(parents=True)
+    _no_reparse(output)
+    (output / "replay-task.lua").write_text(script, encoding="utf8", newline="\n")
+    unity_log_limit = 32 * 1024 * 1024 if experimental else RUNNER.MAX_LOG
+    probe = RUNNER.run(stage, output / "probe", output / "replay-task.lua", timeout, False, True,
+                       **({"max_unity_log": unity_log_limit} if experimental else {}))
+    result = {"schemaVersion": 1, "source": "native-il2cpp", "status": "blocked", "completed": False,
+              "battleStatsProduced": False, "probeReport": str(output / "probe/result.json")}
+    try:
+        _need(probe.get("status") == "probe-passed" and type(probe.get("exitCode")) is int
+              and probe["exitCode"] == 0 and probe.get("taskPassed") is True
+              and probe.get("terminationReason") is None and not probe.get("managedExceptions")
+              and not probe.get("exceptions") and not probe.get("diagnosticErrors"),
+              "Owned native worker failed; inspect retained probe report")
+        raw = probe.get("nativeReport", {})
+        _need(raw.get("phase") == "probe" and raw.get("status") == "passed",
+              "Native task did not report a completed successful phase")
+        _need(raw.get("blockedNetworkCalls") == 0, "Native task attempted a network operation")
+        details = raw.get("details", {})
+        _need(details.get("results") and details["results"][0].startswith("native-replay-stats-v1\n"),
+              "Native task did not finish the expected battle/stats pipeline")
+        log = _read(output / "probe/native-report.unity.log", unity_log_limit).decode("utf8", errors="replace")
+        failures = [line[:500] for line in log.splitlines()
+                    if any(token in line.lower() for token in RESOURCE_FAILURES)]
+        _need(not failures, "Native resource load failed; incomplete resources cannot produce an accepted result")
+        native_bytes = _read(destination, MAX_RESULT_BYTES)
+        native = validate_result(_json(native_bytes), request, max_ticks, db_profile, presentation_profile)
+        validate_db_profile(native["diagnostics"], db_profile)
+        validate_presentation(native["diagnostics"], presentation_profile)
+        if experimental:
+            presentation = native["diagnostics"]["presentationProfile"]
+            selected_runes = request["journal"].get("runeList") or []
+            _need(presentation.get("selectedOptionalRuneCount") == len(selected_runes),
+                  "Native selected rune count differs from original Journal")
+            _need(_integer(presentation.get("appliedOptionalRuneCount"), len(selected_runes))
+                  and _integer(presentation.get("nativeRuneCount"))
+                  and (not selected_runes or presentation["nativeRuneCount"] > 0),
+                  "Original selected runes were not applied natively")
+        accepted = dict(native)
+        accepted.update(status="completed", battleStatsProduced=True,
+                      provenance={"gameAssemblySha256": GAME_ASSEMBLY_SHA256,
+                                  "resourceIndexSha256": RESOURCE_INDEX_SHA256,
+                                  "resourceVersion": manifest["localResources"]["manifestVersion"],
+                                  "requestSha256": hashlib.sha256(request_bytes).hexdigest(),
+                                  "nativeOutputSha256": hashlib.sha256(native_bytes).hexdigest(),
+                                  "statsSource": "BattleLogger.AchieveStats + official SERIALIZE_SETTINGS"})
+        recorded = request["journal"]["metadata"]
+        comparisons = (("standardPlayTime", native["completeTime"]),
+                       ("killedEnemiesCnt", native["outcome"]["killedEnemiesCnt"]),
+                       ("remainingLifePoint", native["outcome"]["remainingLifePoint"]))
+        accepted["recordedDifferences"] = {key: {"recorded": recorded[key], "native": actual}
+                                           for key, actual in comparisons if key in recorded
+                                           and (abs(recorded[key] - actual) > 0.001 if _finite(recorded[key])
+                                                else recorded[key] != actual)}
+        accepted["sessionFieldsReady"] = False
+        accepted["sessionNote"] = ("Offline empty session: protocol access/beginTs/endTs/battleId remain consumer-owned. "
+                                 "Native hash/packageName are retained exactly; no network settlement was attempted.")
+        if experimental:
+            accepted["experimental"] = True
+            accepted["sceneProvenance"] = scene_provenance
+        result.update(accepted)
+    except (NativeReplayError, ValueError, OSError, KeyError, TypeError, RecursionError) as error:
+        result["error"] = str(error)[:1000]
+    (output / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf8")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--request", type=Path, required=True, help="Explicit prepare-replay.mjs output; no account config")
+    parser.add_argument("--output", type=Path, required=True, help="New isolated result directory")
+    parser.add_argument("--timeout", type=int, default=90)
+    parser.add_argument("--max-ticks", type=int, default=18000)
+    parser.add_argument("--batch-ticks", type=int, default=120)
+    parser.add_argument("--db-profile", choices=tuple(DB_PROFILES), default="full",
+                        help="Opt-in experimental DB omissions for the verified 1-7 fixture; default full")
+    parser.add_argument("--presentation-profile", choices=PRESENTATION_PROFILES, default="full",
+                        help="minimal requires --disable-audio stage; retains animation events/bones and skips mesh updates")
+    parser.add_argument("--experimental", action="store_true",
+                        help="Explicit multi-stage experiment; requires a profiled scene catalog, full DB, and silent minimal presentation")
+    args = parser.parse_args()
+    try:
+        result = simulate(args.stage, _read(args.request, MAX_REQUEST_BYTES), args.output,
+                          args.timeout, args.max_ticks, args.batch_ticks, args.db_profile, args.presentation_profile,
+                          experimental=args.experimental)
+    except (NativeReplayError, ReplayInputError, ValueError, OSError, KeyError, RecursionError) as error:
+        print(json.dumps({"status": "invalid", "completed": False, "battleStatsProduced": False,
+                          "error": str(error)[:1000]}, ensure_ascii=False))
+        return 2
+    print(json.dumps({"status": result["status"], "completed": result["completed"],
+                      "battleStatsProduced": result["battleStatsProduced"],
+                      "report": str(args.output.resolve() / "result.json")}, ensure_ascii=False))
+    return 0 if result["status"] == "completed" else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

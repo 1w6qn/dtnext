@@ -1,0 +1,630 @@
+//! `il2cpp-bridge` 客户端：通过本地命名管道或回环 TCP 向游戏进程的桥发 JSON 请求。
+//!
+//! 例：
+//! ```text
+//! il2cpp-bridge ping
+//! il2cpp-bridge info
+//! il2cpp-bridge find-class --namespace Torappu --name PlayerData
+//! il2cpp-bridge fields --class 0x7ff6...
+//! il2cpp-bridge read-field --class 0x7ff6... --field m_data --object 0x...
+//! il2cpp-bridge invoke --class 0x7ff6... --method GetCharInstById --argc 1 --arg '"char-1"'
+//! ```
+
+use anyhow::{bail, Result};
+use clap::{Parser, Subcommand};
+use serde_json::{json, Value};
+
+use il2cpp_bridge::pipe::exchange_json;
+#[cfg(target_os = "android")]
+use il2cpp_bridge::pipe::DEFAULT_ANDROID_ENDPOINT as DEFAULT_PIPE;
+#[cfg(not(target_os = "android"))]
+use il2cpp_bridge::DEFAULT_PIPE;
+
+#[derive(Parser)]
+#[command(
+    name = "il2cpp-bridge",
+    version,
+    about = "IL2CPP 运行时桥客户端：读写游戏字段、调用托管方法（需要先加载桥库）"
+)]
+struct Cli {
+    /// Windows 命名管道名或回环 TCP 端点，例如 tcp://127.0.0.1:18791（Android 经 adb forward；令牌从 DTNEXT_BRIDGE_TOKEN 读取）。
+    #[arg(long, global = true, default_value = DEFAULT_PIPE)]
+    pipe: String,
+
+    /// 只打印响应里的 data 字段（脚本里好用）。
+    #[arg(long, global = true)]
+    quiet: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// MCP stdio 服务：结构化状态、插件、UI 与完整 IL2CPP 工具。
+    Mcp {
+        /// 只列出 MCP 工具目录，不连接游戏。
+        #[arg(long)]
+        list_tools: bool,
+    },
+    /// 检查桥是否在线。
+    Ping,
+    /// 宿主信息（GameAssembly 基址、API 数量、请求数）。
+    Info,
+    /// 按命名空间 + 类型名查类。
+    FindClass {
+        #[arg(long, default_value = "")]
+        namespace: String,
+        #[arg(long)]
+        name: String,
+        /// 程序集/镜像名（如 `Assembly-CSharp`，可省略）。
+        #[arg(long)]
+        image: Option<String>,
+    },
+    /// 枚举类的字段（名字、偏移、是否静态、类型）。
+    Fields {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+    },
+    /// 查单个字段。
+    FindField {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        field: String,
+    },
+    /// 读字段（`--object` 缺省时读静态字段）。
+    ReadField {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        field: String,
+        #[arg(long, value_parser = parse_ptr)]
+        object: Option<u64>,
+    },
+    /// 写字段（`--hex` 是十六进制字节；`--object` 缺省时写静态字段）。
+    WriteField {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        field: String,
+        #[arg(long, value_parser = parse_ptr)]
+        object: Option<u64>,
+        #[arg(long)]
+        hex: String,
+    },
+    /// 找方法（按名字 + 参数个数）。
+    FindMethod {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        method: String,
+        #[arg(long, default_value_t = 0)]
+        argc: i32,
+    },
+    /// 调用方法。`--arg` 传 JSON 字面量，可重复；也支持 `--args-json '[1,"x"]'`。
+    Invoke {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        method: String,
+        #[arg(long, default_value_t = 0)]
+        argc: i32,
+        /// 实例对象指针（缺省 = 静态方法）。
+        #[arg(long, value_parser = parse_ptr)]
+        object: Option<u64>,
+        /// 单个参数 JSON（如 `7`、`"文本"`、`{"r4":1.5}`），可重复。
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        /// 参数数组 JSON（如 `[1, "x"]`）。
+        #[arg(long)]
+        args_json: Option<String>,
+    },
+    /// 读 System.String 的文本。
+    ReadString {
+        #[arg(long, value_parser = parse_ptr)]
+        object: u64,
+    },
+    /// 新建一个类实例（`il2cpp_object_new`），返回对象指针。
+    ObjectNew {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+    },
+    /// 新建一个 `System.String`，返回字符串对象指针。
+    StringNew {
+        /// 文本内容。
+        text: String,
+    },
+    /// 把 0 参数、返回引用类型的方法入口替换成「返回固定字符串」的桩。
+    HookMethod {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        method: String,
+        #[arg(long, default_value_t = 0)]
+        argc: i32,
+        /// 被 hook 后方法固定返回的字符串。
+        #[arg(long)]
+        text: String,
+        /// 先调用原方法（搬移入口指令建跳板）：原方法返回非空就原样返回，
+        /// 否则返回 `--text`。入口指令无法搬移时会报错。
+        #[arg(long)]
+        call_original: bool,
+    },
+    /// 恢复被 `hook-method` 覆盖的方法入口。
+    UnhookMethod {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        method: String,
+        #[arg(long, default_value_t = 0)]
+        argc: i32,
+    },
+    /// 在实例方法上装 trace hook，只捕获它的 `this` 指针（找没有静态引用的单例对象，如 PlayerData）。
+    HookCapture {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long)]
+        method: String,
+        #[arg(long, default_value_t = 0)]
+        argc: i32,
+        /// 只捕获、不执行原方法（仅测试/独立宿主用；游戏里不要开）。
+        #[arg(long)]
+        skip_original: bool,
+    },
+    /// 查看 `hook-capture` 最近捕获到的实例指针。
+    Captured,
+    /// 读一个对象的全部字段（标量值、字符串文本、引用指针），适合整体看 PlayerData。
+    ReadObject {
+        #[arg(long, value_parser = parse_ptr)]
+        class: u64,
+        #[arg(long, value_parser = parse_ptr)]
+        object: u64,
+    },
+    /// 启用「战斗内敌方血量」Lua 插件（`enemy-hp`；启用后战斗里给敌方
+    /// 单位补「当前/上限」血量文本，参考 DoctorateTs `reference/main.ts`）。
+    EnemyHp,
+    /// 停用敌方血量扫描（保留已补充的血量文本）。
+    EnemyHpUninstall,
+    /// 动态注入 Lua：把源码送进游戏自己的 xLua 状态（hook `XLua.LuaEnv.Tick`，
+    /// 下一帧在游戏主线程执行）。需要游戏已初始化 Lua。
+    LuaEval {
+        /// 内联 Lua 源码。
+        #[arg(long)]
+        code: Option<String>,
+        /// 从文件读 Lua 源码（优先于 `--code`）。
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// chunk 名（报错定位用）。
+        #[arg(long)]
+        chunk: Option<String>,
+        /// 在调用线程立即执行（独立宿主调试用；游戏里不要用）。
+        #[arg(long)]
+        now: bool,
+        /// `--now` 模式下的 LuaEnv 对象指针。
+        #[arg(long, value_parser = parse_ptr)]
+        object: Option<u64>,
+    },
+    /// 查看 Lua 注入状态（hook 地址、LuaEnv、lua_State、执行统计）。
+    LuaStatus,
+    /// 卸载 Lua 注入 hook 并清空队列（不销毁游戏自己的 Lua 状态）。
+    LuaUninstall,
+    /// 游戏内叠加层状态（UGUI 日志 HUD；F8 显示/隐藏、拖标题栏移动）。
+    Overlay,
+    /// 让游戏内叠加层显示/隐藏（等价按 F8）。
+    OverlayToggle,
+    /// 清空游戏内叠加层的日志。
+    OverlayClear,
+    /// 列出当前同时生效的 trace hook（unity-log / enemy-hp / lua / capture-this…）。
+    TraceHooks,
+    /// 摘掉全部 trace hook（恢复所有被覆盖的方法入口字节）。
+    TraceUnhookAll,
+    /// 列出已加载的插件（内置 + 动态）。
+    Plugins,
+    /// 客户端网络监控、请求详情与 HAR / JSON 导出。
+    Network {
+        #[command(subcommand)]
+        action: NetworkCommand,
+    },
+    /// 读取插件事件（默认最近 100 条）。
+    Events {
+        #[arg(long)]
+        limit: Option<u64>,
+        /// 只返回 seq 大于它的新事件（增量拉取用）。
+        #[arg(long)]
+        since: Option<u64>,
+        /// 按插件名过滤（如 unity-log）。
+        #[arg(long = "plugin")]
+        plugin: Option<String>,
+        /// 按事件类型过滤（log / warning / error / status …）。
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    /// 独立宿主：本地加载 GameAssembly.dll + il2cpp_init，然后服务管道（不需要游戏/注入）。
+    Host {
+        /// GameAssembly.dll 路径。
+        #[arg(long, default_value = DEFAULT_GAME_DLL)]
+        dll: std::path::PathBuf,
+        /// 不直接服务，而是加载这个桥 DLL、由它的 `DllMain` 起服务线程
+        /// （验证注入载体路径：DLL 里的 attach → serve 走的是同一套代码）。
+        /// 管道名经环境变量 `DTNEXT_IL2CPP_PIPE` 传给 DLL。
+        #[arg(long)]
+        via_dll: Option<std::path::PathBuf>,
+    },
+    /// 直接发一行原始 JSON 请求。
+    Raw {
+        /// 请求 JSON（至少含 `op`）。
+        json: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum NetworkCommand {
+    /// 启用网络插件（配置持久化，主线程异步安装）。
+    Start,
+    /// 停用网络插件并结束未完成记录。
+    Stop,
+    Status,
+    List {
+        #[arg(long, default_value_t = 30)]
+        limit: u64,
+        #[arg(long)]
+        since: Option<u64>,
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    Detail {
+        seq: u64,
+    },
+    Clear,
+    Export {
+        #[arg(long, default_value = "har", value_parser = ["har", "json"])]
+        format: String,
+    },
+}
+
+/// 官方 PC 客户端的默认 `GameAssembly.dll` 路径（独立宿主用）。
+const DEFAULT_GAME_DLL: &str = r"D:\Game\Hypergryph Launcher\games\Arknights\GameAssembly.dll";
+
+/// 独立宿主：`LoadLibrary(GameAssembly.dll)` + `il2cpp_init`，然后在本线程服务管道。
+///
+/// 没有游戏进程、没有注入时也能验证桥的全部读写/调用路径：元数据路径由
+/// `WinHost::load_and_init` 指到官方客户端的 `Arknights_Data\il2cpp_data`。
+#[cfg(windows)]
+fn host_command(
+    pipe: &str,
+    dll: &std::path::Path,
+    via_dll: Option<&std::path::Path>,
+) -> Result<()> {
+    use std::io::Write;
+
+    use il2cpp_bridge::windows::WinHost;
+    use il2cpp_bridge::Bridge;
+
+    let host = WinHost::load_and_init(dll)?;
+    // 独立宿主没有 Unity 引擎：叠加层（UGUI）与引擎相关的 hook 要跳过，
+    // 用环境变量告诉内置插件当前是 standalone 模式。
+    std::env::set_var("DTNEXT_STANDALONE", "1");
+    // 先 init 再起插件：unity-log 要用 il2cpp API 去 hook `Application.CallLogCallback`。
+    let plugins = il2cpp_bridge::plugin::start_default();
+    let info = il2cpp_bridge::Host::info(&host);
+
+    if let Some(dylib) = via_dll {
+        // 注入载体路径：宿主已经把 GameAssembly 加载好并 init 过，现在把桥 DLL
+        // 装进来，让它的 DllMain 自己起线程 attach + serve。这是真实注入时会走的
+        // 同一段代码，只是宿主换成了我们的独立进程。
+        std::env::set_var("DTNEXT_IL2CPP_PIPE", pipe);
+        WinHost::load_bridge_dll(dylib)?;
+        println!(
+            "独立 IL2CPP 宿主已就绪（经 DLL 注入：{}）：GameAssembly @ {:#x}，{} 个 API，{} 个插件，管道 {pipe}\nCtrl+C 结束",
+            dylib.display(),
+            info.game_assembly_base,
+            info.api_count,
+            plugins.plugin_list().len()
+        );
+        let _ = std::io::stdout().flush();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
+
+    println!(
+        "独立 IL2CPP 宿主已就绪：GameAssembly @ {:#x}，{} 个 API，{} 个插件，管道 {pipe}\nCtrl+C 结束",
+        info.game_assembly_base,
+        info.api_count,
+        plugins.plugin_list().len()
+    );
+    let _ = std::io::stdout().flush();
+    il2cpp_bridge::pipe::serve(Bridge::new(host), pipe, u64::MAX)
+}
+
+#[cfg(not(windows))]
+fn host_command(
+    _pipe: &str,
+    _dll: &std::path::Path,
+    _via_dll: Option<&std::path::Path>,
+) -> Result<()> {
+    bail!("独立宿主只在 Windows 上实现")
+}
+
+fn parse_ptr(text: &str) -> Result<u64, String> {
+    let text = text.trim();
+    let result = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16)
+    } else {
+        text.parse::<u64>()
+    };
+    result.map_err(|_| format!("不是合法指针：{text}"))
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    if let Command::Mcp { list_tools } = &cli.command {
+        if *list_tools {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&il2cpp_bridge::mcp::tool_catalog())?
+            );
+            return Ok(());
+        }
+        return il2cpp_bridge::mcp::serve_stdio(&cli.pipe);
+    }
+    if let Command::Host { dll, via_dll } = &cli.command {
+        return host_command(&cli.pipe, dll, via_dll.as_deref());
+    }
+    let mut request = json!({ "id": 1u64 });
+    let op = match &cli.command {
+        Command::Ping => "ping",
+        Command::Info => "info",
+        Command::FindClass {
+            namespace,
+            name,
+            image,
+        } => {
+            request["namespace"] = json!(namespace);
+            request["name"] = json!(name);
+            if let Some(image) = image {
+                request["image"] = json!(image);
+            }
+            "find_class"
+        }
+        Command::Fields { class } => {
+            request["class"] = json!(format!("{class:#x}"));
+            "fields"
+        }
+        Command::FindField { class, field } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["field"] = json!(field);
+            "find_field"
+        }
+        Command::ReadField {
+            class,
+            field,
+            object,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["field"] = json!(field);
+            if let Some(object) = object {
+                request["object"] = json!(format!("{object:#x}"));
+            }
+            "read_field"
+        }
+        Command::WriteField {
+            class,
+            field,
+            object,
+            hex,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["field"] = json!(field);
+            request["hex"] = json!(hex);
+            if let Some(object) = object {
+                request["object"] = json!(format!("{object:#x}"));
+            }
+            "write_field"
+        }
+        Command::FindMethod {
+            class,
+            method,
+            argc,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["method"] = json!(method);
+            request["argc"] = json!(argc);
+            "find_method"
+        }
+        Command::Invoke {
+            class,
+            method,
+            argc,
+            object,
+            args,
+            args_json,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["method"] = json!(method);
+            request["argc"] = json!(argc);
+            if let Some(object) = object {
+                request["object"] = json!(format!("{object:#x}"));
+            }
+            let values: Vec<Value> = if let Some(text) = args_json {
+                let parsed: Value = serde_json::from_str(text)
+                    .map_err(|err| anyhow::anyhow!("--args JSON 解析失败：{err}"))?;
+                parsed
+                    .as_array()
+                    .ok_or_else(|| anyhow::anyhow!("--args 必须是 JSON 数组"))?
+                    .clone()
+            } else {
+                args.iter()
+                    .map(|text| {
+                        serde_json::from_str(text)
+                            .map_err(|err| anyhow::anyhow!("--arg {text} 不是合法 JSON：{err}"))
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            };
+            request["args"] = json!(values);
+            "invoke"
+        }
+        Command::ReadString { object } => {
+            request["object"] = json!(format!("{object:#x}"));
+            "read_string"
+        }
+        Command::ObjectNew { class } => {
+            request["class"] = json!(format!("{class:#x}"));
+            "object_new"
+        }
+        Command::StringNew { text } => {
+            request["name"] = json!(text);
+            "string_new"
+        }
+        Command::HookMethod {
+            class,
+            method,
+            argc,
+            text,
+            call_original,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["method"] = json!(method);
+            request["argc"] = json!(argc);
+            request["name"] = json!(text);
+            request["call_original"] = json!(call_original);
+            "hook_method"
+        }
+        Command::UnhookMethod {
+            class,
+            method,
+            argc,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["method"] = json!(method);
+            request["argc"] = json!(argc);
+            "unhook_method"
+        }
+        Command::HookCapture {
+            class,
+            method,
+            argc,
+            skip_original,
+        } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["method"] = json!(method);
+            request["argc"] = json!(argc);
+            request["call_original"] = json!(!skip_original);
+            "hook_capture"
+        }
+        Command::Captured => "captured",
+        Command::ReadObject { class, object } => {
+            request["class"] = json!(format!("{class:#x}"));
+            request["object"] = json!(format!("{object:#x}"));
+            "read_object"
+        }
+        Command::EnemyHp => "enemy_hp",
+        Command::EnemyHpUninstall => "enemy_hp_uninstall",
+        Command::LuaEval {
+            code,
+            file,
+            chunk,
+            now,
+            object,
+        } => {
+            let code = match (file, code) {
+                (Some(path), _) => std::fs::read_to_string(&path)
+                    .map_err(|err| anyhow::anyhow!("读 Lua 文件失败 {}：{err}", path.display()))?,
+                (None, Some(code)) => code.clone(),
+                (None, None) => bail!("lua-eval 需要 --code 或 --file"),
+            };
+            request["code"] = json!(code);
+            if let Some(chunk) = chunk {
+                request["chunk"] = json!(chunk);
+            }
+            if *now {
+                request["now"] = json!(true);
+            }
+            if let Some(object) = object {
+                request["object"] = json!(format!("{object:#x}"));
+            }
+            "lua_eval"
+        }
+        Command::LuaStatus => "lua_status",
+        Command::LuaUninstall => "lua_uninstall",
+        Command::Overlay => "overlay",
+        Command::OverlayToggle => "overlay_toggle",
+        Command::OverlayClear => "overlay_clear",
+        Command::TraceHooks => "trace_hooks",
+        Command::TraceUnhookAll => "trace_unhook_all",
+        Command::Plugins => "plugins",
+        Command::Network { action } => {
+            let (name, payload) = match action {
+                NetworkCommand::Start => ("start", json!({})),
+                NetworkCommand::Stop => ("stop", json!({})),
+                NetworkCommand::Status => ("status", json!({})),
+                NetworkCommand::List {
+                    limit,
+                    since,
+                    filter,
+                } => ("list", json!({"limit":limit,"since":since,"filter":filter})),
+                NetworkCommand::Detail { seq } => ("detail", json!({"seq":seq})),
+                NetworkCommand::Clear => ("clear", json!({})),
+                NetworkCommand::Export { format } => ("export", json!({"format":format})),
+            };
+            request["name"] = json!(name);
+            request["args"] = json!([payload]);
+            "network"
+        }
+        Command::Events {
+            limit,
+            since,
+            plugin,
+            kind,
+        } => {
+            if let Some(limit) = limit {
+                request["limit"] = json!(limit);
+            }
+            if let Some(since) = since {
+                request["since"] = json!(since);
+            }
+            if let Some(plugin) = plugin {
+                request["name"] = json!(plugin);
+            }
+            if let Some(kind) = kind {
+                request["kind"] = json!(kind);
+            }
+            "events"
+        }
+        Command::Host { .. } | Command::Mcp { .. } => unreachable!("Host / MCP 在上面提前处理"),
+        Command::Raw { json } => {
+            let mut value: Value = serde_json::from_str(json)
+                .map_err(|err| anyhow::anyhow!("请求不是合法 JSON：{err}"))?;
+            if value.get("op").is_none() {
+                bail!("请求缺少 op");
+            }
+            if value.get("id").is_none() {
+                value["id"] = json!(1);
+            }
+            request = value;
+            "raw"
+        }
+    };
+    if op != "raw" {
+        request["op"] = json!(op);
+    }
+
+    let line = serde_json::to_string(&request)?;
+    let response = exchange_json(&cli.pipe, &line)?;
+    let ok = response.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    let output = if cli.quiet {
+        response.get("data").cloned().unwrap_or(Value::Null)
+    } else {
+        response.clone()
+    };
+    println!("{}", serde_json::to_string_pretty(&output)?);
+    if !ok {
+        let message = response
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("未知错误");
+        bail!("{message}");
+    }
+    Ok(())
+}

@@ -1,0 +1,195 @@
+"""Run only an explicitly staged, owned worker and retain a bounded diagnostic.
+
+This is a Unity bootstrap probe, not a battle simulator. No status is promoted
+to engineReady and no replay metadata is emitted as newly computed battle data.
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+MAX_LOG = 2 * 1024 * 1024
+MANAGED_EXCEPTION = re.compile(r"^(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
+REPORTED_EXCEPTION = re.compile(
+    r"^[^\r\n]{1,200}:\s+(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
+
+
+def _exception_heading(lines, index):
+    match = MANAGED_EXCEPTION.match(lines[index])
+    if match:
+        return match
+    # Native catches sometimes prepend a context label to exception.ToString().
+    # Require the following managed stack frame before treating that form as
+    # a reported exception, so prose mentioning a type stays harmless.
+    if index + 1 < len(lines) and re.match(r"^\s+at\s+\S", lines[index + 1]):
+        return REPORTED_EXCEPTION.match(lines[index])
+    return None
+
+
+def managed_exceptions(text):
+    """Bounded Unity exception diagnostics, including lifecycle callbacks.
+
+    Start/Awake exceptions can be logged outside the worker coroutine while
+    its object assertions still return normally. Do not promote that task's
+    success into an exception-free bootstrap result.
+    """
+    lines = text.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        match = _exception_heading(lines, index)
+        if match:
+            excerpt = [line[:1000]]
+            for offset, following in enumerate(lines[index+1:index+13], index + 1):
+                if not following.strip() or _exception_heading(lines, offset):
+                    break
+                excerpt.append(following[:500])
+            found.append({"type": match.group("type"), "line": index + 1,
+                          "details": "\n".join(excerpt)[:4000]})
+            if len(found) == 64:
+                break
+    return found
+
+
+def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump: bool,
+        owned_process_exit: bool = False, *, max_unity_log: int = MAX_LOG):
+    if type(max_unity_log) is not int or not MAX_LOG <= max_unity_log <= 32 * 1024 * 1024:
+        raise ValueError("Unity diagnostic budget must be 2..32 MiB")
+    stage = stage.resolve(strict=True)
+    manifest_path = stage / "stage-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    if manifest.get("schemaVersion") != 1 or manifest.get("engineReady") is not False:
+        raise ValueError("An explicit isolated stage manifest is required")
+    source = Path(manifest["gameDir"]).resolve(strict=True)
+    if stage == source or source in stage.parents:
+        raise ValueError("Cannot execute the installed client or its subdirectories")
+    if Path(manifest["output"]).resolve(strict=True) != stage:
+        raise ValueError("Stage manifest output differs from selected directory")
+    output = output.resolve()
+    if output.exists():
+        raise ValueError("Output directory must not already exist")
+    if output == source or source in output.parents:
+        raise ValueError("Diagnostic output must not be in the installed game")
+    if script is not None:
+        script = script.resolve(strict=True)
+        if script.stat().st_size > 1024 * 1024:
+            raise ValueError("Lua script exceeds 1 MiB")
+    output.mkdir(parents=True)
+    native = output / "native-report.json"
+    stdout = output / "stdout.log"
+    unity_log = native.with_suffix(".unity.log")
+    command = [str(stage / "worker.exe"), "--report", str(native),
+               "--timeout-seconds", str(timeout)]
+    if script is not None:
+        command += ["--script", str(script)]
+    if owned_process_exit:
+        command += ["--owned-process-exit"]
+    env = os.environ.copy()
+    env.pop("DTNEXT_WORKER_SKIP_PUMP", None)
+    if skip_pump:
+        env["DTNEXT_WORKER_SKIP_PUMP"] = "1"
+    begin = time.monotonic()
+    reason = None
+    # Popen returns the only process this runner is allowed to terminate.
+    with stdout.open("xb") as stream:
+        process = subprocess.Popen(command, cwd=stage, env=env, stdout=stream,
+                                   stderr=subprocess.STDOUT,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            while process.poll() is None:
+                if time.monotonic() - begin > timeout + 5:
+                    reason = "parent-timeout"
+                    process.kill()
+                    break
+                if stdout.stat().st_size > MAX_LOG or (unity_log.exists() and unity_log.stat().st_size > max_unity_log):
+                    reason = "log-limit"
+                    process.kill()
+                    break
+                time.sleep(0.05)
+            code = process.wait(timeout=5)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+    raw = None
+    diagnostic_errors = []
+    if native.exists() and native.stat().st_size <= MAX_LOG:
+        try:
+            raw = json.loads(native.read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                diagnostic_errors.append("native report: expected JSON object")
+                raw = None
+        except (ValueError, OSError) as error:
+            diagnostic_errors.append("native report: " + str(error)[:300])
+    exceptions = []
+    exception_file = native.with_suffix(".exceptions.jsonl")
+    if exception_file.exists() and exception_file.stat().st_size <= MAX_LOG:
+        for index, line in enumerate(exception_file.read_text(errors="replace").splitlines()):
+            if line:
+                try:
+                    exceptions.append(json.loads(line))
+                except ValueError as error:
+                    diagnostic_errors.append(f"exception line {index + 1}: {str(error)[:300]}")
+    managed = []
+    unity_log_valid = True
+    if unity_log.exists():
+        if unity_log.stat().st_size > max_unity_log:
+            unity_log_valid = False
+            diagnostic_errors.append("Unity log exceeds diagnostic size limit")
+        else:
+            managed = managed_exceptions(unity_log.read_text(encoding="utf-8", errors="replace"))
+    task_passed = code == 0 and raw is not None and raw.get("phase") == "probe" and raw.get("status") == "passed"
+    passed = task_passed and unity_log_valid and not managed
+    details = raw.get("details") if raw else None
+    unity_ready = bool(passed and script is None and isinstance(details, dict)
+                       and isinstance(details.get("results"), list) and details["results"]
+                       and details["results"][0] == "unity-object-probe-v2"
+                       and isinstance(details.get("mainThreadSteps"), int)
+                       and details["mainThreadSteps"] >= 2
+                       and isinstance(details.get("threadId"), int) and details["threadId"] > 0
+                       and details["threadId"] == raw.get("mainThreadId"))
+    summary = {"schemaVersion": 1, "status": "probe-passed" if passed else "blocked",
+               "unityLogByteLimit": max_unity_log,
+               "unityBootstrapReady": unity_ready,
+               "engineReady": False, "battleStatsProduced": False,
+               "exitCode": code, "exitCodeHex":f"0x{code & 0xffffffff:08x}",
+               "elapsedSeconds": round(time.monotonic() - begin, 3),
+               "terminationReason": reason, "nativeReport": raw,
+               "requestedShutdownMode": "owned-process-after-task" if owned_process_exit else "unity-quit",
+               "taskPassed": task_passed, "managedExceptions": managed,
+               "exceptions": exceptions, "diagnosticErrors":diagnostic_errors, "stage": str(stage),
+               "script": str(script) if script else "built-in native object / Null graphics probe"}
+    (output / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                                      encoding="utf-8")
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--script", type=Path)
+    parser.add_argument("--timeout", default=20, type=int, choices=range(2, 121))
+    parser.add_argument("--skip-pump", action="store_true",
+                        help="Diagnostic: enter Unity without any IL2CPP pump hook")
+    parser.add_argument("--owned-process-exit", action="store_true",
+                        help="Explicit single-job policy: exit only the worker after its completed task report")
+    args = parser.parse_args()
+    try:
+        result = run(args.stage, args.output, args.script, args.timeout, args.skip_pump,
+                     args.owned_process_exit)
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
+        print(json.dumps({"status": "invalid", "engineReady": False, "error": str(error)}))
+        return 2
+    print(json.dumps({"status": result["status"], "engineReady": False,
+                      "unityBootstrapReady":result["unityBootstrapReady"],
+                      "exitCode": result["exitCode"], "elapsedSeconds": result["elapsedSeconds"],
+                      "report": str(args.output.resolve() / "result.json")}))
+    return 0 if result["status"] == "probe-passed" else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
