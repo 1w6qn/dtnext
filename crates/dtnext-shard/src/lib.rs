@@ -1782,6 +1782,7 @@ pub enum ShardRequest {
         now: i64,
         good_id: String,
         count: i64,
+        perm: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/getAllItems（WAL op=172）。
@@ -1834,6 +1835,7 @@ pub enum ShardRequest {
         now: i64,
         good_id: String,
         count: i64,
+        perm: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/confirmMissions（WAL op=181）。
@@ -4587,8 +4589,15 @@ fn run_shard(
                 let out = worker.crisis_get_good_list(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisBuyGoods { uid, now, good_id, count, reply } => {
-                let out = worker.crisis_buy_goods(&uid, now, &good_id, count);
+            ShardRequest::CrisisBuyGoods {
+                uid,
+                now,
+                good_id,
+                count,
+                perm,
+                reply,
+            } => {
+                let out = worker.crisis_buy_goods(&uid, now, &good_id, count, perm);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisGetAllItems { uid, now, reply } => {
@@ -4630,8 +4639,15 @@ fn run_shard(
                 let out = worker.crisis_v2_get_good_list(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisV2BuyGood { uid, now, good_id, count, reply } => {
-                let out = worker.crisis_v2_buy_good(&uid, now, &good_id, count);
+            ShardRequest::CrisisV2BuyGood {
+                uid,
+                now,
+                good_id,
+                count,
+                perm,
+                reply,
+            } => {
+                let out = worker.crisis_v2_buy_good(&uid, now, &good_id, count, perm);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2ConfirmMissions { uid, now, map_id, missions, reply } => {
@@ -8913,15 +8929,18 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    fn crisis_get_good_list(&mut self, uid: &str, _now: i64) -> ShardResult {
+    fn crisis_get_good_list(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let package = self.package.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::v1_get_good_list(&mut player.player);
+        let body = dtnext_rules::crisis::shop::list(&mut player.player, package.as_deref(), &tables, now, false).map_err(ShardError::from)?;
         Self::crisis_good_list_bytes(&body, &player.take_delta_part(), false)
     }
 
-    fn crisis_buy_goods(&mut self, uid: &str, now: i64, good_id: &str, count: i64) -> ShardResult {
-        self.crisis_transaction(uid, now, OP_CRISIS_BUY_GOODS, |player, _| {
-            let out = dtnext_rules::crisis::v1_buy_goods_live(&mut player.player, good_id, count).map_err(ShardError::from)?;
+    fn crisis_buy_goods(&mut self, uid: &str, now: i64, good_id: &str, count: i64, perm: Option<i64>) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        self.crisis_transaction(uid, now, OP_CRISIS_BUY_GOODS, |player, package| {
+            let out = dtnext_rules::crisis::shop::buy(&mut player.player, package, &tables, now, false, good_id, count, perm).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_buy_goods_body(&Self::granted_items_json(&out.items)?, player.take_delta_part().as_bytes()))
         })
     }
@@ -9003,14 +9022,18 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         Self::tower_bytes(response::crisis_v2_get_snapshot_body(&simple, &detail, player.take_delta_part().as_bytes()))
     }
 
-    fn crisis_v2_get_good_list(&mut self, uid: &str, _now: i64) -> ShardResult {
+    fn crisis_v2_get_good_list(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        let package = self.package.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        Self::crisis_good_list_bytes(&dtnext_rules::v2_get_good_list(), &player.take_delta_part(), true)
+        let body = dtnext_rules::crisis::shop::list(&mut player.player, package.as_deref(), &tables, now, true).map_err(ShardError::from)?;
+        Self::crisis_good_list_bytes(&body, &player.take_delta_part(), true)
     }
 
-    fn crisis_v2_buy_good(&mut self, uid: &str, now: i64, good_id: &str, count: i64) -> ShardResult {
-        self.crisis_transaction(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, _| {
-            let out = dtnext_rules::crisis::v2_buy_good_live(&mut player.player, good_id, count).map_err(ShardError::from)?;
+    fn crisis_v2_buy_good(&mut self, uid: &str, now: i64, good_id: &str, count: i64, perm: Option<i64>) -> ShardResult {
+        let tables = self.crisis.clone().unwrap_or_default();
+        self.crisis_transaction(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
+            let out = dtnext_rules::crisis::shop::buy(&mut player.player, package, &tables, now, true, good_id, count, perm).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_v2_buy_good_body(&Self::granted_items_json(&out.items)?, player.take_delta_part().as_bytes()))
         })
     }

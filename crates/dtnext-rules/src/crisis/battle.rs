@@ -125,12 +125,3 @@ pub(super) fn report(
     }
     Ok(report)
 }
-
-/// 缺少官方商品目录时不能记一次没有发货的购买。
-pub fn v2_buy_good_live(
-    _state: &mut PlayerState,
-    _good_id: &str,
-    _count: i64,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    Err(RuleError::bad_request("危机合约V2商品目录缺失，暂不可购买"))
-}
