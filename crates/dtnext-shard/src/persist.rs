@@ -25,6 +25,8 @@ use anyhow::{bail, Context, Result};
 
 /// WAL 记录 magic（DTL2：uid 级命令日志）。
 pub const LOG_MAGIC: &[u8; 4] = b"DTL2";
+/// 加载期玩家字段修复：version=1 + 冻结分区 patch（含隐藏的原值备份）。
+pub const OP_SAVE_REPAIR: u16 = 271;
 /// 快照 footer magic。
 pub const SNAP_MAGIC: &[u8; 4] = b"DTSF";
 /// 冷存储帧 magic。
@@ -399,9 +401,11 @@ impl WalWriter {
     pub fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Result<()> {
         let frame = encode_frame(self.seq, ts, uid, op, payload);
         let file = self.file.as_mut().context("wal writer is closed")?;
-        file.write_all(&frame)
-            .with_context(|| format!("append wal {}", self.path.display()))?;
-        file.flush()?;
+        if let Err(error) = file.write_all(&frame).and_then(|_| file.flush()) {
+            // 可能已写入半帧；关闭 writer，禁止在坏尾部之后继续追加并确认新状态。
+            self.close();
+            return Err(error).with_context(|| format!("append wal {}", self.path.display()));
+        }
         self.seq += 1;
         Ok(())
     }

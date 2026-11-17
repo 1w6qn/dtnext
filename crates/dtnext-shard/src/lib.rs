@@ -11945,7 +11945,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             if self.players.len() >= self.max_players {
                 self.evict_lru();
             }
-            let state = match self.store.as_mut() {
+            let mut state = match self.store.as_mut() {
                 Some(store) => store
                     .materialize(
                         &self.seed,
@@ -11971,6 +11971,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                     .load()
                     .with_context(|| format!("load player state for uid {uid}"))?,
             };
+            if self.store.is_none() {
+                let repair = dtnext_rules::save_repair::prepare(&mut state, self.package.as_deref(), uid)?;
+                repair.apply(&mut state)?;
+                state.clear_dirty();
+            }
             self.players
                 .insert(uid.to_owned(), PlayerWorker::new(state, self.package.clone()));
         }
@@ -13349,9 +13354,14 @@ impl ShardStore {
                 "migrated legacy extension keys into dnExt"
             );
         }
-        if let Some(records) = self.pending.remove(uid) {
+        if let Some(records) = self.pending.get(uid) {
             for record in records {
                 if record.seq >= base_seq {
+                    if record.op == persist::OP_SAVE_REPAIR {
+                        dtnext_rules::save_repair::replay(&mut state, &record.payload)
+                            .with_context(|| format!("replay save repair seq {} for uid {uid}", record.seq))?;
+                        continue;
+                    }
                     apply_record(
                         package,
                         voucher,
@@ -13374,6 +13384,17 @@ impl ShardStore {
                 }
             }
         }
+        let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
+        if !repair.is_empty() {
+            // WAL 必须成功才发布候选态；失败保留 pending，下一次物化仍能完整恢复。
+            self.wal.append(0, uid, persist::OP_SAVE_REPAIR, &repair.payload()?)?;
+            self.next_seq = self.wal.seq();
+            self.dirty.insert(uid.to_string());
+            repair.apply(&mut state)?;
+            tracing::warn!(shard = self.shard_id, uid, paths = ?repair.paths,
+                "repaired player save fields; originals retained in dnExt.saveRepair");
+        }
+        self.pending.remove(uid);
         // 重放/加载产生的 delta 脏位不应跨进程（syncData 总是给全量）；
         // 持久化脏位保留：重放出来的分区仍需要落库。
         state.clear_dirty();

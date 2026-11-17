@@ -39,13 +39,6 @@ impl Raw {
             Raw::Owned(bytes) => bytes,
         }
     }
-
-    fn into_vec(self) -> Vec<u8> {
-        match self {
-            Raw::Shared(buffer, range) => buffer[range].to_vec(),
-            Raw::Owned(bytes) => bytes,
-        }
-    }
 }
 
 /// 服务端专用分区：既不下发给客户端（不在 user_bytes / delta 里），
@@ -104,11 +97,13 @@ impl Partition {
     /// 取槽树（首次访问时从原始字节解析，解析成功后 raw 失效）。
     fn tree_mut(&mut self) -> Result<&mut Obj> {
         if self.tree.is_none() {
-            let bytes = match self.raw.take() {
-                Some(raw) => raw.into_vec(),
-                None => b"{}".to_vec(),
+            let tree = match self.raw.as_ref() {
+                Some(raw) => Obj::parse_object(raw.bytes())?,
+                None => Obj::empty(),
             };
-            self.tree = Some(Obj::parse_object(&bytes)?);
+            // 解析失败仍须保留原字节：加载期修复需要原值，读取失败不能变成清空分区。
+            self.raw = None;
+            self.tree = Some(tree);
         }
         Ok(self.tree.as_mut().expect("tree is present"))
     }
