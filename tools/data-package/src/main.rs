@@ -5,6 +5,7 @@
 
 mod indexer;
 mod unityfs;
+mod update;
 
 use std::fs;
 use std::io::Read;
@@ -28,6 +29,14 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Cmd {
+    /// 下载/校验并原子发布官方 Excel、商店及卡池资源（不热切运行中的服务）
+    Update {
+        #[arg(long, default_value = "config/resources.toml")]
+        config: PathBuf,
+        /// 定时检查间隔（秒）；不指定则执行一次。失败保留当前发布并等待下一轮。
+        #[arg(long, value_parser = clap::value_parser!(u64).range(60..))]
+        watch: Option<u64>,
+    },
     /// 列出每个 .dat 里解出的 TextAsset（名称/大小/类型猜测）
     List {
         #[arg(long)]
@@ -79,6 +88,7 @@ enum Cmd {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
+        Cmd::Update { config, watch } => update::run(&config, watch),
         Cmd::List { input, limit_bundles } => list(&input, limit_bundles),
         Cmd::Scan { input, hot_update, limit_bundles } => scan(&input, hot_update.as_deref(), limit_bundles),
         Cmd::Build { input, hot_update, output } => build(&input, &hot_update, &output),

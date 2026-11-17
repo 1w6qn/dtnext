@@ -310,6 +310,46 @@ impl Store {
         Ok(())
     }
 
+    /// 原子应用一个资源发布的配置行，并立即 fsync 发布标记 `resources/current`。
+    /// 同一发布不再覆盖配置库中的人工定制；新发布仅替换列明的 key，不删除其它行。
+    /// 返回实际变更的配置行数（不含发布标记）；任何失败都不会提交部分行或标记。
+    pub fn config_apply_release(
+        &self,
+        id: &str,
+        values: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<usize> {
+        anyhow::ensure!(!id.is_empty(), "empty resource release id");
+        anyhow::ensure!(
+            !values.contains_key("resources/current"),
+            "resource configs cannot replace the release marker"
+        );
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::Immediate)?;
+        let updated = {
+            let mut table = txn.open_table(CONFIG)?;
+            if table
+                .get("resources/current")?
+                .is_some_and(|current| current.value() == id.as_bytes())
+            {
+                return Ok(0);
+            }
+            let mut updated = 0usize;
+            for (key, value) in values {
+                let unchanged = table
+                    .get(key.as_str())?
+                    .is_some_and(|current| current.value() == value.as_slice());
+                if !unchanged {
+                    table.insert(key.as_str(), value.as_slice())?;
+                    updated += 1;
+                }
+            }
+            table.insert("resources/current", id.as_bytes())?;
+            updated
+        };
+        txn.commit()?;
+        Ok(updated)
+    }
+
     /// 按前缀枚举配置行 key。
     pub fn config_keys(&self, prefix: &str) -> Result<Vec<String>> {
         let txn = self.db.begin_read()?;

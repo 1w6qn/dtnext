@@ -1,0 +1,123 @@
+# 资源自动更新
+
+`data-package update` 将官方 Excel 与辅助 JSON 构建成不可变资源发布，全部校验后原子切换 `current.json`。服务端启动时更新并校验发布，再把商店、卡池等资源以一笔事务导入配置库。运行中的服务继续使用启动时的数据，重启后应用新发布。
+
+## 准备与启动
+
+在仓库根目录执行：
+
+```powershell
+. ./scripts/env.ps1
+cargo build -p data-package -p dtnext-bin
+
+# schema 是构建输入，不从不明地址自动下载。指定匹配客户端版本的 schema JSON 目录。
+# 本机已有 DoctorateTs 时可一次性复制；换机器需改成自己的来源。
+New-Item -ItemType Directory -Force data/schemas | Out-Null
+Copy-Item ../DoctorateTs/scripts/vendor/fbs-schemas/*.json data/schemas/
+
+# 检查 config/resources.toml 中的源路径与客户端版本，然后更新一次。
+./target/debug/data-package.exe update --config config/resources.toml
+
+# 样例服务配置已启用启动检查；两个 exe 应放在同一目录。
+./target/debug/dtnext.exe --config config/dtnext.toml
+```
+
+运行配置中的 `[resource_update]`：
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `config` | `config/resources.toml` | 传给更新器的配置路径 |
+| `root` | `data/resources` | 服务端读取发布的位置，须与更新器输出一致 |
+| `on_start` | `true` | 启动时执行更新器；设为 false 仅加载现有发布 |
+| `required` | `false` | true 时更新失败或没有发布则拒绝启动 |
+| `updater` | 服务端同目录 `data-package(.exe)` | 可显式指定更新器路径 |
+
+删除 `[resource_update]` 则保持原有加载行为。配置中的路径按服务端工作目录解析；更新器 TOML 内的路径按该 TOML 所在目录解析。
+
+默认更新失败会继续使用调用更新器前已校验的发布；首次无发布则使用原 `package` 和迁移源。已经存在但损坏的发布会明确阻止启动。显式 `--package` 必须与发布包指向同一目录，避免把新商店／卡池配置搭配旧表；要固定旧包可禁用整个资源发布接线。
+
+## Excel 来源与校验
+
+默认链路：官方 Windows `version` → 相同 `resVersion` 下的 `hot_update_list.json` → 全部 `anon/*.bin` 对应 `.dat`。表名藏在 bundle 内，不能仅下载上一版本识别到的表，否则会漏掉新增或换名的表。
+
+- `version_url` 和含 `{resVersion}` 的 `assets_url` 可配置，便于使用受信任镜像。
+- `client_version` 可固定兼容版本；样例固定 `2.7.91`。官方客户端版本变化时先核对 schema，再调整配置。
+- 清单 `totalSize` 是 ZIP 长度，`abSize` 是解压后的 bundle 长度。完整 MD5 存在且 `meta&1 == 0` 时校验 MD5；anon 的四位短令牌不是完整 MD5。文件名中的 32hex 也不是下载内容 MD5。
+- 所有下载校验 ZIP 单条目、大小及 CRC；缓存 sidecar 同时绑定清单条目的元数据和本地 SHA-256。缓存不完整或摘要不符时重新下载。
+- 必须包含工具白名单全部 63 张表，FBO 表必须有匹配 schema 并成功生成容器索引，之后执行 `verify` 和实际 `Package::open`。缺表／缺 schema 不发布半个包。
+- 清单和 schema 摘要都未变化时复用已校验包，不重新生成索引；资源发布 ID 由完整 manifest 的 SHA-256 决定，相同输入得到相同发布。
+
+schema 漂移的自动校验只能发现缺失和解析错误，不能证明所有字段语义仍兼容。schema 应通过客户端契约或内容包核验后更新，不自动猜测新字段布局。
+
+## 商店、卡池及其他 JSON
+
+这些资源并不全在 Excel 内。默认 `[[directory]]` 跟踪仓库 `data/shop`、`data/gacha`、`data/depot`、`data/crisis`、`data/crisisV2` 下的 JSON，文件变化会在下一次成功发布／启动后覆盖已有配置库对应行。它们仍是原有迁移或抓包来源，不能因为自动导入就视为最新官方全量数据。
+
+可将目录替换为自己的可信快照目录，或按文件指定 HTTP(S) 地址：
+
+```toml
+[[json]]
+key = "shop/HighGoodList.json"
+source = "https://your-resource-host/HighGoodList.json"
+# 可选：固定快照的 SHA-256；地址是滚动更新时不要固定旧摘要。
+# sha256 = "..."
+
+[[json]]
+key = "gacha/gacha_detail_table.json"
+source = "../run/resource-snapshots/gacha_detail_table.json"
+```
+
+支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。目录不存在、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
+
+优先级为目录快照 < 官服同步 < 显式 `[[json]]`。卡池详情官服同步会合并到目录基线，保留未更新的历史池；显式 JSON 则整表替换。响应信封的 `playerDataDelta` 不导入。
+
+### 可选官服会话同步
+
+没有无需认证的官方公开商店／卡池详情静态源。设置 `official_session` 后可用**专门提供的现成官服会话**同步；更新器不执行手机号／密码登录，不从客户端进程读取凭据。
+
+```toml
+official_session = "../run/official-resource-session.json"
+```
+
+把这行放在 TOML 顶层、所有 `[[directory]]` / `[[json]]` 前。会话文件格式：
+
+```json
+{
+  "base_url": "https://ak-gs-gf.hypergryph.com",
+  "uid": "<uid>",
+  "secret": "<secret>",
+  "seqnum": 1
+}
+```
+
+`seqnum` 是下一请求使用的序号。会话文件含凭据，放在已忽略的 `run/` 下，不要提交，也不要和客户端共享同一会话。更新器独占会话锁，发送前原子预留序号、返回后持久化下一序号；请求结果不确定时留 `pending_seqnum` 并停止。此时需取得新会话，不能直接清掉标记重放原请求。
+
+同步范围：High、Classic、Low、EPGS、Skin、Furni、Cash、Extra 商店列表，以及内容包中当前开放卡池的 `getPoolDetail`。去除 delta、角标等显式玩家字段，仅保留规则消费的商品字段。卡池详情按池 ID 排序，非零 `gachaObjGroupType` 不猜测其自选状态。
+
+商店仍是抓取账号当时可见的快照，并非官方完整商品配置；该账号条件造成的不可见商品无法恢复。REP、Social、GP 有明确账号库存／等级投影，默认不从会话同步；LMTGS 使用本地规则生成，AllProductList 属于另一认证域，也不猜测获取方式。这些资源可用可信导出文件单独配置。任一会话请求失败则不发布部分批次；不自动重试带会话序号的请求。
+
+## 定时检查与恢复
+
+```powershell
+# 每小时检查一次；最小间隔60秒。Ctrl+C停止。
+./target/debug/data-package.exe update --config config/resources.toml --watch 3600
+```
+
+定时模式只准备下一发布，运行中的服务重启后生效。通过同一个输出根目录／缓存目录的系统文件锁避免并发更新；进程退出自动释放锁。公开资源 GET 有限重试，下载先写临时文件，失败不会替换已发布资源。
+
+目录结构：
+
+```text
+data/resource-cache/bundles/       # 下载缓存及完整性 sidecar
+data/resources/current.json       # 唯一发布指针（release ID）
+data/resources/releases/<sha256>/
+  release.json                    # 版本、包路径、配置键、全体文件摘要
+  pkg/<content_hash>/              # Excel、schema、索引及原始清单
+  configs/<namespace>/<file>.json  # 本次辅助资源
+```
+
+发布文件不可原地修改，旧发布和旧内容包保留。回滚时停止更新器，将 `current.json` 原子替换为某个已验证旧发布 ID，再以 `on_start=false` 重启服务；否则启动更新器会再次指向最新发布。
+
+配置行和 `resources/current` 标记同一笔 redb 事务落盘，不会出现半批商品更新。相同发布不重复覆盖库内人工定制；新发布只覆盖列明的键，未列明的配置继续保留。资源更新不改玩家存档，也不发放或扣除资源。
+
+本次实施与实测范围见[验证记录](archive/resource-updates-2026-11-17.md)。

@@ -26,6 +26,9 @@ pub struct Config {
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     #[serde(default)]
     pub package: Option<String>,
+    /// 可选资源发布更新；不配置时维持原内容包与配置库启动行为。
+    #[serde(default)]
+    pub resource_update: Option<ResourceUpdateConfig>,
     /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰状态先写 cold.log，可恢复）
     #[serde(default = "default_max_players_per_shard")]
     pub max_players_per_shard: usize,
@@ -79,6 +82,34 @@ pub struct Config {
     pub log: LogConfig,
 }
 
+/// 启动前资源更新。相对路径均按进程工作目录解析。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ResourceUpdateConfig {
+    /// 传给 `data-package update --config` 的更新器配置路径。
+    pub config: String,
+    /// 已发布资源根目录；必须与更新器配置的输出根目录一致。
+    pub root: String,
+    /// 是否在启动时先调用更新器；false 仍会读取并校验现有 current。
+    pub on_start: bool,
+    /// 更新器程序；None 使用服务端可执行文件同目录的 data-package（Windows 为 .exe）。
+    pub updater: Option<String>,
+    /// true 时更新失败或没有已发布 current 均拒绝启动。
+    pub required: bool,
+}
+
+impl Default for ResourceUpdateConfig {
+    fn default() -> Self {
+        Self {
+            config: "config/resources.toml".to_string(),
+            root: "data/resources".to_string(),
+            on_start: true,
+            updater: None,
+            required: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct LogConfig {
     #[serde(default = "default_log_filter")]
@@ -105,6 +136,7 @@ impl Default for Config {
             major_version: default_major_version(),
             log_dir: None,
             package: None,
+            resource_update: None,
             max_players_per_shard: default_max_players_per_shard(),
             snapshot_interval_ms: default_snapshot_interval_ms(),
             specialization_time_zero: false,
