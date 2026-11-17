@@ -14,6 +14,7 @@
 mod building;
 mod persist;
 mod shop_wal;
+mod rune;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -193,6 +194,8 @@ pub struct ShardOptions {
     pub crisis_v1_season: String,
     /// 危机合约 V2 赛季文件名（data/crisisV2/<season>.json）。
     pub crisis_v2_season: String,
+    /// 显式初代危机合约归档日；None = 禁用。
+    pub rune_archive_day: Option<u8>,
 
     /// 旧邮件库文件（data/mails.json）；首次启动一次性导入状态库 aux 后置导入标记。
     pub mail_legacy_path: Option<PathBuf>,
@@ -214,6 +217,7 @@ impl Default for ShardOptions {
             pay_orders_path: None,
             crisis_v1_season: "cc1".to_string(),
             crisis_v2_season: "cc1".to_string(),
+            rune_archive_day: None,
             mail_legacy_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
@@ -1370,6 +1374,19 @@ pub enum ShardRequest {
         battle_replay: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// PRTS 重建的初代危机合约归档；独立凭证和 op270 分区收据。
+    RuneArchiveBattleStart {
+        uid: String,
+        now: i64,
+        request: dtnext_contract::request::RuneStartBattleRequest,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    RuneArchiveBattleFinish {
+        uid: String,
+        now: i64,
+        data: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 活动小游戏：/activity/arcade/battleStart（最小开战响应，不落档、不写 WAL）。
     ArcadeBattleStart {
         uid: String,
@@ -2494,6 +2511,7 @@ impl ShardRouter {
         } else {
             None
         };
+        let rune_archive = Arc::new(dtnext_rules::rune::Tables::bundled(options.rune_archive_day)?);
         let gacha = match (options.package.as_deref(), config_store.as_ref()) {
             (Some(package), Some(store)) => {
                 let detail = match store.config_get("gacha/gacha_detail_table.json") {
@@ -2574,6 +2592,7 @@ impl ShardRouter {
             let shop = shop.clone();
             let template_shop = template_shop.clone();
             let crisis = crisis.clone();
+            let rune_archive = rune_archive.clone();
             let gacha = gacha.clone();
             let pay = pay.clone();
             let pay_orders_path = options.pay_orders_path.clone();
@@ -2598,6 +2617,7 @@ impl ShardRouter {
                         shop,
                         template_shop,
                         crisis,
+                        rune_archive,
                         gacha,
                         pay,
                         pay_orders_path,
@@ -2701,6 +2721,7 @@ fn run_shard(
     shop: Option<Arc<dtnext_rules::ShopTables>>,
     template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
+    rune_archive: Arc<dtnext_rules::rune::Tables>,
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
     pay: Option<Arc<dtnext_rules::PayTables>>,
     pay_orders_path: Option<PathBuf>,
@@ -2721,6 +2742,7 @@ fn run_shard(
         shop,
         template_shop,
         crisis,
+        rune_archive,
         gacha,
         pay,
         pay_orders_path,
@@ -4000,6 +4022,12 @@ fn run_shard(
                 let out = worker.arcade_battle_start(&uid, now);
                 let _ = reply.send(out);
             }
+            ShardRequest::RuneArchiveBattleStart { uid, now, request, reply } => {
+                let _ = reply.send(worker.rune_archive_start(&uid, now, &request));
+            }
+            ShardRequest::RuneArchiveBattleFinish { uid, now, data, reply } => {
+                let _ = reply.send(worker.rune_archive_finish(&uid, now, data.as_deref()));
+            }
             ShardRequest::FootballBattleStart {
                 uid,
                 now,
@@ -5014,6 +5042,7 @@ struct ShardWorker {
     template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     /// 危机合约静态地图表（data/crisis、data/crisisV2，只读）；None = 退化最小体。
     crisis: Option<Arc<dtnext_rules::CrisisTables>>,
+    rune_archive: Arc<dtnext_rules::rune::Tables>,
     /// 寻访静态卡池 + 详情表（data/gacha/gacha_detail_table.json，只读）；None = 寻访不可用。
     gacha: Option<Arc<dtnext_rules::GachaTables>>,
     /// 支付商品表（data/shop/AllProductList.json，只读）；None = 支付端点退化。
@@ -5076,6 +5105,7 @@ impl ShardWorker {
         shop: Option<Arc<dtnext_rules::ShopTables>>,
         template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
         crisis: Option<Arc<dtnext_rules::CrisisTables>>,
+        rune_archive: Arc<dtnext_rules::rune::Tables>,
         gacha: Option<Arc<dtnext_rules::GachaTables>>,
         pay: Option<Arc<dtnext_rules::PayTables>>,
         pay_orders_path: Option<PathBuf>,
@@ -5155,6 +5185,7 @@ impl ShardWorker {
             shop,
             template_shop,
             crisis,
+            rune_archive,
             gacha,
             pay,
             pay_orders_path,
@@ -13529,6 +13560,14 @@ fn apply_record(
     state: &mut PlayerState,
     record: &Record,
 ) {
+    if record.op == persist::OP_RUNE_ARCHIVE_COMMIT {
+        if let Some(payload) = record_payload(record) {
+            if let Err(error) = rune::replay(state, &payload) {
+                tracing::error!(seq=record.seq, %error, "rune archive replay failed; state unchanged");
+            }
+        }
+        return;
+    }
     if (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&record.op)
         || matches!(record.op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP) {
         if let Some(payload) = record_payload(record).filter(|payload| payload.get("shopVersion").is_some()) {

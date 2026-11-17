@@ -4408,24 +4408,33 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::RuneBattleStart | Handler::RuneBattleFinish => {
-            let valid = match handler {
-                Handler::RuneBattleStart => {
-                    dtnext_contract::request::RuneStartBattleRequest::parse(&body).is_ok()
-                }
-                _ => dtnext_contract::request::RuneFinishBattleRequest::parse(&body).is_ok(),
-            };
-            if !valid {
+        Handler::RuneBattleStart => {
+            let Ok(request) = dtnext_contract::request::RuneStartBattleRequest::parse(&body) else {
                 return Ok(bad_request());
-            }
-            // 旧符文模式已无关卡/计分数据，禁止借此入口执行或结算普通战斗。
-            Ok(json_status(
-                StatusCode::BAD_REQUEST,
-                dtnext_contract::errors::body_with_msg(
-                    dtnext_contract::errors::RULE_BAD_REQUEST,
-                    "旧版符文模式暂不可用",
-                ),
-            ))
+            };
+            let uid_for_shard = uid.clone();
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RuneArchiveBattleStart {
+                uid: uid_for_shard,
+                now,
+                request,
+                reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::RuneBattleFinish => {
+            let Ok(request) = dtnext_contract::request::RuneFinishBattleRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RuneArchiveBattleFinish {
+                uid: uid_for_shard,
+                now,
+                data: request.data,
+                reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::CampaignV2BattleStart => {
             let Some(req) =

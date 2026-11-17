@@ -1181,7 +1181,7 @@ pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
 pub const OP_FOOTBALL_BATTLE_START: u16 = 199;
 /// 旧 /rune 开战日志：仅供历史 WAL 重放；不可复用编号。
-/// 当前入口明确拒绝；所有含 op200/201 的存档与 WAL 迁移后方可移除重放支持。
+/// 旧普通战斗旁路已移除；所有含 op200/201 的存档与 WAL 迁移后方可移除重放支持。
 pub const OP_RUNE_BATTLE_START: u16 = 200;
 /// 旧 /rune 结算日志：仅供历史 WAL 重放；移除条件同 op200。
 pub const OP_RUNE_BATTLE_FINISH: u16 = 201;
@@ -1301,3 +1301,6 @@ pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 242;
 #[allow(dead_code)] // 当前 fail-closed 不写 WAL，保留 op 号避免后续重排。
 pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 243;
 
+
+/// PRTS 初代危机合约归档：版本化 activity/dnExt 分区收据，独立于历史 op200/201。
+pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
