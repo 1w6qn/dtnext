@@ -15,14 +15,14 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 ## 执行效率
 
 - 同一会话已读且未变化的材料直接复用；先用 `rg -n` 定位，再读取有关函数／段落。常规工具输出约 1000–2000 tokens，完整证据落盘，只回传结论、失败项和路径。
-- 独立读取可批处理；依赖操作、写入及恢复按顺序执行。子任务传最小必要上下文，独立任务优先 `fork_turns="none"`；委派后复用结论，主代理集中集成与验证。
-- 一批相关修复汇总后统一生成、构建和部署；源码及依赖未变化的构建、检查不重复执行。新失败或新改动只重跑受影响范围。
-- 逐域审计、隔离请求及真实客户端验证遵循 [审计执行流程](docs/audit/workflow.md)，复用 `scripts/lib/ClientAudit.psm1` 的连接和认证会话。该模块是手工操作工具，不是自动化测试套件，结束时保留。
-- 发现异常先查看当前状态与最小差异，再修复／继续；已经成功或可能已生效的写请求不整段重放。阶段进展记录在本轮证据摘要，最终回复只写结果、主要修复、验证范围与报告链接。
+- 独立读取可批处理；依赖操作、写入及恢复按顺序执行。子任务传最小必要上下文，独立任务优先 `fork_turns="none"`；委派后复用结论，主代理负责集成。
+- 一批相关修复集中处理；生成、构建和部署仅在需要对应产物时执行，已有结果直接复用。出现新失败或改动时，只补查受影响部分。
+- 用户明确要求审计或客户端联调时，按需查阅 [审计执行流程](docs/audit/workflow.md)；其中的检查按本轮目标裁剪，不默认逐路由或整域回归。操作复用 `scripts/lib/ClientAudit.psm1` 的连接和认证会话，该共用工具结束时保留。
+- 发现异常先查看当前状态与最小差异，再修复／继续；已经成功或可能已生效的写请求不整段重放。最终回复只写结果、提交哈希和必要限制，报告仅在任务要求时整理。
 
 ## Git 提交
 
-- 完成本轮修改并通过相应验证后，自动创建本地 Git 提交，无需再次确认；用户明确要求暂不提交时遵从。
+- 完成本轮修改后，自动创建本地 Git 提交，无需额外验证流程或再次确认；用户明确要求暂不提交时遵从。
 - 仅暂存并提交本轮任务的改动，保留其他未提交内容及暂存状态；提交信息简明描述实际变更。
 - 提交后核对提交内容，并在最终回复中提供提交哈希。推送到远端仅在用户明确要求时执行。
 
@@ -36,9 +36,9 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 - 游戏数值优先读取内容包；未确认的行为标明证据与缺口，避免把参考实现的简化逻辑当作官方规则。
 - 管理面使用独立监听与凭据；玩家读写通过分片控制通道，写命令进入 WAL。控制台沿用 SSR 与原生 JS/CSS。
 
-## 构建与验证
+## 按需构建与检查
 
-在仓库根目录执行 PowerShell 命令。脚本通过 `scripts/env.ps1` 使用 `tmp/rust` 下的本地 Rust 工具链；本机 MinGW 链接器路径在 `.cargo/config.toml`，换机器时先核对路径。
+需要构建产物时，在仓库根目录执行以下 PowerShell 命令。脚本通过 `scripts/env.ps1` 使用 `tmp/rust` 下的本地 Rust 工具链；本机 MinGW 链接器路径在 `.cargo/config.toml`，换机器时先核对路径。
 
 ```powershell
 pwsh -NoProfile -File scripts/build.ps1          # debug workspace 构建
@@ -47,7 +47,9 @@ pwsh -NoProfile -File scripts/build.ps1 -Release # 需要 release 产物时
 
 直接调用 Cargo 前先执行 `. ./scripts/env.ps1`。按改动范围选择构建目标，避免无关的全仓格式化。
 
-**本项目不新增自动化测试**（约定见 `docs/design.md` 开头）。通过构建、契约检查、手工请求、真实客户端核验及按需 bench / WAL 重放对拍验证；记录实际结果和未验证范围。仅修改文档时核对命令、路径和链接即可。
+**本项目不新增自动化测试**（约定见 `docs/design.md` 开头）。默认只审阅本轮差异；文档、注释和格式调整不触发构建。确需确认编译时，仅对受影响 crate 做一次检查或构建，已有成功结果直接复用。
+
+契约检查、手工请求、真实客户端回归、bench 和 WAL 重放均为专项手段，仅在用户明确要求或当前问题必须借此确定时按需选择。得到所需结论即结束，不串联整套验证，不扩展到全量或无关回归。
 
 ## 契约生成
 
@@ -55,8 +57,8 @@ pwsh -NoProfile -File scripts/build.ps1 -Release # 需要 release 产物时
 
 ```powershell
 pwsh -NoProfile -File scripts/contract.ps1         # 重新生成
-pwsh -NoProfile -File scripts/contract.ps1 -Check  # 核对生成文件
-pwsh -NoProfile -File scripts/contract.ps1 -Report # 查看覆盖情况
+pwsh -NoProfile -File scripts/contract.ps1 -Check  # 按需核对生成文件
+pwsh -NoProfile -File scripts/contract.ps1 -Report # 按需查看覆盖情况
 ```
 
 客户端类型映射来自外部反编译树；修改该映射时使用 `scripts/type-map.ps1 -Reference <目录>`（或设置 `ARKNIGHTS_REF`），并核对 `contracts/type-overrides.json` 中的人工覆盖。
