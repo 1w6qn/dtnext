@@ -531,6 +531,7 @@ dependencies = [
 name = "dtnext-net"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "dtnext-contract",
  "dtnext-core",

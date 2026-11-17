@@ -267,3 +267,7 @@ node -e "const j=require('<repo>/tmp/_ts_routes.json');const s=new Set(j.map(x=>
 ```
 
 > 口径提醒：本文件所有计数均为**本轮快照**（2026-11-03）；`tmp/` 产物 gitignored，跨轮引用前先确认存在（`tmp/cs-annotate/inventory.json` 当前**不存在**，需重跑 `scripts/cs-annotate/inventory.mjs`）。
+
+## /gallery 模块服务码补充（2026-11-17）
+
+ArtMagazine 使用独立 `Torappu.UI.ArtMagazine.ArtMagazineServiceCode`，不在全局 ServiceCode 表内。已在端点清单以 generic surface 登记 `getFirstRewards`、`changeMagazineSquad`、`saveDiyMagazineV1/V2`、`getThumbnailUrl`、`getCollectionRewards` 六条 POST，按原生请求／响应类实现 delta 信封；图片使用本地辅助 GET `/gallery/thumbnail`。规则、协议依据和验证边界见 [gallery 专题](../audit/gallery-2026-11-17.md)。

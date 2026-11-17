@@ -15448,8 +15448,7 @@
         ]
       },
       "surface": "generic"
-    }
-,
+    },
     {
       "service": "rlv2/buyGoods",
       "path": "/rlv2/buyGoods",
@@ -16188,6 +16187,269 @@
           }
         ]
       }
+    },
+    {
+      "service": "gallery/getFirstRewards",
+      "path": "/gallery/getFirstRewards",
+      "method": "POST",
+      "request": "ArtMagazineGetFirstRewardsRequest",
+      "response": "ArtMagazineGetFirstRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "lenient",
+        "fields": []
+      },
+      "handler": "gallery-get-first-rewards",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "gallery/changeMagazineSquad",
+      "path": "/gallery/changeMagazineSquad",
+      "method": "POST",
+      "request": "ArtMagazineChangeMagazineSquadRequest",
+      "response": "ArtMagazineChangeMagazineSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "squad",
+            "wire": [
+              "squad"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "gallery-change-magazine-squad",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "gallery/saveDiyMagazineV1",
+      "path": "/gallery/saveDiyMagazineV1",
+      "method": "POST",
+      "request": "ArtMagazineSaveDiyMagazineV1Request",
+      "response": "ArtMagazineSaveDiyMagazineV1Response",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "magazine",
+            "wire": [
+              "magazine"
+            ],
+            "ty": "json",
+            "required": true
+          },
+          {
+            "name": "thumbnail",
+            "wire": [
+              "thumbnail"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "gallery-save-diy-magazine-v1",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "gallery/saveDiyMagazineV2",
+      "path": "/gallery/saveDiyMagazineV2",
+      "method": "POST",
+      "request": "ArtMagazineSaveDiyMagazineV2Request",
+      "response": "ArtMagazineSaveDiyMagazineV2Response",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "magazine",
+            "wire": [
+              "magazine"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "gallery-save-diy-magazine-v2",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "gallery/getThumbnailUrl",
+      "path": "/gallery/getThumbnailUrl",
+      "method": "POST",
+      "request": "ArtMagazineGetThumbnailUrlRequest",
+      "response": "ArtMagazineGetThumbnailUrlResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "id_list",
+            "wire": [
+              "idList"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "gallery-get-thumbnail-url",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "url",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "gallery/getCollectionRewards",
+      "path": "/gallery/getCollectionRewards",
+      "method": "POST",
+      "request": "ArtMagazineGetCollectionRewardsRequest",
+      "response": "ArtMagazineGetCollectionRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "lenient",
+        "fields": [
+          {
+            "name": "set_id",
+            "wire": [
+              "setId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "mission_id",
+            "wire": [
+              "missionId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "gallery-get-collection-rewards",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "gallery/thumbnail",
+      "path": "/gallery/thumbnail",
+      "method": "GET",
+      "request": null,
+      "response": "GalleryThumbnailImage",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "server",
+      "type_source": "internal",
+      "surface": "generic",
+      "handler": "gallery-thumbnail",
+      "auth": false
     }
   ]
 }
