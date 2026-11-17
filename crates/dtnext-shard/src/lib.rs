@@ -1939,6 +1939,7 @@ pub enum ShardRequest {
     TrainingGroundBattleFinish {
         uid: String,
         now: i64,
+        data: Option<String>,
         is_cheat: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -4735,10 +4736,11 @@ fn run_shard(
             ShardRequest::TrainingGroundBattleFinish {
                 uid,
                 now,
+                data,
                 is_cheat,
                 reply,
             } => {
-                let out = worker.training_ground_battle_finish(&uid, now, is_cheat.as_deref());
+                let out = worker.training_ground_battle_finish(&uid, now, data.as_deref(), is_cheat.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::Rlv2CreateGame {
@@ -6946,58 +6948,59 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         .collect()
 }
 
-/// 模块 #8：/quest/squadFormation（先写 WAL，再覆盖编队槽位；WAL op=89）。
-    fn squad_formation(
-        &mut self,
-        uid: &str,
-        now: i64,
-        squad_id: i64,
-        slots: &serde_json::Value,
+    /// 任务域提交结果而非重算奖励：失败或无变化不落 WAL，追加成功才发布候选状态。
+    fn commit_quest_request(
+        &mut self, uid: &str, now: i64, op: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "squadId": squad_id, "slots": slots });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SQUAD_FORMATION, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.squad_formation_response(squad_id, slots)
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let package = self.package.clone();
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let reply = action(&mut staged, package.as_deref())?;
+        let keys: Vec<String> = staged.player.persist_dirty_partitions().into_iter().map(str::to_owned).collect();
+        let mut parts = serde_json::Map::new();
+        let player = self.players.get_mut(uid).expect("prepared quest player");
+        for key in keys {
+            let after = staged.player.get(&[&key]);
+            if after != player.player.get(&[&key]) {
+                if let Some(after) = after { parts.insert(key, after); }
+            }
+        }
+        if !parts.is_empty() {
+            let bytes = serde_json::to_vec(&serde_json::json!({"questVersion": 2, "partitions": parts}))
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            self.store.as_mut().ok_or_else(|| ShardError::unavailable("任务持久化不可用"))?
+                .append_checked(now, uid, op, &bytes).map_err(anyhow_to_shard)?;
+        }
+        let player = self.players.get_mut(uid).expect("prepared quest player");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(reply)
     }
 
-    /// 模块 #8：/quest/changeSquadName（先写 WAL，再写编队名；WAL op=90）。
-    fn change_squad_name(
-        &mut self,
-        uid: &str,
-        now: i64,
-        squad_id: i64,
-        name: &str,
-    ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "squadId": squad_id, "name": name });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_SQUAD_NAME, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.change_squad_name_response(squad_id, name)
+    /// 模块 #8：/quest/squadFormation（准备成功并写 WAL 后覆盖编队槽位；WAL op=89）。
+    fn squad_formation(&mut self, uid: &str, now: i64, squad_id: i64, slots: &serde_json::Value) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_SQUAD_FORMATION, |player, _| {
+            player.squad_formation_response(squad_id, slots)
+        })
     }
 
-    /// 模块 #8：/quest/unlockHideStage（先写 WAL，再解锁隐藏关；WAL op=91）。
+    /// 模块 #8：/quest/changeSquadName（准备成功并写 WAL 后写编队名；WAL op=90）。
+    fn change_squad_name(&mut self, uid: &str, now: i64, squad_id: i64, name: &str) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_CHANGE_SQUAD_NAME, |player, _| {
+            player.change_squad_name_response(squad_id, name)
+        })
+    }
+
+    /// 模块 #8：/quest/unlockHideStage（准备成功并写 WAL 后解锁隐藏关；WAL op=91）。
     fn unlock_hide_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "stageId": stage_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UNLOCK_HIDE_STAGE, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.unlock_hide_stage_response(stage_id, package.as_deref())
+        self.commit_quest_request(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| { player.unlock_hide_stage_response(stage_id, package) })
     }
 
-    /// 模块 #8：/quest/finishStoryStage（先写 WAL，再结算首通奖励；WAL op=92）。
+    /// 模块 #8：/quest/finishStoryStage（准备成功并写 WAL 后结算首通奖励；WAL op=92）。
     fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "stageId": stage_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_FINISH_STORY_STAGE, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.finish_story_stage_response(now, stage_id, package.as_deref())
+        self.commit_quest_request(uid, now, OP_FINISH_STORY_STAGE, |player, package| { player.finish_story_stage_response(now, stage_id, package) })
     }
 
 
@@ -9876,7 +9879,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let battle_id = training_battle_id(now, uid);
         let outcome = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::standard_battle_start(
+            let outcome = dtnext_rules::standard_battle_start(
                 &mut player.player,
                 package.as_deref(),
                 now,
@@ -9889,7 +9892,12 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 squad,
                 &battle_id,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            if outcome.result == 0 {
+                dtnext_rules::ext::ext_set(&mut player.player, &["battle", "pendingBattle", "entry"], serde_json::json!("quest"))
+                    .map_err(ShardError::from)?;
+            }
+            outcome
         };
         if outcome.result == 0 {
             let payload = serde_json::to_vec(&serde_json::json!({
@@ -9930,6 +9938,19 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.quest_battle_finish_shell(uid, 1);
         };
+        let wrong_entry = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"])
+                .is_some_and(|pending| {
+                    pending.get("entry").and_then(serde_json::Value::as_str)
+                        .is_some_and(|entry| entry != "quest")
+                        || pending.get("stageId").and_then(serde_json::Value::as_str)
+                            .is_some_and(|stage| stage.starts_with("mem_"))
+                })
+        };
+        if wrong_entry {
+            return self.quest_battle_finish_shell(uid, 1);
+        }
         let package = self.package.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -10224,115 +10245,92 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// /quest/saveBattleReplay（WAL op=198；未知 battleId → 400）。
-    fn quest_save_battle_replay(
-        &mut self,
-        uid: &str,
-        now: i64,
-        battle_id: &str,
-        battle_replay: &str,
-    ) -> ShardResult {
-        let stage_id = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::quest_save_battle_replay(&mut player.player, battle_id, battle_replay)
-                .map_err(ShardError::from)?
-        };
-        let Some(stage_id) = stage_id else {
-            return Err(ShardError::from(dtnext_rules::RuleError::bad_request(
-                format!("无法保存回放：未找到战斗 {battle_id} 的关卡记录"),
-            )));
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "stageId": stage_id,
-            "battleReplay": battle_replay,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_QUEST_SAVE_REPLAY, &payload);
-        let part = self.tower_part(uid);
-        Self::tower_bytes(response::quest_save_battle_replay_body(part.as_bytes()))
+    fn quest_save_battle_replay(&mut self, uid: &str, now: i64, battle_id: &str, battle_replay: &str) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_QUEST_SAVE_REPLAY, |player, _| {
+            let stage_id = dtnext_rules::quest_save_battle_replay(&mut player.player, battle_id, battle_replay)
+                .map_err(ShardError::from)?;
+            if stage_id.is_none() {
+                return Err(ShardError::from(dtnext_rules::RuleError::bad_request("无法保存回放：未找到战斗的关卡记录")));
+            }
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::quest_save_battle_replay_body(part.as_bytes()))
+        })
     }
 
     /// 模块 #25：/trainingGround/battleStart（WAL op=192；被拒不记）。
-    fn training_ground_battle_start(&mut self, uid: &str, now: i64, stage_id: Option<&str>) -> ShardResult {
+    fn training_ground_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: Option<&str>,
+    ) -> ShardResult {
         let tables = self.training_ground.clone();
         let battle_id = training_battle_id(now, uid);
-        let started = {
+        let (started, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::training_ground_battle_start(
-                &mut player.player,
-                &tables,
-                now,
-                stage_id,
-                &battle_id,
-            )
-            .map_err(ShardError::from)?
+            let mut prepared = player.player.fork();
+            let started = dtnext_rules::training_ground_battle_start(
+                &mut prepared, &tables, now, stage_id, &battle_id,
+            ).map_err(ShardError::from)?;
+            (started, prepared)
         };
         if started.result == 0 {
             let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": stage_id.unwrap_or(""),
+                "stageId": stage_id.unwrap_or("").trim(),
                 "battleId": &started.battle_id,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_TRAINING_GROUND_BATTLE_START, &payload);
+                "loginTime": started.login_time,
+            })).map_err(|err| ShardError::internal(err.to_string()))?;
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                .append_checked(now, uid, OP_TRAINING_GROUND_BATTLE_START, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared training player");
+            player.player = prepared;
+            player.cache = None;
         }
         let part = self.tower_part(uid);
-        tracing::info!(
-            stage_id = stage_id.unwrap_or(""),
-            result = started.result,
-            "trainingGround battleStart"
-        );
         let battle_id = serde_json::to_vec(&started.battle_id).unwrap_or_default();
         Self::tower_bytes(response::training_ground_battle_start_body(
-            started.result,
-            &battle_id,
-            0,
-            0,
-            false,
-            false,
-            part.as_bytes(),
+            started.result, &battle_id, 0, 0, false, false, part.as_bytes(),
         ))
     }
 
-    /// 模块 #25：/trainingGround/battleFinish（WAL op=193；只在命中凭证时记）。
+    /// 训练场结算：先验证及准备状态，WAL 追加成功后才发布进度和奖励。
     fn training_ground_battle_finish(
         &mut self,
         uid: &str,
         now: i64,
+        data: Option<&str>,
         is_cheat: Option<&str>,
     ) -> ShardResult {
         let tables = self.training_ground.clone();
-        let (outcome, part) = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let mut prepared = player.player.fork();
             let outcome = dtnext_rules::training_ground_battle_finish(
-                &mut player.player,
-                &tables,
-                is_cheat,
-                now,
-            )
-            .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
+                &mut prepared, &tables, data, is_cheat, now,
+            ).map_err(ShardError::from)?;
+            (outcome, prepared)
         };
         if outcome.applied {
-            let items: Vec<serde_json::Value> =
-                outcome.items.iter().map(|item| item.to_json()).collect();
+            let items: Vec<serde_json::Value> = outcome.items.iter().map(|item| item.to_json()).collect();
             let payload = serde_json::to_vec(&serde_json::json!({
                 "stageId": outcome.stage_id.clone().unwrap_or_default(),
                 "first": outcome.first,
                 "items": items,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_TRAINING_GROUND_BATTLE_FINISH, &payload);
+            })).map_err(|err| ShardError::internal(err.to_string()))?;
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                .append_checked(now, uid, OP_TRAINING_GROUND_BATTLE_FINISH, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared training player");
+            player.player = prepared;
+            player.cache = None;
         }
+        let part = self.tower_part(uid);
         let items = Self::granted_items_json(&outcome.items)?;
-        tracing::info!(
-            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
-            first = outcome.first,
-            applied = outcome.applied,
-            "trainingGround battleFinish"
-        );
         Self::tower_bytes(response::training_ground_battle_finish_body(
-            &items,
-            part.as_bytes(),
+            outcome.result, &items, part.as_bytes(),
         ))
     }
 
@@ -11626,41 +11624,23 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         player.addon_story_unlock_response(now, char_id, story_id, package.as_deref())
     }
 
-    /// 模块 #8：/quest/getMainlineCache（先写 WAL，再清空主线奖励缓存；WAL op=93）。
+    /// 模块 #8：/quest/getMainlineCache（准备成功并写 WAL 后清空主线奖励缓存；WAL op=93）。
     fn get_mainline_cache(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({})).unwrap_or_default();
-        self.log_record(now, uid, OP_GET_MAINLINE_CACHE, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.get_mainline_cache_response(now, package.as_deref())
+        self.commit_quest_request(uid, now, OP_GET_MAINLINE_CACHE, |player, package| {
+            player.get_mainline_cache_response(now, package)
+        })
     }
 
-    /// 模块 #8：/quest/getCowLevelReward（先写 WAL，再发牛关奖励；WAL op=94）。
+    /// 模块 #8：/quest/getCowLevelReward（准备成功并写 WAL 后发牛关奖励；WAL op=94）。
     fn get_cow_level_reward(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "stageId": stage_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_GET_COW_LEVEL_REWARD, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.get_cow_level_reward_response(now, stage_id, package.as_deref())
+        self.commit_quest_request(uid, now, OP_GET_COW_LEVEL_REWARD, |player, package| { player.get_cow_level_reward_response(now, stage_id, package) })
     }
 
-    /// 模块 #8：/quest/getMainlineRecordRewards（先写 WAL，再发节点奖励；WAL op=95）。
-    fn get_mainline_record_rewards(
-        &mut self,
-        uid: &str,
-        now: i64,
-        stage_ids: &[String],
-    ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "stageIds": stage_ids });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_GET_MAINLINE_RECORD_REWARDS, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.get_mainline_record_rewards_response(now, stage_ids, package.as_deref())
+    /// 模块 #8：/quest/getMainlineRecordRewards（准备成功并写 WAL 后发节点奖励；WAL op=95）。
+    fn get_mainline_record_rewards(&mut self, uid: &str, now: i64, stage_ids: &[String]) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_GET_MAINLINE_RECORD_REWARDS, |player, package| {
+            player.get_mainline_record_rewards_response(now, stage_ids, package)
+        })
     }
 
     /// 模块 #8：/quest/getAssistList 的职业查询（只读；缺内容包时逐项 null）。
@@ -11672,9 +11652,16 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 .collect(),
             None => vec![None; char_ids.len()],
         };
-        let bytes = serde_json::to_vec(&professions)
+        let display_limit = self.package.as_deref()
+            .and_then(|package| package.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
+            .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
+            .and_then(|limit| usize::try_from(limit).ok()).unwrap_or(0);
+        let bytes = serde_json::to_vec(&(professions, display_limit))
             .map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
     }
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
@@ -13581,6 +13568,25 @@ fn apply_record(
     state: &mut PlayerState,
     record: &Record,
 ) {
+    if matches!(record.op, OP_SQUAD_FORMATION | OP_CHANGE_SQUAD_NAME | OP_UNLOCK_HIDE_STAGE
+        | OP_FINISH_STORY_STAGE | OP_GET_MAINLINE_CACHE | OP_GET_COW_LEVEL_REWARD
+        | OP_GET_MAINLINE_RECORD_REWARDS | OP_QUEST_SAVE_REPLAY)
+    {
+        if let Some(payload) = record_payload(record).filter(|p|
+            p.get("questVersion").and_then(serde_json::Value::as_i64) == Some(2))
+        {
+            let Some(parts) = payload.get("partitions").and_then(serde_json::Value::as_object) else { return; };
+            let mut prepared = state.fork();
+            for (key, value) in parts {
+                if let Err(error) = prepared.set_value(&[key], value.clone()) {
+                    tracing::error!(seq = record.seq, op = record.op, %error, "replay quest result failed");
+                    return;
+                }
+            }
+            *state = prepared;
+            return;
+        }
+    }
     if record.op == persist::OP_RUNE_ARCHIVE_COMMIT {
         if let Some(payload) = record_payload(record) {
             if let Err(error) = rune::replay(state, &payload) {
@@ -15366,6 +15372,7 @@ fn apply_record(
                 record.ts,
                 stage_id,
                 battle_id,
+                payload.get("loginTime").and_then(serde_json::Value::as_i64),
             ) {
                 tracing::warn!(error = %err, "replay trainingGround battleStart failed");
             }
@@ -15474,6 +15481,13 @@ fn apply_record(
                     error = %err,
                     "replay campaignV2 battleStart failed; skipping"
                 );
+            }
+            if record.op == OP_QUEST_BATTLE_START {
+                if let Err(err) = dtnext_rules::ext::ext_set(
+                    state, &["battle", "pendingBattle", "entry"], serde_json::json!("quest"),
+                ) {
+                    tracing::warn!(error = %err, "replay quest entry failed");
+                }
             }
         }
         OP_CAMPAIGN_V2_BATTLE_FINISH
@@ -17933,7 +17947,7 @@ fn apply_record(
                 return;
             };
             let slots = payload.get("slots").cloned().unwrap_or(serde_json::Value::Null);
-            if let Err(err) = dtnext_rules::squad_formation(
+            if let Err(err) = dtnext_rules::quest::legacy::squad_formation(
                 state,
                 package.map(|value| &**value),
                 squad_id,
@@ -17964,7 +17978,7 @@ fn apply_record(
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::change_squad_name(
+            if let Err(err) = dtnext_rules::quest::legacy::change_squad_name(
                 state,
                 package.map(|value| &**value),
                 squad_id,
@@ -17992,7 +18006,7 @@ fn apply_record(
                 return;
             };
             if let Err(err) =
-                dtnext_rules::unlock_hide_stage(state, package.map(|value| &**value), stage_id)
+                dtnext_rules::quest::legacy::unlock_hide_stage(state, package.map(|value| &**value), stage_id)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -18030,7 +18044,7 @@ fn apply_record(
             }
         }
         OP_GET_MAINLINE_CACHE => {
-            if let Err(err) = dtnext_rules::mainline_cache(
+            if let Err(err) = dtnext_rules::quest::legacy::mainline_cache(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -21767,7 +21781,7 @@ impl PlayerWorker {
         tracing::info!(squad_id, changed, "changeSquadName");
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::quest_change_squad_name_body(part.as_bytes())),
+            bytes: Bytes::from(response::quest_change_squad_name_body(b"0", part.as_bytes())),
             gzip: false,
         })
     }

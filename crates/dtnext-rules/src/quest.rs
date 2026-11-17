@@ -1,10 +1,10 @@
 //! /quest/* —— 编队、剧情/隐藏关卡、特殊关卡与主线奖励结算。
 //!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/quest：
+//! 语义以客户端协议/状态模型及官方内容包为准：
 //!
-//! - squadFormation：编队必须存在、槽位干员实例必须存在，写归一化后的 slots；
+//! - squadFormation：编队及非空槽位干员必须存在，保留 null 空槽并写强类型归一化后的 slots；
 //! - changeSquadName：编队存在则写 name；
-//! - unlockHideStage：关卡必须在 StageTable.Stages，写 dungeon.hideStages[id].unlock = 1；
+//! - unlockHideStage：仅接受 ActivityTable.HiddenStageData 中的隐藏关，入口及全部任务完成才确认 unlock；
 //! - finishStoryStage：只接受 `StageData.IsStoryOnly` 的剧情关（否则 result=1 且不写档）；
 //!   开放窗口未到的剧情关同样拒绝；首通把 state 置 3 并发放 `StageDropInfo.DisplayDetailRewards`
 //!   中 DropType∈{1,8} 的首通掉落（st_/act*_st0x 剧情关实测为 4002 至纯源石 ×1），
@@ -16,6 +16,8 @@
 //!   节点绑定关全部通关（dungeon.stages[bind].state >= 1）才整节点发奖并写
 //!   mainline.record[recordId] = 1；
 //! - getMainlineCache：把 mainline.cache 发放并清空（脏条目跳过，不吞其余缓存）。
+
+use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -49,38 +51,94 @@ pub struct SquadSlot {
     pub tmpl: Option<Value>,
 }
 
-/// 把请求里的 slots 数组解析成槽位（类型不符 → 400）。
-pub fn parse_slots(slots: &Value) -> Result<Vec<SquadSlot>, RuleError> {
+/// 请求/存档使用 C# int；缺省值仅用于客户端合法省略的字段，不吞掉错误类型。
+fn slot_skill_index(item: &Value) -> Result<i64, RuleError> {
+    let value = match item.get("skillIndex") {
+        None => 0,
+        Some(value) => value
+            .as_i64()
+            .ok_or_else(|| RuleError::bad_request("skillIndex 必须是整数"))?,
+    };
+    if i32::try_from(value).is_err() {
+        return Err(RuleError::bad_request("skillIndex 超出客户端整数范围"));
+    }
+    Ok(value)
+}
+
+fn slot_string(item: &Value, field: &str) -> Result<Option<String>, RuleError> {
+    match item.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok((!text.is_empty()).then(|| text.clone())),
+        Some(_) => Err(RuleError::bad_request(format!(
+            "{field} 必须是字符串或 null"
+        ))),
+    }
+}
+
+/// RequestSquadSlot.Patch / PlayerSquadTmpl 仅含 skillIndex 与 currentEquip。
+/// 不把任意 JSON 写进强类型模板字典，否则后续同步会导致客户端反序列化失败。
+fn slot_templates(item: &Value) -> Result<Option<Value>, RuleError> {
+    let templates = match item.get("tmpl") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err(RuleError::bad_request("tmpl 必须是对象或 null")),
+    };
+    let mut normalized = Map::new();
+    for (id, template) in templates {
+        if id.is_empty() || !template.is_object() {
+            return Err(RuleError::bad_request("tmpl 必须由非空模板 id 映射到对象"));
+        }
+        normalized.insert(
+            id.clone(),
+            json!({
+                "skillIndex": slot_skill_index(template)?,
+                "currentEquip": slot_string(template, "currentEquip")?,
+            }),
+        );
+    }
+    Ok(Some(Value::Object(normalized)))
+}
+
+/// 把请求里的 slots 数组解析成槽位（类型不符 → 400），保留有位置语义的 null 空槽。
+pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
     let Some(items) = slots.as_array() else {
         return Err(RuleError::bad_request("slots 必须是数组"));
     };
+    if items.len() > 12 {
+        return Err(RuleError::bad_request("编队最多包含 12 个槽位"));
+    }
     let mut out = Vec::with_capacity(items.len());
     for item in items {
+        if item.is_null() {
+            out.push(None);
+            continue;
+        }
         let Some(char_inst_id) = item.get("charInstId").and_then(Value::as_i64) else {
             return Err(RuleError::bad_request("编队槽位缺少 charInstId"));
         };
-        let skill_index = item.get("skillIndex").and_then(Value::as_i64).unwrap_or(0);
-        let current_equip = item
-            .get("currentEquip")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string);
-        let current_tmpl = item
-            .get("currentTmpl")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string);
-        let tmpl = match item.get("tmpl") {
-            Some(Value::Object(map)) => Some(Value::Object(map.clone())),
-            _ => None,
-        };
-        out.push(SquadSlot {
+        if i32::try_from(char_inst_id).is_err() {
+            return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
+        }
+        let skill_index = slot_skill_index(item)?;
+        let current_equip = slot_string(item, "currentEquip")?;
+        let current_tmpl = slot_string(item, "currentTmpl")?;
+        let tmpl = slot_templates(item)?;
+        if let Some(id) = &current_tmpl {
+            if tmpl
+                .as_ref()
+                .and_then(|templates| templates.get(id))
+                .is_none()
+            {
+                return Err(RuleError::bad_request("currentTmpl 缺少对应 tmpl 配置"));
+            }
+        }
+        out.push(Some(SquadSlot {
             char_inst_id,
             skill_index,
             current_equip,
             current_tmpl,
             tmpl,
-        });
+        }));
     }
     Ok(out)
 }
@@ -113,11 +171,28 @@ pub fn squad_formation(
     slots_json: &Value,
 ) -> Result<bool, RuleError> {
     let slots = parse_slots(slots_json)?;
+    apply_squad_formation(state, package, squad_id, &slots, true)
+}
+
+fn apply_squad_formation(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    squad_id: i64,
+    slots: &[Option<SquadSlot>],
+    reject_duplicates: bool,
+) -> Result<bool, RuleError> {
     let key = squad_id.to_string();
     if state.get(&["troop", "squads", key.as_str()]).is_none() {
         return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
     }
-    for slot in &slots {
+    let mut seen = HashSet::new();
+    for slot in slots.iter().flatten() {
+        if reject_duplicates && !seen.insert(slot.char_inst_id) {
+            return Err(RuleError::bad_request(format!(
+                "编队包含重复干员实例: {}",
+                slot.char_inst_id
+            )));
+        }
         let inst = slot.char_inst_id.to_string();
         if !state.contains(&["troop", "chars", inst.as_str()]) {
             return Err(RuleError::bad_request(format!(
@@ -126,12 +201,19 @@ pub fn squad_formation(
             )));
         }
     }
-    let value = Value::Array(slots.iter().map(slot_json).collect());
-    state.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
+    let value = Value::Array(
+        slots
+            .iter()
+            .map(|slot| slot.as_ref().map(slot_json).unwrap_or(Value::Null))
+            .collect(),
+    );
+    let mut draft = state.fork();
+    draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
     // 任务事件：保存编队（SquadFormation），每次成功保存计 1。
     if let Some(package) = package {
-        crate::mission::on_squad_formation(state, package)?;
+        crate::mission::on_squad_formation(&mut draft, package)?;
     }
+    *state = draft;
     Ok(true)
 }
 
@@ -142,18 +224,32 @@ pub fn change_squad_name(
     squad_id: i64,
     name: &str,
 ) -> Result<bool, RuleError> {
+    if name.trim().is_empty() {
+        return Err(RuleError::bad_request("编队名不能为空白"));
+    }
+    apply_squad_name(state, package, squad_id, name)
+}
+
+fn apply_squad_name(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    squad_id: i64,
+    name: &str,
+) -> Result<bool, RuleError> {
     let key = squad_id.to_string();
     if state.get(&["troop", "squads", key.as_str()]).is_none() {
         return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
     }
-    let changed = state.set_value(
+    let mut draft = state.fork();
+    let changed = draft.set_value(
         &["troop", "squads", key.as_str(), "name"],
         Value::String(name.to_string()),
     )?;
     // 任务事件：编队改名（ChangeSquadName），每次成功改名计 1。
     if let Some(package) = package {
-        crate::mission::on_change_squad_name(state, package)?;
+        crate::mission::on_change_squad_name(&mut draft, package)?;
     }
+    *state = draft;
     Ok(changed)
 }
 
@@ -173,14 +269,50 @@ pub fn stage_known(package: Option<&Package>, stage_id: &str) -> bool {
     }
 }
 
-/// /quest/unlockHideStage：写 dungeon.hideStages[id].unlock = 1。
+/// /quest/unlockHideStage：确认已经满足隐藏任务的关卡，不自行制造战斗任务完成事实。
 pub fn unlock_hide_stage(
     state: &mut PlayerState,
     package: Option<&Package>,
     stage_id: &str,
 ) -> Result<bool, RuleError> {
-    if !stage_known(package, stage_id) {
+    let Some(package) = package else {
+        return Err(RuleError::bad_request("内容包缺失，无法校验隐藏关卡"));
+    };
+    if !stage_known(Some(package), stage_id) {
         return Err(RuleError::bad_request(format!("未知关卡: {stage_id}")));
+    }
+    let Some(definition) = package.record("activity_table", "HiddenStageData", stage_id) else {
+        return Err(RuleError::bad_request(format!(
+            "关卡不是隐藏关: {stage_id}"
+        )));
+    };
+    if state
+        .get_i64(&["dungeon", "hideStages", stage_id, "unlock"])
+        .unwrap_or(0)
+        > 0
+    {
+        return Ok(false);
+    }
+    let show_stage = definition.str("ShowStageId").unwrap_or("");
+    if show_stage.is_empty()
+        || state
+            .get_i64(&["dungeon", "stages", show_stage, "state"])
+            .unwrap_or(0)
+            < 2
+    {
+        return Err(RuleError::bad_request("隐藏关入口尚未开放"));
+    }
+    let missions = state.get(&["dungeon", "hideStages", stage_id, "missions"]);
+    let complete = definition.list("Missions").zip(missions.as_ref().and_then(Value::as_array))
+        .is_some_and(|(expected, actual)| {
+            expected.len() > 0 && actual.len() == expected.len() && actual.iter().all(|mission| {
+                let target = mission.get("target").and_then(Value::as_i64);
+                let value = mission.get("value").and_then(Value::as_i64);
+                matches!((target, value), (Some(target), Some(value)) if target > 0 && value >= target)
+            })
+        });
+    if !complete {
+        return Err(RuleError::bad_request("隐藏关任务尚未全部完成"));
     }
     let changed = state.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?;
     Ok(changed)
@@ -267,13 +399,27 @@ fn story_rewards(package: &Package, stage_id: &str) -> Vec<RewardBundle> {
 }
 
 /// 把 ItemBundle 形状的请求/存档条目归一成可发放奖励（type 可缺失，回退 ItemTable）。
-fn normalize_bundle(package: Option<&Package>, item: &Value) -> Option<RewardBundle> {
+fn normalize_bundle(
+    package: Option<&Package>,
+    item: &Value,
+    legacy_count: bool,
+) -> Option<RewardBundle> {
     let id = item.get("id").and_then(Value::as_str)?.to_string();
     if id.is_empty() {
         return None;
     }
-    let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
-    let count = if count > 0 { count } else { 1 };
+    let count = if legacy_count {
+        item.get("count")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        let count = item.get("count").and_then(Value::as_i64)?;
+        if count <= 0 {
+            return None;
+        }
+        count
+    };
     let declared = match item.get("type") {
         Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
         _ => None,
@@ -349,26 +495,33 @@ pub fn finish_story_stage(
     if current == 3 {
         return Ok(FinishStoryOutcome::default());
     }
-    if state.get(&["dungeon", "stages", stage_id]).is_some() {
-        state.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
+    let mut draft = state.fork();
+    if draft.get(&["dungeon", "stages", stage_id]).is_some() {
+        draft.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     } else {
         // 逐叶子写：set_value(Value::Object) 在状态层会落成 Raw 字节叶子，
         // 之后无法再按嵌套路径读取（新关卡第二次首通调用会命不中 current）。
-        state.set_value(
+        draft.set_value(
             &["dungeon", "stages", stage_id, "stageId"],
             Value::String(stage_id.to_string()),
         )?;
-        state.set_i64(&["dungeon", "stages", stage_id, "practiceTimes"], 0)?;
-        state.set_i64(&["dungeon", "stages", stage_id, "completeTimes"], 0)?;
-        state.set_i64(&["dungeon", "stages", stage_id, "startTimes"], 0)?;
-        state.set_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"], 0)?;
+        draft.set_i64(&["dungeon", "stages", stage_id, "practiceTimes"], 0)?;
+        draft.set_i64(&["dungeon", "stages", stage_id, "completeTimes"], 0)?;
+        draft.set_i64(&["dungeon", "stages", stage_id, "startTimes"], 0)?;
+        draft.set_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"], 0)?;
         // 真实官服存档：34 个 st_ 条目与 87 个活动剧情关条目的 noCostCnt 全为 0。
-        state.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 0)?;
-        state.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
+        draft.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 0)?;
+        draft.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     }
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
-    let unlock_stages = crate::battle::scan_unlock_chain(state, package, stage_id, 3)?;
-    let rewards = grant_rewards(state, Some(package), now, &story_rewards(package, stage_id))?;
+    let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3)?;
+    let rewards = grant_rewards(
+        &mut draft,
+        Some(package),
+        now,
+        &story_rewards(package, stage_id),
+    )?;
+    *state = draft;
     Ok(FinishStoryOutcome {
         result: 0,
         rewards,
@@ -429,8 +582,9 @@ pub fn cow_level_reward(
     {
         return Ok(Vec::new());
     }
+    let mut draft = state.fork();
     let val: Vec<Value> = rewards.iter().map(|_| json!(true)).collect();
-    state.set_value(
+    draft.set_value(
         &["dungeon", "cowLevel", stage_id],
         json!({
             "id": stage_id,
@@ -442,7 +596,9 @@ pub fn cow_level_reward(
             "rewardTs": now,
         }),
     )?;
-    grant_rewards(state, Some(package), now, &rewards)
+    let granted = grant_rewards(&mut draft, Some(package), now, &rewards)?;
+    *state = draft;
+    Ok(granted)
 }
 
 // ---------------------------------------------------------------------------
@@ -539,10 +695,13 @@ pub fn mainline_record_rewards(
             rewards.extend(node_rewards);
         }
     }
+    let mut draft = state.fork();
     for record_id in &claimed {
-        state.set_i64(&["mainline", "record", record_id.as_str()], 1)?;
+        draft.set_i64(&["mainline", "record", record_id.as_str()], 1)?;
     }
-    grant_rewards(state, Some(package), now, &rewards)
+    let granted = grant_rewards(&mut draft, Some(package), now, &rewards)?;
+    *state = draft;
+    Ok(granted)
 }
 
 /// /quest/getMainlineCache：发 mainline.cache 并清空。
@@ -551,17 +710,96 @@ pub fn mainline_cache(
     package: Option<&Package>,
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
+    apply_mainline_cache(state, package, now, false)
+}
+
+fn apply_mainline_cache(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    legacy_count: bool,
+) -> Result<Vec<GrantedItem>, RuleError> {
     let Some(Value::Array(entries)) = state.get(&["mainline", "cache"]) else {
         return Ok(Vec::new());
     };
     let mut rewards = Vec::new();
     for entry in &entries {
-        if let Some(bundle) = normalize_bundle(package, entry) {
+        if let Some(bundle) = normalize_bundle(package, entry, legacy_count) {
             rewards.push(bundle);
         }
     }
-    state.set_value(&["mainline", "cache"], Value::Array(Vec::new()))?;
-    grant_rewards(state, package, now, &rewards)
+    let mut draft = state.fork();
+    let granted = grant_rewards(&mut draft, package, now, &rewards)?;
+    draft.set_value(&["mainline", "cache"], Value::Array(Vec::new()))?;
+    *state = draft;
+    Ok(granted)
+}
+
+/// questVersion 缺失的请求型 WAL 兼容入口，只保留 2026-11-17 校验收紧前的成功语义。
+/// 新请求禁止使用；待旧请求型日志全部由检查点覆盖、无需再恢复时移除。
+/// 仍拒绝当时也会拒绝的请求，不重现旧失败请求的部分写入。
+pub mod legacy {
+    use super::*;
+
+    pub fn squad_formation(
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        squad_id: i64,
+        slots: &Value,
+    ) -> Result<bool, RuleError> {
+        let Some(items) = slots.as_array() else {
+            return Err(RuleError::bad_request("slots 必须是数组"));
+        };
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            // 旧解析器拒绝 null 槽；拒绝记录不能在升级后变成有效编队。
+            let Some(char_inst_id) = item.get("charInstId").and_then(Value::as_i64) else {
+                return Err(RuleError::bad_request("编队槽位缺少 charInstId"));
+            };
+            let optional_string = |field| {
+                item.get(field)
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string)
+            };
+            parsed.push(Some(SquadSlot {
+                char_inst_id,
+                skill_index: item.get("skillIndex").and_then(Value::as_i64).unwrap_or(0),
+                current_equip: optional_string("currentEquip"),
+                current_tmpl: optional_string("currentTmpl"),
+                tmpl: item.get("tmpl").filter(|value| value.is_object()).cloned(),
+            }));
+        }
+        apply_squad_formation(state, package, squad_id, &parsed, false)
+    }
+
+    pub fn change_squad_name(
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        squad_id: i64,
+        name: &str,
+    ) -> Result<bool, RuleError> {
+        apply_squad_name(state, package, squad_id, name)
+    }
+
+    pub fn unlock_hide_stage(
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        stage_id: &str,
+    ) -> Result<bool, RuleError> {
+        if !stage_known(package, stage_id) {
+            return Err(RuleError::bad_request(format!("未知关卡: {stage_id}")));
+        }
+        Ok(state.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?)
+    }
+
+    pub fn mainline_cache(
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        now: i64,
+    ) -> Result<Vec<GrantedItem>, RuleError> {
+        apply_mainline_cache(state, package, now, true)
+    }
 }
 
 // ---------------------------------------------------------------------------

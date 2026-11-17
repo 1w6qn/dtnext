@@ -5622,7 +5622,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "strict-object",
         "fields": [
@@ -5649,7 +5649,7 @@
             "wire": [
               "changeSkill"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
             "source": "client"
           }
@@ -5670,14 +5670,14 @@
       "service": "quest/changeSquadName",
       "path": "/quest/changeSquadName",
       "method": "POST",
-      "request": "ChangeSquadNameRequest",
-      "response": "ChangeSquadNameResponse",
+      "request": "SquadRenameRequest",
+      "response": "SquadRenameResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "strict-object",
         "fields": [
@@ -5710,6 +5710,11 @@
       "response_layout": {
         "fields": [
           {
+            "name": "result",
+            "kind": "json",
+            "source": "client"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -5720,14 +5725,14 @@
       "service": "quest/getAssistList",
       "path": "/quest/getAssistList",
       "method": "POST",
-      "request": "GetAssistListRequest",
-      "response": "GetAssistListResponse",
-      "envelope": "delta",
+      "request": "GetFriendAssistCharListRequest",
+      "response": "GetFriendAssistCharListResponse",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -5745,7 +5750,7 @@
             "wire": [
               "askRefresh"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
             "source": "client"
           },
@@ -5765,14 +5770,22 @@
       "response_layout": {
         "fields": [
           {
-            "name": "assist_list",
+            "name": "allow_ask_ts",
+            "wire": "allowAskTs",
             "kind": "json",
-            "wire": "assistList",
-            "source": "compat"
+            "source": "client"
           },
           {
-            "name": "playerDataDelta",
-            "kind": "delta"
+            "name": "assist_list",
+            "wire": "assistList",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "star_friend_assist_list",
+            "wire": "starFriendAssistList",
+            "kind": "json",
+            "source": "client"
           }
         ]
       }
@@ -5781,14 +5794,14 @@
       "service": "quest/unlockStageFog",
       "path": "/quest/unlockStageFog",
       "method": "POST",
-      "request": "UnlockStageFogRequest",
+      "request": "UnlockStageFog",
       "response": "UnlockStageFogResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -5818,14 +5831,14 @@
       "service": "quest/unlockHideStage",
       "path": "/quest/unlockHideStage",
       "method": "POST",
-      "request": "UnlockHideStageRequest",
-      "response": "UnlockHideStageResponse",
+      "request": "HiddenStageUnlockRequest",
+      "response": "HiddenStageUnlockResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -5910,14 +5923,14 @@
       "service": "quest/getCowLevelReward",
       "path": "/quest/getCowLevelReward",
       "method": "POST",
-      "request": "GetCowLevelRewardRequest",
-      "response": "GetCowLevelRewardResponse",
+      "request": "SpecialStoryStageRewardRequest",
+      "response": "SpecialStoryStageRewardResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -5952,14 +5965,14 @@
       "service": "quest/getMainlineRecordRewards",
       "path": "/quest/getMainlineRecordRewards",
       "method": "POST",
-      "request": "GetMainlineRecordRewardsRequest",
-      "response": "GetMainlineRecordRewardsResponse",
+      "request": "ZoneRecordRewardRequest",
+      "response": "ZoneRecordRewardResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -6001,7 +6014,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": []
@@ -12537,12 +12550,12 @@
       "method": "POST",
       "request": "TrainingCampStartBattleRequest",
       "response": "TrainingCampStartBattleResponse",
-      "envelope": "plain",
+      "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -12609,12 +12622,12 @@
       "method": "POST",
       "request": "TrainingCampBattleFinishRequest",
       "response": "TrainingCampBattleFinishResponse",
-      "envelope": "plain",
+      "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -12643,7 +12656,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "complete_time",
@@ -12652,7 +12665,7 @@
             ],
             "ty": "i64",
             "required": false,
-            "source": "client"
+            "source": "compat"
           }
         ]
       },
@@ -12660,6 +12673,11 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
           {
             "name": "first_rewards",
             "wire": "firstRewards",
@@ -12933,14 +12951,14 @@
       "service": "quest/battleStart",
       "path": "/quest/battleStart",
       "method": "POST",
-      "request": "QuestBattleStartRequest",
-      "response": "QuestBattleStartResponse",
+      "request": "DefaultStartBattleRequest",
+      "response": "DefaultStartBattleResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -12985,7 +13003,7 @@
             "wire": [
               "isReplay"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
             "source": "client"
           },
@@ -13021,7 +13039,7 @@
             "wire": [
               "isRetro"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
             "source": "client"
           }
@@ -13077,14 +13095,14 @@
       "service": "quest/battleFinish",
       "path": "/quest/battleFinish",
       "method": "POST",
-      "request": "QuestBattleFinishRequest",
-      "response": "QuestBattleFinishResponse",
+      "request": "DefaultFinishBattleRequest",
+      "response": "DefaultFinishBattleResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -13113,7 +13131,7 @@
             ],
             "ty": "i64",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "is_cheat",
@@ -13122,7 +13140,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           }
         ]
       },
@@ -13216,14 +13234,14 @@
       "service": "quest/getBattleReplay",
       "path": "/quest/getBattleReplay",
       "method": "POST",
-      "request": "GetBattleReplayRequest",
-      "response": "GetBattleReplayResponse",
+      "request": "LoadBattleReplayRequest",
+      "response": "LoadBattleReplayReponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -13266,7 +13284,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [

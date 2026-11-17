@@ -201,7 +201,7 @@ struct FieldDef {
     check: Option<CheckDef>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 struct CheckDef {
     #[serde(default)]
     min: Option<i64>,
@@ -405,11 +405,13 @@ fn handler_variant(name: &str) -> String {
         .collect()
 }
 
+#[derive(PartialEq, Eq)]
 struct BodyRow {
     mode: GenBodyMode,
     fields: Vec<FieldRow>,
 }
 
+#[derive(PartialEq, Eq)]
 struct FieldRow {
     name: String,
     wire: Vec<String>,
@@ -1672,7 +1674,7 @@ fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
     if bodied.is_empty() {
         return Ok(());
     }
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen: BTreeMap<&str, &BodyRow> = BTreeMap::new();
     out.push_str("\n/// 请求体类型与解析：字段别名、缺省语义、类型校验都由这里生成。\n");
     out.push_str("pub mod request {\n");
     out.push_str("    use crate::body::{Body, BodyError, BodyMode};\n");
@@ -1681,8 +1683,11 @@ fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
             .request
             .as_deref()
             .context("body without request type")?;
-        if !seen.insert(name) {
-            bail!("duplicate request type in body declarations: {name}");
+        if let Some(previous) = seen.insert(name, body) {
+            if previous != *body {
+                bail!("conflicting request type in body declarations: {name}");
+            }
+            continue;
         }
         out.push_str(&format!(
             "\n    /// {} 的请求体（{}；body mode {}）。\n",
