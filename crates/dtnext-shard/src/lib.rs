@@ -12,6 +12,7 @@
 //! 仍未完成：类型化状态（M1 ③）、replay/校验工具、fsync 级耐久性（当前只 flush）。
 
 mod building;
+mod april_fool;
 mod persist;
 mod shop_wal;
 mod rune;
@@ -1478,6 +1479,15 @@ pub enum ShardRequest {
         now: i64,
         trap_domain_id: Option<String>,
         trap_squad: Option<Vec<String>>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 愚人节动态活动接口；由分片统一准备状态并提交分区收据。
+    AprilFoolCommand {
+        uid: String,
+        now: i64,
+        family: String,
+        action: String,
+        args: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #16：/performanceStory/startStory（WAL op=128）。
@@ -4226,6 +4236,9 @@ fn run_shard(
             ShardRequest::GalleryThumbnail { uid, leaf_id, version, reply } => {
                 let out = worker.gallery_thumbnail(&uid, &leaf_id, version);
                 let _ = reply.send(out);
+            }
+            ShardRequest::AprilFoolCommand { uid, now, family, action, args, reply } => {
+                let _ = reply.send(worker.april_fool_command(&uid, now, &family, &action, &args));
             }
             ShardRequest::PerformanceStoryStart {
                 uid,
@@ -13713,6 +13726,14 @@ fn apply_record(
     state: &mut PlayerState,
     record: &Record,
 ) {
+    if record.op == persist::OP_APRIL_FOOL_COMMIT {
+        if let Some(payload) = record_payload(record) {
+            if let Err(error) = april_fool::replay(state, &payload) {
+                tracing::error!(seq = record.seq, %error, "replay april receipt failed");
+            }
+        }
+        return;
+    }
     if (OP_CRISIS_GET_INFO..=OP_CRISIS_V2_CONFIRM_MISSIONS).contains(&record.op) {
         if let Some(payload) = record_payload(record).filter(|p| p.get("crisisVersion").is_some()) {
             let result = if payload.get("crisisVersion").and_then(serde_json::Value::as_i64) == Some(1) {

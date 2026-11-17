@@ -51,6 +51,7 @@ pub fn refresh_sync(
     pkg: &Package,
     now: i64,
 ) -> Result<SyncRefresh, RuleError> {
+    crate::april_fool::refresh(state, pkg, now)?;
     if gate_allows_skip(state, now) {
         return Ok(SyncRefresh {
             medals: MedalRefresh::default(),
