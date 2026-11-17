@@ -2435,7 +2435,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestChangeSquadName => {
-            let Some(req) = dtnext_contract::request::ChangeSquadNameRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::SquadRenameRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2460,7 +2460,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestGetAssistList => {
-            let Some(req) = dtnext_contract::request::GetAssistListRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::GetFriendAssistCharListRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2485,9 +2485,6 @@ async fn handle(
                 }
                 candidates.push((other, false, None));
             }
-            if !friend_ids.contains(&uid) {
-                candidates.push((uid.clone(), true, None));
-            }
             candidates.truncate(20);
             let uids: Vec<String> = candidates.iter().map(|(id, _, _)| id.clone()).collect();
             let profiles = social_profiles(&state, &uids).await.unwrap_or_default();
@@ -2510,8 +2507,8 @@ async fn handle(
                     }
                 }
             }
-            let professions: Vec<Option<String>> = if char_ids.is_empty() {
-                Vec::new()
+            let (professions, display_limit): (Vec<Option<String>>, usize) = if char_ids.is_empty() {
+                (Vec::new(), 0)
             } else {
                 match send_to_shard(&state, &uid, |reply| ShardRequest::QuestCharProfessions {
                     char_ids: char_ids.clone(),
@@ -2526,7 +2523,7 @@ async fn handle(
             let mut assist_list: Vec<serde_json::Value> = Vec::new();
             let mut used_char_ids: Vec<String> = Vec::new();
             for (index, profile) in parsed.iter().enumerate() {
-                if assist_list.len() >= 6 {
+                if assist_list.len() >= display_limit {
                     break;
                 }
                 let (candidate_uid, is_friend, alias) = &candidates[index];
@@ -2572,16 +2569,26 @@ async fn handle(
                     break;
                 }
             }
-            let list_json = serde_json::to_vec(&assist_list)
-                .unwrap_or_else(|_| b"[]".to_vec());
+            let stars = state.social().read(|social| social.stars(&uid));
+            for entry in &mut assist_list {
+                let starred = entry.get("uid").and_then(serde_json::Value::as_str)
+                    .is_some_and(|candidate| stars.iter().any(|star| star == candidate));
+                entry["isStarFriend"] = serde_json::json!(starred);
+            }
+            let star_list: Vec<_> = assist_list.iter().filter(|entry|
+                entry.get("isStarFriend").and_then(serde_json::Value::as_bool) == Some(true)).collect();
+            let star_list_json = serde_json::to_vec(&star_list).unwrap_or_else(|_| b"[]".to_vec());
+            assist_list.retain(|entry| entry.get("isStarFriend").and_then(serde_json::Value::as_bool) != Some(true));
+            let list_json = serde_json::to_vec(&assist_list).unwrap_or_else(|_| b"[]".to_vec());
             tracing::info!(entries = assist_list.len(), "getAssistList");
-            Ok(json_ok(dtnext_contract::response::quest_get_assist_list_body(
-                &list_json,
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            Ok(json_ok(
+                dtnext_contract::response::quest_get_assist_list_body(
+                    &json_serialize(&clock.server_time_seconds()), &list_json, &star_list_json,
+                ),
+            ))
         }
         Handler::QuestUnlockStageFog => {
-            let Some(_req) = dtnext_contract::request::UnlockStageFogRequest::parse(&body).ok()
+            let Some(_req) = dtnext_contract::request::UnlockStageFog::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2590,7 +2597,7 @@ async fn handle(
             )))
         }
         Handler::QuestUnlockHideStage => {
-            let Some(req) = dtnext_contract::request::UnlockHideStageRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::HiddenStageUnlockRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2622,7 +2629,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestGetCowLevelReward => {
-            let Some(req) = dtnext_contract::request::GetCowLevelRewardRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::SpecialStoryStageRewardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2639,7 +2646,7 @@ async fn handle(
         }
         Handler::QuestGetMainlineRecordRewards => {
             let Some(req) =
-                dtnext_contract::request::GetMainlineRecordRewardsRequest::parse(&body).ok()
+                dtnext_contract::request::ZoneRecordRewardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4221,7 +4228,7 @@ async fn handle(
             Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
         }
         Handler::QuestBattleStart => {
-            let Some(req) = dtnext_contract::request::QuestBattleStartRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::DefaultStartBattleRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4238,7 +4245,7 @@ async fn handle(
                         .filter(|text| !text.is_empty())
                         .map(str::to_string)
                 });
-            let is_replay = req.is_replay.map(|value| value != 0).unwrap_or(false);
+            let is_replay = req.is_replay.unwrap_or(false);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleStart {
                 uid: uid_for_shard,
                 now,
@@ -4253,8 +4260,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestBattleFinish => {
-            let Some(req) =
-                dtnext_contract::request::QuestBattleFinishRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::DefaultFinishBattleRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4309,7 +4315,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestGetBattleReplay => {
-            let Some(req) = dtnext_contract::request::GetBattleReplayRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::LoadBattleReplayRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4518,11 +4524,14 @@ async fn handle(
             });
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TrainingGroundBattleFinish {
-                uid: uid_for_shard,
-                now,
-                is_cheat,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::TrainingGroundBattleFinish {
+                    uid: uid_for_shard,
+                    now,
+                    data: req.data,
+                    is_cheat,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))

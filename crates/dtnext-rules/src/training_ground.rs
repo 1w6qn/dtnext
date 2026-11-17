@@ -1,23 +1,14 @@
 //! 训练场（trainingGround 2 端点）。
 //!
-//! 语义按参考实现 app/game/modules/activities/trainingGround/ 与 activities/shared/activity-battle.ts：
-//! - battleStart：请求只带 stageId（TrainingCampStartBattleRequest { stageId }）。关卡表不在 StageTable，
-//!   而在 story_review_meta_table.TrainingCampData.StageData（ch_1..ch_7，无解锁前置、无理智/掉落）。
-//!   缺 stageId 或未收录关卡一律回被拒骨架（result=1、battleId 空串），不落凭证；合法关卡记
-//!   battle 凭证（battleId/stageId/ts）并回规范开战骨架（其余字段恒 0/false）。
-//! - battleFinish：请求只带 data / battleData.isCheat（加密 battleId，客户端也可能给扁平 isCheat）。
-//!   归属经 decrypt_is_cheat 还原 battleId 后与凭证比对（训练场结算请求与战报都没有 stageId，
-//!   归属只能来自 battleStart 落库的凭证）。命中后消费凭证：首通写
-//!   trainingGround.stages[stageId] = { stageId, state: 3, rts: now } 并发放
-//!   TrainingCampData.Consts.rewardItem（本仓数据为 4003 合成玉×200）；重复通关幂等
-//!   （空 firstRewards、不重复发奖）。无凭证 / 凭证不匹配 / 缺奖励配置一律回空 firstRewards
-//!   的空增响应，不写状态。
+//! 客户端 `TrainingCampBattleFinishRequest` 继承 `CommonFinishBattleRequest`，因此结算必须
+//! 解析加密 data，不能沿用参考服「只认上下文就发首通」的简化逻辑。关卡与奖励来自内容包
+//! `story_review_meta_table.TrainingCampData`：入口使用 Consts.UnlockStageId，关卡来自
+//! StageData，首通奖励来自 Consts.RewardItem。
 //!
-//! 与参考实现的差异：① 参考实现把 BattleInfo 落在账号库（battle_infos 表），本仓没有独立
-//!   账号库，凭证写进玩家存档的 trainingGround.pendingBattle（客户端忽略未知附加键，WAL 可
-//!   确定性重放）；② 训练场是上下文结算族（不需要战报内容），故不解析 data（坏战报不影响
-//!   结算，与参考实现的 context-only 规则一致）；③ 缺奖励配置时参考实现留凭证不结算，本仓
-//!   同样不消费凭证。
+//! 开战快照写入隐藏 `dnExt.trainingGround.pending`，含 stageId/battleId/loginTime/ts；结算
+//! 同时核对战报 battleId 与外层 battleData.isCheat（存在时），completeState=1 只结束战斗，
+//! 2/3 才判定通关并发一次首通奖励。缺失、损坏或不匹配的战报不消费凭证。
+//! 首通进度、奖励和凭证消费都在状态副本上完成后一次提交；WAL 仍按落定的 first/items 恢复。
 
 use std::collections::BTreeMap;
 
@@ -58,6 +49,7 @@ pub struct TrainingCampStage {
 pub struct TrainingGroundTables {
     stages: BTreeMap<String, TrainingCampStage>,
     reward: Option<RewardBundle>,
+    unlock_stage_id: String,
 }
 
 impl TrainingGroundTables {
@@ -72,6 +64,7 @@ impl TrainingGroundTables {
             return tables;
         };
         if let Some(consts) = camp.table(CONSTS) {
+            tables.unlock_stage_id = consts.str("UnlockStageId").unwrap_or("").to_string();
             if let Some(bundle) = consts.table(REWARD_ITEM) {
                 let reward = reward_bundle(package, bundle);
                 if !reward.id.is_empty() && reward.count > 0 {
@@ -121,6 +114,11 @@ impl TrainingGroundTables {
     pub fn reward(&self) -> Option<&RewardBundle> {
         self.reward.as_ref()
     }
+
+    /// 训练场入口要求通关的主线关卡；空值表示内容包未配置门槛。
+    pub fn unlock_stage_id(&self) -> &str {
+        &self.unlock_stage_id
+    }
 }
 
 /// battleStart 结果（battleId 由调用方生成；被拒时为空串）。
@@ -128,17 +126,33 @@ impl TrainingGroundTables {
 pub struct TrainingGroundStart {
     pub result: i64,
     pub battle_id: String,
+    /// 战报解密密钥的登录时间快照，随 START WAL 保存。
+    pub login_time: i64,
 }
 
 /// battleFinish 结果。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct TrainingGroundFinish {
+    /// 通用战斗响应结果：0=已结算，1=无效上下文/战报。
+    pub result: i64,
     /// 是否命中战斗凭证（false = 空增量响应，不写存档）。
     pub applied: bool,
     pub stage_id: Option<String>,
     /// 是否首通（true 才写 state=3、rts 并发奖）。
     pub first: bool,
     pub items: Vec<GrantedItem>,
+}
+
+impl Default for TrainingGroundFinish {
+    fn default() -> Self {
+        Self {
+            result: 1,
+            applied: false,
+            stage_id: None,
+            first: false,
+            items: Vec::new(),
+        }
+    }
 }
 
 fn enum_type(package: &Package, ty: i64) -> String {
@@ -194,13 +208,15 @@ fn write_pending(
     now: i64,
     stage_id: &str,
     battle_id: &str,
-) -> Result<(), RuleError> {
+    login_time: Option<i64>,
+) -> Result<i64, RuleError> {
+    let login_time = login_time.unwrap_or_else(|| crate::tower::login_time_of(state));
     ext_set(
         state,
         &["trainingGround", PENDING_BATTLE],
-        json!({ "stageId": stage_id, "battleId": battle_id, "ts": now }),
+        json!({ "stageId": stage_id, "battleId": battle_id, "loginTime": login_time, "ts": now }),
     )?;
-    Ok(())
+    Ok(login_time)
 }
 
 /// /trainingGround/battleStart：校验关卡后记录战斗凭证。
@@ -212,16 +228,23 @@ pub fn battle_start(
     battle_id: &str,
 ) -> Result<TrainingGroundStart, RuleError> {
     let requested = stage_id.unwrap_or("").trim();
-    if requested.is_empty() || !tables.has_stage(requested) {
+    let unlock_stage = tables.unlock_stage_id();
+    let unlocked = unlock_stage.is_empty()
+        || state
+            .get_i64(&["dungeon", "stages", unlock_stage, "state"])
+            .is_some_and(|value| value >= 2);
+    if requested.is_empty() || !tables.has_stage(requested) || !unlocked || battle_id.is_empty() {
         return Ok(TrainingGroundStart {
             result: 1,
             battle_id: String::new(),
+            login_time: 0,
         });
     }
-    write_pending(state, now, requested, battle_id)?;
+    let login_time = write_pending(state, now, requested, battle_id, None)?;
     Ok(TrainingGroundStart {
         result: 0,
         battle_id: battle_id.to_string(),
+        login_time,
     })
 }
 
@@ -231,21 +254,20 @@ pub fn battle_start_replay(
     now: i64,
     stage_id: &str,
     battle_id: &str,
+    login_time: Option<i64>,
 ) -> Result<(), RuleError> {
-    write_pending(state, now, stage_id, battle_id)
+    write_pending(state, now, stage_id, battle_id, login_time)?;
+    Ok(())
 }
 
 /// /trainingGround/battleFinish：按凭证归属结算首通。
 pub fn battle_finish(
     state: &mut PlayerState,
     tables: &TrainingGroundTables,
+    data: Option<&str>,
     is_cheat: Option<&str>,
     now: i64,
 ) -> Result<TrainingGroundFinish, RuleError> {
-    let Some(battle_id) = is_cheat.and_then(decrypt_is_cheat) else {
-        return Ok(TrainingGroundFinish::default());
-    };
-    let mut root = partition(state);
     let pending = ext_get(state, &["trainingGround", PENDING_BATTLE]);
     let stage_id = pending
         .as_ref()
@@ -260,40 +282,74 @@ pub fn battle_finish(
     let Some(stage_id) = stage_id else {
         return Ok(TrainingGroundFinish::default());
     };
-    if pending_battle != battle_id {
+    if pending_battle.is_empty() || !tables.has_stage(&stage_id) {
         return Ok(TrainingGroundFinish::default());
     }
-    // 训练场是上下文结算族：缺奖励配置时按参考实现的 guard 分支不结算、不消费凭证。
-    let Some(reward) = tables.reward().cloned() else {
+    if is_cheat.is_some_and(|value| decrypt_is_cheat(value).as_deref() != Some(pending_battle)) {
+        return Ok(TrainingGroundFinish::default());
+    }
+    let Some(data) = data.filter(|value| !value.is_empty()) else {
         return Ok(TrainingGroundFinish::default());
     };
-    let _ = ext_remove(state, &["trainingGround", PENDING_BATTLE]);
-    let first = {
-        let stages = ensure_object_child(&mut root, "stages");
-        let previous = stages
-            .get(&stage_id)
-            .and_then(|value| value.get("state"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if previous != CLEARED_STATE {
-            if let Some(map) = stages.as_object_mut() {
-                map.insert(
-                    stage_id.clone(),
-                    json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
-                );
-            }
-            true
-        } else {
-            false
-        }
+    let login_time = pending
+        .as_ref()
+        .and_then(|value| value.get("loginTime"))
+        .and_then(Value::as_i64)
+        .unwrap_or_else(|| crate::tower::login_time_of(state));
+    let Ok(report) = crate::tower::decrypt_battle_data(data, login_time) else {
+        return Ok(TrainingGroundFinish::default());
     };
-    store(state, root)?;
-    let items = if first {
-        grant_rewards(state, None, now, &[reward])?
+    let complete_state = report.get("completeState").and_then(Value::as_i64);
+    if report.get("battleId").and_then(Value::as_str) != Some(pending_battle)
+        || !complete_state.is_some_and(|value| (1..=CLEARED_STATE).contains(&value))
+    {
+        return Ok(TrainingGroundFinish::default());
+    }
+    let mut root = partition(state);
+    let previous = root
+        .get("stages")
+        .and_then(|value| value.get(&stage_id))
+        .and_then(|value| value.get("state"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let first = complete_state.is_some_and(|value| value >= 2) && previous != CLEARED_STATE;
+    let rewards = if first {
+        let Some(reward) = tables.reward().cloned() else {
+            return Ok(TrainingGroundFinish::default());
+        };
+        vec![reward]
     } else {
         Vec::new()
     };
+    // 首通不能把超出整数余额上限的奖励当作足额发放并消费凭证。
+    for reward in &rewards {
+        if let Some(field) = crate::item::status_field(&reward.item_type) {
+            let held = state.get_i64(&["status", field]).unwrap_or(0);
+            if held.checked_add(reward.count).is_none() {
+                return Err(RuleError::bad_request("训练场奖励超过余额上限"));
+            }
+        }
+    }
+    let mut draft = state.fork();
+    let items = grant_rewards(&mut draft, None, now, &rewards)?;
+    // 管道未实际发货时不吞首通；例如内容包改为需要额外上下文的奖励类型。
+    if first && items.is_empty() {
+        return Ok(TrainingGroundFinish::default());
+    }
+    if first {
+        let stages = ensure_object_child(&mut root, "stages");
+        if let Some(map) = stages.as_object_mut() {
+            map.insert(
+                stage_id.clone(),
+                json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
+            );
+        }
+        store(&mut draft, root)?;
+    }
+    ext_remove(&mut draft, &["trainingGround", PENDING_BATTLE])?;
+    *state = draft;
     Ok(TrainingGroundFinish {
+        result: 0,
         applied: true,
         stage_id: Some(stage_id),
         first,
@@ -309,8 +365,10 @@ pub fn battle_finish_replay(
     first: bool,
     items: &[RewardBundle],
 ) -> Result<(), RuleError> {
-    let mut root = partition(state);
-    let _ = ext_remove(state, &["trainingGround", PENDING_BATTLE]);
+    // 旧 op193 的 first/items 是当时已提交结果，不能用新胜负规则重判历史奖励。
+    let mut draft = state.fork();
+    let mut root = partition(&mut draft);
+    ext_remove(&mut draft, &["trainingGround", PENDING_BATTLE])?;
     if first {
         let stages = ensure_object_child(&mut root, "stages");
         if let Some(map) = stages.as_object_mut() {
@@ -319,11 +377,12 @@ pub fn battle_finish_replay(
                 json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
             );
         }
+        store(&mut draft, root)?;
     }
-    store(state, root)?;
     if first && !items.is_empty() {
-        grant_rewards(state, None, now, items)?;
+        grant_rewards(&mut draft, None, now, items)?;
     }
+    *state = draft;
     Ok(())
 }
 

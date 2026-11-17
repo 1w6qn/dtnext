@@ -41,7 +41,7 @@
 //! - 未知关卡直接按被拒处理（参考实现对未知关卡回 result=0 最小骨架），避免客户端
 //!   白嫖开局。
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
@@ -461,6 +461,7 @@ fn get_i64_in(value: &Value, key: &str) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 /// 出战编队干员实例 id（请求 shape：`{ slots: [{ charInstId }] }`）。
+/// 实时结算与 WAL 重放共用有序去重，历史重复槽位也只能累计一次信赖。
 fn squad_inst_ids(squad: &Value) -> Vec<i64> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();
@@ -469,7 +470,54 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .iter()
         .filter_map(|slot| slot.get("charInstId").and_then(Value::as_i64))
         .filter(|id| *id > 0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect()
+}
+
+/// 普通战斗沿用客户端 SquadModel/RequestSquadSlot 形状；预设编队关卡允许省略编队。
+/// null 槽保留位置，显式提供的干员必须属于玩家且不重复，避免重复累计出战信赖。
+fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool) -> bool {
+    if squad.is_null() {
+        return predefined;
+    }
+    let Some(model) = squad.as_object() else {
+        return false;
+    };
+    for field in ["squadId", "name"] {
+        if model
+            .get(field)
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+        {
+            return false;
+        }
+    }
+    let slots = match model.get("slots") {
+        None | Some(Value::Null) => return predefined,
+        Some(slots) => slots,
+    };
+    let Some(items) = slots.as_array() else {
+        return false;
+    };
+    if items.len() > 12 {
+        return false;
+    }
+    let Ok(slots) = crate::quest::parse_slots(slots) else {
+        return false;
+    };
+    let mut instances = BTreeSet::new();
+    for slot in slots.into_iter().flatten() {
+        let inst = slot.char_inst_id;
+        if inst <= 0
+            || !instances.insert(inst)
+            || state
+                .get(&["troop", "chars", &inst.to_string()])
+                .is_none()
+        {
+            return false;
+        }
+    }
+    predefined || !instances.is_empty()
 }
 
 // ---------------------------------------------------------------------------
@@ -1085,6 +1133,7 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
     write_pending_battle(
         state,
         &json!({
+            "entry": "standard",
             "stageId": writes.stage_id,
             "battleId": writes.battle_id,
             "isPractice": writes.is_practice,
@@ -1194,7 +1243,31 @@ pub fn battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
-    battle_start_checked(state, package, now, stage_id, false, options, squad, battle_id)
+    let rejected = || StandardBattleStartOutcome {
+        result: 1,
+        ..Default::default()
+    };
+    if let Some(package) = package {
+        if let Some(stage) = resolve_stage(package, stage_id.trim()) {
+            if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id) {
+                // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
+                if record.bool("IsStoryOnly") == Some(true)
+                    || (options.use_practice_ticket && record.bool("CanPractice") != Some(true))
+                    || (options.is_replay && record.bool("CanBattleReplay") != Some(true))
+                {
+                    return Ok(rejected());
+                }
+                let predefined = record.bool("IsPredefined") == Some(true)
+                    || record.bool("IsHardPredefined") == Some(true);
+                if !standard_squad_valid(state, squad, predefined) {
+                    return Ok(rejected());
+                }
+            }
+        }
+    }
+    battle_start_checked(
+        state, package, now, stage_id, false, options, squad, battle_id,
+    )
 }
 
 /// battleStart 内核：`addon_stage` 标记本次开战是否经干员密录（悖论模拟）入口。

@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 195,
+    "both": 205,
     "request_only": 6,
-    "response_only": 3,
-    "unmatched": 144,
+    "response_only": 2,
+    "unmatched": 135,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 36
+    "manual_overrides": 51
   },
   "ground_truth": [
     {
@@ -3862,14 +3862,23 @@
     {
       "path": "/quest/battleFinish",
       "request": {
-        "class": "HandBookAddonStageBattleFinishRequest",
-        "confidence": "suffix",
+        "class": "DefaultFinishBattleRequest",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleRequest",
-        "fields": []
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
       },
       "response": {
-        "class": "HandBookAddonStageBattleFinishResponse",
-        "confidence": "suffix",
+        "class": "DefaultFinishBattleResponse",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleResponse",
         "fields": [
           {
@@ -3877,23 +3886,92 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
             "name": "firstRewards",
             "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 installed global-metadata.dat + GameAssembly.dll offline type query; cross-checked 2.7.71 Assembly-CSharp/Torappu/CommonStartBattleRequest.cs, CommonStartBattleResponse.cs, CommonFinishBattleRequest.cs, CommonFinishBattleResponse.cs and corresponding derived classes. Explicit outer fields avoid nested-class scanner truncation; all responses inherit PlayerDeltaResponse."
     },
     {
       "path": "/quest/battleStart",
       "request": {
-        "class": "HandBookAddonStageBattleStartRequest",
-        "confidence": "suffix",
-        "base": null,
+        "class": "DefaultStartBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleRequest",
         "fields": [
           {
-            "name": "charId",
-            "ty": "string"
+            "name": "usePracticeTicket",
+            "ty": "bool"
           },
           {
             "name": "stageId",
@@ -3904,19 +3982,51 @@
             "ty": "CommonStartBattleRequest.SquadModel"
           },
           {
-            "name": "stageType",
-            "ty": "StageType"
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          },
+          {
+            "name": "isReplay",
+            "ty": "bool"
+          },
+          {
+            "name": "startTs",
+            "ty": "long"
+          },
+          {
+            "name": "isRetro",
+            "ty": "bool"
+          },
+          {
+            "name": "pry",
+            "ty": "int"
+          },
+          {
+            "name": "battleType",
+            "ty": "DefaultStartBattleRequest.BattleType"
+          },
+          {
+            "name": "multiple",
+            "ty": "CommonStartBattleRequest.MultipleBattleModel"
+          },
+          {
+            "name": "extra",
+            "ty": "StartBattleExtraData"
           }
         ]
       },
       "response": {
-        "class": "HandBookAddonStageBattleStartResponse",
-        "confidence": "suffix",
+        "class": "DefaultStartBattleResponse",
+        "confidence": "manual-override",
         "base": "CommonStartBattleResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -3925,52 +4035,83 @@
           {
             "name": "battleId",
             "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 installed global-metadata.dat + GameAssembly.dll offline type query; cross-checked 2.7.71 Assembly-CSharp/Torappu/CommonStartBattleRequest.cs, CommonStartBattleResponse.cs, CommonFinishBattleRequest.cs, CommonFinishBattleResponse.cs and corresponding derived classes. Explicit outer fields avoid nested-class scanner truncation; all responses inherit PlayerDeltaResponse."
     },
     {
       "path": "/quest/changeSquadName",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "SquadRenameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "squadId",
+            "ty": "string"
+          },
+          {
+            "name": "name",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SquadRenameResponse",
+        "confidence": "manual-override",
+        "base": "ExaminResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "ExaminResultType"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. SQUAD_RENAME=/quest/changeSquadName; SquadRenameResponse inherits ExaminResponse, which adds result:ExaminResultType and inherits PlayerDeltaResponse."
     },
     {
       "path": "/quest/finishStoryStage",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/quest/getAssistList",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/quest/getBattleReplay",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/quest/getCowLevelReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/quest/getMainlineCache",
       "request": {
-        "class": "GetMainlineCacheRequest",
-        "confidence": "domain-stripped",
+        "class": "SpecialStoryStageRewardRequest",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
-        "class": "GetMainlineCacheResponse",
-        "confidence": "domain-stripped",
+        "class": "SpecialStoryStageRewardResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -3978,24 +4119,201 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. FINISH_STORY_STAGE=/quest/finishStoryStage. Response owns rewards:List<ItemBundle>, inherits PlayerDeltaResponse."
+    },
+    {
+      "path": "/quest/getAssistList",
+      "request": {
+        "class": "GetFriendAssistCharListRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "profession",
+            "ty": "string"
+          },
+          {
+            "name": "askRefresh",
+            "ty": "bool"
+          },
+          {
+            "name": "currSquadId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetFriendAssistCharListResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "allowAskTs",
+            "ty": "DateTime"
+          },
+          {
+            "name": "assistList",
+            "ty": "SquadAssistData[]"
+          },
+          {
+            "name": "starFriendAssistList",
+            "ty": "SquadAssistData[]"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. SQUAD_GET_ASSIST_LIST=/quest/getAssistList; response has NO PlayerDeltaResponse base (plain). DateTimeJsonConverter.ReadJson consumes an integer Unix timestamp; allowAskTs is not an ISO date string."
+    },
+    {
+      "path": "/quest/getBattleReplay",
+      "request": {
+        "class": "LoadBattleReplayRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "LoadBattleReplayReponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "battleReplay",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "ServiceCode.cs LOAD_BATTLE_REPLAY=/quest/getBattleReplay; LoadBattleReplayRequest.cs and LoadBattleReplayReponse.cs. Reponse is the native spelling; response inherits PlayerDeltaResponse."
+    },
+    {
+      "path": "/quest/getCowLevelReward",
+      "request": {
+        "class": "SpecialStoryStageRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SpecialStoryStageRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. GET_SPECIAL_STAGE_REWARD=/quest/getCowLevelReward; PC StagePage.SendGetSpecialStageReward(string stageId, Action<SpecialStoryStageRewardResponse>) token 0x0602fef2 proves the response reuse; closure handler field token 0x04043a3d has the same response type. The matching SpecialStoryStageRewardRequest declares only stageId:string. Request class reuse is inferred from that exact shape and corresponding response, since this method body is not restored in 2.7.71 Cpp2IL output."
+    },
+    {
+      "path": "/quest/getMainlineCache",
+      "request": {
+        "class": "GetMainlineCacheRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "GetMainlineCacheResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<ItemBundle>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. GET_MAINLINE_CACHE=/quest/getMainlineCache; empty request; response owns items:List<ItemBundle>, inherits PlayerDeltaResponse."
     },
     {
       "path": "/quest/getMainlineRecordRewards",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ZoneRecordRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "ZoneRecordRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. GET_ZONE_RECORD_REWARD=/quest/getMainlineRecordRewards; stageId is a STRING ARRAY. Response owns items:List<ItemGet>, inherits PlayerDeltaResponse."
     },
     {
       "path": "/quest/saveBattleReplay",
       "request": {
         "class": "SaveBattleReplayRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -4010,7 +4328,7 @@
       },
       "response": {
         "class": "SaveBattleReplayResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -4018,18 +4336,23 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "result",
             "ty": "int"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "ServiceCode.cs SAVE_BATTLE_REPLAY=/quest/saveBattleReplay; SaveBattleReplayRequest.cs and SaveBattleReplayResponse.cs. Response inherits PlayerDeltaResponse and owns result:int."
     },
     {
       "path": "/quest/squadFormation",
       "request": {
         "class": "SquadFormationRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -4048,38 +4371,83 @@
       },
       "response": {
         "class": "SquadFormationResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. SquadFormationResponse inherits PlayerDeltaResponse; changeSkill is bool (wire 0/1 converter)."
     },
     {
       "path": "/quest/unlockHideStage",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/quest/unlockStageFog",
-      "request": null,
+      "request": {
+        "class": "HiddenStageUnlockRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
       "response": {
-        "class": "UnlockStageFogResponse",
-        "confidence": "domain-stripped",
+        "class": "HiddenStageUnlockResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. UNLOCK_HIDDEN_STAGE=/quest/unlockHideStage; native class name uses HiddenStageUnlock ordering. Response inherits PlayerDeltaResponse."
+    },
+    {
+      "path": "/quest/unlockStageFog",
+      "request": {
+        "class": "UnlockStageFog",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "UnlockStageFogResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. UNLOCK_STAGE_FOG=/quest/unlockStageFog; the native request class has no Request suffix. Response inherits PlayerDeltaResponse."
     },
     {
       "path": "/recalRune/battleFinish",
@@ -6519,15 +6887,117 @@
     },
     {
       "path": "/trainingGround/battleFinish",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "TrainingCampBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "TrainingCampBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 installed global-metadata.dat + GameAssembly.dll offline type query; cross-checked 2.7.71 Assembly-CSharp/Torappu/CommonStartBattleRequest.cs, CommonStartBattleResponse.cs, CommonFinishBattleRequest.cs, CommonFinishBattleResponse.cs and corresponding derived classes. Explicit outer fields avoid nested-class scanner truncation; all responses inherit PlayerDeltaResponse. Native namespace Torappu.UI.TrainingCamp; finish adds only firstRewards."
     },
     {
       "path": "/trainingGround/battleStart",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "TrainingCampStartBattleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "TrainingCampStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 installed global-metadata.dat + GameAssembly.dll offline type query; cross-checked 2.7.71 Assembly-CSharp/Torappu/CommonStartBattleRequest.cs, CommonStartBattleResponse.cs, CommonFinishBattleRequest.cs, CommonFinishBattleResponse.cs and corresponding derived classes. Explicit outer fields avoid nested-class scanner truncation; all responses inherit PlayerDeltaResponse. Native namespace Torappu.UI.TrainingCamp; start has no own response fields."
     },
     {
       "path": "/user/auth",
