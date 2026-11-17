@@ -106,6 +106,9 @@ struct OverrideDef {
     request: Option<String>,
     #[serde(default)]
     response: Option<String>,
+    /// 响应类未知时，仍可用独立的客户端／抓包依据声明信封。
+    #[serde(default)]
+    envelope: Option<String>,
     /// 显式请求字段：客户端类字段解析不到（非根协议类、嵌套 struct、SDK 目录）时，
     /// 用人工核对结果补字段，避免「类名正确但 fields 为空」。
     #[serde(default)]
@@ -636,10 +639,16 @@ fn apply_overrides(
                 def.response_fields.as_deref(),
             )?),
         };
-        let envelope = response
-            .as_ref()
-            .map(|reference| response_envelope(&reference.class, &scan.classes))
-            .unwrap_or("plain");
+        let envelope = match def.envelope.as_deref() {
+            Some("plain") => "plain",
+            Some("delta") => "delta",
+            Some("init") => "init",
+            Some(value) => bail!("type override for {} has unknown envelope {}", path, value),
+            None => response
+                .as_ref()
+                .map(|reference| response_envelope(&reference.class, &scan.classes))
+                .unwrap_or("plain"),
+        };
         mappings[index] = Mapping {
             path,
             request,

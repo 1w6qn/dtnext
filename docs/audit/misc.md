@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|---|---|
 | reslock | 4 | 2 | 2 | 0 | 0 | 0 | 存入资格（578 件）+ 容器搬移 + 归零保留与官服库存惯例一致；消耗品 ts/实例语义无官方样本 → 2 WEAK；被拒请求也落 WAL（垃圾记录，重放 warn skip） |
 | templateTrap | 1 | 1 | 0 | 0 | 0 | 0 | 与参考实现逐分支一致；真实档 domain 形状匹配，echo+delta 客户端可消费；不建新 domain（与参考一致） |
-| performanceStory | 1 | 1 | 0 | 0 | 0 | 0 | 变体白名单 fail-closed；unlock 存档形状被客户端类证实；不校验活动时间窗（客户端先行门控） |
+| performanceStory | 1 | 1 | 0 | 0 | 0 | 0 | 变体白名单 fail-closed；unlock 存档形状被客户端类证实；时间与前置条件仍有证据缺口，见下文 |
 | survey | 1 | 0 | 1 | 0 | 0 | 0 | 恒返回 `{}`，客户端 `StartSurveyResponse.url` 无值；无内容包/邮件数据源，与参考实现同为 stub |
 | admin | 2 | 0 | 2 | 0 | 0 | 0 | ODPY 管理端别名，无官方游戏客户端调用面；恒 `{status:0,result:0}` |
 | **合计** | **9** | **4** | **5** | **0** | **0** | **0** | 无 BUG；reslock 是唯一有真实游戏语义的新增面，核心链路 OK |
@@ -120,9 +120,10 @@ TOP 修复/遗留（路径 + 一句修法）：
 
 ### performanceStory 细节
 
-- 白名单来源：`display_meta_table.clz_Torappu_DisplayMetaData.StoryVariantData` 是 `dict<string, StoryVariantData>`，每条 `Key` = 变体 id、`Value.Template` 前缀 `PerformanceStory`、`Value.StoryId` = 剧情 id；`performance_story.rs:23-58` 同时收 Key 与 StoryId，因此探针 D3/D7 的变体键与剧情键都能解锁（客户端 `AVG.cs:89-112/176-179` 传的是 storyId）。
-- 存档形状：`performanceStory.unlock[storyId]=1`（整数），客户端 `PlayerPerformanceStory.unlock: Dictionary<string,int>` 且 `HasVariantStoryUnlocked` 只判 `ContainsKey` → 值 1 与真实语义兼容；重复调用不变（`start_story` 返回 false 不写 WAL）。
-- 时间窗：内容包 `startTime=1743998400 / endTime=1745179199`（2025-04 已过期），服务端不校验；客户端 `AVG.cs:116-154 _ShouldSyncStoryVariant` 先按 DisplayMetaDB + PlayerData 判断是否走网络 → 服务端放行不会让旧活动文本错误解锁（正常客户端不会发），恶意包可解锁过期变体，但只写一个 int 标记，风险低（记 R7 未验证范围）。
+- 白名单来源：`display_meta_table.clz_Torappu_DisplayMetaData.StoryVariantData` 是 `dict<string, StoryVariantData>`，每条 `Key` = 变体 id、`Value.Template` 前缀 `PerformanceStory`、`Value.StoryId` = 剧情 id；规则保留同时接受 Key 与 StoryId 的既有兼容范围。旧探针 D3/D7 只证明本服两种键均可解锁；客户端 `AVG.cs:89-109` 将输入 storyId 交给同步方法，但 `:176-179` 的发包方法反编译失败，不能据此确认请求最终使用哪一种键。
+- 存档形状：客户端 `PlayerPerformanceStory.unlock: Dictionary<string,int>`，`PlayerDataModel.cs:295-303 HasVariantStoryUnlocked` 只判 `ContainsKey`，各整数值的业务含义未知。当前规则新增键写 1，已有键直接幂等，不覆写非 1 标记；正常对象仅写 `unlock[id]`，保留其他键和分区字段。
+- 时间与前置条件：内容包 `startTime=1743998400 / endTime=1745179199`，还含 `PlotTaskId`、`Param` 和优先级。客户端 `AVG.cs:116-154 _ShouldSyncStoryVariant` 只有残缺反编译，不能证明具体时间门控、H5 选项校验或永久解锁例外。服务端当前未新增这些校验，不能宣称正常客户端必定阻止过期请求；这些仍为证据缺口。
+- 提交与恢复（2026-11-17）：先在候选状态执行规则和编码响应，变更时 `append_checked` 成功后才发布状态；拒绝及幂等请求不写 WAL。op=128 恢复已提交的 `unlock[id]=1`，不再依赖当前内容包，仍保留旧 WAL 覆写非 1 标记的实际语义。类型映射通过显式 envelope 覆盖声明 delta，具体响应类继续保持未知。
 - 负例：空 `storyId`/未登记 id 400「未知演出剧情」；`storyId:123` 在 net 契约层 400（required_string 类型错）—— 探针 D8-D10 全绿。
 
 ### survey / admin 细节
