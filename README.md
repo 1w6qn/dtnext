@@ -36,13 +36,16 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 ## PC 客户端接入
 
-准备好客户端、进程内桥和内容包后，可使用本机服务启动脚本：
+准备好客户端和进程内桥后，可通过统一入口切换官服／私服。切换前先正常退出客户端：
 
 ```powershell
-pwsh -NoProfile -File scripts/start-client-service.ps1
+# 官服：恢复原生登录与游戏服务地址
+pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
+# 私服：构建、启动本机服务并接入（需要内容包与种子存档）
+pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private
 ```
 
-脚本构建并启动服务、备份和更新桥配置，再启动客户端；存档与日志隔离在 `run/client-service`。前置条件、参数和恢复方式见[客户端接入说明](docs/client-service-2026-11-16.md)。
+追加 `-ConfigureOnly` 可只保存连接模式，随后手动启动游戏；私服服务须另行就绪。模式会保存在客户端插件配置中，后续普通启动沿用该模式。原 `start-client-service.ps1` 仍作为私服启动入口保留，存档与日志隔离在 `run/client-service`。参数、备份与验证边界见[切换说明](docs/client-server-switching.md)；私服前置条件见[客户端接入说明](docs/client-service-2026-11-16.md)。
 
 ## 代码导航
 
