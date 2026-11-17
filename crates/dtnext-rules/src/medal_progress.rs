@@ -1084,6 +1084,218 @@ pub fn settle_event_counter_medals(
     Ok(pushed)
 }
 
+/// 当前赛季的危机合约助战事件定向结算；保留其它模板与 pending 的既有语义。
+pub fn settle_crisis_assist_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    template: &str,
+    season_id: &str,
+) -> Result<Vec<String>, RuleError> {
+    if !matches!(template, "CrisisUseAssist" | "CrisisV2UseAssist") || season_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(refresh_crisis_assist_medals_inner(state, pkg, now, template, season_id)?.finished_ids)
+}
+
+fn refresh_crisis_assist_medals_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    template: &str,
+    season_id: &str,
+) -> Result<MedalRefresh, RuleError> {
+    let mut out = MedalRefresh::default();
+    let includes = |def: &MedalDef| {
+        def.template == template && def.params.first().map(String::as_str) == Some(season_id)
+    };
+    // 本轮的首次点亮集合（fts 由 <=0 变 >0）：第二轮集齐章只在这些前置章的达成事件里结算。
+    // 事件路径（battleFinish / 干员密录）直写 fts 时会把 id 落进 `dnExt.medal.pendingFinished`，
+    // 这里并入，保证「前置章由战斗点亮 → 集齐章永久不结算」的事件不会丢（QA4 §4 M1）。
+    let mut newly_finished: HashSet<String> = HashSet::new();
+    // 遍历内容包里的全部勋章（含存档尚未写过的）：官方在进度推进/达成时才写存档条目，
+    // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
+    let defs = medal_defs(pkg);
+    if !defs.iter().any(|def| includes(def)) {
+        return Ok(out);
+    }
+
+    // 事件累计类模板的计数器基线（首次推导后冻结进 dnExt，避免回算值被重复当历史）。
+    let derived_baselines = additive_baselines(state, &defs);
+    let baselines = freeze_baselines(state, &defs, derived_baselines);
+    // 共享快照只读一次（干员列表与已完成任务集合）。
+    let mut ctx = Ctx {
+        chars: char_entries(state),
+        claimed: claimed_missions(state),
+        favor: HashMap::new(),
+        stages: None,
+        campaign_kills: None,
+        char_stories: None,
+        story_groups: None,
+        tower_levels: None,
+        tower_best: None,
+        no_mistake: None,
+        item_times: None,
+        crisis_points: None,
+        crisis_v2: None,
+        crisis_v1: None,
+        rlv2: None,
+        crisis_perm_maps: crisis_v2_permanent_maps(&defs),
+        baselines,
+        themes: None,
+        activity_windows: HashMap::new(),
+    };
+
+    // 第一轮：有模板的勋章按存档回算进度。
+    for def in defs
+        .iter()
+        .filter(|def| !def.template.is_empty() && includes(def))
+    {
+        let medal_id = &def.id;
+        let template = def.template.as_str();
+        let param = def.params.as_slice();
+        let Some(derived) = evaluate(pkg, &mut ctx, state, template, param, now) else {
+            continue;
+        };
+        let current = state.get(&["medal", "medals", medal_id.as_str()]);
+        let fts = current
+            .as_ref()
+            .and_then(|value| value.get("fts"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        // 已达成的勋章不再改写 val（官方达成后冻结该值，例如 66/30），只补 fts。
+        if fts > 0 {
+            continue;
+        }
+        match derived {
+            Derived::Flag(done) => {
+                if done {
+                    ensure_medal_entry(state, medal_id)?;
+                    state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+                    newly_finished.insert(medal_id.clone());
+                    out.updated += 1;
+                    out.finished += 1;
+                    note_finished(&mut out, def);
+                }
+            }
+            Derived::Progress {
+                progress,
+                target: derived_target,
+            } => {
+                let existing_target = current
+                    .as_ref()
+                    .and_then(|value| value.get("val"))
+                    .and_then(Value::as_array)
+                    .and_then(|val| val.first())
+                    .and_then(Value::as_array)
+                    .and_then(|first| first.get(1))
+                    .and_then(Value::as_i64);
+                let target = match existing_target {
+                    Some(value) if value > 0 => value,
+                    _ => derived_target,
+                };
+                if target <= 0 {
+                    continue;
+                }
+                let current_progress = current
+                    .as_ref()
+                    .and_then(|value| value.get("val"))
+                    .and_then(Value::as_array)
+                    .and_then(|val| val.first())
+                    .and_then(Value::as_array)
+                    .and_then(|first| first.first())
+                    .and_then(Value::as_i64);
+                // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
+                let saved_progress = current_progress.unwrap_or(0).max(0);
+                let progress = progress.max(0).max(saved_progress);
+                // 存档里还没有这条勋章时，只在达成（进度到目标）才建条目：不认识的「半程进度」
+                // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
+                if current.is_none() && progress < target {
+                    continue;
+                }
+                ensure_medal_entry(state, medal_id)?;
+                if current_progress != Some(progress) || existing_target != Some(target) {
+                    state.set_value(
+                        &["medal", "medals", medal_id.as_str(), "val"],
+                        json!([[progress, target]]),
+                    )?;
+                    out.updated += 1;
+                }
+                if fts <= 0 && progress >= target {
+                    state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
+                    newly_finished.insert(medal_id.clone());
+                    out.updated += 1;
+                    out.finished += 1;
+                    note_finished(&mut out, def);
+                }
+            }
+        }
+    }
+
+    // 第二轮：无模板的集齐章（PreMedalIdList 全部达成，且本轮有前置章首次点亮 → 点亮）。
+    //
+    // 「本轮首次点亮」= refresh 第一轮回算点亮 + 事件路径（battleFinish/干员密录）落的
+    // pendingFinished；不去读「前置章早已达成」的历史状态，因此登录/同步回算不回溯补发
+    // （官服 stage_complete_02 至今 fts=-1，见 docs/research/activity-medal-spec.md §2.3/§5）。
+    // 集齐章的前置本身也可能是集齐章（当前内容包 0 例）：结算到不动点，新点亮的集齐章
+    // 也进 newly_finished（QA4 §5-2，避免嵌套前置一轮不结算）。
+    let mut event_finished: Vec<String> = newly_finished.iter().cloned().collect();
+    for id in settle_collection_defs(state, &defs, now, newly_finished)? {
+        event_finished.push(id.clone());
+        out.updated += 1;
+        out.finished += 1;
+        if let Some(def) = defs.iter().find(|def| def.id == id) {
+            note_finished(&mut out, def);
+        }
+    }
+    // 仅标记本次危机合约事件的新达成项，保留其它事件的 pending。
+    if !event_finished.is_empty() {
+        event_finished.sort();
+        event_finished.dedup();
+        mark_pending_finished(state, &event_finished);
+    }
+    Ok(out)
+}
+
+fn settle_collection_defs(
+    state: &mut PlayerState,
+    defs: &[MedalDef],
+    now: i64,
+    mut newly_finished: HashSet<String>,
+) -> Result<Vec<String>, RuleError> {
+    let mut finished = Vec::new();
+    if newly_finished.is_empty() {
+        return Ok(finished);
+    }
+    loop {
+        let mut lit_any = false;
+        for def in defs.iter().filter(|def| def.template.is_empty()) {
+            if def.pre.is_empty()
+                || entry_done(state, &def.id)
+                || !def.pre.iter().any(|id| newly_finished.contains(id))
+                || !def.pre.iter().all(|id| entry_done(state, id))
+            {
+                continue;
+            }
+            let finished_ts = def
+                .pre
+                .iter()
+                .filter_map(|id| state.get_i64(&["medal", "medals", id, "fts"]))
+                .filter(|ts| *ts > 0)
+                .max()
+                .unwrap_or(now);
+            ensure_medal_entry(state, &def.id)?;
+            state.set_i64(&["medal", "medals", &def.id, "fts"], finished_ts)?;
+            newly_finished.insert(def.id.clone());
+            finished.push(def.id.clone());
+            lit_any = true;
+        }
+        if !lit_any {
+            return Ok(finished);
+        }
+    }
+}
+
 /// 事件累计类模板的进度：存档基线 + dnExt 计数器。
 fn counter_progress(
     ctx: &Ctx,

@@ -23518,6 +23518,33 @@ fn replay_clue(
     Ok(())
 }
 
+/// 读取危机合约当前模板与赛季的助战计数快照。
+fn crisis_assist_count(state: &mut PlayerState, template: &str, season_id: &str) -> i64 {
+    let key = format!("{template}|{season_id}");
+    state
+        .get_i64(&["dnExt", "medal", "counters", &key])
+        .unwrap_or(0)
+}
+
+/// 仅在危机业务确实新增助战计数后结算该赛季勋章。
+fn settle_crisis_assist_event(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    template: &str,
+    season_id: &str,
+    before: i64,
+) -> std::result::Result<(), RuleError> {
+    if crisis_assist_count(state, template, season_id) > before {
+        if let Some(package) = package {
+            dtnext_rules::medal_progress::settle_crisis_assist_medals(
+                state, package, now, template, season_id,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// 重放一次加工站合成：与实时执行走同一套 plan/apply，随机种子由 WAL 记录推出。
 fn replay_workshop_synthesis(
     state: &mut PlayerState,
