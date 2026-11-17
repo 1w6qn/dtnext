@@ -1,0 +1,43 @@
+# 路径相对于本文件；启动器 root 则相对于服务端工作目录。
+root = "../data/resources"
+cache = "../data/resource-cache"
+# FBS schema JSON 目录（61 表）；先按 docs/resource-updates.md 准备。
+schemas = "../data/schemas"
+excel = true
+timeout_sec = 120
+retries = 2
+version_url = "https://ak-conf.hypergryph.com/config/prod/official/Windows/version"
+assets_url = "https://ak.hycdn.cn/assetbundle/official/Windows/assets/{resVersion}"
+# 客户端大版本漂移时停止发布，先更新并核对 schema。
+client_version = "2.7.91"
+
+# 可选：专用的现成官服会话；文件含凭据，应放入忽略目录，不能和客户端共享。
+# official_session = "../run/official-resource-session.json"
+
+# 辅助资源默认跟踪本机源文件（迁移/抓包快照），源内容变化会生成新发布并导入已有库。
+# 同一 key 优先级：directory < 官服会话同步 < json 显式源。
+[[directory]]
+prefix = "shop"
+source = "../data/shop"
+
+[[directory]]
+prefix = "gacha"
+source = "../data/gacha"
+
+[[directory]]
+prefix = "depot"
+source = "../data/depot"
+
+[[directory]]
+prefix = "crisis"
+source = "../data/crisis"
+
+[[directory]]
+prefix = "crisisV2"
+source = "../data/crisisV2"
+
+# 可信静态源也可逐文件配置。地址只支持 HTTP(S)，可选 SHA-256 固定快照。
+# [[json]]
+# key = "shop/HighGoodList.json"
+# source = "https://your-resource-host/HighGoodList.json"
+# sha256 = "<64位SHA-256>"

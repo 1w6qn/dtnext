@@ -32,7 +32,7 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml
 cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<content_hash>" --seed-save "<player.json>"
 ```
 
-内容包由 `tools/data-package` 从官方资源构建，格式与生成流程见[数据清单](docs/data/01-tables.md)。完整启动参数可用 `cargo run -p dtnext-bin -- --help` 查看。
+内容包由 `tools/data-package` 从官方资源构建，格式与生成流程见[数据清单](docs/data/01-tables.md)。[资源自动更新](docs/resource-updates.md)支持官方 Excel 下载、商店与卡池同步、校验发布及启动时导入。完整启动参数可用 `cargo run -p dtnext-bin -- --help` 查看。
 
 ## PC 客户端接入
 

@@ -12,6 +12,7 @@ use memmap2::Mmap;
 pub mod index;
 pub mod record;
 pub mod schema;
+pub mod resources;
 pub use index::Index;
 pub use record::{List, Record};
 pub use schema::{Kind, Schema};

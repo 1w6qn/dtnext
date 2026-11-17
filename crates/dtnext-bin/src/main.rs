@@ -4,6 +4,8 @@ use dtnext_core::{Clock, Config};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+mod resources;
+
 #[derive(Debug, Parser)]
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 struct Args {
@@ -45,6 +47,7 @@ async fn main() -> anyhow::Result<()> {
     })?;
 
     init_tracing(&cfg.log.filter);
+    let resource_release = resources::prepare(cfg.resource_update.as_ref()).await?;
     tracing::info!(
         listen = %listen,
         shards = cfg.shards,
@@ -83,11 +86,15 @@ async fn main() -> anyhow::Result<()> {
         cfg.shards.max(1)
     };
     let log_dir = cfg.log_dir.clone().map(std::path::PathBuf::from);
-    let package_dir = args.package.clone().or_else(|| cfg.package.clone());
+    let package_dir = resources::package_path(
+        args.package.as_deref(),
+        cfg.package.as_deref(),
+        resource_release.as_ref(),
+    )?;
     let package = match &package_dir {
         Some(dir) => {
             let pkg = dtnext_data::Package::open(dir)
-                .with_context(|| format!("open package: {dir}"))?;
+                .with_context(|| format!("open package: {}", dir.display()))?;
             let (classes, enums) = pkg.schema_stats();
             tracing::info!(
                 tables = pkg.table_count(),
@@ -149,6 +156,12 @@ async fn main() -> anyhow::Result<()> {
             std::path::Path::new(seed_file),
             "mail/seed.json",
         )?);
+    }
+    if let Some(release) = &resource_release {
+        let updated = config_store
+            .config_apply_release(&release.id, &release.configs)
+            .with_context(|| format!("apply resource release {} to config store", release.id))?;
+        tracing::info!(release = %release.id, updated, "resource config release ready");
     }
     tracing::info!(
         path = %config_path,

@@ -13,6 +13,9 @@
 
 # Runtime data
 /data/pkg/
+/data/resources/
+/data/resource-cache/
+/data/schemas/
 /data/*.redb
 /data/mails.json
 /data/social.json
