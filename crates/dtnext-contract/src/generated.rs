@@ -1002,8 +1002,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/shopAction", path: "/rlv2/shopAction", method: Method::Post, request: Some("RoguelikeShopActionRequest"), response: "RoguelikeShopActionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ShopAction), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/shopBattleStart", path: "/rlv2/shopBattleStart", method: Method::Post, request: None, response: "RoguelikeShopBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ShopBattleStart), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/useTotem", path: "/rlv2/useTotem", method: Method::Post, request: Some("RoguelikeUseTotemRequest"), response: "RoguelikeUseTotemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2UseTotem), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/shop/buyCashGood", path: "/shop/buyCashGood", method: Method::Post, request: Some("BuyCashGoodRequest"), response: "BuyCashGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyCashGood), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/shop/buyClassicGood", path: "/shop/buyClassicGood", method: Method::Post, request: Some("BuyClassicGoodRequest"), response: "BuyClassicGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopBuyClassicGood), auth: true, client_surface: true, client_types: true },
@@ -1791,8 +1791,8 @@ pub mod types {
         TypeMapping { path: "/rlv2/useStashedTicket", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/roguelike/chooseInitialScene", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/roguelike/upgradeChar", request: Some("UpgradeCharRequest"), response: Some("UpgradeCharResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "id", ty: "string" }, FieldSpec { name: "count", ty: "int" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
-        TypeMapping { path: "/rune/battleFinish", request: Some("HandBookAddonStageBattleFinishRequest"), response: Some("HandBookAddonStageBattleFinishResponse"), response_base: Some("CommonFinishBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "suffix", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "firstRewards", ty: "List<RewardModel>" }, ] },
-        TypeMapping { path: "/rune/battleStart", request: Some("HandBookAddonStageBattleStartRequest"), response: Some("HandBookAddonStageBattleStartResponse"), response_base: Some("CommonStartBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "suffix", request_fields: &[FieldSpec { name: "charId", ty: "string" }, FieldSpec { name: "stageId", ty: "string" }, FieldSpec { name: "squad", ty: "CommonStartBattleRequest.SquadModel" }, FieldSpec { name: "stageType", ty: "StageType" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "battleId", ty: "string" }, ] },
+        TypeMapping { path: "/rune/battleFinish", request: Some("RuneFinishBattleRequest"), response: Some("RuneFinishBattleResponse"), response_base: Some("CommonFinishBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "battleLog", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "score", ty: "int" }, FieldSpec { name: "from", ty: "int" }, FieldSpec { name: "to", ty: "int" }, ] },
+        TypeMapping { path: "/rune/battleStart", request: Some("RuneStartBattleRequest"), response: Some("RuneStartBattleResponse"), response_base: Some("CommonStartBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "rune", ty: "List<string>" }, FieldSpec { name: "isPractice", ty: "bool" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "battleId", ty: "string" }, ] },
         TypeMapping { path: "/setting/perf/setLowPower", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/shop/buyCashGood", request: Some("BuyCashGoodRequest"), response: Some("BuyCashGoodResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "goodId", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<RewardItemModel>" }, ] },
         TypeMapping { path: "/shop/buyClassicGood", request: Some("BuyClassicGoodRequest"), response: Some("BuyClassicGoodResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "goodId", ty: "string" }, FieldSpec { name: "count", ty: "int" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<RewardItemModel>" }, ] },
@@ -6230,10 +6230,10 @@ pub mod request {
         pub stage_id: Option<String>,
         pub squad: serde_json::Value,
         pub assist_friend: serde_json::Value,
-        pub is_replay: Option<i64>,
+        pub is_replay: Option<bool>,
         pub start_ts: Option<i64>,
         pub rune: Option<Vec<String>>,
-        pub is_practice: Option<i64>,
+        pub is_practice: Option<bool>,
     }
 
     impl RuneStartBattleRequest {
@@ -6246,10 +6246,10 @@ pub mod request {
                 stage_id: body.string(&["stageId"])?,
                 squad: body.json(&["squad"])?,
                 assist_friend: body.json(&["assistFriend"])?,
-                is_replay: body.i64(&["isReplay"])?,
+                is_replay: body.bool(&["isReplay"])?,
                 start_ts: body.i64(&["startTs"])?,
                 rune: body.string_list(&["rune"])?,
-                is_practice: body.i64(&["isPractice"])?,
+                is_practice: body.bool(&["isPractice"])?,
             })
         }
     }

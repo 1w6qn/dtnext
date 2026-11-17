@@ -4406,39 +4406,24 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::RuneBattleStart => {
-            let Some(req) = dtnext_contract::request::RuneStartBattleRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
+        Handler::RuneBattleStart | Handler::RuneBattleFinish => {
+            let valid = match handler {
+                Handler::RuneBattleStart => {
+                    dtnext_contract::request::RuneStartBattleRequest::parse(&body).is_ok()
+                }
+                _ => dtnext_contract::request::RuneFinishBattleRequest::parse(&body).is_ok(),
             };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RuneBattleStart {
-                uid: uid_for_shard,
-                now,
-                stage_id: req.stage_id,
-                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
-                squad: req.squad,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::RuneBattleFinish => {
-            let Some(req) = dtnext_contract::request::RuneFinishBattleRequest::parse(&body).ok()
-            else {
+            if !valid {
                 return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RuneBattleFinish {
-                uid: uid_for_shard,
-                now,
-                data: req.data,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+            }
+            // 旧符文模式已无关卡/计分数据，禁止借此入口执行或结算普通战斗。
+            Ok(json_status(
+                StatusCode::BAD_REQUEST,
+                dtnext_contract::errors::body_with_msg(
+                    dtnext_contract::errors::RULE_BAD_REQUEST,
+                    "旧版符文模式暂不可用",
+                ),
+            ))
         }
         Handler::CampaignV2BattleStart => {
             let Some(req) =

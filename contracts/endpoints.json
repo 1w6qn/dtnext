@@ -13688,7 +13688,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -13699,7 +13699,7 @@
             ],
             "ty": "bool",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "stage_id",
@@ -13708,7 +13708,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "squad",
@@ -13717,7 +13717,7 @@
             ],
             "ty": "json",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "assist_friend",
@@ -13726,16 +13726,16 @@
             ],
             "ty": "json",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "is_replay",
             "wire": [
               "isReplay"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "start_ts",
@@ -13744,7 +13744,7 @@
             ],
             "ty": "i64",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "rune",
@@ -13760,7 +13760,7 @@
             "wire": [
               "isPractice"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
             "source": "client"
           }
@@ -13823,7 +13823,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -13834,7 +13834,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "battle_data",
@@ -13843,7 +13843,7 @@
             ],
             "ty": "json",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "battle_log",
@@ -13863,7 +13863,7 @@
           {
             "name": "result",
             "kind": "i64",
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "ap_fail_return",
@@ -13880,7 +13880,7 @@
           {
             "name": "rewards",
             "kind": "json",
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "unusual_rewards",
@@ -13916,13 +13916,13 @@
             "name": "first_rewards",
             "wire": "firstRewards",
             "kind": "json",
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "unlock_stages",
             "wire": "unlockStages",
             "kind": "json",
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "pry_result",
