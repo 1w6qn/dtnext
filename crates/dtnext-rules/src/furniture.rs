@@ -3,7 +3,8 @@
 //! `building_data.CustomData.Furnitures`（官方 2918 条）是 `Dictionary<string, FurnitureData>`：
 //! 每条含 `comfort`（舒适度）、`processedProductId` / `processedProductCount`（加工站分解主产物）
 //! 与 `processedByProductPercentage` / `processedByProductGroup`（分解副产物：整数百分比 + 加权池）。
-//! 索引在分片启动时建一次；缺失的家具按"未知"处理（调用方走官方兜底值）。
+//! 索引在分片启动时建一次；正常分解拒绝未知家具，已摆放的 inUse 数量不可分解。
+//! 旧 WAL 入口保留未知家具回退产物和按总 count 扣除的历史行为。
 //!
 //! 副产物随机性：WAL 只记 `{furniId, times}`，随机源由 `(dnExt.building.decomposeSeq 计数器,
 //! furniId, times)` 哈希成固定种子（复用 [`crate::workshop_synth::SeededRng`]）。计数器随
@@ -243,7 +244,9 @@ pub enum DecomposeReject {
     InvalidTimes,
     /// 存档里没有这件家具。
     FurnitureMissing,
-    /// 拥有数量不足。
+    /// 内容包中没有这件家具，不能按默认产物分解。
+    UnknownFurniture,
+    /// 可用数量不足（正常请求为 count-inUse，历史 WAL 为 count）。
     NotEnough,
 }
 
@@ -264,11 +267,32 @@ pub struct DecompositionOutcome {
 }
 
 /// `/building/workshopDecomposition`：扣家具、按 Excel 产物入库存（先校验后扣，失败不落状态）。
+pub fn decompose_furniture_checked(
+    state: &mut PlayerState,
+    index: &FurnitureIndex,
+    furni_id: &str,
+    times: i64,
+) -> Result<DecompositionOutcome> {
+    decompose_furniture_inner(state, index, furni_id, times, true)
+}
+
+/// 只供无 version=2 的历史 WAL 重放：保留已摆放家具可扣及未知家具默认产物行为。
+/// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
 pub fn decompose_furniture(
     state: &mut PlayerState,
     index: &FurnitureIndex,
     furni_id: &str,
     times: i64,
+) -> Result<DecompositionOutcome> {
+    decompose_furniture_inner(state, index, furni_id, times, false)
+}
+
+fn decompose_furniture_inner(
+    state: &mut PlayerState,
+    index: &FurnitureIndex,
+    furni_id: &str,
+    times: i64,
+    strict: bool,
 ) -> Result<DecompositionOutcome> {
     let mut out = DecompositionOutcome {
         applied: false,
@@ -284,6 +308,10 @@ pub fn decompose_furniture(
         out.reject = Some(DecomposeReject::InvalidTimes);
         return Ok(out);
     }
+    if strict && !index.contains(furni_id) {
+        out.reject = Some(DecomposeReject::UnknownFurniture);
+        return Ok(out);
+    }
     let Some(entry) = state.get(&["building", "furniture", furni_id]) else {
         out.reject = Some(DecomposeReject::FurnitureMissing);
         return Ok(out);
@@ -292,7 +320,17 @@ pub fn decompose_furniture(
         .get("count")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
-    if owned < times {
+    let available = if strict {
+        let in_use = entry
+            .get("inUse")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+            .max(0);
+        owned.saturating_sub(in_use)
+    } else {
+        owned
+    };
+    if available < times {
         out.reject = Some(DecomposeReject::NotEnough);
         return Ok(out);
     }

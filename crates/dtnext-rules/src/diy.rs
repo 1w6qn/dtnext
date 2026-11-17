@@ -46,6 +46,73 @@ pub struct ChangeDiyOutcome {
 /// - 其余槽位按 roomSlots[slotId].roomId 找房间类型，写 diySolution 与 comfort
 ///   （墙纸/地板/地毯/其它家具的 comfort 求和）；
 /// - 槽位不存在 / solution 不是对象 → 200/202 + 空 delta。
+pub fn change_diy_solution_checked(
+    state: &mut PlayerState,
+    furniture: &FurnitureIndex,
+    room_slot_id: &str,
+    solution: &serde_json::Value,
+    package: Option<&dtnext_data::Package>,
+) -> Result<ChangeDiyOutcome> {
+    use std::collections::BTreeMap;
+    let rejected = || ChangeDiyOutcome {
+        applied: false, room_found: false, slot_id: room_slot_id.to_string(), comfort: 0,
+    };
+    let Some(wanted) = solution_counts(solution) else { return Ok(rejected()); };
+    let rooms = state.get(&["building", "rooms"]).unwrap_or_default();
+    let mut others = BTreeMap::<String, i64>::new();
+    let mut previous = BTreeMap::<String, i64>::new();
+    let mut found = false;
+    for slots in rooms.as_object().into_iter().flat_map(|rooms| rooms.values()) {
+        for (slot, room) in slots.as_object().into_iter().flatten() {
+            if slot == room_slot_id { found = true; }
+            if let Some(counts) = room.get("diySolution").and_then(solution_counts) {
+                let target = if slot == room_slot_id { &mut previous } else { &mut others };
+                for (id, count) in counts { *target.entry(id).or_default() += count; }
+            }
+        }
+    }
+    if !found { return Ok(rejected()); }
+    // count 是持有总数，inUse 与真实布置共同约束跨房间占用；同房间原有家具可复用。
+    for (id, count) in &wanted {
+        if !furniture.contains(id) { return Ok(rejected()); }
+        let owned = state.get_i64(&["building", "furniture", id, "count"]).unwrap_or(0);
+        let in_use = state.get_i64(&["building", "furniture", id, "inUse"]).unwrap_or(0);
+        let elsewhere = others.get(id).copied().unwrap_or(0)
+            .max(in_use.saturating_sub(previous.get(id).copied().unwrap_or(0)));
+        if *count > owned.saturating_sub(elsewhere).max(0) { return Ok(rejected()); }
+    }
+    let out = change_diy_solution(state, furniture, room_slot_id, solution, package)?;
+    if out.applied {
+        for id in previous.keys().chain(wanted.keys()).collect::<std::collections::BTreeSet<_>>() {
+            let in_use = others.get(id).copied().unwrap_or(0) + wanted.get(id).copied().unwrap_or(0);
+            state.set_i64(&["building", "furniture", id, "inUse"], in_use)?;
+        }
+    }
+    Ok(out)
+}
+
+fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTreeMap<String, i64>> {
+    let raw = solution.as_object()?;
+    let mut counts = std::collections::BTreeMap::new();
+    for field in ["wallPaper", "floor"] {
+        if let Some(value) = raw.get(field).filter(|value| !value.is_null()) {
+            let id = value.as_str()?;
+            if !id.is_empty() { *counts.entry(id.to_string()).or_default() += 1; }
+        }
+    }
+    for field in ["carpet", "other"] {
+        if let Some(value) = raw.get(field).filter(|value| !value.is_null()) {
+            for item in value.as_array()? {
+                let id = item.get("id")?.as_str()?;
+                if id.is_empty() { return None; }
+                *counts.entry(id.to_string()).or_default() += 1;
+            }
+        }
+    }
+    Some(counts)
+}
+
+/// 无 version=2 的旧 WAL 专用；全部旧日志检查点化后可移除。
 pub fn change_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,

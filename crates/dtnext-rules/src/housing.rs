@@ -8,8 +8,9 @@
 //! - 流程：① 旧 owners 里 >0 且 != 新 id 的干员，从其 `building.chars[id].privateRooms` 移除
 //!   slotId；② 新 owner 若已在其它私人宿舍，从那些 `PRIVATE[otherSlot].owners` 移除该 id；
 //!   ③ `privateRooms = [slotId]`（一干员一私人宿舍）；④ `room.owners = [charInstId]`；
-//! - 参考实现不校验 charInstId 是否存在于 `building.chars`，这里保持同样语义（未知 id 也能写进
-//!   owners，客户端会按自身校验纠正；`building.chars` 里没有该 id 时跳过 ②③）。
+//! - 正数 owner 必须同时存在于 `troop.chars` 与 `building.chars`，在任何旧归属变更前校验；
+//!   客户端未选择干员时发送 -1（BuildingPrivateSelectIndexState.OverrideSelectConfirmed），
+//!   该哨兵清空 owners，其它非正数与未知干员均拒绝。
 //!
 //! cleanRoomSlot（参考实现同文件的 cleanRoomSlot）：
 //! - `building.roomSlots[roomSlotId].charInstIds` 全置 -1，其它字段不动；
@@ -43,6 +44,10 @@ pub enum DormReject {
     UnknownPrivateRoom,
     /// 请求既没有 charInstId 也没有 charInsId。
     MissingCharInst,
+    /// 非正数且不是客户端的清空哨兵 -1。
+    InvalidCharInst,
+    /// 正数 owner 不属于玩家干员，或没有对应基建干员状态。
+    UnknownCharInst,
 }
 
 /// 一次私人宿舍归属设置的结果。
@@ -111,10 +116,29 @@ fn string_values(items: &[String]) -> Value {
 }
 
 /// /building/setPrivateDormOwner：设置私人宿舍归属（一干员最多一个私人宿舍）。
+pub fn set_private_dorm_owner_checked(
+    state: &mut PlayerState,
+    slot_id: &str,
+    char_inst_id: Option<i64>,
+) -> Result<SetDormOwnerOutcome, RuleError> {
+    set_private_dorm_owner_inner(state, slot_id, char_inst_id, true)
+}
+
+/// 只供无 version=2 的历史 WAL 重放：恢复旧日志已写入的未知 owner / -1 数组。
+/// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
 pub fn set_private_dorm_owner(
     state: &mut PlayerState,
     slot_id: &str,
     char_inst_id: Option<i64>,
+) -> Result<SetDormOwnerOutcome, RuleError> {
+    set_private_dorm_owner_inner(state, slot_id, char_inst_id, false)
+}
+
+fn set_private_dorm_owner_inner(
+    state: &mut PlayerState,
+    slot_id: &str,
+    char_inst_id: Option<i64>,
+    strict: bool,
 ) -> Result<SetDormOwnerOutcome, RuleError> {
     let private = state
         .get(&["building", "rooms", PRIVATE_ROOMS])
@@ -134,6 +158,25 @@ pub fn set_private_dorm_owner(
             reject: Some(DormReject::MissingCharInst),
         });
     };
+    if strict && char_inst_id <= 0 && char_inst_id != EMPTY_CHAR_INST {
+        return Ok(SetDormOwnerOutcome {
+            changed: false,
+            reject: Some(DormReject::InvalidCharInst),
+        });
+    }
+    let new_key = char_inst_id.to_string();
+    if strict
+        && char_inst_id > 0
+        && (state.get(&["troop", "chars", new_key.as_str()]).is_none()
+            || state
+                .get(&["building", "chars", new_key.as_str()])
+                .is_none())
+    {
+        return Ok(SetDormOwnerOutcome {
+            changed: false,
+            reject: Some(DormReject::UnknownCharInst),
+        });
+    }
 
     let mut changed = false;
 
@@ -204,17 +247,22 @@ pub fn set_private_dorm_owner(
         }
     }
 
-    // ④ room.owners = [charInstId]。
+    // ④ 正常选择写入单名 owner；客户端清空哨兵映射为空 owners，不把 -1 当成干员存档。
+    let next_owners = if strict && char_inst_id == EMPTY_CHAR_INST {
+        Vec::new()
+    } else {
+        vec![char_inst_id]
+    };
     let current_owners = int_list(
         private
             .get(slot_id)
             .and_then(|room| room.get("owners"))
             .cloned(),
     );
-    if current_owners != vec![char_inst_id] {
+    if current_owners != next_owners {
         if state.set_value(
             &["building", "rooms", PRIVATE_ROOMS, slot_id, "owners"],
-            int_values(&[char_inst_id]),
+            int_values(&next_owners),
         )? {
             changed = true;
         }
