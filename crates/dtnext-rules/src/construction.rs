@@ -307,7 +307,12 @@ pub fn build_room(
     state.set_i64(&["building", "roomSlots", room_slot_id, "level"], 1)?;
     let timer = now.saturating_add(phase.build_cost.time.max(1));
     state.set_i64(
-        &["building", "roomSlots", room_slot_id, "completeConstructTime"],
+        &[
+            "building",
+            "roomSlots",
+            room_slot_id,
+            "completeConstructTime",
+        ],
         timer,
     )?;
     touch_max_level(state, room_id, 1)?;
@@ -536,7 +541,11 @@ fn ensure_room_object(
 ) -> Result<(), RuleError> {
     let exists = state
         .get(&["building", "rooms", room_id])
-        .and_then(|value| value.as_object().map(|rooms| rooms.contains_key(room_slot_id)))
+        .and_then(|value| {
+            value
+                .as_object()
+                .map(|rooms| rooms.contains_key(room_slot_id))
+        })
         .unwrap_or(false);
     if exists {
         return Ok(());
@@ -563,10 +572,7 @@ fn write_manufacture_capacity(
     let Some(capacity) = crate::manufacture::manufact_capacity(package, level) else {
         return Ok(());
     };
-    if state
-        .get(&["building", "rooms", "MANUFACTURE"])
-        .is_none()
-    {
+    if state.get(&["building", "rooms", "MANUFACTURE"]).is_none() {
         return Ok(());
     }
     let current = state
@@ -646,10 +652,10 @@ pub struct UpgradeOutcome {
 ///
 /// 正常请求必须显式指定当前等级 +1，且不能超过 roomMaxLevel；不钳制非法目标。
 /// 通过后扣成本、
-/// slot.level=目标等级、slot.state=1（升级中，complete_upgrade_room 置 2）、
+/// slot.level=目标等级、slot.state=1（升级中，complete_upgrade_room_targeted 置 2）、
 /// 维护 building.maxLevelReached。参考实现**不**改写 completeConstructTime，
 /// 因此紧接着的 completeUpgradeRoom 会立即把它置为已完成（保持 bug 兼容）。
-pub fn upgrade_room_checked(
+pub fn upgrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,
     room_slot_id: &str,
@@ -660,7 +666,7 @@ pub fn upgrade_room_checked(
 
 /// 只供无 version=2 的历史 WAL 重放：旧日志钳制目标等级，且允许跨级仅扣目标相位成本。
 /// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
-pub fn upgrade_room(
+pub fn upgrade_room_legacy(
     state: &mut PlayerState,
     package: Option<&Package>,
     room_slot_id: &str,
@@ -822,14 +828,15 @@ fn upgrade_room_inner(
 pub struct CompleteOutcome {
     /// 被置为 state=2 的槽位（按槽位名排序，便于日志/断言）。
     pub completed: Vec<String>,
-    /// 写入 event.building 的下一个重置边界。
+    /// 成功时写入 event.building 的下一个重置边界；未完成时保持现值。
     pub event_building: i64,
 }
 
-/// 完成房间建造/升级（对齐参考实现 completeUpgradeRoom）。
+/// 只供无目标参数的历史 WAL 重放：完成所有已到期施工。
 ///
 /// 扫描全部 roomSlots：state==1 且 completeConstructTime <= now 的槽位置 state=2；
 /// 无论是否完成，都把 event.building 刷新到下一个 04:00/16:00 边界。
+/// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
 pub fn complete_upgrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -870,6 +877,62 @@ pub fn complete_upgrade_room(
     );
     Ok(CompleteOutcome {
         completed,
+        event_building,
+    })
+}
+
+/// 完成客户端指定房间及目标等级的建造/升级。
+///
+/// 客户端 BuildingUpgradeCompleteRoomRequest 显式携带 roomSlotId 与 targetLevel。
+/// build_room/upgrade_room 已在付费时把 slot.level 写为目标等级，因此这里直接与存档
+/// level 比较，不能再加一。只完成该槽位已到期的施工；拒绝时不改任何状态或事件时间。
+pub fn complete_upgrade_room_targeted(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    room_slot_id: &str,
+    target_level: i64,
+    now: i64,
+) -> Result<CompleteOutcome, RuleError> {
+    let unchanged = CompleteOutcome {
+        completed: Vec::new(),
+        event_building: state.get_i64(&["event", "building"]).unwrap_or(0),
+    };
+    let Some(slot) = state.get(&["building", "roomSlots", room_slot_id]) else {
+        return Ok(unchanged);
+    };
+    let Some(room_id) = slot
+        .get("roomId")
+        .and_then(Value::as_str)
+        .filter(|room_id| !room_id.is_empty())
+    else {
+        return Ok(unchanged);
+    };
+    if target_level < 1
+        || slot.get("level").and_then(Value::as_i64) != Some(target_level)
+        || slot.get("state").and_then(Value::as_i64) != Some(1)
+        || !slot
+            .get("completeConstructTime")
+            .and_then(Value::as_i64)
+            .is_some_and(|finish| finish <= now)
+    {
+        return Ok(unchanged);
+    }
+
+    state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
+    if let Some(package) = package {
+        write_manufacture_capacity(state, package, room_id, room_slot_id, target_level)?;
+    }
+    let event_building = crate::reset::next_daily_boundary(now);
+    state.set_i64(&["event", "building"], event_building)?;
+    tracing::info!(
+        slot = room_slot_id,
+        room = room_id,
+        target_level,
+        event_building,
+        "completeUpgradeRoom: completed target"
+    );
+    Ok(CompleteOutcome {
+        completed: vec![room_slot_id.to_string()],
         event_building,
     })
 }
@@ -944,7 +1007,11 @@ pub fn degrade_room(
     }
     if let Some(package) = package {
         if !room_can_level_down(package, &room_id) {
-            tracing::warn!(slot = room_slot_id, room = room_id, "degradeRoom: not degradable");
+            tracing::warn!(
+                slot = room_slot_id,
+                room = room_id,
+                "degradeRoom: not degradable"
+            );
             return Ok(DegradeOutcome {
                 degraded: false,
                 reject: Some(DegradeReject::NotDegradable),
@@ -1001,4 +1068,3 @@ pub fn degrade_room(
         level: target,
     })
 }
-

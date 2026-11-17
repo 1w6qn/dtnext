@@ -258,16 +258,24 @@ pub fn accrue_manufacture_with(
     })
 }
 
-/// 制造站单次排产份数上限（building_data 顶层常量 manufactInputCapacity，实测 99；
-/// 内容包未携带该常量字段，缺表回退 99）。
+/// 制造站单次排产份数上限缺省值（官方 building_data 实测 99）。
 pub const MANUFACT_INPUT_CAPACITY: i64 = 99;
+
+/// 读 building_data.ManufactInputCapacity；缺表/非法值回退 99。
+pub fn manufact_input_capacity(package: &Package) -> i64 {
+    package
+        .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)
+        .and_then(|root| root.i64("ManufactInputCapacity"))
+        .filter(|value| *value > 0)
+        .unwrap_or(MANUFACT_INPUT_CAPACITY)
+}
 
 /// 一次结算的结果（响应 supplement 字段 = 请求里的房间数）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettleOutcome {
     /// 结算的房间数（= room_slot_ids.len()，对齐参考实现的 supplement 字段）。
     pub rooms: usize,
-    /// 本次结算前累计的未结算方案数总和（勋章事件口径）。
+    /// 本次实际承担成本并结算的方案数总和（任务/勋章事件口径）。
     pub produced_total: i64,
     /// 实际发放的物品（itemId, count），供测试/日志核对。
     pub gained: Vec<(String, i64)>,
@@ -290,13 +298,21 @@ fn set_gold(state: &mut PlayerState, value: i64) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn set_field(state: &mut PlayerState, slot_id: &str, field: &str, value: i64) -> Result<(), RuleError> {
+fn set_field(
+    state: &mut PlayerState,
+    slot_id: &str,
+    field: &str,
+    value: i64,
+) -> Result<(), RuleError> {
     state.set_i64(&path(slot_id, field), value)?;
     Ok(())
 }
 
 fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> Result<(), RuleError> {
-    state.set_value(&path(slot_id, "processPoint"), serde_json::Value::from(value))?;
+    state.set_value(
+        &path(slot_id, "processPoint"),
+        serde_json::Value::from(value),
+    )?;
     Ok(())
 }
 
@@ -319,14 +335,15 @@ fn formula_for(
 /// - 先 accrue_manufacture 把到 ts 为止的产出累计进来；
 /// - 产出：formula.itemId × count × outputSolutionCnt 直写 inventory；
 /// - 消耗：costs（GOLD 扣 status.gold，其余扣 inventory），材料不足按可承担份数部分结算；
-/// - 结算后：remainSolutionCnt>0 → 保留配方继续生产（清空 output/processPoint，lastUpdateTime=ts）；
-///   计划耗尽且是免费配方且 supplement>0 → 自动补货（remain=min(99, max(remain, 本轮收获数))）；
+/// - 结算后：remainSolutionCnt>0 → 保留配方与本次累计后的部分进度（只清空 output，lastUpdateTime=ts）；
+///   计划耗尽且是免费配方且 supplement>0 → 自动补货（remain=min(内容包上限, max(remain, 本轮收获数))）；
 ///   否则停止房间（state=0、formulaId=""、倒计时 -1、各计数归零）。
 pub fn settle_manufacture(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     room_slot_ids: &[String],
     supplement: i64,
+    input_capacity: i64,
     ts: i64,
 ) -> Result<SettleOutcome, RuleError> {
     let mut out = SettleOutcome {
@@ -342,9 +359,16 @@ pub fn settle_manufacture(
         let harvested = state
             .get_i64(&path(slot_id, "outputSolutionCnt"))
             .unwrap_or(0);
-        out.produced_total += harvested;
-        settle_room_internal(state, formulas, slot_id, harvested, &mut out)?;
-        reset_room_after_settle(state, formulas, slot_id, supplement, harvested, ts)?;
+        out.produced_total += settle_room_internal(state, formulas, slot_id, harvested, &mut out)?;
+        reset_room_after_settle(
+            state,
+            formulas,
+            slot_id,
+            supplement,
+            harvested,
+            input_capacity.max(1),
+            ts,
+        )?;
     }
     // 勋章 BuildingManufactureProductTimes：累计制造产出的方案数（实时/重放共用本函数）。
     if out.produced_total > 0 {
@@ -360,12 +384,12 @@ fn settle_room_internal(
     slot_id: &str,
     harvested: i64,
     out: &mut SettleOutcome,
-) -> Result<(), RuleError> {
+) -> Result<i64, RuleError> {
     if harvested <= 0 {
-        return Ok(());
+        return Ok(0);
     }
     let Some(formula) = formula_for(state, formulas, slot_id) else {
-        return Ok(());
+        return Ok(0);
     };
     let per_count = formula.count.max(0);
     // 副手报告的生产秒口径：按房间当前有效速度（100% + buff.speed）折算。
@@ -403,7 +427,7 @@ fn settle_room_internal(
             .unwrap_or(0);
         set_field(state, slot_id, "remainSolutionCnt", remain + harvested)?;
         set_field(state, slot_id, "outputSolutionCnt", 0)?;
-        return Ok(());
+        return Ok(0);
     }
     let settle_count = harvested.min(affordable);
     if settle_count != harvested {
@@ -433,12 +457,16 @@ fn settle_room_internal(
         if formula.cost_point > 0 && speed > 0.0 {
             let seconds =
                 ((settle_count as f64) * (formula.cost_point as f64) / speed).round() as i64;
-            out.assist
-                .push((item_id.clone(), per_count.saturating_mul(settle_count), seconds));
+            out.assist.push((
+                item_id.clone(),
+                per_count.saturating_mul(settle_count),
+                seconds,
+            ));
         }
-        out.gained.push((item_id, per_count.saturating_mul(settle_count)));
+        out.gained
+            .push((item_id, per_count.saturating_mul(settle_count)));
     }
-    Ok(())
+    Ok(settle_count)
 }
 
 /// 结算后重置房间（对应参考实现 settleManufacture 里 settle 之后的收尾逻辑）。
@@ -448,15 +476,15 @@ fn reset_room_after_settle(
     slot_id: &str,
     supplement: i64,
     harvested: i64,
+    input_capacity: i64,
     ts: i64,
 ) -> Result<(), RuleError> {
     let remain = state
         .get_i64(&path(slot_id, "remainSolutionCnt"))
         .unwrap_or(0);
     if remain > 0 {
-        // 计划未耗尽：保留配方继续生产，只清空已收获的产出与进度。
+        // 计划未耗尽：只清已收获的产出；accrue 已推进到 ts，下一份的部分进度必须保留。
         set_field(state, slot_id, "outputSolutionCnt", 0)?;
-        set_process_point(state, slot_id, 0.0)?;
         set_field(state, slot_id, "lastUpdateTime", ts)?;
         return Ok(());
     }
@@ -469,7 +497,7 @@ fn reset_room_after_settle(
         // 免费配方（F_GOLD/F_EXP 等）自动补货：把本轮收获数回填为剩余计划。
         // 参考实现此处读的是结算后的 outputSolutionCnt（此时已被清零），实际不会补货；
         // 这里按文档意图用"本轮收获数"回填，让客户端每次收获都带 supplement 时保持连续生产。
-        let backfill = remain.max(harvested).min(MANUFACT_INPUT_CAPACITY);
+        let backfill = remain.max(harvested).min(input_capacity.max(1));
         set_field(state, slot_id, "remainSolutionCnt", backfill)?;
         set_field(state, slot_id, "outputSolutionCnt", 0)?;
         set_process_point(state, slot_id, 0.0)?;
@@ -504,13 +532,14 @@ pub struct ChangeSolutionOutcome {
 /// 语义：未知房间 → no-op；目标配方不在配方表、或未满足解锁条件（`RequireRooms` 房间既达等级/数量、
 /// `RequireStages` 通关星数）→ no-op（不结算已产出、不切换）；否则先把当前方案推进到 ts 并结算已产出
 /// （物品进包/扣材料/金币），再把房间切到目标配方从头累计：state=1、formulaId=target、
-/// completeWorkTime=-1、remainSolutionCnt=min(99, max(0, solutionCount))、outputSolutionCnt=0、processPoint=0。
+/// completeWorkTime=-1、remainSolutionCnt=min(内容包上限, max(0, solutionCount))、outputSolutionCnt=0、processPoint=0。
 pub fn change_manufacture_solution(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     room_slot_id: &str,
     target_formula_id: &str,
     solution_count: i64,
+    input_capacity: i64,
     ts: i64,
 ) -> Result<ChangeSolutionOutcome, RuleError> {
     let mut out = ChangeSolutionOutcome::default();
@@ -536,7 +565,7 @@ pub fn change_manufacture_solution(
     out.settled = harvested;
     let mut settled = SettleOutcome::default();
     settle_room_internal(state, formulas, room_slot_id, harvested, &mut settled)?;
-    // 切到目标配方：产出从 0 开始累计，排产份数按请求的 solutionCount（上限 99）。
+    // 切到目标配方：产出从 0 开始累计，排产份数按请求的 solutionCount（内容包上限）。
     set_field(state, room_slot_id, "state", 1)?;
     state.set_value(
         &path(room_slot_id, "formulaId"),
@@ -544,7 +573,7 @@ pub fn change_manufacture_solution(
     )?;
     set_field(state, room_slot_id, "lastUpdateTime", ts)?;
     set_field(state, room_slot_id, "completeWorkTime", -1)?;
-    let count = solution_count.max(0).min(MANUFACT_INPUT_CAPACITY);
+    let count = solution_count.max(0).min(input_capacity.max(1));
     set_field(state, room_slot_id, "remainSolutionCnt", count)?;
     set_field(state, room_slot_id, "outputSolutionCnt", 0)?;
     set_process_point(state, room_slot_id, 0.0)?;
@@ -625,12 +654,8 @@ pub fn accelerate_solution_with(
     if formula.cost_point <= 0 {
         return Ok(out);
     }
-    let speed = 1.0
-        + state
-            .get(&path(slot_id, "buff"))
-            .and_then(|buff| buff.get("speed").and_then(|value| value.as_f64()))
-            .unwrap_or(0.0);
-    let per_drone = (reduce_time_unit.max(1) as f64 * speed).max(1.0);
+    // 原生无人机页按基础工作量计费；干员效率只作用于自然生产。
+    let per_drone = reduce_time_unit.max(1) as f64;
     let labor_left = state
         .get_i64(&["building", "status", "labor", "value"])
         .unwrap_or(0);

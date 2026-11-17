@@ -1078,12 +1078,15 @@ pub fn on_manufacture_settle(
 pub fn on_delivery_order(
     state: &mut PlayerState,
     pkg: &Package,
+    delivery_item_id: &str,
     count: i64,
 ) -> Result<usize, RuleError> {
     if count <= 0 {
         return Ok(0);
     }
-    let mut touched = add_progress_branch(state, pkg, "DeliveryOrder", "0", count)?;
+    let mut touched = add_progress_where(state, pkg, "DeliveryOrder", count, &|meta| {
+        param_at(meta, 0) == "0" && param_at(meta, 2) == delivery_item_id
+    })?;
     touched += add_progress_branch(state, pkg, "DeliveryOrder", "1", count)?;
     Ok(touched)
 }

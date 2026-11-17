@@ -115,6 +115,44 @@ pub(crate) fn set_char_value(
     )?)
 }
 
+pub(crate) fn active_profile(char: &Map<String, Value>) -> Option<(String, Option<String>, Map<String, Value>)> {
+    let base = char_id_of(char)?;
+    let target = char
+        .get("currentTmpl")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(&base);
+    let templates = char.get("tmpl").and_then(Value::as_object);
+    if let Some(profile) = templates.and_then(|map| map.get(target)) {
+        return Some((target.to_string(), Some(target.to_string()), profile.as_object()?.clone()));
+    }
+    if target != base {
+        return None;
+    }
+    Some((base, None, char.clone()))
+}
+
+pub(crate) fn set_profile_value(
+    state: &mut PlayerState,
+    char_inst_id: i64,
+    char: &Map<String, Value>,
+    template: Option<&str>,
+    name: &str,
+    value: Value,
+) -> Result<bool, RuleError> {
+    let Some(template) = template else {
+        return set_char_value(state, char_inst_id, name, value);
+    };
+    let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() else {
+        return Ok(false);
+    };
+    let Some(profile) = templates.get_mut(template).and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    profile.insert(name.to_string(), value);
+    set_char_value(state, char_inst_id, "tmpl", Value::Object(templates))
+}
+
 /// 技能升级计划：逐档材料 + 每档目的等级的精英化前置。
 struct SkillUpgradePlan {
     costs: Vec<CharCostItem>,

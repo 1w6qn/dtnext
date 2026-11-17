@@ -271,7 +271,21 @@ pub fn consume_intimacy(
     consume_bubble(state, char_inst_id, "normal", max_favor)
 }
 
-/// 消费所有现存的 assist 气泡，包括换下助理后仍待领取的气泡。
+/// 消费指定干员的 assist 气泡；保留其他干员与同一干员的其他气泡。
+pub fn consume_assist_intimacy_for(
+    state: &mut PlayerState,
+    char_inst_id: i64,
+    max_favor: i64,
+) -> Result<AssistIntimacyOutcome> {
+    let mut out = AssistIntimacyOutcome::default();
+    if consume_bubble(state, char_inst_id, "assist", max_favor)?.applied {
+        out.assist = 1;
+    }
+    Ok(out)
+}
+
+/// 仅供旧 version=2 WAL：消费全部 assist 气泡，包括已换下的助理。
+/// 所有该版本日志检查点化且旧段不再保留后移除；正常单人请求使用带目标的入口。
 pub fn consume_assist_intimacy(
     state: &mut PlayerState,
     max_favor: i64,

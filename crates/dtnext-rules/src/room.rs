@@ -1,6 +1,6 @@
 //! 房间交互切片：/building/assignChar（干员派驻）+ /building/batchChangeWorkChar（批量换班）+
 //! /building/batchRestChar（批量休息：清岗位 + 空床/满心情腾床安排需休息干员）+
-//! /building/useOnePresetQueue（使用推荐预设队列：自动挑心情比例最高的一组并应用）。
+//! /building/useOnePresetQueue（按 index 应用预设；省略 index 时兼容自动挑最高心情组）。
 //!
 //! assignChar（chars.ts:660）语义：
 //! - 未知房间槽位：不写状态、返回 UnknownRoomSlot（参考实现静默 no-op 并告警）；
@@ -10,11 +10,9 @@
 //! - 先把目标干员从所有房间的 charInstIds 中置 -1，再整体写入目标房间列表；
 //! - 训练室（TRAINING）额外同步 trainer/trainee 结构。
 //!
-//! 本切片**未实现**（参考实现有、后续切片补）：宿舍「患难之交」心情互换
-//! （_applyDormMoodExchange）与换班后的心情档位重算（_recomputeCharScales）——
-//! 两者都依赖 buff 生效计算；因此换班后 building.chars[].changeScale 仍是旧值，
-//! 直到后续切片实现 buff 系统。building.chars[].roomSlotId 参考实现同样不在
-//! assignChar 里维护，这里保持 bug 兼容。
+//! 换班前先用旧 speed 推进制造/贸易/训练到请求时刻，再写入新排班并重算心情、
+//! 房间速度、资源点与训练叶子；宿舍「患难之交」也在写入后、重算前执行。
+//! `building.chars[].roomSlotId` 参考实现同样不在 assignChar 里维护，这里保持兼容。
 
 use std::collections::HashSet;
 
@@ -70,10 +68,12 @@ pub struct AssignOutcome {
 
 /// 派驻干员到房间槽位。
 ///
-/// package 为 None（没有内容包）时跳过上限校验，其余语义不变。
+/// `now` 用于先把旧速度的生产区间结算到请求时刻，禁止换班后追溯套用新速度。
+/// package 为 None（没有内容包）时跳过上限校验且只能结算训练，其余语义不变。
 pub fn assign_char(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: &str,
     char_inst_ids: &[i64],
 ) -> Result<AssignOutcome, RuleError> {
@@ -132,11 +132,33 @@ pub fn assign_char(
         }
     }
 
-    let wanted: HashSet<i64> = char_inst_ids
-        .iter()
-        .copied()
-        .filter(|id| *id > 0)
-        .collect();
+    let wanted: HashSet<i64> = char_inst_ids.iter().copied().filter(|id| *id > 0).collect();
+    let target_same = slots
+        .get(room_slot_id)
+        .and_then(|slot| slot.get("charInstIds"))
+        .and_then(Value::as_array)
+        .is_some_and(|ids| {
+            ids.iter()
+                .map(Value::as_i64)
+                .eq(char_inst_ids.iter().copied().map(Some))
+        });
+    let moved_from_other = slots.iter().any(|(slot_key, slot_value)| {
+        slot_key != room_slot_id
+            && slot_value
+                .get("charInstIds")
+                .and_then(Value::as_array)
+                .is_some_and(|ids| {
+                    ids.iter()
+                        .filter_map(Value::as_i64)
+                        .any(|id| wanted.contains(&id))
+                })
+    });
+    if target_same && !moved_from_other && room_id != TRAINING_ROOM {
+        return Ok(AssignOutcome::default());
+    }
+
+    // 换班会改写房间 speed；先用旧速度推进到请求时刻，禁止把新速度追溯应用到历史区间。
+    crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut changed = false;
 
     // 先从所有房间清掉这些干员（置 -1），避免同一位干员被两个房间同时派驻。
@@ -191,7 +213,7 @@ pub fn assign_char(
     }
 
     // 换班后立即重算心情档位（官方客户端不等下一次 sync）。
-    crate::mood::recompute_char_scales(state, package)?;
+    crate::mood::recompute_char_scales_at(state, package, now)?;
 
     Ok(AssignOutcome {
         changed,
@@ -244,10 +266,7 @@ fn sync_training_room(
     };
     // trainer：只有 charInstId 与 state。
     let trainer_path = path("trainer", "charInstId");
-    changed |= state.set_value(
-        &as_path(&trainer_path),
-        Value::from(trainer),
-    )?;
+    changed |= state.set_value(&as_path(&trainer_path), Value::from(trainer))?;
     let trainer_state_path = path("trainer", "state");
     changed |= state.set_value(
         &as_path(&trainer_state_path),
@@ -318,6 +337,7 @@ pub struct BatchOutcome {
 pub fn batch_change_work_char(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
 ) -> Result<BatchOutcome, RuleError> {
@@ -346,11 +366,17 @@ pub fn batch_change_work_char(
             let training = training_inst_ids(state);
             match pick_highest_ap_preset(state, sid, &training) {
                 Some(group) => targets.push((sid.to_string(), group)),
-                None => tracing::debug!(slot = sid, "batchChangeWorkChar: room has no preset queue"),
+                None => {
+                    tracing::debug!(slot = sid, "batchChangeWorkChar: room has no preset queue")
+                }
             }
         }
     }
 
+    if !targets.is_empty() {
+        // 先按旧速度结算，再批量改排班。
+        crate::accrue::accrue_building_outputs_to(state, package, now)?;
+    }
     let mut outcome = BatchOutcome {
         auto: room_slot_id.is_none(),
         ..BatchOutcome::default()
@@ -371,7 +397,10 @@ pub fn batch_change_work_char(
             clear_ids_from_slot(state, other, &wanted)?;
         }
         // 整体写入目标房间（-1 空位原样保留，数组顺序即客户端顺序）。
-        let list: Vec<serde_json::Value> = target.iter().map(|id| serde_json::Value::from(*id)).collect();
+        let list: Vec<serde_json::Value> = target
+            .iter()
+            .map(|id| serde_json::Value::from(*id))
+            .collect();
         state.set_value(
             &["building", "roomSlots", sid.as_str(), "charInstIds"],
             serde_json::Value::Array(list),
@@ -382,7 +411,7 @@ pub fn batch_change_work_char(
             outcome.changed_slots.push(sid);
         }
     }
-    crate::mood::recompute_char_scales(state, package)?;
+    crate::mood::recompute_char_scales_at(state, package, now)?;
     Ok(outcome)
 }
 
@@ -480,7 +509,13 @@ fn pick_highest_ap_preset(
         .get(&["building", "roomSlots", room_slot_id, "roomId"])
         .and_then(|value| value.as_str().map(str::to_string))?;
     let queue = state
-        .get(&["building", "rooms", room_id.as_str(), room_slot_id, "presetQueue"])
+        .get(&[
+            "building",
+            "rooms",
+            room_id.as_str(),
+            room_slot_id,
+            "presetQueue",
+        ])
         .and_then(|value| value.as_array().cloned())?;
     let mut best: Option<Vec<i64>> = None;
     let mut best_ratio = -1.0_f64;
@@ -564,8 +599,10 @@ pub struct RestOutcome {
 pub fn batch_rest_char(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_ids: Option<&[i64]>,
 ) -> Result<RestOutcome, RuleError> {
+    crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
 
     // 1) 显式列表：把这些人从所有房间清成 -1。
@@ -642,7 +679,12 @@ pub fn batch_rest_char(
                 let ids = slot
                     .get("charInstIds")
                     .and_then(Value::as_array)
-                    .map(|array| array.iter().map(|entry| entry.as_i64().unwrap_or(-1)).collect())
+                    .map(|array| {
+                        array
+                            .iter()
+                            .map(|entry| entry.as_i64().unwrap_or(-1))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 (sid.clone(), ids)
             })
@@ -689,7 +731,7 @@ pub fn batch_rest_char(
     }
 
     outcome.changed = outcome.removed > 0 || outcome.filled > 0;
-    crate::mood::recompute_char_scales(state, package)?;
+    crate::mood::recompute_char_scales_at(state, package, now)?;
     Ok(outcome)
 }
 
@@ -701,16 +743,18 @@ fn preset_queue_locked(state: &mut PlayerState, room_slot_id: &str) -> bool {
 }
 
 // ==================== 批量休息单测 ====================
-// ==================== 使用推荐预设队列（/building/useOnePresetQueue） ====================
+// ==================== 使用预设队列（/building/useOnePresetQueue） ====================
 //
-// 语义对齐 DoctorateTs app/game/modules/building/logic/misc.ts:178 useOnePresetQueue：
+// 客户端 BuildingUsePresetQueueRequest 包含 slotId:string / index:int；显式 index 应用指定组。
+// 未传 index 的旧入口保留 DoctorateTs app/game/modules/building/logic/misc.ts:178 的自动模式，
+// 也供缺少 index 的历史 WAL 回放，不能让新增校验改变已写入 WAL 的结果：
 // - slotId 缺失 / 未知槽位 / 房间不是带 presetQueue 的类型 / 队列为空 → no-op（200/202 + 空 delta）；
 // - 用 _pickHighestApPreset 的规则（chars.ts:800）挑该房间预设队列里「平均心情比例」最高的一组：
 //   排除含训练位干员（trainer/trainee）的组、排除含涣散（ap<=0）干员的组、平手取先出现组；
 // - 把这组干员从**其它**房间的 charInstIds 置 -1，然后整体写入目标房间；
 // - 参考实现末尾调用 _recomputeCharScales（依赖 buff 系统，未实现，见模块文档）与 202 响应。
 
-/// 一次「使用推荐预设队列」的结果。
+/// 一次「使用预设队列」的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsePresetOutcome {
     /// 是否真的应用了一组预设（no-op 时为 false）。
@@ -719,10 +763,64 @@ pub struct UsePresetOutcome {
     pub char_inst_ids: Vec<i64>,
 }
 
-/// 应用房间预设队列里心情比例最高的一组（自动换班）。
+/// 按客户端 index 应用指定预设；省略 index 保留旧自动换班模式。
+///
+/// 无效索引、损坏队列、未知/重复干员或训练位冲突均在结算前拒绝，不产生状态变化。
+/// 容量与派驻副作用复用 assign_char；显式选择不按心情高低替换成其它队列。
+pub fn use_one_preset_queue_at(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    room_slot_id: &str,
+    index: Option<i64>,
+) -> Result<UsePresetOutcome, RuleError> {
+    let Some(index) = index else {
+        return use_one_preset_queue(state, package, now, room_slot_id);
+    };
+    let Ok(index) = usize::try_from(index) else {
+        return Ok(UsePresetOutcome::default());
+    };
+    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+        return Ok(UsePresetOutcome::default());
+    };
+    let Some(queue) = read_preset_queue(state, &room_type, room_slot_id) else {
+        return Ok(UsePresetOutcome::default());
+    };
+    let Some(values) = queue.get(index).and_then(Value::as_array) else {
+        return Ok(UsePresetOutcome::default());
+    };
+    // 不用 filter_map，避免损坏条目被静默删掉后把后续干员向前移位。
+    let Some(group) = values.iter().map(Value::as_i64).collect::<Option<Vec<_>>>() else {
+        return Ok(UsePresetOutcome::default());
+    };
+    let training = training_inst_ids(state);
+    let mut members = HashSet::new();
+    for inst_id in group.iter().copied().filter(|id| *id > 0) {
+        let inst_key = inst_id.to_string();
+        if !members.insert(inst_id)
+            || training.contains(&inst_id)
+            || !state
+                .get(&["building", "chars", inst_key.as_str()])
+                .is_some_and(|value| value.is_object())
+        {
+            return Ok(UsePresetOutcome::default());
+        }
+    }
+    let outcome = assign_char(state, package, now, room_slot_id, &group)?;
+    if outcome.reject.is_some() {
+        return Ok(UsePresetOutcome::default());
+    }
+    Ok(UsePresetOutcome {
+        applied: true,
+        char_inst_ids: group,
+    })
+}
+
+/// 旧自动换班入口：应用房间预设队列里心情比例最高的一组，保留历史 WAL 语义。
 pub fn use_one_preset_queue(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: &str,
 ) -> Result<UsePresetOutcome, RuleError> {
     let training = training_inst_ids(state);
@@ -734,6 +832,8 @@ pub fn use_one_preset_queue(
         return Ok(UsePresetOutcome::default());
     };
     let wanted: HashSet<i64> = group.iter().copied().filter(|id| *id > 0).collect();
+    // 先按旧速度结算，再应用预设队列。
+    crate::accrue::accrue_building_outputs_to(state, package, now)?;
     // 先把这个组里的干员从其它房间清位（键名排序，回放确定性）。
     let slots = room_slots(state);
     let mut slot_ids: Vec<String> = slots.keys().cloned().collect();
@@ -754,7 +854,7 @@ pub fn use_one_preset_queue(
         chars = ?group,
         "useOnePresetQueue applied"
     );
-    crate::mood::recompute_char_scales(state, package)?;
+    crate::mood::recompute_char_scales_at(state, package, now)?;
 
     Ok(UsePresetOutcome {
         applied: true,
@@ -930,7 +1030,12 @@ fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
     state
         .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
         .and_then(|value| value.as_array().cloned())
-        .map(|values| values.iter().filter_map(serde_json::Value::as_i64).collect())
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(serde_json::Value::as_i64)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -940,4 +1045,3 @@ fn ids_to_json(ids: &[i64]) -> serde_json::Value {
 }
 
 // ==================== 预设队列增删改单测 ====================
-

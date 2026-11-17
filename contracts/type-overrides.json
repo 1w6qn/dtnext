@@ -1344,6 +1344,18 @@
       "request": "CrisisCommonGetShopDataRequest",
       "response": "CrisisCommonGetShopDataResponse",
       "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：危机 V1/V2 商店共用空请求与 permanent/season/progressGoodList 三列表响应，响应继承 PlayerDeltaResponse。客户端没有 CrisisV2GetGoodList DTO，显式映射共用类型。"
+    },
+    {
+      "path": "/building/gainAssistIntimacy",
+      "request": "CharBuildIncAssistIntimacyRequest",
+      "response": "CharBuildIncAssistIntimacyResponse",
+      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncAssistIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncAssistIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。2026-11-17 真实官服 POST /building/gainAssistIntimacy {} 返回 400；单角色领取不能映射成空请求或全量助理领取。"
+    },
+    {
+      "path": "/building/gainIntimacy",
+      "request": "CharBuildIncIntimacyRequest",
+      "response": "CharBuildIncIntimacyResponse",
+      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。服务码 CHAR_BUILD_INC_INTIMACY 与路径 gainIntimacy 的命名不同，需显式覆盖。"
     }
   ]
 }

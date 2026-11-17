@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 207,
+    "both": 209,
     "request_only": 6,
     "response_only": 2,
-    "unmatched": 133,
+    "unmatched": 131,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 57
+    "manual_overrides": 59
   },
   "ground_truth": [
     {
@@ -1278,15 +1278,57 @@
     },
     {
       "path": "/building/gainAssistIntimacy",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CharBuildIncAssistIntimacyRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CharBuildIncAssistIntimacyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncAssistIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncAssistIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。2026-11-17 真实官服 POST /building/gainAssistIntimacy {} 返回 400；单角色领取不能映射成空请求或全量助理领取。"
     },
     {
       "path": "/building/gainIntimacy",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CharBuildIncIntimacyRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CharBuildIncIntimacyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。服务码 CHAR_BUILD_INC_INTIMACY 与路径 gainIntimacy 的命名不同，需显式覆盖。"
     },
     {
       "path": "/building/getAssistReport",
