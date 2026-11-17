@@ -65,9 +65,7 @@ pub struct FormulaCost {
 }
 
 /// 配方解锁的房间/关卡要求（实现见 [`crate::formula_unlock`]；这里保留旧名别名）。
-pub use crate::formula_unlock::{
-    RoomRequirement as UnlockRoom, StageRequirement as UnlockStage,
-};
+pub use crate::formula_unlock::{RoomRequirement as UnlockRoom, StageRequirement as UnlockStage};
 
 /// 副产物池的一项（`WorkshopExtraWeightItem`：Weight 缺省 1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -529,9 +527,13 @@ pub fn load_item_catalog(package: &Package) -> ItemCatalog {
             continue;
         };
         let rarity = record.i64("Rarity").unwrap_or(0);
-        catalog
-            .by_id
-            .insert(item_id.to_string(), ItemInfo { name: name.to_string(), rarity });
+        catalog.by_id.insert(
+            item_id.to_string(),
+            ItemInfo {
+                name: name.to_string(),
+                rarity,
+            },
+        );
         catalog
             .by_name
             .entry(name.to_string())
@@ -667,12 +669,7 @@ impl SeededRng {
 
 impl WorkshopRng for SeededRng {
     fn next_f64(&mut self) -> f64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        ((z >> 11) as f64) / 9_007_199_254_740_992.0
+        crate::random::next_f64(&mut self.state)
     }
 }
 
@@ -727,7 +724,10 @@ fn ws_bonus_matches(package: &Package, bonus_id: &str, formula_type: &str) -> bo
     let Some(rest) = bonus_id.strip_prefix("ws_bonus") else {
         return true;
     };
-    let tier = rest.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
+    let tier = rest
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or_default();
     if tier.is_empty() {
         return true;
     }
@@ -905,13 +905,14 @@ fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
         }
         if segment.contains('每') {
             // 通用消费句式（含纯数字步长/每拥有/富文本包裹）优先走共享解析。
-            if let Some(percent_points) = crate::resource_points::resource_point_scaled_percent(
-                segment,
-                &ctx.resource_points,
-            ) {
+            if let Some(percent_points) =
+                crate::resource_points::resource_point_scaled_percent(segment, &ctx.resource_points)
+            {
                 extra += percent_points / 100.0;
             } else if let Some((_, rest)) = segment.split_once('每') {
-                if let (Some(step), Some(point)) = (first_tag_number(rest), resource_tag_after(rest)) {
+                if let (Some(step), Some(point)) =
+                    (first_tag_number(rest), resource_tag_after(rest))
+                {
                     if step > 0.0 {
                         if let Some(percent) = percent_after(rest, "额外提升") {
                             let points = ctx.point(point).max(0) as f64;
@@ -922,7 +923,8 @@ fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
             }
         }
         if let Some((_, rest)) = segment.split_once("达到") {
-            if let (Some(need), Some(point)) = (first_tag_number(rest), resource_tag_after(segment)) {
+            if let (Some(need), Some(point)) = (first_tag_number(rest), resource_tag_after(segment))
+            {
                 if ctx.point(point) >= need as i64 {
                     if let Some(percent) = percent_after(rest, "额外提升") {
                         extra += percent;
@@ -1098,7 +1100,10 @@ pub fn plan_workshop_synthesis(
             let Some(list) = members.as_array() else {
                 continue;
             };
-            let Some(inst) = list.iter().filter_map(|value| value.as_i64()).find(|id| *id > 0)
+            let Some(inst) = list
+                .iter()
+                .filter_map(|value| value.as_i64())
+                .find(|id| *id > 0)
             else {
                 continue;
             };
@@ -1187,8 +1192,7 @@ pub fn plan_workshop_synthesis(
     let mut bonus_entries: HashMap<String, (i64, i64)> = HashMap::new();
     if let Some(keys) = state.object_keys(&["building", "status", "workshop", "bonus"]) {
         for key in keys {
-            let Some(value) = state.get(&["building", "status", "workshop", "bonus", &key])
-            else {
+            let Some(value) = state.get(&["building", "status", "workshop", "bonus", &key]) else {
                 continue;
             };
             let Some(items) = value.as_array() else {
@@ -1228,7 +1232,10 @@ pub fn plan_workshop_synthesis(
                 .get(bonus_id)
                 .map(|(_, total)| (*total).max(1))
                 .unwrap_or_else(|| ws_bonus_threshold(bonus_id).max(1));
-            let cur = bonus_entries.get(bonus_id).map(|(cur, _)| *cur).unwrap_or(0);
+            let cur = bonus_entries
+                .get(bonus_id)
+                .map(|(cur, _)| *cur)
+                .unwrap_or(0);
             if !touched.iter().any(|id| id == bonus_id) {
                 touched.push(bonus_id.clone());
             }
@@ -1278,14 +1285,25 @@ pub fn plan_workshop_synthesis(
     }
     let bonus_state: Vec<(String, i64, i64)> = touched
         .iter()
-        .filter_map(|id| bonus_entries.get(id).map(|(cur, total)| (id.clone(), *cur, *total)))
+        .filter_map(|id| {
+            bonus_entries
+                .get(id)
+                .map(|(cur, total)| (id.clone(), *cur, *total))
+        })
         .collect();
     // 心情恢复：每 pace 次没有副产物恢复一次配方心情（计数落在 statistic.noAddition）。
     let mut no_addition = None;
     let mut ap_restore = 0i64;
     if let (Some(pace), Some(slot_id)) = (recovery_pace, workshop_slot.as_deref()) {
         let before = state
-            .get_i64(&["building", "rooms", WORKSHOP_ROOM, slot_id, "statistic", "noAddition"])
+            .get_i64(&[
+                "building",
+                "rooms",
+                WORKSHOP_ROOM,
+                slot_id,
+                "statistic",
+                "noAddition",
+            ])
             .unwrap_or(0);
         let total = before + no_bonus_crafts;
         let triggers = total / pace;
@@ -1402,13 +1420,20 @@ pub fn apply_workshop_synthesis(
     }
     if let (Some(after), Some(slot_id)) = (plan.no_addition, plan.workshop_slot.as_deref()) {
         state.set_i64(
-            &["building", "rooms", WORKSHOP_ROOM, slot_id, "statistic", "noAddition"],
+            &[
+                "building",
+                "rooms",
+                WORKSHOP_ROOM,
+                slot_id,
+                "statistic",
+                "noAddition",
+            ],
             after,
         )?;
     }
-    // 勋章 BuildingWorkshopSynthesisGroupByID：按配方族累计合成次数（实时/重放共用本函数）。
+    // 勋章 BuildingWorkshopSynthesisGroupByID：同族不同配方数（实时/重放共用，批量/拆单不重复）。
     if plan.applied > 0 {
-        crate::medal_progress::record_workshop_group(state, &plan.formula_type);
+        crate::medal_progress::record_workshop_group(state, &plan.formula_type, &plan.formula_id);
     }
     Ok(SynthesisOutcome {
         applied: plan.applied,
@@ -1434,15 +1459,7 @@ pub fn workshop_synthesis(
     let names = load_char_names(package);
     let mut rng = SeededRng::new(0);
     match plan_workshop_synthesis(
-        state,
-        formulas,
-        &bonus_map,
-        &items,
-        &names,
-        package,
-        formula_id,
-        times,
-        &mut rng,
+        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng,
     )? {
         Some(plan) => {
             let item_id = plan.item_id.clone();

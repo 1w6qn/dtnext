@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DoctorateNext · 管理控制台</title>
+<link rel="stylesheet" href="/console/static/console.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><strong>DoctorateNext</strong><span class="muted">管理控制台</span></div>
+  <div class="status">
+    <span class="pill"><span class="dot" id="healthDot"></span><span id="healthText">连接中…</span></span>
+    <span class="pill">运行 <b id="uptime">-</b></span>
+    <span class="pill">模式 <b id="readonlyText">-</b></span>
+    <span class="pill">分片 <b id="shardCount">-</b></span>
+    <button type="button" class="ghost" id="logoutBtn" hidden>退出</button>
+  </div>
+</header>
+
+<section class="login" id="loginPanel" hidden>
+  <h2>需要管理 token</h2>
+  <p class="muted">token 存放在服务器 run/admin-token（首次启动生成）。它只用于换取一次性票据，不会写入浏览器存储。</p>
+  <form id="loginForm" autocomplete="off">
+    <input type="password" id="tokenInput" placeholder="粘贴管理 token" spellcheck="false" autocomplete="off" required>
+    <button type="submit" id="loginBtn">登录</button>
+  </form>
+  <p class="err" id="loginError" hidden></p>
+</section>
+
+<main id="app" hidden>
+  <section class="cards">
+    <div class="card"><span class="label">玩家总数</span><b id="cardPlayers">-</b></div>
+    <div class="card"><span class="label">分片</span><b id="cardShards">-</b></div>
+    <div class="card"><span class="label">存储状态</span><b id="cardStore">-</b></div>
+    <div class="card"><span class="label">管理会话</span><b id="cardSessions">-</b></div>
+    <div class="card"><span class="label">版本</span><b id="cardVersion">-</b></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>分片</h2>
+      <button type="button" class="ghost" id="refreshBtn">刷新</button>
+    </div>
+    <table>
+      <thead><tr><th>分片</th><th>玩家</th><th>状态库</th><th>WAL</th></tr></thead>
+      <tbody id="shardRows"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>玩家</h2>
+      <form class="search" id="searchForm" autocomplete="off">
+        <input id="qInput" placeholder="uid 前缀或精确 uid" spellcheck="false">
+        <button type="submit">搜索</button>
+      </form>
+    </div>
+    <div class="split">
+      <table class="players">
+        <thead><tr><th>uid</th><th>分片</th></tr></thead>
+        <tbody id="playerRows"><tr><td colspan="2" class="muted">输入 uid 后搜索</td></tr></tbody>
+      </table>
+      <aside class="detail" id="detailPanel" hidden>
+        <h3>玩家详情</h3>
+        <dl>
+          <dt>uid</dt><dd id="detailUid">-</dd>
+          <dt>分片</dt><dd id="detailShard">-</dd>
+          <dt>版本</dt><dd id="detailVersion">-</dd>
+        </dl>
+        <h3>分区</h3>
+        <ul class="partitions" id="partitionList"></ul>
+        <h3>内容 <span class="muted" id="partitionMeta"></span></h3>
+        <pre class="jsonview" id="partitionView">选择分区以查看内容</pre>
+      </aside>
+    </div>
+  </section>
+  <section class="panel capture">
+    <div class="panel-head">
+      <h2>抓包 <span class="muted" id="captureMeta">本服 HTTP + 客户端上报</span></h2>
+      <div class="controls">
+        <input id="captureText" placeholder="路径 / uid / 查询串过滤" spellcheck="false">
+        <select id="captureSource">
+          <option value="">全部来源</option>
+          <option value="server">本服游戏端口</option>
+          <option value="official-pc">官方客户端</option>
+        </select>
+        <select id="captureStatus">
+          <option value="">全部状态</option>
+          <option value="2xx">2xx</option>
+          <option value="4xx">4xx</option>
+          <option value="5xx">5xx</option>
+        </select>
+        <button type="button" class="ghost" id="capturePauseBtn">暂停</button>
+        <button type="button" class="ghost" id="captureExportBtn">导出</button>
+        <button type="button" class="ghost" id="captureClearBtn">清空</button>
+        <button type="button" id="captureRefreshBtn">刷新</button>
+      </div>
+    </div>
+    <div class="split">
+      <div class="capture-list">
+        <table class="capture-table">
+          <thead><tr><th>#</th><th>来源</th><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>大小</th></tr></thead>
+          <tbody id="captureRows"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <aside class="detail" id="captureDetail" hidden>
+        <h3>请求 <span class="muted" id="captureSeq"></span></h3>
+        <dl>
+          <dt>来源</dt><dd id="captureOrigin">-</dd>
+          <dt>方法</dt><dd id="captureMethod">-</dd>
+          <dt>路径</dt><dd id="capturePath">-</dd>
+          <dt>状态</dt><dd id="captureStatusText">-</dd>
+          <dt>耗时</dt><dd id="captureDuration">-</dd>
+          <dt>uid</dt><dd id="captureUid">-</dd>
+          <dt>UA</dt><dd id="captureUa">-</dd>
+          <dt>说明</dt><dd id="captureNote">-</dd>
+        </dl>
+        <h4>请求体 <span class="muted" id="captureReqMeta"></span></h4>
+        <pre class="jsonview" id="captureReqBody">（无）</pre>
+        <h4>响应体 <span class="muted" id="captureRespMeta"></span></h4>
+        <pre class="jsonview" id="captureRespBody">（无）</pre>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<p class="toast" id="toast" hidden></p>
+<script src="/console/static/console.js"></script>
+</body>
+</html>

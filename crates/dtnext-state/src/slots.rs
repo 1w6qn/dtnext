@@ -16,6 +16,7 @@ use anyhow::{bail, Result};
 use serde_json::Value;
 
 /// 对象里的一个值。
+#[derive(Clone)]
 pub(crate) enum Val {
     /// 规范整数（可由 i64 无损表示且原文就是规范十进制）。
     Int(i64),
@@ -28,6 +29,7 @@ pub(crate) enum Val {
 }
 
 /// 有序键值对（键保留原始转义字节，保证编码逐字节一致）。
+#[derive(Clone)]
 pub(crate) struct Entry {
     key: String,
     /// 编码前缀（逗号 + 键 + 冒号；编码热路径一次 extend 写完整键与分隔符，首位去掉前导逗号）。
@@ -36,6 +38,7 @@ pub(crate) struct Entry {
 }
 
 /// 一个 JSON 对象：插入序键表 + 名字索引。
+#[derive(Clone)]
 pub(crate) struct Obj {
     entries: Vec<Entry>,
     index: HashMap<String, usize>,
@@ -879,4 +882,3 @@ fn parse_int_token(token: &[u8]) -> Option<i64> {
         None
     }
 }
-

@@ -15,4 +15,3 @@ pub use generated::{
     all, errors, find_by_path, find_by_service, find_endpoint, implemented, request, response,
     results, surface, types, Endpoint, EnvelopeKind, Handler, Method,
 };
-

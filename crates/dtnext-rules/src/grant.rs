@@ -17,11 +17,19 @@
 //!   内容物全为 `FURN`），按 `type = ItemTypeName(唯一物品 type)` 逐条递归发放，份数乘收藏包数量；
 //!   缺配置时 fail-closed（不发并记 warn），不臆造内容物。
 
-use dtnext_data::Package;
+use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
 use crate::item::{grant_ap, is_consumable_type, status_field};
 use crate::{GrantedItem, RuleError};
+
+/// 内容包物品类型枚举；未知值沿用奖励定义的 MATERIAL 缺省。
+pub(crate) fn item_type_name(package: &Package, value: i64) -> String {
+    package
+        .enum_name(crate::item::ITEM_TYPE_ENUM, value)
+        .unwrap_or("MATERIAL")
+        .to_string()
+}
 
 /// 一条奖励定义（`MissionTable` 的 `MissionDisplayRewards` / `ItemBundle` 同形）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +47,97 @@ impl RewardBundle {
             item_type: item_type.into(),
         }
     }
+
+    /// 解码官方 ItemBundle；缺字段保留原有缺省，不在转换时过滤奖励。
+    pub(crate) fn from_record(package: &Package, bundle: Record<'_>) -> Self {
+        Self {
+            id: bundle.str("Id").unwrap_or("").to_string(),
+            count: bundle.i64("Count").unwrap_or(0),
+            item_type: item_type_name(package, bundle.i64("Type").unwrap_or(0)),
+        }
+    }
+
+    /// 按内容包顺序解码 ItemBundle 列表，跳过非表项。
+    pub(crate) fn from_list(package: &Package, list: List<'_>) -> Vec<Self> {
+        let mut out = Vec::with_capacity(list.len());
+        for index in 0..list.len() {
+            if let Some(bundle) = list.table(index) {
+                out.push(Self::from_record(package, bundle));
+            }
+        }
+        out
+    }
+}
+
+/// 一次实际发货的汇总，以及保留逐次干员获取结果的 ItemGet/RewardItemModel 明细。
+#[derive(Debug, Clone, Default)]
+pub struct GrantOutcome {
+    pub items: Vec<GrantedItem>,
+    pub reward_items: Vec<serde_json::Value>,
+}
+
+/// 发货与 charGet 来自同一次干员获取，避免重复入队或合并丢失潜能/凭证明细。
+pub fn grant_rewards_with_chars(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    rewards: &[RewardBundle],
+) -> Result<GrantOutcome, RuleError> {
+    use serde_json::{json, Value};
+
+    let mut out = GrantOutcome::default();
+    for reward in rewards {
+        if reward.id.is_empty() || reward.count <= 0 {
+            continue;
+        }
+        if reward.item_type == "CHAR" {
+            for _ in 0..reward.count.clamp(0, 8) {
+                let received =
+                    crate::char_grant::grant_char(state, package, now, &reward.id, "NORMAL")?;
+                let item_get: Vec<Value> = received
+                    .items
+                    .iter()
+                    .map(|item| {
+                        json!({
+                            "type": item.ty, "id": item.id, "count": item.count,
+                        })
+                    })
+                    .collect();
+                let potent = received.potent.map(|potent| {
+                    json!({
+                        "delta": potent.delta, "now": potent.now,
+                    })
+                });
+                out.reward_items.push(json!({
+                    "type": reward.item_type, "id": reward.id, "count": 1,
+                    "charGet": {
+                        "charInstId": received.char_inst_id,
+                        "charId": received.char_id,
+                        "isNew": received.is_new,
+                        "itemGet": item_get,
+                        "potent": potent,
+                    },
+                }));
+                merge_item(
+                    &mut out.items,
+                    GrantedItem {
+                        id: reward.id.clone(),
+                        count: 1,
+                        ty: reward.item_type.clone(),
+                    },
+                );
+            }
+        } else {
+            let granted = grant_rewards(state, Some(package), now, std::slice::from_ref(reward))?;
+            for item in &granted {
+                out.reward_items.push(json!({
+                    "type": item.ty, "id": item.id, "count": item.count, "charGet": Value::Null,
+                }));
+            }
+            merge_items(&mut out.items, granted);
+        }
+    }
+    Ok(out)
 }
 
 /// 家具收藏包内容物（`item_table.UniCollectionInfo[id].UniqueItem`，份数已乘收藏包数量）。
@@ -128,7 +227,10 @@ pub fn grant_reward(
         }
         "HOME_BACKGROUND" => {
             // 参考实现 background:get：整条背景记录（`{unlock}`）写入 background.bgs[id]。
-            state.set_value(&["background", "bgs", id], serde_json::json!({ "unlock": now }))?;
+            state.set_value(
+                &["background", "bgs", id],
+                serde_json::json!({ "unlock": now }),
+            )?;
             Ok(true)
         }
         "PLAYER_AVATAR" => {
@@ -244,10 +346,7 @@ pub fn grant_rewards(
 
 /// 按 `type|id` 合并响应条目（参考实现 `mergeItemBundles` 同口径）。
 pub fn merge_item(dst: &mut Vec<GrantedItem>, item: GrantedItem) {
-    if let Some(existing) = dst
-        .iter_mut()
-        .find(|d| d.id == item.id && d.ty == item.ty)
-    {
+    if let Some(existing) = dst.iter_mut().find(|d| d.id == item.id && d.ty == item.ty) {
         existing.count = existing.count.saturating_add(item.count);
     } else {
         dst.push(item);

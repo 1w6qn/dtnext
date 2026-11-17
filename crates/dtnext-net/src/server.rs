@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use hyper::body::{Body as HttpBody, Incoming};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -42,10 +42,61 @@ pub async fn serve(
     }
 }
 
+/// 请求入口：先记抓包草稿，路由完成后回填状态码/耗时/响应体。
 async fn handle(
     req: Request<Incoming>,
     clock: Clock,
     state: Arc<ServerState>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let started = std::time::Instant::now();
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    let query = req.uri().query().unwrap_or("").to_owned();
+    let header_uid = req
+        .headers()
+        .get("uid")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string());
+    let user_agent = req
+        .headers()
+        .get(hyper::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string());
+    let mut draft = state
+        .capture()
+        .begin(method.as_str(), &path, &query, header_uid, user_agent);
+    let resp = handle_inner(req, clock, Arc::clone(&state), &mut draft)
+        .await
+        .unwrap_or_else(|never| match never {});
+    let status = resp.status().as_u16();
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (resp_bytes, captured_small) = match HttpBody::size_hint(resp.body()).exact() {
+        Some(size) => (size as usize, size <= state.capture().body_limit() as u64),
+        None => (0usize, false),
+    };
+    if !captured_small {
+        // 大包/未知长度只记大小，避免把 syncData 级别的响应每次复制一份。
+        state
+            .capture()
+            .finish(draft, status, resp_bytes, None, elapsed_ms);
+        return Ok(resp);
+    }
+    let (parts, body) = resp.into_parts();
+    let bytes = match body.collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(_) => Bytes::new(),
+    };
+    state
+        .capture()
+        .finish(draft, status, bytes.len(), Some(&bytes), elapsed_ms);
+    Ok(Response::from_parts(parts, Full::new(bytes)))
+}
+
+async fn handle_inner(
+    req: Request<Incoming>,
+    clock: Clock,
+    state: Arc<ServerState>,
+    draft: &mut crate::capture::CaptureDraft,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
@@ -111,6 +162,13 @@ async fn handle(
             Ok(body) => body.to_bytes(), Err(_) => return Ok(bad_request()),
         }
     } else { read_body(req).await };
+    // SDK 请求可能携带手机号、姓名、身份证和验证码；本地服务不处理这些资料，
+    // 也不将它们复制进抓包环。游戏业务请求仍沿用现有脱敏与体积上限。
+    if is_user_sdk_handler(handler) {
+        draft.omit_request_body(body.len());
+    } else {
+        draft.set_request_body(&body);
+    }
 
     let uid = if endpoint.auth {
         match uid {
@@ -120,6 +178,14 @@ async fn handle(
     } else {
         String::new()
     };
+    draft.set_uid(&uid);
+
+    // 无字段的 buyAp/checkIn 也必须收到 JSON 对象；不能把 null 或损坏正文当成功请求。
+    if path.starts_with("/user/")
+        && serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&body).is_err()
+    {
+        return Ok(bad_request());
+    }
 
     match handler {
         Handler::Login => {
@@ -130,77 +196,28 @@ async fn handle(
                 .unwrap_or_default();
             Ok(json_ok(state.login_body(&token)))
         }
-        // SDK 会话端点（第七十六切片）：不涉及玩家状态，也不写 WAL；只在 reactor 侧
-        // 按配置的鉴权模式回参考实现同形的 JSON。语义与取舍见 docs/design.md §12.1。
+        // SDK 兼容端点只提供本地开发会话，不接管官方账号、短信、实名或协议状态。
         Handler::CaptchaRegister => Ok(json_ok(br#"{"status":0,"msg":"OK"}"#.to_vec())),
-        Handler::UserAuth => {
-            let token = dtnext_contract::request::UserAuthRequest::parse(&body)
-                .ok()
-                .and_then(|req| req.token)
-                .unwrap_or_default();
-            Ok(json_ok(user_auth_body(&state, &token)))
-        }
-        Handler::UserLogin => {
-            // HGSDK 账号密码登录（客户端 HGSDK.LoginRequest / LoginResponse）。本仓没有账号库：
-            // 任意非空账号+密码都视为同一固定账号登录成功；空账号/空密码按参考实现的
-            // result 4/1 返回。字段口径见 docs/design.md「用户系统打磨」小节。
-            let req = dtnext_contract::request::UserLoginRequest::parse(&body).ok();
-            let account = req.as_ref().and_then(|r| r.account.clone()).unwrap_or_default();
-            let password = req.as_ref().and_then(|r| r.password.clone()).unwrap_or_default();
-            let now = clock.server_time_seconds();
-            Ok(json_ok(user_sdk_login_body(&state, &account, &password, now)))
-        }
-        Handler::UserAuthenticateIdentity | Handler::UserCheckIdCard | Handler::UserUpdateAgreement => {
-            Ok(json_ok(br#"{"result":0,"message":"OK","isMinor":false}"#.to_vec()))
-        }
-        Handler::UserSendSmsCode => Ok(json_ok(br#"{"result":0,"msg":"OK","code":""}"#.to_vec())),
-        Handler::UserLoginBySmsCode => {
-            let account = dtnext_contract::request::UserLoginBySmsRequest::parse(&body)
-                .ok()
-                .and_then(|req| req.account)
-                .unwrap_or_default();
-            Ok(json_ok(user_sms_login_body(&state, &account, clock.server_time_seconds())))
-        }
-        Handler::UserChangePassword => {
-            let new_password = dtnext_contract::request::UserChangePasswordRequest::parse(&body)
-                .ok()
-                .and_then(|req| req.new_password)
-                .unwrap_or_default();
-            if user_password_ok(&new_password) {
-                Ok(json_ok(user_change_token_body(&state)))
-            } else {
-                Ok(json_ok(r#"{"result":1,"code":"PASSWORD_FORMAT_INVALID","errMsg":"密码格式错误"}"#.as_bytes().to_vec()))
-            }
-        }
-        Handler::UserChangePhone => {
-            let new_phone = dtnext_contract::request::UserChangePhoneRequest::parse(&body)
-                .ok()
-                .and_then(|req| req.new_phone)
-                .unwrap_or_default();
-            if user_phone_ok(&new_phone) {
-                Ok(json_ok(user_change_token_body(&state)))
-            } else {
-                Ok(json_ok(r#"{"result":8,"code":"PHONE_FORMAT_INVALID","errMsg":"手机号格式错误"}"#.as_bytes().to_vec()))
-            }
-        }
-        Handler::UserChangePhoneCheck => Ok(json_ok(br#"{"result":0,"errMsg":""}"#.to_vec())),
-        Handler::UserRegister => {
-            let password = dtnext_contract::request::UserRegisterRequest::parse(&body)
-                .ok()
-                .and_then(|req| req.password)
-                .unwrap_or_default();
-            if user_password_ok(&password) {
-                Ok(json_ok(user_register_body(&state, clock.server_time_seconds())))
-            } else {
-                Ok(json_ok(r#"{"result":5,"errMsg":"<color=red>密码格式错误</color>\n密码应为8-16位大小写字母和数字的组合\n其中可以选择包含一些常用字符"}"#.as_bytes().to_vec()))
-            }
-        }
-        Handler::UserGuestLogin => Ok(json_ok(user_guest_login_body(&state, clock.server_time_seconds()))),
+        Handler::UserAuth
+        | Handler::UserLogin
+        | Handler::UserAuthenticateIdentity
+        | Handler::UserCheckIdCard
+        | Handler::UserUpdateAgreement
+        | Handler::UserSendSmsCode
+        | Handler::UserLoginBySmsCode
+        | Handler::UserChangePassword
+        | Handler::UserChangePhone
+        | Handler::UserChangePhoneCheck
+        | Handler::UserRegister
+        | Handler::UserGuestLogin => Ok(user_sdk_response(
+            handler,
+            &body,
+            &state,
+            clock.server_time_seconds(),
+        )),
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
-            if social_drain(&state, &uid, ts).await.is_err() {
-                tracing::warn!(uid, "social outbox delivery deferred");
-            }
+            social_reconcile(&state,&uid,ts).await;
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
                 uid: uid_for_shard,
@@ -213,9 +230,7 @@ async fn handle(
         }
         Handler::SyncStatus => {
             let ts = clock.server_time_seconds();
-            if social_drain(&state, &uid, ts).await.is_err() {
-                tracing::warn!(uid, "social outbox delivery deferred");
-            }
+            social_reconcile(&state,&uid,ts).await;
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
                 uid: uid_for_shard,
@@ -227,9 +242,7 @@ async fn handle(
         }
         Handler::SyncPushMessage => {
             let ts = clock.server_time_seconds();
-            if social_drain(&state, &uid, ts).await.is_err() {
-                tracing::warn!(uid, "social outbox delivery deferred");
-            }
+            social_reconcile(&state,&uid,ts).await;
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
                 uid: uid_for_shard,
@@ -519,7 +532,7 @@ async fn handle(
             let now = clock.server_time_seconds();
             let target=req.friend_id.unwrap_or_default();
             if target==uid || !state.social().read(|s|s.has_friend(&uid,&target)){return Ok(social_bad_request("只能赠送给真实好友"));}
-            if let Err(r)=social_profiles_checked(&state,std::slice::from_ref(&target)).await{return Ok(r)}
+            if let Err(r)=social_profiles(&state,std::slice::from_ref(&target)).await{return Ok(r)}
             let value=match social_command(&state,&uid,now,"gift",serde_json::json!({"target":target,"clueId":req.clue_id.or(req.id).unwrap_or_default(),"manual":true}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
             if social_drain(&state,&uid,now).await.is_err(){tracing::warn!(uid,"clue committed to durable outbox; delivery deferred");}
             Ok(json_status(StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),dtnext_contract::response::send_clue_body(&social_command_delta(&value))))
@@ -532,7 +545,7 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let Some(target)=social_friend_ids(&state,&uid).into_iter().filter(|s|s!=&uid).min() else{return Ok(social_bad_request("没有可接收线索的好友"))};
-            if let Err(r)=social_profiles_checked(&state,std::slice::from_ref(&target)).await{return Ok(r)}
+            if let Err(r)=social_profiles(&state,std::slice::from_ref(&target)).await{return Ok(r)}
             let value=match social_command(&state,&uid,now,"gift",serde_json::json!({"target":target,"manual":false}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
             if social_drain(&state,&uid,now).await.is_err(){tracing::warn!(uid,"automatic clue delivery deferred");}
             Ok(json_status(StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),dtnext_contract::response::send_clue_auto_body(&social_command_delta(&value))))
@@ -1269,15 +1282,14 @@ async fn handle(
                 ));
             }
             let now = clock.server_time_seconds();
-            let profiles=match social_profiles_checked(&state,std::slice::from_ref(&req.friend_id)).await{Ok(v)=>v,Err(r)=>return Ok(r)};
+            let profiles=match social_profiles(&state,std::slice::from_ref(&req.friend_id)).await{Ok(v)=>v,Err(r)=>return Ok(r)};
             let share=profiles.first().and_then(|b|serde_json::from_slice::<serde_json::Value>(b).ok()).and_then(|v|v.get("infoShare").and_then(serde_json::Value::as_i64)).unwrap_or(0);
             let value=match social_command(&state,&uid,now,"visit",serde_json::json!({"target":req.friend_id,"share":share}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
             if social_drain(&state,&uid,now).await.is_err(){tracing::warn!(uid,"visit receipt delivery deferred");}
             Ok(json_status(StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),dtnext_contract::response::visit_building_body(&social_command_delta(&value))))
         }
         Handler::GetFriendList => {
-            let Some(req) =
-                dtnext_contract::request::GetFriendListRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::GetFriendListRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -1297,8 +1309,9 @@ async fn handle(
                     })
                     .collect::<Vec<_>>()
             });
-            let Some(profiles) = social_profiles(&state, &id_list).await else {
-                return Ok(service_unavailable());
+            let profiles = match social_profiles_for(&state,&uid,clock.server_time_seconds(),&id_list,&[]).await {
+                Ok(profiles) => profiles,
+                Err(response) => return Ok(response),
             };
             Ok(json_ok(dtnext_contract::response::get_friend_list_body(
                 &json_array(&profiles),
@@ -1338,18 +1351,21 @@ async fn handle(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
-            let Some(profiles) = social_profiles(&state, &id_list).await else {
-                return Ok(service_unavailable());
+            let profiles = match social_profiles_for(&state,&uid,clock.server_time_seconds(),&id_list,&[]).await {
+                Ok(profiles) => profiles,
+                Err(response) => return Ok(response),
             };
-            Ok(json_ok(dtnext_contract::response::get_friend_request_list_body(
-                &json_array(&profiles),
-                &json_serialize(&id_list),
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            Ok(json_ok(
+                dtnext_contract::response::get_friend_request_list_body(
+                    &json_array(&profiles),
+                    &json_serialize(&id_list),
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
         }
         Handler::SendFriendRequest => {
             let Some(req) =
-                dtnext_contract::request::SocialSendFriendRequestRequest::parse(&body).ok()
+                dtnext_contract::request::SendFriendRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -1358,12 +1374,13 @@ async fn handle(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let now = clock.server_time_seconds();
-            if let Err(reject) =
-                state
-                    .social()
-                    .update(|social| social.send_request(&uid, &friend_id, now))
-            {
-                return Ok(social_reject(&reject));
+            if let Err(response) = social_profiles(&state, std::slice::from_ref(&friend_id)).await {
+                return Ok(response);
+            }
+            match state.social().update(|social| social.send_request(&uid, &friend_id, now)) {
+                Ok(Ok(())) => {},
+                Ok(Err(reject)) => return Ok(social_reject(&reject)),
+                Err(err) => { tracing::error!(error=%err, "persist social request failed"); return Ok(service_unavailable()); }
             }
             let target_for_shard = friend_id.clone();
             let out = send_to_shard(&state, &friend_id, |reply| ShardRequest::SetPushFlag {
@@ -1374,36 +1391,40 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(social_delta_reply(
-                out,
-                dtnext_contract::response::send_friend_request_body,
-            ))
+            if !matches!(out, Some(Ok(_))) { tracing::warn!(uid,friend_id,"friend request committed; red dot repair deferred"); }
+            // 红点属于收件人，不能把收件人的 delta 应用到发件人的模型。
+            Ok(json_ok(dtnext_contract::response::send_friend_request_body(
+                0, dtnext_contract::encode::EMPTY_DELTA,
+            )))
         }
         Handler::ProcessFriendRequest => {
             let Some(req) =
-                dtnext_contract::request::SocialProcessFriendRequestRequest::parse(&body).ok()
+                dtnext_contract::request::ProcessFriendRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
-            let friend_id = req.friend_id.unwrap_or_default();
-            let action = req.action.unwrap_or(0);
+            let friend_id = req.friend_id;
+            let action = req.action;
             if friend_id.is_empty() {
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let now = clock.server_time_seconds();
-            let (processed, clear_red_dot) = state.social().update(|social| {
+            let (processed, clear_red_dot) = match state.social().update(|social| {
                 let processed = social.process_request(&uid, &friend_id, action, now);
                 let clear_red_dot = social.requests(&uid).is_empty();
                 (processed, clear_red_dot)
-            });
-            let friend_num = match processed {
-                Ok(count) => count as i64,
+            }) {
+                Ok(value) => value,
+                Err(err) => { tracing::error!(error=%err, "persist social process failed"); return Ok(service_unavailable()); }
+            };
+            let result = match processed {
+                Ok(_) => 0,
                 Err(reject) => return Ok(social_reject(&reject)),
             };
             if !clear_red_dot {
                 return Ok(json_ok(
                     dtnext_contract::response::process_friend_request_body(
-                        friend_num,
+                        result,
                         dtnext_contract::encode::EMPTY_DELTA,
                     ),
                 ));
@@ -1417,30 +1438,30 @@ async fn handle(
                 reply,
             })
             .await;
-            Ok(social_delta_reply(out, |delta| {
-                dtnext_contract::response::process_friend_request_body(friend_num, delta)
-            }))
+            if !matches!(out,Some(Ok(_))){
+                tracing::warn!(uid,"friend processing committed; red dot reconciliation deferred");
+                return Ok(json_ok(dtnext_contract::response::process_friend_request_body(result,dtnext_contract::encode::EMPTY_DELTA)));
+            }
+            Ok(social_delta_reply(out, |delta| dtnext_contract::response::process_friend_request_body(result, delta)))
         }
         Handler::DeleteFriend => {
-            let Some(req) =
-                dtnext_contract::request::DeleteFriendRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::DeleteFriendRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let friend_id = req.friend_id.unwrap_or_default();
             if friend_id.is_empty() {
                 return Ok(social_bad_request("缺少好友 uid"));
             }
-            state.social().update(|social| {
-                social.delete_friend(&uid, &friend_id);
-            });
+            if let Err(err) = state.social().update(|social| social.delete_friend(&uid, &friend_id)) {
+                tracing::error!(error=%err, "persist social deletion failed");
+                return Ok(service_unavailable());
+            }
             Ok(json_ok(dtnext_contract::response::delete_friend_body(
                 dtnext_contract::encode::EMPTY_DELTA,
             )))
         }
         Handler::SetFriendAlias => {
-            let Some(req) =
-                dtnext_contract::request::SetFriendAliasRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::SetFriendAliasRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -1449,33 +1470,34 @@ async fn handle(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let alias = req.alias.unwrap_or_default();
-            state
-                .social()
-                .update(|social| social.set_alias(&uid, &friend_id, &alias));
+            if let Err(err) = state.social().update(|social| social.set_alias(&uid, &friend_id, &alias)) {
+                tracing::error!(error=%err, "persist social alias failed");
+                return Ok(service_unavailable());
+            }
             Ok(json_ok(dtnext_contract::response::set_friend_alias_body(
-                dtnext_contract::encode::EMPTY_DELTA,
+                b"0", dtnext_contract::encode::EMPTY_DELTA,
             )))
         }
         Handler::SetStarFriendList => {
-            let Some(req) =
-                dtnext_contract::request::SetStarFriendListRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::SetStarFriendListRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
-            let applied = state
-                .social()
-                .update(|social| social.set_star(&uid, &id_list, dtnext_social::MAX_STAR_FRIENDS));
-            Ok(json_ok(dtnext_contract::response::set_star_friend_list_body(
-                0,
-                &json_serialize(&applied),
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            let applied = match state.social().update(|social| social.set_star(&uid, &id_list, dtnext_social::MAX_STAR_FRIENDS)) {
+                Ok(value) => value,
+                Err(err) => { tracing::error!(error=%err, "persist social stars failed"); return Ok(service_unavailable()); }
+            };
+            Ok(json_ok(
+                dtnext_contract::response::set_star_friend_list_body(
+                    b"0",
+                    &json_serialize(&applied),
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
         }
         Handler::SearchPlayer => {
-            let Some(req) =
-                dtnext_contract::request::SearchPlayerRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::SearchPlayerRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
@@ -1485,8 +1507,9 @@ async fn handle(
                     .map(|other| social.friend_status(&uid, other))
                     .collect::<Vec<_>>()
             });
-            let Some(profiles) = social_profiles(&state, &id_list).await else {
-                return Ok(service_unavailable());
+            let profiles = match social_profiles_for(&state,&uid,clock.server_time_seconds(),&id_list,&[]).await {
+                Ok(profiles) => profiles,
+                Err(response) => return Ok(response),
             };
             Ok(json_ok(dtnext_contract::response::search_player_body(
                 &json_array(&profiles),
@@ -1513,14 +1536,16 @@ async fn handle(
                         .get("nickNumber")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or_default();
-                    if nick_name.is_empty() && nick_number.is_empty() {
+                    if nick_name.is_empty() {
                         Vec::new()
                     } else {
-                        let candidates = state.social().read(|social| {
-                            social.players.keys().cloned().collect::<Vec<_>>()
-                        });
-                        let Some(profiles) = social_profiles(&state, &candidates).await else {
-                            return Ok(service_unavailable());
+                        let candidates = match social_player_ids(&state).await {
+                            Ok(ids) => ids,
+                            Err(response) => return Ok(response),
+                        };
+                        let profiles = match social_profiles_for(&state,&uid,clock.server_time_seconds(),&candidates,&sort_keys).await {
+                            Ok(profiles) => profiles,
+                            Err(response) => return Ok(response),
                         };
                         profiles
                             .iter()
@@ -1529,7 +1554,7 @@ async fn handle(
                             })
                             .filter(|profile| {
                                 profile_text(profile, "nickName") == nick_name
-                                    && profile_text(profile, "nickNumber") == nick_number
+                                    && (nick_number.is_empty() || profile_text(profile, "nickNumber") == nick_number)
                             })
                             .map(|profile| profile_pick(&profile, &["level".to_string()]))
                             .collect()
@@ -1538,31 +1563,29 @@ async fn handle(
                 1 => {
                     // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
                     let ids = social_friend_ids(&state, &uid);
-                    let Some(profiles) = social_profiles(&state, &ids).await else {
-                        return Ok(service_unavailable());
+                    let profiles = match social_profiles_for(&state,&uid,clock.server_time_seconds(),&ids,&sort_keys).await {
+                        Ok(profiles) => profiles,
+                        Err(response) => return Ok(response),
                     };
                     profiles
                         .iter()
-                        .filter_map(|bytes| {
-                            serde_json::from_slice::<serde_json::Value>(bytes).ok()
-                        })
+                        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
                         .map(|profile| profile_pick(&profile, &sort_keys))
                         .collect()
                 }
                 2 => {
                     // GET_FRIEND_REQUEST：收件箱申请者的完整名片。
                     let ids = state.social().read(|social| social.requests(&uid));
-                    let Some(profiles) = social_profiles(&state, &ids).await else {
-                        return Ok(service_unavailable());
+                    let profiles = match social_profiles_for(&state,&uid,clock.server_time_seconds(),&ids,&sort_keys).await {
+                        Ok(profiles) => profiles,
+                        Err(response) => return Ok(response),
                     };
                     profiles
                         .iter()
-                        .filter_map(|bytes| {
-                            serde_json::from_slice::<serde_json::Value>(bytes).ok()
-                        })
+                        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
                         .collect()
                 }
-                _ => Vec::new(),
+                _ => return Ok(social_bad_request("未知社交排序类型")),
             };
             let stars = state.social().read(|social| social.stars(&uid));
             Ok(json_ok(dtnext_contract::response::get_sort_list_info_body(
@@ -1572,8 +1595,7 @@ async fn handle(
             )))
         }
         Handler::ReceiveSocialPoint => {
-            let Some(_req) =
-                dtnext_contract::request::ReceiveSocialPointRequest::parse(&body).ok()
+            let Some(_req) = dtnext_contract::request::ReceiveSocialPointRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -1617,8 +1639,8 @@ async fn handle(
                 uid: uid_for_shard,
                 now,
                 board_type: req.board_type,
-                custom_index: req.custom_index,
-                template_group: req.template_group,
+                custom_index: req.custom_index.unwrap_or_default(),
+                template_group: req.template_group.unwrap_or_default(),
                 reply,
             })
             .await;
@@ -1829,7 +1851,7 @@ async fn handle(
                 uid: uid_for_shard,
                 now,
                 char_inst_id: req.char_inst_id,
-                skin_id: req.skin_id,
+                skin_id: Some(req.skin_id),
                 reply,
             })
             .await;
@@ -1941,7 +1963,8 @@ async fn handle(
                     .map_or(true, |count| count <= 0)
             }) {
                 return Ok(bad_request());
-            }            let now = clock.server_time_seconds();
+            }
+            let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::UseItems {
                 uid: uid_for_shard,
@@ -1959,20 +1982,18 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::SetDefaultSkill {
-                    uid: uid_for_shard,
-                    now,
-                    char_inst_id: req.char_inst_id,
-                    default_skill_index: req.default_skill_index,
-                    reply,
-                })
-                .await;
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetDefaultSkill {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                default_skill_index: req.default_skill_index,
+                reply,
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UpgradeSkill => {
-            let Some(req) = dtnext_contract::request::UpgradeSkillRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::UpgradeSkillRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -2005,22 +2026,20 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ChangeCharTemplate => {
-            let Some(req) =
-                dtnext_contract::request::ChangeCharTemplateRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::ChangeCharTemplateRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::ChangeCharTemplate {
-                    uid: uid_for_shard,
-                    now,
-                    char_inst_id: req.char_inst_id,
-                    template_id: req.template_id,
-                    reply,
-                })
-                .await;
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeCharTemplate {
+                uid: uid_for_shard,
+                now,
+                char_inst_id: req.char_inst_id,
+                template_id: req.template_id,
+                reply,
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ChangeSkinSpState => {
@@ -2031,15 +2050,14 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSkinSpState {
-                    uid: uid_for_shard,
-                    now,
-                    skin_id: req.skin_id,
-                    is_special: req.is_special,
-                    reply,
-                })
-                .await;
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSkinSpState {
+                uid: uid_for_shard,
+                now,
+                skin_id: req.skin_id,
+                is_special: req.is_special,
+                reply,
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BoostPotential => {
@@ -2085,14 +2103,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::BatchSetCharVoiceLan {
-                    uid: uid_for_shard,
-                    now,
-                    voice_lan: req.voice_lan,
-                    reply,
-                })
-                .await;
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchSetCharVoiceLan {
+                uid: uid_for_shard,
+                now,
+                voice_lan: req.voice_lan,
+                reply,
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ChangeMarkStar => {
@@ -2151,8 +2168,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::EvolveCharUseItem => {
-            let Some(req) =
-                dtnext_contract::request::EvolveCharUseItemRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::EvolveCharUseItemRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2163,6 +2179,7 @@ async fn handle(
                 now,
                 char_inst_id: req.char_inst_id,
                 item_id: req.item_id,
+                inst_id: req.inst_id.unwrap_or_default(),
                 reply,
             })
             .await;
@@ -2176,22 +2193,22 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeCharLevelMaxUseItem {
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::UpgradeCharLevelMaxUseItem {
                     uid: uid_for_shard,
                     now,
                     char_inst_id: req.char_inst_id,
                     item_id: req.item_id,
+                    inst_id: req.inst_id.unwrap_or_default(),
                     reply,
-                })
-                .await;
+                }
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UpgradeSpecializedSkillUseItem => {
-            let Some(req) = dtnext_contract::request::UpgradeSpecializedSkillUseItemRequest::parse(
-                &body,
-            )
-            .ok()
+            let Some(req) =
+                dtnext_contract::request::UpgradeSpecializedSkillUseItemRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2200,18 +2217,17 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(
-                &state,
-                &uid,
-                |reply| ShardRequest::UpgradeSpecializedSkillUseItem {
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::UpgradeSpecializedSkillUseItem {
                     uid: uid_for_shard,
                     now,
                     char_inst_id: req.char_inst_id,
                     skill_index,
                     item_id: req.item_id,
+                    inst_id: req.inst_id.unwrap_or_default(),
                     reply,
-                },
-            )
+                }
+            })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -2232,7 +2248,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UnlockEquipment => {
-            let Some(req) = dtnext_contract::request::UnlockEquipmentRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::UnlockEquipmentRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let uid_for_shard = uid.clone();
@@ -2248,7 +2265,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UpgradeEquipment => {
-            let Some(req) = dtnext_contract::request::UpgradeEquipmentRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::UpgradeEquipmentRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let uid_for_shard = uid.clone();
@@ -2281,7 +2299,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::SetBackground => {
-            let Some(req) = dtnext_contract::request::SetBackgroundRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::SetBackgroundRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -2345,12 +2364,17 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CharRotationCreatePreset => {
+            if dtnext_contract::request::CharRotationCreatePresetRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationCreatePreset {
-                uid: uid_for_shard,
-                now,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CharRotationCreatePreset {
+                    uid: uid_for_shard,
+                    now,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -2363,11 +2387,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationDeletePreset {
-                uid: uid_for_shard,
-                now,
-                preset_id: req.inst_id,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CharRotationDeletePreset {
+                    uid: uid_for_shard,
+                    now,
+                    preset_id: req.inst_id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -2383,12 +2409,15 @@ async fn handle(
             }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationUpdatePreset {
-                uid: uid_for_shard,
-                now,
-                preset_id: req.inst_id,
-                data: req.data,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CharRotationUpdatePreset {
+                    uid: uid_for_shard,
+                    now,
+                    preset_id: req.inst_id,
+                    flag: req.flag,
+                    data: req.data,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -2430,12 +2459,13 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ReceiveMail => {
-            let Some(req) = dtnext_contract::request::ReceiveMailRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::ReceiveMailRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let mail_type = mail_type_text(&req.mail_type);
+            let Ok(mail_type) = mail_type_text(&req.mail_type) else {
+                return Ok(bad_request());
+            };
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailReceive {
                 uid: uid_for_shard,
@@ -2552,8 +2582,9 @@ async fn handle(
                 };
                 candidates.push((friend.uid.clone(), true, alias));
             }
-            let registered: Vec<String> =
-                state.social().read(|social| social.players.keys().cloned().collect());
+            let registered: Vec<String> = state
+                .social()
+                .read(|social| social.players.keys().cloned().collect());
             for other in registered {
                 if other == uid || friend_ids.contains(&other) {
                     continue;
@@ -2667,9 +2698,11 @@ async fn handle(
             else {
                 return Ok(bad_request());
             };
-            Ok(json_ok(dtnext_contract::response::quest_unlock_stage_fog_body(
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            Ok(json_ok(
+                dtnext_contract::response::quest_unlock_stage_fog_body(
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
         }
         Handler::QuestUnlockHideStage => {
             let Some(req) = dtnext_contract::request::HiddenStageUnlockRequest::parse(&body).ok()
@@ -2688,7 +2721,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestFinishStoryStage => {
-            let Some(req) = dtnext_contract::request::FinishStoryStageRequest::parse(&body).ok()
+            let Some(req) =
+                dtnext_contract::request::SpecialStoryStageRewardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2727,14 +2761,15 @@ async fn handle(
             };
             let uid_for_shard = uid.clone();
             let now = clock.server_time_seconds();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::GetMainlineRecordRewards {
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::GetMainlineRecordRewards {
                     uid: uid_for_shard,
                     now,
                     stage_ids: req.stage_id,
                     reply,
-                })
-                .await;
+                }
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestGetMainlineCache => {
@@ -2753,7 +2788,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ReslockLockInventory => {
-            let Some(req) = dtnext_contract::request::ReslockLockInventoryRequest::parse(&body).ok()
+            let Some(req) =
+                dtnext_contract::request::ReslockLockInventoryRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2792,7 +2828,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ReslockLockConsumable => {
-            let Some(req) = dtnext_contract::request::ReslockLockConsumableRequest::parse(&body).ok()
+            let Some(req) =
+                dtnext_contract::request::ReslockLockConsumableRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2831,7 +2868,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::MedalRewardMedal => {
-            let Some(req) = dtnext_contract::request::RewardMedalRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::GetRewardMedalRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -2865,9 +2903,11 @@ async fn handle(
             let Some(req) = dtnext_contract::request::EditNameCardRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
+            let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditNameCard {
                 uid: uid_for_shard,
+                now,
                 flag: req.flag.unwrap_or(0),
                 content: req.content,
                 reply,
@@ -2884,10 +2924,24 @@ async fn handle(
             if req.uid.is_empty() {
                 return Ok(social_bad_request("uid 不能为空"));
             }
-            let Some(profiles) = social_profiles(&state, &[req.uid]).await else {
+            let target_uid = req.uid;
+            let Some(out) = send_to_shard(&state, &target_uid, |reply| {
+                ShardRequest::SocialProfile {
+                    uid: target_uid.clone(),
+                    require_existing: true,
+                    context: None,
+                    sort_keys: Vec::new(),
+                    reply,
+                }
+            })
+            .await
+            else {
                 return Ok(service_unavailable());
             };
-            let name_card = profiles.first().cloned().unwrap_or_default();
+            let name_card = match out {
+                Ok(profile) => profile.bytes,
+                Err(err) => return Ok(shard_reply(Some(Err(err)), endpoint.status)),
+            };
             Ok(json_ok(
                 dtnext_contract::response::business_card_get_other_player_name_card_body(
                     &name_card,
@@ -2917,14 +2971,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::TeamCollectionReward {
-                    uid: uid_for_shard,
-                    now,
-                    reward_id: req.reward_id,
-                    reply,
-                })
-                .await;
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TeamCollectionReward {
+                uid: uid_for_shard,
+                now,
+                reward_id: req.reward_id,
+                reply,
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::StoryreviewMarkAcceKnown => {
@@ -2959,7 +3012,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::StoryreviewUnlockStoryByCoin => {
-            let Some(req) = dtnext_contract::request::UnlockStoryByCoinRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::UnlockReviewByCoinRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -2981,13 +3034,11 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::StoryReviewRewardGroup {
-                    uid: uid_for_shard,
-                    now,
-                    group_id: req.group_id,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::StoryReviewRewardGroup {
+                uid: uid_for_shard,
+                now,
+                group_id: req.group_id,
+                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -3000,14 +3051,12 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::StoryReviewTrailReward {
-                    uid: uid_for_shard,
-                    now,
-                    group_id: req.group_id,
-                    reward_ids: req.reward_id_list,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::StoryReviewTrailReward {
+                uid: uid_for_shard,
+                now,
+                group_id: req.group_id,
+                reward_ids: req.reward_id_list,
+                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -3034,14 +3083,14 @@ async fn handle(
                 return Ok(bad_request());
             };
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailCollectionSnapshot {
+                uid: uid.clone(),
                 reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ActivityGetChainLogInReward => {
-            let Some(req) =
-                dtnext_contract::request::GetChainLogInRewardRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::GetChainLogInRewardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -3096,15 +3145,16 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::InviteRefreshList => {
-            let Some(_req) =
-                dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
+            let Some(_req) = dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             // 客户端 refresh 的响应类型只带增量，不回邀请列表。
-            Ok(json_ok(dtnext_contract::response::invite_refresh_list_body(
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            Ok(json_ok(
+                dtnext_contract::response::invite_refresh_list_body(
+                    dtnext_contract::encode::EMPTY_DELTA,
+                ),
+            ))
         }
         Handler::InviteSend => {
             let Some(_req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
@@ -3135,8 +3185,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::InviteSwitchAccept => {
-            let Some(req) =
-                dtnext_contract::request::InvitedSettingRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::InvitedSettingRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -3154,8 +3203,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TemplateTrapSetTrapSquad => {
-            let Some(req) =
-                dtnext_contract::request::SetTemplateTrapRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::SetTemplateTrapRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -3201,11 +3249,20 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::SurveyStartSurvey => {
-            let Some(_req) = dtnext_contract::request::StartSurveyRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::StartSurveyRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
-            Ok(json_ok(b"{}".to_vec()))
+            if req.survey_id.trim().is_empty() {
+                return Ok(bad_request());
+            }
+            // 本地尚未配置问卷服务。成功回调会直接打开 url，不能以空对象伪装成功。
+            Ok(json_status(
+                StatusCode::BAD_REQUEST,
+                dtnext_contract::errors::body_with_msg(
+                    dtnext_contract::errors::RULE_BAD_REQUEST,
+                    "问卷服务暂不可用",
+                ),
+            ))
         }
         Handler::AdminCheat => {
             let Some(_req) = dtnext_contract::request::CheatRequest::parse(&body).ok() else {
@@ -3231,7 +3288,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopLowGoodList => {
-            let Some(_req) = dtnext_contract::request::GetLowGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetLowGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3247,7 +3305,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopHighGoodList => {
-            let Some(_req) = dtnext_contract::request::GetHighGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetHighGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3263,7 +3322,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopClassicGoodList => {
-            let Some(_req) = dtnext_contract::request::GetClassicGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetClassicGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3279,7 +3339,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopExtraGoodList => {
-            let Some(_req) = dtnext_contract::request::GetExtraGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetExtraGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3295,7 +3356,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopLmtgsGoodList => {
-            let Some(_req) = dtnext_contract::request::GetLMTGSGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetLMTGSGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3311,7 +3373,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopEpgsGoodList => {
-            let Some(_req) = dtnext_contract::request::GetEPGSGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetEPGSGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3327,7 +3390,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopRepGoodList => {
-            let Some(_req) = dtnext_contract::request::GetREPGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetREPGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3343,7 +3407,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopSkinGoodList => {
-            let Some(req) = dtnext_contract::request::GetSkinGoodListRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::GetSkinGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3359,7 +3424,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopCashGoodList => {
-            let Some(_req) = dtnext_contract::request::GetCashGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetCashGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3375,7 +3441,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopGpGoodList => {
-            let Some(_req) = dtnext_contract::request::GetGPGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetGPGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3391,7 +3458,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopFurniGoodList => {
-            let Some(_req) = dtnext_contract::request::GetFurniGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetFurniGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3407,7 +3475,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopSocialGoodList => {
-            let Some(_req) = dtnext_contract::request::GetSocialGoodListRequest::parse(&body).ok() else {
+            let Some(_req) = dtnext_contract::request::GetSocialGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3423,7 +3492,9 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopVoucherSkinGoodList => {
-            let Some(_req) = dtnext_contract::request::GetVoucherSkinGoodListRequest::parse(&body).ok() else {
+            let Some(_req) =
+                dtnext_contract::request::GetVoucherSkinGoodListRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3516,7 +3587,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopBuyClassicGood => {
-            let Some(req) = dtnext_contract::request::BuyClassicGoodRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::BuyClassicGoodRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3601,7 +3673,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopBuySocialGood => {
-            let Some(req) = dtnext_contract::request::BuySocialGoodRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::BuySocialGoodRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3714,19 +3787,20 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopBuyGpGoodWithTicket => {
-            let Some(req) =
-                dtnext_contract::request::BuyGpGoodWithTicketRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::BuyGpGoodWithTicketRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ShopBuyGpGoodWithTicket {
-                uid: uid_for_shard,
-                now,
-                good_id: req.good_id,
-                ticket_id: req.ticket_id,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::ShopBuyGpGoodWithTicket {
+                    uid: uid_for_shard,
+                    now,
+                    good_id: req.good_id,
+                    ticket_id: req.ticket_id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -3768,7 +3842,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ShopUseVoucherSkin => {
-            let Some(req) = dtnext_contract::request::VoucherSkinUseRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::VoucherSkinUseRequest::parse(&body).ok()
+            else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -3802,8 +3877,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisBattleStart => {
-            let Some(req) =
-                dtnext_contract::request::CrisisV1BattleStartRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::CrisisV1BattleStartRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -3966,8 +4040,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisUnlockRune => {
-            let Some(req) =
-                dtnext_contract::request::CrisisV1UnlockRuneRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::CrisisV1UnlockRuneRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -3999,8 +4072,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisV2BattleStart => {
-            let Some(req) =
-                dtnext_contract::request::CrisisV2BattleStartRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::CrisisV2BattleStartRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4072,12 +4144,14 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2ConfirmMissions {
-                uid: uid_for_shard,
-                now,
-                map_id: req.map_id,
-                missions: req.missions,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CrisisV2ConfirmMissions {
+                    uid: uid_for_shard,
+                    now,
+                    map_id: req.map_id,
+                    missions: req.missions,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -4119,8 +4193,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TenAdvancedGacha => {
-            let Some(req) =
-                dtnext_contract::request::TenAdvancedGachaRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::TenAdvancedGachaRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4138,8 +4211,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetPoolDetail => {
-            let Some(req) =
-                dtnext_contract::request::GetPoolDetailRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::GetDetailGachaRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4154,8 +4226,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ChoosePoolUp => {
-            let Some(req) = dtnext_contract::request::ChoosePoolUpRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::ChoosePoolUpRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -4171,8 +4242,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetFreeChar => {
-            let Some(req) = dtnext_contract::request::GetFreeCharRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::GetFreeCharRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -4187,25 +4257,25 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TemplateShopGetGoodList => {
-            let Some(req) =
-                dtnext_contract::request::TemplateGetGoodListRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::TemplateGetGoodListRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TemplateShopGetGoodList {
-                uid: uid_for_shard,
-                now,
-                shop_id: req.shop_id,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::TemplateShopGetGoodList {
+                    uid: uid_for_shard,
+                    now,
+                    shop_id: req.shop_id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TemplateShopBuyGood => {
-            let Some(req) =
-                dtnext_contract::request::TemplateBuyGoodRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::TemplateBuyGoodRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4229,18 +4299,18 @@ async fn handle(
                 return Ok(bad_request());
             };
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::PayGetUnconfirmedOrderIdList {
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::PayGetUnconfirmedOrderIdList {
                     uid: uid_for_shard,
                     now: clock.server_time_seconds(),
                     reply,
-                })
-                .await;
+                }
+            })
+            .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::PayCreateOrder => {
-            let Some(req) =
-                dtnext_contract::request::PayCreateOrderRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::PayCreateOrderRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4257,8 +4327,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::PayConfirmOrder => {
-            let Some(req) =
-                dtnext_contract::request::PayConfirmOrderRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::PayConfirmOrderRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4304,6 +4373,18 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let provider_uid = ["uid", "friendId"].into_iter()
+                .filter_map(|key| req.assist_friend.get(key))
+                .find_map(|value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string)
+                    .or_else(|| value.as_u64().map(|id| id.to_string())));
+            if let Some(provider) = provider_uid.as_ref() {
+                if provider == &uid { return Ok(bad_request()); }
+                if let Err(response) = social_profiles(&state, std::slice::from_ref(provider)).await {
+                    return Ok(response);
+                }
+            }
+            let provider_is_friend = provider_uid.as_ref()
+                .is_some_and(|provider| state.social().read(|social| social.has_friend(&uid, provider)));
             let assist_friend = req
                 .assist_friend
                 .get("charInstId")
@@ -4323,6 +4404,8 @@ async fn handle(
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
                 assist_friend,
+                provider_uid,
+                provider_is_friend,
                 is_replay,
                 reply,
             })
@@ -4343,6 +4426,9 @@ async fn handle(
                 reply,
             })
             .await;
+            if matches!(&out, Some(Ok(_))) && social_drain(&state, &uid, now).await.is_err() {
+                tracing::warn!(uid, "quest assist credit delivery deferred");
+            }
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CharBuildAddonBattleStart => {
@@ -4357,6 +4443,7 @@ async fn handle(
                 ShardRequest::CharBuildAddonBattleStart {
                     uid: uid_for_shard,
                     now,
+                    char_id: req.char_id,
                     stage_id: Some(req.stage_id),
                     squad: req.squad,
                     reply,
@@ -4399,21 +4486,18 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestSaveBattleReplay => {
-            let Some(req) =
-                dtnext_contract::request::SaveBattleReplayRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::SaveBattleReplayRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::QuestSaveBattleReplay {
-                    uid: uid_for_shard,
-                    now,
-                    battle_id: req.battle_id,
-                    battle_replay: req.battle_replay,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestSaveBattleReplay {
+                uid: uid_for_shard,
+                now,
+                battle_id: req.battle_id,
+                battle_replay: req.battle_replay,
+                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -4477,18 +4561,15 @@ async fn handle(
                 return Ok(bad_request());
             };
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::ArcadeBattleFinish {
-                    uid: uid_for_shard,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ArcadeBattleFinish {
+                uid: uid_for_shard,
+                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ActivityFootballBattleStart => {
-            let Some(req) =
-                dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4511,11 +4592,9 @@ async fn handle(
                 return Ok(bad_request());
             };
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::FootballBattleFinish {
-                    uid: uid_for_shard,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::FootballBattleFinish {
+                uid: uid_for_shard,
+                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -4549,13 +4628,24 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CampaignV2BattleStart => {
-            let Some(req) =
-                dtnext_contract::request::CampaignStartBattleRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::CampaignStartBattleRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let provider_uid = ["uid", "friendId"].into_iter()
+                .filter_map(|key| req.assist_friend.get(key))
+                .find_map(|value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string)
+                    .or_else(|| value.as_u64().map(|id| id.to_string())));
+            if let Some(provider) = provider_uid.as_ref() {
+                if provider == &uid { return Ok(bad_request()); }
+                if let Err(response) = social_profiles(&state, std::slice::from_ref(provider)).await {
+                    return Ok(response);
+                }
+            }
+            let provider_is_friend = provider_uid.as_ref()
+                .is_some_and(|provider| state.social().read(|social| social.has_friend(&uid, provider)));
             let assist_friend = req
                 .assist_friend
                 .get("charInstId")
@@ -4567,7 +4657,7 @@ async fn handle(
                         .filter(|text| !text.is_empty())
                         .map(str::to_string)
                 });
-            let is_replay = req.is_replay.map(|value| value != 0).unwrap_or(false);
+            let is_replay = req.is_replay.unwrap_or(false);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleStart {
                 uid: uid_for_shard,
                 now,
@@ -4575,6 +4665,8 @@ async fn handle(
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
                 assist_friend,
+                provider_uid,
+                provider_is_friend,
                 is_replay,
                 reply,
             })
@@ -4596,6 +4688,9 @@ async fn handle(
                 reply,
             })
             .await;
+            if matches!(&out, Some(Ok(_))) && social_drain(&state, &uid, now).await.is_err() {
+                tracing::warn!(uid, "campaign assist credit delivery deferred");
+            }
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TrainingGroundBattleStart => {
@@ -4606,11 +4701,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TrainingGroundBattleStart {
-                uid: uid_for_shard,
-                now,
-                stage_id: req.stage_id,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::TrainingGroundBattleStart {
+                    uid: uid_for_shard,
+                    now,
+                    stage_id: req.stage_id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -4661,8 +4758,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::VecBreakV2SetDefend => {
-            let Some(req) =
-                dtnext_contract::request::VecBreakV2SetDefendRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::VecBreakV2SetDefendRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4699,7 +4795,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::VecBreakV2DefendFinish => {
-            if dtnext_contract::request::VecBreakV2DefendFinishBattleRequest::parse(&body).is_err() {
+            if dtnext_contract::request::VecBreakV2DefendFinishBattleRequest::parse(&body).is_err()
+            {
                 return Ok(bad_request());
             }
             let now = clock.server_time_seconds();
@@ -4747,7 +4844,8 @@ async fn handle(
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
-        }        Handler::RecalRuneBattleStart => {
+        }
+        Handler::RecalRuneBattleStart => {
             let Some(req) =
                 dtnext_contract::request::RecalRuneBattleStartRequest::parse(&body).ok()
             else {
@@ -4802,8 +4900,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetVoucherDetail => {
-            let Some(req) =
-                dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::GetVoucherDetailRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4817,8 +4914,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetCharGachaVoucherDetail => {
-            let Some(req) =
-                dtnext_contract::request::VoucherCharDetailRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::VoucherCharDetailRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4832,8 +4928,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetMaterialVoucherDetail => {
-            let Some(req) =
-                dtnext_contract::request::VoucherItemDetailRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::VoucherItemDetailRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4847,8 +4942,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::VoucherGacha => {
-            let Some(req) =
-                dtnext_contract::request::VoucherGachaDetailRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::VoucherGachaDetailRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4866,8 +4960,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UseCharGachaVoucher => {
-            let Some(req) =
-                dtnext_contract::request::UseCharGachaVoucherRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::UseCharGachaVoucherRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4884,20 +4977,21 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UseMaterialVoucher => {
-            let Some(req) =
-                dtnext_contract::request::UseMaterialVoucherRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::UseMaterialVoucherRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotUseMaterialVoucher {
-                uid: uid_for_shard,
-                now,
-                item_id: req.item_id,
-                inst_id: req.inst_id,
-                count: req.count,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::DepotUseMaterialVoucher {
+                    uid: uid_for_shard,
+                    now,
+                    item_id: req.item_id,
+                    inst_id: req.inst_id,
+                    count: req.count,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -4921,8 +5015,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UseOptionVoucher => {
-            let Some(req) =
-                dtnext_contract::request::UseOptionalVoucherRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::UseOptionalVoucherRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4941,7 +5034,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerCreateGame => {
-            let Some(req) = dtnext_contract::request::ClimbTowerCreateGameRequest::parse(&body).ok()
+            let Some(req) =
+                dtnext_contract::request::ClimbTowerCreateGameRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -4958,8 +5052,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerInitGodCard => {
-            let Some(req) = dtnext_contract::request::ClimbTowerInitGodCardRequest::parse(&body)
-                .ok()
+            let Some(req) =
+                dtnext_contract::request::ClimbTowerInitGodCardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5008,8 +5102,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerBattleStart => {
-            let Some(req) = dtnext_contract::request::ClimbTowerBattleStartRequest::parse(&body)
-                .ok()
+            let Some(req) =
+                dtnext_contract::request::ClimbTowerBattleStartRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5025,8 +5119,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerBattleFinish => {
-            let Some(req) = dtnext_contract::request::ClimbTowerBattleFinishRequest::parse(&body)
-                .ok()
+            let Some(req) =
+                dtnext_contract::request::ClimbTowerBattleFinishRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5042,8 +5136,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerHalftimeRecruit => {
-            let Some(req) = dtnext_contract::request::ClimbTowerHalftimeRecruitRequest::parse(&body)
-                .ok()
+            let Some(req) =
+                dtnext_contract::request::ClimbTowerHalftimeRecruitRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5196,11 +5290,13 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignExMissionReward {
-                uid: uid_for_shard,
-                now,
-                mission_id: req.id,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::CampaignExMissionReward {
+                    uid: uid_for_shard,
+                    now,
+                    mission_id: req.id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -5248,8 +5344,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ConfirmMissionList => {
-            let Some(req) =
-                dtnext_contract::request::ConfirmMissionListRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::ConfirmMissionListRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5265,8 +5360,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::AutoConfirmMissions => {
-            let Some(req) =
-                dtnext_contract::request::AutoConfirmMissionsRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::AutoConfirmMissionsRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5282,8 +5376,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ConfirmMissionGroup => {
-            let Some(req) =
-                dtnext_contract::request::ConfirmMissionGroupRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::ConfirmMissionGroupRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5300,7 +5393,7 @@ async fn handle(
         }
         Handler::ConfirmMultiGroupMissionList => {
             let Some(req) =
-                dtnext_contract::request::ConfirmMultiGroupMissionListRequest::parse(&body).ok()
+                dtnext_contract::request::TemplateActivityConfirmMissionRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5336,6 +5429,9 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::SyncNormalGacha => {
+            if dtnext_contract::request::SyncNormalGachaRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitSync {
@@ -5347,8 +5443,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::FinishNormalGacha => {
-            let Some(req) =
-                dtnext_contract::request::FinishNormalGachaRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::FinishNormalGachaRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5364,17 +5459,14 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::NormalGacha => {
-            let Some(req) = dtnext_contract::request::NormalGachaRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::NormalGachaRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
-            let (Some(slot_id), Some(tag_list), Some(duration)) =
-                (req.slot_id, req.tag_list, req.duration)
-            else {
-                return Ok(json_ok(dtnext_contract::response::normal_gacha_body(
-                    dtnext_contract::encode::EMPTY_DELTA,
-                )));
-            };
+            // 特殊招募池不属于普通标签；尚无活动规则时明确拒绝而非忽略。
+            if !matches!(req.special_tag_id.unwrap_or(0), -1 | 0) {
+                return Ok(bad_request());
+            }
+            let (slot_id, tag_list, duration) = (req.slot_id, req.tag_list, req.duration);
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitNormal {
@@ -5389,11 +5481,13 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BoostNormalGacha => {
-            let Some(req) =
-                dtnext_contract::request::BoostNormalGachaRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::BoostNormalGachaRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
+            if req.buy.unwrap_or(0) != 0 {
+                return Ok(bad_request());
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitBoost {
@@ -5406,8 +5500,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CancelNormalGacha => {
-            let Some(req) =
-                dtnext_contract::request::CancelNormalGachaRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::CancelNormalGachaRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5416,15 +5509,14 @@ async fn handle(
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::RecruitCancel {
                 uid: uid_for_shard,
                 now,
-                slot_id: req.slot_id.unwrap_or_default(),
+                slot_id: req.slot_id,
                 reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BuyRecruitSlot => {
-            let Some(req) =
-                dtnext_contract::request::BuyRecruitSlotRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::BuyRecruitSlotRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -5477,68 +5569,42 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Rlv2ChooseInitialRecruitSet => {
-            let Some(req) =
-                dtnext_contract::request::RoguelikeSelectInitialRecruitSetRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ChooseInitialRecruitSet {
-                    uid: uid_for_shard,
-                    now,
-                    select: req.select,
-                    reply,
-                })
-                .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
         Handler::Rlv2ChooseInitialExploreTool => {
             let Some(req) =
-                dtnext_contract::request::RoguelikeSelectInitialExploreToolRequest::parse(&body).ok()
+                dtnext_contract::request::RoguelikeSelectInitialExploreToolRequest::parse(&body)
+                    .ok()
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out =
-                send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ChooseInitialExploreTool {
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::Rlv2ChooseInitialExploreTool {
                     uid: uid_for_shard,
                     now,
                     select: req.select,
                     reply,
-                })
-                .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2SetPinned => {
-            let Some(req) = dtnext_contract::request::RoguelikePinTopicRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2SetPinned {
-                uid: uid_for_shard,
-                now,
-                id: req.id,
-                reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Rlv2NodeMissionGiveUp => {
-            if dtnext_contract::request::RoguelikeGiveUpNodeMissionRequest::parse(&body).is_err() {
+        Handler::Rlv2ChooseInitialRecruitSet => {
+            let Some(req) =
+                dtnext_contract::request::RoguelikeSelectInitialRecruitSetRequest::parse(&body)
+                    .ok()
+            else {
                 return Ok(bad_request());
-            }
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2NodeMissionGiveUp {
-                uid: uid_for_shard,
-                now,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::Rlv2ChooseInitialRecruitSet {
+                    uid: uid_for_shard,
+                    now,
+                    select: req.select,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -5585,6 +5651,36 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2ReadEndingChange => {
+            if dtnext_contract::request::RoguelikeReadEndingChangeRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ReadEndingChange {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2SetPinned => {
+            let Ok(request) = dtnext_contract::request::RoguelikePinTopicRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2SetPinned {
+                uid: uid_for_shard,
+                now,
+                id: request.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2MoveAndBattleStart => {
             let Ok(request) = dtnext_contract::request::RoguelikeStartBattleRequest::parse(&body)
             else {
@@ -5593,20 +5689,17 @@ async fn handle(
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let to = request.to;
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::Rlv2MoveAndBattleStart {
-                    uid: uid_for_shard,
-                    now,
-                    to,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2MoveAndBattleStart {
+                uid: uid_for_shard,
+                now,
+                to,
+                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::Rlv2MoveTo => {
-            let Ok(request) = dtnext_contract::request::RoguelikeMoveToRequest::parse(&body)
-            else {
+            let Ok(request) = dtnext_contract::request::RoguelikeMoveToRequest::parse(&body) else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
@@ -5646,18 +5739,19 @@ async fn handle(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ActiveRecruitTicket {
-                uid: uid_for_shard,
-                now,
-                id: request.id,
-                reply,
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::Rlv2ActiveRecruitTicket {
+                    uid: uid_for_shard,
+                    now,
+                    id: request.id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::Rlv2RecruitChar => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeRecruitCharRequest::parse(&body)
+            let Ok(request) = dtnext_contract::request::RoguelikeRecruitCharRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
@@ -5691,8 +5785,7 @@ async fn handle(
         }
 
         Handler::Rlv2DiceChoice => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeDiceChoiceRequest::parse(&body)
+            let Ok(request) = dtnext_contract::request::RoguelikeDiceChoiceRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
@@ -5723,69 +5816,37 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Rlv2BattleFinish => {
-            let Ok(request) = dtnext_contract::request::RoguelikeFinishBattleRequest::parse(&body)
+        Handler::Rlv2ShopAction => {
+            let Ok(request) = dtnext_contract::request::RoguelikeShopActionRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let data = request.data;
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2BattleFinish {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ShopAction {
                 uid: uid_for_shard,
                 now,
-                data,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2ChooseBattleReward => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeSelectRewardRequest::parse(&body)
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::Rlv2ChooseBattleReward {
-                    uid: uid_for_shard,
-                    now,
-                    index: request.index,
-                    sub: request.sub,
-                    reply,
-                }
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2FinishBattleReward => {
-            if dtnext_contract::request::RoguelikeFinishRewardRequest::parse(&body).is_err() {
-                return Ok(bad_request());
-            }
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2FinishBattleReward {
-                uid: uid_for_shard,
-                now,
+                buy: request.buy.unwrap_or_default(),
+                recycle: request.recycle.unwrap_or_default(),
+                leave: request.leave.unwrap_or(0) != 0,
                 reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::Rlv2BuyGoods => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeShopBuyGoodsRequest::parse(&body)
+            let Ok(request) = dtnext_contract::request::RoguelikeShopBuyGoodsRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2BuyGoods {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ShopAction {
                 uid: uid_for_shard,
                 now,
-                select: request.select,
+                buy: request.select,
+                recycle: Vec::new(),
+                leave: request.leave.unwrap_or(0) != 0,
                 reply,
             })
             .await;
@@ -5794,27 +5855,12 @@ async fn handle(
         Handler::Rlv2LeaveShop => {
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2LeaveShop {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ShopAction {
                 uid: uid_for_shard,
                 now,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2BattlePassGetReward => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeBattlePassGetRewardRequest::parse(&body)
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2BattlePassGetReward {
-                uid: uid_for_shard,
-                now,
-                theme: request.theme,
-                rewards: request.rewards,
+                buy: Vec::new(),
+                recycle: Vec::new(),
+                leave: true,
                 reply,
             })
             .await;
@@ -5831,26 +5877,11 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Rlv2ShopAction => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeShopActionRequest::parse(&body)
+        Handler::Rlv2ShopBattleStart => {
+            let Ok(_request) = dtnext_contract::request::RoguelikeShopBattleRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ShopAction {
-                uid: uid_for_shard,
-                now,
-                buy: request.buy.unwrap_or_default(),
-                recycle: request.recycle.unwrap_or_default(),
-                leave: request.leave.unwrap_or(0),
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2ShopBattleStart => {
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ShopBattleStart {
@@ -5873,8 +5904,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::Rlv2BankWithdraw => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeBankWithdrawRequest::parse(&body)
+            let Ok(request) = dtnext_contract::request::RoguelikeBankWithdrawRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
@@ -5892,40 +5922,8 @@ async fn handle(
         Handler::Rlv2ConfirmTraderReturn => {
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ConfirmTraderReturn {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2ExpeditionChoice => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeExpeditionChoiceRequest::parse(&body)
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ExpeditionChoice {
-                uid: uid_for_shard,
-                now,
-                choice: request.choice.unwrap_or_default(),
-                leave: request.leave.unwrap_or(0) != 0,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2ConfirmExpeditionReturn => {
-            if dtnext_contract::request::RoguelikeExpeditionReturnRequest::parse(&body).is_err() {
-                return Ok(bad_request());
-            }
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::Rlv2ConfirmExpeditionReturn {
+                ShardRequest::Rlv2ConfirmTraderReturn {
                     uid: uid_for_shard,
                     now,
                     reply,
@@ -5934,98 +5932,88 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Rlv2ReadEndingChange => {
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ReadEndingChange {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2NodeMissionCloseTip => {
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2NodeMissionCloseTip {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2NodeMissionConfirm => {
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2NodeMissionConfirm {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2GetTicketAssistList => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeGetTicketAssistListRequest::parse(&body)
+        Handler::Rlv2ConfirmZoneReward => {
+            let Ok(request) = dtnext_contract::request::RoguelikeZoneRewardRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2GetTicketAssistList {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ConfirmZoneReward {
                 uid: uid_for_shard,
                 now,
-                ticket_index: request.ticket_index,
-                profession: request.profession,
+                item_type: request.item_type,
                 reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Rlv2RecruitAssistChar => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeRecruitAssistCharRequest::parse(&body)
+        Handler::Rlv2RerollNode => {
+            let Ok(request) = dtnext_contract::request::RoguelikeRollNodeRequest::parse(&body)
             else {
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2RecruitAssistChar {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2RerollNode {
                 uid: uid_for_shard,
                 now,
-                ticket_index: request.ticket_index,
-                profession: request.profession,
-                assist_uid: request.assist_uid,
-                assist_char_id: request.assist_char_id,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Rlv2UseTotem => {
-            let Ok(request) =
-                dtnext_contract::request::RoguelikeUseTotemRequest::parse(&body)
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2UseTotem {
-                uid: uid_for_shard,
-                now,
-                totem_index: request.totem_index,
                 node_index: request.node_index,
                 reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::Rlv2BattleFinish => {
+            let Ok(request) = dtnext_contract::request::RoguelikeFinishBattleRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let data = request.data;
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2BattleFinish {
+                uid: uid_for_shard,
+                now,
+                data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2ChooseBattleReward => {
+            let Ok(request) = dtnext_contract::request::RoguelikeSelectRewardRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2ChooseBattleReward {
+                uid: uid_for_shard,
+                now,
+                index: request.index,
+                sub: request.sub,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Rlv2FinishBattleReward => {
+            if dtnext_contract::request::RoguelikeFinishRewardRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Rlv2FinishBattleReward {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::RefreshTags => {
-            let Some(req) =
-                dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::RefreshTagsGachaRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -6058,8 +6046,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::RetroTrailReward => {
-            let Some(req) =
-                dtnext_contract::request::RetroTrailRewardRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::RetroTrailRewardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -6076,19 +6063,16 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::RetroPassReward => {
-            let Some(_req) =
-                dtnext_contract::request::RetroGetPassRewardRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::RetroGetPassRewardRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
-            // 官方内容包没有 retroData.rewards 数据源：恒回空 items（规则层同为占位）。
-            Ok(json_status(
-                StatusCode::OK,
-                dtnext_contract::response::retro_pass_reward_body(
-                    b"[]",
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::RetroPassReward {
+                uid: uid_for_shard, now, retro_id: req.retro_id, activity_id: req.activity_id, reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::CharBuildGetSpCharMissionReward => {
             let Some(req) =
@@ -6109,7 +6093,8 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CharBuildAddonStoryUnlock => {
-            let Some(req) = dtnext_contract::request::AddonStoryUnlockRequest::parse(&body).ok()
+            let Some(req) =
+                dtnext_contract::request::HandBookUnlockStoryCharBuildRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -6145,8 +6130,10 @@ async fn handle(
         }
         Handler::CharBuildCompleteUpgradeSpecialization => {
             let Some(_req) =
-                dtnext_contract::request::CharBuildCompleteUpgradeSpecializationRequest::parse(&body)
-                    .ok()
+                dtnext_contract::request::CharBuildCompleteUpgradeSpecializationRequest::parse(
+                    &body,
+                )
+                .ok()
             else {
                 return Ok(bad_request());
             };
@@ -6219,10 +6206,7 @@ fn april_fool_args(family: &str, action: &str, body: &[u8]) -> Option<serde_json
 }
 
 /// 从契约表解析 (method, path) → endpoint；只返回已实现端点。
-fn contract_endpoint(
-    method: &Method,
-    path: &str,
-) -> Option<&'static dtnext_contract::Endpoint> {
+fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_contract::Endpoint> {
     let contract_method = match *method {
         Method::GET => dtnext_contract::Method::Get,
         Method::POST => dtnext_contract::Method::Post,
@@ -6266,42 +6250,32 @@ where
     rx.await.ok()
 }
 
-/// 按顺序取一批账号的好友名片 JSON（分片只读；陌生 uid 不物化）。
-///
-/// 任一账号取不到（分片不可用/内容包缺失）就整体失败，避免返回半截好友列表。
-async fn social_profiles(state: &ServerState, uids: &[String]) -> Option<Vec<Vec<u8>>> {
-    let mut profiles = Vec::with_capacity(uids.len());
-    for uid in uids {
-        let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
-            uid: uid.clone(),
-            require_existing: false,
-            reply,
-        })
-        .await?;
-        profiles.push(out.ok()?.bytes.to_vec());
+/// 合并所有分片的真实账号索引，包含尚未快照及离线的玩家。
+async fn social_player_ids(state: &ServerState) -> Result<Vec<String>, Response<Full<Bytes>>> {
+    let mut ids = std::collections::BTreeSet::new();
+    for index in 0..state.shard_count() {
+        let handle = state.shard_handle_at(index).ok_or_else(service_unavailable)?;
+        let (reply, receiver) = tokio::sync::oneshot::channel();
+        handle.send(ShardRequest::SocialPlayerIds { reply })
+            .map_err(|_| service_unavailable())?;
+        let out = receiver.await.map_err(|_| service_unavailable())?;
+        let bytes = match out {
+            Ok(out) => out.bytes,
+            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
+        };
+        let shard_ids: Vec<String> = serde_json::from_slice(&bytes)
+            .map_err(|_| service_unavailable())?;
+        ids.extend(shard_ids);
     }
-    Some(profiles)
+    Ok(ids.into_iter().collect())
 }
 
-async fn social_profiles_checked(
+/// 按请求顺序读取真实账号资料；任一失败则完整保留错误，不返回半截列表。
+async fn social_profiles(
     state: &ServerState,
     uids: &[String],
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    let mut profiles = Vec::with_capacity(uids.len());
-    for uid in uids {
-        let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
-            uid: uid.clone(),
-            require_existing: true,
-            reply,
-        })
-        .await
-        .ok_or_else(service_unavailable)?;
-        match out {
-            Ok(reply) => profiles.push(reply.bytes.to_vec()),
-            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
-        }
-    }
-    Ok(profiles)
+    social_profiles_with(state, uids, None, &[]).await
 }
 
 async fn social_read(
@@ -6362,6 +6336,25 @@ async fn social_drain(
     }
     Ok(())
 }
+async fn social_reconcile(state: &ServerState, uid: &str, now: i64) {
+    let has_request = state.social().read(|s| !s.requests(uid).is_empty());
+    if social_command(
+        state,
+        uid,
+        now,
+        "flag",
+        serde_json::json!({"hasRequest":has_request}),
+        false,
+    )
+    .await
+    .is_err()
+    {
+        tracing::warn!(uid, "social flag reconciliation deferred");
+    }
+    if social_drain(state, uid, now).await.is_err() {
+        tracing::warn!(uid, "social outbox delivery deferred");
+    }
+}
 fn social_command_delta(value: &serde_json::Value) -> Vec<u8> {
     let delta = value
         .get("delta")
@@ -6396,10 +6389,52 @@ async fn building_visitor_profiles(
     visitors: &[(String, i64)],
 ) -> Result<Vec<(serde_json::Value, i64)>, Response<Full<Bytes>>> {
     let ids: Vec<String> = visitors.iter().map(|(uid, _)| uid.clone()).collect();
-    let profiles = social_profiles_checked(state, &ids).await?;
+    let profiles = social_profiles(state, &ids).await?;
     profiles.into_iter().zip(visitors).map(|(profile, (_, ts))| {
         serde_json::from_slice(&profile).map(|profile| (profile, *ts)).map_err(|_| service_unavailable())
     }).collect()
+}
+
+async fn social_profiles_for(
+    state: &ServerState,
+    viewer: &str,
+    now: i64,
+    uids: &[String],
+    sort_keys: &[String],
+) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+    let snapshot = social_read(state, viewer, now).await?;
+    let context = serde_json::from_value(
+        snapshot
+            .get("context")
+            .cloned()
+            .ok_or_else(service_unavailable)?,
+    )
+    .map_err(|_| service_unavailable())?;
+    social_profiles_with(state, uids, Some(context), sort_keys).await
+}
+async fn social_profiles_with(
+    state: &ServerState,
+    uids: &[String],
+    context: Option<dtnext_shard::SocialProfileContext>,
+    sort_keys: &[String],
+) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+    let mut profiles = Vec::with_capacity(uids.len());
+    for uid in uids {
+        let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
+            uid: uid.clone(),
+            require_existing: true,
+            context: context.clone(),
+            sort_keys: sort_keys.to_vec(),
+            reply,
+        })
+        .await
+        .ok_or_else(service_unavailable)?;
+        match out {
+            Ok(reply) => profiles.push(reply.bytes.to_vec()),
+            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
+        }
+    }
+    Ok(profiles)
 }
 
 /// 把一堆已经是合法 JSON 的片段按原样拼成数组（好友名片）。
@@ -6470,15 +6505,12 @@ fn social_friend_ids(state: &ServerState, uid: &str) -> Vec<String> {
 }
 
 /// 好友名片 JSON 列表（按好友图顺序；解析失败的条目跳过）。
-async fn social_friend_profiles(
-    state: &ServerState,
-    uid: &str,
-) -> Vec<serde_json::Value> {
+async fn social_friend_profiles(state: &ServerState, uid: &str) -> Vec<serde_json::Value> {
     let ids = social_friend_ids(state, uid);
     if ids.is_empty() {
         return Vec::new();
     }
-    let Some(raw) = social_profiles(state, &ids).await else {
+    let Ok(raw) = social_profiles(state, &ids).await else {
         return Vec::new();
     };
     raw.into_iter()
@@ -6488,20 +6520,43 @@ async fn social_friend_profiles(
 
 /// 名片字段（缺字段 → 协议默认值）。
 fn profile_text(profile: &serde_json::Value, key: &str) -> String {
-    profile.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string()
+    profile
+        .get(key)
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn profile_i64(profile: &serde_json::Value, key: &str) -> i64 {
-    profile.get(key).and_then(|value| value.as_i64()).unwrap_or(0)
+    profile
+        .get(key)
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0)
 }
 /// 从名片里按客户端排序键裁剪字段（uid 必带；不存在的键静默跳过，与参考实现 pickLoose 一致）。
 fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Value {
     let mut out = serde_json::Map::new();
     out.insert(
         "uid".to_string(),
-        profile.get("uid").cloned().unwrap_or(serde_json::Value::Null),
+        profile
+            .get("uid")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
     );
     for key in keys {
+        if key.starts_with("activity.") {
+            let parts:Vec<_>=key.split('.').collect();
+            if parts.len()==3 {
+                if let Some(value)=profile.get("activity").and_then(|v|v.get(parts[1])).and_then(|v|v.get(parts[2])) {
+                    let activity=out.entry("activity".to_string()).or_insert_with(||serde_json::json!({}));
+                    if let Some(object)=activity.as_object_mut(){
+                        let family=object.entry(parts[1].to_string()).or_insert_with(||serde_json::json!({}));
+                        if let Some(object)=family.as_object_mut(){object.insert(parts[2].to_string(),value.clone());}
+                    }
+                }
+            }
+            continue;
+        }
         if let Some(value) = profile.get(key) {
             out.insert(key.clone(), value.clone());
         }
@@ -6532,7 +6587,7 @@ fn recent_visitor_entry(profile: &serde_json::Value, ts: i64) -> serde_json::Val
     })
 }
 
-/// getInfoShareReward 的 VisitorInfo 条目（avatar 用助战干员形态，alias 恒 null）。
+/// getInfoShareReward 的 VisitorInfo 条目；头像与秘书沿用真实名片，时间来自访问事实。
 fn info_share_visitor_entry(profile: &serde_json::Value, ts: i64) -> serde_json::Value {
     let secretary = profile_text(profile, "secretary");
     serde_json::json!({
@@ -6561,96 +6616,143 @@ fn service_unavailable() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::SHARD_UNAVAILABLE)
 }
 
-/// SDK 会话端点（第七十六切片）的响应装配辅助。
-///
-/// 本仓只有固定账号（single）或 token 即 uid（dev）两种鉴权模式，没有账号库/密码库，
-/// 因此这些端点只回参考实现同形的 JSON：/user/auth 回固定账号身份、/user/login 与
-/// /account/login 同语义（复用 login_body）、短信/注册/改密/换绑是宽松空操作。
-fn user_auth_body(state: &ServerState, token: &str) -> Vec<u8> {
-    let uid = state.sdk_uid(token);
-    format!(
-        r#"{{"uid":"{}","isMinor":false,"isAuthenticate":true,"isGuest":false,"needAuthenticate":false,"isLatestUserAgreement":true}}"#,
-        uid
+/// `/user` 的 SDK 兼容域；与带 secret header 的玩家业务端点分开处理。
+fn is_user_sdk_handler(handler: Handler) -> bool {
+    matches!(
+        handler,
+        Handler::UserAuth
+            | Handler::UserLogin
+            | Handler::UserAuthenticateIdentity
+            | Handler::UserCheckIdCard
+            | Handler::UserUpdateAgreement
+            | Handler::UserSendSmsCode
+            | Handler::UserLoginBySmsCode
+            | Handler::UserChangePassword
+            | Handler::UserChangePhone
+            | Handler::UserChangePhoneCheck
+            | Handler::UserRegister
+            | Handler::UserGuestLogin
     )
-    .into_bytes()
 }
 
-/// HGSDK 游客登录响应（客户端 HGSDK.UserGuestLoginResponse）。
-///
-/// 本仓是固定账号（single）或 token 即 uid（dev）的单例服务，没有游客账号池；
-/// 游客登录映射到同一个固定账号，返回正式会话 token（= secret），客户端随后用
-/// /user/auth 校验该 token 会得到同一 uid，登录链可以完整走通。
-fn user_guest_login_body(state: &ServerState, now: i64) -> Vec<u8> {
-    format!(
-        r#"{{"result":0,"message":"","uid":"{}","role":1,"token":"{}","issueAt":{},"expiresIn":{},"isLatestUserAgreement":true,"captchaTips":""}}"#,
-        state.uid, state.secret, now, now + 2_592_000
-    )
-    .into_bytes()
-}
+/// PC 2.7.91 `HGSDK.ResultCode.UNKNOWN`。SDK 整数结果不使用游戏业务的 ExaminResultType。
+const USER_SDK_UNSUPPORTED: i64 = 65_535;
+const USER_SDK_UNSUPPORTED_MESSAGE: &str =
+    "本地开发服务不提供官方账号注册、短信、实名、改密、改绑或官方协议确认";
 
-/// HGSDK 账号密码登录响应（客户端 HGSDK.LoginResponse）。
-///
-/// 本仓没有账号库：非空账号+密码一律视为固定账号登录成功；空账号/空密码按参考实现
-/// 的 result 4（账号不存在）/1（密码错误）返回。issuedAt/expiresIn 在客户端是 DateTime，
-/// 参考实现也省略这两个字段（缺省值不会让反序列化报错），这里同样省略。
-fn user_sdk_login_body(state: &ServerState, account: &str, password: &str, now: i64) -> Vec<u8> {
-    let _ = now;
-    if account.trim().is_empty() {
-        return br#"{"result":4}"#.to_vec();
+/// SDK 的旧契约曾为 lenient，不能用解析失败后的默认对象继续登录。
+/// 请求 captcha 在 PC 2.7.91 是 string，响应 captcha 才是 JObject。
+fn user_sdk_request(
+    handler: Handler,
+    bytes: &[u8],
+) -> Result<dtnext_contract::Body, dtnext_contract::BodyError> {
+    let body = dtnext_contract::Body::parse(bytes, dtnext_contract::BodyMode::StrictObject)?;
+    let fields: &[&'static str] = match handler {
+        Handler::UserAuth | Handler::UserUpdateAgreement | Handler::UserChangePhoneCheck => &["token"],
+        Handler::UserLogin => &["account", "password", "deviceId", "platform", "captcha"],
+        Handler::UserAuthenticateIdentity => &["token", "name", "idCardNum", "captcha"],
+        Handler::UserCheckIdCard => &["token", "idCardNum"],
+        Handler::UserSendSmsCode => &["account", "captcha"],
+        Handler::UserLoginBySmsCode => &["account", "smsCode", "deviceId", "platform", "captcha"],
+        Handler::UserChangePassword => &["token", "newPassword", "phoneCode"],
+        Handler::UserChangePhone => &["token", "phoneCode", "newPhone", "newPhoneCode"],
+        Handler::UserRegister => &[
+            "account", "password", "smsCode", "deviceId", "platform", "captcha",
+        ],
+        Handler::UserGuestLogin => &["deviceId", "captcha"],
+        _ => return Err(dtnext_contract::BodyError::Malformed),
+    };
+    for &field in fields {
+        body.string(&[field])?;
     }
-    if password.is_empty() {
-        return br#"{"result":1}"#.to_vec();
+    if handler == Handler::UserSendSmsCode {
+        body.i64(&["type"])?;
     }
-    format!(
-        r#"{{"result":0,"uid":"{}","role":1,"token":"{}","isAuthenticate":true,"isMinor":false,"needAuthenticate":false,"isLatestUserAgreement":true}}"#,
-        state.uid, state.secret
-    )
-    .into_bytes()
+    Ok(body)
 }
 
-fn user_sms_login_body(state: &ServerState, account: &str, now: i64) -> Vec<u8> {
-    if account.trim().is_empty() {
-        return br#"{"result":1}"#.to_vec();
+/// 只提供配置账号的本地会话。没有账号库或外部服务，不能声称任何官方操作成功。
+/// `/account/login` 的 single/dev 游戏接入语义不在这里改动。
+fn user_sdk_response(
+    handler: Handler,
+    bytes: &[u8],
+    state: &ServerState,
+    now: i64,
+) -> Response<Full<Bytes>> {
+    let Ok(body) = user_sdk_request(handler, bytes) else {
+        return bad_request();
+    };
+    match handler {
+        Handler::UserAuth => {
+            let Ok(Some(token)) = body.string(&["token"]) else {
+                return unauthorized();
+            };
+            // sdk_uid 的旧兼容回退会把任意 token 当固定账号，不能用来验证会话。
+            if state.authenticate(Some(&state.uid), Some(&token)).is_none() {
+                return unauthorized();
+            }
+            json_ok(
+                serde_json::json!({
+                    "uid": state.uid, "isAuthenticate": false, "isMinor": false,
+                    "isGuest": true, "needAuthenticate": false,
+                    "isLatestUserAgreement": false, "localOnly": true,
+                })
+                .to_string()
+                .into_bytes(),
+            )
+        }
+        Handler::UserLogin => {
+            let account = body.string(&["account"]).ok().flatten().unwrap_or_default();
+            let password = body.string(&["password"]).ok().flatten().unwrap_or_default();
+            if account != state.uid {
+                return json_ok(br#"{"result":4}"#.to_vec());
+            }
+            if state.authenticate(Some(&account), Some(&password)).is_none() {
+                return json_ok(br#"{"result":1}"#.to_vec());
+            }
+            // LoginResponse 的 issuedAt/expiresIn 是 DateTime；保持缺省，不写入整数秒。
+            json_ok(
+                serde_json::json!({
+                    "result": 0, "uid": state.uid, "role": 1, "token": state.secret,
+                    "isAuthenticate": false, "isMinor": false, "needAuthenticate": false,
+                    "isLatestUserAgreement": false, "localOnly": true,
+                })
+                .to_string()
+                .into_bytes(),
+            )
+        }
+        Handler::UserGuestLogin => json_ok(
+            serde_json::json!({
+                "result": 0, "message": "仅本地开发会话", "uid": state.uid,
+                "role": 1, "token": state.secret, "issueAt": now,
+                "expiresIn": now.saturating_add(2_592_000),
+                "isLatestUserAgreement": false, "captchaTips": "", "localOnly": true,
+            })
+            .to_string()
+            .into_bytes(),
+        ),
+        _ => json_ok(user_sdk_unsupported_body(handler)),
     }
-    format!(
-        r#"{{"result":0,"uid":"{}","role":1,"token":"{}","isAuthenticate":true,"isMinor":false,"needAuthenticate":false,"issuedAt":{},"expiresIn":{},"isLatestUserAgreement":true}}"#,
-        state.uid, state.secret, now, now + 2_592_000
-    )
-    .into_bytes()
 }
 
-fn user_register_body(state: &ServerState, now: i64) -> Vec<u8> {
-    format!(
-        r#"{{"result":0,"uid":"{}","role":1,"token":"{}","issuedAt":{},"expiresIn":{},"errMsg":"","isAuthenticate":false,"isMinor":false,"needAuthenticate":true,"isLatestUserAgreement":true}}"#,
-        state.uid, state.secret, now, now + 2_592_000
-    )
-    .into_bytes()
-}
-
-fn user_change_token_body(state: &ServerState) -> Vec<u8> {
-    format!(r#"{{"result":0,"token":"{}","errMsg":""}}"#, state.secret).into_bytes()
-}
-
-/// 与参考实现一致的口令格式：8-16 位，至少一个字母与一个数字，仅字母数字与 !@#$%^&*。
-fn user_password_ok(password: &str) -> bool {
-    let bytes = password.as_bytes();
-    if bytes.len() < 8 || bytes.len() > 16 {
-        return false;
-    }
-    let has_alpha = bytes.iter().any(|b| b.is_ascii_alphabetic());
-    let has_digit = bytes.iter().any(|b| b.is_ascii_digit());
-    let allowed = bytes
-        .iter()
-        .all(|b| {
-            b.is_ascii_alphanumeric()
-                || matches!(*b, b'!' | b'@' | b'#' | b'$' | b'%' | b'^' | b'&' | b'*')
-        });
-    has_alpha && has_digit && allowed
-}
-
-/// 手机号宽松校验：纯数字且至少 6 位（参考实现 /^\d{6,}$/）。
-fn user_phone_ok(phone: &str) -> bool {
-    phone.len() >= 6 && phone.bytes().all(|b| b.is_ascii_digit())
+fn user_sdk_unsupported_body(handler: Handler) -> Vec<u8> {
+    // 只写各客户端响应类实际声明的说明字段；拒绝响应不返回 uid/token 或认证成功标志。
+    let value = match handler {
+        Handler::UserAuthenticateIdentity | Handler::UserCheckIdCard => serde_json::json!({
+            "result": USER_SDK_UNSUPPORTED, "message": USER_SDK_UNSUPPORTED_MESSAGE,
+        }),
+        Handler::UserSendSmsCode => serde_json::json!({
+            "result": USER_SDK_UNSUPPORTED, "code": "LOCAL_SERVICE_UNSUPPORTED",
+        }),
+        Handler::UserRegister
+        | Handler::UserChangePassword
+        | Handler::UserChangePhone
+        | Handler::UserChangePhoneCheck => serde_json::json!({
+            "result": USER_SDK_UNSUPPORTED, "errMsg": USER_SDK_UNSUPPORTED_MESSAGE,
+        }),
+        _ => serde_json::json!({"result": USER_SDK_UNSUPPORTED}),
+    };
+    value.to_string().into_bytes()
 }
 
 fn unauthorized() -> Response<Full<Bytes>> {
@@ -6668,13 +6770,12 @@ fn parse_exp_mats(value: &serde_json::Value) -> Option<Vec<(String, i64)>> {
         let id = item.get("id").and_then(serde_json::Value::as_str)?;
         let count = item
             .get("count")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
+            .and_then(serde_json::Value::as_i64)?;
         if count <= 0 {
-            continue;
+            return None;
         }
         match out.iter_mut().find(|(existing, _)| existing == id) {
-            Some((_, total)) => *total += count,
+            Some((_, total)) => *total = total.checked_add(count)?,
             None => out.push((id.to_string(), count)),
         }
     }
@@ -6699,12 +6800,22 @@ fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>
 }
 
 /// 邮件请求里的 type 字段（枚举名或序号；null / 缺省视为不限制类型）。
-fn mail_type_text(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::String(text) if !text.is_empty() => Some(text.clone()),
-        serde_json::Value::Number(num) => Some(num.to_string()),
-        _ => None,
+fn mail_type_text(value: &serde_json::Value) -> Result<Option<String>, ()> {
+    if value.is_null() {
+        return Ok(None);
     }
+    let text = match value {
+        serde_json::Value::String(text) => text.trim().to_owned(),
+        serde_json::Value::Number(num) => num.as_i64().ok_or(())?.to_string(),
+        _ => return Err(()),
+    };
+    let name = match text.as_str() {
+        "0" | "FROM_PERSON" => "FROM_PERSON",
+        "1" | "FROM_SYSTEM" => "FROM_SYSTEM",
+        "2" | "SURVEY" => "SURVEY",
+        _ => return Err(()),
+    };
+    Ok(Some(name.to_owned()))
 }
 
 /// 危机合约战斗请求里的「是否使用助战」（`assistFriend` 非 null / 非空串）。
@@ -6725,9 +6836,10 @@ fn battle_assist_used(body: &[u8]) -> bool {
 
 /// 指定状态码的按需 gzip JSON 响应。
 fn json_encoded_status(status: StatusCode, body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
-    let mut builder = Response::builder()
-        .status(status)
-        .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8");
+    let mut builder = Response::builder().status(status).header(
+        hyper::header::CONTENT_TYPE,
+        "application/json; charset=utf-8",
+    );
     if gzip {
         builder = builder.header(hyper::header::CONTENT_ENCODING, "gzip");
     }
@@ -6742,13 +6854,15 @@ async fn read_body(req: Request<Incoming>) -> Bytes {
 }
 
 /// Appstore 支付三端点（客户端不走，参考实现同样回固定体）。
-const PAY_APPSTORE_STUB: &[u8] =
-    br#"{"result":0,"playerDataDelta":{"modified":{},"deleted":{}}}"#;
+const PAY_APPSTORE_STUB: &[u8] = br#"{"result":0,"playerDataDelta":{"modified":{},"deleted":{}}}"#;
 
 fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(StatusCode::OK)
-        .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(
+            hyper::header::CONTENT_TYPE,
+            "application/json; charset=utf-8",
+        )
         .body(Full::new(Bytes::from(body)))
         .expect("valid response")
 }
@@ -6756,7 +6870,10 @@ fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
 fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)
-        .header(hyper::header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(
+            hyper::header::CONTENT_TYPE,
+            "application/json; charset=utf-8",
+        )
         .body(Full::new(Bytes::from(body)))
         .expect("valid response")
 }

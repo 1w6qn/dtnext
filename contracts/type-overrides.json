@@ -3,6 +3,136 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/user/auth",
+      "request": "AuthRequest",
+      "response": "AuthResponse",
+      "request_fields": [
+        {
+          "name": "token",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "uid",
+          "ty": "string"
+        },
+        {
+          "name": "isAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "isMinor",
+          "ty": "bool"
+        },
+        {
+          "name": "needAuthenticate",
+          "ty": "bool"
+        },
+        {
+          "name": "isLatestUserAgreement",
+          "ty": "bool"
+        }
+      ],
+      "evidence": "PC 2.7.91 HGSDK.AuthRequest/AuthResponse（Arknights_timer/game_data/reference/pc_x64/dump.cs:8460–8560）。HGSDK SDK 鉴权无 PlayerDeltaResponse、AuthResponse 没有 result；旧映射误选 Torappu 同名空类。"
+    },
+    {
+      "path": "/depot/getVoucherDetail",
+      "request": "GetVoucherDetailRequest",
+      "response": "GetVoucherDetailResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:302 定义 GET_VOUCHER_DETAIL；Torappu/GetVoucherDetailRequest.cs:6-14 为 instId:string/itemId:string，GetVoucherDetailResponse.cs:7-35 无基类，字段 voucherType/pickNum/voucherBgDec/extraDataDic/itemList/validTimeInfo/voucherDescDetail，属于 plain。历史官服 reference/tmp/depot_getVoucherDetail_req_1422.json 与 res_1421.json 证实 MATERIAL_VOUCHER 详情无 delta。显式映射防止与 Char/Item 随机凭证详情混淆。"
+    },
+    {
+      "path": "/depot/voucherGacha",
+      "request": "VoucherGachaDetailRequest",
+      "response": "VoucherGachaDetailResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:305 定义 VOUCHER_GACHA；Torappu/VoucherGachaDetailRequest.cs:6-18 为 instId:string/itemId:string/charId:string，VoucherGachaDetailResponse.cs:7-11 继承 PlayerDeltaResponse，自有 items:List<ItemGet>。原生类名比路径多 Detail，不能误配 useCharGachaVoucher 的 charGet 响应。"
+    },
+    {
+      "path": "/depot/getCharGachaVoucherDetail",
+      "request": "VoucherCharDetailRequest",
+      "response": "VoucherCharDetailResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:308 定义 CHAR_GACHA_VOUCHER_DETAIL；Torappu/VoucherCharDetailRequest.cs:6-10 仅 itemId:string，VoucherCharDetailResponse.cs:6-10 无基类且仅 info:CharGachaVoucherData，属于 plain。CharGachaVoucherData.cs:38 的 voucherType 是 GachaVoucherType；原生类名词序为 VoucherCharDetail，启发式无法按路径对应。"
+    },
+    {
+      "path": "/depot/getMaterialVoucherDetail",
+      "request": "VoucherItemDetailRequest",
+      "response": "VoucherItemDetailResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:311 定义 ITEM_GACHA_VOUCHER_DETAIL；Torappu/VoucherItemDetailRequest.cs:6-10 仅 itemId:string，VoucherItemDetailResponse.cs:6-10 无基类且仅 info:ItemVoucherData，属于 plain。历史官服 reference/tmp/depot_getMaterialVoucherDetail_req_1362.json 与 res_1361.json 为 randomMaterial_10 的 plain info/pool；原生使用 Item 而非路径 Material。"
+    },
+    {
+      "path": "/depot/useCharGachaVoucher",
+      "request": "UseCharGachaVoucherRequest",
+      "response": "UseCharGachaVoucherResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:314 定义 CHAR_GACHA_VOUCHER；Torappu/UseCharGachaVoucherRequest.cs:6-14 为 instId:string/itemId:string，UseCharGachaVoucherResponse.cs:7-11 继承 PlayerDeltaResponse，自有 charGet:List<GachaResult>。显式映射保留干员随机券结果列表，避免退化为纯 delta 或混为 voucherGacha.items。"
+    },
+    {
+      "path": "/depot/useMaterialVoucher",
+      "request": "UseMaterialVoucherRequest",
+      "response": "UseMaterialVoucherResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:317 定义 ITEM_GACHA_VOUCHER；Torappu/UseMaterialVoucherRequest.cs:6-18 为 instId:string/itemId:string/count:int，UseMaterialVoucherResponse.cs:7-11 继承 PlayerDeltaResponse，自有 itemGet:List<ItemGet>。历史官服 reference/tmp/depot_useMaterialVoucher_req_1364.json 的 count=2、res_1363.json 的两项 MATERIAL 奖励与该声明一致。"
+    },
+    {
+      "path": "/depot/useOptionVoucher",
+      "request": "UseOptionalVoucherRequest",
+      "response": "UseOptionalVoucherResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:323 定义 USE_OPTION_VOUCHER；Torappu/UseOptionalVoucherRequest.cs:7-30 为 instId:string/itemId:string/choices:List<OptionalChoiceItem>/voucherCount:int（默认1），UseOptionalVoucherResponse.cs:7-11 继承 PlayerDeltaResponse，自有 itemGet:List<ItemGet>。历史官服 reference/tmp/depot_useOptionVoucher_req_1424.json/res_1423.json 证实三券选择 count=3 并返回带 type 的 ItemGet；类名 Optional 与路径 Option 不同。"
+    },
+    {
+      "path": "/depot/useFullPotentialItem",
+      "request": "UseFullPotentialItemRequest",
+      "response": "UseFullPotentialItemResponse",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:320 定义 USE_FULL_POTENTIAL_ITEM；Torappu/UseFullPotentialItemRequest.cs:6-10 只有 itemId:string，没有 charInstId/targetRank，UseFullPotentialItemResponse.cs:6 继承 PlayerDeltaResponse，无自有字段。专属目标由官方 item_table.FullPotentialCharacters[charId].ItemId 绑定；显式映射避免把服务端兼容参数当作原生字段。"
+    },
+    {
+      "path": "/setting/perf/setLowPower",
+      "request": "SetLowPowerRequest",
+      "response": "SetLowPowerResponse",
+      "evidence": "客户端 Assembly-CSharp/Torappu/SetLowPowerRequest.cs:6-9 的 newValue:int；SetLowPowerResponse.cs:6 继承 PlayerDeltaResponse，无自有字段。路径包含 perf，启发式未匹配。"
+    },
+    {
+      "path": "/storyreview/markStoryAcceKnown",
+      "request": "MarkStoryAcceKnownRequest",
+      "response": "MarkStoryAcceKnownResponce",
+      "evidence": "客户端 Assembly-CSharp/Torappu/MarkStoryAcceKnownRequest.cs:6 为空请求；MarkStoryAcceKnownResponce.cs:6 继承 PlayerDeltaResponse，Responce 是原生拼写。"
+    },
+    {
+      "path": "/storyreview/unlockStoryByCoin",
+      "request": "UnlockReviewByCoinRequest",
+      "response": "UnlockReviewByCoinResponse",
+      "evidence": "客户端 Assembly-CSharp/Torappu/UnlockReviewByCoinRequest.cs:6-9 的 storyId:string；UnlockReviewByCoinResponse.cs:6-10 的 unlockTs:long，继承 PlayerDeltaResponse。原生类名使用 Review 而非 Story。"
+    },
+    {
+      "path": "/charBuild/evolveCharUseItem",
+      "request": "EvolveCharUseItemRequest",
+      "response": "EvolveCharUseItemResponse",
+      "evidence": "PC 2.7.91 dump.cs:134032–134051，charInstId:int/itemId:string/instId:int，响应继承 PlayerDeltaResponse。旧类型映射未匹配；实例必须按原生整数兼容读取。"
+    },
+    {
+      "path": "/charBuild/upgradeCharLevelMaxUseItem",
+      "request": "UpgradeCharLevelMaxRequest",
+      "response": "UpgradeCharLevelMaxResponse",
+      "evidence": "PC 2.7.91 dump.cs:133837–133855，原生类名无 UseItem，字段 charInsId:int/itemId:string/itemInsId:int，Ins 拼写不能改成 Inst；响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/charBuild/upgradeSpecializedSkillUseItem",
+      "request": "UpgradeSpecializedSkillUseItemRequest",
+      "response": "UpgradeSpecializedSkillUseItemResponse",
+      "evidence": "PC 2.7.91 dump.cs:134055–134074，charInsId:int/skillIndex:int/itemId:string/itemInsId:int，Ins 拼写为原生字段；响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/building/gainIntimacy",
+      "request": "CharBuildIncIntimacyRequest",
+      "response": "CharBuildIncIntimacyResponse",
+      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。服务码 CHAR_BUILD_INC_INTIMACY 与路径 gainIntimacy 的命名不同，需显式覆盖。"
+    },
+    {
+      "path": "/building/gainAssistIntimacy",
+      "request": "CharBuildIncAssistIntimacyRequest",
+      "response": "CharBuildIncAssistIntimacyResponse",
+      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncAssistIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncAssistIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。2026-11-17 真实官服 POST /building/gainAssistIntimacy {} 返回 400；单角色领取不能映射成空请求或全量助理领取。"
+    },
+    {
       "path": "/building/changeManufactureSolution",
       "request": "BuildingChangeManufactRequest",
       "response": "BuildingChangeManufactResponse",
@@ -81,6 +211,102 @@
       "evidence": "客户端 ServiceCode shop/useVoucherSkin（:533）对应 Torappu/VoucherSkinUseRequest.cs（goodId/skinId/itemId:string、instId:int）与 VoucherSkinUseResponse.cs（: PlayerDeltaResponse，无自有字段）；类名把路径词序倒装为 VoucherSkin+Use，启发式未命中，原映射 null/null。"
     },
     {
+      "path": "/crisis/getGoodList",
+      "request": "CrisisCommonGetShopDataRequest",
+      "response": "CrisisCommonGetShopDataResponse",
+      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：请求为空；响应继承 PlayerDeltaResponse，字段 permanent/season/progressGoodList。危机商店共用 DTO，路径 GetGoodList 与类名 GetShopData 异名，显式覆盖避免启发式漏配。"
+    },
+    {
+      "path": "/crisis/buyGoods",
+      "request": "CrisisBuyShopRequest",
+      "response": "CrisisBuyShopResponse",
+      "request_fields": [
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        },
+        {
+          "name": "perm",
+          "ty": "int"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机商店共用购买请求 goodId:string/count:int/perm:int，响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGoods 与类名 BuyShop 异名，旧映射未命中。"
+    },
+    {
+      "path": "/crisisV2/getGoodList",
+      "request": "CrisisCommonGetShopDataRequest",
+      "response": "CrisisCommonGetShopDataResponse",
+      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：危机 V1/V2 商店共用空请求与 permanent/season/progressGoodList 三列表响应，响应继承 PlayerDeltaResponse。客户端没有 CrisisV2GetGoodList DTO，显式映射共用类型。"
+    },
+    {
+      "path": "/crisisV2/buyGood",
+      "request": "CrisisBuyShopRequest",
+      "response": "CrisisBuyShopResponse",
+      "request_fields": [
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        },
+        {
+          "name": "perm",
+          "ty": "int"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机 V1/V2 购买共用 goodId:string/count:int/perm:int，请求原生 perm 不可丢弃；响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGood 与类名 BuyShop 异名，旧映射未命中。"
+    },
+    {
+      "path": "/crisisV2/battleStart",
+      "request": "CrisisV2BattleStartRequest",
+      "response": "CrisisV2BattleStartResponse",
+      "request_fields": [
+        {
+          "name": "squad",
+          "ty": "CommonStartBattleRequest.SquadModel"
+        },
+        {
+          "name": "assistFriend",
+          "ty": "SquadFriendData"
+        },
+        {
+          "name": "mapId",
+          "ty": "string"
+        },
+        {
+          "name": "runeSlots",
+          "ty": "List<string>"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127106–127116、127370–127389；2.7.71 Torappu/CrisisStartBattleBaseRequest.cs:6–14 与 CrisisV2BattleStartRequest.cs:7–15。原生请求继承 squad/assistFriend，另含 mapId/runeSlots；显式字段防止继承字段漏扫。响应继承 CrisisStartBattleBaseResponse/CommonStartBattleResponse（result/battleId）及 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/crisisV2/battleFinish",
+      "request": "CrisisV2BattleFinishRequest",
+      "response": "CrisisV2BattleFinishResponse",
+      "request_fields": [
+        {
+          "name": "data",
+          "ty": "string"
+        },
+        {
+          "name": "battleData",
+          "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+        },
+        {
+          "name": "battleLog",
+          "ty": "string"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127392–127445、127788–127792；2.7.71 Torappu/CrisisV2BattleFinishRequest.cs:6–10、CommonFinishBattleRequest.cs:15–36,141–147：请求继承 AES 战报 data:string 与 battleData（isCheat:string/completeTime:long/stats:Dictionary<string,string>），另含 battleLog:string。显式字段避免 CommonFinishBattleRequest 嵌套类令扫描器漏掉外层字段。响应原生 mapId/scoreRecord/scoreCurrent/isNewRecord/commentNew/commentOld/runeCount/ts/runeIds，并继承 CommonFinishBattleResponse/PlayerDeltaResponse。"
+    },
+    {
       "path": "/crisisV2/confirmMissions",
       "request": "CrisisV2GetMissionRewardsRequest",
       "response": "CrisisV2GetMissionRewardsResponse",
@@ -152,7 +378,7 @@
         },
         {
           "name": "captcha",
-          "ty": "JObject"
+          "ty": "string"
         }
       ],
       "response": "UserIdentityAuthResponse",
@@ -335,7 +561,7 @@
         },
         {
           "name": "captcha",
-          "ty": "JObject"
+          "ty": "string"
         }
       ],
       "response": "LoginResponse",
@@ -409,7 +635,7 @@
         },
         {
           "name": "captcha",
-          "ty": "JObject"
+          "ty": "string"
         }
       ],
       "response": "UserLoginBySmsResponse",
@@ -487,7 +713,7 @@
         },
         {
           "name": "captcha",
-          "ty": "JObject"
+          "ty": "string"
         }
       ],
       "response": "UserRegisterResponse",
@@ -549,7 +775,7 @@
         },
         {
           "name": "captcha",
-          "ty": "JObject"
+          "ty": "string"
         }
       ],
       "response": "UserSendSmsCodeResponse",
@@ -597,7 +823,7 @@
         },
         {
           "name": "captcha",
-          "ty": "JObject"
+          "ty": "string"
         }
       ],
       "response": "UserGuestLoginResponse",
@@ -668,6 +894,552 @@
       "request": "StoryReviewGetTrialRewardRequest",
       "response": "StoryReviewGetTrialRewardResponse",
       "evidence": "客户端 Torappu/StoryReviewGetTrialRewardRequest.cs（groupId/rewardIdList）与 StoryReviewGetTrialRewardResponse.cs（items + 基类 PlayerDeltaResponse）。官方类名把 Trail 写成 Trial；原启发式按 trailReward 后缀误配到 retro 的 RetroTrailReward*（storyreview.md R5 记录），此处纠正。"
+    },
+    {
+      "path": "/charBuild/getSpCharMissionReward",
+      "request": "GetSpCharMissionRewardRequest",
+      "response": "GetSpCharMissionRewardResponse",
+      "evidence": "Torappu/GetSpCharMissionRewardRequest.cs（charId/missionId）与 GetSpCharMissionRewardResponse.cs（items:List<ItemGet> + PlayerDeltaResponse）；类名省略路径域 charBuild，启发式未命中。"
+    },
+    {
+      "path": "/charBuild/addonStory/unlock",
+      "request": "HandBookUnlockStoryCharBuildRequest",
+      "response": "HandBookUnlockStoryCharBuildResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<HandBookMissionReward>"
+        }
+      ],
+      "evidence": "Torappu/HandBookUnlockStoryCharBuildRequest.cs（charId/storyId）与 HandBookUnlockStoryCharBuildResponse.cs（rewards）；pushMessage 来自其 PlayerDeltaResponse 基类，初始化器导致原扫描器漏抽取。类名使用 HandBook/CharBuild 而路径使用 addonStory。"
+    },
+    {
+      "path": "/storyreview/rewardGroup",
+      "request": "StoryReviewRewardRequest",
+      "response": "StoryReviewRewardResponse",
+      "evidence": "Torappu/StoryReviewRewardRequest.cs（groupId）与 StoryReviewRewardResponse.cs（items:List<RewardItemModel> + PlayerDeltaResponse）；类名不含路径的 Group 后缀，启发式未命中。"
+    },
+    {
+      "path": "/mission/confirmMultiGroupMissionList",
+      "request": "TemplateActivityConfirmMissionRequest",
+      "response": "TemplateActivityConfirmMissionResponse",
+      "request_fields": [
+        {
+          "name": "missionIds",
+          "ty": "List<string>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "items",
+          "ty": "List<RewardItemModel>"
+        }
+      ],
+      "evidence": "Torappu.UI.TemplateMission/TemplateActivityConfirmMissionConfig.cs 的 serviceCode 明确返回 /mission/confirmMultiGroupMissionList，ParseRequest 写 missionIds；TemplateActivityConfirmMissionResponse 继承 TemplateMissionCommonConfirmResponse（items:List<RewardItemModel>）及 PlayerDeltaResponse。非根协议目录需要显式字段。"
+    },
+    {
+      "path": "/medal/rewardMedal",
+      "request": "GetRewardMedalRequest",
+      "response": "GetRewardMedalResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "items",
+          "ty": "List<ItemGet>"
+        }
+      ],
+      "evidence": "Torappu/GetRewardMedalRequest.cs（medalId/group）与 GetRewardMedalResponse.cs（items）；pushMessage 是 PlayerDeltaResponse.cs 上明确声明的继承字段，其带 new List<T>() 的初始化器被旧扫描器漏抽取，故显式补齐后校验。"
+    },
+    {
+      "path": "/rlv2/bankPut",
+      "request": "RoguelikeBankInvestRequest",
+      "response": "RoguelikeBankInvestResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeBankInvestRequest.cs 为空请求类，RoguelikeBankInvestResponse.cs 继承 PlayerDeltaResponse；路径与类名无启发式后缀匹配。"
+    },
+    {
+      "path": "/rlv2/bankWithdraw",
+      "request": "RoguelikeBankWithdrawRequest",
+      "response": "RoguelikeBankWithdrawResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeBankWithdrawRequest.cs（2.7.71 空类，旧版 wire 可有 count）与 RoguelikeBankWithdrawResponse.cs（继承 PlayerDeltaResponse）；路径与类名无启发式后缀匹配。"
+    },
+    {
+      "path": "/rlv2/confirmTraderReturn",
+      "request": "RoguelikeTraderReturnRequest",
+      "response": "RoguelikeTraderReturnResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeTraderReturnRequest.cs 为空请求类，RoguelikeTraderReturnResponse.cs 继承 PlayerDeltaResponse；路径与类名无启发式后缀匹配。"
+    },
+    {
+      "path": "/rlv2/shopBattleStart",
+      "request": "RoguelikeShopBattleRequest",
+      "response": "RoguelikeShopBattleResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeShopBattleRequest.cs 为空请求类，RoguelikeShopBattleResponse.cs 继承 PlayerDeltaResponse；路径含 ShopBattleStart 而类名是 ShopBattle，启发式后缀不命中。"
+    },
+    {
+      "path": "/rlv2/readEndingChange",
+      "request": "RoguelikeReadEndingChangeRequest",
+      "response": "RoguelikeReadEndingChangeResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeReadEndingChangeRequest.cs 为空请求类，RoguelikeReadEndingChangeResponse.cs 继承 PlayerDeltaResponse；服务码路径与客户端类可精确对应但旧扫描未绑定。"
+    },
+    {
+      "path": "/rlv2/setPinned",
+      "request": "RoguelikePinTopicRequest",
+      "response": "RoguelikePinTopicResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikePinTopicRequest.cs 的 id:string，RoguelikePinTopicResponse.cs 继承 PlayerDeltaResponse；路径 setPinned 与类名 PinTopic 不一致，启发式未命中。"
+    },
+    {
+      "path": "/rlv2/chooseInitialExploreTool",
+      "request": "RoguelikeSelectInitialExploreToolRequest",
+      "response": "RoguelikeSelectInitialExploreToolResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeSelectInitialExploreToolRequest.cs 的 select:string 与 RoguelikeSelectInitialExploreToolResponse.cs（继承 PlayerDeltaResponse）；路径 choose 与类名 Select 不一致，启发式未命中。"
+    },
+    {
+      "path": "/rlv2/confirmZoneReward",
+      "request": "RoguelikeZoneRewardRequest",
+      "response": "RoguelikeZoneRewardResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeZoneRewardRequest.cs 的 itemType:string，RoguelikeZoneRewardResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
+    },
+    {
+      "path": "/rlv2/rerollNode",
+      "request": "RoguelikeRollNodeRequest",
+      "response": "RoguelikeRollNodeResponse",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeRollNodeRequest.cs 的 nodeIndex:string，RoguelikeRollNodeResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
+    },
+    {
+      "path": "/campaignV2/battleStart",
+      "request": "CampaignStartBattleRequest",
+      "response": "CampaignStartBattleResponse",
+      "request_fields": [
+        {
+          "name": "usePracticeTicket",
+          "ty": "bool"
+        },
+        {
+          "name": "stageId",
+          "ty": "string"
+        },
+        {
+          "name": "squad",
+          "ty": "CommonStartBattleRequest.SquadModel"
+        },
+        {
+          "name": "assistFriend",
+          "ty": "SquadFriendData"
+        },
+        {
+          "name": "isReplay",
+          "ty": "bool"
+        },
+        {
+          "name": "startTs",
+          "ty": "long"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "battleId",
+          "ty": "string"
+        }
+      ],
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:140 CAMP_BATTLE_START=/campaignV2/battleStart；BattleStartController.cs:1085-1088 使用 CampaignStartBattleRequest/CampaignStartBattleResponse。PC 2.7.91 dump.cs:126631-126657、133526-133547：请求继承 CommonStartBattleRequest（usePracticeTicket:bool/stageId:string/squad/assistFriend/isReplay:bool/startTs:long），响应继承 CommonStartBattleResponse（result:int/battleId:string）及 PlayerDeltaResponse。旧 suffix 错配 CrisisV2；显式字段保留含嵌套类基类的完整外层字段。"
+    },
+    {
+      "path": "/campaignV2/battleFinish",
+      "request": "CampaignFinishBattleRequest",
+      "response": "CampaignFinishBattleResponse",
+      "request_fields": [
+        {
+          "name": "data",
+          "ty": "string"
+        },
+        {
+          "name": "battleData",
+          "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "apFailReturn",
+          "ty": "int"
+        },
+        {
+          "name": "itemReturn",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "unusualRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "overrideRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "additionalRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "diamondMaterialRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "furnitureRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "currentFeeBefore",
+          "ty": "int"
+        },
+        {
+          "name": "currentFeeAfter",
+          "ty": "int"
+        },
+        {
+          "name": "unlockStages",
+          "ty": "string[]"
+        },
+        {
+          "name": "alert",
+          "ty": "List<ServiceAlertStruct>"
+        }
+      ],
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:143 CAMP_BATTLE_FINISH=/campaignV2/battleFinish；Torappu.Battle.UI/UIBattleFinishServiceState.cs:717-724 构造 CampaignFinishBattleRequest。PC 2.7.91 dump.cs:126661-126693、127788-127792、127883-127894：请求仅 data:string/battleData（completeTime/isCheat 位于 battleData）；响应含 CommonFinishBattleResponse 全部奖励数组及 currentFeeBefore/currentFeeAfter/unlockStages/alert，继承 PlayerDeltaResponse。旧 suffix 错配 CrisisV2；显式字段避免基类嵌套 RewardModel 导致的字段漏扫。"
+    },
+    {
+      "path": "/campaignV2/battleSweep",
+      "request": "CampaignSweepRequest",
+      "response": "CampaignFinishBattleResponse",
+      "request_fields": [
+        {
+          "name": "stageId",
+          "ty": "string"
+        },
+        {
+          "name": "itemId",
+          "ty": "string"
+        },
+        {
+          "name": "instId",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "apFailReturn",
+          "ty": "int"
+        },
+        {
+          "name": "itemReturn",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "unusualRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "overrideRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "additionalRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "diamondMaterialRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "furnitureRewards",
+          "ty": "List<CommonFinishBattleResponse.RewardModel>"
+        },
+        {
+          "name": "currentFeeBefore",
+          "ty": "int"
+        },
+        {
+          "name": "currentFeeAfter",
+          "ty": "int"
+        },
+        {
+          "name": "unlockStages",
+          "ty": "string[]"
+        },
+        {
+          "name": "alert",
+          "ty": "List<ServiceAlertStruct>"
+        }
+      ],
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:146 CAMP_BATTLE_SWEEP=/campaignV2/battleSweep；PC 2.7.91 dump.cs:126697-126707 请求为 CampaignSweepRequest（stageId:string/itemId:string/instId:int），1146260、1146311 的扫荡成功回调使用 CampaignFinishBattleResponse；2.7.71 Torappu.UI.Campaign/CampaignFastBattleState.cs:257 同型。客户端无 CampaignSweepResponse，扫荡复用剿灭结算响应，继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/campaignV2/getBreakReward",
+      "request": "CampaignConfirmBreakRewardRequest",
+      "response": "CampaignConfirmBreakRewardResponse",
+      "request_fields": [
+        {
+          "name": "stageId",
+          "ty": "string"
+        },
+        {
+          "name": "indexList",
+          "ty": "int[]"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "feeAdd",
+          "ty": "int"
+        },
+        {
+          "name": "items",
+          "ty": "List<CampaignConfirmBreakRewardResponse.RewardItem>"
+        }
+      ],
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:134 CAMP_CONFIRM_BREAK_REWARD=/campaignV2/getBreakReward；PC 2.7.91 dump.cs:126553-126607 请求 stageId:string/indexList:int[]，响应 feeAdd:int/items:List<RewardItem>（type 为字符串 ItemType、id:string/charGet:GachaResult/count:int），继承 PlayerDeltaResponse。路径与 ConfirmBreakReward 类名异词，旧启发式未命中。"
+    },
+    {
+      "path": "/campaignV2/getExMissionReward",
+      "request": "CampaignGetCommonMissionRewardRequest",
+      "response": "CampaignGetCommonMissionRewardResponse",
+      "request_fields": [
+        {
+          "name": "id",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        }
+      ],
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:137 CAMP_GET_COMMON_MISSION_REWARD=/campaignV2/getExMissionReward；PC 2.7.91 dump.cs:126610-126627 请求 id:string，响应仅继承 PlayerDeltaResponse，无 feeAdd 字段。路径 ExMissionReward 与 GetCommonMissionReward 异名，旧启发式未命中。"
+    },
+    {
+      "path": "/social/sendFriendRequest",
+      "request": "SendFriendRequest",
+      "response": "SendFriendResponse",
+      "request_fields": [
+        {
+          "name": "friendId",
+          "ty": "string"
+        },
+        {
+          "name": "afterBattle",
+          "ty": "int"
+        },
+        {
+          "name": "originType",
+          "ty": "int"
+        },
+        {
+          "name": "battleOrigin",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:128145-128179：实际请求 SendFriendRequest（friendId/afterBattle/originType/battleOrigin），响应 SendFriendResponse:PlayerDeltaResponse（result:int）；2.7.71 Torappu.UI.Friend/FriendSearchState.cs:209-215 构造同名请求并使用 SendFriendResponse。路径末尾 Request 是业务名称的一部分，旧启发式把它重复当协议类后缀而未命中。基类字段见 PC dump.cs:124571-124577。"
+    },
+    {
+      "path": "/social/processFriendRequest",
+      "request": "ProcessFriendRequest",
+      "response": "ProcessFriendResponse",
+      "request_fields": [
+        {
+          "name": "friendId",
+          "ty": "string"
+        },
+        {
+          "name": "action",
+          "ty": "FriendDealEnum"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:128183-128204：实际请求 ProcessFriendRequest（friendId:string/action:FriendDealEnum），响应 ProcessFriendResponse:PlayerDeltaResponse，仅自有 result:int，没有 friendNum。FriendDealEnum 在 dump.cs:128094-128099 定义 ACCEPT=1、REFUSE=0。路径末尾 Request 是业务名称的一部分，旧启发式未命中；基类字段见 dump.cs:124571-124577。"
+    },
+    {
+      "path": "/social/getFriendRequestList",
+      "request": "GetFriendRequestListRequest",
+      "response": "GetFriendRequestResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "requestList",
+          "ty": "List<FriendData>"
+        },
+        {
+          "name": "resultIdList",
+          "ty": "List<string>"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:128302-128323：GetFriendRequestListRequest.idList:List<string>，实际响应名 GetFriendRequestResponse:PlayerDeltaResponse（少 List），requestList:List<FriendData>/resultIdList:List<string>。2.7.71 Torappu.UI.Friend/FriendListStateBean.cs:368 的 ApplyRequestListData 接收该响应类；旧启发式因异名未命中。基类字段见 PC dump.cs:124571-124577。"
+    },
+    {
+      "path": "/social/setFriendAlias",
+      "request": "SetFriendAliasRequest",
+      "response": "SetAssistAliasResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "ExaminResultType"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:128382-128400：SetFriendAliasRequest.friendId/alias:string；实际响应 SetAssistAliasResponse:ExaminResponse（原生使用 Assist 而非 Friend）。ExaminResponse:PlayerDeltaResponse 的 result:ExaminResultType 见 dump.cs:128047-128069（SUCCESS=0）；2.7.71 Torappu.UI.Friend/FriendListState.cs:270-276 的同一发送分支使用该请求/响应配对。基类字段见 PC dump.cs:124571-124577。"
+    },
+    {
+      "path": "/social/setStarFriendList",
+      "request": "SetStarFriendListRequest",
+      "response": "SetStarFriendListResponse",
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "SetStarFriendListResponse.Result"
+        },
+        {
+          "name": "newIdList",
+          "ty": "List<string>"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:128343-128378：SetStarFriendListRequest.idList:List<string>；SetStarFriendListResponse:PlayerDeltaResponse 含嵌套 Result 枚举（SUCC=0/FAIL=1）、result 与 newIdList。2.7.71 同名类把嵌套枚举放在字段前，旧扫描器提前结束而漏掉两个外层字段，显式字段防止重生成后退化为 delta-only。基类字段见 PC dump.cs:124571-124577。"
+    },
+    {
+      "path": "/gacha/getPoolDetail",
+      "request": "GetDetailGachaRequest",
+      "response": "GetDetailGachaResponse",
+      "evidence": "PC 2.7.91 dump.cs:128659-128676,128944-128967; 2.7.71 Assembly-CSharp/Torappu 原生请求响应声明。getPoolDetail 路径的原生类名为 GetDetailGacha，plain 响应含 detailInfo/gachaObjGroupType/hasRateUp；refreshTags 继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/gacha/refreshTags",
+      "request": "RefreshTagsGachaRequest",
+      "response": "RefreshTagsGachaResponse",
+      "evidence": "PC 2.7.91 dump.cs:128659-128676,128944-128967; 2.7.71 Assembly-CSharp/Torappu 原生请求响应声明。getPoolDetail 路径的原生类名为 GetDetailGacha，plain 响应含 detailInfo/gachaObjGroupType/hasRateUp；refreshTags 继承 PlayerDeltaResponse。"
     },
     {
       "path": "/rune/battleStart",
@@ -1249,114 +2021,6 @@
         }
       ],
       "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. GET_MAINLINE_CACHE=/quest/getMainlineCache; empty request; response owns items:List<ItemBundle>, inherits PlayerDeltaResponse."
-    },
-    {
-      "path": "/crisisV2/battleStart",
-      "request": "CrisisV2BattleStartRequest",
-      "response": "CrisisV2BattleStartResponse",
-      "request_fields": [
-        {
-          "name": "squad",
-          "ty": "CommonStartBattleRequest.SquadModel"
-        },
-        {
-          "name": "assistFriend",
-          "ty": "SquadFriendData"
-        },
-        {
-          "name": "mapId",
-          "ty": "string"
-        },
-        {
-          "name": "runeSlots",
-          "ty": "List<string>"
-        }
-      ],
-      "evidence": "PC 2.7.91 dump.cs:127106–127116、127370–127389；2.7.71 Torappu/CrisisStartBattleBaseRequest.cs:6–14 与 CrisisV2BattleStartRequest.cs:7–15。原生请求继承 squad/assistFriend，另含 mapId/runeSlots；显式字段防止继承字段漏扫。响应继承 CrisisStartBattleBaseResponse/CommonStartBattleResponse（result/battleId）及 PlayerDeltaResponse。"
-    },
-    {
-      "path": "/crisisV2/buyGood",
-      "request": "CrisisBuyShopRequest",
-      "response": "CrisisBuyShopResponse",
-      "request_fields": [
-        {
-          "name": "goodId",
-          "ty": "string"
-        },
-        {
-          "name": "count",
-          "ty": "int"
-        },
-        {
-          "name": "perm",
-          "ty": "int"
-        }
-      ],
-      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机 V1/V2 购买共用 goodId:string/count:int/perm:int，请求原生 perm 不可丢弃；响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGood 与类名 BuyShop 异名，旧映射未命中。"
-    },
-    {
-      "path": "/crisis/buyGoods",
-      "request": "CrisisBuyShopRequest",
-      "response": "CrisisBuyShopResponse",
-      "request_fields": [
-        {
-          "name": "goodId",
-          "ty": "string"
-        },
-        {
-          "name": "count",
-          "ty": "int"
-        },
-        {
-          "name": "perm",
-          "ty": "int"
-        }
-      ],
-      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机商店共用购买请求 goodId:string/count:int/perm:int，响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGoods 与类名 BuyShop 异名，旧映射未命中。"
-    },
-    {
-      "path": "/crisisV2/battleFinish",
-      "request": "CrisisV2BattleFinishRequest",
-      "response": "CrisisV2BattleFinishResponse",
-      "request_fields": [
-        {
-          "name": "data",
-          "ty": "string"
-        },
-        {
-          "name": "battleData",
-          "ty": "CommonFinishBattleRequest.BattleDataInRequest"
-        },
-        {
-          "name": "battleLog",
-          "ty": "string"
-        }
-      ],
-      "evidence": "PC 2.7.91 dump.cs:127392–127445、127788–127792；2.7.71 Torappu/CrisisV2BattleFinishRequest.cs:6–10、CommonFinishBattleRequest.cs:15–36,141–147：请求继承 AES 战报 data:string 与 battleData（isCheat:string/completeTime:long/stats:Dictionary<string,string>），另含 battleLog:string。显式字段避免 CommonFinishBattleRequest 嵌套类令扫描器漏掉外层字段。响应原生 mapId/scoreRecord/scoreCurrent/isNewRecord/commentNew/commentOld/runeCount/ts/runeIds，并继承 CommonFinishBattleResponse/PlayerDeltaResponse。"
-    },
-    {
-      "path": "/crisis/getGoodList",
-      "request": "CrisisCommonGetShopDataRequest",
-      "response": "CrisisCommonGetShopDataResponse",
-      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：请求为空；响应继承 PlayerDeltaResponse，字段 permanent/season/progressGoodList。危机商店共用 DTO，路径 GetGoodList 与类名 GetShopData 异名，显式覆盖避免启发式漏配。"
-    },
-    {
-      "path": "/crisisV2/getGoodList",
-      "request": "CrisisCommonGetShopDataRequest",
-      "response": "CrisisCommonGetShopDataResponse",
-      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：危机 V1/V2 商店共用空请求与 permanent/season/progressGoodList 三列表响应，响应继承 PlayerDeltaResponse。客户端没有 CrisisV2GetGoodList DTO，显式映射共用类型。"
-    },
-    {
-      "path": "/building/gainAssistIntimacy",
-      "request": "CharBuildIncAssistIntimacyRequest",
-      "response": "CharBuildIncAssistIntimacyResponse",
-      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncAssistIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncAssistIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。2026-11-17 真实官服 POST /building/gainAssistIntimacy {} 返回 400；单角色领取不能映射成空请求或全量助理领取。"
-    },
-    {
-      "path": "/building/gainIntimacy",
-      "request": "CharBuildIncIntimacyRequest",
-      "response": "CharBuildIncIntimacyResponse",
-      "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。服务码 CHAR_BUILD_INC_INTIMACY 与路径 gainIntimacy 的命名不同，需显式覆盖。"
     },
     {
       "path": "/templateShop/getGoodList",

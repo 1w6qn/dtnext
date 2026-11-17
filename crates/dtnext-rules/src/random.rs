@@ -16,3 +16,8 @@ pub(crate) fn next_u64(state: &mut u64) -> u64 {
 pub(crate) fn next_f64(state: &mut u64) -> f64 {
     ((next_u64(state) >> 11) as f64) / 9_007_199_254_740_992.0
 }
+
+/// 从给定种子只取一次输出；连续调用时由调用方决定下一次种子。
+pub(crate) fn splitmix64(mut seed: u64) -> u64 {
+    next_u64(&mut seed)
+}

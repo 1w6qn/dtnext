@@ -25,8 +25,8 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::item::{deduct, grant, GrantedItem};
 use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::item::{deduct, grant, GrantedItem};
 use crate::RuleError;
 
 const TOWER_TABLE: &str = "climb_tower_table";
@@ -260,7 +260,11 @@ fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
 /// 某层首通奖励档 `(lowerItemCount, higherItemCount)`（普通/困难各 6 档）。
 fn layer_reward_row(package: Option<&Package>, sort: i64, is_hard: bool) -> Option<(i64, i64)> {
     let root = package?.root_record(TOWER_TABLE, TOWER_CLASS)?;
-    let field = if is_hard { "RewardInfoListHardMode" } else { "RewardInfoList" };
+    let field = if is_hard {
+        "RewardInfoListHardMode"
+    } else {
+        "RewardInfoList"
+    };
     let list = root.list(field)?;
     for index in 0..list.len() {
         let Some(row) = list.table(index) else {
@@ -291,7 +295,8 @@ fn sub_card_known(package: Option<&Package>, card_id: &str) -> bool {
 
 /// 战术配置合法：buff 已登记，且 `tacticalBuffs[buff].profession` 与请求键一致。
 fn tactical_known(package: Option<&Package>, profession: &str, buff_id: &str) -> bool {
-    let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, TACTICAL_BUFFS, buff_id)) else {
+    let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, TACTICAL_BUFFS, buff_id))
+    else {
         return false;
     };
     let Some(value) = record.i64("Profession") else {
@@ -312,12 +317,16 @@ fn equip_known(package: Option<&Package>, equip_id: &str) -> bool {
 fn char_profession(package: Option<&Package>, char_id: &str) -> Option<String> {
     let record = package?.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
     let value = record.i64("Profession")?;
-    package?.enum_name(PROFESSION_ENUM, value).map(str::to_string)
+    package?
+        .enum_name(PROFESSION_ENUM, value)
+        .map(str::to_string)
 }
 
 /// 干员势力 id（`MainPower` 的 nationId / groupId / teamId，与参考实现同口径）。
 fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
-    let Some(record) = package.and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)) else {
+    let Some(record) =
+        package.and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
+    else {
         return Vec::new();
     };
     let Some(power) = record.table("MainPower") else {
@@ -548,11 +557,7 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
         }
         let min = value.i64("MinCount").unwrap_or(0).max(0);
         let max = value.i64("MaxCount").unwrap_or(min).max(min);
-        out.push(LevelDrop {
-            item_id,
-            min,
-            max,
-        });
+        out.push(LevelDrop { item_id, min, max });
     }
     out
 }
@@ -703,7 +708,8 @@ fn sweep_tally(
     granted
 }
 fn mission_ids_of_group(package: Option<&Package>, season_id: &str) -> Vec<String> {
-    let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, MISSION_GROUP, season_id)) else {
+    let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, MISSION_GROUP, season_id))
+    else {
         return Vec::new();
     };
     list_strings(record, "MissionIds")
@@ -841,7 +847,9 @@ fn ensure_tower_value(mut root: Value) -> Value {
     season.entry("missions").or_insert_with(|| json!({}));
     season.entry("passWithGodCard").or_insert_with(|| json!({}));
     season.entry("slots").or_insert_with(|| json!({}));
-    season.entry("period").or_insert_with(|| json!({ "termTs": 0, "items": {}, "cur": 0, "len": 0 }));
+    season
+        .entry("period")
+        .or_insert_with(|| json!({ "termTs": 0, "items": {}, "cur": 0, "len": 0 }));
     root
 }
 
@@ -925,19 +933,11 @@ impl Rng {
         }
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
     fn below(&mut self, n: usize) -> usize {
         if n <= 1 {
             return 0;
         }
-        (self.next_u64() % n as u64) as usize
+        (crate::random::next_u64(&mut self.state) % n as u64) as usize
     }
 }
 
@@ -959,9 +959,7 @@ pub fn create_game(
     let mut root = read_tower(state);
     ensure_period(package, &mut root, now);
     if current_state(&root) != STATE_NONE {
-        return Err(RuleError::bad_request(
-            "已有进行中的保全派驻对局，请先结算",
-        ));
+        return Err(RuleError::bad_request("已有进行中的保全派驻对局，请先结算"));
     }
     let levels = tower_levels(package, tower, is_hard);
     if levels.is_empty() {
@@ -1016,7 +1014,9 @@ pub fn init_game(
     let mut root = read_tower(state);
     require_state(&root, "INIT_BUFF")?;
     let Some(map) = tactical.as_object() else {
-        return Err(RuleError::bad_request("tactical 必须是职业到战术 buff 的对象"));
+        return Err(RuleError::bad_request(
+            "tactical 必须是职业到战术 buff 的对象",
+        ));
     };
     let mut normalized = empty_tactical();
     for key in TACTICAL_KEYS {
@@ -1072,12 +1072,7 @@ pub fn init_card(
             "skillIndex": slot.skill_index.unwrap_or(0),
             "currentEquip": slot.current_equip.clone(),
         }));
-        let card = char_card_from(
-            char,
-            &key,
-            slot.skill_index,
-            slot.current_equip.as_deref(),
-        );
+        let card = char_card_from(char, &key, slot.skill_index, slot.current_equip.as_deref());
         cards.insert((index + 1).to_string(), Value::Object(card));
     }
     root["current"]["status"]["state"] = json!("STANDBY");
@@ -1095,7 +1090,10 @@ fn char_card_from(
     current_equip: Option<&str>,
 ) -> Map<String, Value> {
     let mut card = Map::new();
-    card.insert("charId".to_string(), char.get("charId").cloned().unwrap_or(json!("")));
+    card.insert(
+        "charId".to_string(),
+        char.get("charId").cloned().unwrap_or(json!("")),
+    );
     card.insert("type".to_string(), json!("CHAR"));
     card.insert("instId".to_string(), json!(inst_id));
     card.insert("relation".to_string(), json!(inst_id));
@@ -1142,7 +1140,11 @@ pub fn battle_start(state: &mut PlayerState, stage_id: &str) -> Result<(), RuleE
         .ok_or_else(|| RuleError::bad_request(format!("未知保全派驻关卡：{stage_id}")))?;
     root["current"]["status"]["coord"] = json!(coord);
     root["current"]["layer"][coord]["try"] = json!(at_i64(&layer[coord], "try") + 1);
-    ext_set(state, &["tower", PENDING_BATTLE], json!({ "stageId": stage_id }))?;
+    ext_set(
+        state,
+        &["tower", PENDING_BATTLE],
+        json!({ "stageId": stage_id }),
+    )?;
     store_tower(state, root)?;
     Ok(())
 }
@@ -1340,27 +1342,21 @@ pub(crate) fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, 
 fn md5_bytes(input: &[u8]) -> [u8; 16] {
     const SHIFTS: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6,
-        10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
     // MD5 常量表（RFC 1321 的 floor(2^32 * |sin(i+1)|)，直接写死避免浮点差异）。
     let table: [u32; 64] = [
-        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
-        0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
-        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
-        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
-        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
-        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
-        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
-        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
-        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
-        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
-        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
-        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
-        0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
-        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
+        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
+        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
+        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
+        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+        0xeb86d391,
     ];
     let mut state: [u32; 4] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476];
     let mut message = input.to_vec();
@@ -1439,13 +1435,11 @@ pub fn recruit(
     let mut recruited_profession: Option<String> = None;
     if !give_up {
         let chars = state.get(&["troop", "chars"]).unwrap_or_else(|| json!({}));
-        let found = chars
-            .as_object()
-            .and_then(|map| {
-                map.iter()
-                    .find(|(_, value)| value.get("charId").and_then(Value::as_str) == Some(char_id))
-                    .map(|(inst, value)| (inst.clone(), value.clone()))
-            });
+        let found = chars.as_object().and_then(|map| {
+            map.iter()
+                .find(|(_, value)| value.get("charId").and_then(Value::as_str) == Some(char_id))
+                .map(|(inst, value)| (inst.clone(), value.clone()))
+        });
         if let Some((inst, char)) = found {
             let slot = root["current"]["cards"]
                 .as_object()
@@ -1491,7 +1485,10 @@ pub fn choose_sub_god_card(
             let entry = map.entry(god_card).or_insert_with(|| json!([]));
             let already = entry
                 .as_array()
-                .map(|list| list.iter().any(|value| value.as_str() == Some(sub_god_card_id)))
+                .map(|list| {
+                    list.iter()
+                        .any(|value| value.as_str() == Some(sub_god_card_id))
+                })
                 .unwrap_or(false);
             if !already {
                 let mut list = entry.as_array().cloned().unwrap_or_default();
@@ -1572,17 +1569,21 @@ pub fn settle_game(
             root["outer"]["hasTowerPass"] = json!(1);
             if let Some(info) = season.as_ref() {
                 ensure_season_missions(package, &mut root["season"], now);
-                if !god_card.is_empty()
-                    && at_str(&root["season"], "id") == info.id
-                {
-                    push_unique(&mut root["season"]["passWithGodCard"][&god_card], tower.as_str());
+                if !god_card.is_empty() && at_str(&root["season"], "id") == info.id {
+                    push_unique(
+                        &mut root["season"]["passWithGodCard"][&god_card],
+                        tower.as_str(),
+                    );
                 }
             }
         }
         // 编队记忆（赛季开始后，按神卡覆盖/追加）
         let squad = root["outer"]["squad"].clone();
         if !god_card.is_empty()
-            && squad.as_array().map(|list| !list.is_empty()).unwrap_or(false)
+            && squad
+                .as_array()
+                .map(|list| !list.is_empty())
+                .unwrap_or(false)
             && now >= detail_const(package).squad_mem_start
         {
             if let Some(info) = season.as_ref() {
@@ -2150,7 +2151,12 @@ fn build_recruit_candidate(
             picked.push(index);
         }
     }
-    Value::Array(picked.into_iter().map(|index| pool[index].2.clone()).collect())
+    Value::Array(
+        picked
+            .into_iter()
+            .map(|index| pool[index].2.clone())
+            .collect(),
+    )
 }
 
 /// 编队画像：每名干员的（职业, 势力 id 列表），用于 TowerCardSquad* 任务判定。

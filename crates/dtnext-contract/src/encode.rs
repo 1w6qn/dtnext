@@ -57,4 +57,3 @@ pub fn fill_template(template: &str, msg: &str) -> Vec<u8> {
     let inner = &quoted[1..quoted.len().saturating_sub(1)];
     template.replace("{msg}", inner).into_bytes()
 }
-

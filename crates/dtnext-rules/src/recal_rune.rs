@@ -22,9 +22,9 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::ITEM_TYPE_ENUM;
-use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
 /// 重构符文数据所在表（与 crisis V2 共享表同根）。
@@ -248,13 +248,7 @@ fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
 }
 
 /// 取（必要时创建）某赛季某关的存档条目。
-fn ensure_stage_entry<
-    'a,
->(
-    root: &'a mut Value,
-    season_id: &str,
-    stage_id: &str,
-) -> &'a mut Value {
+fn ensure_stage_entry<'a>(root: &'a mut Value, season_id: &str, stage_id: &str) -> &'a mut Value {
     let seasons = ensure_obj_child(root, "seasons");
     let season = ensure_obj_child(seasons, season_id);
     let stage_map = ensure_obj_child(season, "stage");
@@ -281,13 +275,21 @@ fn reward_claimed(root: &Value, season_id: &str, key: &str) -> bool {
 /// 战斗上下文（battleStart 写入的 seasonId/stageId/runes，落在 `dnExt.recalRune.pending`）。
 fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<String>), RuleError> {
     let missing = || RuleError::bad_request("重构符文战斗上下文缺失或赛季/关卡不在数据表中");
-    let Some(pending) = ext_get(state, &["recalRune", PENDING_BATTLE])
-        .filter(|value| value.is_object())
+    let Some(pending) =
+        ext_get(state, &["recalRune", PENDING_BATTLE]).filter(|value| value.is_object())
     else {
         return Err(missing());
     };
-    let season_id = pending.get("seasonId").and_then(Value::as_str).unwrap_or("").to_string();
-    let stage_id = pending.get("stageId").and_then(Value::as_str).unwrap_or("").to_string();
+    let season_id = pending
+        .get("seasonId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let stage_id = pending
+        .get("stageId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if season_id.is_empty() || stage_id.is_empty() {
         return Err(missing());
     }
@@ -438,7 +440,9 @@ pub fn battle_finish(
             .and_then(|value| value.get("leftHp")),
     );
     let (completed, hp) = (complete_state == COMPLETE_STATE_PASSED, hp);
-    apply_finish(state, now, &season_id, &stage_id, completed, score, &runes, hp)
+    apply_finish(
+        state, now, &season_id, &stage_id, completed, score, &runes, hp,
+    )
 }
 
 /// WAL 重放：直接按记录结论落档，不再解密。

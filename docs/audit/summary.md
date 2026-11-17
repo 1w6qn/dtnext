@@ -1,6 +1,8 @@
 # 已实现路由语义对齐审计：总览
 
-> 范围：327 条 `implemented` 路由的语义比对（**全部已审计**：329 行判定，含跨模块重复判定；按路径去重覆盖 implemented 327 条）。
+> 2026-11-17：`/mission` 6 条与 `/medal` 2 条已完成本轮原生模型、数字实例发奖、失败原子性及新旧 WAL 闭环复核；见 [当前专题报告](mission-medal-2026-11-17.md)。下文阶段记录继续保留历史判据与当时缺口。
+
+> 范围：333 条 `implemented` 路由的语义比对（**全部已审计**：335 行判定，含跨模块重复判定；按路径去重覆盖 implemented 333 条）。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
 > 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
 
@@ -16,12 +18,12 @@
 | storyreview（剧情回顾） | 5 | 2 | 3 | 0 | 0 | 0 |
 | charBuild（干员养成/模组/专精） | 24 | 19 | 5 | 0 | 0 | 0 |
 | misc（reslock 补审；admin/templateTrap/performanceStory/survey 复核维持原判） | 4 | 2 | 2 | 0 | 0 | 0 |
-| rlv2（集成战略开局链 + 进层/预测 + 战斗/奖励 + moveTo + selectChoice + 招募链 + diceChoice + gameSettle + 商店消费 19 条） | 19 | 3 | 16 | 0 | 0 | 0 |
+| rlv2（原 17 条 + shopBattleStart/readEndingChange/setPinned/chooseInitialExploreTool/confirmZoneReward/rerollNode 6 条） | 23 | 3 | 20 | 0 | 0 | 0 |
 | retro（回溯 3 条） | 3 | 1 | 2 | 0 | 0 | 0 |
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
-| **合计** | **331** | **201** | **116** | **1** | **0** | **13** |
+| **合计** | **335** | **201** | **120** | **1** | **0** | **13** |
 
-（331 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 329 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+（335 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 333 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -774,7 +776,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - `&bd` 倍率族：内容包 778 条 buff 中 19 条含 `&bd`，**全部不是 WORKSHOP 配方技能**（WORKSHOP 109 条内 0 实例）⇒ 按「数据无实例不发明」跳过；加工站唯一资源点消费是 frost，静态探针实测倍率 1.5/1.55/1.6/1.65/1.7 五档。
 - 任务事件：分片层实时（`lib.rs:10884/10892`）与 WAL 重放（`:20184/20192`）本就接线，本切片只补探针证据（`guide_31=1`、`sub_30=300`，事件不夹 target）。
 - 验证：`tmp/s155/probe.mjs` **90 PASS / 0 FAIL**（静态语义 43 + 服务端 A/B/C）——真实档首同步 building/inventory 逐字节零差异且不产生 `dnExt`；HIRE Lv3/Lv1 投影 `bd_a1_a1`=30/10 且 unassign 归 0；霜华+战车+4 名 ussg 跑 `times=300` → `guide_31=1`/`sub_30=300`、gold −240000、ap −108000000、副产物 47/300（rate 0.157）；kill -9 重启 building/inventory/mission 全一致不双发；PERF sync p50 23ms/p95 26ms、assign p95≤10ms、单次合成 p95 3ms。
-- 跳过（WEAK/无数据源）：MEETING `&bd` 未投影、中枢跨设施 `&bd`（`control_prod_bd_spd` 等）未接、办公室联络速度与仓库容量 `&bd` 未实现、活动室 `maxStationed=0` 无需生产。
+- 跳过（WEAK/无数据源）：MEETING `&bd` 未投影、中枢跨设施 `&bd`（`control_prod_bd_spd` 等）与办公室联络速度已在第二百零二切片接入、仓库容量 `&bd` 未实现、活动室 `maxStationed=0` 无需生产。
 
 ## 四之七十六、第一百五十六切片（Sbv3 成就桥接勋章 2 模板 2 枚）
 
@@ -1042,33 +1044,9 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：122 份商店快照离线复算 r2 141 条 3 违例（均为 0 元特殊快照）/r3 371 条 0 违例/r4 417 条 0 违例；`tmp/s188/probe.mjs` **224 断言 / 0 FAIL**（真实档 syncData 两次逐字节一致、r2/r3/r4 各店 goods 逐件核对、r3 半价店 boss 藏品 1→1 证明 ceil、r4 recycle/withdrawLimit 全核对）；Lead 在 settle+shop 合并树复跑 224/0、回归 s182 94/0。
 - 遗留 WEAK：r4 goods 仍 5 件（抓包 9/10 且含 FRAGMENT）、recycle 售价 1/2 无包内来源、r2 rd 触发规则未知、r1/r5/r6 无抓包、baseCost 例外未做。
 
-## 四之一百零八、第一百八十八切片：rlv2 buyGoods / leaveShop（商店消费端点）
-
-- 性质：端点接线切片（`/rlv2/buyGoods`、`/rlv2/leaveShop` planned→implemented），契约 327 → **329 endpoints / 322 covered**。
-- 实现：新增 `crates/dtnext-rules/src/rlv2_shop.rs`（697 行）`buy_goods`/`leave_shop`；shard 变体/dispatch/worker/两条重放 + `persist.rs` `OP_RLV2_BUY_GOODS=231`/`OP_RLV2_LEAVE_SHOP=232`；net 两个 handler。buyGoods 先逐件校验（未知/重复/售罄）再统一扣 gold、统一发货（ticket 前插 RECRUIT、relic 走 `r_N`、tool 入 `consumable`、vision 加 `module.vision`），失败 400 零变更；leaveShop 清 `BATTLE_SHOP`，本层最后一列则推进下一层（r3 PREDICT / r2 DICE `rerollCount=1`）。
-- 判定：rlv2 17 → **19 条（3 OK / 16 WEAK）**；细节 18 与附十一。
-- 验证：`tmp/s189/probe.mjs` **114 断言 / 0 FAIL**；合并树回归 s188 224/0、s182 94/0、s186 108/0、s190 109/0、s191 433/0。
-- 遗留 WEAK：官方二次购买静默 no-op、refreshShop/shopAction/shopBattleStart/bank*/confirmTraderReturn 未实现。
-
-## 四之一百零九、第一百八十九切片：rlv2 战斗奖励生成、exp 与完美战
-
-- 性质：规则口径切片（不新增路由，契约不变 329/348/322/348）。
-- 实现：新增 `crates/dtnext-rules/src/rlv2_reward.rs`（615 行）`build_rewards`/`battle_base_exp`/`VICTORY_EXP_BONUS=3`；`rlv2.rs` `BattleOutcome.left_hp`、`battle_finish` 读 `battleData.leftHp` 计算 damage/shield、`apply_battle_exp` 改 base_exp+3 并写 hp/shield/capacity；`shard/lib.rs` 两处 `leftHp` 透传。`isPerfect`/`conPerfectBattle` 改按 `damage==0`（23 份 raw 对拍纠正 completeState==3 旧判据）。
-- 判定：rlv2 行数不变；细节 19。
-- 验证：`tmp/s190/probe.mjs` **109 断言 / 0 FAIL**（四主题 exp r4 15/r2 14/r3 13/r1 12、完美/非完美分支、kill -9 rewards/property 逐字节一致）。
-- 遗留 WEAK：组数/概率为抓包拟合、未观测关卡线性 fallback、`earn.shield` 近似、旧 WAL 无 leftHp。
-
-## 四之一百一十、第一百九十切片：rlv2 骰子生成数据化
-
-- 性质：规则口径切片（不新增路由，契约不变）。
-- 实现：`crates/dtnext-rules/src/rlv2.rs` +513/−100——面数 `Dice.DiceFaceCount`（空回退 6）、档位组 `DicePointMax` 升序、组来源（灯火 `SanRanges` 最小 `SanMax>=san` 且 null 按 0 / CHALLENGE +18 / 秘匣 g9 / WISH `DiceChoices` / REROLL 沿用）、`rerollCount` 由 `isSancheck&&outbuff_36&&!diceRerollUsed`、mutation 池 18 条、createGame 初始重投 = 1+`display_dice_point`。
-- 判定：rlv2 行数不变；细节 20。
-- 验证：`tmp/s191/probe.mjs` **433 断言 / 0 FAIL**；回归 s186 108/0、s182 94/0、s188 224/0。
-- 遗留 WEAK：P2 层终点 DICE、P3 商店 g5、P4 outbuff_45、其它 `DiceChoices`、VIRTUE 叠层。
-
 ## 五、未覆盖路由
 
-**未覆盖（按实现路径去重）：0 条 —— implemented 329 条全部已审。**
+**未覆盖（按实现路径去重）：0 条 —— implemented 327 条全部已审。**
 
 `/rlv2` 16 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计、`diceChoice` 由第一百八十六切片实现并审计、`gameSettle` 由第一百八十五切片阶段2 实现并审计（合计 3 OK / 14 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
 `reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
@@ -1077,6 +1055,89 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 `finishEvent` 已在第一百七十五切片实现（planned→implemented），纳入 [rlv2.md](rlv2.md) 审计（WEAK，缺 `record`/`module`/`innerMission` 节）。
 
 剩余动作：**retro 初始化 seeding 缺失**（fresh 账号无 `user.retro`，unlock 恒 result=1、trail/pass 恒空；内容包已给 `InitRetroCoin=2`/`RetroCoinPerWeek=3`）建议另立切片；reslock consumable 的 ts 语义待官服样本；契约元数据缺口已在第一百七十四切片修复（`contracts/type-overrides.json` 34 条 overrides + 重生成）。
+## 四之一百零八、第二百切片：基建招募位联动计算
+
+- 审计面：building WEAK 备注中的「招募位（不含初始位）」条件此前没有稳定输入，涉及宿舍恢复、办公室联络速度、会客室线索速度与资源点产出。本次不改端点判定，仍为 **OK 54 / WEAK 11 / DEV 0 / BUG 0 / MISSING 2**。
+- 口径：额外招募位数 = 办公室 HIRE 房间等级（L1=1、L2=2、L3=3；异常多办公室取最高）。宿舍 `dorm_hireToRecAll` 为固定恢复 + 每个额外位恢复后按同族取最高；办公室 `hire_spd_cost&extra` 为每份额外位百分比 × 数量，`hire_spd&clue` 只把基础联络速度计入房间 `buff.speed`；会客室同时计入本房间 `meet_spd&clue` 与办公室 `hire_spd&clue` 的全局线索速度。
+- 实现：`resource_points.rs` 提供共享 `extra_recruit_slots`；`mood.rs` 新增 `DormConditionKind::RecruitSlots`；`room_speed.rs` 解析招募位 SKU；`clue.rs` 汇总办公室全局线索加成。
+- 验证：临时 Rust example 探针通过——真实档 `changed=0/considered=312`、会客室速度 220 不变；乌有 L3 办公室 `buff.speed=0.40` 且会客室加成 +0.15；林固定 +20% 与 3 个额外位 ×10% → `0.55`；斥罪 E2 相对无技能档宿舍 `changeScale` +30；骋风办公室 L1→L3 线索技能加成 +0.10。探针跑完已删除。
+
+## 四之一百零九、第二百零一切片：中枢全局生产系数回灌
+
+- 审计面：`/building/assignChar` 等换班路径已有 `CONTROL.buff.{manufacture,trading,meeting,training}` 线格式投影，但房间 speed、线索倍率与训练叶子没有消费这些值。端点判定不变，仍为 **OK 54 / WEAK 11 / DEV 0 / BUG 0 / MISSING 2**。
+- 口径：中枢制造/贸易/训练系数与房间 `buff.speed` 同单位直接相加；`meeting.speedUp` 加入会客室倍率；`trainee.speed = 1 + 房间 buff.speed`。
+- 实现：`room_speed::write_from_active` 接收 `ControlProjection`；`mood` 先计算并写 CONTROL，再投影房间；`clue` 读取会客中枢加成；`specialization` 新增训练速度刷新并移除开始训练时的 `1.0` 硬编码。
+- 验证：真实档 changed=0；凯尔希/阿米娅/老鲤/阿斯卡纶分别使制造 +0.02、贸易 +0.07、会客 +0.25、训练 +0.05，目标房间及训练叶子逐值符合；招募位回归通过。临时探针跑完已删除。
+
+## 四之一百一十、第二百零二切片：中枢资源点生产系数与配方定向加成
+
+- 审计面：`control_mp_bd&trade`、`control_prod_bd_spd`、`control_prod_tra_spd`、`control_hire_spd&bd`、`control_meeting_spd&bd` 的中枢生产效果；端点判定不变，仍为 **OK 54 / WEAK 11 / DEV 0 / BUG 0 / MISSING 2**。
+- 修复：资源点步进按全基建实时池求值；贵金属专用制造加成只进入 `M_GOLD` 房间；外势/实地按池值二选一；办公室与会客中枢系数分别回灌 HIRE 房间速度与会客倍率。
+- 验证：若叶睦 20 热情值 → 贸易 +0.02；丰川祥子叠加后贵金属制造 +0.01，而作战记录房间不变；望 → 贸易 +0.07；八幡海铃 → 人力 +0.10；祐天寺若麦 → 会客 +0.05；真实档基线零写入。临时探针已删除。
+
+## 四之一百一十一、第二百零三切片：换班前旧速度结算与导入训练兜底
+
+- 审计面：`assignChar`、`batchChangeWorkChar`、`batchRestChar`、`useOnePresetQueue`、`cleanRoomSlot` 都会改变房间 speed，但原实现没有先把旧速度区间推进到请求时刻，存在制造/贸易/训练历史被新速度追溯重算的 P1 错误；端点判定不变。
+- 实现：新增 `accrue::accrue_building_outputs_to`，统一用旧 speed 推进三条生产链并写 `lastUpdateTime`；所有换班入口与 WAL 重放接入 `now/record.ts`；同值派驻保持 no-op；训练扩展上限缺失时以 `completeUpgradeTime` 兜底。
+- 验证：制造 0.78→0.31 换班前后旧区间 `processPoint` 一致，贸易/训练同样一致且时间戳推进到请求时刻；同值派驻无副作用；无 `trainingMaxPoint` 的导入训练到点转 state=2。临时探针已删除。
+
+## 四之一百一十二、第二百零四切片：贸易有效订单上限
+
+- 审计面：`/building/changeSaleSolution` 写入的 `stockLimit` 在 `accrue_trading` 中被 `min(order_limit(level))` 钳回，官服导入档或订单上限技能产生的有效上限会在下次 tick 丢失。
+- 修法：快慢路径都直接消费 `stockLimit`，缺失时才回退站级基础上限；最低为 1。
+- 验证：L3 贸易站有效上限 12、库存 10，推进 20,000 秒后库存达到 12；真实档三站上限 10 保持不变。临时探针已删除。
+
+## 四之一百一十三、第二百零五切片：训练速度与 ETA
+
+- 审计面：起训 `completeUpgradeTime=now+LvlUpTime` 与实际按 `elapsed × trainee.speed` 推进不一致；换班改变速度时 ETA 不更新。
+- 修法：`maxPoint` 保留基础训练点数，`trainee.speed = 1 + room.buff.speed`，`completeUpgradeTime = now + ceil(maxPoint/speed)`；速度变化后按剩余点数重算。
+- 验证：剩余 600 点、速度 1.65 → ETA 364 秒；速度升至 1.70 → ETA 353 秒，房间 speed、trainee speed 与 troop skill 完成时间一致。临时探针已删除。
+
+## 四之一百一十四、第二百零六切片：制造排产上限数据化
+
+- 审计面：制造 `MANUFACT_INPUT_CAPACITY=99` 为编译期常量；当前内容包数值相同，但换包后 `settleManufacture` 补货与 `changeManufactureSolution` 会使用陈旧上限。
+- 修法：读 `building_data.ManufactInputCapacity`，缺表/非法回退 99；ShardWorker 启动缓存，实时与 WAL 重放共用，规则函数显式接收容量。
+- 验证：当前包读出 99；显式容量 7、结算 10 份免费配方后 `remainSolutionCnt=7`。临时探针已删除。
+
+## 四之一百一十五、第二百零七切片：房间条件型速度技能
+
+- 审计面：`trade_ord_spd&share`、`trade_ord_spd_par`、`manu_formula_spd&bd`、`manu_prod_spd&bd` 的条件计数与同房具名干员逻辑；端点判定不变。
+- 修法：房间投影构造工作成员/全基建成员上下文；同站其他工作人数、同站派系、指定干员同站、全基建派系计数（可封顶）分别求值，并优先于通用百分比求和。
+- 验证：真实档 changed=0；火哨 `0.33`、摩根 `0.21`、怒潮凛冬 `0.43`、结城理 `0.28`。临时探针已删除。
+
+## 四之一百一十六、第二百零八切片：贸易全基建房间/等级/配方条件
+
+- 审计面：`trade_ord_spd&tag`、`trade_ord_spd&meet`、`trade_ord_spd&formula` 的计数来源此前未接入，导致整间贸易速度跳过。
+- 修法：全基建槽位按派系计算进驻设施数并封顶；会客室等级和驱动每级加成；制造站 `BuffType` 去重种类数驱动配方加成。
+- 验证：真实档 changed=0；伺夜 `0.41`、石英 `0.33`、真言+煌两间精英设施 `0.30`。临时探针已删除。
+
+## 四之一百一十七、第二百零九切片：贸易订单上限技能投影
+
+- 审计面：上一轮只修复了 `stockLimit` 被钳回的问题，但没有主动计算订单上限技能；换班后有效上限不会更新。
+- 修法：`apply_trade_limit_projection` 以站级基础上限加技能增量，写 `buff.limit` 与 `stockLimit`；同族取最高后求和，条件具名/等局限定/资源与派系家族按当前排班求值。
+- 验证：真实档 changed=0；桃金娘 15、佩佩 13、四月 14、拉普兰德+德克萨斯 14、焰狐龙梓兰 13 且速度 0.21。临时探针已删除。
+
+## 四之一百一十八、2026-11-16：rlv2 confirmZoneReward 与 deleted 投影
+
+- 审计面：`/rlv2/confirmZoneReward` 是物品已入包后的展示通知消费接口；官方响应只写
+  `current.player`，并用 `deleted...zoneReward=["RELIC"]` 清客户端展示键。
+- 实现：状态层新增 `remove_value_with_delta` 与通用 `deleted` 编码；规则消费指定
+  `itemType` 并把 state 回 `WAIT_MOVE`；shard WAL `op=260`、net handler、契约请求类型
+  全部接通。
+- 判定：WEAK。重复确认、多 key 连续确认与自然 zoneReward producer 仍缺官方样本/数据。
+- 验证：state 1/1、rules 3/3、contract 2/2；目标 crate `--tests` 全绿，契约 339/332，
+  type-map 348 paths / 49 overrides。
+
+## 四之一百一十九、2026-11-16：rlv2 rerollNode（rogue_4）
+
+- 审计面：`/rlv2/rerollNode` 无官方请求/响应抓包，但官方 syncData 与内容包共同确认
+  `refresh={usedCount,count,cost}`、`rollNodeData` 候选组和构想成本。
+- 实现：只对 rogue_4 `WAIT_MOVE` 且 pending 为空的当前 zone 节点开放；校验刷新次数/
+  成本后换型、`usedCount+1`、扣未使用构想、按 Stages 前缀重选战斗关卡；失败零副作用。
+- 判定：WEAK。权重 buff、通宝强制类型、其它主题及精确 delta 仍未取证。
+- 验证：rules 3/3、contract 2/2；目标 crate `--tests` 全绿，契约 340/333，
+  type-map 348 paths / 50 overrides。
+
 ## 六、审计纪律与已知局限
 
 - 只读：审计不改代码/契约/数据；内容包探针跑完即删（见各文件末尾）。

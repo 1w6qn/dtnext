@@ -1,5 +1,9 @@
 # misc 族审计（9 路由：reslock / admin / templateTrap / performanceStory / survey）
 
+> `/reslock` 四条于 2026-11-16 完成修复、原生及新旧 WAL 复核，见[保险库／回溯报告](reslock-retro-2026-11-16.md)。新增分类、int32、有效期和形状门控，准备态提交防止失败污染状态；下文相关实现说明保留为历史证据。
+
+> `/survey` 于 2026-11-16 再次复核，已修复恒 `{}` 成功体，服务未配置时明确拒绝，并通过原生拒绝回调验证；见[联合报告](setting-survey-story-2026-11-16.md)。下文的问卷 stub 行为保留为历史证据，不能据此声称问卷服务已实现。
+
 - 范围：`roster.md` 剩余未覆盖 9 条 = reslock 4 + admin 2 + templateTrap 1 + performanceStory 1 + survey 1（第一百三十三切片（原计划 132A））。
 - 方法：9/9 路由判定 → `contracts/endpoints.json` + `crates/dtnext-net/src/server.rs` handler + rules/shard/WAL 实现 + 2.7.71 客户端反编译 wire 类 + 内容包/真实存档实测 + 独立探针 `tmp/slice-misc/probe.mjs`（87 断言）+ 参考实现（DoctorateTs / ODPY / Lua 管道）对照。判据优先级：真实档/内容包数据 > 客户端 wire > 参考实现。
 - 档位：OK=可直接用；WEAK=可用但语义/校验不足，单账号开发可接受；DEV=与官方或客户端契约不符，会功能缺失/错乱；BUG=崩溃/必然错误；MISSING=无实际实现。未跑真机=标"未验证"。

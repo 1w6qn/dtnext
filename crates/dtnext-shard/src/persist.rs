@@ -248,7 +248,8 @@ pub struct Record {
 /// 把一条记录编码成 DTL2 帧：magic|seq u64|ts i64|uid_len u16|uid|op u16|payload_len u32|crc u32|payload。
 fn encode_frame(seq: u64, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Vec<u8> {
     let uid_bytes = uid.as_bytes();
-    let mut frame = Vec::with_capacity(WAL_HEADER_LEN + uid_bytes.len() + WAL_TAIL_LEN + payload.len());
+    let mut frame =
+        Vec::with_capacity(WAL_HEADER_LEN + uid_bytes.len() + WAL_TAIL_LEN + payload.len());
     frame.extend_from_slice(LOG_MAGIC);
     frame.extend_from_slice(&seq.to_le_bytes());
     frame.extend_from_slice(&(ts as u64).to_le_bytes());
@@ -447,7 +448,8 @@ pub struct Snapshot {
 impl Snapshot {
     /// 打开并校验快照 footer 与索引（不校验 blob 区，按需校验）。
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = File::open(path).with_context(|| format!("open snapshot {}", path.display()))?;
+        let mut file =
+            File::open(path).with_context(|| format!("open snapshot {}", path.display()))?;
         let len = file.metadata()?.len();
         if len < SNAP_FOOTER_LEN {
             bail!("snapshot {} is too short ({} bytes)", path.display(), len);
@@ -580,14 +582,16 @@ impl SnapshotWriter {
         self.hash = fnv1a_add(self.hash, uid_bytes);
         self.hash = fnv1a_add(self.hash, &len_le);
         self.hash = fnv1a_add(self.hash, blob);
-        self.entries.push((uid.to_string(), offset, blob.len() as u32, crc));
+        self.entries
+            .push((uid.to_string(), offset, blob.len() as u32, crc));
         Ok(())
     }
 
     /// 写索引与 footer，fsync 后原子替换 snapshot.bin，返回打开的新快照句柄。
     pub fn finish(mut self) -> Result<Snapshot> {
         let index_offset = self.pos;
-        let mut index = Vec::with_capacity(self.entries.iter().map(|(uid, ..)| uid.len() + 18).sum());
+        let mut index =
+            Vec::with_capacity(self.entries.iter().map(|(uid, ..)| uid.len() + 18).sum());
         for (uid, offset, len, crc) in &self.entries {
             let uid_bytes = uid.as_bytes();
             index.extend_from_slice(&(uid_bytes.len() as u16).to_le_bytes());
@@ -733,7 +737,8 @@ impl ColdStore {
     #[allow(dead_code)]
     pub fn append(&mut self, uid: &str, base_seq: u64, blob: &[u8]) -> Result<()> {
         let uid_bytes = uid.as_bytes();
-        let mut frame = Vec::with_capacity((COLD_HEADER_LEN as usize) + uid_bytes.len() + 8 + blob.len());
+        let mut frame =
+            Vec::with_capacity((COLD_HEADER_LEN as usize) + uid_bytes.len() + 8 + blob.len());
         frame.extend_from_slice(COLD_MAGIC);
         frame.extend_from_slice(&base_seq.to_le_bytes());
         frame.extend_from_slice(&(uid_bytes.len() as u16).to_le_bytes());
@@ -897,7 +902,6 @@ pub fn snapshot_uids(
     set.extend(snapshot);
     set.into_iter().collect()
 }
-
 
 /// 模块 #2：/building/gainIntimacy（payload = {charInstId}，ts=请求 now）。
 pub const OP_GAIN_INTIMACY: u16 = 28;
@@ -1259,60 +1263,56 @@ pub const OP_RLV2_CLOSE_RECRUIT_TICKET: u16 = 228;
 pub const OP_RLV2_DICE_CHOICE: u16 = 229;
 /// /rlv2/gameSettle（payload 空；消费 pending 里的 GAME_SETTLE，重放确定性来自已写入的 brief/record）。
 pub const OP_RLV2_GAME_SETTLE: u16 = 230;
-/// /rlv2/buyGoods（payload {select,leave}；重放用 record.ts 复算招募券候选）。
-pub const OP_RLV2_BUY_GOODS: u16 = 231;
-/// /rlv2/leaveShop（payload 空；重放用 record.ts 复算进层地图与入口事件）。
-pub const OP_RLV2_LEAVE_SHOP: u16 = 232;
-/// /rlv2/expeditionChoice（payload {choice,leave}；纯确定性：结果场景来自内容包 NextSceneId）。
-pub const OP_RLV2_EXPEDITION_CHOICE: u16 = 244;
-/// /rlv2/game/confirmExpeditonReturn（payload 空；重放读存档内 expeditionReturn，record.ts 作 now）。
-pub const OP_RLV2_CONFIRM_EXPEDITION_RETURN: u16 = 245;
 
-/// /rlv2/refreshShop（payload 空；重放用 record.ts 复算 r2 骰子/货架）。
-pub const OP_RLV2_REFRESH_SHOP: u16 = 233;
-/// /rlv2/shopAction（payload {buy,recycle,leave}；官方聚合路由，重放与 buy/leave 同源）。
-pub const OP_RLV2_SHOP_ACTION: u16 = 234;
-/// /rlv2/shopBattleStart（payload 空；addExcludeList 来自已持久化货架）。
-pub const OP_RLV2_SHOP_BATTLE_START: u16 = 235;
-/// /rlv2/bankPut（payload 空；投入与解锁档位均为确定性计算）。
-pub const OP_RLV2_BANK_PUT: u16 = 236;
-/// /rlv2/bankWithdraw（payload {count}；重放复算取款与费率）。
-pub const OP_RLV2_BANK_WITHDRAW: u16 = 237;
-/// /rlv2/confirmTraderReturn（payload 空；消费已持久化 status.traderReturn）。
-pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 238;
-/// /rlv2/chooseInitialExploreTool（payload {select}；消费已持久化 GAME_INIT_EXPLORE_TOOL pending）。
-pub const OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL: u16 = 248;
-/// /rlv2/setPinned（payload {id}；幂等写顶层 rlv2.pinned）。
-pub const OP_RLV2_SET_PINNED: u16 = 249;
-/// /rlv2/nodeMission/giveUp（payload 空；nodeMission.state=3 + WAIT_MOVE）。
-pub const OP_RLV2_NODE_MISSION_GIVE_UP: u16 = 250;
+/// 玩家请求前的任务周期刷新（payload 空；只更新周期任务/点数与 lastRefreshTs，不改会话密钥）。
+pub const OP_MISSION_PERIOD_REFRESH: u16 = 231;
 
-/// /rlv2/battlePass/getReward（payload {theme,rewards}；重放同参数，发放时间戳取 record.ts）。
-pub const OP_RLV2_BP_GET_REWARD: u16 = 246;
+/// /rlv2/shopAction（以及 2.7.91 的 buyGoods/leaveShop 别名；payload {buy,recycle,leave}）。
+///
+/// 232-250 在历史版本中已被旧 rlv2 商店/任务实现占用；即使当前工作树删除了
+/// 那些模块，旧 WAL 仍可能重放，因此新版统一入口使用 251，避免语义串线。
+pub const OP_RLV2_SHOP_ACTION: u16 = 251;
+/// /rlv2/refreshShop（payload 空；r2 保留延迟换货 marker，重放仍按记录时间复算）。
+pub const OP_RLV2_REFRESH_SHOP: u16 = 252;
+/// /rlv2/bankPut（payload 空；每次投入 1 源石锭并结算 BankRewards）。
+pub const OP_RLV2_BANK_PUT: u16 = 253;
+/// /rlv2/bankWithdraw（payload {count?}；fee_add/exchange 两种取款语义）。
+pub const OP_RLV2_BANK_WITHDRAW: u16 = 254;
+/// /rlv2/confirmTraderReturn（payload 空；消费 player.status.traderReturn）。
+pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 255;
+/// /rlv2/shopBattleStart（payload 空；开商店战斗并冻结商店为战后零价状态）。
+pub const OP_RLV2_SHOP_BATTLE_START: u16 = 256;
+/// /rlv2/readEndingChange（payload 空；确认结局变化提示并回 WAIT_MOVE）。
+pub const OP_RLV2_READ_ENDING_CHANGE: u16 = 257;
+/// /rlv2/setPinned（payload {id:string|null}；全局置顶主题，单值）。
+pub const OP_RLV2_SET_PINNED: u16 = 258;
+/// /rlv2/chooseInitialExploreTool（payload {select}；消费开局探索工具 pending）。
+pub const OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL: u16 = 259;
+/// /rlv2/confirmZoneReward（payload {itemType}；消费区域奖励展示 key）。
+pub const OP_RLV2_CONFIRM_ZONE_REWARD: u16 = 260;
+/// /rlv2/rerollNode（payload {nodeIndex}；rogue_4 节点变化）。
+pub const OP_RLV2_REROLL_NODE: u16 = 261;
+/// /social 原生校验规则版本；46/47/48 保留历史 WAL 解释。
+pub const OP_SET_ASSIST_CHAR_LIST_V2: u16 = 262;
+pub const OP_SET_CARD_SHOW_MEDAL_V2: u16 = 263;
+pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
+/// /user 已校验并编码成功的状态提交（payload {operation,partitions}）。
+/// 保存实际改变的分区，旧 op 继续按旧规则重放；拒绝请求不进入此日志。
+pub const OP_USER_COMMIT_V2: u16 = 265;
+/// 回溯初始化与周机会刷新；冻结实际分区，旧 syncData WAL 不追加新行为。
+pub const OP_RETRO_REFRESH: u16 = 266;
+/// 社交事实提交：已验证的分区 patch（含源 outbox／接收去重），旧记录不重算新规则。
+pub const OP_SOCIAL_COMMIT: u16 = 267;
+/// 回溯通关奖励补领的业务操作号；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
+pub const OP_RETRO_PASS_REWARD: u16 = 268;
 
-/// /rlv2/useTotem（payload {totemIndex,nodeIndex}；重放用 record.ts 复算自动选点与额外节点）。
-pub const OP_RLV2_USE_TOTEM: u16 = 247;
-
-/// /rlv2/readEndingChange（payload 空；只清 player.chgEnding，重放幂等）。
-pub const OP_RLV2_READ_ENDING_CHANGE: u16 = 239;
-/// /rlv2/nodeMission/closeTip（payload 空；只置 nodeMission.tip=true）。
-pub const OP_RLV2_NODE_MISSION_CLOSE_TIP: u16 = 240;
-/// /rlv2/nodeMission/confirm（payload 空；重放用 record.ts 复算任务奖励场景候选）。
-pub const OP_RLV2_NODE_MISSION_CONFIRM: u16 = 241;
-/// /rlv2/getTicketAssistList（payload {ticketIndex,profession}；当前只回空助战数组）。
-pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 242;
-/// /rlv2/recruitAssistChar（fail-closed，无成功写档；op 号保留，社交数据接入后启用）。
-#[allow(dead_code)] // 当前 fail-closed 不写 WAL，保留 op 号避免后续重排。
-pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 243;
-
+/// 明确以 Minimal 创建的新账号的 v3 寻访来源见证；导入与旧日志不推定新账号。
+pub const OP_GACHA_FRESH_ORIGIN: u16 = 269;
 
 /// PRTS 初代危机合约归档：版本化 activity/dnExt 分区收据，独立于历史 op200/201。
 pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 
 /// 形艺特辑：版本化状态与隐藏 JPEG 缩略图分区收据。
 pub const OP_GALLERY_COMMIT: u16 = 272;
-
-/// 社交事实提交：已验证的分区 patch（含源 outbox／接收去重），旧记录不重算新规则。
-pub const OP_SOCIAL_COMMIT: u16 = 267;
 /// 愚人节活动：version=1 的已提交分区结果，包含独立战斗/直播凭证与实际奖励。
 pub const OP_APRIL_FOOL_COMMIT: u16 = 273;

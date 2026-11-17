@@ -13,12 +13,18 @@ fn main() -> anyhow::Result<()> {
     let mut state = PlayerState::from_save_str(&raw)?;
     let first = Instant::now();
     recompute_char_scales(&mut state, Some(&package))?;
-    println!("first (parses building+troop partitions): {:.3} ms", first.elapsed().as_secs_f64() * 1e3);
+    println!(
+        "first (parses building+troop partitions): {:.3} ms",
+        first.elapsed().as_secs_f64() * 1e3
+    );
     let n = 200;
     let start = Instant::now();
     for _ in 0..n {
         recompute_char_scales(&mut state, Some(&package))?;
     }
-    println!("steady: {:.3} ms/op", start.elapsed().as_secs_f64() * 1e3 / n as f64);
+    println!(
+        "steady: {:.3} ms/op",
+        start.elapsed().as_secs_f64() * 1e3 / n as f64
+    );
     Ok(())
 }

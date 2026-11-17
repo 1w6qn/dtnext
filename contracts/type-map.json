@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 211,
-    "request_only": 6,
+    "both": 242,
+    "request_only": 3,
     "response_only": 2,
-    "unmatched": 129,
+    "unmatched": 101,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 61
+    "manual_overrides": 102
   },
   "ground_truth": [
     {
@@ -2045,19 +2045,23 @@
     {
       "path": "/campaignV2/battleFinish",
       "request": {
-        "class": "CrisisV2BattleFinishRequest",
-        "confidence": "suffix",
+        "class": "CampaignFinishBattleRequest",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleRequest",
         "fields": [
           {
-            "name": "battleLog",
+            "name": "data",
             "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
           }
         ]
       },
       "response": {
-        "class": "CrisisV2BattleFinishResponse",
-        "confidence": "suffix",
+        "class": "CampaignFinishBattleResponse",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleResponse",
         "fields": [
           {
@@ -2065,28 +2069,81 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "mapId",
-            "ty": "string"
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
-            "name": "isNewRecord",
-            "ty": "bool"
+            "name": "result",
+            "ty": "int"
           },
           {
-            "name": "ts",
-            "ty": "long"
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "currentFeeBefore",
+            "ty": "int"
+          },
+          {
+            "name": "currentFeeAfter",
+            "ty": "int"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:143 CAMP_BATTLE_FINISH=/campaignV2/battleFinish；Torappu.Battle.UI/UIBattleFinishServiceState.cs:717-724 构造 CampaignFinishBattleRequest。PC 2.7.91 dump.cs:126661-126693、127788-127792、127883-127894：请求仅 data:string/battleData（completeTime/isCheat 位于 battleData）；响应含 CommonFinishBattleResponse 全部奖励数组及 currentFeeBefore/currentFeeAfter/unlockStages/alert，继承 PlayerDeltaResponse。旧 suffix 错配 CrisisV2；显式字段避免基类嵌套 RewardModel 导致的字段漏扫。"
     },
     {
       "path": "/campaignV2/battleStart",
       "request": {
-        "class": "CrisisV2BattleStartRequest",
-        "confidence": "suffix",
-        "base": "CrisisStartBattleBaseRequest",
+        "class": "CampaignStartBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleRequest",
         "fields": [
+          {
+            "name": "usePracticeTicket",
+            "ty": "bool"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
           {
             "name": "squad",
             "ty": "CommonStartBattleRequest.SquadModel"
@@ -2096,23 +2153,27 @@
             "ty": "SquadFriendData"
           },
           {
-            "name": "mapId",
-            "ty": "string"
+            "name": "isReplay",
+            "ty": "bool"
           },
           {
-            "name": "runeSlots",
-            "ty": "List<string>"
+            "name": "startTs",
+            "ty": "long"
           }
         ]
       },
       "response": {
-        "class": "CrisisV2BattleStartResponse",
-        "confidence": "suffix",
-        "base": "CrisisStartBattleBaseResponse",
+        "class": "CampaignStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "result",
@@ -2124,25 +2185,173 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:140 CAMP_BATTLE_START=/campaignV2/battleStart；BattleStartController.cs:1085-1088 使用 CampaignStartBattleRequest/CampaignStartBattleResponse。PC 2.7.91 dump.cs:126631-126657、133526-133547：请求继承 CommonStartBattleRequest（usePracticeTicket:bool/stageId:string/squad/assistFriend/isReplay:bool/startTs:long），响应继承 CommonStartBattleResponse（result:int/battleId:string）及 PlayerDeltaResponse。旧 suffix 错配 CrisisV2；显式字段保留含嵌套类基类的完整外层字段。"
     },
     {
       "path": "/campaignV2/battleSweep",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CampaignSweepRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CampaignFinishBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "currentFeeBefore",
+            "ty": "int"
+          },
+          {
+            "name": "currentFeeAfter",
+            "ty": "int"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:146 CAMP_BATTLE_SWEEP=/campaignV2/battleSweep；PC 2.7.91 dump.cs:126697-126707 请求为 CampaignSweepRequest（stageId:string/itemId:string/instId:int），1146260、1146311 的扫荡成功回调使用 CampaignFinishBattleResponse；2.7.71 Torappu.UI.Campaign/CampaignFastBattleState.cs:257 同型。客户端无 CampaignSweepResponse，扫荡复用剿灭结算响应，继承 PlayerDeltaResponse。"
     },
     {
       "path": "/campaignV2/getBreakReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CampaignConfirmBreakRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "indexList",
+            "ty": "int[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "CampaignConfirmBreakRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "feeAdd",
+            "ty": "int"
+          },
+          {
+            "name": "items",
+            "ty": "List<CampaignConfirmBreakRewardResponse.RewardItem>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:134 CAMP_CONFIRM_BREAK_REWARD=/campaignV2/getBreakReward；PC 2.7.91 dump.cs:126553-126607 请求 stageId:string/indexList:int[]，响应 feeAdd:int/items:List<RewardItem>（type 为字符串 ItemType、id:string/charGet:GachaResult/count:int），继承 PlayerDeltaResponse。路径与 ConfirmBreakReward 类名异词，旧启发式未命中。"
     },
     {
       "path": "/campaignV2/getExMissionReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CampaignGetCommonMissionRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CampaignGetCommonMissionRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Torappu.Network/ServiceCode.cs:137 CAMP_GET_COMMON_MISSION_REWARD=/campaignV2/getExMissionReward；PC 2.7.91 dump.cs:126610-126627 请求 id:string，响应仅继承 PlayerDeltaResponse，无 feeAdd 字段。路径 ExMissionReward 与 GetCommonMissionReward 异名，旧启发式未命中。"
     },
     {
       "path": "/captcha/v1/register",
@@ -2191,9 +2400,42 @@
     },
     {
       "path": "/charBuild/addonStory/unlock",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "HandBookUnlockStoryCharBuildRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "storyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "HandBookUnlockStoryCharBuildResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<HandBookMissionReward>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "Torappu/HandBookUnlockStoryCharBuildRequest.cs（charId/storyId）与 HandBookUnlockStoryCharBuildResponse.cs（rewards）；pushMessage 来自其 PlayerDeltaResponse 基类，初始化器导致原扫描器漏抽取。类名使用 HandBook/CharBuild 而路径使用 addonStory。"
     },
     {
       "path": "/charBuild/batchSetCharVoiceLan",
@@ -2239,15 +2481,73 @@
     },
     {
       "path": "/charBuild/evolveCharUseItem",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "EvolveCharUseItemRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "EvolveCharUseItemResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:134032–134051，charInstId:int/itemId:string/instId:int，响应继承 PlayerDeltaResponse。旧类型映射未匹配；实例必须按原生整数兼容读取。"
     },
     {
       "path": "/charBuild/getSpCharMissionReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "GetSpCharMissionRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "missionId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetSpCharMissionRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "Torappu/GetSpCharMissionRewardRequest.cs（charId/missionId）与 GetSpCharMissionRewardResponse.cs（items:List<ItemGet> + PlayerDeltaResponse）；类名省略路径域 charBuild，启发式未命中。"
     },
     {
       "path": "/charBuild/lockChar",
@@ -2293,9 +2593,38 @@
     },
     {
       "path": "/charBuild/upgradeCharLevelMaxUseItem",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UpgradeCharLevelMaxRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInsId",
+            "ty": "int"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "itemInsId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeCharLevelMaxResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:133837–133855，原生类名无 UseItem，字段 charInsId:int/itemId:string/itemInsId:int，Ins 拼写不能改成 Inst；响应继承 PlayerDeltaResponse。"
     },
     {
       "path": "/charBuild/upgradeEquipment",
@@ -2317,9 +2646,42 @@
     },
     {
       "path": "/charBuild/upgradeSpecializedSkillUseItem",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UpgradeSpecializedSkillUseItemRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "charInsId",
+            "ty": "int"
+          },
+          {
+            "name": "skillIndex",
+            "ty": "int"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "itemInsId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "UpgradeSpecializedSkillUseItemResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:134055–134074，charInsId:int/skillIndex:int/itemId:string/itemInsId:int，Ins 拼写为原生字段；响应继承 PlayerDeltaResponse。"
     },
     {
       "path": "/charRotation/createPreset",
@@ -2850,21 +3212,63 @@
     },
     {
       "path": "/depot/getCharGachaVoucherDetail",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "VoucherCharDetailRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "itemId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "VoucherCharDetailResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "info",
+            "ty": "CharGachaVoucherData"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:308 定义 CHAR_GACHA_VOUCHER_DETAIL；Torappu/VoucherCharDetailRequest.cs:6-10 仅 itemId:string，VoucherCharDetailResponse.cs:6-10 无基类且仅 info:CharGachaVoucherData，属于 plain。CharGachaVoucherData.cs:38 的 voucherType 是 GachaVoucherType；原生类名词序为 VoucherCharDetail，启发式无法按路径对应。"
     },
     {
       "path": "/depot/getMaterialVoucherDetail",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "VoucherItemDetailRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "itemId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "VoucherItemDetailResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "info",
+            "ty": "ItemVoucherData"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:311 定义 ITEM_GACHA_VOUCHER_DETAIL；Torappu/VoucherItemDetailRequest.cs:6-10 仅 itemId:string，VoucherItemDetailResponse.cs:6-10 无基类且仅 info:ItemVoucherData，属于 plain。历史官服 reference/tmp/depot_getMaterialVoucherDetail_req_1362.json 与 res_1361.json 为 randomMaterial_10 的 plain info/pool；原生使用 Item 而非路径 Material。"
     },
     {
       "path": "/depot/getVoucherDetail",
       "request": {
         "class": "GetVoucherDetailRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -2879,7 +3283,7 @@
       },
       "response": {
         "class": "GetVoucherDetailResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -2912,13 +3316,14 @@
           }
         ]
       },
-      "envelope": "plain"
+      "envelope": "plain",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:302 定义 GET_VOUCHER_DETAIL；Torappu/GetVoucherDetailRequest.cs:6-14 为 instId:string/itemId:string，GetVoucherDetailResponse.cs:7-35 无基类，字段 voucherType/pickNum/voucherBgDec/extraDataDic/itemList/validTimeInfo/voucherDescDetail，属于 plain。历史官服 reference/tmp/depot_getVoucherDetail_req_1422.json 与 res_1421.json 证实 MATERIAL_VOUCHER 详情无 delta。显式映射防止与 Char/Item 随机凭证详情混淆。"
     },
     {
       "path": "/depot/useCharGachaVoucher",
       "request": {
         "class": "UseCharGachaVoucherRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -2933,7 +3338,7 @@
       },
       "response": {
         "class": "UseCharGachaVoucherResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -2946,13 +3351,14 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:314 定义 CHAR_GACHA_VOUCHER；Torappu/UseCharGachaVoucherRequest.cs:6-14 为 instId:string/itemId:string，UseCharGachaVoucherResponse.cs:7-11 继承 PlayerDeltaResponse，自有 charGet:List<GachaResult>。显式映射保留干员随机券结果列表，避免退化为纯 delta 或混为 voucherGacha.items。"
     },
     {
       "path": "/depot/useFullPotentialItem",
       "request": {
         "class": "UseFullPotentialItemRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -2963,7 +3369,7 @@
       },
       "response": {
         "class": "UseFullPotentialItemResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -2972,13 +3378,14 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:320 定义 USE_FULL_POTENTIAL_ITEM；Torappu/UseFullPotentialItemRequest.cs:6-10 只有 itemId:string，没有 charInstId/targetRank，UseFullPotentialItemResponse.cs:6 继承 PlayerDeltaResponse，无自有字段。专属目标由官方 item_table.FullPotentialCharacters[charId].ItemId 绑定；显式映射避免把服务端兼容参数当作原生字段。"
     },
     {
       "path": "/depot/useMaterialVoucher",
       "request": {
         "class": "UseMaterialVoucherRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -2997,7 +3404,7 @@
       },
       "response": {
         "class": "UseMaterialVoucherResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -3010,13 +3417,14 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:317 定义 ITEM_GACHA_VOUCHER；Torappu/UseMaterialVoucherRequest.cs:6-18 为 instId:string/itemId:string/count:int，UseMaterialVoucherResponse.cs:7-11 继承 PlayerDeltaResponse，自有 itemGet:List<ItemGet>。历史官服 reference/tmp/depot_useMaterialVoucher_req_1364.json 的 count=2、res_1363.json 的两项 MATERIAL 奖励与该声明一致。"
     },
     {
       "path": "/depot/useOptionVoucher",
       "request": {
         "class": "UseOptionalVoucherRequest",
-        "confidence": "prefix-domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -3039,7 +3447,7 @@
       },
       "response": {
         "class": "UseOptionalVoucherResponse",
-        "confidence": "prefix-domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -3052,13 +3460,47 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:323 定义 USE_OPTION_VOUCHER；Torappu/UseOptionalVoucherRequest.cs:7-30 为 instId:string/itemId:string/choices:List<OptionalChoiceItem>/voucherCount:int（默认1），UseOptionalVoucherResponse.cs:7-11 继承 PlayerDeltaResponse，自有 itemGet:List<ItemGet>。历史官服 reference/tmp/depot_useOptionVoucher_req_1424.json/res_1423.json 证实三券选择 count=3 并返回带 type 的 ItemGet；类名 Optional 与路径 Option 不同。"
     },
     {
       "path": "/depot/voucherGacha",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "VoucherGachaDetailRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "charId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "VoucherGachaDetailResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:305 定义 VOUCHER_GACHA；Torappu/VoucherGachaDetailRequest.cs:6-18 为 instId:string/itemId:string/charId:string，VoucherGachaDetailResponse.cs:7-11 继承 PlayerDeltaResponse，自有 items:List<ItemGet>。原生类名比路径多 Detail，不能误配 useCharGachaVoucher 的 charGet 响应。"
     },
     {
       "path": "/gacha/advancedGacha",
@@ -3292,9 +3734,42 @@
     },
     {
       "path": "/gacha/getPoolDetail",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "GetDetailGachaRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "poolId",
+            "ty": "string"
+          },
+          {
+            "name": "gachaObjGroupType",
+            "ty": "GachaDetailData.GachaObjGroupType"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetDetailGachaResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "detailInfo",
+            "ty": "GachaDetailData"
+          },
+          {
+            "name": "gachaObjGroupType",
+            "ty": "GachaDetailData.GachaObjGroupType"
+          },
+          {
+            "name": "hasRateUp",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.91 dump.cs:128659-128676,128944-128967; 2.7.71 Assembly-CSharp/Torappu 原生请求响应声明。getPoolDetail 路径的原生类名为 GetDetailGacha，plain 响应含 detailInfo/gachaObjGroupType/hasRateUp；refreshTags 继承 PlayerDeltaResponse。"
     },
     {
       "path": "/gacha/normalGacha",
@@ -3336,9 +3811,30 @@
     },
     {
       "path": "/gacha/refreshTags",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RefreshTagsGachaRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "slotId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "RefreshTagsGachaResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:128659-128676,128944-128967; 2.7.71 Assembly-CSharp/Torappu 原生请求响应声明。getPoolDetail 路径的原生类名为 GetDetailGacha，plain 响应含 detailInfo/gachaObjGroupType/hasRateUp；refreshTags 继承 PlayerDeltaResponse。"
     },
     {
       "path": "/gacha/syncNormalGacha",
@@ -3627,7 +4123,7 @@
       "path": "/medal/rewardMedal",
       "request": {
         "class": "GetRewardMedalRequest",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -3642,7 +4138,7 @@
       },
       "response": {
         "class": "GetRewardMedalResponse",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -3650,12 +4146,17 @@
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
             "name": "items",
             "ty": "List<ItemGet>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "Torappu/GetRewardMedalRequest.cs（medalId/group）与 GetRewardMedalResponse.cs（items）；pushMessage 是 PlayerDeltaResponse.cs 上明确声明的继承字段，其带 new List<T>() 的初始化器被旧扫描器漏抽取，故显式补齐后校验。"
     },
     {
       "path": "/medal/setCustomData",
@@ -3782,9 +4283,38 @@
     },
     {
       "path": "/mission/confirmMultiGroupMissionList",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "TemplateActivityConfirmMissionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionIds",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "TemplateActivityConfirmMissionResponse",
+        "confidence": "manual-override",
+        "base": "TemplateMissionCommonConfirmResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "Torappu.UI.TemplateMission/TemplateActivityConfirmMissionConfig.cs 的 serviceCode 明确返回 /mission/confirmMultiGroupMissionList，ParseRequest 写 missionIds；TemplateActivityConfirmMissionResponse 继承 TemplateMissionCommonConfirmResponse（items:List<RewardItemModel>）及 PlayerDeltaResponse。非根协议目录需要显式字段。"
     },
     {
       "path": "/mission/exchangeMissionRewards",
@@ -4921,15 +5451,47 @@
     },
     {
       "path": "/rlv2/bankPut",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeBankInvestRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeBankInvestResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeBankInvestRequest.cs 为空请求类，RoguelikeBankInvestResponse.cs 继承 PlayerDeltaResponse；路径与类名无启发式后缀匹配。"
     },
     {
       "path": "/rlv2/bankWithdraw",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeBankWithdrawRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeBankWithdrawResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeBankWithdrawRequest.cs（2.7.71 空类，旧版 wire 可有 count）与 RoguelikeBankWithdrawResponse.cs（继承 PlayerDeltaResponse）；路径与类名无启发式后缀匹配。"
     },
     {
       "path": "/rlv2/battleFinish",
@@ -4977,9 +5539,30 @@
     },
     {
       "path": "/rlv2/chooseInitialExploreTool",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeSelectInitialExploreToolRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "select",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeSelectInitialExploreToolResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeSelectInitialExploreToolRequest.cs 的 select:string 与 RoguelikeSelectInitialExploreToolResponse.cs（继承 PlayerDeltaResponse）；路径 choose 与类名 Select 不一致，启发式未命中。"
     },
     {
       "path": "/rlv2/chooseInitialRecruitSet",
@@ -5001,15 +5584,52 @@
     },
     {
       "path": "/rlv2/confirmTraderReturn",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeTraderReturnRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeTraderReturnResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeTraderReturnRequest.cs 为空请求类，RoguelikeTraderReturnResponse.cs 继承 PlayerDeltaResponse；路径与类名无启发式后缀匹配。"
     },
     {
       "path": "/rlv2/confirmZoneReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeZoneRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "itemType",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeZoneRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeZoneRewardRequest.cs 的 itemType:string，RoguelikeZoneRewardResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
     },
     {
       "path": "/rlv2/copper/gild",
@@ -5085,9 +5705,25 @@
     },
     {
       "path": "/rlv2/readEndingChange",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeReadEndingChangeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeReadEndingChangeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeReadEndingChangeRequest.cs 为空请求类，RoguelikeReadEndingChangeResponse.cs 继承 PlayerDeltaResponse；服务码路径与客户端类可精确对应但旧扫描未绑定。"
     },
     {
       "path": "/rlv2/recruitAssistChar",
@@ -5109,9 +5745,30 @@
     },
     {
       "path": "/rlv2/rerollNode",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeRollNodeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "nodeIndex",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeRollNodeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeRollNodeRequest.cs 的 nodeIndex:string，RoguelikeRollNodeResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
     },
     {
       "path": "/rlv2/sacrificeChoice",
@@ -5127,9 +5784,30 @@
     },
     {
       "path": "/rlv2/setPinned",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikePinTopicRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikePinTopicResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikePinTopicRequest.cs 的 id:string，RoguelikePinTopicResponse.cs 继承 PlayerDeltaResponse；路径 setPinned 与类名 PinTopic 不一致，启发式未命中。"
     },
     {
       "path": "/rlv2/shopAction",
@@ -5139,9 +5817,25 @@
     },
     {
       "path": "/rlv2/shopBattleStart",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeShopBattleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeShopBattleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 客户端 Torappu/RoguelikeShopBattleRequest.cs 为空请求类，RoguelikeShopBattleResponse.cs 继承 PlayerDeltaResponse；路径含 ShopBattleStart 而类名是 ShopBattle，启发式后缀不命中。"
     },
     {
       "path": "/rlv2/specialZone/leave",
@@ -5283,9 +5977,30 @@
     },
     {
       "path": "/setting/perf/setLowPower",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "SetLowPowerRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "newValue",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetLowPowerResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Assembly-CSharp/Torappu/SetLowPowerRequest.cs:6-9 的 newValue:int；SetLowPowerResponse.cs:6 继承 PlayerDeltaResponse，无自有字段。路径包含 perf，启发式未匹配。"
     },
     {
       "path": "/shop/buyCashGood",
@@ -6388,7 +7103,7 @@
       "path": "/social/getFriendRequestList",
       "request": {
         "class": "GetFriendRequestListRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -6397,8 +7112,31 @@
           }
         ]
       },
-      "response": null,
-      "envelope": "plain"
+      "response": {
+        "class": "GetFriendRequestResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "requestList",
+            "ty": "List<FriendData>"
+          },
+          {
+            "name": "resultIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:128302-128323：GetFriendRequestListRequest.idList:List<string>，实际响应名 GetFriendRequestResponse:PlayerDeltaResponse（少 List），requestList:List<FriendData>/resultIdList:List<string>。2.7.71 Torappu.UI.Friend/FriendListStateBean.cs:368 的 ApplyRequestListData 接收该响应类；旧启发式因异名未命中。基类字段见 PC dump.cs:124571-124577。"
     },
     {
       "path": "/social/getSortListInfo",
@@ -6444,9 +7182,42 @@
     },
     {
       "path": "/social/processFriendRequest",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ProcessFriendRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          },
+          {
+            "name": "action",
+            "ty": "FriendDealEnum"
+          }
+        ]
+      },
+      "response": {
+        "class": "ProcessFriendResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:128183-128204：实际请求 ProcessFriendRequest（friendId:string/action:FriendDealEnum），响应 ProcessFriendResponse:PlayerDeltaResponse，仅自有 result:int，没有 friendNum。FriendDealEnum 在 dump.cs:128094-128099 定义 ACCEPT=1、REFUSE=0。路径末尾 Request 是业务名称的一部分，旧启发式未命中；基类字段见 dump.cs:124571-124577。"
     },
     {
       "path": "/social/receiveSocialPoint",
@@ -6509,9 +7280,50 @@
     },
     {
       "path": "/social/sendFriendRequest",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "SendFriendRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "friendId",
+            "ty": "string"
+          },
+          {
+            "name": "afterBattle",
+            "ty": "int"
+          },
+          {
+            "name": "originType",
+            "ty": "int"
+          },
+          {
+            "name": "battleOrigin",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SendFriendResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:128145-128179：实际请求 SendFriendRequest（friendId/afterBattle/originType/battleOrigin），响应 SendFriendResponse:PlayerDeltaResponse（result:int）；2.7.71 Torappu.UI.Friend/FriendSearchState.cs:209-215 构造同名请求并使用 SendFriendResponse。路径末尾 Request 是业务名称的一部分，旧启发式把它重复当协议类后缀而未命中。基类字段见 PC dump.cs:124571-124577。"
     },
     {
       "path": "/social/setAssistCharList",
@@ -6577,7 +7389,7 @@
       "path": "/social/setFriendAlias",
       "request": {
         "class": "SetFriendAliasRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -6590,14 +7402,33 @@
           }
         ]
       },
-      "response": null,
-      "envelope": "plain"
+      "response": {
+        "class": "SetAssistAliasResponse",
+        "confidence": "manual-override",
+        "base": "ExaminResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "ExaminResultType"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:128382-128400：SetFriendAliasRequest.friendId/alias:string；实际响应 SetAssistAliasResponse:ExaminResponse（原生使用 Assist 而非 Friend）。ExaminResponse:PlayerDeltaResponse 的 result:ExaminResultType 见 dump.cs:128047-128069（SUCCESS=0）；2.7.71 Torappu.UI.Friend/FriendListState.cs:270-276 的同一发送分支使用该请求/响应配对。基类字段见 PC dump.cs:124571-124577。"
     },
     {
       "path": "/social/setStarFriendList",
       "request": {
         "class": "SetStarFriendListRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -6608,16 +7439,29 @@
       },
       "response": {
         "class": "SetStarFriendListResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "SetStarFriendListResponse.Result"
+          },
+          {
+            "name": "newIdList",
+            "ty": "List<string>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:128343-128378：SetStarFriendListRequest.idList:List<string>；SetStarFriendListResponse:PlayerDeltaResponse 含嵌套 Result 枚举（SUCC=0/FAIL=1）、result 与 newIdList。2.7.71 同名类把嵌套枚举放在字段前，旧扫描器提前结束而漏掉两个外层字段，显式字段防止重生成后退化为 delta-only。基类字段见 PC dump.cs:124571-124577。"
     },
     {
       "path": "/story/finishStory",
@@ -6653,12 +7497,23 @@
       "path": "/storyreview/markStoryAcceKnown",
       "request": {
         "class": "MarkStoryAcceKnownRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
         "fields": []
       },
-      "response": null,
-      "envelope": "plain"
+      "response": {
+        "class": "MarkStoryAcceKnownResponce",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Assembly-CSharp/Torappu/MarkStoryAcceKnownRequest.cs:6 为空请求；MarkStoryAcceKnownResponce.cs:6 继承 PlayerDeltaResponse，Responce 是原生拼写。"
     },
     {
       "path": "/storyreview/readStory",
@@ -6692,9 +7547,34 @@
     },
     {
       "path": "/storyreview/rewardGroup",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "StoryReviewRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "StoryReviewRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "Torappu/StoryReviewRewardRequest.cs（groupId）与 StoryReviewRewardResponse.cs（items:List<RewardItemModel> + PlayerDeltaResponse）；类名不含路径的 Group 后缀，启发式未命中。"
     },
     {
       "path": "/storyreview/trailReward",
@@ -6733,9 +7613,34 @@
     },
     {
       "path": "/storyreview/unlockStoryByCoin",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "UnlockReviewByCoinRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "storyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "UnlockReviewByCoinResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "unlockTs",
+            "ty": "long"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "客户端 Assembly-CSharp/Torappu/UnlockReviewByCoinRequest.cs:6-9 的 storyId:string；UnlockReviewByCoinResponse.cs:6-10 的 unlockTs:long，继承 PlayerDeltaResponse。原生类名使用 Review 而非 Story。"
     },
     {
       "path": "/survey/startSurvey",
@@ -7185,17 +8090,44 @@
       "path": "/user/auth",
       "request": {
         "class": "AuthRequest",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "token",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
         "class": "AuthResponse",
-        "confidence": "domain-stripped",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "uid",
+            "ty": "string"
+          },
+          {
+            "name": "isAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "isMinor",
+            "ty": "bool"
+          },
+          {
+            "name": "needAuthenticate",
+            "ty": "bool"
+          },
+          {
+            "name": "isLatestUserAgreement",
+            "ty": "bool"
+          }
+        ]
       },
-      "envelope": "plain"
+      "envelope": "plain",
+      "evidence": "PC 2.7.91 HGSDK.AuthRequest/AuthResponse（Arknights_timer/game_data/reference/pc_x64/dump.cs:8460–8560）。HGSDK SDK 鉴权无 PlayerDeltaResponse、AuthResponse 没有 result；旧映射误选 Torappu 同名空类。"
     },
     {
       "path": "/user/authenticateUserIdentity",
@@ -7218,7 +8150,7 @@
           },
           {
             "name": "captcha",
-            "ty": "JObject"
+            "ty": "string"
           }
         ]
       },
@@ -7626,7 +8558,7 @@
           },
           {
             "name": "captcha",
-            "ty": "JObject"
+            "ty": "string"
           }
         ]
       },
@@ -7709,7 +8641,7 @@
           },
           {
             "name": "captcha",
-            "ty": "JObject"
+            "ty": "string"
           }
         ]
       },
@@ -7826,7 +8758,7 @@
           },
           {
             "name": "captcha",
-            "ty": "JObject"
+            "ty": "string"
           }
         ]
       },
@@ -7897,7 +8829,7 @@
           },
           {
             "name": "captcha",
-            "ty": "JObject"
+            "ty": "string"
           }
         ]
       },
@@ -8064,7 +8996,7 @@
           },
           {
             "name": "captcha",
-            "ty": "JObject"
+            "ty": "string"
           }
         ]
       },

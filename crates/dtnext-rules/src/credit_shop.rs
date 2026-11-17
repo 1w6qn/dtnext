@@ -20,6 +20,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::blob_source::{BlobSource, DirSource};
+use crate::calendar::civil_from_days;
 use crate::RuleError;
 
 /// 信用交易所候选池文件（内容包外置数据，data/shop 下）。
@@ -80,16 +81,29 @@ impl CreditRows {
         let mut rows = Vec::new();
         if let Some(list) = value.get("rows").and_then(Value::as_array) {
             for row in list {
-                let Some(entries) = row.as_array() else { continue };
+                let Some(entries) = row.as_array() else {
+                    continue;
+                };
                 let mut out = Vec::new();
                 for entry in entries {
-                    let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+                    let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
                     out.push(CreditEntry {
                         id: id.to_string(),
                         count: entry.get("count").and_then(Value::as_i64).unwrap_or(1),
-                        origin_price: entry.get("originPrice").and_then(Value::as_i64).unwrap_or(0),
-                        allow95: entry.get("allow95").and_then(Value::as_bool).unwrap_or(false),
-                        allow99: entry.get("allow99").and_then(Value::as_bool).unwrap_or(false),
+                        origin_price: entry
+                            .get("originPrice")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0),
+                        allow95: entry
+                            .get("allow95")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        allow99: entry
+                            .get("allow99")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     });
                 }
                 if !out.is_empty() {
@@ -126,25 +140,12 @@ impl Rng {
     }
 
     fn next(&mut self) -> f64 {
-        self.state = self.state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        self.state = self
+            .state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
         self.state as f64 / 4_294_967_296.0
     }
-}
-
-/// 公历 (年, 月, 日) ← 1970-01-01 起的天数（Howard Hinnant 算法）。
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    (year, month, (doy - (153 * mp + 2) / 5 + 1))
 }
 
 /// 本地时区（UTC+8）04:00 重置边界下的日序号。
@@ -275,29 +276,40 @@ fn derived_costs(package: Option<&Package>, purchases: &Map<String, Value>) -> (
         let Some(record) = package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group_id) else {
             continue;
         };
-        let Some(entries) = record.list("CharDict") else { continue };
+        let Some(entries) = record.list("CharDict") else {
+            continue;
+        };
         let mut seen: Vec<String> = Vec::new();
         for i in 0..entries.len() {
-            let Some(entry) = entries.table(i) else { continue };
-            let Some(char_id) = entry.str("CharId").map(str::to_string) else { continue };
-            if seen.iter().any(|known| known == &char_id) { continue; }
+            let Some(entry) = entries.table(i) else {
+                continue;
+            };
+            let Some(char_id) = entry.str("CharId").map(str::to_string) else {
+                continue;
+            };
+            if seen.iter().any(|known| known == &char_id) {
+                continue;
+            }
             seen.push(char_id.clone());
-            let bought = purchases
-                .get(&char_id)
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            if bought <= 0 { continue; }
+            let bought = purchases.get(&char_id).and_then(Value::as_i64).unwrap_or(0);
+            if bought <= 0 {
+                continue;
+            }
             if group_id == "creditGroup2" {
                 group = "creditGroup2".to_string();
             }
             let mut tiers: Vec<i64> = Vec::new();
             for j in 0..entries.len() {
-                let Some(other) = entries.table(j) else { continue };
+                let Some(other) = entries.table(j) else {
+                    continue;
+                };
                 if other.str("CharId") == Some(char_id.as_str()) {
                     tiers.push(other.i64("UnlockNum").unwrap_or(0));
                 }
             }
-            if tiers.is_empty() { continue; }
+            if tiers.is_empty() {
+                continue;
+            }
             let index = (bought - 1).min(tiers.len() as i64 - 1).max(0) as usize;
             cost = cost.max(tiers[index]);
         }
@@ -317,18 +329,25 @@ fn current_contract(
         let Some(record) = package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group_id) else {
             continue;
         };
-        let Some(entries) = record.list("CharDict") else { continue };
+        let Some(entries) = record.list("CharDict") else {
+            continue;
+        };
         let mut seen: Vec<String> = Vec::new();
         for i in 0..entries.len() {
-            let Some(entry) = entries.table(i) else { continue };
-            let Some(char_id) = entry.str("CharId").map(str::to_string) else { continue };
-            if seen.iter().any(|known| known == &char_id) { continue; }
+            let Some(entry) = entries.table(i) else {
+                continue;
+            };
+            let Some(char_id) = entry.str("CharId").map(str::to_string) else {
+                continue;
+            };
+            if seen.iter().any(|known| known == &char_id) {
+                continue;
+            }
             seen.push(char_id.clone());
-            let bought = purchases
-                .get(&char_id)
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            if bought >= CONTRACT_MAX { continue; }
+            let bought = purchases.get(&char_id).and_then(Value::as_i64).unwrap_or(0);
+            if bought >= CONTRACT_MAX {
+                continue;
+            }
             return Some(Contract {
                 display_name: char_name(Some(package), &char_id),
                 char_id,
@@ -447,7 +466,11 @@ pub fn social_good_list(
         .get_i64(&["shop", "SOCIAL", "costSocialPoint"])
         .unwrap_or(0);
     // 存档里的累计信用消费是权威口径（购买路径实时累加）；缺失时才按已购信物档位推导。
-    let spent = if saved_cost > 0 { saved_cost } else { derived_cost };
+    let spent = if saved_cost > 0 {
+        saved_cost
+    } else {
+        derived_cost
+    };
     let contract = current_contract(package, &purchases, spent);
     let normal_count = if contract.is_some() { 9 } else { 10 };
     let mut good_list = Vec::new();

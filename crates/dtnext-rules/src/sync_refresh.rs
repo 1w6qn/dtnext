@@ -51,7 +51,10 @@ pub fn refresh_sync(
     pkg: &Package,
     now: i64,
 ) -> Result<SyncRefresh, RuleError> {
+    // 存档可能跨过活动窗口；大厅对 APRIL_FOOL 直接使用玩家 isOpen，
+    // 不能把旧种子的 true 原样下发。轻量窗口投影须先于 60s 回算门控。
     crate::april_fool::refresh(state, pkg, now)?;
+    crate::campaign::refresh(state, pkg, now)?;
     if gate_allows_skip(state, now) {
         return Ok(SyncRefresh {
             medals: MedalRefresh::default(),
@@ -79,8 +82,14 @@ fn gate_allows_skip(state: &mut PlayerState, now: i64) -> bool {
     let Some(gate) = ext_get(state, GATE_PATH) else {
         return false;
     };
-    let stored_version = gate.get("v").and_then(serde_json::Value::as_i64).unwrap_or(-1);
-    let ts = gate.get("ts").and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let stored_version = gate
+        .get("v")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(-1);
+    let ts = gate
+        .get("ts")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
     let day = gate
         .get("day")
         .and_then(serde_json::Value::as_i64)

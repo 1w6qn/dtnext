@@ -4,6 +4,7 @@ use dtnext_core::{Clock, Config};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+mod manage_backend;
 mod resources;
 
 #[derive(Debug, Parser)]
@@ -64,8 +65,7 @@ async fn main() -> anyhow::Result<()> {
     let seed_save = args.seed_save.clone().or_else(|| cfg.seed_save.clone());
     let seed = match &seed_save {
         Some(path) => {
-            let bytes = std::fs::read(path)
-                .with_context(|| format!("read seed save: {path}"))?;
+            let bytes = std::fs::read(path).with_context(|| format!("read seed save: {path}"))?;
             // 启动即校验，避免每个玩家首次登录才暴露坏存档。
             dtnext_state::PlayerState::from_save_json(&bytes)
                 .with_context(|| format!("import seed save: {path}"))?;
@@ -143,19 +143,18 @@ async fn main() -> anyhow::Result<()> {
         config_store.config_import_dir(std::path::Path::new(&crisis_v1_source), "crisis/")?;
     imported +=
         config_store.config_import_dir(std::path::Path::new(&crisis_v2_source), "crisisV2/")?;
-    imported += usize::from(config_store.config_import_file(
-        std::path::Path::new(&voucher_file),
-        "depot/voucher.json",
-    )?);
+    imported += usize::from(
+        config_store
+            .config_import_file(std::path::Path::new(&voucher_file), "depot/voucher.json")?,
+    );
     imported += usize::from(config_store.config_import_file(
         std::path::Path::new(&gacha_detail_file),
         "gacha/gacha_detail_table.json",
     )?);
     if let Some(seed_file) = cfg.mail_seed_file.as_deref() {
-        imported += usize::from(config_store.config_import_file(
-            std::path::Path::new(seed_file),
-            "mail/seed.json",
-        )?);
+        imported += usize::from(
+            config_store.config_import_file(std::path::Path::new(seed_file), "mail/seed.json")?,
+        );
     }
     if let Some(release) = &resource_release {
         let updated = config_store
@@ -200,8 +199,11 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|| "data/mails.json".to_string()),
         )),
     };
-    let router = dtnext_shard::ShardRouter::spawn(shards, seed, options)
-        .context("spawn shard runtime")?;
+    let router =
+        dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?;
+    // 管理面经控制通道读分片；必须在 router 交给 ServerState 前取句柄。
+    let control_handles = router.control_handles();
+    let shard_total = router.len();
     tracing::info!(
         shards,
         max_players_per_shard = cfg.max_players_per_shard,
@@ -223,6 +225,11 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(path = %social_path, "legacy social json imported into state db");
     }
     tracing::info!(path = %social_path, "social state ready");
+    // 服务端 HTTP 抓包环：管理控制台「抓包」页的数据源；有界、不落盘（dtnext-net::capture）。
+    let capture = dtnext_net::capture::Capture::new(
+        dtnext_net::capture::DEFAULT_CAPACITY,
+        dtnext_net::capture::DEFAULT_BODY_LIMIT,
+    );
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -230,8 +237,81 @@ async fn main() -> anyhow::Result<()> {
         auth_mode,
         router,
         social,
+        capture.clone(),
     ));
     let clock = Clock::new(frozen);
+
+    // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，
+    // 不影响游戏面（与 docs/gui-design.md §5.1 一致）。
+    let admin_listen = cfg
+        .admin_listen
+        .clone()
+        .or_else(|| cfg.manage.listen.clone());
+    let mut manage_shutdown = None;
+    let mut manage_thread = None;
+    if let Some(addr) = admin_listen {
+        let token_path = cfg
+            .manage
+            .token_file
+            .clone()
+            .unwrap_or_else(|| "run/admin-token".to_string());
+        match dtnext_manage::TokenFile::load_or_create(&token_path) {
+            Ok(token) => {
+                tracing::info!(
+                    token_fingerprint = %token.fingerprint(),
+                    path = %token.path().display(),
+                    "admin token ready"
+                );
+                let backend = manage_backend::RouterBackend::new(
+                    control_handles.clone(),
+                    shard_total,
+                    capture.clone(),
+                );
+                // 把实际绑定地址回填进上下文：/config 展示的是真实监听地址，
+                // 而不是可能为空的 [manage].listen（admin_listen 覆盖时）。
+                let mut manage_cfg = cfg.manage.clone();
+                manage_cfg.listen = Some(addr.clone());
+                let ctx = dtnext_manage::ManageContext::new(
+                    manage_cfg,
+                    backend,
+                    token,
+                    env!("CARGO_PKG_VERSION").to_string(),
+                );
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let spawn = std::thread::Builder::new()
+                    .name("manage".to_string())
+                    .spawn(move || {
+                        let rt = match tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                        {
+                            Ok(rt) => rt,
+                            Err(err) => {
+                                tracing::error!(error = %err, "admin runtime build failed");
+                                return;
+                            }
+                        };
+                        if let Err(err) = rt.block_on(dtnext_manage::serve(addr, ctx, rx)) {
+                            tracing::error!(error = %err, "admin plane stopped");
+                        }
+                    });
+                match spawn {
+                    Ok(join) => {
+                        manage_shutdown = Some(tx);
+                        manage_thread = Some(join);
+                    }
+                    Err(err) => tracing::warn!(error = %err, "admin thread spawn failed"),
+                }
+            }
+            Err(err) => tracing::warn!(
+                path = %token_path,
+                error = %err,
+                "admin token unavailable; admin plane disabled"
+            ),
+        }
+    } else {
+        tracing::info!("admin plane disabled (set admin_listen or [manage].listen to enable)");
+    }
     tracing::info!("dtnext ready");
 
     tokio::select! {
@@ -243,6 +323,13 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     // 优雅关停：所有分片写最终快照并关闭 WAL（kill -9 时则依赖周期快照 + WAL 重放）。
+    // 先停管理面（停止接受新请求），再让分片写最终快照。
+    if let Some(tx) = manage_shutdown.take() {
+        let _ = tx.send(());
+    }
+    if let Some(join) = manage_thread.take() {
+        let _ = join.join();
+    }
     let shutdown_state = state.clone();
     let _ = tokio::task::spawn_blocking(move || shutdown_state.shutdown()).await;
     tracing::info!("dtnext stopped");

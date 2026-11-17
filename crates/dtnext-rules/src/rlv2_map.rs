@@ -67,16 +67,8 @@ impl Rng {
         }
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
     fn next_f64(&mut self) -> f64 {
-        ((self.next_u64() >> 11) as f64) / 9_007_199_254_740_992.0
+        crate::random::next_f64(&mut self.state)
     }
 
     fn below(&mut self, n: usize) -> usize {
@@ -105,35 +97,13 @@ fn fnv1a(seed: u64, key: &str) -> u64 {
     hash
 }
 
-/// 主题的最大层数（本仓地图生成上限，同时作为 battle_finish 终战与
-/// finishBattleReward 层推进共用的「最后一层」判据）。
-///
-/// WEAK：官方常规终局层为第 5 层，结局藏品再放开 6/7/8，且隐藏层走 PORTAL 往返；
-/// 本仓为线性层推进、尚未实现结局层开放与隐藏层机制，暂以生成上限作为终局层。
-pub fn max_zone(theme: &str) -> Option<i64> {
-    match theme {
-        "rogue_1" => Some(6),
-        "rogue_2" => Some(7),
-        "rogue_3" => Some(7),
-        "rogue_4" => Some(8),
-        "rogue_5" => Some(8),
-        "rogue_6" => Some(6),
-        _ => None,
-    }
-}
-
 /// 生成第 zone 层地图节：{"zones":{<key>:{id,index,nodes,variation[,type]}}}。
 ///
 /// - 第 1 层沿用切片 175 的固定形状（输出逐字节冻结，见 tmp/s180/NOTES.md）；
 /// - 第 2..7 层按参考实现排布 + 抓包观测投影（各主题上限：rogue_1=6、rogue_2=7、
 ///   rogue_3=7、rogue_4=8、rogue_5=8、rogue_6=6），RNG 先按 (theme, zone) 派生，
 ///   保证同一 (theme, zone, seed) 逐字节可复算。
-pub fn generate_zone(
-    pkg: &Package,
-    theme: &str,
-    zone: i64,
-    seed: u64,
-) -> Result<Value, RuleError> {
+pub fn generate_zone(pkg: &Package, theme: &str, zone: i64, seed: u64) -> Result<Value, RuleError> {
     generate_zone_with_truth(pkg, theme, zone, seed).map(|(public, _)| public)
 }
 
@@ -154,8 +124,14 @@ pub fn generate_zone_with_truth(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
-    let Some(max_zone) = max_zone(theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    let max_zone = match theme {
+        "rogue_1" => 6,
+        "rogue_2" => 7,
+        "rogue_3" => 7,
+        "rogue_4" => 8,
+        "rogue_5" => 8,
+        "rogue_6" => 6,
+        other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
     };
     if zone > max_zone {
         return Err(RuleError::bad_request(format!(
@@ -350,9 +326,7 @@ impl Grid {
                 if covered {
                     continue;
                 }
-                let y = (0..cur)
-                    .min_by_key(|&y| (y.abs_diff(ty), y))
-                    .unwrap_or(0);
+                let y = (0..cur).min_by_key(|&y| (y.abs_diff(ty), y)).unwrap_or(0);
                 self.add_edge(x, y, x + 1, ty, false);
             }
         }
@@ -455,7 +429,9 @@ fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
     };
     for i in 0..list.len() {
         let Some(entry) = list.table(i) else { continue };
-        let Some(key) = entry.str("Key") else { continue };
+        let Some(key) = entry.str("Key") else {
+            continue;
+        };
         if key.starts_with(prefix) {
             out.push(key.to_string());
         }
@@ -499,10 +475,7 @@ fn grid_rogue1(detail: &Record<'_>, seed: u64) -> Grid {
     }
     for x in 1..=4 {
         for y in 0..grid.heights[x] {
-            let mut rng = Rng::new(
-                seed,
-                &format!("map|node_type|rogue_1|1|{x}|{y}"),
-            );
+            let mut rng = Rng::new(seed, &format!("map|node_type|rogue_1|1|{x}|{y}"));
             let ty = pick_weighted(
                 &mut rng,
                 &[
@@ -541,10 +514,7 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64) -> Grid {
     let mut shop_used = false;
     for x in 1..=3 {
         for y in 0..grid.heights[x] {
-            let mut rng = Rng::new(
-                seed,
-                &format!("map|node_type|rogue_2|1|{x}|{y}"),
-            );
+            let mut rng = Rng::new(seed, &format!("map|node_type|rogue_2|1|{x}|{y}"));
             let mut table = vec![
                 (BATTLE_NORMAL, 60),
                 (BATTLE_ELITE, 15),
@@ -559,9 +529,13 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64) -> Grid {
                 shop_used = true;
             }
             grid.set_type(x, y, ty);
+            if ty == BATTLE_SHOP {
+                assign_shop_stage(&mut grid, detail, "rogue_2", 1, x, y);
+            }
         }
     }
     grid.set_type(4, 0, BATTLE_SHOP);
+    assign_shop_stage(&mut grid, detail, "rogue_2", 1, 4, 0);
     grid.set_zone_end(4, 0);
     grid.build_edges(false, Vertical::Chance(0.3));
     if !grid.variation.is_empty() {
@@ -601,10 +575,7 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64) -> Grid {
     grid.set_type(0, 1, BATTLE_NORMAL);
     for x in 1..=2 {
         for y in 0..grid.heights[x] {
-            let mut rng = Rng::new(
-                seed,
-                &format!("map|node_type|rogue_3|1|{x}|{y}"),
-            );
+            let mut rng = Rng::new(seed, &format!("map|node_type|rogue_3|1|{x}|{y}"));
             let ty = pick_weighted(
                 &mut rng,
                 &[
@@ -775,7 +746,12 @@ fn node_id(x: usize, y: usize) -> String {
     format!("{}", x * 100 + y)
 }
 
-fn pick_rogue6_type(d: usize, counts: &mut std::collections::BTreeMap<i64, i64>, seed: u64, key: &str) -> i64 {
+fn pick_rogue6_type(
+    d: usize,
+    counts: &mut std::collections::BTreeMap<i64, i64>,
+    seed: u64,
+    key: &str,
+) -> i64 {
     let candidates: Vec<i64> = if d == 1 {
         vec![BATTLE_NORMAL]
     } else if (2..=4).contains(&d) {
@@ -808,7 +784,11 @@ fn pick_rogue6_type(d: usize, counts: &mut std::collections::BTreeMap<i64, i64>,
                 .map_or(true, |(_, max)| counts.get(ty).copied().unwrap_or(0) < *max)
         })
         .collect();
-    let pool = if under.is_empty() { &candidates } else { &under };
+    let pool = if under.is_empty() {
+        &candidates
+    } else {
+        &under
+    };
     let mut rng = Rng::new(seed, key);
     let ty = pool[rng.below(pool.len())];
     *counts.entry(ty).or_insert(0) += 1;
@@ -838,9 +818,8 @@ fn grid_rogue6(detail: &Record<'_>, seed: u64) -> Value {
     }
     // 模板未连通的占位格回退曼哈顿距离（参考实现同口径）。
     for (x, y) in ROGUE6_F1_SINGLE {
-        dist.entry((x, y)).or_insert(
-            x.abs_diff(ROGUE6_F1_START.0) + y.abs_diff(ROGUE6_F1_START.1),
-        );
+        dist.entry((x, y))
+            .or_insert(x.abs_diff(ROGUE6_F1_START.0) + y.abs_diff(ROGUE6_F1_START.1));
     }
     let normal = stage_pool(detail, "ro6_n_1_");
     let elite = stage_pool(detail, "ro6_e_1_");
@@ -891,7 +870,12 @@ fn grid_rogue6(detail: &Record<'_>, seed: u64) -> Value {
             *counts.entry(BATTLE_NORMAL).or_insert(0) += 1;
             BATTLE_NORMAL
         } else {
-            pick_rogue6_type(d, &mut counts, seed, &format!("map|grid|type|rogue_6|1|{x}|{y}"))
+            pick_rogue6_type(
+                d,
+                &mut counts,
+                seed,
+                &format!("map|grid|type|rogue_6|1|{x}|{y}"),
+            )
         };
         let stage = if ty == BATTLE_NORMAL {
             let mut rng = Rng::new(seed, &format!("map|grid|stage|rogue_6|1|{x}|{y}"));
@@ -959,7 +943,6 @@ fn grid_rogue6(detail: &Record<'_>, seed: u64) -> Value {
     json!({ "zones": zones })
 }
 
-
 // ===========================================================================
 // 第 2..7 层（切片 180）
 //
@@ -988,7 +971,13 @@ fn theme_number(theme: &str) -> &str {
 }
 
 /// 按 (theme, zone, 列号) 键控生成每列节点数；层尾列由调用方单独追加。
-fn zone_heights(seed: u64, theme: &str, zone: i64, columns: usize, max_branch: usize) -> Vec<usize> {
+fn zone_heights(
+    seed: u64,
+    theme: &str,
+    zone: i64,
+    columns: usize,
+    max_branch: usize,
+) -> Vec<usize> {
     (0..columns)
         .map(|x| {
             let mut rng = Rng::new(seed, &format!("map|y_size|{theme}|{zone}|{x}"));
@@ -1018,13 +1007,42 @@ fn assign_battle_stage(
     }
     let n = theme_number(theme);
     let (pool, salt) = if ty == BATTLE_NORMAL {
-        (stage_pool(detail, &format!("ro{n}_n_{zone}_")), "normal_stage")
+        (
+            stage_pool(detail, &format!("ro{n}_n_{zone}_")),
+            "normal_stage",
+        )
     } else {
-        (stage_pool(detail, &format!("ro{n}_e_{zone}_")), "elite_stage")
+        (
+            stage_pool(detail, &format!("ro{n}_e_{zone}_")),
+            "elite_stage",
+        )
     };
     let mut rng = Rng::new(seed, &format!("map|{salt}|{theme}|{zone}|{x}|{y}"));
     if let Some(stage) = pick_stage(&mut rng, &pool) {
         grid.set_stage(x, y, stage);
+    }
+}
+
+/// rogue_2 的商店打劫关卡：前四层前用 `ro2_ev_4`，第 4 层起用 `ro2_ev_5`。
+///
+/// 官方 `rlv2_shopBattleStart` 抓包确认 zone3 的商店节点 stage=`ro2_ev_4`；
+/// PRTS 商店战斗条目确认第 4 层起切换为 `ro2_ev_5`（`ISW-NO 死箱/活木`）。
+/// 内容包没有把两个关卡挂到地图节点上，因此生成期按层数补齐；其它主题的
+/// 商店打劫关卡不在本切片猜测，保留节点已有 stage。
+fn assign_shop_stage(
+    grid: &mut Grid,
+    detail: &Record<'_>,
+    theme: &str,
+    zone: i64,
+    x: usize,
+    y: usize,
+) {
+    if theme != "rogue_2" {
+        return;
+    }
+    let stage = if zone < 4 { "ro2_ev_4" } else { "ro2_ev_5" };
+    if first_stage(detail, stage).is_some() {
+        grid.set_stage(x, y, stage.to_string());
     }
 }
 
@@ -1043,19 +1061,16 @@ fn fill_mid_columns(
             let mut rng = Rng::new(seed, &format!("map|node_type|{theme}|{zone}|{x}|{y}"));
             let ty = pick_weighted(&mut rng, weights);
             grid.set_type(x, y, ty);
+            if ty == BATTLE_SHOP {
+                assign_shop_stage(grid, detail, theme, zone, x, y);
+            }
             assign_battle_stage(grid, detail, theme, zone, seed, x, y, ty);
         }
     }
 }
 
 /// 布置层尾列（最后一列）：类型 + zone_end + BOSS 关卡。
-fn fill_tail(
-    grid: &mut Grid,
-    detail: &Record<'_>,
-    theme: &str,
-    zone: i64,
-    tail: &[i64],
-) {
+fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail: &[i64]) {
     let last = grid.heights.len() - 1;
     let n = theme_number(theme);
     let boss = first_stage(detail, &format!("ro{n}_b_{zone}"));
@@ -1583,7 +1598,6 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
 /// rogue_5 的「指点迷津」节点类型（ROGUE5_NODE.STASHED_RECRUIT = 524288）。
 const ROGUE5_STASHED: i64 = 524_288;
 
-
 // ---------------------------------------------------------------------------
 // rogue_6（黑流树海）：第 2..6 层的构造模板
 //
@@ -1606,8 +1620,43 @@ struct Rogue6Template {
 
 /// floor-2-10：occ 16 / edges 17（blackstream-data.ts 原模板投影）。
 const ROGUE6_F2_TEMPLATE: Rogue6Template = Rogue6Template {
-    slots: &[(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (1, 3), (2, 0), (2, 1), (2, 2), (2, 3), (3, 0), (3, 1), (3, 3), (4, 0), (4, 1), (4, 2)],
-    edges: &[((0, 0), (1, 0)), ((0, 1), (1, 1)), ((1, 0), (2, 0)), ((1, 1), (1, 2)), ((1, 1), (2, 1)), ((1, 2), (1, 3)), ((1, 2), (2, 2)), ((2, 0), (2, 1)), ((2, 0), (3, 0)), ((2, 1), (2, 2)), ((2, 1), (3, 1)), ((2, 2), (2, 3)), ((2, 3), (3, 3)), ((3, 0), (3, 1)), ((3, 0), (4, 0)), ((3, 1), (4, 1)), ((4, 1), (4, 2))],
+    slots: &[
+        (0, 0),
+        (0, 1),
+        (1, 0),
+        (1, 1),
+        (1, 2),
+        (1, 3),
+        (2, 0),
+        (2, 1),
+        (2, 2),
+        (2, 3),
+        (3, 0),
+        (3, 1),
+        (3, 3),
+        (4, 0),
+        (4, 1),
+        (4, 2),
+    ],
+    edges: &[
+        ((0, 0), (1, 0)),
+        ((0, 1), (1, 1)),
+        ((1, 0), (2, 0)),
+        ((1, 1), (1, 2)),
+        ((1, 1), (2, 1)),
+        ((1, 2), (1, 3)),
+        ((1, 2), (2, 2)),
+        ((2, 0), (2, 1)),
+        ((2, 0), (3, 0)),
+        ((2, 1), (2, 2)),
+        ((2, 1), (3, 1)),
+        ((2, 2), (2, 3)),
+        ((2, 3), (3, 3)),
+        ((3, 0), (3, 1)),
+        ((3, 0), (4, 0)),
+        ((3, 1), (4, 1)),
+        ((4, 1), (4, 2)),
+    ],
     start: (4, 0),
     terminals: &[(2, 3), (4, 2)],
     fixed: &[],
@@ -1616,8 +1665,64 @@ const ROGUE6_F2_TEMPLATE: Rogue6Template = Rogue6Template {
 
 /// floor-3-06：occ 26 / edges 28（blackstream-data.ts 原模板投影）。
 const ROGUE6_F3_TEMPLATE: Rogue6Template = Rogue6Template {
-    slots: &[(0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 0), (2, 2), (2, 3), (2, 4), (3, 0), (3, 1), (3, 2), (3, 3), (3, 4), (4, 0), (4, 1), (4, 3), (4, 4), (5, 1), (5, 2), (5, 3), (5, 4), (6, 2), (6, 3), (6, 4)],
-    edges: &[((0, 2), (0, 3)), ((0, 2), (1, 2)), ((0, 3), (0, 4)), ((0, 3), (1, 3)), ((0, 4), (1, 4)), ((1, 2), (2, 2)), ((1, 3), (1, 4)), ((1, 3), (2, 3)), ((1, 4), (2, 4)), ((2, 0), (3, 0)), ((2, 2), (3, 2)), ((2, 3), (3, 3)), ((2, 4), (3, 4)), ((3, 0), (3, 1)), ((3, 0), (4, 0)), ((3, 1), (3, 2)), ((3, 1), (4, 1)), ((3, 2), (3, 3)), ((3, 4), (4, 4)), ((4, 0), (4, 1)), ((4, 1), (5, 1)), ((4, 3), (5, 3)), ((5, 1), (5, 2)), ((5, 2), (5, 3)), ((5, 2), (6, 2)), ((5, 4), (6, 4)), ((6, 2), (6, 3)), ((6, 3), (6, 4))],
+    slots: &[
+        (0, 2),
+        (0, 3),
+        (0, 4),
+        (1, 2),
+        (1, 3),
+        (1, 4),
+        (2, 0),
+        (2, 2),
+        (2, 3),
+        (2, 4),
+        (3, 0),
+        (3, 1),
+        (3, 2),
+        (3, 3),
+        (3, 4),
+        (4, 0),
+        (4, 1),
+        (4, 3),
+        (4, 4),
+        (5, 1),
+        (5, 2),
+        (5, 3),
+        (5, 4),
+        (6, 2),
+        (6, 3),
+        (6, 4),
+    ],
+    edges: &[
+        ((0, 2), (0, 3)),
+        ((0, 2), (1, 2)),
+        ((0, 3), (0, 4)),
+        ((0, 3), (1, 3)),
+        ((0, 4), (1, 4)),
+        ((1, 2), (2, 2)),
+        ((1, 3), (1, 4)),
+        ((1, 3), (2, 3)),
+        ((1, 4), (2, 4)),
+        ((2, 0), (3, 0)),
+        ((2, 2), (3, 2)),
+        ((2, 3), (3, 3)),
+        ((2, 4), (3, 4)),
+        ((3, 0), (3, 1)),
+        ((3, 0), (4, 0)),
+        ((3, 1), (3, 2)),
+        ((3, 1), (4, 1)),
+        ((3, 2), (3, 3)),
+        ((3, 4), (4, 4)),
+        ((4, 0), (4, 1)),
+        ((4, 1), (5, 1)),
+        ((4, 3), (5, 3)),
+        ((5, 1), (5, 2)),
+        ((5, 2), (5, 3)),
+        ((5, 2), (6, 2)),
+        ((5, 4), (6, 4)),
+        ((6, 2), (6, 3)),
+        ((6, 3), (6, 4)),
+    ],
     start: (4, 4),
     terminals: &[(2, 2)],
     fixed: &[],
@@ -1626,8 +1731,69 @@ const ROGUE6_F3_TEMPLATE: Rogue6Template = Rogue6Template {
 
 /// floor-4-06：occ 29 / edges 30（blackstream-data.ts 原模板投影）。
 const ROGUE6_F4_TEMPLATE: Rogue6Template = Rogue6Template {
-    slots: &[(0, 2), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 4), (3, 1), (3, 2), (3, 3), (3, 4), (4, 0), (4, 1), (4, 2), (4, 3), (4, 4), (5, 0), (5, 1), (5, 2), (5, 3), (5, 4), (6, 1), (6, 2), (6, 3), (6, 4), (7, 1), (7, 2), (7, 3), (7, 4)],
-    edges: &[((0, 2), (1, 2)), ((1, 1), (1, 2)), ((1, 2), (1, 3)), ((1, 2), (2, 2)), ((2, 1), (2, 2)), ((2, 2), (3, 2)), ((2, 4), (3, 4)), ((3, 1), (4, 1)), ((3, 2), (3, 3)), ((3, 2), (4, 2)), ((3, 3), (3, 4)), ((3, 3), (4, 3)), ((4, 0), (4, 1)), ((4, 1), (5, 1)), ((4, 2), (5, 2)), ((4, 3), (5, 3)), ((4, 4), (5, 4)), ((5, 0), (5, 1)), ((5, 1), (5, 2)), ((5, 1), (6, 1)), ((5, 2), (5, 3)), ((5, 2), (6, 2)), ((5, 4), (6, 4)), ((6, 1), (6, 2)), ((6, 2), (7, 2)), ((6, 3), (6, 4)), ((6, 3), (7, 3)), ((7, 1), (7, 2)), ((7, 2), (7, 3)), ((7, 3), (7, 4))],
+    slots: &[
+        (0, 2),
+        (1, 1),
+        (1, 2),
+        (1, 3),
+        (2, 1),
+        (2, 2),
+        (2, 4),
+        (3, 1),
+        (3, 2),
+        (3, 3),
+        (3, 4),
+        (4, 0),
+        (4, 1),
+        (4, 2),
+        (4, 3),
+        (4, 4),
+        (5, 0),
+        (5, 1),
+        (5, 2),
+        (5, 3),
+        (5, 4),
+        (6, 1),
+        (6, 2),
+        (6, 3),
+        (6, 4),
+        (7, 1),
+        (7, 2),
+        (7, 3),
+        (7, 4),
+    ],
+    edges: &[
+        ((0, 2), (1, 2)),
+        ((1, 1), (1, 2)),
+        ((1, 2), (1, 3)),
+        ((1, 2), (2, 2)),
+        ((2, 1), (2, 2)),
+        ((2, 2), (3, 2)),
+        ((2, 4), (3, 4)),
+        ((3, 1), (4, 1)),
+        ((3, 2), (3, 3)),
+        ((3, 2), (4, 2)),
+        ((3, 3), (3, 4)),
+        ((3, 3), (4, 3)),
+        ((4, 0), (4, 1)),
+        ((4, 1), (5, 1)),
+        ((4, 2), (5, 2)),
+        ((4, 3), (5, 3)),
+        ((4, 4), (5, 4)),
+        ((5, 0), (5, 1)),
+        ((5, 1), (5, 2)),
+        ((5, 1), (6, 1)),
+        ((5, 2), (5, 3)),
+        ((5, 2), (6, 2)),
+        ((5, 4), (6, 4)),
+        ((6, 1), (6, 2)),
+        ((6, 2), (7, 2)),
+        ((6, 3), (6, 4)),
+        ((6, 3), (7, 3)),
+        ((7, 1), (7, 2)),
+        ((7, 2), (7, 3)),
+        ((7, 3), (7, 4)),
+    ],
     start: (4, 3),
     terminals: &[(1, 1), (4, 0), (7, 1)],
     fixed: &[],
@@ -1636,8 +1802,89 @@ const ROGUE6_F4_TEMPLATE: Rogue6Template = Rogue6Template {
 
 /// floor-5-05：occ 37 / edges 42（blackstream-data.ts 原模板投影）。
 const ROGUE6_F5_TEMPLATE: Rogue6Template = Rogue6Template {
-    slots: &[(0, 3), (0, 4), (1, 2), (1, 4), (2, 2), (2, 3), (2, 4), (3, 1), (3, 2), (3, 4), (4, 1), (4, 2), (4, 3), (4, 4), (5, 0), (5, 1), (5, 2), (5, 3), (5, 4), (6, 0), (6, 1), (6, 2), (6, 3), (6, 4), (7, 0), (7, 1), (7, 2), (7, 3), (7, 4), (8, 1), (8, 2), (8, 3), (8, 4), (9, 1), (9, 2), (9, 3), (9, 4)],
-    edges: &[((0, 3), (0, 4)), ((0, 4), (1, 4)), ((1, 2), (2, 2)), ((1, 4), (2, 4)), ((2, 2), (2, 3)), ((2, 2), (3, 2)), ((2, 3), (2, 4)), ((2, 4), (3, 4)), ((3, 1), (3, 2)), ((3, 1), (4, 1)), ((3, 2), (4, 2)), ((3, 4), (4, 4)), ((4, 1), (5, 1)), ((4, 2), (4, 3)), ((4, 2), (5, 2)), ((4, 3), (4, 4)), ((4, 3), (5, 3)), ((4, 4), (5, 4)), ((5, 0), (5, 1)), ((5, 0), (6, 0)), ((5, 2), (5, 3)), ((5, 2), (6, 2)), ((5, 4), (6, 4)), ((6, 0), (6, 1)), ((6, 1), (6, 2)), ((6, 2), (7, 2)), ((6, 3), (6, 4)), ((6, 3), (7, 3)), ((7, 0), (7, 1)), ((7, 1), (7, 2)), ((7, 1), (8, 1)), ((7, 2), (7, 3)), ((7, 2), (8, 2)), ((7, 3), (8, 3)), ((7, 4), (8, 4)), ((8, 1), (8, 2)), ((8, 1), (9, 1)), ((8, 2), (8, 3)), ((8, 2), (9, 2)), ((8, 4), (9, 4)), ((9, 2), (9, 3)), ((9, 3), (9, 4))],
+    slots: &[
+        (0, 3),
+        (0, 4),
+        (1, 2),
+        (1, 4),
+        (2, 2),
+        (2, 3),
+        (2, 4),
+        (3, 1),
+        (3, 2),
+        (3, 4),
+        (4, 1),
+        (4, 2),
+        (4, 3),
+        (4, 4),
+        (5, 0),
+        (5, 1),
+        (5, 2),
+        (5, 3),
+        (5, 4),
+        (6, 0),
+        (6, 1),
+        (6, 2),
+        (6, 3),
+        (6, 4),
+        (7, 0),
+        (7, 1),
+        (7, 2),
+        (7, 3),
+        (7, 4),
+        (8, 1),
+        (8, 2),
+        (8, 3),
+        (8, 4),
+        (9, 1),
+        (9, 2),
+        (9, 3),
+        (9, 4),
+    ],
+    edges: &[
+        ((0, 3), (0, 4)),
+        ((0, 4), (1, 4)),
+        ((1, 2), (2, 2)),
+        ((1, 4), (2, 4)),
+        ((2, 2), (2, 3)),
+        ((2, 2), (3, 2)),
+        ((2, 3), (2, 4)),
+        ((2, 4), (3, 4)),
+        ((3, 1), (3, 2)),
+        ((3, 1), (4, 1)),
+        ((3, 2), (4, 2)),
+        ((3, 4), (4, 4)),
+        ((4, 1), (5, 1)),
+        ((4, 2), (4, 3)),
+        ((4, 2), (5, 2)),
+        ((4, 3), (4, 4)),
+        ((4, 3), (5, 3)),
+        ((4, 4), (5, 4)),
+        ((5, 0), (5, 1)),
+        ((5, 0), (6, 0)),
+        ((5, 2), (5, 3)),
+        ((5, 2), (6, 2)),
+        ((5, 4), (6, 4)),
+        ((6, 0), (6, 1)),
+        ((6, 1), (6, 2)),
+        ((6, 2), (7, 2)),
+        ((6, 3), (6, 4)),
+        ((6, 3), (7, 3)),
+        ((7, 0), (7, 1)),
+        ((7, 1), (7, 2)),
+        ((7, 1), (8, 1)),
+        ((7, 2), (7, 3)),
+        ((7, 2), (8, 2)),
+        ((7, 3), (8, 3)),
+        ((7, 4), (8, 4)),
+        ((8, 1), (8, 2)),
+        ((8, 1), (9, 1)),
+        ((8, 2), (8, 3)),
+        ((8, 2), (9, 2)),
+        ((8, 4), (9, 4)),
+        ((9, 2), (9, 3)),
+        ((9, 3), (9, 4)),
+    ],
     start: (3, 2),
     terminals: &[(7, 4)],
     fixed: &[],
@@ -1646,8 +1893,41 @@ const ROGUE6_F5_TEMPLATE: Rogue6Template = Rogue6Template {
 
 /// floor-6-01：occ 14 / edges 17（blackstream-data.ts 原模板投影）。
 const ROGUE6_F6_TEMPLATE: Rogue6Template = Rogue6Template {
-    slots: &[(3, 0), (2, 1), (3, 1), (4, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (2, 3), (3, 3), (4, 3), (3, 4)],
-    edges: &[((3, 0), (3, 1)), ((2, 1), (3, 1)), ((2, 1), (2, 2)), ((3, 1), (4, 1)), ((3, 1), (3, 2)), ((4, 1), (4, 2)), ((0, 2), (1, 2)), ((1, 2), (2, 2)), ((2, 2), (3, 2)), ((2, 2), (2, 3)), ((3, 2), (4, 2)), ((3, 2), (3, 3)), ((4, 2), (5, 2)), ((4, 2), (4, 3)), ((2, 3), (3, 3)), ((3, 3), (4, 3)), ((3, 3), (3, 4))],
+    slots: &[
+        (3, 0),
+        (2, 1),
+        (3, 1),
+        (4, 1),
+        (0, 2),
+        (1, 2),
+        (2, 2),
+        (3, 2),
+        (4, 2),
+        (5, 2),
+        (2, 3),
+        (3, 3),
+        (4, 3),
+        (3, 4),
+    ],
+    edges: &[
+        ((3, 0), (3, 1)),
+        ((2, 1), (3, 1)),
+        ((2, 1), (2, 2)),
+        ((3, 1), (4, 1)),
+        ((3, 1), (3, 2)),
+        ((4, 1), (4, 2)),
+        ((0, 2), (1, 2)),
+        ((1, 2), (2, 2)),
+        ((2, 2), (3, 2)),
+        ((2, 2), (2, 3)),
+        ((3, 2), (4, 2)),
+        ((3, 2), (3, 3)),
+        ((4, 2), (5, 2)),
+        ((4, 2), (4, 3)),
+        ((2, 3), (3, 3)),
+        ((3, 3), (4, 3)),
+        ((3, 3), (3, 4)),
+    ],
     start: (0, 2),
     terminals: &[(3, 2)],
     fixed: &[((1, 2), 32768), ((3, 0), 32), ((3, 4), 1), ((5, 2), 4096)],
@@ -1655,20 +1935,112 @@ const ROGUE6_F6_TEMPLATE: Rogue6Template = Rogue6Template {
 };
 
 /// 第 2 层可铺类型与「距起点边数」区间（distanceRules 投影；99=无上限）。
-const ROGUE6_F2_TYPES: &[(i64, usize, usize)] = &[(0, 0, 0), (268435456, 2, 7), (1, 1, 7), (2, 3, 7), (134217728, 4, 6), (16, 3, 5), (32, 2, 7), (512, 4, 7), (1024, 3, 5), (2048, 2, 4), (4096, 3, 5), (2097152, 2, 6), (33554432, 2, 5), (67108864, 3, 6), (16777216, 5, 6), (8388608, 3, 8)];
+const ROGUE6_F2_TYPES: &[(i64, usize, usize)] = &[
+    (0, 0, 0),
+    (268435456, 2, 7),
+    (1, 1, 7),
+    (2, 3, 7),
+    (134217728, 4, 6),
+    (16, 3, 5),
+    (32, 2, 7),
+    (512, 4, 7),
+    (1024, 3, 5),
+    (2048, 2, 4),
+    (4096, 3, 5),
+    (2097152, 2, 6),
+    (33554432, 2, 5),
+    (67108864, 3, 6),
+    (16777216, 5, 6),
+    (8388608, 3, 8),
+];
 
 /// 第 3 层可铺类型与「距起点边数」区间（distanceRules 投影；99=无上限）。
-const ROGUE6_F3_TYPES: &[(i64, usize, usize)] = &[(0, 0, 0), (268435456, 2, 99), (1, 1, 99), (2, 3, 99), (16, 3, 6), (32, 1, 99), (512, 4, 99), (1024, 3, 6), (2048, 2, 4), (4096, 3, 8), (2097152, 3, 6), (33554432, 4, 99), (8192, 5, 6), (262144, 2, 4), (4194304, 1, 99), (67108864, 4, 7), (4, 5, 8)];
+const ROGUE6_F3_TYPES: &[(i64, usize, usize)] = &[
+    (0, 0, 0),
+    (268435456, 2, 99),
+    (1, 1, 99),
+    (2, 3, 99),
+    (16, 3, 6),
+    (32, 1, 99),
+    (512, 4, 99),
+    (1024, 3, 6),
+    (2048, 2, 4),
+    (4096, 3, 8),
+    (2097152, 3, 6),
+    (33554432, 4, 99),
+    (8192, 5, 6),
+    (262144, 2, 4),
+    (4194304, 1, 99),
+    (67108864, 4, 7),
+    (4, 5, 8),
+];
 
 /// 第 4 层可铺类型与「距起点边数」区间（distanceRules 投影；99=无上限）。
-const ROGUE6_F4_TYPES: &[(i64, usize, usize)] = &[(0, 0, 0), (268435456, 1, 99), (1, 1, 99), (2, 3, 99), (134217728, 4, 99), (16, 2, 99), (32, 1, 99), (512, 4, 99), (1024, 2, 4), (2048, 2, 4), (4096, 2, 99), (2097152, 2, 6), (33554432, 2, 3), (8192, 5, 8), (262144, 2, 99), (4194304, 1, 99), (67108864, 3, 8), (16777216, 5, 99), (8388608, 4, 99)];
+const ROGUE6_F4_TYPES: &[(i64, usize, usize)] = &[
+    (0, 0, 0),
+    (268435456, 1, 99),
+    (1, 1, 99),
+    (2, 3, 99),
+    (134217728, 4, 99),
+    (16, 2, 99),
+    (32, 1, 99),
+    (512, 4, 99),
+    (1024, 2, 4),
+    (2048, 2, 4),
+    (4096, 2, 99),
+    (2097152, 2, 6),
+    (33554432, 2, 3),
+    (8192, 5, 8),
+    (262144, 2, 99),
+    (4194304, 1, 99),
+    (67108864, 3, 8),
+    (16777216, 5, 99),
+    (8388608, 4, 99),
+];
 
 /// 第 5 层可铺类型与「距起点边数」区间（distanceRules 投影；99=无上限）。
-const ROGUE6_F5_TYPES: &[(i64, usize, usize)] = &[(0, 0, 0), (268435456, 1, 99), (1, 1, 99), (2, 3, 99), (134217728, 4, 99), (16, 2, 99), (32, 1, 99), (512, 4, 99), (1024, 2, 4), (4096, 2, 99), (2097152, 2, 6), (33554432, 2, 3), (8192, 5, 9), (262144, 2, 99), (4194304, 1, 99), (67108864, 3, 8), (2048, 2, 4), (16777216, 5, 99)];
+const ROGUE6_F5_TYPES: &[(i64, usize, usize)] = &[
+    (0, 0, 0),
+    (268435456, 1, 99),
+    (1, 1, 99),
+    (2, 3, 99),
+    (134217728, 4, 99),
+    (16, 2, 99),
+    (32, 1, 99),
+    (512, 4, 99),
+    (1024, 2, 4),
+    (4096, 2, 99),
+    (2097152, 2, 6),
+    (33554432, 2, 3),
+    (8192, 5, 9),
+    (262144, 2, 99),
+    (4194304, 1, 99),
+    (67108864, 3, 8),
+    (2048, 2, 4),
+    (16777216, 5, 99),
+];
 
 /// 第 6 层可铺类型与「距起点边数」区间（distanceRules 投影；99=无上限）。
-const ROGUE6_F6_TYPES: &[(i64, usize, usize)] = &[(0, 0, 0), (268435456, 2, 99), (1, 1, 99), (2, 3, 99), (134217728, 4, 99), (16, 2, 99), (32, 1, 99), (512, 1, 99), (1024, 2, 99), (4096, 1, 99), (2097152, 2, 99), (33554432, 3, 5), (8192, 3, 8), (262144, 2, 4), (4194304, 1, 99), (67108864, 5, 8), (32768, 1, 99), (4, 5, 99)];
-
+const ROGUE6_F6_TYPES: &[(i64, usize, usize)] = &[
+    (0, 0, 0),
+    (268435456, 2, 99),
+    (1, 1, 99),
+    (2, 3, 99),
+    (134217728, 4, 99),
+    (16, 2, 99),
+    (32, 1, 99),
+    (512, 1, 99),
+    (1024, 2, 99),
+    (4096, 1, 99),
+    (2097152, 2, 99),
+    (33554432, 3, 5),
+    (8192, 3, 8),
+    (262144, 2, 4),
+    (4194304, 1, 99),
+    (67108864, 5, 8),
+    (32768, 1, 99),
+    (4, 5, 99),
+];
 
 /// 每层的类型数量上限（参考实现 countRules 的简化：控制同类型扎堆）。
 fn rogue6_type_cap(ty: i64) -> i64 {
@@ -1724,9 +2096,8 @@ fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Value {
         }
     }
     for (x, y) in template.slots {
-        dist.entry((*x, *y)).or_insert(
-            x.abs_diff(template.start.0) + y.abs_diff(template.start.1),
-        );
+        dist.entry((*x, *y))
+            .or_insert(x.abs_diff(template.start.0) + y.abs_diff(template.start.1));
     }
     let normal = stage_pool(detail, &format!("ro6_n_{zone}_"));
     let elite = stage_pool(detail, &format!("ro6_e_{zone}_"));
@@ -1820,17 +2191,11 @@ fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Value {
         let (x, y) = *slot;
         let stage = match ty {
             BATTLE_NORMAL | RESIDENT => {
-                let mut rng = Rng::new(
-                    seed,
-                    &format!("map|grid|stage|rogue_6|{zone}|{x}|{y}"),
-                );
+                let mut rng = Rng::new(seed, &format!("map|grid|stage|rogue_6|{zone}|{x}|{y}"));
                 pick_stage(&mut rng, &normal)
             }
             BATTLE_ELITE => {
-                let mut rng = Rng::new(
-                    seed,
-                    &format!("map|grid|stage|rogue_6|{zone}|{x}|{y}"),
-                );
+                let mut rng = Rng::new(seed, &format!("map|grid|stage|rogue_6|{zone}|{x}|{y}"));
                 pick_stage(&mut rng, &elite)
             }
             BATTLE_BOSS => boss.clone(),

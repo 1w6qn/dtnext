@@ -5,16 +5,17 @@
 //! - squadFormation：编队及非空槽位干员必须存在，保留 null 空槽并写强类型归一化后的 slots；
 //! - changeSquadName：编队存在则写 name；
 //! - unlockHideStage：仅接受 ActivityTable.HiddenStageData 中的隐藏关，入口及全部任务完成才确认 unlock；
-//! - finishStoryStage：只接受 `StageData.IsStoryOnly` 的剧情关（否则 result=1 且不写档）；
+//! - finishStoryStage：只接受 `StageData.IsStoryOnly` 且前置/开放条件满足的剧情关；
+//!   拒绝时不写档、不发奖，按 SpecialStoryStageRewardResponse 只回 rewards 与 delta；
 //!   开放窗口未到的剧情关同样拒绝；首通把 state 置 3 并发放 `StageDropInfo.DisplayDetailRewards`
 //!   中 DropType∈{1,8} 的首通掉落（st_/act*_st0x 剧情关实测为 4002 至纯源石 ×1），
 //!   解锁链扫描已接入（crate::battle::scan_unlock_chain，只从本次结算关卡出发）；
 //! - getCowLevelReward：奖励声明在 StageTable.Stages[id].S_extraInfo[0].Rewards，
 //!   物品类型由 ItemTable.Items[id].ItemType 权威取值；任一物品缺定义整批拒发（fail-closed，
-//!   不写已领标记）；dungeon.cowLevel[id] 已存在 → 幂等空奖励；
+//!   不写已领标记）；只有 cowLevel[id].fts > 0 且 rts <= 0 才可领取，只更新 rts；
 //! - getMainlineRecordRewards：ZoneTable.ZoneRecordGroupedData[zoneId].Records[]，
-//!   节点绑定关全部通关（dungeon.stages[bind].state >= 1）才整节点发奖并写
-//!   mainline.record[recordId] = 1；
+//!   按请求中的 BindStageId 独立校验通关/附加任务并发奖，领取键为 mainline.record[stageId]；
+//!   历史错误 recordId 标记保留并阻止对应整节点重复发放；
 //! - getMainlineCache：把 mainline.cache 发放并清空（脏条目跳过，不吞其余缓存）。
 
 use std::collections::HashSet;
@@ -23,7 +24,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::{grant_rewards, grant_rewards_with_chars, GrantOutcome, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 const STAGE_TABLE: &str = "stage_table";
@@ -31,6 +32,7 @@ const STAGE_CONTAINER: &str = "Stages";
 const ITEM_TABLE: &str = "item_table";
 const ITEM_CONTAINER: &str = "Items";
 const ZONE_TABLE: &str = "zone_table";
+const ZONE_ROOT_CLASS: &str = "clz_Torappu_ZoneTable";
 const ZONE_RECORD_CONTAINER: &str = "ZoneRecordGroupedData";
 /// ItemBundle.Type 用的枚举（减少重复字面量）。
 const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
@@ -155,7 +157,10 @@ fn slot_json(slot: &SquadSlot) -> Value {
         },
     );
     if let Some(current_tmpl) = &slot.current_tmpl {
-        map.insert("currentTmpl".to_string(), Value::String(current_tmpl.clone()));
+        map.insert(
+            "currentTmpl".to_string(),
+            Value::String(current_tmpl.clone()),
+        );
     }
     if let Some(tmpl) = &slot.tmpl {
         map.insert("tmpl".to_string(), tmpl.clone());
@@ -345,18 +350,20 @@ fn bundle_from_record(package: &Package, record: &Record) -> Option<RewardBundle
     Some(RewardBundle::new(id, count, item_type))
 }
 
-/// 读一段 ItemBundle 列表（缺字段的记录跳过）。
-fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Vec<RewardBundle> {
-    let Some(list) = list else { return Vec::new() };
+/// 主线记录奖励须完整解析；空展示档位不发奖，坏奖励不允许部分领取后写标记。
+fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Option<Vec<RewardBundle>> {
+    let Some(list) = list else {
+        return Some(Vec::new());
+    };
     let mut out = Vec::new();
     for index in 0..list.len() {
-        if let Some(record) = list.table(index) {
-            if let Some(bundle) = bundle_from_record(package, &record) {
-                out.push(bundle);
-            }
+        let record = list.table(index)?;
+        if record.i64("Count").unwrap_or(0) <= 0 {
+            return None;
         }
+        out.push(bundle_from_record(package, &record)?);
     }
-    out
+    Some(out)
 }
 
 /// 剧情首通奖励的掉落类型（`StageDropInfo.DisplayDetailRewards[].DropType`，与战斗内核
@@ -438,11 +445,11 @@ fn normalize_bundle(
 /// 剧情关卡结算结果。
 #[derive(Debug, Clone, Default)]
 pub struct FinishStoryOutcome {
-    /// 业务结果字段（0 = 成功；1 = 未知关卡，不写档）。
+    /// 内部判定码（0 = 成功；1 = 关卡不存在或资格不满足，不写档），不属于客户端响应字段。
     pub result: i64,
     /// 本次入账奖励（响应 rewards）。
     pub rewards: Vec<GrantedItem>,
-    /// 本次结算新解锁的关卡 id（StageTable.UnlockCondition 链扫描结果）。
+    /// 本次结算新解锁的关卡 id（内部 StageTable.UnlockCondition 链扫描结果，不单独下发）。
     pub unlock_stages: Vec<String>,
     /// 是否写过存档（决定 delta 是否有内容）。
     pub changed: bool,
@@ -450,7 +457,7 @@ pub struct FinishStoryOutcome {
 
 /// /quest/finishStoryStage：剧情关首通置 state=3 并发首通奖励（幂等：已通关不再发奖）。
 ///
-/// 身份与开放窗口两道门（内容包第一权威）：
+/// 身份、开放窗口与前置关卡三道门（内容包第一权威）：
 /// - `StageData.IsStoryOnly == true`：客户端 `SpecialStoryStageRewardRequest`（特殊剧情关卡
 ///   奖励）只对剧情关发起；208 关带该标记（`st_*` 43 + `act*_st0x` 活动剧情关 + `spst_*`
 ///   特殊关 + `a003_st*`），旧实现只查「关卡存在于 StageTable」，于是任意一关都能被
@@ -458,7 +465,8 @@ pub struct FinishStoryOutcome {
 ///   带标记的 208 关里只有 43 关以 `st_` 开头，按前缀会误杀活动剧情关；
 /// - 开放窗口：窗口整段在未来的剧情关同样拒绝（与 battleStart 同口径）。
 ///
-/// 拒绝形态：result=1 空壳、不写档、不发奖（与未知关卡一致）。
+/// 拒绝时不写档、不发奖（与未知关卡一致）；内部 result=1 只供判断/日志，客户端响应按
+/// SpecialStoryStageRewardResponse 仅包含空 rewards 与空 playerDataDelta。
 pub fn finish_story_stage(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -489,6 +497,18 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     }
+    let Some(stage) = crate::battle::resolve_stage(package, stage_id) else {
+        return Ok(FinishStoryOutcome {
+            result: 1,
+            ..Default::default()
+        });
+    };
+    if !crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
+        return Ok(FinishStoryOutcome {
+            result: 1,
+            ..Default::default()
+        });
+    }
     let current = state
         .get_i64(&["dungeon", "stages", stage_id, "state"])
         .unwrap_or(0);
@@ -513,6 +533,8 @@ pub fn finish_story_stage(
         draft.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 0)?;
         draft.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     }
+    // 主线指针独立于关卡补建：已入档下关与无反向依赖的跨区起点同样可推进。
+    crate::battle::advance_main_stage_progress(&mut draft, package, now, stage_id)?;
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
     let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3)?;
     let rewards = grant_rewards(
@@ -544,6 +566,15 @@ pub fn cow_level_reward(
     let Some(package) = package else {
         return Ok(Vec::new());
     };
+    // fts 是额外解锁条件已达成的凭据；普通前置关通关不等价于特殊条件达成。
+    let Some(Value::Object(mut progress)) = state.get(&["dungeon", "cowLevel", stage_id]) else {
+        return Ok(Vec::new());
+    };
+    let unlocked = progress.get("fts").and_then(Value::as_i64).unwrap_or(-1);
+    let rewarded = progress.get("rts").and_then(Value::as_i64).unwrap_or(-1);
+    if unlocked <= 0 || rewarded > 0 {
+        return Ok(Vec::new());
+    }
     let Some(record) = stage_record(package, stage_id) else {
         return Ok(Vec::new());
     };
@@ -559,11 +590,11 @@ pub fn cow_level_reward(
     let mut rewards = Vec::with_capacity(reward_list.len());
     for index in 0..reward_list.len() {
         let Some(bundle) = reward_list.table(index) else {
-            continue;
+            return Ok(Vec::new());
         };
         let id = bundle.str("Id").unwrap_or("").to_string();
         if id.is_empty() {
-            continue;
+            return Ok(Vec::new());
         }
         let Some(item_type) = item_table_type(package, &id) else {
             // fail-closed：任一物品缺定义整批拒发，不写已领标记。
@@ -571,33 +602,22 @@ pub fn cow_level_reward(
             return Ok(Vec::new());
         };
         let count = bundle.i64("Count").unwrap_or(0);
+        if count <= 0 {
+            return Ok(Vec::new());
+        }
         rewards.push(RewardBundle::new(id, count, item_type));
     }
     if rewards.is_empty() {
         return Ok(Vec::new());
     }
-    if state
-        .get(&["dungeon", "cowLevel", stage_id])
-        .is_some()
-    {
-        return Ok(Vec::new());
-    }
     let mut draft = state.fork();
-    let val: Vec<Value> = rewards.iter().map(|_| json!(true)).collect();
-    draft.set_value(
-        &["dungeon", "cowLevel", stage_id],
-        json!({
-            "id": stage_id,
-            "type": "STAGE",
-            "val": val,
-            "fts": now,
-            "rts": now,
-            "unlockTs": now,
-            "rewardTs": now,
-        }),
-    )?;
     let granted = grant_rewards(&mut draft, Some(package), now, &rewards)?;
-    *state = draft;
+    if !granted.is_empty() {
+        // 保留原始解锁时间、条件进度 val 与未知字段，只确认领奖时间。
+        progress.insert("rts".to_string(), json!(now));
+        draft.set_value(&["dungeon", "cowLevel", stage_id], Value::Object(progress))?;
+        *state = draft;
+    }
     Ok(granted)
 }
 
@@ -605,101 +625,132 @@ pub fn cow_level_reward(
 // 主线记录奖励与主线缓存
 // ---------------------------------------------------------------------------
 
-/// /quest/getMainlineRecordRewards：按请求关卡所属 zone 发主线记录奖励。
+/// 客户端对普通档位检查关卡通关，对带 ZoneRecordMissionData 的档位额外检查任务完成。
+fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_id: &str) -> bool {
+    if state
+        .get_i64(&["dungeon", "stages", stage_id, "state"])
+        .unwrap_or(0)
+        < 2
+    {
+        return false;
+    }
+    let Some(meta) = package
+        .root_record(ZONE_TABLE, ZONE_ROOT_CLASS)
+        .and_then(|root| root.table("ZoneMetaData"))
+        .and_then(|meta| meta.list("ZoneRecordMissionData"))
+    else {
+        return false;
+    };
+    for index in 0..meta.len() {
+        let Some(entry) = meta.table(index) else {
+            return false;
+        };
+        if entry.str("Key") != Some(stage_id) {
+            continue;
+        }
+        let Some(def) = entry.table("Value") else {
+            return false;
+        };
+        if def.str("RecordStageId") != Some(stage_id)
+            || def.str("MissionId").unwrap_or("").is_empty()
+        {
+            return false;
+        }
+        let Some(mission) = state.get(&["mainline", "additionalMission", stage_id]) else {
+            return false;
+        };
+        let target = mission
+            .get("process")
+            .and_then(|process| process.get("target"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let value = mission
+            .get("process")
+            .and_then(|process| process.get("value"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        return mission.get("state").and_then(Value::as_i64) == Some(1)
+            && target > 0
+            && value >= target;
+    }
+    true
+}
+
+/// /quest/getMainlineRecordRewards：每个请求的绑定关卡独立领取，重复 id 只处理一次。
 pub fn mainline_record_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     stage_ids: &[String],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> Result<GrantOutcome, RuleError> {
     let Some(package) = package else {
-        return Ok(Vec::new());
+        return Ok(GrantOutcome::default());
     };
-    let mut zone_ids: Vec<String> = Vec::new();
+    let mut requested = HashSet::new();
+    let mut granted = GrantOutcome::default();
+    let mut draft = state.fork();
     for stage_id in stage_ids {
+        if !requested.insert(stage_id.as_str()) || state.contains(&["mainline", "record", stage_id])
+        {
+            continue;
+        }
         let Some(record) = stage_record(package, stage_id) else {
             continue;
         };
         let Some(zone_id) = record.str("ZoneId") else {
             continue;
         };
-        if zone_id.is_empty() || zone_ids.iter().any(|known| known == zone_id) {
+        if zone_id.is_empty() || !mainline_record_available(state, package, stage_id) {
             continue;
         }
-        zone_ids.push(zone_id.to_string());
-    }
-    let mut rewards: Vec<RewardBundle> = Vec::new();
-    let mut claimed: Vec<String> = Vec::new();
-    for zone_id in &zone_ids {
         let Some(grouped) = package.record(ZONE_TABLE, ZONE_RECORD_CONTAINER, zone_id) else {
             continue;
         };
         let Some(records) = grouped.list("Records") else {
             continue;
         };
+        let mut rewards = Vec::new();
+        let mut resolvable = true;
         for index in 0..records.len() {
             let Some(node) = records.table(index) else {
                 continue;
             };
-            let record_id = node.str("RecordId").unwrap_or("").to_string();
-            if record_id.is_empty()
-                || state
-                    .get_i64(&["mainline", "record", record_id.as_str()])
-                    .is_some()
-                || claimed.iter().any(|known| known == &record_id)
-            {
-                continue;
-            }
             let Some(entries) = node.list("Rewards") else {
                 continue;
             };
-            let mut bind_ids: Vec<String> = Vec::new();
-            let mut node_rewards: Vec<RewardBundle> = Vec::new();
-            let mut resolvable = true;
             for entry_index in 0..entries.len() {
                 let Some(entry) = entries.table(entry_index) else {
                     continue;
                 };
-                let bind_id = entry.str("BindStageId").unwrap_or("").to_string();
-                if bind_id.is_empty() {
+                if entry.str("BindStageId") != Some(stage_id.as_str()) {
                     continue;
                 }
-                bind_ids.push(bind_id);
-                for bundle in bundles_of(package, entry.list("RecordReward")) {
-                    node_rewards.push(bundle);
-                }
-            }
-            if bind_ids.is_empty() || node_rewards.is_empty() {
-                continue;
-            }
-            if !bind_ids.iter().any(|bind| {
-                stage_ids
-                    .iter()
-                    .any(|requested| requested == bind)
-            }) {
-                continue;
-            }
-            for bind_id in &bind_ids {
-                let cleared = state
-                    .get_i64(&["dungeon", "stages", bind_id.as_str(), "state"])
-                    .unwrap_or(0);
-                if cleared < 1 {
+                let record_id = node.str("RecordId").unwrap_or("");
+                // 旧实现只有在整节点发奖时才写 recordId。保留此凭据，不能再按关卡补发。
+                if record_id.is_empty() || state.contains(&["mainline", "record", record_id]) {
                     resolvable = false;
                     break;
                 }
+                let Some(entry_rewards) = bundles_of(package, entry.list("RecordReward")) else {
+                    resolvable = false;
+                    break;
+                };
+                rewards.extend(entry_rewards);
             }
             if !resolvable {
-                continue;
+                break;
             }
-            claimed.push(record_id);
-            rewards.extend(node_rewards);
+        }
+        if !resolvable || rewards.is_empty() {
+            continue;
+        }
+        let outcome = grant_rewards_with_chars(&mut draft, package, now, &rewards)?;
+        if !outcome.items.is_empty() {
+            draft.set_i64(&["mainline", "record", stage_id], 1)?;
+            crate::grant::merge_items(&mut granted.items, outcome.items);
+            granted.reward_items.extend(outcome.reward_items);
         }
     }
-    let mut draft = state.fork();
-    for record_id in &claimed {
-        draft.set_i64(&["mainline", "record", record_id.as_str()], 1)?;
-    }
-    let granted = grant_rewards(&mut draft, Some(package), now, &rewards)?;
     *state = draft;
     Ok(granted)
 }

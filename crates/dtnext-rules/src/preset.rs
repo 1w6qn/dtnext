@@ -11,7 +11,7 @@ use anyhow::Result;
 
 use crate::ext::{ext_get, ext_set};
 use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// `/building/changePresetName` 的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

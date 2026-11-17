@@ -4,6 +4,8 @@
 > 判据优先级：内容包 data/pkg/7b477e… 表值 > PRTS Wiki > 参考实现（D:/develop/DoctorateTs，只作线索）。判定档：OK / WEAK / DEV / BUG / MISSING。
 > 实现路径缩写：NET=`crates/dtnext-net/src/server.rs`，SHARD=`crates/dtnext-shard/src/lib.rs`，RULES=`crates/dtnext-rules/src/`。
 
+> 近期复核：`/campaignV2` 五路由已于 2026-11-16 重新检查、修复并完成原生网络及新旧 WAL 验证，见[专项报告](campaignV2-2026-11-16.md)。本文件全族统计与历史切片记录保留；下列五行说明已更新，最终 CostAp 定向验证及环境收尾见专项报告。
+
 ## 一、结论先行
 
 统计：**OK 43 / WEAK 25 / DEV 0 / BUG 0 / MISSING 8**（表见 §二，按逐行判定重算；2026-11-17 `/rune/battleStart` WEAK→OK（退役入口明确拒绝），`battleFinish` 保留 MISSING（历史计分无内容依据），见[本轮报告](rune-2026-11-17.md)；第一百六十二切片取证把 `/rune/battleFinish` DEV→MISSING（数据源不存在：内容包 63 表无 `rune_table`、`stage_table.RuneStageGroups` 空、真实档/官服档无 `rune` 分区、客户端 `PlayerData` 无 Rune 字段，`/rune` 为退役模式）；第一百六十轮对账把 `/recalRune/battleFinish` DEV→OK（坏 data 已 400、`completeState==3` 才计分、hp 落盘、重放同口径）、`/crisisV2/battleFinish` DEV→WEAK（战报通关校验与计分已在位，残留 `commentNew/Old` 恒空与 battleLog 不参与）；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币；第一百五十三切片实现战斗掉落并把 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；`/quest/saveBattleReplay` BUG-1 复核为已修（判定陈旧））。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
@@ -45,11 +47,11 @@
 ### campaignV2（5）
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |
 |---|---|---|---|---|
-| /campaignV2/battleStart | stage_table；campaign_table.Campaigns | NET:4456；RULES/battle.rs | WEAK | 复用标准内核；未校验"本周上限/委托归属" |
-| /campaignV2/battleFinish | campaign_table；battle.ts | NET:4475；RULES/battle.rs:769+ | OK | 第一百五十三切片：掉落四表已接（同战斗内核）；剿灭 kills/合成玉（4003）已计；alert 仍空但结构完整 |
-| /campaignV2/battleSweep | campaign_table.BreakLadders；EXTERMINATION_AGENT | RULES/campaign.rs:520-609 | WEAK | 卡+AP 均校验后消耗（优于参考），gained=min(maxKills,周剩余)；卡类型判定依赖 item_table |
-| /campaignV2/getBreakReward | Campaigns.BreakLadders | RULES/campaign.rs | OK | rewardStatus 幂等、一键领全部、feeAdd 计入周进度 |
-| /campaignV2/getExMissionReward | CampaignMissions.Param[0] | RULES/campaign.rs | OK | missions 0/1/2 状态机 + 惰性刷新 |
+| /campaignV2/battleStart | 官方开放时间表／主线前置；原生契约 | NET `CampaignV2BattleStart`；RULES `campaign_battle_start` | WEAK | 2026-11-16：校验常驻／轮换／训练身份与开放条件，凭证绑定剿灭域及阶段类型；原生开战覆盖三种模式，旧判定档保留，详见专项报告 |
+| /campaignV2/battleFinish | CampaignData.DropGains／GainLadders；原生响应 | RULES `campaign_battle_finish`；SHARD | OK | 2026-11-16：按官方阶梯结算玉／金币／经验／信赖与 AP；训练无玉，扫荡授权独立；拒绝跨域凭证、非法 rank 与越界击杀，补齐 fee 前后值及奖励响应；随机浮动仍待官服证据 |
+| /campaignV2/battleSweep | GainLadders；sweepMaxKills；EXTERMINATION_AGENT | RULES `campaign::battle_sweep` | WEAK | 2026-11-16：扫荡纪录、开放前置、卡实例／有效期、周剩额与 AP 先校验；按收益档和 AP 返还结算，拒绝不写档；补净耗 AP 的 CostAp 事件，最低封顶档细节仍属推断 |
+| /campaignV2/getBreakReward | Campaigns.BreakLadders；CampaignFeeViewModel | RULES `campaign::break_reward` | OK | 2026-11-16：重复 index 去重、重领幂等；BreakFeeAdd 增加周上限，不增本周已获量、不即时发玉；初始上限按官方 1200 |
+| /campaignV2/getExMissionReward | 当前轮换记录；CampaignMissions.Param[0]/[1] | RULES `campaign::ex_mission_reward` | OK | 2026-11-16：仅用当前轮换刷新 0/1/2 状态；Param 为常规／小型门槛，领取增加周上限；实际包无小型图，第二阈值运行分支未验证 |
 
 ### tower（12）
 | 路由 | 权威依据 | 实现 | 判定 | 说明 |

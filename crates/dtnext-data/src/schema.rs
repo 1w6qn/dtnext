@@ -71,7 +71,8 @@ pub struct Schema {
 
 impl Schema {
     pub fn load(path: &Path) -> Result<Self> {
-        let bytes = std::fs::read(path).with_context(|| format!("read schema {}", path.display()))?;
+        let bytes =
+            std::fs::read(path).with_context(|| format!("read schema {}", path.display()))?;
         Self::from_bytes(&bytes).with_context(|| format!("parse schema {}", path.display()))
     }
 
@@ -191,4 +192,3 @@ pub fn parse_kind(ty: &str) -> (Kind, Option<String>) {
         }
     }
 }
-

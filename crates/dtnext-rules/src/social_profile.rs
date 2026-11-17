@@ -1,12 +1,167 @@
 //! 好友名片（FriendDataWithNameCard）投影：从玩家状态拼出社交端点返回的资料对象。
 //!
-//! 对齐参考实现 player-data-manager.ts 的 get socialInfo()：只读取状态、不写。
-//! 字段缺失一律给协议默认值（全新号 / 精简存档），避免好友列表因空字段崩溃。
+//! 公共资料只读取被查询玩家；关系字段通过显式请求者上下文投影，不以目标 uid 充当观察者。
+//! 字段缺失给协议默认值（全新号 / 精简存档）；不公开玩家私有 activity 分区。
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-/// 拼一个好友名片（uid 用请求方指定的账号 id，而不是存档里的 status.uid）。
+/// 从请求者快照提取的关系上下文；可跨分片传递，不包含私有分区或完整线索对象。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SocialProfileContext {
+    /// 真正的请求者 uid，与被查询玩家的 uid 分开传递。
+    pub viewer_uid: String,
+    /// 业务时间，由调用方提供；资料读取不直接取系统时钟。
+    pub now: i64,
+    /// 当前业务日内，已成功记录访问的好友 uid。
+    pub visited_friend_ids: Vec<String>,
+    /// 请求者当前有效库存中，按赠送者 uid 统计的线索张数，不是历史赠送总量。
+    pub received_clue_count: BTreeMap<String, i64>,
+}
+
+/// 提取一次请求的观察者上下文，可供同一批好友资料复用。
+///
+/// 新访问时间戳按 UTC+8 04:00 划日；旧 UTC 计次名单只在不会跨业务日误判时兼容。
+/// 线索只保留赠送者和张数，不把完整会客室或私有 activity 带到目标分片。
+pub fn social_profile_context(
+    viewer: &mut PlayerState,
+    viewer_uid: &str,
+    now: i64,
+) -> SocialProfileContext {
+    // 旧名单只有 UTC 日编号，没有各次访问的时间。UTC 20:00（本地04:00）以后，
+    // 同一 UTC 日里的访问可能属于前一个业务日，此时不能拿旧名单推断“今日已访”。
+    let mut visited_friend_ids = if now.rem_euclid(86_400) < 20 * 3600
+        && viewer.get_i64(&["dnExt", "meetingBoard", "visitCreditDay"])
+            == Some(now.div_euclid(86_400))
+    {
+        viewer
+            .get(&["dnExt", "meetingBoard", "visitCreditIds"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(account_id)
+            .filter(|id| !id.is_empty() && id != viewer_uid)
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
+    if let Some(Value::Object(last_visits)) =
+        viewer.get(&["dnExt", "socialRelations", "lastVisits"])
+    {
+        let business_day = social_business_day(now);
+        for (friend_uid, visit) in last_visits {
+            // 新的逐好友时间戳优先；已知过期/无效时间也不得被旧名单重新判真。
+            visited_friend_ids.remove(&friend_uid);
+            if friend_uid.is_empty() || friend_uid == viewer_uid {
+                continue;
+            }
+            let Some(ts) = visit.as_i64() else {
+                continue;
+            };
+            if ts > 0 && ts <= now && social_business_day(ts) == business_day {
+                visited_friend_ids.insert(friend_uid);
+            }
+        }
+    }
+    let mut received_clue_count = BTreeMap::<String, i64>::new();
+    if !viewer_uid.is_empty() {
+        if let Some(room) = meeting_room(viewer) {
+            for clue in live_clues(&room, now) {
+                let Some(sender) = clue.get("uid").and_then(account_id) else {
+                    continue;
+                };
+                if sender.is_empty() || sender == viewer_uid {
+                    continue;
+                }
+                let count = received_clue_count.entry(sender).or_default();
+                *count = count.saturating_add(1).min(i32::MAX as i64);
+            }
+        }
+    }
+    SocialProfileContext {
+        viewer_uid: viewer_uid.to_string(),
+        now,
+        visited_friend_ids: visited_friend_ids.into_iter().collect(),
+        received_clue_count,
+    }
+}
+
+fn social_business_day(ts: i64) -> i64 {
+    ts.saturating_add(crate::reset::GAME_RESET_UTC_OFFSET_SECONDS - 4 * 3600)
+        .div_euclid(86_400)
+}
+
+/// 拼好友名片并叠加请求者视角的关系字段；不会写任一玩家状态。
+pub fn social_profile_for(
+    target: &mut PlayerState,
+    target_uid: &str,
+    context: &SocialProfileContext,
+) -> Value {
+    let mut profile = social_profile(target, target_uid);
+    // 没有请求者身份时不猜测关系，自查询也不能将自产/旧版自环线索算作好友赠送。
+    if context.viewer_uid.is_empty() || context.viewer_uid == target_uid {
+        return profile;
+    }
+    let room = meeting_room(target);
+    let info_share_visited = room
+        .as_ref()
+        .and_then(|room| room.get("visitedUser"))
+        .and_then(Value::as_array)
+        .is_some_and(|users| {
+            users
+                .iter()
+                .filter_map(account_id)
+                .any(|uid| uid == context.viewer_uid)
+        });
+    let clue_receive_from_me = room
+        .as_ref()
+        .map(|room| {
+            live_clues(room, context.now)
+                .into_iter()
+                .filter(|clue| {
+                    clue.get("uid").and_then(account_id).as_deref()
+                        == Some(context.viewer_uid.as_str())
+                })
+                .filter_map(|clue| clue.get("type").and_then(clue_type))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Some(object) = profile.as_object_mut() {
+        object.insert(
+            "infoShareVisited".to_string(),
+            json!(i32::from(info_share_visited)),
+        );
+        object.insert(
+            "clueSendToMe".to_string(),
+            json!(context
+                .received_clue_count
+                .get(target_uid)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, i32::MAX as i64)),
+        );
+        object.insert("clueReceiveFromMe".to_string(), json!(clue_receive_from_me));
+        object.insert(
+            "recentVisited".to_string(),
+            json!(context
+                .visited_friend_ids
+                .iter()
+                .any(|uid| uid == target_uid)),
+        );
+    }
+    profile
+}
+
+/// 拼公共好友名片（uid 为被查询的账号 id，而不是存档里的 status.uid）。
+///
+/// 此兼容入口没有观察者，关系字段保持协议默认值；带观察者的社交端点用
+/// `social_profile_for`。特别不能把参数 uid 当作请求者来计算跨玩家关系。
 pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
     let nick_name = text(state, &["status", "nickName"]);
     let nick_number = number_text(state, &["status", "nickNumber"]);
@@ -17,6 +172,10 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
         .unwrap_or(Value::Null);
     let secretary = text(state, &["status", "secretary"]);
     let secretary_skin = text(state, &["status", "secretarySkinId"]);
+    let secretary_skin_sp = state
+        .get(&["status", "secretarySkinSp"])
+        .and_then(|value| value.as_bool().or_else(|| value.as_i64().map(|v| v != 0)))
+        .unwrap_or(false);
     let resume = text(state, &["status", "resume"]);
     let server_name = text(state, &["status", "serverName"]);
     let avatar = state.get(&["status", "avatar"]).unwrap_or(Value::Null);
@@ -38,6 +197,9 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
     let team_v2 = team_v2(state);
     let name_card = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
     let skin_selected = text(state, &["nameCardStyle", "skin", "selected"]);
+    let skin_templates = state
+        .get(&["nameCardStyle", "skin", "tmpl"])
+        .unwrap_or_else(|| json!({}));
     let medal_board = medal_board(state);
 
     json!({
@@ -51,6 +213,7 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
         "skinCnt": skin_cnt,
         "secretary": secretary,
         "secretarySkinId": secretary_skin,
+        "secretarySkinSp": secretary_skin_sp,
         "resume": resume,
         "teamV2": team_v2,
         "serverName": server_name,
@@ -60,12 +223,68 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
         "lastOnlineTime": last_online,
         "board": board,
         "infoShare": info_share,
-        "recentVisited": 0,
-        "skin": { "selected": skin_selected, "state": {} },
+        "infoShareVisited": 0,
+        "clueSendToMe": 0,
+        "clueReceiveFromMe": [],
+        "activity": {},
+        "recentVisited": false,
+        "skin": { "selected": skin_selected, "state": {}, "tmpl": skin_templates },
         "birthday": birthday,
         "medalBoard": medal_board,
         "nameCardStyle": name_card,
     })
+}
+
+/// 账号 id 兼容客户端线索对象的 int uid 与已有存档中的 string uid。
+fn account_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => number.as_u64().map(|uid| uid.to_string()),
+        _ => None,
+    }
+}
+
+/// 客户端按阵营名称查 clue_data.ClueTypes 后转换成编号；协议仍传 RHINE 等 type 名称。
+fn clue_type(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn meeting_room(state: &mut PlayerState) -> Option<Value> {
+    let rooms = state.get(&["building", "rooms", "MEETING"])?;
+    rooms.as_object()?.values().next().cloned()
+}
+
+/// 上板线索仍在 ownStock；待接收与已入库线索均属于目前持有的外来线索。
+/// 重复 id 不重复计数，已过期线索不因尚未触发基建结算而继续出现在关系资料里。
+fn live_clues(room: &Value, now: i64) -> Vec<&Value> {
+    let mut ids = BTreeSet::new();
+    let mut clues = Vec::new();
+    for key in ["ownStock", "receiveStock"] {
+        let Some(stock) = room.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for clue in stock {
+            let Some(id) = clue.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if id.is_empty() || ids.contains(id) {
+                continue;
+            }
+            if clue
+                .get("ts")
+                .and_then(Value::as_i64)
+                .is_some_and(|expiry| expiry <= now)
+            {
+                continue;
+            }
+            ids.insert(id);
+            clues.push(clue);
+        }
+    }
+    clues
 }
 
 fn text(state: &mut PlayerState, path: &[&str]) -> String {
@@ -87,21 +306,35 @@ fn number_text(state: &mut PlayerState, path: &[&str]) -> String {
 
 /// 助战干员列表：social.assistCharList 的槽位 + troop.chars 的干员数据。
 ///
-/// 引用不存在的干员实例时跳过该槽（参考实现同样防御），避免好友列表 500。
+/// 空槽和失效引用投影为 null，保留下标供原生客户端读取。
 fn assist_char_list(state: &mut PlayerState) -> Value {
     let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
         return json!([]);
     };
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
+        if entry.is_null() {
+            out.push(Value::Null);
+            continue;
+        }
         let Some(inst_id) = entry.get("charInstId").and_then(Value::as_i64) else {
+            out.push(Value::Null);
             continue;
         };
         let key = inst_id.to_string();
         let Some(Value::Object(char)) = state.get(&["troop", "chars", key.as_str()]) else {
+            out.push(Value::Null);
             continue;
         };
         let skill_index = entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0));
+        // 基建好感度以小数累计，SharedCharData.favorPoint 的原生协议类型是 int。
+        // 只在社交投影取整，不丢弃玩家存档中的累计精度。
+        let favor_point = char
+            .get("favorPoint")
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+            .map(|value| value.floor().clamp(0.0, i32::MAX as f64) as i64)
+            .unwrap_or(0);
         let mut view = json!({
             "charId": char.get("charId").cloned().unwrap_or(Value::Null),
             "skinId": char.get("skin").cloned().unwrap_or(Value::Null),
@@ -109,7 +342,7 @@ fn assist_char_list(state: &mut PlayerState) -> Value {
             "mainSkillLvl": char.get("mainSkillLvl").cloned().unwrap_or_else(|| json!(0)),
             "skillIndex": skill_index,
             "evolvePhase": char.get("evolvePhase").cloned().unwrap_or_else(|| json!(0)),
-            "favorPoint": char.get("favorPoint").cloned().unwrap_or_else(|| json!(0)),
+            "favorPoint": favor_point,
             "potentialRank": char.get("potentialRank").cloned().unwrap_or_else(|| json!(0)),
             "level": char.get("level").cloned().unwrap_or_else(|| json!(0)),
             "crisisRecord": {},
@@ -143,7 +376,14 @@ fn meeting_board(state: &mut PlayerState) -> (Value, i64) {
         .object_keys(&["building", "rooms", "MEETING", slot_id.as_str(), "board"])
         .unwrap_or_default();
     let info_share = state
-        .get(&["building", "rooms", "MEETING", slot_id.as_str(), "infoShare", "ts"])
+        .get(&[
+            "building",
+            "rooms",
+            "MEETING",
+            slot_id.as_str(),
+            "infoShare",
+            "ts",
+        ])
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
     (
@@ -159,7 +399,10 @@ fn team_v2(state: &mut PlayerState) -> Value {
     };
     let mut out = Map::new();
     for (team, entries) in teams {
-        let count = entries.as_object().map(|entries| entries.len() as i64).unwrap_or(0);
+        let count = entries
+            .as_object()
+            .map(|entries| entries.len() as i64)
+            .unwrap_or(0);
         out.insert(team, json!(count));
     }
     Value::Object(out)
@@ -183,10 +426,7 @@ fn medal_board(state: &mut PlayerState) -> Value {
             return json!({ "type": board_type, "custom": custom, "template": null });
         }
     }
-    let group_id = board
-        .get("template")
-        .cloned()
-        .unwrap_or_else(|| json!(""));
+    let group_id = board.get("template").cloned().unwrap_or_else(|| json!(""));
     let medal_list = board
         .get("templateMedalList")
         .cloned()

@@ -27,7 +27,7 @@
 | /building/cleanRoomSlot | 参考 housing 语义 | crates/dtnext-rules/src/housing.rs:14-26 | OK | 槽位 charInstIds 全置 -1；偏离：清槽后立即重算心情（参考等 sync），影响小 |
 | /building/changeBGM | building_data.MusicData.MusicDatas | crates/dtnext-rules/src/settings.rs:4-8 | OK | 校验 music_id 存在，写 building.music.selected/inUse |
 | /building/changeManufactureSolution | building_data.ManufactFormulas[].RequireRooms/RequireStages/CostPoint | crates/dtnext-rules/src/manufacture.rs:66-114,483-534、formula_unlock.rs | OK | 解锁校验已实现：`formula_unlock::requirements_satisfied` 校验 `RequireRooms`（房型位标志 + 曾达等级 + 房间数）与 `RequireStages`（通关星数），不满足 no-op 不结算；`Weight` 字段无端点消费（旧判定「解锁校验未用」已陈旧） |
-| /building/settleManufacture | ManufactInputCapacity=99、CostPoint、FormulaId | manufacture.rs:223-330 | OK | 产出与库存钳制（99）正确；无 room.capacity 写回（归入 buildRoom） |
+| /building/settleManufacture | ManufactInputCapacity、CostPoint、FormulaId | manufacture.rs:223-330 | OK | 内容包 `ManufactInputCapacity`（当前 99）已进入实时/WAL 重放；无 room.capacity 写回（归入 buildRoom） |
 | /building/accelerateSolution | building_data.ManufactReduceTimeUnit=180 | manufacture.rs:33-39,563-614；trading.rs:83-94 | OK | 第一百四十二切片复核：第八十九切片起 `manufact_reduce_time_unit` 读内容包（缺省 180），活路径 shard/lib.rs:5301-5305 与 WAL 重放 :14268-14278 同源；贸易侧读 `TradingReduceTimeUnit`。原判「硬编码 180.0」是陈旧结论（数值恰为 180，行为不可区分） |
 | /building/settleSale | ShopFormulas/GoldItems[3003]=500、订单周期 | crates/dtnext-rules/src/trading.rs:440-620 | OK | 结算/发材料/扣库存语义与参考一致；扣 delivery 不钳制库存（参考同，见 WEAK） |
 | /building/deliveryOrder | TradingData.Phases[].OrderLimit=6/8/10 | trading.rs:560-640 | OK | 订单交付写 4001 赤金碎片，数量=count×500 |
@@ -83,9 +83,9 @@
 | /building/completeUpgradeSpecialization | 同上 | specialization.rs 完成分支 | OK | 到期置完成并按训练室等级封顶 |
 | /building/buyLabor | ApToLaborUnlockLevel=4/ApToLaborRatio=2/HumanResourceLimit | crates/dtnext-rules/src/labor.rs:1-186 | OK | 比例 2、未解锁 1 源石=10 架、封顶 maxValue、空 delta 处理正确 |
 | /building/sync | building.tick + 被动结算 | crates/dtnext-shard/src/building.rs:30-246 | WEAK | 被动/贸易/训练都推进；completeWorkTime 刷新区间为启发式（600s 兜底/7 天封顶），非官方节奏；见 WEAK |
-| /homeTheme/change | display_meta_table.HomeBackgroundData.ThemeList（19 项） | crates/dtnext-rules/src/home.rs:87-114 | OK | 校验 theme_id 属于 ThemeList 后写 setting |
-| /background/setBackground | HomeBackgroundData.HomeBgDataList（35 项） | home.rs:87-114 | OK | 校验 bg_id 后写 building.background |
-| /npcAudio/changeLan | character_table + VOICE_LANGS（12 种） | home.rs:116+ | OK | 校验干员与语种，写 npcAudio[id].npcShowAudioInfoFlag，响应 result+delta |
+| /homeTheme/change | HomeBackgroundData.ThemeList + 玩家 homeTheme.themes[id].unlock | crates/dtnext-rules/src/home.rs:set_home_theme | OK | 2026-11-16 已完成实机复核：修复可选择未解锁主题，写 homeTheme.selected；边界、幂等、原生读回与重启恢复通过，见 [报告](homeTheme-2026-11-16.md) |
+| /background/setBackground | HomeBackgroundData.HomeBgDataList + 玩家 background.bgs[id].unlock + 原生解锁模型 | crates/dtnext-rules/src/home.rs:set_background | OK | 2026-11-16 已完成实机复核：补齐未解锁背景拒绝校验，写 background.selected；正常切换、幂等、参数/鉴权边界、客户端读回及服务重启恢复通过，见 [报告](background-2026-11-16.md) |
+| /npcAudio/changeLan | handbook_info_table.NpcDict + charword_table.VoiceLangDict + 原生 PlayerNpcWithAudio | home.rs:npc_audio_change_lan | OK | 2026-11-16 已完成实机复核：只接受有音频的 NPC 及其实际语种，修复普通干员／不可用语种误放行；字段是语言枚举的 JSON 别名，5 个 NPC 的原生切换、幂等、边界与恢复通过，见 [报告](npcAudio-2026-11-16.md) |
 | /setting/perf/setLowPower | 客户端设置语义 | home.rs:116-167 | OK | 写 setting.perf.lowPower，返回 delta |
 
 ## 细节（DEV / MISSING）
@@ -141,7 +141,7 @@
   - **`&bd` 倍率族不实现（数据无实例）**：内容包 778 条 buff 中 19 条含 `&bd`，全部不是 WORKSHOP 配方技能（WORKSHOP 109 条内 0 实例）⇒ 按「不发明语义」跳过；加工站唯一资源点消费是 frost，走通用解析，静态探针实测倍率 1.5/1.55/1.6/1.65/1.7 五档。
   - **任务事件本就接线**：分片层实时（`lib.rs:10884/10892`）与 WAL 重放（`:20184/20192`）已派发 `workshopSynthesis` 事件，本切片只补探针证据（`guide_31=1`、`sub_30=300`，事件不夹 target）。
 - 验证：`tmp/s155/probe.mjs` **90 PASS / 0 FAIL**（静态语义 43 + 服务端 A/B/C）：真实档首同步 building/inventory 逐字节零差异且不产生 `dnExt`；HIRE Lv3/Lv1 投影 `bd_a1_a1`=30/10 且 unassign 归 0；霜华 + 战车 + 4 名 ussg 跑 `times=300` 合成 → `guide_31=1`/`sub_30=300`、gold −240000、ap −108000000、副产物 47/300（rate 0.157）；kill -9 重启后 building/inventory/mission 全一致、不双发；PERF sync p50 23ms/p95 26ms、assignChar p95≤10ms、单次合成 p95 3ms。
-- 跳过（记 WEAK/无数据源，见 `docs/research/sandbox-perm-and-stale-audit.md` 与 `tmp/s155/NOTES.md` §4）：MEETING 的 `&bd` 未投影；中枢跨设施 `&bd`（`control_prod_bd_spd` 等）未接；办公室联络速度、仓库容量 `&bd` 未实现；活动室 `maxStationed=0` 无需生产。
+- 跳过（记 WEAK/无数据源，见 `docs/research/sandbox-perm-and-stale-audit.md` 与 `tmp/s155/NOTES.md` §4）：MEETING 的 `&bd` 未投影；中枢跨设施 `&bd`（`control_prod_bd_spd` 等）与办公室联络速度已在第二百零二切片接入；仓库容量 `&bd` 未实现；活动室 `maxStationed=0` 无需生产。
 
 ### DEV-6 已实现（第一百四十二切片）：/building/workshopDecomposition 家具分解副产物
 - 原问题：`furniture.rs` 的 `decompose_furniture` 只按主产物（`processedProductId`/`processedProductCount`）发放，`ProcessedByProductPercentage`/`ProcessedByProductGroup` 从未读取。
@@ -193,7 +193,28 @@
 - /building/gainIntimacy：每次固定 12（BasicFavorPerDay 720/60），不按实际在岗时长；参考同。
 - /building/gainAllIntimacy：private_related 恒 0（shard:18503-18517）。
 - /building/cleanRoomSlot：清槽后立即重算心情，参考等客户端 sync；影响极小。
-- 贸易：warmupSec、特殊订单、静态补单未实现；订单商品/概率分布写死（ShopFormulas 在包内为空，OrderRarity 未用），与参考一致。
+- 招募位联动已覆盖（第二百切片）：额外招募位数 = 办公室等级；宿舍 `dorm_hireToRecAll`、办公室 `hire_spd_cost&extra` / `hire_spd&clue`、会客室 `meet_spd&clue` 与办公室全局线索速度均按该计数计算。真实档基线仍零写入。
+- 中枢全局生产系数已回灌（第二百零一切片）：制造/贸易/训练加入对应房间 `buff.speed`，会客加入 `meeting.speedUp`，训练叶子随房间 speed 刷新；此前中枢字段存在但实际产出不消费，属计算链路缺口，端点判定不变。
+- 中枢资源点系数已对齐（第二百零二切片）：`control_mp_bd&trade` / `control_prod_bd_spd` 按实时资源池步进；贵金属制造专用加成只作用于 `M_GOLD`；`control_prod_tra_spd` 外势/实地二选一；办公室/会客中枢速度同步进入房间效率。
+- 换班时间线已修正（第二百零三切片）：修改排班/速度前先用旧 speed 推进制造、贸易、训练到请求时刻；导入训练缺 `trainingMaxPoint` 时按 `completeUpgradeTime` 完成。
+- 贸易有效上限已修正（第二百零四切片）：`stockLimit` 直接作为有效订单数上限，不再被站级基础值钳回；订单上限加成导入档不再丢失。
+- 训练速度与 ETA 已统一（第二百零五切片）：`maxPoint` 为基础秒数，`trainee.speed` 为有效倍率，skill `completeUpgradeTime` 按实际速度折算；速度变化后重算剩余 ETA。
+- 制造排产上限已数据化（第二百零六切片）：`building_data.ManufactInputCapacity` 由 ShardWorker 缓存，实时/重放共用；缺包回退 99。
+- 房间条件型速度已补齐（第二百零七切片）：同站分享、同站派系/具名干员条件与全基建派系计数按实时排班求值；`trade_ord_spd&share`、`trade_ord_spd_par`、`manu_formula_spd&bd`、`manu_prod_spd&bd` 不再漏算或无条件相加。
+- 贸易全基建条件已补齐（第二百零八切片）：`trade_ord_spd&tag` 按派系设施数、`trade_ord_spd&meet` 按会客室等级、`trade_ord_spd&formula` 按制造配方种类数计算。
+- 贸易订单上限技能已投影（第二百零九切片）：站级基础 + 可直接求值的技能增量写入 `stockLimit` / `buff.limit`，覆盖固定、条件具名、等级、`&limit` / `&limit&bd` / `&limit_tag` 家族。
+- 动态订单上限与站内缩放效率已补齐（第二百一十切片）：`buff.limit` 驱动订单上限效率；`variable2` 以固定效率分母做房间级汇总（贸易含自身、制造排除自身），制造按配方 targets 过滤；订单上限同组按绝对增量选档并跨干员求和。真实档零写入，桃金娘+琳琅诗怀雅 0.42/limit5、锏+三名+5干员 0.54/limit9、雪雉+慕斯 0.62、雪雉+两名+30% 0.98（β 封顶35%）、槐琥三人制造 0.83。
+- 制造仓容与容量缩放效率已补齐（第二百一十一切片）：干员仓库容量加成写入 `buff.capacity`；`manu_prod_spd_variable` 按 2%/格、`_variable3` 按 16 格内 1%/格且超出 3%/格折算；容量型技能不进入 variable2 固定分母，同组负生产力不再被 0 基线吞掉。真实档零写入，红云+米格鲁 0.40/14格、泡泡+火神 0.52/29格、冬时+米格鲁 0.22/16格。
+- 特殊贸易效率已补齐（第二百一十二切片）：巫恋归零他人普通订单效率并按其他干员数 ×45% 计自身；赫德雷按伊内丝/W 是否进驻工作场所追加；可露希尔固定 10% 入 speed。真实档零写入，巫恋+两名 +30% 干员 0.93、赫德雷+伊内丝 0.37、赫德雷+伊内丝+W 0.43、可露希尔单人 0.11。
+- 实时订单上限/订单数效率已补齐（第二百一十三切片）：市井之道按其他干员固定效率每 10% 降 1 上限，再用最终上限与库存订单数求每单 +4%/每差 +4%；variable 家族消费降上限后的最终 `buff.limit`。sync/settle/delivery 改变订单数后重建投影。真实档零写入，孑单人 4/10 单 0.41，孑+慕斯 limit=-3、stockLimit=7、速度 0.60。
+- 发电站条件/无人机上限充能已补齐（第二百一十四切片）：缪尔赛思按除自身外莱茵在岗人数 ×3%（最多 5 名）追加；格雷伊异格按 `labor.maxValue/10 ×1%` 计充能并封顶 25%。真实档零写入，缪尔赛思单人 0.15、格雷伊异格单人 0.27、两人同站 0.37、缪尔赛思+白面鸮 0.18。
+- 佩佩/可露希尔特殊订单已补齐（第二百一十五切片）：策略优先级 `O_DIAMOND > 佩佩 > 可露希尔`；佩佩零交付、收益 ×2，可露希尔交付 2 赤金、收益 ×3，均不改写订单周期并带 `special`。实时/WAL/换班前置推进统一带内容包。克隆档验证生成字段、maxPoint 保持及结算金币/赤金变化均符合参考。
+- 违约/投资订单已补齐（第二百一十六切片）：普通订单 `<4` 且驻有 `trade_ord_law` 时标记 breach，按 `trade_ord_against` 最高档追加赤金；非违约 `>3` 时 `trade_ord_long` 追加 250/500 龙门币。Provence L1 违约后 4 赤金/2000 收益/16560 周期，龙舌兰 E2 四赤金订单收益 2500。
+- 乌萨斯特饮制造仓容已补齐（第二百一十七切片）：`manu_prod_bd` 的固定 +20% 生产力入 room speed，仓库容量按每瓶 +2 格进入 `buff.capacity`。控制中枢 1 名乌萨斯学生自治团成员时，Fuze 制造站速度 0.21、容量 2。
+- 暖机基座与消费方已补齐（第二百一十八切片）：工作区在岗累计、离岗/换槽清零；制造/发电 ramp 按小时折算；贸易 α/β 3h/5h 阈值切换高品质订单分布。芬 0/1/2/20h = 0.21/0.22/0.23/0.26；Bibeak 4h→2 赤金、5h→3 赤金。
+- 训练教官暖机减时已补齐（第二百一十九切片）：`train_spd_reduceTime` 在教官暖机满 5h 时把本次起训 `maxPoint` 按 50% 折算，速度仍只取房间 speed。Amiya 专一 + Irene：0h/5h 完成时间 28800/14400 秒。
+- 制造单次工作时长阈值已补齐（第二百二十切片）：`manu_prod_cost_min` 在 `warmupSec >= 12h` 时计入 +10% 生产力。Mcnist 作战记录公式下 0/11h 速度 0.31、12/20h 速度 0.41。
+- 贸易：静态补单未实现；普通订单商品/概率分布写死（ShopFormulas 在包内为空，OrderRarity 未用），与参考一致。
 
 ## 未验证 / 风险
 - BuildCost.Time 在 13 类房间全部读到 None（探针），导致 buildRoom 用 now+1s 瞬时建成。schema 中该字段是 long，参考实现也用 Math.max(1, time)，因此不列 BUG；**但若官方数据本应有值，则可能是 dtnext-data 对 long/嵌套字段的解码缺失**，建议单独用另一个读取路径（如 enum_name/低级 API）复核 building_data.Rooms.Phases.BuildCost.Time，这会影响建造节奏。

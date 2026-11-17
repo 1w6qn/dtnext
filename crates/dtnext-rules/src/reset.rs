@@ -24,4 +24,3 @@ pub fn next_daily_boundary(ts: i64) -> i64 {
     };
     target_local.saturating_sub(GAME_RESET_UTC_OFFSET_SECONDS)
 }
-

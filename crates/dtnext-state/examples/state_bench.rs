@@ -6,6 +6,7 @@
 //! 报告：serde 导入 vs 共享导入耗时、分区切片/规范化数量、全量编码（首次/缓存/
 //! 修改后）、delta 生成耗时。用于 docs/perf 与 M1 三门槛回归。
 
+use std::hint::black_box;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -100,6 +101,58 @@ fn main() -> anyhow::Result<()> {
         cur = hot_state.get_i64(&["status", "level"]).unwrap_or(0) + 1;
         hot_state.set_i64(&["status", "level"], cur).unwrap();
         hot_state.clear_dirty();
+    });
+
+    // 6) 可回滚操作：分别覆盖原始分区、已解析分区以及 fork 后的读写成本。
+    let raw_state = PlayerState::from_save_shared(Arc::clone(&shared))?;
+    timed("fork (all raw)", 500, || {
+        black_box(raw_state.fork());
+    });
+    timed("fork + user_bytes (all raw)", 200, || {
+        let mut draft = raw_state.fork();
+        black_box(draft.user_bytes());
+    });
+    let mut parsed = PlayerState::from_save_shared(Arc::clone(&shared))?;
+    let keys: Vec<String> = parsed.partition_keys().map(str::to_string).collect();
+    for key in &keys {
+        black_box(parsed.object_keys(&[key]));
+    }
+    timed("fork (all parsed)", 500, || {
+        black_box(parsed.fork());
+    });
+    timed("fork + user_bytes (all parsed)", 200, || {
+        let mut draft = parsed.fork();
+        black_box(draft.user_bytes());
+    });
+    timed("fork + read status.level (parsed)", 500, || {
+        let mut draft = parsed.fork();
+        black_box(draft.get_i64(&["status", "level"]));
+    });
+    let next_level = parsed.get_i64(&["status", "level"]).unwrap() + 1;
+    timed("fork + edit status.level + delta", 500, || {
+        let mut draft = parsed.fork();
+        draft.set_i64(&["status", "level"], next_level).unwrap();
+        black_box(draft.take_delta_json());
+    });
+    timed("fork + inventory_add + delta", 500, || {
+        let mut draft = parsed.fork();
+        draft.inventory_add("2001", 1).unwrap();
+        black_box(draft.take_delta_json());
+    });
+    let mut committed = parsed.fork();
+    timed("fork + inventory delta + commit (steady)", 500, || {
+        let mut draft = committed.fork();
+        draft.inventory_add("2001", 1).unwrap();
+        black_box(draft.take_delta_json());
+        committed = draft;
+    });
+    let mut committed = parsed.fork();
+    timed("fork + status delta + commit (steady)", 500, || {
+        let mut draft = committed.fork();
+        let level = draft.get_i64(&["status", "level"]).unwrap();
+        draft.set_i64(&["status", "level"], level + 1).unwrap();
+        black_box(draft.take_delta_json());
+        committed = draft;
     });
 
     Ok(())

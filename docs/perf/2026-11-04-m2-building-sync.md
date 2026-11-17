@@ -7076,27 +7076,3 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
 3. **同一主题的不同店不同规则**：r4 只有 `zone_6_shop` 半价、`default_shop` 全价；把「主题半价」当全局开关会在 default 店多扣一半。
 4. **只在有抓包的主题上输出新字段**：r4 的 recycleGoods/withdrawLimit 在 r1/r5/r6 没有样本，宁可沿用旧口径也不输出空数组（客户端按字段存在与否渲染回收页）。
 5. **离线快照复算先于探针**：122 份快照离线复算（r2 141/r3 371/r4 417 条）先定位 3 条 0 元特殊快照，再写在线探针，避免把「特殊快照」当实现 bug 反复改。
-
-## 第一百八十八切片：rlv2 商店消费端点 —— 校验与扣费必须整体前置
-
-1. **多件扣费要么全成要么全不成**：`buyGoods` 的 select 是一次可买多件，实现先逐件校验（存在/未售罄/未买过）再统一扣 gold、统一发货；任何一步失败都在改档之前 400 返回。先扣后校验会让「买了 3 件、第 3 件失败」变成玩家白扣钱。
-2. **离开商店是层推进的第二个入口**：`leaveShop` 清 `BATTLE_SHOP` 后要按「本层最大 x 列」判层末（r3 先 PREDICT、r2 先 DICE），与 selectChoice 的 LEAVE 共用判据；写成「清 pending 回 WAIT_MOVE」会让玩家在层末原地打转。
-3. **WAL 记结果不记随机**：`op231`/`op232` payload 只记 select/leave 与已生成结果，重放重跑同一函数；商店内容本身由 `build_shop_content` 的 seed 派生，重放时用记录里的 `now`。
-4. **契约覆盖按客户端 ServiceCode.cs 算**：buyGoods/leaveShop 在 2.7.91 有 ServiceCode，端点数 327→329、covered 322→322 的差（本次两条都计入 covered，端点数与 covered 同步 +2）。
-5. **fail-closed 也要写进审计**：官方对重复购买是静默 no-op，本仓 400——不是 bug，但要作为 WEAK 显式记录，否则下一轮会被当成「与官服不一致」重做。
-
-## 第一百八十九切片：rlv2 战斗奖励 —— isPerfect 是 damage==0
-
-1. **判据要用抓包反证**：`completeState==3` 看起来像「三星=完美」，但 23 份 r4 raw 里 completeState=2 + damage=0 的场次官方 isPerfect=1、duel 三星 miss=12 也是 1；判据改成「本场目标生命未损失」。
-2. **奖励生成必须是纯函数**：组数/类别/金币/关卡 exp 全由 `seed(now, theme, "battle_reward")` 派生，WAL 只记 `leftHp` 这类原始输入；否则 kill -9 后重放会生成不同奖励组。
-3. **战报字段要先解密再取**：`battleData.leftHp` 来自 AES 战报，复用 tower 的 `decrypt_battle_data` + `login_time_of`；不要从 `battleLog` 猜。
-4. **没采集的字段不要假装算出来**：`earn.shield` 用 `min(damage, shield_before)` 近似并标 WEAK；编一个「看起来对」的公式比留 WEAK 更危险。
-5. **旧 WAL 迁移要显式**：payload 新增 `leftHp` 后，旧记录重放按满血处理（damage=0），会少算伤害——写进 NOTES 并在审计标 WEAK。
-
-## 第一百九十切片：rlv2 骰子生成 —— 内容包里的 null 是 0 不是「跳过」
-
-1. **SanMax=0 在内容包里是 null**：灯火 `SanRanges` 第一档 `SanMax:null`，按「null 跳过」处理会让低 san 落进第二档——第一轮 5 条断言就是这么红的，正确口径是 null 当 0。
-2. **档位是升序首个 `roll<=max`**：不是「最接近」，也不是「随机选一档」；组内 `DicePointMax` 升序扫，第一个满足即命中。
-3. **组来源由场景决定**：灯火/CHALLENGE/秘匣/WISH/REROLL 五条来源各有查表路径，硬编码「g1」会在特定节点出现不可能的组合。
-4. **重投次数是 run 级私有账本**：`rerollCount` 放 `dnExt.rlv2.run`，不进 `player`（客户端不该看到），也不每场重置。
-5. **面数不是恒定 6**：`Dice.DiceFaceCount` 有 8/12 面，实测 roll 能到 6 以上；回退 6 只用于内容包缺字段的主题。

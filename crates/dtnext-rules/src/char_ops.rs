@@ -1,24 +1,25 @@
 //! charBuild 基础养成端点（切片 50）：默认技能 / 技能等级 / 皮肤 / 模组模板 / 皮肤特殊态 /
 //! 潜能 / 语音 / 星级标记 / 锁定与出售（空操作）。
 //!
-//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts：
-//! - setDefaultSkill：索引 -1 或指向已解锁技能；越界/未解锁/实例不存在一律空增量；
+//! 语义依据为客户端模型、内容包与各路由审计；参考实现只作行为线索：
+//! - setDefaultSkill：索引 -1 或指向当前职业的已解锁技能；沿用本体或 tmpl 节点；
 //! - upgradeSkill：AllSkillLvlup 逐档累计 LvlUpCost 扣费，target 必须 > 当前等级，且每档须满足
 //!   该档 UnlockCond.Phase 的精英化前置（2/3/4 级需 PHASE_0，5/6/7 级需 PHASE_1，即 E0 最高 4 级）；
-//! - changeCharSkin：皮肤必须在 skin_table.CharSkins 且属于该干员；默认皮 #1 与精英化皮 #2
-//!   （evolvePhase >= 2）免持有校验，其余必须在 skin.characterSkins 里；
+//! - changeCharSkin：同时校验 CharId、TmplId；默认皮及阶段皮由 Buildin*Map 决定，
+//!   其他皮肤必须有正的拥有数量；写入实际生效职业的 skin/skinId；
 //! - changeCharTemplate：模板必须登记在 char_patch_table.Infos[charId].TmplIds；首次切到某模板
-//!   时按基础形态复制一份 tmpl 条目；传空串或自身 charId 表示切回基础形态（把 currentTmpl 置 null）；
+//!   时由 PatchChars 的技能和 BuildinPatchMap 的皮肤初始化；基础职业已有模板时保留其布局；
+//!   专精进行中或待领取时不允许实际换职业，防止训练目标随 currentTmpl 漂移；
 //! - changeSkinSpState：皮肤必须存在，写 skin.skinSp[skinId] = bool；
-//! - boostPotential：只接受该干员的潜能道具（PotentialItemId/Classic/Activity）或通用满潜凭证，
-//!   targetRank 钳制到 [当前+1, MaxPotentialLevel]，扣 1 件后写 potentialRank；
-//! - setCharVoiceLan / batchSetCharVoiceLan：写 troop.chars[].voiceLan，批量版同时写
-//!   status.globalVoiceLan 与 npcAudio.*.npcShowAudioInfoFlag；
-//! - changeMarkStar：按 charId 找实例写 starMark（请求键 set，兼容 chrIdDict）；
+//! - boostPotential：普通信物只升一级；通用职业信物匹配星级/职业并按常量表扣数量；
+//!   私人信件按 FullPotentialCharacters 绑定干员，一件升至满潜，不能跨干员或跳级滥用；
+//! - setCharVoiceLan：全量预检枚举与每个实例可用语种；batchSetCharVoiceLan 保留不提供
+//!   目标语种的干员/NPC设置，仅更新支持者，并写 status.globalVoiceLan；
+//! - changeMarkStar：预检全部值为 0/1，再按 charId 写 starMark（请求键 set，兼容 chrIdDict）；
 //! - lockChar / sellChar：2.7 客户端数据模型无 locked 字段、官方已下架出售，均为校验空操作。
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
@@ -33,7 +34,7 @@ pub const SKINS_CONTAINER: &str = "CharSkins";
 /// 干员模板（异格）表与容器。
 pub const CHAR_PATCH_TABLE: &str = "char_patch_table";
 pub const PATCH_INFOS_CONTAINER: &str = "Infos";
-/// 通用满潜凭证（任意干员可用）。
+/// 满潜私人信件的物品类型；具体 ID 通过 FullPotentialCharacters 绑定干员。
 pub const FULL_POTENTIAL_VOUCHER: &str = "VOUCHER_FULL_POTENTIAL";
 /// 潜能上限兜底（官方 MaxPotentialLevel 恒为 5）。
 const DEFAULT_MAX_POTENTIAL: i64 = 5;
@@ -80,7 +81,10 @@ pub(crate) fn char_key(inst: i64) -> String {
     inst.to_string()
 }
 
-pub(crate) fn char_object(state: &mut PlayerState, char_inst_id: i64) -> Option<Map<String, Value>> {
+pub(crate) fn char_object(
+    state: &mut PlayerState,
+    char_inst_id: i64,
+) -> Option<Map<String, Value>> {
     let key = char_key(char_inst_id);
     state
         .get(&["troop", "chars", key.as_str()])?
@@ -109,12 +113,11 @@ pub(crate) fn set_char_value(
     value: Value,
 ) -> Result<bool, RuleError> {
     let key = char_key(char_inst_id);
-    Ok(state.set_value(
-        &["troop", "chars", key.as_str(), name],
-        value,
-    )?)
+    Ok(state.set_value(&["troop", "chars", key.as_str(), name], value)?)
 }
 
+/// 原生 PlayerCharacter 的技能与外观可能保存在当前职业的 PlayerCharPatch 中。
+/// 基础职业已有 tmpl[charId] 时沿用该位置，不能另写一份不生效的本体字段。
 pub(crate) fn active_profile(char: &Map<String, Value>) -> Option<(String, Option<String>, Map<String, Value>)> {
     let base = char_id_of(char)?;
     let target = char
@@ -151,6 +154,154 @@ pub(crate) fn set_profile_value(
     };
     profile.insert(name.to_string(), value);
     set_char_value(state, char_inst_id, "tmpl", Value::Object(templates))
+}
+
+/// Buildin*Map 的值是 list_dict，不是 list_clz；索引 record_list 只支持有 class
+/// 元数据的容器，因此必须从根记录读取两层字典，不能把 None 当成没有内置皮肤。
+fn built_in_skin_entries<'a>(
+    package: &'a Package,
+    field: &str,
+    base: &str,
+) -> Option<dtnext_data::List<'a>> {
+    let root = package.root_record(SKIN_TABLE, "clz_Torappu_SkinTable")?;
+    let rows = root.list(field)?;
+    (0..rows.len()).find_map(|index| {
+        let row = rows.table(index)?;
+        (row.str("Key") == Some(base)).then(|| row.list("Value"))?
+    })
+}
+
+fn patch_default_skin(package: &Package, base: &str, template: &str) -> Option<String> {
+    let entries = built_in_skin_entries(package, "BuildinPatchMap", base)?;
+    (0..entries.len()).find_map(|index| {
+        let entry = entries.table(index)?;
+        (entry.str("Key") == Some(template)).then(|| entry.str("Value").map(str::to_string))?
+    })
+}
+
+fn built_in_skin_allowed(
+    package: &Package,
+    base: &str,
+    template: &str,
+    phase: i64,
+    skin_id: &str,
+) -> bool {
+    if template != base {
+        return patch_default_skin(package, base, template).as_deref() == Some(skin_id);
+    }
+    if skin_id == format!("{base}#1") {
+        return true;
+    }
+    built_in_skin_entries(package, "BuildinEvolveMap", base).is_some_and(|entries| {
+        (0..entries.len()).any(|index| {
+            entries.table(index).is_some_and(|entry| {
+                entry.i64("Key").is_some_and(|required| required <= phase)
+                    && entry.str("Value") == Some(skin_id)
+            })
+        })
+    })
+}
+
+/// 只在首次解锁职业且缺少节点时初始化。技能和皮肤来自目标职业内容定义，
+/// 不把另一职业的技能、专精或模组复制到新节点。
+fn initial_template_profile(
+    package: &Package,
+    char: &Map<String, Value>,
+    base: &str,
+    template: &str,
+) -> Option<Map<String, Value>> {
+    let definition = if template == base {
+        package.record(CHARACTER_TABLE, CHARS_CONTAINER, base)?
+    } else {
+        package.record(CHAR_PATCH_TABLE, "PatchChars", template)?
+    };
+    let phase = char_i64(char, "evolvePhase").unwrap_or(0);
+    let level = char_i64(char, "level").unwrap_or(1);
+    let skills = definition.list("Skills")?;
+    let mut initial_skills = Vec::with_capacity(skills.len());
+    for index in 0..skills.len() {
+        let skill = skills.table(index)?;
+        let skill_id = skill.str("SkillId").filter(|id| !id.is_empty())?;
+        let condition = skill.table("InitialUnlockCond").or_else(|| skill.table("UnlockCond"));
+        let required = (
+            condition.and_then(|cond| cond.i64("Phase")).unwrap_or(0),
+            condition.and_then(|cond| cond.i64("Level")).unwrap_or(1),
+        );
+        initial_skills.push(json!({
+            "skillId": skill_id, "unlock": i64::from((phase, level) >= required),
+            "state": 0, "specializeLevel": 0, "completeUpgradeTime": -1,
+        }));
+    }
+    let mut skin_id = if template == base {
+        format!("{base}#1")
+    } else {
+        patch_default_skin(package, base, template)?
+    };
+    let mut equips = Map::new();
+    let mut equip_keys = package.keys("uniequip_table", "EquipDict").unwrap_or_default();
+    equip_keys.sort();
+    for equip_id in equip_keys {
+        let Some(equip) = package.record("uniequip_table", "EquipDict", &equip_id) else {
+            continue;
+        };
+        let equip_template = equip.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(base);
+        if equip.str("CharId") != Some(base) || equip_template != template {
+            continue;
+        }
+        let visible = phase >= equip.i64("ShowEvolvePhase").unwrap_or(2);
+        let free = equip.i64("UnlockEvolvePhase").unwrap_or(0) <= 0
+            && equip.i64("UnlockLevel").unwrap_or(0) <= 0;
+        equips.insert(equip_id, json!({
+            "hide": i64::from(!visible), "locked": i64::from(!visible || !free), "level": 1,
+        }));
+    }
+    // 基础职业从旧本体迁入时只保留本体已有的对应数据，不丢专精和装备进度。
+    if template == base {
+        if let Some(existing) = char.get("skills").and_then(Value::as_array) {
+            for skill in &mut initial_skills {
+                if let Some(previous) = existing.iter().find(|item| item.get("skillId") == skill.get("skillId")) {
+                    *skill = previous.clone();
+                }
+            }
+        }
+        if let Some(existing) = char.get("skin").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            if package.record(SKIN_TABLE, SKINS_CONTAINER, existing).is_some_and(|skin| {
+                skin.str("CharId") == Some(base)
+                    && skin.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(base) == base
+            }) {
+                skin_id = existing.to_string();
+            }
+        }
+        if let Some(existing) = char.get("equip").and_then(Value::as_object) {
+            for (id, value) in existing {
+                if equips.contains_key(id) {
+                    equips.insert(id.clone(), value.clone());
+                }
+            }
+        }
+    }
+    let mut default_skill = initial_skills.iter()
+        .position(|skill| skill.get("unlock").and_then(Value::as_i64) == Some(1))
+        .map(|index| index as i64).unwrap_or(-1);
+    if template == base {
+        if let Some(saved) = char_i64(char, "defaultSkillIndex").filter(|index| *index >= 0) {
+            if initial_skills.get(saved as usize)
+                .is_some_and(|skill| skill.get("unlock").and_then(Value::as_i64) == Some(1)) {
+                default_skill = saved;
+            }
+        }
+    }
+    let selected_equip = if template == base {
+        char.get("currentEquip").and_then(Value::as_str)
+            .filter(|id| equips.get(*id).is_some_and(|value| value.get("locked").and_then(Value::as_i64) == Some(0)))
+            .map(str::to_string)
+    } else { None }.or_else(|| equips.iter()
+        .find(|(_, value)| value.get("locked").and_then(Value::as_i64) == Some(0))
+        .map(|(id, _)| id.clone()));
+    Some(json!({
+        "skinId": skin_id, "defaultSkillIndex": default_skill, "skills": initial_skills,
+        "currentEquip": selected_equip, "equip": equips,
+    }).as_object()?.clone())
 }
 
 /// 技能升级计划：逐档材料 + 每档目的等级的精英化前置。
@@ -205,7 +356,10 @@ fn skill_upgrade_plan(
             if count <= 0 {
                 continue;
             }
-            match merged.iter_mut().find(|cost| cost.id == id && cost.ty == ty) {
+            match merged
+                .iter_mut()
+                .find(|cost| cost.id == id && cost.ty == ty)
+            {
                 Some(cost) => cost.count += count,
                 None => merged.push(CharCostItem { id, ty, count }),
             }
@@ -254,7 +408,10 @@ pub fn set_default_skill(
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let skills = char.get("skills").and_then(Value::as_array);
+    let Some((_, template, profile)) = active_profile(&char) else {
+        return Ok(CharOutcome::empty(char_inst_id));
+    };
+    let skills = profile.get("skills").and_then(Value::as_array);
     let unlocked = |index: i64| -> bool {
         let Some(skills) = skills else {
             return false;
@@ -271,9 +428,11 @@ pub fn set_default_skill(
     if !valid {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    let changed = set_char_value(
+    let changed = set_profile_value(
         state,
         char_inst_id,
+        &char,
+        template.as_deref(),
         "defaultSkillIndex",
         Value::from(default_skill_index),
     )?;
@@ -349,20 +508,27 @@ pub fn change_char_skin(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
+    let Some((target_id, template, _)) = active_profile(&char) else {
+        return Ok(CharOutcome::empty(char_inst_id));
+    };
     let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    if skin.str("CharId") != Some(char_id.as_str()) {
+    let skin_template = skin.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(&char_id);
+    if skin.str("CharId") != Some(char_id.as_str()) || skin_template != target_id {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    let is_default = skin_id == format!("{char_id}#1");
-    let is_promotion =
-        skin_id == format!("{char_id}#2") && char_i64(&char, "evolvePhase").unwrap_or(0) >= 2;
-    let owned = state.contains(&["skin", "characterSkins", skin_id]);
-    if !is_default && !is_promotion && !owned {
+    let built_in = built_in_skin_allowed(
+        package, &char_id, &target_id, char_i64(&char, "evolvePhase").unwrap_or(0), skin_id,
+    );
+    let owned = state.get_i64(&["skin", "characterSkins", skin_id]).unwrap_or(0) > 0;
+    if !built_in && !owned {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    let changed = set_char_value(state, char_inst_id, "skin", string_value(skin_id))?;
+    let changed = set_profile_value(
+        state, char_inst_id, &char, template.as_deref(),
+        if template.is_some() { "skinId" } else { "skin" }, string_value(skin_id),
+    )?;
     Ok(CharOutcome {
         changed,
         result: 1,
@@ -374,7 +540,11 @@ pub fn change_char_skin(
 /// `{StageId, CompleteState}` 必须全部满足（存档 dungeon.stages[stage].state ≥ 枚举值）。
 /// 数据实测（2.7.71）：仅阿米娅两条——char_1001_amiya2 需 main_08-16 PASS(2)、
 /// char_1037_amiya3 需 main_14-20 PASS(2)；无配置的模板一律放行。
-fn template_unlocked(state: &mut PlayerState, package: &Package, template_id: &str) -> bool {
+pub(crate) fn template_unlocked(
+    state: &mut PlayerState,
+    package: &Package,
+    template_id: &str,
+) -> bool {
     let Some(record) = package.record(CHAR_PATCH_TABLE, "UnlockConds", template_id) else {
         return true;
     };
@@ -421,20 +591,30 @@ pub fn change_char_template(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    if template_id.is_empty() || template_id == char_id {
-        // 切回基础形态：参考实现删字段（undef）；状态层无删除 API，写 null 让客户端按空值处理。
-        let changed =
-            set_char_value(state, char_inst_id, "currentTmpl", Value::Null)?;
-        return Ok(CharOutcome {
-            changed,
-            result: 1,
-            char_inst_id,
+    let target = if template_id.is_empty() { char_id.as_str() } else { template_id };
+    let current = char.get("currentTmpl").and_then(Value::as_str)
+        .filter(|id| !id.is_empty()).unwrap_or(&char_id);
+    if target != current {
+        let training = state.get(&["building", "rooms", "TRAINING"]);
+        let pending = training.as_ref().and_then(Value::as_object).is_some_and(|rooms| {
+            rooms.values().any(|room| {
+                let trainee = room.get("trainee");
+                trainee.and_then(|value| value.get("charInstId")).and_then(Value::as_i64) == Some(char_inst_id)
+                    && matches!(trainee.and_then(|value| value.get("state")).and_then(Value::as_i64), Some(1 | 2))
+            })
         });
+        if pending {
+            return Err(RuleError::bad_request("专精训练中或待领取时不能切换职业"));
+        }
     }
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验异格模板表"));
     };
     let Some(patch) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id) else {
+        if target == char_id {
+            let changed = set_char_value(state, char_inst_id, "currentTmpl", Value::Null)?;
+            return Ok(CharOutcome { changed, result: 1, char_inst_id });
+        }
         return Ok(CharOutcome::empty(char_inst_id));
     };
     let allowed = patch
@@ -442,60 +622,38 @@ pub fn change_char_template(
         .map(|list| {
             (0..list.len())
                 .filter_map(|index| list.str(index))
-                .any(|value| value == template_id)
+                .any(|value| value == target)
         })
         .unwrap_or(false);
     if !allowed {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    if !template_unlocked(state, package, template_id) {
+    if !template_unlocked(state, package, target) {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    let key = char_key(char_inst_id);
-    let mut tmpls = match state.get(&["troop", "chars", key.as_str(), "tmpl"]) {
-        Some(Value::Object(map)) => map,
-        _ => Map::new(),
+    let mut tmpls = match char.get("tmpl") {
+        Some(Value::Object(map)) => map.clone(),
+        None | Some(Value::Null) => Map::new(),
+        _ => return Err(RuleError::internal("干员职业模板记录损坏")),
     };
-    let mut changed = false;
-    if !tmpls.contains_key(template_id) {
-        let mut entry = Map::new();
-        entry.insert(
-            "skinId".to_string(),
-            char.get("skin").cloned().unwrap_or(Value::Null),
-        );
-        entry.insert(
-            "defaultSkillIndex".to_string(),
-            char.get("defaultSkillIndex")
-                .cloned()
-                .unwrap_or(Value::from(-1)),
-        );
-        entry.insert(
-            "skills".to_string(),
-            char.get("skills")
-                .cloned()
-                .unwrap_or_else(|| Value::Array(Vec::new())),
-        );
-        entry.insert(
-            "currentEquip".to_string(),
-            char.get("currentEquip").cloned().unwrap_or(Value::Null),
-        );
-        entry.insert(
-            "equip".to_string(),
-            char.get("equip")
-                .cloned()
-                .unwrap_or_else(|| Value::Object(Map::new())),
-        );
-        tmpls.insert(template_id.to_string(), Value::Object(entry));
-        changed |= state.set_value(
-            &["troop", "chars", key.as_str(), "tmpl"],
-            Value::Object(tmpls),
-        )?;
+    for id in [char_id.as_str(), target] {
+        if let Some(existing) = tmpls.get(id) {
+            if !existing.is_object() {
+                return Err(RuleError::internal("干员职业模板节点损坏"));
+            }
+        } else {
+            let Some(entry) = initial_template_profile(package, &char, &char_id, id) else {
+                return Err(RuleError::internal(format!("缺少职业初始化数据: {id}")));
+            };
+            tmpls.insert(id.to_string(), Value::Object(entry));
+        }
     }
+    let mut changed = set_char_value(state, char_inst_id, "tmpl", Value::Object(tmpls))?;
     changed |= set_char_value(
         state,
         char_inst_id,
         "currentTmpl",
-        string_value(template_id),
+        string_value(target),
     )?;
     Ok(CharOutcome {
         changed,
@@ -514,7 +672,10 @@ pub fn change_skin_sp_state(
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验皮肤表"));
     };
-    if package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id).is_none() {
+    if package
+        .record(SKIN_TABLE, SKINS_CONTAINER, skin_id)
+        .is_none()
+    {
         return Ok(CharOutcome::empty(-1));
     }
     let mut skin_sp = match state.get(&["skin", "skinSp"]) {
@@ -568,49 +729,102 @@ pub fn boost_potential(
             allowed.push(id.to_string());
         }
     }
-    allowed.push(FULL_POTENTIAL_VOUCHER.to_string());
-    // 满潜能凭证是逐干员的真实道具（如 voucher_full_lava2），按 ItemType 放行（通用道具，任意干员可用）。
-    if !allowed.iter().any(|allowed| allowed == item_id)
-        && crate::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER)
-    {
-        allowed.push(item_id.to_string());
-    }
-    if !allowed.iter().any(|allowed| allowed == item_id) {
+    let full_voucher =
+        crate::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER);
+    let mut count = 1;
+    let target = if full_voucher {
+        // 私人信件只属于 FullPotentialCharacters 中绑定的干员，不能按物品类型通用放行。
+        let matched = package
+            .record("item_table", "FullPotentialCharacters", &char_id)
+            .is_some_and(|entry| entry.str("ItemId") == Some(item_id));
+        if !matched || target_rank != max {
+            return Ok(CharOutcome::empty(char_inst_id));
+        }
+        max
+    } else {
+        if target_rank != current + 1 {
+            return Ok(CharOutcome::empty(char_inst_id));
+        }
+        if !allowed.iter().any(|allowed| allowed == item_id) {
+            // 通用职业信物按星级和职业双重匹配；每级用量来自官方常量表。
+            let rarity = record.i64("Rarity").unwrap_or(-1);
+            let profession = record.i64("Profession").and_then(|value| {
+                package.enum_name("enum__Torappu_ProfessionCategory", value)
+            });
+            let common = package
+                .root_record("item_table", "clz_Torappu_InventoryData")
+                .and_then(|root| root.list("PotentialItems"))
+                .is_some_and(|rarities| {
+                    (0..rarities.len()).any(|index| {
+                        let Some(row) = rarities.table(index) else {
+                            return false;
+                        };
+                        if row.i64("Key") != Some(rarity) {
+                            return false;
+                        }
+                        row.list("Value").is_some_and(|items| {
+                            (0..items.len()).any(|index| {
+                                items.table(index).is_some_and(|entry| {
+                                    profession.is_some()
+                                        && entry.str("Key") == profession
+                                        && entry.str("Value") == Some(item_id)
+                                })
+                            })
+                        })
+                    })
+                });
+            if !common {
+                return Ok(CharOutcome::empty(char_inst_id));
+            }
+            let Some(required) = package
+                .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+                .and_then(|root| root.i64("CommonPotentialLvlUpCount"))
+                .filter(|value| *value > 0)
+            else {
+                return Ok(CharOutcome::empty(char_inst_id));
+            };
+            count = required;
+        }
+        current + 1
+    };
+    if state.inventory_count(item_id) < count {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    if state.inventory_count(item_id) < 1 {
-        return Ok(CharOutcome::empty(char_inst_id));
-    }
-    let target = target_rank.clamp(current + 1, max);
-    state.inventory_add(item_id, -1)?;
-    set_char_value(
-        state,
-        char_inst_id,
-        "potentialRank",
-        Value::from(target),
-    )?;
+    state.inventory_add(item_id, -count)?;
+    set_char_value(state, char_inst_id, "potentialRank", Value::from(target))?;
     // 任务事件：提升潜能（BoostPotential 分支 1，按提升后的潜能等级判定）。
     crate::mission::on_boost_potential(state, package, target)?;
     Ok(CharOutcome::done(char_inst_id))
 }
 
-/// /charBuild/setCharVoiceLan：给指定实例设置语音语言（不存在的实例跳过）。
+fn validate_voice_language(voice_lan: &str) -> Result<(), RuleError> {
+    if voice_lan == "NONE" || !crate::home::VOICE_LANGS.contains(&voice_lan) {
+        return Err(RuleError::bad_request(format!("非法语种：{voice_lan}")));
+    }
+    Ok(())
+}
+
+/// /charBuild/setCharVoiceLan：先校验整批实例及其可用语种，再应用，不能部分写入。
 pub fn set_char_voice_lan(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_list: &[i64],
     voice_lan: &str,
 ) -> Result<CharOutcome, RuleError> {
+    validate_voice_language(voice_lan)?;
+    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验干员语音"))?;
+    for char_inst_id in char_list {
+        let character = char_object(state, *char_inst_id)
+            .ok_or_else(|| RuleError::bad_request(format!("干员实例不存在：{char_inst_id}")))?;
+        let char_id = char_id_of(&character)
+            .ok_or_else(|| RuleError::internal("干员实例缺少 charId"))?;
+        if !crate::home::npc_voice_available(package, &char_id, voice_lan) {
+            return Err(RuleError::bad_request(format!("干员 {char_id} 不提供语种 {voice_lan}")));
+        }
+    }
     let mut changed = false;
     for char_inst_id in char_list {
-        if !state.contains(&["troop", "chars", char_key(*char_inst_id).as_str()]) {
-            continue;
-        }
-        changed |= set_char_value(
-            state,
-            *char_inst_id,
-            "voiceLan",
-            string_value(voice_lan),
-        )?;
+        changed |= set_char_value(state, *char_inst_id, "voiceLan", string_value(voice_lan))?;
     }
     Ok(CharOutcome {
         changed,
@@ -622,19 +836,34 @@ pub fn set_char_voice_lan(
 /// /charBuild/batchSetCharVoiceLan：全局语音设置（全体实例 + status + npcAudio）。
 pub fn batch_set_char_voice_lan(
     state: &mut PlayerState,
+    package: Option<&Package>,
     voice_lan: &str,
 ) -> Result<CharOutcome, RuleError> {
+    validate_voice_language(voice_lan)?;
+    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法校验干员语音"))?;
     let mut changed = false;
-    let keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
+    let mut keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
+    keys.sort();
     for key in keys {
+        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+            continue;
+        };
+        if !crate::home::npc_voice_available(package, &char_id, voice_lan) {
+            continue;
+        }
         changed |= state.set_value(
             &["troop", "chars", key.as_str(), "voiceLan"],
             string_value(voice_lan),
         )?;
     }
     changed |= state.set_value(&["status", "globalVoiceLan"], string_value(voice_lan))?;
-    let npcs = state.object_keys(&["npcAudio"]).unwrap_or_default();
+    let mut npcs = state.object_keys(&["npcAudio"]).unwrap_or_default();
+    npcs.sort();
     for key in npcs {
+        if !crate::home::npc_audio_known(package, &key)
+            || !crate::home::npc_voice_available(package, &key, voice_lan) {
+            continue;
+        }
         changed |= state.set_value(
             &["npcAudio", key.as_str(), "npcShowAudioInfoFlag"],
             string_value(voice_lan),
@@ -652,6 +881,9 @@ pub fn change_mark_star(
     state: &mut PlayerState,
     marks: &Map<String, Value>,
 ) -> Result<CharOutcome, RuleError> {
+    if marks.values().any(|value| !matches!(value.as_i64(), Some(0 | 1))) {
+        return Err(RuleError::bad_request("星标值必须为整数 0 或 1"));
+    }
     let mut changed = false;
     let keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
     for key in keys {
@@ -680,7 +912,10 @@ pub fn validate_char_instances(
 ) -> Result<CharOutcome, RuleError> {
     for char_inst_id in char_inst_ids {
         if !state.contains(&["troop", "chars", char_key(*char_inst_id).as_str()]) {
-            tracing::warn!(char_inst_id, "干员实例不存在（lockChar/sellChar 空操作跳过）");
+            tracing::warn!(
+                char_inst_id,
+                "干员实例不存在（lockChar/sellChar 空操作跳过）"
+            );
         }
     }
     Ok(CharOutcome::empty(-1))

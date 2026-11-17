@@ -1,5 +1,7 @@
 # 剧情回顾（storyreview）5 条路由语义审计
 
+> 2026-11-16 已完成新一轮修复及真实客户端复核，见[联合报告](setting-survey-story-2026-11-16.md)。新增时间／阈值校验、原生类型映射、准备态提交及新旧 WAL 兼容；下文保留历史切片证据和判定，当前行为以联合报告为准。首次回顾 UI 播种可达性仍保留为边界。
+
 > 范围：`docs/audit/roster.md` 的 `## storyreview (5)` 五条 implemented 路由——`/storyreview/markStoryAcceKnown`、`/storyreview/readStory`、`/storyreview/unlockStoryByCoin`、`/storyreview/rewardGroup`、`/storyreview/trailReward`。
 > 方法：契约 `contracts/endpoints.json` + 客户端 2.7.71 反编译类（wire 权威）+ 内容包实测（数据权威）+ 真实官服迁移档 `data/user/databases/1.json` + 参考实现 `app/game/modules/storyreview/storyreview-manager.ts` 五源比对；行为证据来自切片128 实现（`crates/dtnext-rules/src/story_review.rs`、`crates/dtnext-shard/src/lib.rs`）与 `tmp/slice-storyreview/probe.mjs` 的 22 条断言。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（只作线索，可能简化或写错）**。

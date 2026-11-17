@@ -23,4 +23,3 @@ pub fn server_time_body_auth(server_time: i64) -> Vec<u8> {
     )
     .into_bytes()
 }
-

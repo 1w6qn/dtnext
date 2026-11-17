@@ -5,7 +5,9 @@
 > 证据分级：A=抓包/内容包直接可复现；B=参考实现或反编译类；C=推断/未验证。
 > 数据文件：`tmp/rlv2/shop-goods.json`（本报告所有表格的机器可读版本）。
 > **实施状态（第一百八十七切片，2026-11-13）**：§3.3/§3.4 的价格与折扣口径已落地（`priceCount=ceil(origCost×ratio)`、半价店按主题、r2 每件 rd、`_retainDiscount` 与实付分离、r4 `recycleGoods` 与 `bank.withdrawLimit=20`），122 份快照离线复算 r3/r4 零违例、探针 `tmp/s188/probe.mjs` 224/0。残余 WEAK：r4 goods 数量（抓包 9/10 且含 FRAGMENT）、recycle 售价无包内来源、r1/r5/r6 无抓包。
-> **实施状态（第一百八十八切片，2026-11-13）**：§2/§4 的消费侧已落地——`/rlv2/buyGoods`（多件 select、整体校验后统一扣费发货、招募券前插 RECRUIT）与 `/rlv2/leaveShop`（清 BATTLE_SHOP，本层末列推进下一层）在 `crates/dtnext-rules/src/rlv2_shop.rs`，WAL op=231/232，探针 `tmp/s189/probe.mjs` 114/0。残余：refreshShop/shopAction/shopBattleStart/bank*/confirmTraderReturn 未实现。
+> **实施状态（2026-11-16）**：`/rlv2/shopAction`、`buyGoods`、`leaveShop`、
+> `refreshShop` 已接通；购买/售罄/回收/离店层推进/r2 DICE 延迟换货已有回归测试。
+> 最新边界见 `docs/audit/rlv2-shop-action-2026-11-16.md`。
 
 ## 0. 结论摘要
 
@@ -169,10 +171,11 @@ zone_6_shop:               priceCount=ceil(origCost/2), displayPriceChg=true
 - 417 个条目 0 违例（A）；r4 的 default_shop 不是半价店，这一点与 r3 不同。
 - r4 `bank` 还多一个 `withdrawLimit:20` 字段（A），当前实现没有输出。
 
-### 3.5 唯一异常：`rlv2_shopBattleStart.json#0`
+### 3.5 商店战冻结态：`rlv2_shopBattleStart.json#0`
 
 - rogue_2 zone3 default_shop；pending 同时有 BATTLE+BATTLE_SHOP；3 件 `count=1` 但 `priceCount=0、_retainDiscount=0、displayPriceChg=false`（relic grace_1/fight_129/grace_64），另外 3 件 count0/price0。
-- 可能是“战斗开始/免费商品”的特殊快照，也可能是抓包异常；**未用于规则拟合**（C）。探针/实现遇到 BATTLE_SHOP 后紧接 BATTLE pending 时应单独处理，不能按正常价买 0 元商品。
+- 已与关卡描述闭环：`ro2_ev_4/ro2_ev_5` 明示“胜利后可洗劫坎诺特的商店”，因此这是**商店战冻结/战后零价拾取态**，不是普通商品价格异常（B）。`shopBattleStart` 会把所有 goods 的 `priceCount/_retainDiscount/displayPriceChg` 清零并关闭银行，同时保留 count 供战后购买。
+- 战未结算时服务端必须禁止 shopAction/refresh/bank，否则 `priceCount=0` 会被购买逻辑视为免费；当前仓已按 BATTLE/BATTLE_REWARD pending 门禁。
 
 ## 4. 刷新、购买、离开
 
@@ -305,7 +308,7 @@ r3 刷新是否消耗其他资源：抓包未观测到扣 gold；`bank.cost=1` �
 
 - r2 动态折扣 0.4/1.5 的来源与 RNG；r3/r4 半价店触发（variation/zone）。
 - `recycleGoods` 全主题、售价规则、与 `shopAction.recycle` 的库存/金币联动。
-- bank 存/取、`withdrawLimit`、canPut/canWithdraw 随状态变化；shopBattleStart/leave 的 pending 差异；与 DICE/PREDICT 状态机联动。
+- bank 存/取、`withdrawLimit`、canPut/canWithdraw 随状态变化；leave 的 pending 差异；与 DICE/PREDICT 状态机联动。
 - 需要更多抓包（尤其 r2 的 0.4/1.5 触发、r3/r4 半价店进入条件、r2/r3 recycleGoods）。
 
 ## 9. 未证实/风险
@@ -315,7 +318,7 @@ r3 刷新是否消耗其他资源：抓包未观测到扣 gold；`bank.cost=1` �
 3. r2 的 0.4/1.5 折扣、r3/r4 半价店触发均未证实；只证明相关性。
 4. r4 的 FRAGMENT NORMAL 基价 2/4/6 不稳定；不能只用 type/rarity 表生成。
 5. `recycleGoods` 只在 r4 出现；r2/r3 是主题没有还是抓包缺失未知。
-6. `rlv2_shopBattleStart.json#0` 的 3 件 0 元商品是唯一价格违例，疑似特殊状态/抓包异常。
+6. 商店战的 0 元商品已解释为战后零价拾取态；仍缺连续战后结算与购买抓包，无法确认商店战是否跳过普通 BATTLE_REWARD。
 7. r2 DICE 刷新“扣 1”的前值来自更早的 `response142`/`response324` 快照，不是同一条响应 delta；刷新是否还有其它代价未证实。
 8. 无 count>1 购买样本；售罄后的价格保留、刷新后的 count 重置细节未覆盖。
 9. 本报告所有行号基于当前工作树（切片120 之后）；后续改动可能漂移。

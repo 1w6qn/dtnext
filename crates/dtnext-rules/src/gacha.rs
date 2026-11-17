@@ -16,7 +16,8 @@
 //! - 保底账本：官方字段 gacha.normal[poolId].{cnt,maxCnt,rarity,avail} 保留原义
 //!   （cnt 为累计抽数、只增不减；avail 为一次性五星保底是否可用）；
 //!   DN 扩展字段 nonHit 记录「连续未出六星抽数」——官方由账号服务单独存放，
-//!   私服随档存进同一对象（与 freeDay 一样属于文档化的扩展字段）。
+//!   旧按池值保留于 dnExt；v3 按官方延续文案分 standard/classic 或独立 pool 作用域，
+//!   来源不明时保持兼容，真实六星后才建立可靠零基线，抽前来源与角色结果一同进 WAL。
 //! - 新手池（BOOT_*）：gacha.newbee.{openFlag,cnt,poolId}，gachaTimes（官方 21）次上限，
 //!   最后一抽强制六星；换池重新起算。
 //! - 限定池：gacha.limit[poolId].{leastFree,poolCnt,recruitedFreeChar}；leastFree 按自然日
@@ -30,10 +31,10 @@
 //!   DynMeta.attainRare6Num（官方「首次 6★ 必为下列干员之一」的计数位）。
 //! - 定选（SINGLE）：gacha.single[poolId].{singleEnsureCnt,singleEnsureUse,singleEnsureChar}；
 //!   150 抽必得第一名 UP 六星、300 抽必得第二名；提前抽到 UP 六星即清零重计。
-//! - 自选池：choosePoolUp 写 gacha[子结构][poolId].upChar（字典 {稀有度:干员[]}）；
-//!   抽卡时该稀有度只从自选里出，getPoolDetail 把它合进 upCharInfo.perCharList。
+//! - 自选池：按 DynMeta.rarityPickCharDict 校验字典、档位、人数及一次确认；
+//!   出货与详情共用 DynMeta.pickUpPerCharPercent / SpecialGachaPercentDict 的概率。
 //! - 详情：详情表按 character_table 过滤掉当前版本不存在的干员；缺详情的池回退到
-//!   「首个结构完整的详情」（UP 列表清空），并统一补 gachaObjGroups=null 供客户端解析。
+//!   「首个结构完整的详情」（仅 legacy 使用）；新请求缺该池详情时拒绝出货或返回详情。
 
 use std::collections::HashMap;
 use std::fmt;
@@ -42,14 +43,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::{deduct, item_type_name, status_field};
-use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
+
+#[path = "gacha_guarantee.rs"]
+mod guarantee;
 
 /// 内容包内的寻访表名与根类名。
 pub const GACHA_TABLE: &str = "gacha_table";
@@ -200,6 +205,105 @@ fn map_str(map: Option<&Map<String, Value>>, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// 自选元数据包含嵌套的 rarityPickCharDict；旧标量解码器继续用于旧账本参数，
+/// 避免改变未版本化 WAL 的历史解释。这里完整解码受长度及深度约束的 BSON。
+fn dynamic_value(rec: &dtnext_data::Record<'_>, field: &str) -> Option<Value> {
+    fn document(bytes: &[u8], array: bool, depth: usize) -> Option<(Value, usize)> {
+        if depth > 16 {
+            return None;
+        }
+        let size = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+        if size < 5 || size > bytes.len() || bytes[size - 1] != 0 {
+            return None;
+        }
+        let bytes = &bytes[..size - 1];
+        let mut at = 4;
+        let mut map = Map::new();
+        let mut list = Vec::new();
+        while at < bytes.len() {
+            let tag = *bytes.get(at)?;
+            at += 1;
+            let len = bytes.get(at..)?.iter().position(|byte| *byte == 0)?;
+            let key = std::str::from_utf8(bytes.get(at..at + len)?).ok()?;
+            at += len + 1;
+            let value = match tag {
+                0x01 => {
+                    let value = f64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+                    at += 8;
+                    serde_json::Number::from_f64(value).map(Value::Number)?
+                }
+                0x02 => {
+                    let len = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+                    at += 4;
+                    if len == 0 || *bytes.get(at + len - 1)? != 0 {
+                        return None;
+                    }
+                    let text = std::str::from_utf8(bytes.get(at..at + len - 1)?).ok()?;
+                    at += len;
+                    Value::String(text.to_string())
+                }
+                0x03 | 0x04 => {
+                    let (value, len) = document(bytes.get(at..)?, tag == 0x04, depth + 1)?;
+                    at += len;
+                    value
+                }
+                0x08 => {
+                    let value = *bytes.get(at)? != 0;
+                    at += 1;
+                    Value::Bool(value)
+                }
+                0x0a => Value::Null,
+                0x10 => {
+                    let value = i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
+                    at += 4;
+                    json!(value)
+                }
+                0x12 => {
+                    let value = i64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?);
+                    at += 8;
+                    json!(value)
+                }
+                _ => return None,
+            };
+            if array {
+                if key.parse::<usize>().ok()? != list.len() {
+                    return None;
+                }
+                list.push(value);
+            } else if map.insert(key.to_string(), value).is_some() {
+                return None;
+            }
+        }
+        Some((
+            if array {
+                Value::Array(list)
+            } else {
+                Value::Object(map)
+            },
+            size,
+        ))
+    }
+    let node = rec.table(field)?;
+    let bytes = base64_decode(node.str("Base64")?)?;
+    document(&bytes, false, 0).map(|(value, _)| value)
+}
+
+#[derive(Debug)]
+struct SelectionRank {
+    rank: i64,
+    candidates: Vec<String>,
+    count: usize,
+    /// 已选列表合计概率，直接来自 DynMeta / SpecialGachaPercentDict。
+    percent: f64,
+}
+
+#[derive(Debug)]
+struct BoundTicket {
+    pool_id: String,
+    end_time: i64,
+    ten: bool,
+}
+
 /// 一个卡池的静态配置。
 #[derive(Debug, Clone)]
 pub struct PoolInfo {
@@ -263,8 +367,10 @@ pub struct GachaTables {
     free: HashMap<String, FreeEntry>,
     /// 限定十连券：ItemId → EndTime（gacha_table.LimitTenGachaItem）。
     limit_ten: HashMap<String, i64>,
+    bound_tickets: HashMap<String, BoundTicket>,
     /// 精确限定商店档期：(卡池, 契约币) → EndTime；0 表示配置冲突。
     limited_coin_end: HashMap<(String, String), i64>,
+    selections: HashMap<String, Vec<SelectionRank>>,
     details: Map<String, Value>,
     fallback: Option<Value>,
 }
@@ -295,6 +401,20 @@ impl GachaTables {
     /// 缺省/null 则只保留回退能力（与 `load(package, None)` 一致）。
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
         let mut pools: HashMap<String, PoolInfo> = HashMap::new();
+        let mut selections = HashMap::new();
+        let mut special_percents = HashMap::new();
+        if let Some(root) = package.root_record(GACHA_TABLE, "clz_Torappu_GachaData") {
+            if let Some(list) = root.list("SpecialGachaPercentDict") {
+                for index in 0..list.len() {
+                    if let Some(entry) = list.table(index) {
+                        if let (Some(rank), Some(percent)) = (entry.i64("Key"), entry.f32("Value"))
+                        {
+                            special_percents.insert(rank, f64::from(percent));
+                        }
+                    }
+                }
+            }
+        }
         if let Some(keys) = package.keys(GACHA_TABLE, "GachaPoolClient") {
             for pool_id in keys {
                 let Some(rec) = package.record(GACHA_TABLE, "GachaPoolClient", &pool_id) else {
@@ -310,6 +430,50 @@ impl GachaTables {
                 let limit = dynamic_map(&rec, "LimitParam");
                 let linkage = dynamic_map(&rec, "LinkageParam");
                 let dyn_meta = dynamic_map(&rec, "DynMeta");
+                if matches!(rule_type.as_str(), "SPECIAL" | "BACKFLOW" | "FESCLASSIC") {
+                    if let Some(meta) = dynamic_value(&rec, "DynMeta") {
+                        let mut ranks = Vec::new();
+                        for rank in [FIVE_STAR, SIX_STAR] {
+                            let tier = format!("TIER_{}", rank + 1);
+                            let candidates = string_list(
+                                meta.get("rarityPickCharDict")
+                                    .and_then(|map| map.get(&tier)),
+                            )
+                            .into_iter()
+                            .filter(|id| char_rarity(package, id) == Some(rank))
+                            .collect::<Vec<_>>();
+                            // 官方自选规则：中坚甄选 2 个六星 / 3 个五星；定向与归航各 3 个。
+                            let count = if rule_type == "FESCLASSIC" && rank == SIX_STAR {
+                                2
+                            } else {
+                                3
+                            };
+                            let percent = if rule_type == "FESCLASSIC" {
+                                meta.get("pickUpPerCharPercent")
+                                    .and_then(|map| map.get(&tier))
+                                    .and_then(Value::as_f64)
+                                    .map(|percent| percent * count as f64)
+                            } else {
+                                special_percents.get(&rank).copied()
+                            };
+                            if let Some(percent) = percent.filter(|percent| {
+                                percent.is_finite() && *percent > 0.0 && *percent <= 1.0
+                            }) {
+                                if candidates.len() >= count {
+                                    ranks.push(SelectionRank {
+                                        rank,
+                                        candidates,
+                                        count,
+                                        percent,
+                                    });
+                                }
+                            }
+                        }
+                        if ranks.len() == 2 {
+                            selections.insert(pool_id.clone(), ranks);
+                        }
+                    }
+                }
                 pools.insert(
                     pool_id.clone(),
                     PoolInfo {
@@ -324,7 +488,10 @@ impl GachaTables {
                         free_count: map_i64(limit.as_ref(), "freeCount"),
                         limited_char_id: map_str(limit.as_ref(), "limitedCharId"),
                         linkage_rule_id: rec.str("LinkageRuleId").unwrap_or("").to_string(),
-                        guarantee_target_6_count: map_i64(linkage.as_ref(), "guaranteeTarget6Count"),
+                        guarantee_target_6_count: map_i64(
+                            linkage.as_ref(),
+                            "guaranteeTarget6Count",
+                        ),
                         loop_target_6_count: map_i64(linkage.as_ref(), "loopTarget6Count"),
                         guarantee_target_6_char: map_str(linkage.as_ref(), "guaranteeTarget6Char"),
                         main_6_rarity_char_id: map_str(dyn_meta.as_ref(), "main6RarityCharId"),
@@ -394,6 +561,23 @@ impl GachaTables {
                 limit_ten.insert(id, rec.i64("EndTime").unwrap_or(0));
             }
         }
+        let mut bound_tickets = HashMap::new();
+        for container in ["LinkageGachaItem", "NormalGachaItem"] {
+            if let Some(keys) = package.keys(GACHA_TABLE, container) {
+                for item_id in keys {
+                    if let Some(rec) = package.record(GACHA_TABLE, container, &item_id) {
+                        bound_tickets.insert(
+                            item_id,
+                            BoundTicket {
+                                pool_id: rec.str("GachaPoolId").unwrap_or("").to_string(),
+                                end_time: rec.i64("EndTime").unwrap_or(0),
+                                ten: rec.bool("IsTen").unwrap_or(false),
+                            },
+                        );
+                    }
+                }
+            }
+        }
         let mut limited_coin_end: HashMap<(String, String), i64> = HashMap::new();
         if let Some(root) = package.root_record("shop_client_table", "clz_Torappu_ShopClientData") {
             if let Some(list) = root.list("LimitedShopSchedule") {
@@ -429,21 +613,27 @@ impl GachaTables {
                 }
             }
         }
-        let fallback = details.values().find(|detail| has_avail(detail)).cloned().map(|mut detail| {
-            if let Some(info) = detail.get_mut("upCharInfo") {
-                if let Some(object) = info.as_object_mut() {
-                    object.insert("perCharList".to_string(), Value::Array(Vec::new()));
+        let fallback = details
+            .values()
+            .find(|detail| has_avail(detail))
+            .cloned()
+            .map(|mut detail| {
+                if let Some(info) = detail.get_mut("upCharInfo") {
+                    if let Some(object) = info.as_object_mut() {
+                        object.insert("perCharList".to_string(), Value::Array(Vec::new()));
+                    }
                 }
-            }
-            detail["limitedChar"] = Value::Array(Vec::new());
-            detail["weightUpCharInfoList"] = Value::Array(Vec::new());
-            detail
-        });
+                detail["limitedChar"] = Value::Array(Vec::new());
+                detail["weightUpCharInfoList"] = Value::Array(Vec::new());
+                detail
+            });
         Self {
             pools,
             free,
             limit_ten,
+            bound_tickets,
             limited_coin_end,
+            selections,
             details,
             fallback,
         }
@@ -464,7 +654,10 @@ impl GachaTables {
     /// （数据版本落后/卡池空窗期限定商店仍有内容），都没有则取最早一期。
     pub fn current_limited_pool(&self, now: i64) -> Option<&PoolInfo> {
         let pools = self.limited_pools();
-        if let Some(active) = pools.iter().find(|pool| pool.open_time <= now && now <= pool.end_time) {
+        if let Some(active) = pools
+            .iter()
+            .find(|pool| pool.open_time <= now && now <= pool.end_time)
+        {
             return Some(active);
         }
         pools
@@ -511,13 +704,17 @@ impl GachaTables {
 
     /// 取详情（缺详情回退通用池）；没有任何详情数据时返回 None。
     pub fn detail(&self, pool_id: &str) -> Option<&Value> {
-        self.details
-            .get(pool_id)
-            .or(self.fallback.as_ref())
+        self.details.get(pool_id).or(self.fallback.as_ref())
     }
 
     /// 考虑玩家自选 UP 后某稀有度的候选列表（getPoolDetail 与抽卡共用）。
-    pub fn up_list(&self, state: &mut PlayerState, rule_type: &str, pool_id: &str, rank: i64) -> Vec<String> {
+    pub fn up_list(
+        &self,
+        state: &mut PlayerState,
+        rule_type: &str,
+        pool_id: &str,
+        rank: i64,
+    ) -> Vec<String> {
         let mut list: Vec<String> = Vec::new();
         if let Some(detail) = self.detail(pool_id) {
             if let Some(entry) = per_char_entry(detail, rank) {
@@ -540,7 +737,10 @@ fn has_avail(detail: &Value) -> bool {
         .get("availCharInfo")
         .and_then(|value| value.get("perAvailList"))
         .and_then(Value::as_array)
-        .map(|list| list.iter().any(|entry| !string_list(entry.get("charIdList")).is_empty()))
+        .map(|list| {
+            list.iter()
+                .any(|entry| !string_list(entry.get("charIdList")).is_empty())
+        })
         .unwrap_or(false)
 }
 
@@ -553,7 +753,11 @@ fn filter_detail(package: &Package, detail: &mut Value) {
     {
         list.retain_mut(|entry| {
             if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
-                ids.retain(|id| id.as_str().map(|id| char_exists(package, id)).unwrap_or(false));
+                ids.retain(|id| {
+                    id.as_str()
+                        .map(|id| char_exists(package, id))
+                        .unwrap_or(false)
+                });
                 !ids.is_empty()
             } else {
                 false
@@ -567,7 +771,11 @@ fn filter_detail(package: &Package, detail: &mut Value) {
     {
         list.retain_mut(|entry| {
             if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
-                ids.retain(|id| id.as_str().map(|id| char_exists(package, id)).unwrap_or(false));
+                ids.retain(|id| {
+                    id.as_str()
+                        .map(|id| char_exists(package, id))
+                        .unwrap_or(false)
+                });
                 !ids.is_empty()
             } else {
                 false
@@ -575,7 +783,11 @@ fn filter_detail(package: &Package, detail: &mut Value) {
         });
     }
     if let Some(list) = detail.get_mut("limitedChar").and_then(Value::as_array_mut) {
-        list.retain(|id| id.as_str().map(|id| char_exists(package, id)).unwrap_or(false));
+        list.retain(|id| {
+            id.as_str()
+                .map(|id| char_exists(package, id))
+                .unwrap_or(false)
+        });
     }
     if let Some(list) = detail
         .get_mut("weightUpCharInfoList")
@@ -699,6 +911,41 @@ fn player_up(state: &mut PlayerState, rule_type: &str, pool_id: &str) -> Option<
     state.get(&["gacha", container, pool_id, "upChar"])
 }
 
+fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
+    let Some(map) = up.as_object() else {
+        return false;
+    };
+    map.len() == ranks.len()
+        && ranks.iter().all(|entry| {
+            let Some(list) = map.get(&entry.rank.to_string()).and_then(Value::as_array) else {
+                return false;
+            };
+            list.len() == entry.count
+                && list.iter().enumerate().all(|(index, value)| {
+                    let Some(id) = value.as_str() else {
+                        return false;
+                    };
+                    entry.candidates.iter().any(|candidate| candidate == id)
+                        && !list[..index].iter().any(|previous| previous == value)
+                })
+        })
+}
+
+/// 只使用该池有官方候选表、档位及数量全部合法的已确认选择；旧档越界值不参与出货或详情。
+fn selected_up(tables: &GachaTables, state: &mut PlayerState, pool: &PoolInfo) -> Option<Value> {
+    let ranks = tables.selections.get(&pool.pool_id)?;
+    player_up(state, &pool.rule_type, &pool.pool_id).filter(|up| selection_matches(ranks, up))
+}
+
+fn static_up_list(tables: &GachaTables, pool_id: &str, rank: i64) -> Vec<String> {
+    tables
+        .details
+        .get(pool_id)
+        .and_then(|detail| per_char_entry(detail, rank))
+        .map(|entry| string_list(entry.get("charIdList")))
+        .unwrap_or_default()
+}
+
 /// 自选 UP 字典中某稀有度的干员列表（兼容字典 / 数组 / 单字符串三种形态）。
 pub fn up_for_rank(up: &Value, rank: i64) -> Vec<String> {
     match up {
@@ -727,7 +974,6 @@ fn up_all_chars(up: &Value) -> Vec<String> {
     out
 }
 
-
 /// 抽卡前的保底状态快照（官方字段 + DN 扩展 nonHit）。
 #[derive(Debug, Clone, Copy)]
 struct PityState {
@@ -739,6 +985,251 @@ struct PityState {
     avail: bool,
     /// 连续未出六星抽数（DN 扩展，官方在账号侧）。
     non_hit: i64,
+}
+
+/// v3 寻访抽取前的保底来源；随已抽出的角色一同写入 WAL，不能来自客户端请求。
+/// `None` 表示旧历史未知，而不是零次。scope 固定后，重放不再重新解释详情文案。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GachaPityRecord {
+    pub scope: String,
+    pub non_hit_before: Option<i64>,
+    /// unknown / fresh / wal / six_star。
+    pub source: String,
+    pub source_ts: i64,
+    /// 服务端新账号创建边界的持久见证；不随某一池出六星而丢失。
+    #[serde(default)]
+    pub fresh_origin: bool,
+}
+
+pub struct GachaV3Outcome {
+    pub chars: Vec<CharGetOutcome>,
+    pub pity: GachaPityRecord,
+}
+
+/// 只提取官方明确的跨池延续句。相同规则枚举可能同时包含标准和限定池，不能按枚举猜组。
+/// 缺文案、独立池或文案歧义都保留 pool 作用域，不把它们混入已证共享组。
+pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, RuleError> {
+    if tables.pool(pool_id).is_none() {
+        return Err(RuleError::bad_request(format!("卡池不存在：{pool_id}")));
+    }
+    fn collect(value: &Value, scopes: &mut (bool, bool)) {
+        match value {
+            Value::Array(values) => values.iter().for_each(|value| collect(value, scopes)),
+            Value::Object(object)
+                if object.get("gachaObject").and_then(Value::as_str) == Some("TEXT") =>
+            {
+                let Some(text) = object.get("param").and_then(Value::as_str) else {
+                    return;
+                };
+                let mut plain = String::with_capacity(text.len());
+                let mut in_tag = false;
+                for ch in text.chars() {
+                    match ch {
+                        '<' => in_tag = true,
+                        '>' => in_tag = false,
+                        _ if !in_tag && !ch.is_whitespace() => plain.push(ch),
+                        _ => {}
+                    }
+                }
+                scopes.0 |= plain.contains("该次数不会因为【标准寻访】的结束而清零");
+                scopes.1 |= plain.contains("该次数不会因为【中坚寻访】的结束而清零");
+            }
+            _ => {}
+        }
+    }
+    let mut scopes = (false, false);
+    if let Some(list) = tables
+        .details
+        .get(pool_id)
+        .and_then(|detail| detail.get("gachaObjList"))
+    {
+        collect(list, &mut scopes);
+    }
+    Ok(match scopes {
+        (true, false) => "standard".to_string(),
+        (false, true) => "classic".to_string(),
+        _ => format!("pool:{pool_id}"),
+    })
+}
+
+fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), RuleError> {
+    let scope_valid = matches!(record.scope.as_str(), "standard" | "classic")
+        || record.scope == format!("pool:{pool_id}");
+    let count_valid = record
+        .non_hit_before
+        .map(|count| count >= 0)
+        .unwrap_or(true);
+    let source_valid = match record.source.as_str() {
+        "unknown" => record.non_hit_before.is_none(),
+        "fresh" | "wal" | "six_star" => record.non_hit_before.is_some(),
+        _ => false,
+    };
+    if !scope_valid || !count_valid || !source_valid || record.source_ts < 0 {
+        return Err(RuleError::internal("v3 寻访保底来源记录无效"));
+    }
+    Ok(())
+}
+
+fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Result<(), RuleError> {
+    let origin = fresh_origin_v3(state)?;
+    if origin && !record.fresh_origin {
+        return Err(RuleError::internal("v3 寻访新档来源见证冲突"));
+    }
+    if record.fresh_origin && !origin {
+        if no_pity_v3_ledger(state) {
+            // 首次可信恢复必须重建创建边界的全部效果，不只补本次抽取的 scope。
+            // initializer 先写全局见证，再调用本函数存 standard/classic，因此不会递归初始化。
+            initialize_fresh_gacha_pity(state)?;
+        } else {
+            ext_set_i64(state, &["gacha", "freshOriginV3"], 1)?;
+        }
+    }
+    let path = ["gacha", "pityV3", record.scope.as_str()];
+    ext_set_i64(state, &[path[0], path[1], path[2], "version"], 3)?;
+    crate::ext::ext_set(
+        state,
+        &[path[0], path[1], path[2], "source"],
+        json!(record.source),
+    )?;
+    ext_set_i64(
+        state,
+        &[path[0], path[1], path[2], "sourceTs"],
+        record.source_ts,
+    )?;
+    if let Some(count) = record.non_hit_before {
+        ext_set_i64(state, &[path[0], path[1], path[2], "nonHit"], count)?;
+    } else {
+        crate::ext::ext_remove(state, &[path[0], path[1], path[2], "nonHit"])?;
+    }
+    Ok(())
+}
+
+/// 仅由服务端已证明「无导入种子、无存档、无待重放日志」的新账号创建边界调用。
+/// 不检查空 gacha 推断新账号；不覆盖已有账本。创建来源时间 0 不代表一次业务重置。
+pub fn initialize_fresh_gacha_pity(state: &mut PlayerState) -> Result<(), RuleError> {
+    // 只在完全没有 v3 历史时建立全局新档见证；已有来源不能被此函数重新解释。
+    if no_pity_v3_ledger(state) {
+        ext_set_i64(state, &["gacha", "freshOriginV3"], 1)?;
+    }
+    let fresh_origin = fresh_origin_v3(state)?;
+    for scope in ["standard", "classic"] {
+        if !state.contains(&["dnExt", "gacha", "pityV3", scope]) {
+            store_pity_record(
+                state,
+                &GachaPityRecord {
+                    scope: scope.to_string(),
+                    non_hit_before: Some(0),
+                    source: "fresh".to_string(),
+                    source_ts: 0,
+                    fresh_origin,
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn no_pity_v3_ledger(state: &mut PlayerState) -> bool {
+    match state.get(&["dnExt", "gacha", "pityV3"]) {
+        None => true,
+        Some(Value::Object(map)) => map.is_empty(),
+        _ => false,
+    }
+}
+
+fn fresh_origin_v3(state: &mut PlayerState) -> Result<bool, RuleError> {
+    match state.get(&["dnExt", "gacha", "freshOriginV3"]) {
+        None => Ok(false),
+        Some(value) if value.as_i64() == Some(1) => Ok(true),
+        _ => Err(RuleError::internal("v3 寻访新档来源见证无效")),
+    }
+}
+
+fn read_pity_record_v3(
+    state: &mut PlayerState,
+    scope: String,
+    pool_id: &str,
+) -> Result<Option<GachaPityRecord>, RuleError> {
+    if !state.contains(&["dnExt", "gacha", "pityV3", &scope]) {
+        return Ok(None);
+    }
+    let count = state.get(&["dnExt", "gacha", "pityV3", &scope, "nonHit"]);
+    if count
+        .as_ref()
+        .map(|value| value.as_i64().is_none())
+        .unwrap_or(false)
+    {
+        return Err(RuleError::internal("v3 寻访保底计数类型无效"));
+    }
+    let record = GachaPityRecord {
+        non_hit_before: count.and_then(|value| value.as_i64()),
+        source: state
+            .get_str(&["dnExt", "gacha", "pityV3", &scope, "source"])
+            .unwrap_or_default(),
+        source_ts: ext_get_i64(state, &["gacha", "pityV3", &scope, "sourceTs"])
+            .ok_or_else(|| RuleError::internal("v3 寻访保底来源时间缺失"))?,
+        scope,
+        fresh_origin: fresh_origin_v3(state)?,
+    };
+    if ext_get_i64(state, &["gacha", "pityV3", &record.scope, "version"]) != Some(3) {
+        return Err(RuleError::internal("v3 寻访保底账本版本无效"));
+    }
+    validate_pity_record(&record, pool_id)?;
+    Ok(Some(record))
+}
+
+fn prepare_pity_v3(
+    state: &mut PlayerState,
+    tables: &GachaTables,
+    pool_id: &str,
+    now: i64,
+    recorded: bool,
+    record: Option<&GachaPityRecord>,
+) -> Result<GachaPityRecord, RuleError> {
+    if let Some(record) = record {
+        validate_pity_record(record, pool_id)?;
+        if fresh_origin_v3(state)? && !record.fresh_origin {
+            return Err(RuleError::internal("v3 寻访新档来源见证冲突"));
+        }
+        // 已接受 WAL 的 scope 就是事实；live 的显式初始化只能用于该池当前已证作用域。
+        if !recorded && record.scope != gacha_pity_scope(tables, pool_id)? {
+            return Err(RuleError::internal("v3 寻访保底初始化作用域不匹配"));
+        }
+        return Ok(record.clone());
+    }
+    if recorded {
+        return Err(RuleError::internal("v3 寻访回放缺少保底来源记录"));
+    }
+    let scope = gacha_pity_scope(tables, pool_id)?;
+    if let Some(record) = read_pity_record_v3(state, scope.clone(), pool_id)? {
+        return Ok(record);
+    }
+    let fresh_origin = fresh_origin_v3(state)?;
+    let record = GachaPityRecord {
+        scope,
+        non_hit_before: fresh_origin.then_some(0),
+        source: if fresh_origin { "fresh" } else { "unknown" }.to_string(),
+        source_ts: if fresh_origin { 0 } else { now },
+        fresh_origin,
+    };
+    validate_pity_record(&record, pool_id)?;
+    Ok(record)
+}
+
+fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> Result<(), RuleError> {
+    if rank == SIX_STAR {
+        record.non_hit_before = Some(0);
+        record.source = "six_star".to_string();
+        record.source_ts = now;
+    } else if let Some(count) = record.non_hit_before {
+        record.non_hit_before = Some(
+            count
+                .checked_add(1)
+                .ok_or_else(|| RuleError::internal("v3 寻访连续计数溢出"))?,
+        );
+    }
+    Ok(())
 }
 
 fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
@@ -781,11 +1272,7 @@ fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Resul
 
 /// 新手池本次抽卡前的账本视图（换池视为重新起算）。
 fn newbee_cnt(state: &mut PlayerState, pool_id: &str) -> i64 {
-    if state
-        .get_str(&["gacha", "newbee", "poolId"])
-        .as_deref()
-        == Some(pool_id)
-    {
+    if state.get_str(&["gacha", "newbee", "poolId"]).as_deref() == Some(pool_id) {
         state.get_i64(&["gacha", "newbee", "cnt"]).unwrap_or(0)
     } else {
         0
@@ -834,19 +1321,21 @@ fn advance_single(
     state: &mut PlayerState,
     tables: &GachaTables,
     pool: &PoolInfo,
+    legacy: bool,
 ) -> Result<Option<String>, RuleError> {
     if pool.rule_type != "SINGLE" {
         return Ok(None);
     }
-    let up_five = tables.up_list(state, "SINGLE", &pool.pool_id, SIX_STAR);
+    let up_five = if legacy {
+        tables.up_list(state, "SINGLE", &pool.pool_id, SIX_STAR)
+    } else {
+        static_up_list(tables, &pool.pool_id, SIX_STAR)
+    };
     let cnt = state
         .get_i64(&["gacha", "single", &pool.pool_id, "singleEnsureCnt"])
         .unwrap_or(0)
         + 1;
-    state.set_i64(
-        &["gacha", "single", &pool.pool_id, "singleEnsureCnt"],
-        cnt,
-    )?;
+    state.set_i64(&["gacha", "single", &pool.pool_id, "singleEnsureCnt"], cnt)?;
     let record_char = state
         .get_str(&["gacha", "single", &pool.pool_id, "singleEnsureChar"])
         .unwrap_or_default();
@@ -882,11 +1371,16 @@ fn reset_single_if_up(
     tables: &GachaTables,
     pool: &PoolInfo,
     char_id: &str,
+    legacy: bool,
 ) -> Result<(), RuleError> {
     if pool.rule_type != "SINGLE" {
         return Ok(());
     }
-    let up_five = tables.up_list(state, "SINGLE", &pool.pool_id, SIX_STAR);
+    let up_five = if legacy {
+        tables.up_list(state, "SINGLE", &pool.pool_id, SIX_STAR)
+    } else {
+        static_up_list(tables, &pool.pool_id, SIX_STAR)
+    };
     if !up_five.iter().any(|id| id == char_id) {
         return Ok(());
     }
@@ -938,6 +1432,7 @@ fn linkage_well(
     tables: &GachaTables,
     state: &mut PlayerState,
     pool: &PoolInfo,
+    legacy: bool,
 ) -> Option<LinkageWell> {
     if pool.rule_type != "LINKAGE" || pool.linkage_rule_id.is_empty() {
         return None;
@@ -951,11 +1446,14 @@ fn linkage_well(
     };
     let mut target = pool.guarantee_target_6_char.clone();
     if target.is_empty() {
-        target = tables
-            .up_list(state, "LINKAGE", &pool.pool_id, SIX_STAR)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
+        target = if legacy {
+            tables.up_list(state, "LINKAGE", &pool.pool_id, SIX_STAR)
+        } else {
+            static_up_list(tables, &pool.pool_id, SIX_STAR)
+        }
+        .into_iter()
+        .next()
+        .unwrap_or_default();
     }
     if target.is_empty() || !char_exists(package, &target) {
         return None;
@@ -969,7 +1467,11 @@ fn linkage_well(
 }
 
 /// 读联动井账本（缺省视为「未命中目标、计数满格」）。
-fn linkage_read(state: &mut PlayerState, pool: &PoolInfo, well: &LinkageWell) -> (bool, String, i64) {
+fn linkage_read(
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    well: &LinkageWell,
+) -> (bool, String, i64) {
     let pool_id = pool.pool_id.as_str();
     let rule_id = well.rule_id.as_str();
     let must6 = state
@@ -995,8 +1497,9 @@ fn linkage_force_target(
     state: &mut PlayerState,
     pool: &PoolInfo,
     ordinal: i64,
+    legacy: bool,
 ) -> Option<String> {
-    let well = linkage_well(package, tables, state, pool)?;
+    let well = linkage_well(package, tables, state, pool, legacy)?;
     let (must6, char_id, count) = linkage_read(state, pool, &well);
     if well.looping {
         // 循环井按剩余抽数推进：剩 1 抽时下一抽必得。
@@ -1019,8 +1522,9 @@ fn finish_linkage(
     pool: &PoolInfo,
     ordinal: i64,
     char_id: &str,
+    legacy: bool,
 ) -> Result<(), RuleError> {
-    let Some(well) = linkage_well(package, tables, state, pool) else {
+    let Some(well) = linkage_well(package, tables, state, pool, legacy) else {
         return Ok(());
     };
     let pool_id = pool.pool_id.as_str();
@@ -1096,6 +1600,36 @@ fn finish_linkage(
     Ok(())
 }
 
+/// v3 新联动节点只初始化已证六星井字段。旧函数的 next5 / must6Level 默认值不扩散到新记录。
+fn finish_linkage_v3(
+    package: &Package,
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    ordinal: i64,
+    char_id: &str,
+) -> Result<(), RuleError> {
+    if let Some(well) = linkage_well(package, tables, state, pool, false) {
+        let pool_id = pool.pool_id.as_str();
+        let rule_id = well.rule_id.as_str();
+        if !state.contains(&["gacha", "linkage", pool_id, rule_id]) {
+            state.set_value(
+                &["gacha", "linkage", pool_id, rule_id, "must6"],
+                json!(true),
+            )?;
+            state.set_value(
+                &["gacha", "linkage", pool_id, rule_id, "must6Char"],
+                json!(well.target),
+            )?;
+            state.set_i64(
+                &["gacha", "linkage", pool_id, rule_id, "must6Count"],
+                well.threshold,
+            )?;
+        }
+    }
+    finish_linkage(package, tables, state, pool, ordinal, char_id, false)
+}
+
 /// ATTAIN 池首井计数推进：六星入队时 +1，上限 DynMeta.attainRare6Num。
 fn advance_attain_count(
     state: &mut PlayerState,
@@ -1123,6 +1657,11 @@ struct Rng {
 }
 
 impl Rng {
+    /// v3 的熵由调用方提供；规则不读取系统时钟或进程信息。
+    fn from_seed(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
     fn new() -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1134,24 +1673,16 @@ impl Rng {
         }
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
     /// [0,1) 均匀随机数。
     fn next_f64(&mut self) -> f64 {
-        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+        crate::random::next_f64(&mut self.state)
     }
 
     fn bounded(&mut self, bound: usize) -> usize {
         if bound == 0 {
             return 0;
         }
-        (self.next_u64() % bound as u64) as usize
+        (crate::random::next_u64(&mut self.state) % bound as u64) as usize
     }
 
     fn pick<'a>(&mut self, items: &'a [String]) -> Option<&'a String> {
@@ -1174,19 +1705,49 @@ impl Rng {
     }
 }
 
-/// 按保底状态摇一次稀有度。
-fn roll_rank(rng: &mut Rng, detail: &Value, pity: &PityState) -> i64 {
-    let per6 = base_six_rate(detail)
-        + if pity.non_hit < 49 {
+/// 连续未中六星对应的实际稀有度概率；展示与抽取共用，保留 v2 原有计算顺序。
+fn six_star_rate(detail: &Value, non_hit: i64) -> f64 {
+    let per6 = (base_six_rate(detail)
+        + if non_hit < 49 {
             0.0
         } else {
-            (pity.non_hit - 49) as f64 * 0.02
-        };
+            (non_hit - 49) as f64 * 0.02
+        })
+    .clamp(0.0, 1.0);
+    per6
+}
+
+/// 官方 RATE_UP_6 提示是连续未中六星导致的出率提升；不等同于 UP 名单或其它强制出货。
+/// 旧历史未知时仅反映本服务当前实际使用的 per-pool 兼容值，不证明官服历史计数。
+pub fn pool_has_rate_up(
+    tables: Option<&GachaTables>,
+    state: &mut PlayerState,
+    pool_id: &str,
+) -> Result<bool, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let scope = gacha_pity_scope(tables, pool_id)?;
+    let detail = tables
+        .details
+        .get(pool_id)
+        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
+    let known =
+        read_pity_record_v3(state, scope, pool_id)?.and_then(|record| record.non_hit_before);
+    let count = known.unwrap_or_else(|| read_pity(state, pool_id).non_hit);
+    Ok(six_star_rate(detail, count) > base_six_rate(detail))
+}
+
+/// 按保底状态摇一次稀有度。
+fn roll_rank(rng: &mut Rng, detail: &Value, pity: &PityState) -> i64 {
+    let per6 = six_star_rate(detail, pity.non_hit);
     let next_cnt = pity.cnt + 1;
-    if rng.next_f64() <= per6 {
+    if rng.next_f64() < per6 {
         return SIX_STAR;
     }
-    let weights = rank_weights(detail);
+    // 六星已经在上一阶段完成判定；再次把六星纳入权重会把基础 2% 叠成 3.96%。
+    let weights: Vec<_> = rank_weights(detail)
+        .into_iter()
+        .filter(|(rank, weight)| *rank != SIX_STAR && *weight > 0.0)
+        .collect();
     let picked = if weights.is_empty() {
         FIVE_STAR
     } else {
@@ -1214,24 +1775,26 @@ fn choose_char(
     let detail = tables
         .detail(&pool.pool_id)
         .ok_or_else(|| RuleError::internal("卡池详情数据未加载"))?;
-    let self_ups = {
-        let mut list: Vec<String> = Vec::new();
-        if let Some(up) = player_up(state, &pool.rule_type, &pool.pool_id) {
-            list = up_for_rank(&up, rank)
-                .into_iter()
-                .filter(|id| {
-                    char_exists_by_detail(detail, id)
-                        || avail_chars(detail, rank).iter().any(|item| item == id)
-                })
-                .collect();
+    if let Some(up) = selected_up(tables, state, pool) {
+        if let Some(selection) = tables
+            .selections
+            .get(&pool.pool_id)
+            .and_then(|ranks| ranks.iter().find(|entry| entry.rank == rank))
+        {
+            let chosen = up_for_rank(&up, rank);
+            let candidates = if rng.next_f64() < selection.percent {
+                chosen
+            } else {
+                avail_chars(detail, rank)
+                    .into_iter()
+                    .filter(|id| !chosen.contains(id))
+                    .collect()
+            };
+            return rng
+                .pick(&candidates)
+                .cloned()
+                .ok_or_else(|| RuleError::internal("自选卡池候选列表为空"));
         }
-        list
-    };
-    if !self_ups.is_empty() {
-        return rng
-            .pick(&self_ups)
-            .cloned()
-            .ok_or_else(|| RuleError::internal("自选 UP 列表为空"));
     }
     let static_entry = per_char_entry(detail, rank);
     let candidates: Vec<String> = if let Some(entry) = static_entry {
@@ -1245,10 +1808,7 @@ fn choose_char(
         } else {
             let up_set: Vec<String> = string_list(entry.get("charIdList"));
             let mut list = avail_chars(detail, rank);
-            if let Some(weights) = detail
-                .get("weightUpCharInfoList")
-                .and_then(Value::as_array)
-            {
+            if let Some(weights) = detail.get("weightUpCharInfoList").and_then(Value::as_array) {
                 for extra in weights {
                     if extra.get("rarityRank").and_then(Value::as_i64) != Some(rank) {
                         continue;
@@ -1264,27 +1824,9 @@ fn choose_char(
     } else {
         avail_chars(detail, rank)
     };
-    rng.pick(&candidates)
-        .cloned()
-        .ok_or_else(|| RuleError::internal(format!("卡池 {} 稀有度 {rank} 没有可用干员", pool.pool_id)))
-}
-
-/// 干员是否出现在详情的任意稀有度列表里（自选校验用，避免额外记录查询）。
-fn char_exists_by_detail(detail: &Value, char_id: &str) -> bool {
-    detail
-        .get("availCharInfo")
-        .and_then(|value| value.get("perAvailList"))
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter().any(|entry| {
-                entry
-                    .get("charIdList")
-                    .and_then(Value::as_array)
-                    .map(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(false)
+    rng.pick(&candidates).cloned().ok_or_else(|| {
+        RuleError::internal(format!("卡池 {} 稀有度 {rank} 没有可用干员", pool.pool_id))
+    })
 }
 
 /// 扣费项。
@@ -1324,7 +1866,11 @@ fn resolve_cost(
     if ten {
         match use_tkt {
             gacha_type::DIAMOND => {
-                let amount = if pool.price > 0 { pool.price * 10 } else { 6000 };
+                let amount = if pool.price > 0 {
+                    pool.price * 10
+                } else {
+                    6000
+                };
                 Ok(vec![Cost::new(DIAMOND_SHARD_ID, "DIAMOND_SHD", amount)])
             }
             gacha_type::TEN_TICKET => {
@@ -1408,11 +1954,9 @@ fn resolve_cost(
                 };
                 Ok(vec![item_cost(package, id, 1)?])
             }
-            gacha_type::CLASSIC_SINGLE => Ok(vec![Cost::new(
-                "CLASSIC_TKT_GACHA",
-                "CLASSIC_TKT_GACHA",
-                1,
-            )]),
+            gacha_type::CLASSIC_SINGLE => {
+                Ok(vec![Cost::new("CLASSIC_TKT_GACHA", "CLASSIC_TKT_GACHA", 1)])
+            }
             other => Err(RuleError::bad_request(format!(
                 "不支持的抽卡类型：{other}（单抽入口）"
             ))),
@@ -1457,14 +2001,10 @@ fn ten_item_cost(
         | "EXCLUSIVE_TKT_GACHA_10" => Ok(Cost::new(id, ty, count)),
         "LIMITED_TKT_GACHA_10" => {
             let Some(end_time) = tables.limit_ten.get(id).copied() else {
-                return Err(RuleError::bad_request(format!(
-                    "限定寻访凭证不存在：{id}"
-                )));
+                return Err(RuleError::bad_request(format!("限定寻访凭证不存在：{id}")));
             };
             if now > end_time {
-                return Err(RuleError::bad_request(format!(
-                    "限定寻访凭证已过期：{id}"
-                )));
+                return Err(RuleError::bad_request(format!("限定寻访凭证已过期：{id}")));
             }
             if tables.limited_ten_ticket(pool, now) != Some(id) {
                 return Err(RuleError::bad_request(format!(
@@ -1522,18 +2062,11 @@ fn check_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Result
 }
 
 /// 真正扣费（免费次数扣 leastFree，其余按类型扣）。
-fn deduct_costs(
-    state: &mut PlayerState,
-    costs: &[Cost],
-    pool_id: &str,
-) -> Result<(), RuleError> {
+fn deduct_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Result<(), RuleError> {
     for cost in costs {
         if cost.is_free() {
             let left = cost_balance(state, cost, pool_id) - cost.count;
-            state.set_i64(
-                &["gacha", "limit", pool_id, "leastFree"],
-                left.max(0),
-            )?;
+            state.set_i64(&["gacha", "limit", pool_id, "leastFree"], left.max(0))?;
             continue;
         }
         deduct(state, &cost.ty, &cost.id, &cost.id, None, cost.count)?;
@@ -1541,6 +2074,325 @@ fn deduct_costs(
     Ok(())
 }
 
+/// v3 按真实 Int32 实例键支付消耗品券；旧版本保持历史实例/库存解释。
+fn consumable_cost_v3(cost: &Cost) -> bool {
+    crate::item::is_consumable_type(&cost.ty) || cost.ty == "LINKAGE_TKT_GACHA"
+}
+
+#[derive(Debug)]
+struct ConsumableDebitV3 {
+    item_id: String,
+    inst_id: String,
+    ts: i64,
+    count: i64,
+}
+
+fn valid_consumables_v3(
+    state: &mut PlayerState,
+    item_id: &str,
+    now: i64,
+) -> Result<Vec<(i64, i32, String, i64)>, RuleError> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut instances = Vec::new();
+    for key in state
+        .object_keys(&["consumable", item_id])
+        .unwrap_or_default()
+    {
+        let id = key
+            .parse::<i32>()
+            .map_err(|_| RuleError::bad_request("寻访券实例键不是有效 Int32"))?;
+        if !seen.insert(id) {
+            return Err(RuleError::bad_request("寻访券实例编号重复"));
+        }
+        let count = state
+            .get_i64(&["consumable", item_id, &key, "count"])
+            .unwrap_or(0);
+        let ts = state
+            .get_i64(&["consumable", item_id, &key, "ts"])
+            .unwrap_or(0);
+        if count > 0 && (ts < 0 || ts > now) {
+            instances.push((ts, id, key, count));
+        }
+    }
+    instances.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(instances)
+}
+
+/// 当前原生客户端已证 ItemType=94；内容包 Items 有该原值，但其旧枚举表缺94。
+/// 只在 v3 按实际记录映射，不按道具名猜型，也不改变旧 item_type_name/WAL 解释。
+fn item_cost_v3(package: &Package, id: &str, count: i64) -> Result<Cost, RuleError> {
+    if count <= 0 {
+        return Err(RuleError::bad_request("抽卡道具数量必须为正"));
+    }
+    if package
+        .record("item_table", "Items", id)
+        .and_then(|record| record.i64("ItemType"))
+        == Some(94)
+    {
+        return Ok(Cost::new(id, "LINKAGE_TKT_GACHA", count));
+    }
+    item_cost(package, id, count)
+}
+
+/// v3补当前缺失枚举及真实实例余额，旧解析器保留原样。
+fn resolve_cost_v3(
+    package: &Package,
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    now: i64,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    item_list: &[(String, i64)],
+    ten: bool,
+) -> Result<Vec<Cost>, RuleError> {
+    if !ten && use_tkt == gacha_type::USE_ITEM {
+        let id = item_id
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::bad_request("使用道具抽卡时必须提供 itemId"))?;
+        return Ok(vec![item_cost_v3(package, id, 1)?]);
+    }
+    if ten && matches!(use_tkt, gacha_type::COMBINE_TEN | gacha_type::USE_ITEM) {
+        if item_list.is_empty() {
+            return Err(RuleError::bad_request(
+                "使用组合券或道具十连时必须提供 itemList",
+            ));
+        }
+        let mut merged: Vec<(String, i64)> = Vec::new();
+        for (id, count) in item_list {
+            if *count <= 0 {
+                return Err(RuleError::bad_request("抽卡道具数量必须为正"));
+            }
+            if let Some((_, total)) = merged.iter_mut().find(|(existing, _)| existing == id) {
+                *total = total.saturating_add(*count);
+            } else {
+                merged.push((id.clone(), *count));
+            }
+        }
+        let mut costs = Vec::new();
+        for (id, count) in merged {
+            let cost = item_cost_v3(package, &id, count)?;
+            costs.push(if cost.ty == "LINKAGE_TKT_GACHA" {
+                cost
+            } else {
+                ten_item_cost(package, tables, pool, now, &id, count)?
+            });
+        }
+        let unit = if pool.price > 0 { pool.price } else { 600 };
+        let value = costs.iter().fold(0i64, |value, cost| {
+            value.saturating_add(ten_cost_value(cost, unit))
+        });
+        if value < unit.saturating_mul(10) {
+            return Err(RuleError::bad_request("十连所付抽卡券不足 10 抽"));
+        }
+        return Ok(costs);
+    }
+    if ten && use_tkt == gacha_type::TEN_TICKET {
+        if let Some(item_id) = tables.limited_ten_ticket(pool, now) {
+            if !valid_consumables_v3(state, item_id, now)?.is_empty() {
+                return Ok(vec![Cost::new(item_id, "LIMITED_TKT_GACHA_10", 1)]);
+            }
+        }
+        return Ok(vec![Cost::new("TKT_GACHA_10", "TKT_GACHA_10", 1)]);
+    }
+    resolve_cost(
+        package, tables, state, pool, now, use_tkt, item_id, item_list, ten,
+    )
+}
+
+/// 原生 IsValid：count>0 且 ts<0 或 ts>now；ts=0/等于now均无效。
+/// 按原生比较器的 ts 升序，同行以实例数值升序作本服务确定性 tie-break。
+fn check_costs_v3(
+    state: &mut PlayerState,
+    costs: &[Cost],
+    pool_id: &str,
+    now: i64,
+) -> Result<Vec<ConsumableDebitV3>, RuleError> {
+    let mut plan = Vec::new();
+    for cost in costs {
+        if consumable_cost_v3(cost) {
+            if cost.count <= 0 {
+                return Err(RuleError::bad_request("抽卡道具数量必须为正"));
+            }
+            let instances = valid_consumables_v3(state, &cost.id, now)?;
+            let mut remaining = cost.count;
+            for (ts, _, key, count) in instances {
+                if remaining == 0 {
+                    break;
+                }
+                let count = count.min(remaining);
+                plan.push(ConsumableDebitV3 {
+                    item_id: cost.id.clone(),
+                    inst_id: key,
+                    ts,
+                    count,
+                });
+                remaining -= count;
+            }
+            if remaining > 0 {
+                return Err(RuleError::bad_request("资源不足，无法抽卡"));
+            }
+        } else {
+            check_costs(state, std::slice::from_ref(cost), pool_id)?;
+        }
+    }
+    Ok(plan)
+}
+
+fn deduct_costs_v3(
+    state: &mut PlayerState,
+    costs: &[Cost],
+    pool_id: &str,
+    plan: &[ConsumableDebitV3],
+) -> Result<(), RuleError> {
+    for cost in costs {
+        if consumable_cost_v3(cost) {
+            for debit in plan.iter().filter(|debit| debit.item_id == cost.id) {
+                let path = [
+                    "consumable",
+                    debit.item_id.as_str(),
+                    debit.inst_id.as_str(),
+                    "count",
+                ];
+                let count = state.get_i64(&path).unwrap_or(0);
+                let ts = state.get_i64(&["consumable", &debit.item_id, &debit.inst_id, "ts"]);
+                if count < debit.count || ts != Some(debit.ts) {
+                    return Err(RuleError::internal("寻访券实例与已校验扣费计划不一致"));
+                }
+                state.set_i64(&path, count - debit.count)?;
+            }
+        } else {
+            deduct_costs(state, std::slice::from_ref(cost), pool_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// 新请求不借用其它池的概率表，也不接受未开放/已结束的池。旧 WAL 走 legacy 入口。
+fn validate_draw(
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    now: i64,
+) -> Result<(), RuleError> {
+    if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
+        return Err(RuleError::bad_request("卡池未开放或已结束"));
+    }
+    if !tables.details.contains_key(&pool.pool_id) {
+        return Err(RuleError::bad_request("该卡池详情尚未配置，无法寻访"));
+    }
+    if matches!(
+        pool.rule_type.as_str(),
+        "SPECIAL" | "BACKFLOW" | "FESCLASSIC"
+    ) && selected_up(tables, state, pool).is_none()
+    {
+        return Err(RuleError::bad_request("请先完成当前卡池的干员选择"));
+    }
+    Ok(())
+}
+
+fn validate_payment(
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    now: i64,
+    use_tkt: i64,
+    costs: &[Cost],
+    ten: bool,
+) -> Result<(), RuleError> {
+    let classic = matches!(
+        pool.rule_type.as_str(),
+        "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
+    );
+    for cost in costs {
+        match cost.ty.as_str() {
+            "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => {}
+            "TKT_GACHA" | "TKT_GACHA_10" if !classic && (ten || cost.ty == "TKT_GACHA") => {}
+            "CLASSIC_TKT_GACHA" | "CLASSIC_TKT_GACHA_10"
+                if classic && (ten || cost.ty == "CLASSIC_TKT_GACHA") => {}
+            "LIMITED_FREE_GACHA" if !ten && pool.rule_type == "LIMITED" => {
+                let available = tables
+                    .free
+                    .get(&pool.pool_id)
+                    .map(|entry| entry.count > 0 && now >= entry.open_time && now < entry.end_time)
+                    .unwrap_or(false);
+                if !available {
+                    return Err(RuleError::bad_request("当前卡池没有可用免费寻访"));
+                }
+            }
+            "LIMITED_TKT_GACHA_10" if ten => {
+                if tables.limited_ten_ticket(pool, now) != Some(cost.id.as_str()) {
+                    return Err(RuleError::bad_request("限定券与当前卡池或时间不匹配"));
+                }
+            }
+            "LINKAGE_TKT_GACHA"
+            | "LINKAGE_TKT_GACHA_10"
+            | "EXCLUSIVE_TKT_GACHA"
+            | "EXCLUSIVE_TKT_GACHA_10" => {
+                let Some(ticket) = tables.bound_tickets.get(&cost.id) else {
+                    return Err(RuleError::bad_request("定向寻访券缺少有效配置"));
+                };
+                if ticket.pool_id != pool.pool_id || now > ticket.end_time || (!ten && ticket.ten) {
+                    return Err(RuleError::bad_request("寻访券与当前卡池、次数或时间不匹配"));
+                }
+            }
+            _ => return Err(RuleError::bad_request("该物品或券种不可用于本次寻访")),
+        }
+        crate::item::check_consumable_expiry(state, &cost.id, None, now)?;
+    }
+    Ok(())
+}
+
+/// v3 保留券种/卡池校验，但实例有效期必须由统一数值实例计划判断，不能再查旧空键。
+fn validate_payment_v3(
+    tables: &GachaTables,
+    pool: &PoolInfo,
+    now: i64,
+    use_tkt: i64,
+    costs: &[Cost],
+    ten: bool,
+) -> Result<(), RuleError> {
+    let classic = matches!(
+        pool.rule_type.as_str(),
+        "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
+    );
+    for cost in costs {
+        match cost.ty.as_str() {
+            "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => {}
+            "TKT_GACHA" | "TKT_GACHA_10" if !classic && (ten || cost.ty == "TKT_GACHA") => {}
+            "CLASSIC_TKT_GACHA" | "CLASSIC_TKT_GACHA_10"
+                if classic && (ten || cost.ty == "CLASSIC_TKT_GACHA") => {}
+            "LIMITED_FREE_GACHA" if !ten && pool.rule_type == "LIMITED" => {
+                let available = tables
+                    .free
+                    .get(&pool.pool_id)
+                    .map(|entry| entry.count > 0 && now >= entry.open_time && now < entry.end_time)
+                    .unwrap_or(false);
+                if !available {
+                    return Err(RuleError::bad_request("当前卡池没有可用免费寻访"));
+                }
+            }
+            "LIMITED_TKT_GACHA_10" if ten => {
+                if tables.limited_ten_ticket(pool, now) != Some(cost.id.as_str()) {
+                    return Err(RuleError::bad_request("限定券与当前卡池或时间不匹配"));
+                }
+            }
+            "LINKAGE_TKT_GACHA"
+            | "LINKAGE_TKT_GACHA_10"
+            | "EXCLUSIVE_TKT_GACHA"
+            | "EXCLUSIVE_TKT_GACHA_10" => {
+                let Some(ticket) = tables.bound_tickets.get(&cost.id) else {
+                    return Err(RuleError::bad_request("定向寻访券缺少有效配置"));
+                };
+                if ticket.pool_id != pool.pool_id || now > ticket.end_time || (!ten && ticket.ten) {
+                    return Err(RuleError::bad_request("寻访券与当前卡池、次数或时间不匹配"));
+                }
+            }
+            _ => return Err(RuleError::bad_request("该物品或券种不可用于本次寻访")),
+        }
+    }
+    Ok(())
+}
 
 /// 发一次抽卡的附加凭证（LIMITED 池的 LMTGS_COIN），并入该抽的 itemGet。
 fn grant_extra_item(
@@ -1561,6 +2413,91 @@ fn grant_extra_item(
     Ok(())
 }
 
+fn limited_coin_expiry_v3(tables: &GachaTables, pool: &PoolInfo) -> Result<i64, RuleError> {
+    tables
+        .limited_coin_end
+        .get(&(pool.pool_id.clone(), pool.lmtgsid.clone()))
+        .copied()
+        .filter(|end| *end > 0 && !pool.lmtgsid.is_empty())
+        .ok_or_else(|| RuleError::internal("限定寻访契约币缺少精确商店到期配置"))
+}
+
+/// 仅 v3 的限定附加币：同币种同到期实例合并，否则扫描全消耗品并确定分配新 Int32 实例。
+fn grant_extra_item_v3(
+    state: &mut PlayerState,
+    tables: &GachaTables,
+    outcome: &mut CharGetOutcome,
+    pool: &PoolInfo,
+) -> Result<(), RuleError> {
+    let end = limited_coin_expiry_v3(tables, pool)?;
+    let item = pool.lmtgsid.as_str();
+    let mut existing: Option<(i32, String)> = None;
+    let mut seen = std::collections::BTreeSet::new();
+    for key in state.object_keys(&["consumable", item]).unwrap_or_default() {
+        let id = key
+            .parse::<i32>()
+            .map_err(|_| RuleError::internal("限定契约币实例键不是有效 Int32"))?;
+        if !seen.insert(id) {
+            return Err(RuleError::internal("限定契约币实例编号重复"));
+        }
+        if state.get_i64(&["consumable", item, &key, "ts"]) == Some(end)
+            && existing
+                .as_ref()
+                .map(|(previous, _)| id < *previous)
+                .unwrap_or(true)
+        {
+            existing = Some((id, key));
+        }
+    }
+    let key = if let Some((_, key)) = existing {
+        key
+    } else {
+        let mut maximum = match crate::ext::ext_get(state, &["gacha", "consumableCursorV3"]) {
+            None => 0,
+            Some(value) => value
+                .as_i64()
+                .filter(|id| *id >= 0 && *id <= i64::from(i32::MAX))
+                .ok_or_else(|| RuleError::internal("消耗品实例分配游标无效"))?,
+        };
+        for other_item in state.object_keys(&["consumable"]).unwrap_or_default() {
+            for key in state
+                .object_keys(&["consumable", &other_item])
+                .unwrap_or_default()
+            {
+                let id = key
+                    .parse::<i32>()
+                    .map_err(|_| RuleError::internal("消耗品实例键不是有效 Int32"))?;
+                maximum = maximum.max(i64::from(id));
+            }
+        }
+        let id = maximum
+            .checked_add(1)
+            .filter(|id| *id <= i64::from(i32::MAX))
+            .ok_or_else(|| RuleError::internal("消耗品 Int32 实例编号已用尽"))?;
+        ext_set_i64(state, &["gacha", "consumableCursorV3"], id)?;
+        let key = id.to_string();
+        state.set_i64(&["consumable", item, &key, "ts"], end)?;
+        key
+    };
+    let count = state
+        .get_i64(&["consumable", item, &key, "count"])
+        .unwrap_or(0);
+    let next = count
+        .checked_add(1)
+        .filter(|next| count >= 0 && *next <= i64::from(i32::MAX))
+        .ok_or_else(|| RuleError::internal("限定契约币实例数量溢出或无效"))?;
+    state.set_i64(&["consumable", item, &key, "count"], next)?;
+    crate::grant::merge_items(
+        &mut outcome.items,
+        vec![crate::item::GrantedItem {
+            id: pool.lmtgsid.clone(),
+            count: 1,
+            ty: "LMTGS_COIN".to_string(),
+        }],
+    );
+    Ok(())
+}
+
 /// 抽一次（含账本推进与入队）；recorded 为回放时的干员 id。
 fn pull_one(
     state: &mut PlayerState,
@@ -1570,13 +2507,14 @@ fn pull_one(
     pool_id: &str,
     rng: &mut Rng,
     recorded: Option<&str>,
+    legacy: bool,
 ) -> Result<CharGetOutcome, RuleError> {
     let pool = tables
         .pool(pool_id)
         .cloned()
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let force_six = advance_newbee(state, &pool)?;
-    let ensure = advance_single(state, tables, &pool)?;
+    let ensure = advance_single(state, tables, &pool, legacy)?;
     if pool.rule_type == "LIMITED" {
         advance_limit_cnt(state, pool_id)?;
     }
@@ -1592,7 +2530,8 @@ fn pull_one(
             (rank, char_id.to_string())
         }
         None => {
-            let linkage_target = linkage_force_target(package, tables, state, &pool, ordinal);
+            let linkage_target =
+                linkage_force_target(package, tables, state, &pool, ordinal, legacy);
             let rank = if force_six || ensure.is_some() || linkage_target.is_some() {
                 SIX_STAR
             } else {
@@ -1615,7 +2554,7 @@ fn pull_one(
     }
     write_pity(state, pool_id, &pity)?;
     advance_attain_count(state, &pool, rank)?;
-    finish_linkage(package, tables, state, &pool, ordinal, &char_id)?;
+    finish_linkage(package, tables, state, &pool, ordinal, &char_id, legacy)?;
     let classic = matches!(
         pool.rule_type.as_str(),
         "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
@@ -1629,8 +2568,219 @@ fn pull_one(
     if pool.rule_type == "LIMITED" {
         grant_extra_item(state, package, now, &mut outcome, &pool.lmtgsid)?;
     }
-    reset_single_if_up(state, tables, &pool, &char_id)?;
+    reset_single_if_up(state, tables, &pool, &char_id, legacy)?;
     Ok(outcome)
+}
+
+/// v3 独立执行路径；旧 v2/legacy 的保底推进不接入新分组或新保证模块。
+fn pull_one_v3(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: &GachaTables,
+    now: i64,
+    pool_id: &str,
+    rng: &mut Rng,
+    recorded: Option<&str>,
+    shared: &mut GachaPityRecord,
+) -> Result<CharGetOutcome, RuleError> {
+    let pool = tables
+        .pool(pool_id)
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    let force_six = advance_newbee(state, pool)?;
+    if pool.rule_type == "LIMITED" {
+        advance_limit_cnt(state, pool_id)?;
+    }
+    // per-pool 原账本保持自己的计数，v3 共享值仅覆盖本次稀有度判定。
+    // 未知历史仍用原池计数；首次实际六星会在本批次内立即建立可靠共享基线。
+    let mut pity = read_pity(state, pool_id);
+    let ordinal = pity
+        .cnt
+        .checked_add(1)
+        .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
+    let detail = tables
+        .details
+        .get(pool_id)
+        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
+    let (rank, char_id) = match recorded {
+        Some(char_id) => {
+            let rank = char_rarity(package, char_id)
+                .ok_or_else(|| RuleError::bad_request(format!("未知干员：{char_id}")))?;
+            // 候选函数也负责保证账本的抽前初始化；回放不能绕过这个步骤。
+            let _ = guarantee::candidates(state, package, tables, pool, rank)?;
+            (rank, char_id.to_string())
+        }
+        None => {
+            let linkage_target = linkage_force_target(package, tables, state, pool, ordinal, false);
+            let rank = if force_six || linkage_target.is_some() {
+                SIX_STAR
+            } else {
+                let mut rolling = pity;
+                if let Some(count) = shared.non_hit_before {
+                    rolling.non_hit = count;
+                }
+                roll_rank(rng, detail, &rolling)
+            };
+            let guaranteed = guarantee::candidates(state, package, tables, pool, rank)?;
+            let char_id = if let Some(char_id) = linkage_target {
+                char_id
+            } else if let Some(candidates) = guaranteed {
+                rng.pick(&candidates)
+                    .cloned()
+                    .ok_or_else(|| RuleError::internal("寻访保证候选为空"))?
+            } else {
+                choose_char(rng, tables, state, pool, rank, None)?
+            };
+            if char_rarity(package, &char_id) != Some(rank) {
+                return Err(RuleError::internal("寻访保证候选的稀有度不匹配"));
+            }
+            (rank, char_id)
+        }
+    };
+    pity.cnt = ordinal;
+    pity.non_hit = if rank == SIX_STAR {
+        0
+    } else {
+        pity.non_hit
+            .checked_add(1)
+            .ok_or_else(|| RuleError::internal("寻访连续次数溢出"))?
+    };
+    if pity.avail && rank >= FIVE_STAR {
+        pity.avail = false;
+    }
+    write_pity(state, pool_id, &pity)?;
+    // ATTAIN 的持有判断必须看发放前状态；recorded 回放也推进相同保证账本。
+    guarantee::finish(state, package, tables, pool, &char_id, now)?;
+    finish_linkage_v3(package, tables, state, pool, ordinal, &char_id)?;
+    let classic = matches!(
+        pool.rule_type.as_str(),
+        "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
+    );
+    let from = if classic {
+        "CLASSIC"
+    } else {
+        pool.rule_type.as_str()
+    };
+    let mut outcome = grant_char(state, package, now, &char_id, from)?;
+    if pool.rule_type == "LIMITED" {
+        grant_extra_item_v3(state, tables, &mut outcome, pool)?;
+    }
+    advance_pity_v3(shared, rank, now)?;
+    Ok(outcome)
+}
+
+/// v3 单抽：共享六星保底与来源元数据。调用方负责在隔离状态成功后写 WAL 并提交。
+pub fn advanced_gacha_v3(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    recorded: Option<&[String]>,
+    pity_record: Option<&GachaPityRecord>,
+    seed: u64,
+) -> Result<GachaV3Outcome, RuleError> {
+    gacha_v3(
+        state,
+        package,
+        tables,
+        now,
+        pool_id,
+        use_tkt,
+        item_id,
+        &[],
+        false,
+        recorded,
+        pity_record,
+        seed,
+    )
+}
+
+pub fn ten_advanced_gacha_v3(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_list: &[(String, i64)],
+    recorded: Option<&[String]>,
+    pity_record: Option<&GachaPityRecord>,
+    seed: u64,
+) -> Result<GachaV3Outcome, RuleError> {
+    gacha_v3(
+        state,
+        package,
+        tables,
+        now,
+        pool_id,
+        use_tkt,
+        None,
+        item_list,
+        true,
+        recorded,
+        pity_record,
+        seed,
+    )
+}
+
+fn gacha_v3(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    item_list: &[(String, i64)],
+    ten: bool,
+    recorded: Option<&[String]>,
+    pity_record: Option<&GachaPityRecord>,
+    seed: u64,
+) -> Result<GachaV3Outcome, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let pool = tables
+        .pool(pool_id)
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    let count = if ten { 10 } else { 1 };
+    if let Some(ids) = recorded {
+        if ids.len() != count {
+            return Err(RuleError::internal("回放数据与抽卡次数不匹配"));
+        }
+    }
+    let before = prepare_pity_v3(state, tables, pool_id, now, recorded.is_some(), pity_record)?;
+    assert_newbee_quota(state, pool, count as i64)?;
+    validate_draw(tables, state, pool, now)?;
+    refresh_limit_free(state, tables, pool_id, now)?;
+    let costs = resolve_cost_v3(
+        package, tables, state, pool, now, use_tkt, item_id, item_list, ten,
+    )?;
+    validate_payment_v3(tables, pool, now, use_tkt, &costs, ten)?;
+    let plan = check_costs_v3(state, &costs, pool_id, now)?;
+    deduct_costs_v3(state, &costs, pool_id, &plan)?;
+    // 先固定抽前来源，确保 candidates 的初始化读取在实时执行与回放时一致。
+    store_pity_record(state, &before)?;
+    let mut cursor = before.clone();
+    let mut rng = Rng::from_seed(seed);
+    let mut chars = Vec::with_capacity(count);
+    for index in 0..count {
+        chars.push(pull_one_v3(
+            state,
+            package,
+            tables,
+            now,
+            pool_id,
+            &mut rng,
+            recorded.map(|ids| ids[index].as_str()),
+            &mut cursor,
+        )?);
+    }
+    store_pity_record(state, &cursor)?;
+    Ok(GachaV3Outcome {
+        chars,
+        pity: before,
+    })
 }
 
 /// 单抽（/gacha/advancedGacha）。recorded 为 WAL 回放的干员 id 列表（长度 1）。
@@ -1644,6 +2794,38 @@ pub fn advanced_gacha(
     item_id: Option<&str>,
     recorded: Option<&[String]>,
 ) -> Result<Vec<CharGetOutcome>, RuleError> {
+    advanced_gacha_impl(
+        state, package, tables, now, pool_id, use_tkt, item_id, recorded, false,
+    )
+}
+
+/// 未版本化的已接受 WAL：保留原支付校验及账本解释，不把新限制套到历史记录。
+pub fn advanced_gacha_legacy(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    recorded: Option<&[String]>,
+) -> Result<Vec<CharGetOutcome>, RuleError> {
+    advanced_gacha_impl(
+        state, package, tables, now, pool_id, use_tkt, item_id, recorded, true,
+    )
+}
+
+fn advanced_gacha_impl(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_id: Option<&str>,
+    recorded: Option<&[String]>,
+    legacy: bool,
+) -> Result<Vec<CharGetOutcome>, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
     let pool = tables
         .pool(pool_id)
@@ -1655,8 +2837,24 @@ pub fn advanced_gacha(
         }
     }
     assert_newbee_quota(state, &pool, 1)?;
+    if !legacy {
+        validate_draw(tables, state, &pool, now)?;
+    }
     refresh_limit_free(state, tables, pool_id, now)?;
-    let costs = resolve_cost(package, tables, state, &pool, now, use_tkt, item_id, &[], false)?;
+    let costs = resolve_cost(
+        package,
+        tables,
+        state,
+        &pool,
+        now,
+        use_tkt,
+        item_id,
+        &[],
+        false,
+    )?;
+    if !legacy {
+        validate_payment(tables, state, &pool, now, use_tkt, &costs, false)?;
+    }
     check_costs(state, &costs, pool_id)?;
     deduct_costs(state, &costs, pool_id)?;
     let mut rng = Rng::new();
@@ -1668,6 +2866,7 @@ pub fn advanced_gacha(
         pool_id,
         &mut rng,
         recorded.map(|ids| ids[0].as_str()),
+        legacy,
     )?;
     Ok(vec![char_get])
 }
@@ -1683,6 +2882,37 @@ pub fn ten_advanced_gacha(
     item_list: &[(String, i64)],
     recorded: Option<&[String]>,
 ) -> Result<Vec<CharGetOutcome>, RuleError> {
+    ten_advanced_gacha_impl(
+        state, package, tables, now, pool_id, use_tkt, item_list, recorded, false,
+    )
+}
+
+pub fn ten_advanced_gacha_legacy(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_list: &[(String, i64)],
+    recorded: Option<&[String]>,
+) -> Result<Vec<CharGetOutcome>, RuleError> {
+    ten_advanced_gacha_impl(
+        state, package, tables, now, pool_id, use_tkt, item_list, recorded, true,
+    )
+}
+
+fn ten_advanced_gacha_impl(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    use_tkt: i64,
+    item_list: &[(String, i64)],
+    recorded: Option<&[String]>,
+    legacy: bool,
+) -> Result<Vec<CharGetOutcome>, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
     let pool = tables
         .pool(pool_id)
@@ -1694,8 +2924,16 @@ pub fn ten_advanced_gacha(
         }
     }
     assert_newbee_quota(state, &pool, 10)?;
+    if !legacy {
+        validate_draw(tables, state, &pool, now)?;
+    }
     refresh_limit_free(state, tables, pool_id, now)?;
-    let costs = resolve_cost(package, tables, state, &pool, now, use_tkt, None, item_list, true)?;
+    let costs = resolve_cost(
+        package, tables, state, &pool, now, use_tkt, None, item_list, true,
+    )?;
+    if !legacy {
+        validate_payment(tables, state, &pool, now, use_tkt, &costs, true)?;
+    }
     check_costs(state, &costs, pool_id)?;
     deduct_costs(state, &costs, pool_id)?;
     let mut rng = Rng::new();
@@ -1709,6 +2947,7 @@ pub fn ten_advanced_gacha(
             pool_id,
             &mut rng,
             recorded.map(|ids| ids[index].as_str()),
+            legacy,
         )?);
     }
     Ok(out)
@@ -1790,7 +3029,8 @@ pub fn pool_detail(
         .cloned()
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let detail = tables
-        .detail(pool_id)
+        .details
+        .get(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
     ensure_pool_rule_detail(&pool, &mut out);
@@ -1800,8 +3040,8 @@ pub fn pool_detail(
     if !object.contains_key("gachaObjGroups") {
         object.insert("gachaObjGroups".to_string(), Value::Null);
     }
-    // 自选池：把玩家 upChar 合进 upCharInfo.perCharList（同稀有度覆盖、count=1）。
-    let up = player_up(state, &pool.rule_type, pool_id);
+    // 只合并有官方候选依据且完整合法的已确认选择，人数与概率使用同一份出货配置。
+    let up = selected_up(tables, state, &pool);
     if let Some(up) = up {
         let mut per = object
             .get("upCharInfo")
@@ -1810,7 +3050,10 @@ pub fn pool_detail(
             .cloned()
             .unwrap_or_default();
         let ranks: Vec<i64> = match &up {
-            Value::Object(map) => map.keys().filter_map(|key| key.parse::<i64>().ok()).collect(),
+            Value::Object(map) => map
+                .keys()
+                .filter_map(|key| key.parse::<i64>().ok())
+                .collect(),
             _ => up_for_rank(&up, SIX_STAR)
                 .first()
                 .and_then(|id| char_rarity_in_detail(detail, id))
@@ -1822,18 +3065,26 @@ pub fn pool_detail(
             if list.is_empty() {
                 continue;
             }
+            let Some(selection) = tables
+                .selections
+                .get(pool_id)
+                .and_then(|entries| entries.iter().find(|entry| entry.rank == rank))
+            else {
+                continue;
+            };
             if let Some(entry) = per
                 .iter_mut()
                 .find(|entry| entry.get("rarityRank").and_then(Value::as_i64) == Some(rank))
             {
                 entry["charIdList"] = json!(list);
-                entry["count"] = json!(1);
+                entry["count"] = json!(selection.count);
+                entry["percent"] = json!(selection.percent / selection.count as f64);
             } else {
                 per.push(json!({
                     "rarityRank": rank,
                     "charIdList": list,
-                    "percent": DEFAULT_UP_PERCENT,
-                    "count": 1,
+                    "percent": selection.percent / selection.count as f64,
+                    "count": selection.count,
                 }));
             }
         }
@@ -1874,7 +3125,41 @@ pub fn choose_pool_up(
     let Some(pool) = tables.pool(pool_id) else {
         return Ok(false);
     };
-    if !matches!(choose_char, Value::Object(_) | Value::Array(_) | Value::String(_)) {
+    let Some(ranks) = tables.selections.get(pool_id) else {
+        return Ok(false);
+    };
+    if !selection_matches(ranks, choose_char) || selected_up(tables, state, pool).is_some() {
+        return Ok(false);
+    }
+    if up_all_chars(choose_char)
+        .iter()
+        .any(|id| !char_exists(package, id))
+    {
+        return Ok(false);
+    }
+    let container = rule_container(&pool.rule_type);
+    state.set_value(
+        &["gacha", container, pool_id, "upChar"],
+        choose_char.clone(),
+    )?;
+    Ok(true)
+}
+
+pub fn choose_pool_up_legacy(
+    tables: Option<&GachaTables>,
+    package: &Package,
+    state: &mut PlayerState,
+    pool_id: &str,
+    choose_char: &Value,
+) -> Result<bool, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let Some(pool) = tables.pool(pool_id) else {
+        return Ok(false);
+    };
+    if !matches!(
+        choose_char,
+        Value::Object(_) | Value::Array(_) | Value::String(_)
+    ) {
         return Ok(false);
     }
     let chars = up_all_chars(choose_char);
@@ -1907,6 +3192,65 @@ pub fn claim_free_char(
     now: i64,
     pool_id: &str,
 ) -> Result<Option<CharGetOutcome>, RuleError> {
+    claim_free_char_impl(state, package, tables, now, pool_id, false)
+}
+
+/// 新 op185/version3：赠送目标及门槛不变，附加契约币使用真实数字实例和精确商店到期时间。
+pub fn claim_free_char_v3(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+) -> Result<Option<CharGetOutcome>, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let pool = tables
+        .pool(pool_id)
+        .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    if pool.rule_type != "LIMITED" || !pool.has_free_char || pool.free_count <= 0 {
+        return Ok(None);
+    }
+    if pool.limited_char_id.is_empty() || !char_exists(package, &pool.limited_char_id) {
+        return Err(RuleError::internal("限定赠送干员配置缺失或无效"));
+    }
+    let count = state
+        .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
+        .unwrap_or(0);
+    let recruited = state
+        .get(&["gacha", "limit", pool_id, "recruitedFreeChar"])
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if count < pool.free_count || recruited {
+        return Ok(None);
+    }
+    limited_coin_expiry_v3(tables, pool)?;
+    state.set_value(
+        &["gacha", "limit", pool_id, "recruitedFreeChar"],
+        json!(true),
+    )?;
+    let mut outcome = grant_char(state, package, now, &pool.limited_char_id, "LIMITED")?;
+    grant_extra_item_v3(state, tables, &mut outcome, pool)?;
+    Ok(Some(outcome))
+}
+
+pub fn claim_free_char_legacy(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+) -> Result<Option<CharGetOutcome>, RuleError> {
+    claim_free_char_impl(state, package, tables, now, pool_id, true)
+}
+
+fn claim_free_char_impl(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    legacy: bool,
+) -> Result<Option<CharGetOutcome>, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
     let pool = tables
         .pool(pool_id)
@@ -1919,6 +3263,9 @@ pub fn claim_free_char(
     {
         pool.limited_char_id.clone()
     } else {
+        if !legacy {
+            return Err(RuleError::internal("限定赠送干员配置缺失或无效"));
+        }
         // 数据缺 `limitedCharId` 时才退回 UP 列表第一个六星。
         match tables
             .up_list(state, "LIMITED", pool_id, SIX_STAR)

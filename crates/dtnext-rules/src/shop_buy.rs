@@ -24,6 +24,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::calendar::civil_from_days;
 use crate::grant::{merge_item, RewardBundle};
 use crate::item::{is_consumable_type, status_field};
 use crate::shop::{bought_count, good_window_open, skin_exists, ShopListKind, ShopTables};
@@ -113,7 +114,7 @@ fn charge(
 ) -> Result<bool, RuleError> {
     if amount <= 0 {
         return Ok(true);
-}
+    }
     match currency {
         Currency::SocialPoint => {
             let held = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
@@ -301,7 +302,8 @@ fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> Resu
 /// 在全部分档里按 goodId 找 GP 礼包：返回（礼包条目, 存档分档键）。
 fn find_gp_pack(gp: &Value, good_id: &str) -> Option<(Value, String)> {
     for (sub, group) in [("weekly", "weeklyGroup"), ("monthly", "monthlyGroup")] {
-        if let Some(pack) = gp.get(group)
+        if let Some(pack) = gp
+            .get(group)
             .and_then(|value| value.get("packages"))
             .and_then(|packages| packages.get(good_id))
         {
@@ -381,22 +383,6 @@ fn gp_ticket_price(package: &Package, ticket_id: &str) -> Option<i64> {
 /// 本地时区（UTC+8）04:00 为每周/每月重置锚点：把时间平移到「重置后当天 0 点」再取日期。
 const RESET_OFFSET_SECS: i64 = 4 * 3600;
 
-/// 公历 (年, 月, 日) ← 1970-01-01 起的天数（Howard Hinnant 算法）。
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    (year, month, (doy - (153 * mp + 2) / 5 + 1))
-}
-
 /// 月序号（年 * 100 + 月），按本地时区 04:00 重置边界计算。
 fn month_index(now: i64) -> i64 {
     let days = (now + RESET_OFFSET_SECS).div_euclid(86_400);
@@ -468,7 +454,11 @@ fn month_progress_suffix(now: i64) -> i64 {
 
 /// key 末尾的数字后缀（`AAA90` → 90；`OLD1` → 1；无数字 → None）。
 fn key_month_suffix(key: &str) -> Option<i64> {
-    let digits: String = key.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = key
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     if digits.is_empty() {
         return None;
     }
@@ -821,7 +811,12 @@ fn settle_flat_good(
     if qty <= 0 {
         return Ok(Some(Vec::new()));
     }
-    let items = grant_rewards(state, package, now, &[RewardBundle::new(item_id, qty, item_ty)])?;
+    let items = grant_rewards(
+        state,
+        package,
+        now,
+        &[RewardBundle::new(item_id, qty, item_ty)],
+    )?;
     Ok(Some(items))
 }
 
@@ -852,7 +847,10 @@ fn apply_social_extras(
             .unwrap_or_default();
         let cur = purchases.get(item_id).and_then(value_i64).unwrap_or(0);
         purchases.insert(item_id.to_string(), json!(cur.saturating_add(count)));
-        state.set_value(&["shop", "SOCIAL", "charPurchase"], Value::Object(purchases))?;
+        state.set_value(
+            &["shop", "SOCIAL", "charPurchase"],
+            Value::Object(purchases),
+        )?;
     }
     // curShopId 恒指向当天信用商店（客户端据此判断是否已跨日）。
     let shop_id = match field_str(good, "curShopId").filter(|value| !value.is_empty()) {
@@ -920,7 +918,12 @@ fn buy_progress_tier(
     progress[progress_good_id] = next;
     state.set_value(&["shop", store, "progressInfo"], progress)?;
     let items = if item_count > 0 {
-        grant_rewards(state, package, now, &[RewardBundle::new(item_id, item_count, item_ty)])?
+        grant_rewards(
+            state,
+            package,
+            now,
+            &[RewardBundle::new(item_id, item_count, item_ty)],
+        )?
     } else {
         Vec::new()
     };
@@ -1006,10 +1009,7 @@ fn strip_revision_suffix(good_id: &str) -> String {
 
 /// 存档里某商店是否已购过某 goodId。
 fn purchased_contains(state: &mut PlayerState, store: &str, good_id: &str) -> bool {
-    let Some(info) = state
-        .get(&["shop", store, "info"])
-        .filter(Value::is_array)
-    else {
+    let Some(info) = state.get(&["shop", store, "info"]).filter(Value::is_array) else {
         return false;
     };
     info.as_array()

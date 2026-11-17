@@ -89,12 +89,27 @@ fn main() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
         Cmd::Update { config, watch } => update::run(&config, watch),
-        Cmd::List { input, limit_bundles } => list(&input, limit_bundles),
-        Cmd::Scan { input, hot_update, limit_bundles } => scan(&input, hot_update.as_deref(), limit_bundles),
-        Cmd::Build { input, hot_update, output } => build(&input, &hot_update, &output),
+        Cmd::List {
+            input,
+            limit_bundles,
+        } => list(&input, limit_bundles),
+        Cmd::Scan {
+            input,
+            hot_update,
+            limit_bundles,
+        } => scan(&input, hot_update.as_deref(), limit_bundles),
+        Cmd::Build {
+            input,
+            hot_update,
+            output,
+        } => build(&input, &hot_update, &output),
         Cmd::Verify { package } => verify(&package),
         Cmd::Index { package, schemas } => index_package(&package, &schemas),
-        Cmd::Extract { input, output, limit_bundles } => extract(&input, &output, limit_bundles),
+        Cmd::Extract {
+            input,
+            output,
+            limit_bundles,
+        } => extract(&input, &output, limit_bundles),
     }
 }
 
@@ -119,7 +134,8 @@ fn collect_dat_files(path: &Path) -> Result<Vec<PathBuf>> {
 
 fn read_dat_entry(path: &Path) -> Result<Vec<u8>> {
     let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut zip = zip::ZipArchive::new(file).with_context(|| format!("zip open {}", path.display()))?;
+    let mut zip =
+        zip::ZipArchive::new(file).with_context(|| format!("zip open {}", path.display()))?;
     if zip.len() == 0 {
         bail!("empty zip: {}", path.display());
     }
@@ -144,20 +160,69 @@ fn kind_of(script: &[u8]) -> &'static str {
 }
 
 const TABLE_NAMES: &[&str] = &[
-    "activity_table", "arkvent_table", "audio_data", "battle_equip_table", "building_data",
-    "building_local_data", "campaign_table", "chapter_table", "char_master_table",
-    "char_meta_table", "char_patch_table", "character_table", "charm_table", "charword_table",
-    "checkin_table", "climb_tower_table", "clue_data", "cooperate_battle_table", "crisis_table",
-    "crisis_v2_table", "display_meta_table", "enemy_database", "enemy_handbook_table",
-    "ep_breakbuff_table", "extra_battlelog_table", "favor_table", "gacha_table", "gamedata_const",
-    "handbook_info_table", "handbook_table", "handbook_team_table", "hotupdate_meta_table",
-    "init_text", "item_table", "legion_mode_buff_table", "level_script_table", "main_text",
-    "medal_table", "meta_ui_table", "mission_table", "open_server_table", "player_avatar_table",
-    "range_table", "replicate_table", "retro_table", "roguelike_table", "roguelike_topic_table",
-    "sandbox_perm_table", "sandbox_table", "shop_client_table", "skill_table", "skin_table",
-    "special_operator_table", "stage_table", "story_review_meta_table", "story_review_table",
-    "story_table", "tech_buff_table", "tip_table", "token_table", "uniequip_data",
-    "uniequip_table", "zone_table",
+    "activity_table",
+    "arkvent_table",
+    "audio_data",
+    "battle_equip_table",
+    "building_data",
+    "building_local_data",
+    "campaign_table",
+    "chapter_table",
+    "char_master_table",
+    "char_meta_table",
+    "char_patch_table",
+    "character_table",
+    "charm_table",
+    "charword_table",
+    "checkin_table",
+    "climb_tower_table",
+    "clue_data",
+    "cooperate_battle_table",
+    "crisis_table",
+    "crisis_v2_table",
+    "display_meta_table",
+    "enemy_database",
+    "enemy_handbook_table",
+    "ep_breakbuff_table",
+    "extra_battlelog_table",
+    "favor_table",
+    "gacha_table",
+    "gamedata_const",
+    "handbook_info_table",
+    "handbook_table",
+    "handbook_team_table",
+    "hotupdate_meta_table",
+    "init_text",
+    "item_table",
+    "legion_mode_buff_table",
+    "level_script_table",
+    "main_text",
+    "medal_table",
+    "meta_ui_table",
+    "mission_table",
+    "open_server_table",
+    "player_avatar_table",
+    "range_table",
+    "replicate_table",
+    "retro_table",
+    "roguelike_table",
+    "roguelike_topic_table",
+    "sandbox_perm_table",
+    "sandbox_table",
+    "shop_client_table",
+    "skill_table",
+    "skin_table",
+    "special_operator_table",
+    "stage_table",
+    "story_review_meta_table",
+    "story_review_table",
+    "story_table",
+    "tech_buff_table",
+    "tip_table",
+    "token_table",
+    "uniequip_data",
+    "uniequip_table",
+    "zone_table",
 ];
 
 /// 归一化：TextAsset 名可能是「表名 + 6 位 hex」；命中白名单返回表名。
@@ -202,7 +267,10 @@ fn scan(input: &Path, hot_update: Option<&Path>, limit_bundles: Option<usize>) -
     let mut failures = 0usize;
 
     for dat in dats.iter().take(take) {
-        let dat_name = dat.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let dat_name = dat
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         let bundle_bytes = match read_dat_entry(dat) {
             Ok(b) => b,
             Err(err) => {
@@ -252,14 +320,22 @@ fn scan(input: &Path, hot_update: Option<&Path>, limit_bundles: Option<usize>) -
         }
     }
 
-    records.sort_by(|a, b| a.table.cmp(b.table).then(a.cid.cmp(&b.cid)).then(a.len.cmp(&b.len)));
+    records.sort_by(|a, b| {
+        a.table
+            .cmp(b.table)
+            .then(a.cid.cmp(&b.cid))
+            .then(a.len.cmp(&b.len))
+    });
     for record in &records {
         println!(
             "{:<26} raw={:<34} len={:>9} cid={:<6} dat={} head={} payload={}",
             record.table,
             record.raw_name,
             record.len,
-            record.cid.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
+            record
+                .cid
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "-".into()),
             record.dat,
             record.head16,
             record.payload_head16
@@ -276,8 +352,6 @@ fn scan(input: &Path, hot_update: Option<&Path>, limit_bundles: Option<usize>) -
     );
     Ok(())
 }
-
-
 
 #[derive(Serialize)]
 struct PackageTable {
@@ -435,7 +509,10 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
         table_count: written.len(),
         tables: written,
     };
-    fs::write(pkg_dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+    fs::write(
+        pkg_dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
 
     let missing: Vec<&str> = TABLE_NAMES
         .iter()
@@ -457,8 +534,10 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
 }
 
 fn load_hot_update(path: &Path) -> Result<std::collections::HashMap<String, u64>> {
-    let text = fs::read_to_string(path).with_context(|| format!("read hot update list {}", path.display()))?;
-    let json: serde_json::Value = serde_json::from_str(&text).context("parse hot update list json")?;
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("read hot update list {}", path.display()))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&text).context("parse hot update list json")?;
     let ab = json
         .get("abInfos")
         .and_then(|v| v.as_array())
@@ -509,7 +588,6 @@ fn validate_fbo(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-
 /// AES-128-CBC 解密 AES 表载荷（payload 已去掉 128B 签名头）。
 fn aes_decrypt_json(payload: &[u8]) -> Result<Vec<u8>> {
     use aes::Aes128;
@@ -534,7 +612,8 @@ fn aes_decrypt_json(payload: &[u8]) -> Result<Vec<u8>> {
         .decrypt_padded_mut::<Pkcs7>(&mut buf)
         .map_err(|e| anyhow::anyhow!("aes decrypt failed: {e}"))?;
     let bytes = plain.to_vec();
-    serde_json::from_slice::<serde_json::Value>(&bytes).context("aes plaintext is not valid json")?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .context("aes plaintext is not valid json")?;
     Ok(bytes)
 }
 
@@ -549,7 +628,11 @@ fn list(input: &Path, limit_bundles: usize) -> Result<()> {
         match read_dat_entry(dat).and_then(|b| unityfs::extract_text_assets(&b)) {
             Ok(assets) => {
                 total_assets += assets.len();
-                println!("{}: {} textasset(s)", dat.file_name().unwrap().to_string_lossy(), assets.len());
+                println!(
+                    "{}: {} textasset(s)",
+                    dat.file_name().unwrap().to_string_lossy(),
+                    assets.len()
+                );
                 for a in &assets {
                     println!(
                         "  - {:<40} {:>9} B  {}  head={}",
@@ -562,7 +645,10 @@ fn list(input: &Path, limit_bundles: usize) -> Result<()> {
             }
             Err(err) => {
                 failures += 1;
-                println!("{}: ERROR {err:#}", dat.file_name().unwrap().to_string_lossy());
+                println!(
+                    "{}: ERROR {err:#}",
+                    dat.file_name().unwrap().to_string_lossy()
+                );
             }
         }
     }
@@ -674,8 +760,6 @@ fn extract(input: &Path, output: &Path, limit_bundles: Option<usize>) -> Result<
     Ok(())
 }
 
-
-
 fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
     let manifest_path = package.join("manifest.json");
     let text = fs::read_to_string(&manifest_path)
@@ -721,8 +805,7 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let fbo = fs::read(package.join(&rel))
-            .with_context(|| format!("read {name} fbo"))?;
+        let fbo = fs::read(package.join(&rel)).with_context(|| format!("read {name} fbo"))?;
         let containers = match indexer::build_containers(&fbo, schema) {
             Ok(c) => c,
             Err(err) => {
@@ -758,11 +841,13 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
 
     // 运行期解码用的合并 schema（类字段表 + 枚举名表）落到包根目录
     let schema_file = "schema.json";
-    let (classes, enums) =
-        indexer::write_schema_json(&schemas, &package.join(schema_file))?;
+    let (classes, enums) = indexer::write_schema_json(&schemas, &package.join(schema_file))?;
 
     if let Some(obj) = json.as_object_mut() {
-        obj.insert("index_container_count".into(), serde_json::json!(containers_total));
+        obj.insert(
+            "index_container_count".into(),
+            serde_json::json!(containers_total),
+        );
         obj.insert("index_entry_count".into(), serde_json::json!(entries_total));
         obj.insert(
             "schema".into(),
@@ -790,13 +875,19 @@ fn verify(package: &Path) -> Result<()> {
         .get("tables")
         .and_then(|v| v.as_array())
         .ok_or_else(|| anyhow::anyhow!("manifest has no tables"))?;
-    let expected = json.get("expected_tables").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let expected = json
+        .get("expected_tables")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
 
     let mut ok = 0usize;
     let mut bad = 0usize;
     let mut index_ok = 0usize;
     for table in tables {
-        let name = table.get("name").and_then(|v| v.as_str()).unwrap_or("<unnamed>");
+        let name = table
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("<unnamed>");
         let rel = match table.get("file").and_then(|v| v.as_str()) {
             Some(v) => v,
             None => {
@@ -805,8 +896,14 @@ fn verify(package: &Path) -> Result<()> {
                 continue;
             }
         };
-        let want_sha = table.get("payload_sha256").and_then(|v| v.as_str()).unwrap_or("");
-        let decode = table.get("decode").and_then(|v| v.as_str()).unwrap_or("fbo");
+        let want_sha = table
+            .get("payload_sha256")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let decode = table
+            .get("decode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("fbo");
         let path = package.join(rel);
         let bytes = match fs::read(&path) {
             Ok(b) => b,

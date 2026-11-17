@@ -31,7 +31,11 @@ pub fn ext_get(state: &mut PlayerState, path: &[&str]) -> Option<Value> {
 }
 
 /// 写 `dnExt` 下的路径（中间缺失的键按空对象补齐）。
-pub fn ext_set(state: &mut PlayerState, path: &[&str], value: Value) -> Result<bool, crate::RuleError> {
+pub fn ext_set(
+    state: &mut PlayerState,
+    path: &[&str],
+    value: Value,
+) -> Result<bool, crate::RuleError> {
     let owned = ext_path(path);
     let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
     Ok(state.set_value(&refs, value)?)
@@ -50,7 +54,11 @@ pub fn ext_get_i64(state: &mut PlayerState, path: &[&str]) -> Option<i64> {
 }
 
 /// 写 `dnExt` 下的整数。
-pub fn ext_set_i64(state: &mut PlayerState, path: &[&str], value: i64) -> Result<bool, crate::RuleError> {
+pub fn ext_set_i64(
+    state: &mut PlayerState,
+    path: &[&str],
+    value: i64,
+) -> Result<bool, crate::RuleError> {
     ext_set(state, path, serde_json::Value::from(value))
 }
 
@@ -84,7 +92,11 @@ pub fn migrate(state: &mut PlayerState) -> usize {
     let mut moved = 0usize;
 
     // 战斗凭证 / 最近一局 / 回放（battle 内核，campaignV2、quest、rune、vecBreak 进攻、悖论模拟共用）。
-    if move_value(state, &["dungeon", "pendingBattle"], &["battle", "pendingBattle"]) {
+    if move_value(
+        state,
+        &["dungeon", "pendingBattle"],
+        &["battle", "pendingBattle"],
+    ) {
         moved += 1;
     }
     if move_value(state, &["dungeon", "lastBattle"], &["battle", "lastBattle"]) {
@@ -94,22 +106,42 @@ pub fn migrate(state: &mut PlayerState) -> usize {
         moved += 1;
     }
     // 危机合约 V1/V2 的战斗凭证。
-    if move_value(state, &["crisis", "pendingBattle"], &["crisis", "v1Pending"]) {
+    if move_value(
+        state,
+        &["crisis", "pendingBattle"],
+        &["crisis", "v1Pending"],
+    ) {
         moved += 1;
     }
-    if move_value(state, &["crisisV2", "pendingBattle"], &["crisis", "v2Pending"]) {
+    if move_value(
+        state,
+        &["crisisV2", "pendingBattle"],
+        &["crisis", "v2Pending"],
+    ) {
         moved += 1;
     }
     // 塔（tower）当前对局凭证。
-    if move_value(state, &["tower", "current", "pendingBattle"], &["tower", "pending"]) {
+    if move_value(
+        state,
+        &["tower", "current", "pendingBattle"],
+        &["tower", "pending"],
+    ) {
         moved += 1;
     }
     // 重构符文（recalRune）战斗上下文。
-    if move_value(state, &["recalRune", "pendingBattle"], &["recalRune", "pending"]) {
+    if move_value(
+        state,
+        &["recalRune", "pendingBattle"],
+        &["recalRune", "pending"],
+    ) {
         moved += 1;
     }
     // 训练场（trainingGround）战斗凭证。
-    if move_value(state, &["trainingGround", "pendingBattle"], &["trainingGround", "pending"]) {
+    if move_value(
+        state,
+        &["trainingGround", "pendingBattle"],
+        &["trainingGround", "pending"],
+    ) {
         moved += 1;
     }
     // 矢量突破：旧版把防御/进攻标记写进赛季节点，现在按赛季搬进 dnExt。
@@ -170,7 +202,13 @@ pub fn migrate(state: &mut PlayerState) -> usize {
     // 会客室当日接收计次（旧版塞在 building.rooms.MEETING.<slot>.clueReceiveCount；客户端契约里没有）。
     if let Some(Value::Object(meeting)) = state.get(&["building", "rooms", "MEETING"]) {
         for slot in meeting.keys() {
-            let from = ["building", "rooms", "MEETING", slot.as_str(), "clueReceiveCount"];
+            let from = [
+                "building",
+                "rooms",
+                "MEETING",
+                slot.as_str(),
+                "clueReceiveCount",
+            ];
             let to = ["clue", "receiveCount", slot.as_str()];
             if move_value(state, &from, &to) {
                 moved += 1;
@@ -190,7 +228,14 @@ pub fn migrate(state: &mut PlayerState) -> usize {
     // 训练室时长上限（旧版塞在 building.rooms.TRAINING.<slot>.trainee.maxPoint）。
     if let Some(Value::Object(training)) = state.get(&["building", "rooms", "TRAINING"]) {
         for slot in training.keys() {
-            let from = ["building", "rooms", "TRAINING", slot.as_str(), "trainee", "maxPoint"];
+            let from = [
+                "building",
+                "rooms",
+                "TRAINING",
+                slot.as_str(),
+                "trainee",
+                "maxPoint",
+            ];
             let to = ["building", "trainingMaxPoint", slot.as_str()];
             if move_value(state, &from, &to) {
                 moved += 1;

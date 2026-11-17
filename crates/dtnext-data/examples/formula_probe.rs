@@ -8,14 +8,28 @@ fn main() -> anyhow::Result<()> {
     });
     let p = Package::open(&pkg)?;
     for room in [
-        "CONTROL", "POWER", "MANUFACTURE", "SHOP", "DORMITORY", "MEETING", "HIRE", "ELEVATOR",
-        "CORRIDOR", "TRADING", "WORKSHOP", "TRAINING", "PRIVATE", "RECYCLE",
+        "CONTROL",
+        "POWER",
+        "MANUFACTURE",
+        "SHOP",
+        "DORMITORY",
+        "MEETING",
+        "HIRE",
+        "ELEVATOR",
+        "CORRIDOR",
+        "TRADING",
+        "WORKSHOP",
+        "TRAINING",
+        "PRIVATE",
+        "RECYCLE",
     ] {
         let Some(rec) = p.record("building_data", "Rooms", room) else {
             println!("{room}: missing");
             continue;
         };
-        let Some(phases) = rec.list("Phases") else { continue };
+        let Some(phases) = rec.list("Phases") else {
+            continue;
+        };
         let Some(ph) = phases.table(0) else { continue };
         let elec = ph.i64("Electricity").unwrap_or(0);
         let (labor, time, items) = match ph.table("BuildCost") {

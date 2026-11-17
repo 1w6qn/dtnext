@@ -122,11 +122,17 @@ pub fn season_record(
     let mut stage_info = Map::new();
     for (stage_id, _) in &config.offense {
         let value = stage_state(state, stage_id);
-        stage_info.insert(stage_id.clone(), json!({ "stageId": stage_id, "state": value }));
+        stage_info.insert(
+            stage_id.clone(),
+            json!({ "stageId": stage_id, "state": value }),
+        );
     }
     for stage_id in config.hard.iter().chain(config.defense.iter()) {
         let value = stage_state(state, stage_id);
-        stage_info.insert(stage_id.clone(), json!({ "stageId": stage_id, "state": value }));
+        stage_info.insert(
+            stage_id.clone(),
+            json!({ "stageId": stage_id, "state": value }),
+        );
     }
     let mut best_stage = config
         .offense
@@ -138,7 +144,11 @@ pub fn season_record(
             best_stage = stage_id.clone();
         }
     }
-    let player_season = state.get(&["activity", PLAYER_ACTIVITY_ROOT, config.activity_id.as_str()]);
+    let player_season = state.get(&[
+        "activity",
+        PLAYER_ACTIVITY_ROOT,
+        config.activity_id.as_str(),
+    ]);
     let buff = player_season
         .as_ref()
         .and_then(|value| value.get("activatedBuff"))
@@ -240,7 +250,8 @@ fn known_activity(package: Option<&Package>, activity_id: &str) -> bool {
     let Some(package) = package else {
         return false;
     };
-    basic_info_start(package, activity_id).is_some() && season_detail(package, activity_id).is_some()
+    basic_info_start(package, activity_id).is_some()
+        && season_detail(package, activity_id).is_some()
 }
 
 fn known_stage(package: Option<&Package>, stage_id: &str) -> bool {
@@ -272,12 +283,16 @@ fn stage_milestone(package: Option<&Package>, activity_id: &str, stage_id: &str)
     else {
         return empty;
     };
-    let limit = reward
-        .table("LimitReward")
-        .and_then(|value| match (value.i64("StartTs"), value.i64("EndTs"), value.i64("RewardCnt")) {
+    let limit = reward.table("LimitReward").and_then(|value| {
+        match (
+            value.i64("StartTs"),
+            value.i64("EndTs"),
+            value.i64("RewardCnt"),
+        ) {
             (Some(start), Some(end), Some(count)) if count > 0 => Some((start, end, count)),
             _ => None,
-        });
+        }
+    });
     StageMilestone {
         complete: reward.i64("CompleteRewardCnt").unwrap_or(0),
         normal: reward.i64("NormalRewardCnt").unwrap_or(0),
@@ -296,7 +311,11 @@ fn milestone_gain(
     limit_taken: bool,
 ) -> (i64, bool) {
     let reward = stage_milestone(package, activity_id, stage_id);
-    let base = if first_clear { reward.complete } else { reward.normal };
+    let base = if first_clear {
+        reward.complete
+    } else {
+        reward.normal
+    };
     if !first_clear || limit_taken {
         return (base, false);
     }
@@ -320,7 +339,11 @@ fn read_season(state: &mut PlayerState, activity_id: &str) -> Value {
         .unwrap_or_else(season_default)
 }
 
-fn write_season(state: &mut PlayerState, activity_id: &str, node: Value) -> Result<bool, RuleError> {
+fn write_season(
+    state: &mut PlayerState,
+    activity_id: &str,
+    node: Value,
+) -> Result<bool, RuleError> {
     Ok(state.set_value(&["activity", PLAYER_ACTIVITY_ROOT, activity_id], node)?)
 }
 
@@ -411,7 +434,11 @@ pub fn stored_medal_clear(state: &mut PlayerState, stage_id: &str) -> Option<Vec
 }
 
 fn ensure_defend_entry<'a>(node: &'a mut Value, stage_id: &str) -> &'a mut Value {
-    if !node.get(DEFEND_STAGES).map(Value::is_object).unwrap_or(false) {
+    if !node
+        .get(DEFEND_STAGES)
+        .map(Value::is_object)
+        .unwrap_or(false)
+    {
         node[DEFEND_STAGES] = json!({});
     }
     let stages = node[DEFEND_STAGES]

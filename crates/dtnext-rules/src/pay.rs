@@ -19,8 +19,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::blob_source::{BlobSource, DirSource};
+use crate::calendar::civil_from_days;
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::GrantedItem;
+use crate::random::splitmix64;
 use crate::shop::ShopTables;
 use crate::shop_buy::{buy_cash_good, buy_gp_good};
 use crate::RuleError;
@@ -188,9 +190,8 @@ pub fn save_orders(path: &Path, orders: &[PayOrder]) -> Result<(), RuleError> {
     }
     let body = serde_json::to_vec(orders)
         .map_err(|err| RuleError::internal(format!("序列化支付订单失败: {err}")))?;
-    std::fs::write(path, body).map_err(|err| {
-        RuleError::internal(format!("写入支付订单失败 {}: {err}", path.display()))
-    })
+    std::fs::write(path, body)
+        .map_err(|err| RuleError::internal(format!("写入支付订单失败 {}: {err}", path.display())))
 }
 
 /// 未确认（未发货）订单 id 列表。
@@ -406,13 +407,6 @@ fn order_seed(uid: i64, now: i64) -> u64 {
     splitmix64(now as u64 ^ uid as u64 ^ counter.wrapping_mul(0x9E3779B97F4A7C15))
 }
 
-fn splitmix64(seed: u64) -> u64 {
-    let mut z = seed.wrapping_add(0x9E3779B97F4A7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-    z ^ (z >> 31)
-}
-
 fn random_digits(seed: u64, len: usize) -> String {
     let mut out = String::with_capacity(len);
     let mut state = seed;
@@ -447,23 +441,6 @@ pub fn utc_datetime14(ts: i64) -> String {
     format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}")
 }
 
-/// 1970-01-01 起的天数转 (年, 月, 日)。
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    (year, month, day)
-}
-
 /// 把响应里的 items 转成 ItemBundle JSON 数组。
 pub fn items_json(items: &[GrantedItem]) -> Value {
     Value::Array(items.iter().map(GrantedItem::to_json).collect())
@@ -485,6 +462,11 @@ pub fn order_json(order: &PayOrder) -> Value {
 }
 
 /// 记录奖励到 GrantedItem（供重放/校验使用）。
-pub fn reward_items(state: &mut PlayerState, package: Option<&Package>, now: i64, rewards: &[RewardBundle]) -> Result<Vec<GrantedItem>, RuleError> {
+pub fn reward_items(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    rewards: &[RewardBundle],
+) -> Result<Vec<GrantedItem>, RuleError> {
     grant_rewards(state, package, now, rewards)
 }

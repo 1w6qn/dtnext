@@ -24,8 +24,8 @@
 //!   忽略未知附加键，WAL 可确定性重放；battleFinish 保留凭证并置 settled=1，重复提交
 //!   同一 battleId 返回 result 1；
 //! - 解锁链：胜利结算后按 StageTable.UnlockCondition 把「前置已满足且尚未入档」的关卡写入
-//!   默认条目并回传 unlockStages（只从本次结算关卡出发；mainStageProgress 不推进，原因见
-//!   scan_unlock_chain 注释）；
+//!   默认条目并回传 unlockStages（只从本次结算关卡出发）；主线推荐指针另按官方
+//!   StageData.SlProgress 的唯一连续后继推进，缺号、重复序号或未满足条件时保留原值；
 //! - 开放窗口：battleStart 用 `stage_table.StageValidInfo` 拒绝「窗口整段仍在未来」的关卡
 //!   （未上线的活动关 / 新章节 / 突袭关）；有意**不**校验窗口结束，已结束的活动仍可游玩
 //!   （私服定位，见 stage_not_open_yet 注释）；
@@ -49,7 +49,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_set, EXT};
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::item::grant_ap;
 use crate::{GrantedItem, RuleError};
 
@@ -227,6 +227,9 @@ pub struct StandardBattleFinishOutcome {
     pub favor_gain: i64,
     pub kills: i64,
     pub campaign_gained: i64,
+    pub campaign_fee_before: i64,
+    pub campaign_fee_after: i64,
+    pub campaign_kind: Option<i64>,
     /// 失败结算上报的遭遇敌人键（dexNav 用；WAL 重放需要）。
     pub enemies: Vec<String>,
     /// 失败结算是否真的推进了关卡 state（重放时决定是否写 dexNav）。
@@ -279,6 +282,8 @@ pub struct FinishReplay<'a> {
     pub complete_state: i64,
     pub is_practice: bool,
     pub campaign: bool,
+    /// None preserves pre-audit WAL economics; Some pins the start-time campaign kind.
+    pub campaign_kind: Option<i64>,
     pub ap_fail_return: i64,
     pub exp_gain: i64,
     pub gold_gain: i64,
@@ -310,13 +315,6 @@ pub struct FinishReplay<'a> {
 // ---------------------------------------------------------------------------
 // 存档小工具（dungeon 分区整对象读改写，与 campaign/tower 同口径）
 // ---------------------------------------------------------------------------
-
-fn enum_type(package: &Package, ty: i64) -> String {
-    package
-        .enum_name(ITEM_TYPE_ENUM, ty)
-        .unwrap_or("MATERIAL")
-        .to_string()
-}
 
 /// OccurPercent 档位 → 命中百分比。
 ///
@@ -569,7 +567,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
                 if item_id.is_empty() {
                     continue;
                 }
-                let item_type = enum_type(package, entry.i64("Type").unwrap_or(0));
+                let item_type = item_type_name(package, entry.i64("Type").unwrap_or(0));
                 if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
                     first_rewards.push(RewardBundle::new(item_id, 1, item_type));
                     continue;
@@ -636,6 +634,20 @@ fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
         Some(_) => None,
         None => (complete_state > 0).then_some(complete_state),
     }
+}
+
+/// 剧情结算与战斗开局共用前置条件，避免剧情入口绕过同一条解锁链。
+pub(crate) fn stage_conditions_satisfied(
+    state: &mut PlayerState,
+    conditions: &[(String, i64)],
+) -> bool {
+    conditions.iter().all(|(stage_id, need)| {
+        *need <= 0
+            || state
+                .get_i64(&[DUNGEON, "stages", stage_id, "state"])
+                .unwrap_or(0)
+                >= *need
+    })
 }
 
 /// 关卡开局条件（stage_table.StageStartConds 的一条）。
@@ -789,6 +801,10 @@ struct UnlockIndex {
     conditions: Vec<Vec<(String, i64)>>,
     /// 前置关卡 id → 依赖它的关卡下标（表序）。
     dependents: HashMap<String, Vec<usize>>,
+    /// 仅官方给定正 SlProgress 的关卡参与主线排序；零值不推测为某个普通难度节点。
+    progress_by_stage: HashMap<String, i64>,
+    /// 同一序号可能有多条记录，必须保留歧义而不能按字典遍历顺序选一条。
+    stages_by_progress: HashMap<i64, Vec<usize>>,
 }
 
 static UNLOCK_INDEX: Mutex<Option<(usize, Arc<UnlockIndex>)>> = Mutex::new(None);
@@ -815,13 +831,17 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
         ids: Vec::new(),
         conditions: Vec::new(),
         dependents: HashMap::new(),
+        progress_by_stage: HashMap::new(),
+        stages_by_progress: HashMap::new(),
     };
     let Some(keys) = package.keys(STAGE_TABLE, STAGES_CONTAINER) else {
         return index;
     };
     for key in keys {
         let mut conditions = Vec::new();
+        let mut progress = 0;
         if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &key) {
+            progress = record.i64("SlProgress").unwrap_or(0);
             if let Some(list) = record.list("UnlockCondition") {
                 for position in 0..list.len() {
                     let Some(entry) = list.table(position) else {
@@ -844,6 +864,14 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
             }
         }
         let position = index.ids.len();
+        if progress > 0 {
+            index.progress_by_stage.insert(key.clone(), progress);
+            index
+                .stages_by_progress
+                .entry(progress)
+                .or_default()
+                .push(position);
+        }
         for (prerequisite, _) in &conditions {
             index
                 .dependents
@@ -857,6 +885,61 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
     index
 }
 
+/// 在真实通关状态写入后推进主线推荐指针；与关卡补建分开，避免「下关已存在」或
+/// 「本关没有 UnlockCondition 反向边」阻断指针推进。训练/剧情也按正 SlProgress 参与。
+///
+/// 只采用官方连续序号 r+1 的唯一候选：缺号不跨越、重复不猜选；未知旧指针与更靠后的
+/// 已有指针原样保留。候选还必须满足前置和开放窗口，零序号难度分支不映射到普通关。
+pub(crate) fn advance_main_stage_progress(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage_id: &str,
+) -> Result<bool, RuleError> {
+    if state
+        .get_i64(&[DUNGEON, "stages", stage_id, "state"])
+        .unwrap_or(0)
+        < 2
+    {
+        return Ok(false);
+    }
+    let index = unlock_index(package);
+    let Some(&progress) = index.progress_by_stage.get(stage_id) else {
+        return Ok(false);
+    };
+    let current = match state.get(&["status", "mainStageProgress"]) {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(current)) => current,
+        _ => return Ok(false),
+    };
+    if !current.is_empty() {
+        match index.progress_by_stage.get(&current) {
+            Some(&known) if known <= progress => {}
+            _ => return Ok(false),
+        }
+    }
+    let Some(next_progress) = progress.checked_add(1) else {
+        return Ok(false);
+    };
+    let Some(candidates) = index.stages_by_progress.get(&next_progress) else {
+        return Ok(false);
+    };
+    if candidates.len() != 1 {
+        return Ok(false);
+    }
+    let position = candidates[0];
+    let next_stage = &index.ids[position];
+    if !stage_conditions_satisfied(state, &index.conditions[position])
+        || stage_not_open_yet(package, next_stage, now)
+    {
+        return Ok(false);
+    }
+    Ok(state.set_value(
+        &["status", "mainStageProgress"],
+        Value::String(next_stage.clone()),
+    )?)
+}
+
 /// 解锁链扫描（参考实现 scanUnlockChain 的 battle 模式）：把「前置条件已满足且尚未入档」
 /// 的关卡按表序写入默认状态，返回本次新解锁的关卡 id。
 ///
@@ -866,8 +949,8 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
 ///   播种这些关卡，本仓没有活动播种点，故不在这里补；
 /// - 条件判定用「存档命中 OR 锚点命中」（参考实现是两项**相加**：同一条件双计会让
 ///   passCondition 超过条件数而永不解锁，属其遗留 bug）；
-/// - `mainStageProgress` 不推进：内容包里 `StageData.StageType` 全为 null（main_* 关
-///   亦然），无法区分 MAIN/SUB，参考实现该分支在本仓数据上恒不触发；
+/// - `mainStageProgress` 由独立的 advance_main_stage_progress 按官方 SlProgress 推进，
+///   不能把任意解锁分支或表的字典顺序当作下一主线关卡；
 /// - 新条目 `noCostCnt` 恒 0：真实官服存档里「已解锁未打过」的 276 关中 271 关 noCostCnt=0
 ///   （其余 5 关是个别活动的特例，无成文规则），DoctoratePy/LocalArknights 的 unlockStage
 ///   同样写 0；参考实现 DoctorateTs 的 `noCostByMarker` 给普通关写 1 会凭空多出一次免理智。
@@ -885,10 +968,7 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
-        if state
-            .get(&[DUNGEON, "stages", stage_id.as_str()])
-            .is_some()
-        {
+        if state.get(&[DUNGEON, "stages", stage_id.as_str()]).is_some() {
             continue;
         }
         let conditions = &index.conditions[position];
@@ -954,7 +1034,7 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
                 let bundle = RewardBundle::new(
                     entry.str("Id").unwrap_or(""),
                     entry.i64("Count").unwrap_or(0),
-                    enum_type(package, entry.i64("Type").unwrap_or(0)),
+                    item_type_name(package, entry.i64("Type").unwrap_or(0)),
                 );
                 if !bundle.id.is_empty() && bundle.count > 0 {
                     rewards.push(bundle);
@@ -1042,7 +1122,10 @@ fn write_paradox_addon(
     ];
     let prev = state.get(&path);
     let prev = prev.as_ref().and_then(Value::as_object);
-    let prev_i64 = |field: &str| prev.and_then(|object| object.get(field)).and_then(Value::as_i64);
+    let prev_i64 = |field: &str| {
+        prev.and_then(|object| object.get(field))
+            .and_then(Value::as_i64)
+    };
     let fts = prev_i64("fts").unwrap_or(now);
     let start_times = prev_i64("startTimes").unwrap_or(0) + 1;
     let complete_times = prev_i64("completeTimes").unwrap_or(0) + 1;
@@ -1065,8 +1148,12 @@ fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
         return (Vec::new(), Vec::new());
     };
     let ints = |list: Option<dtnext_data::List<'_>>| -> Vec<i64> {
-        list.map(|list| (0..list.len()).filter_map(|index| list.i64(index)).collect())
-            .unwrap_or_default()
+        list.map(|list| {
+            (0..list.len())
+                .filter_map(|index| list.i64(index))
+                .collect()
+        })
+        .unwrap_or_default()
     };
     (
         ints(root.list(PLAYER_EXP_MAP)),
@@ -1075,7 +1162,7 @@ fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
 }
 
 /// 玩家经验入账（含升级与升级补满理智；对齐 kernel/inventory.ts 的 EXP_PLAYER 分支）。
-fn grant_player_exp(
+pub(crate) fn grant_player_exp(
     state: &mut PlayerState,
     package: Option<&Package>,
     amount: i64,
@@ -1161,10 +1248,7 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
         }
     } else if writes.ap_charged > 0 {
         let current = state.get_i64(&["status", "ap"]).unwrap_or(0).max(0);
-        state.set_i64(
-            &["status", "ap"],
-            (current - writes.ap_charged).max(0),
-        )?;
+        state.set_i64(&["status", "ap"], (current - writes.ap_charged).max(0))?;
     }
     Ok(())
 }
@@ -1193,6 +1277,71 @@ pub fn minimal_battle_start(battle_id: &str) -> StandardBattleStartOutcome {
 pub struct MiniBattleStart {
     pub outcome: StandardBattleStartOutcome,
     pub wrote: bool,
+}
+
+/// 悖论入口只接受请求干员对应的手册关卡，不能退化为普通关卡或无凭证成功响应。
+pub fn paradox_battle_start(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    char_id: &str,
+    stage_id: Option<&str>,
+    squad: &Value,
+    battle_id: &str,
+) -> Result<MiniBattleStart, RuleError> {
+    let rejected = || MiniBattleStart {
+        outcome: StandardBattleStartOutcome {
+            result: 1,
+            ..Default::default()
+        },
+        wrote: false,
+    };
+    let Some(package) = package else {
+        return Ok(rejected());
+    };
+    let stage_id = stage_id.unwrap_or("");
+    let Some(meta) = paradox_meta(package, stage_id) else {
+        return Ok(rejected());
+    };
+    if meta.char_id != char_id {
+        return Ok(rejected());
+    }
+    let outcome = battle_start_checked(
+        state,
+        Some(package),
+        now,
+        stage_id,
+        true,
+        &BattleStartOptions::default(),
+        squad,
+        battle_id,
+    )?;
+    Ok(MiniBattleStart {
+        wrote: outcome.result == 0,
+        outcome,
+    })
+}
+
+/// 悖论结算不能消费普通关卡的开战凭证。
+pub fn paradox_battle_finish(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    data: &str,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
+    let stage = ext_get(state, &["battle", PENDING_BATTLE]).and_then(|p| {
+        p.get("stageId").and_then(Value::as_str).map(str::to_owned)
+    });
+    if !stage
+        .as_deref()
+        .is_some_and(|id| package.and_then(|p| paradox_meta(p, id)).is_some())
+    {
+        return Ok(StandardBattleFinishOutcome {
+            result: 1,
+            ..Default::default()
+        });
+    }
+    battle_finish(state, package, now, data)
 }
 
 /// 活动小游戏开战：关卡在 StageTable 中命中才走标准内核，否则回最小开战响应。
@@ -1233,7 +1382,7 @@ pub fn mini_battle_start(
     })
 }
 
-/// /campaignV2/battleStart：校验关卡 / 演习券 / 理智后落战斗凭证。
+/// 标准关卡入口；剿灭必须通过专用入口保存当期开战规则。
 pub fn battle_start(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1249,6 +1398,9 @@ pub fn battle_start(
     };
     if let Some(package) = package {
         if let Some(stage) = resolve_stage(package, stage_id.trim()) {
+            if stage.is_campaign() {
+                return Ok(rejected());
+            }
             if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id) {
                 // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
                 if record.bool("IsStoryOnly") == Some(true)
@@ -1268,6 +1420,35 @@ pub fn battle_start(
     battle_start_checked(
         state, package, now, stage_id, false, options, squad, battle_id,
     )
+}
+
+/// 剿灭入口按内容包开放窗口校验，并将关卡类别固定到凭证，避免跨轮换结算换档。
+#[allow(clippy::too_many_arguments)]
+pub fn campaign_battle_start(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    stage_id: &str,
+    options: &BattleStartOptions<'_>,
+    squad: &Value,
+    battle_id: &str,
+) -> Result<StandardBattleStartOutcome, RuleError> {
+    let rejected = || StandardBattleStartOutcome { result: 1, ..Default::default() };
+    let Some(package) = package else { return Ok(rejected()); };
+    let mut draft = state.fork();
+    crate::campaign::refresh(&mut draft, package, now)?;
+    let kind = match crate::campaign::validate_campaign_stage(&mut draft, package, now, stage_id) {
+        Ok(kind) => kind,
+        Err(_) => return Ok(rejected()),
+    };
+    let outcome = battle_start_checked(
+        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id,
+    )?;
+    if outcome.result == 0 {
+        ext_set(&mut draft, &["battle", PENDING_BATTLE, "campaignKind"], json!(kind.as_i64()))?;
+        *state = draft;
+    }
+    Ok(outcome)
 }
 
 /// battleStart 内核：`addon_stage` 标记本次开战是否经干员密录（悖论模拟）入口。
@@ -1319,16 +1500,8 @@ fn battle_start_checked(
         return Ok(rejected);
     }
     // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
-    for (condition_stage, need) in &stage.unlock_conditions {
-        if *need <= 0 {
-            continue;
-        }
-        let current = state
-            .get_i64(&[DUNGEON, "stages", condition_stage.as_str(), "state"])
-            .unwrap_or(0);
-        if current < *need {
-            return Ok(rejected);
-        }
+    if !stage_conditions_satisfied(state, &stage.unlock_conditions) {
+        return Ok(rejected);
     }
     // 开局条件（stageStartConds）：如 8-16 / 14-19 要求编队带「精英二阿米娅」。
     // isNotPass=true 表示只在关卡未通关时校验（见 StageStartCond 注释）。
@@ -1350,9 +1523,7 @@ fn battle_start_checked(
     }
     let practice_cost = stage.practice_ticket_cost.max(0);
     if use_practice_ticket && practice_cost > 0 {
-        let held = state
-            .get_i64(&["status", "practiceTicket"])
-            .unwrap_or(0);
+        let held = state.get_i64(&["status", "practiceTicket"]).unwrap_or(0);
         if held < practice_cost {
             return Ok(rejected);
         }
@@ -1363,8 +1534,7 @@ fn battle_start_checked(
     };
     // 理智保护期（apProtectZoneInfo）：新主线开放首两周等窗口内开战不扣理智。
     let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now);
-    let ap_protected =
-        no_cost || in_ap_protect_period || stage.ap_cost == 0 || use_practice_ticket;
+    let ap_protected = no_cost || in_ap_protect_period || stage.ap_cost == 0 || use_practice_ticket;
     let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
     if !ap_protected {
         let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
@@ -1465,7 +1635,11 @@ pub fn battle_start_replay(
 // ---------------------------------------------------------------------------
 
 /// 失败结算把本关敌人写进 `dexNav.enemy.stage[stageId]`（参考实现失败分支）。
-fn write_dex_enemy(state: &mut PlayerState, stage_id: &str, enemies: Vec<Value>) -> Result<(), RuleError> {
+fn write_dex_enemy(
+    state: &mut PlayerState,
+    stage_id: &str,
+    enemies: Vec<Value>,
+) -> Result<(), RuleError> {
     let mut dex = match state.get(&["dexNav"]) {
         Some(value) if value.is_object() => value,
         _ => json!({}),
@@ -1501,12 +1675,17 @@ fn report_fields(report: &Value) -> (String, i64, i64) {
         .get("completeState")
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    // checkKilledCnt 是校验标志（真实战报中击杀 41 时仍为 1），不是击杀数量。
     let kills = report
-        .get("battleData")
-        .and_then(|value| value.get("stats"))
-        .and_then(|value| value.get("checkKilledCnt"))
+        .get("killCnt")
         .and_then(Value::as_i64)
-        .or_else(|| report.get("killCnt").and_then(Value::as_i64))
+        .or_else(|| {
+            report
+                .get("battleData")
+                .and_then(|value| value.get("stats"))
+                .and_then(|value| value.get("killedEnemiesCnt"))
+                .and_then(Value::as_i64)
+        })
         .unwrap_or(0)
         .max(0);
     (battle_id, complete_state, kills)
@@ -1514,15 +1693,17 @@ fn report_fields(report: &Value) -> (String, i64, i64) {
 
 /// 从解密后的战报里取三路战斗统计（enemyStats 数组 / extraBattleInfo 对象 / totalHeal）。
 fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
-    let stats = report.get("battleData").and_then(|value| value.get("stats"));
+    let stats = report
+        .get("battleData")
+        .and_then(|value| value.get("stats"));
     let enemy_stats = stats
         .and_then(|value| value.get("enemyStats"))
         .cloned()
-        .unwrap_or_else(|| Value::Array(Vec::new()));
+        .unwrap_or(Value::Null);
     let extra_info = stats
         .and_then(|value| value.get("extraBattleInfo"))
         .cloned()
-        .unwrap_or_else(|| json!({}));
+        .unwrap_or(Value::Null);
     // totalHeal：活动累计治疗量勋章（ActivityBattleHeal）用；缺字段按 0 计。
     let total_heal = stats
         .and_then(|value| value.get("totalHeal"))
@@ -1539,7 +1720,30 @@ pub fn battle_finish(
     now: i64,
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    let empty = StandardBattleFinishOutcome::default();
+    battle_finish_checked(state, package, now, data, false)
+}
+
+/// 只允许剿灭凭证从剿灭结算，拒绝请求在副本中验证，不消费凭证或留下部分变更。
+pub fn campaign_battle_finish(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    data: &str,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
+    let mut draft = state.fork();
+    let outcome = battle_finish_checked(&mut draft, package, now, data, true)?;
+    if outcome.applied { *state = draft; }
+    Ok(outcome)
+}
+
+fn battle_finish_checked(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    data: &str,
+    campaign_entry: bool,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
+    let empty = StandardBattleFinishOutcome { result: 1, ..Default::default() };
     let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
         return Ok(empty);
     };
@@ -1575,6 +1779,20 @@ pub fn battle_finish(
     let Some(stage) = resolve_stage(package, &stage_id) else {
         return Ok(empty);
     };
+    if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
+        return Ok(empty);
+    }
+    let campaign_kind = pending.get("campaignKind").and_then(Value::as_i64);
+    let campaign_gain = if campaign_entry {
+        let kind = campaign_kind
+            .and_then(crate::campaign::CampaignStageKind::from_i64)
+            .or_else(|| crate::campaign::validate_campaign_stage(state, package, now, &stage_id).ok());
+        let Some(kind) = kind else { return Ok(empty); };
+        let gain = crate::campaign::campaign_gain(package, &stage_id, kind, kills)?;
+        let invalid_kills = report.get("killCnt").is_some_and(|v| v.as_i64().is_none_or(|n| n < 0));
+        if invalid_kills || kills > crate::campaign::campaign_max_kills(package, &stage_id)? { return Ok(empty); }
+        Some((kind, gain))
+    } else { None };
     let is_practice = pending
         .get("isPractice")
         .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
@@ -1587,7 +1805,9 @@ pub fn battle_finish(
     let squad = pending.get("squad").cloned().unwrap_or(json!({}));
     let assist_friend = pending
         .get("assistFriend")
-        .map(|value| !value.is_null() && value.as_str().map(|text| !text.is_empty()).unwrap_or(true))
+        .map(|value| {
+            !value.is_null() && value.as_str().map(|text| !text.is_empty()).unwrap_or(true)
+        })
         .unwrap_or(false);
     let is_replay = pending
         .get("isReplay")
@@ -1608,6 +1828,7 @@ pub fn battle_finish(
         complete_state,
         is_practice,
         campaign: stage.is_campaign(),
+        campaign_kind: campaign_gain.as_ref().map(|(kind, _)| kind.as_i64()),
         kills,
         squad: squad.clone(),
         assist_friend,
@@ -1648,7 +1869,7 @@ pub fn battle_finish(
         return Ok(outcome);
     }
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
-    if complete_state == FAIL_STATE {
+    if complete_state == FAIL_STATE && !campaign_entry {
         let mut refund = stage.ap_fail_return;
         let mut enemy_keys: Vec<Value> = report
             .get("battleData")
@@ -1715,6 +1936,14 @@ pub fn battle_finish(
     outcome.gold_scale = gold_scale;
     outcome.exp_gain = (stage.exp_gain as f64 * exp_scale).floor() as i64;
     outcome.gold_gain = (stage.gold_gain as f64 * gold_scale).floor() as i64;
+    if let Some((_, gain)) = &campaign_gain {
+        outcome.exp_scale = 1.0;
+        outcome.gold_scale = 1.0;
+        outcome.exp_gain = gain.exp_gain;
+        outcome.gold_gain = gain.gold_gain;
+        outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
+        if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
+    }
     {
         let mut entry = read_stage_entry(state, &stage.stage_id);
         let state_before = get_i64_in(&entry, "state");
@@ -1738,6 +1967,7 @@ pub fn battle_finish(
     }
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
+        advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, victory_state)?;
     }
     outcome.changed = true;
@@ -1757,7 +1987,7 @@ pub fn battle_finish(
     // 普通/特殊/额外掉落：按 DisplayDetailRewards 的 DropType 2/3/4 掷点后发放。
     // 实际入账结果由 shard 写进 WAL，重放按 payload 发放（不再重掷，崩溃重放不重复）。
     let (drop_bundles, unusual_bundles, additional_bundles, furniture_bundles) =
-        roll_stage_drops(&stage, &battle_id);
+        if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
     if !drop_bundles.is_empty() {
         outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
         crate::grant::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
@@ -1777,22 +2007,21 @@ pub fn battle_finish(
         2 => stage.pass_favor.max(0),
         _ => 0,
     };
+    if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
     let favor_targets = squad_inst_ids(&squad);
     if outcome.favor_gain > 0 {
         for inst in &favor_targets {
             state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
         }
     }
-    // 任务事件：获得信赖（GainIntimacy），按出战人数 × 每点信赖累计。
-    crate::mission::on_gain_intimacy(
-        state,
-        package,
-        outcome.favor_gain.saturating_mul(favor_targets.len() as i64),
-    )?;
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
-    if stage.is_campaign() && complete_state >= 2 {
-        let gained = crate::campaign::accrue_kills(state, package, now, &stage.stage_id, kills)?;
+    if let Some((kind, _)) = campaign_gain {
+        outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
+        let gained = crate::campaign::accrue_campaign_result(
+            state, package, now, &stage.stage_id, kind, kills, !assist_friend && !auto_replay_cancelled,
+        )?;
         outcome.campaign_gained = gained;
+        outcome.campaign_fee_after = outcome.campaign_fee_before + gained;
         if gained > 0 {
             grant_rewards(
                 state,
@@ -1939,6 +2168,7 @@ pub fn battle_finish_replay(
     }
     if let Some(package) = package {
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
+            advance_main_stage_progress(state, package, now, replay.stage_id)?;
             scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
         }
     }
@@ -1973,13 +2203,6 @@ pub fn battle_finish_replay(
             state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
         }
     }
-    if let Some(package) = package {
-        crate::mission::on_gain_intimacy(
-            state,
-            package,
-            replay.favor_gain.saturating_mul(replay_favor_targets.len() as i64),
-        )?;
-    }
     if let Some(addon) = replay.addon {
         state.set_value(
             &[
@@ -2011,10 +2234,16 @@ pub fn battle_finish_replay(
             )?;
         }
     }
-    if replay.campaign && replay.complete_state >= 2 {
+    if replay.campaign && (replay.campaign_kind.is_some() || replay.complete_state >= 2) {
         if let Some(package) = package {
-            let gained =
-                crate::campaign::accrue_kills(state, package, now, replay.stage_id, replay.kills)?;
+            let gained = if let Some(kind) = replay.campaign_kind.and_then(crate::campaign::CampaignStageKind::from_i64) {
+                crate::campaign::accrue_campaign_result(
+                    state, package, now, replay.stage_id, kind, replay.kills,
+                    !replay.assist_friend && !replay.auto_replay_cancelled,
+                )?
+            } else {
+                crate::campaign::legacy::accrue_kills(state, package, now, replay.stage_id, replay.kills)?
+            };
             if gained > 0 {
                 grant_rewards(
                     state,

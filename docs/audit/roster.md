@@ -1,4 +1,4 @@
-# 已实现路由清单（329 条，按家族分组；全部已审计）
+# 已实现路由清单（333 条，按家族分组；全部已审计）
 
 来源：contracts/endpoints.json 中 state=implemented 的条目。
 
@@ -105,32 +105,32 @@
 - /shop/getVoucherSkinGoodList
 - /shop/useVoucherSkin
 
-## charBuild (24)
+## charBuild (24) — [x] 已完成逐域复核（2026-11-16，见 [报告](charBuild-2026-11-16.md)）
 
-- /charBuild/addonStage/battleFinish
-- /charBuild/addonStage/battleStart
-- /charBuild/addonStory/unlock
-- /charBuild/batchSetCharVoiceLan
-- /charBuild/boostPotential
-- /charBuild/changeCharSkin
-- /charBuild/changeCharTemplate
-- /charBuild/changeSkinSpState
-- /charBuild/completeUpgradeSpecialization
-- /charBuild/evolveChar
-- /charBuild/evolveCharUseItem
-- /charBuild/getSpCharMissionReward
-- /charBuild/lockChar
-- /charBuild/sellChar
-- /charBuild/setCharVoiceLan
-- /charBuild/setDefaultSkill
-- /charBuild/setEquipment
-- /charBuild/unlockEquipment
-- /charBuild/upgradeChar
-- /charBuild/upgradeCharLevelMaxUseItem
-- /charBuild/upgradeEquipment
-- /charBuild/upgradeSkill
-- /charBuild/upgradeSpecialization
-- /charBuild/upgradeSpecializedSkillUseItem
+- [x] /charBuild/addonStage/battleFinish
+- [x] /charBuild/addonStage/battleStart
+- [x] /charBuild/addonStory/unlock
+- [x] /charBuild/batchSetCharVoiceLan
+- [x] /charBuild/boostPotential
+- [x] /charBuild/changeCharSkin
+- [x] /charBuild/changeCharTemplate
+- [x] /charBuild/changeSkinSpState
+- [x] /charBuild/completeUpgradeSpecialization
+- [x] /charBuild/evolveChar
+- [x] /charBuild/evolveCharUseItem
+- [x] /charBuild/getSpCharMissionReward
+- [x] /charBuild/lockChar
+- [x] /charBuild/sellChar
+- [x] /charBuild/setCharVoiceLan
+- [x] /charBuild/setDefaultSkill
+- [x] /charBuild/setEquipment
+- [x] /charBuild/unlockEquipment
+- [x] /charBuild/upgradeChar
+- [x] /charBuild/upgradeCharLevelMaxUseItem
+- [x] /charBuild/upgradeEquipment
+- [x] /charBuild/upgradeSkill
+- [x] /charBuild/upgradeSpecialization
+- [x] /charBuild/upgradeSpecializedSkillUseItem
 
 ## user (23)
 
@@ -289,29 +289,29 @@
 - /pay/createOrderAppstore
 - /pay/getUnconfirmedOrderIdList
 
-## mail (5)
+## mail (5) — [x] 已完成逐域复核（2026-11-16，见 [报告](mail-2026-11-16.md)）
 
-- /mail/getMetaInfoList
-- /mail/listMailBox
-- /mail/receiveAllMail
-- /mail/receiveMail
-- /mail/removeAllReceivedMail
+- [x] /mail/getMetaInfoList
+- [x] /mail/listMailBox
+- [x] /mail/receiveAllMail
+- [x] /mail/receiveMail
+- [x] /mail/removeAllReceivedMail
 
-## storyreview (5) — 已审：2 OK / 3 WEAK（见 [storyreview.md](storyreview.md)）
+## storyreview (5) — [x] 已完成逐域复核（2026-11-16，见 [报告](setting-survey-story-2026-11-16.md)）
 
-- /storyreview/markStoryAcceKnown
-- /storyreview/readStory
-- /storyreview/rewardGroup
-- /storyreview/trailReward
-- /storyreview/unlockStoryByCoin
+- [x] /storyreview/markStoryAcceKnown
+- [x] /storyreview/readStory
+- [x] /storyreview/rewardGroup
+- [x] /storyreview/trailReward
+- [x] /storyreview/unlockStoryByCoin
 
-## campaignV2 (5)
+## campaignV2 (5) — 已完成（2026-11-16，见 [检查与实机验证报告](campaignV2-2026-11-16.md)）
 
-- /campaignV2/battleFinish
-- /campaignV2/battleStart
-- /campaignV2/battleSweep
-- /campaignV2/getBreakReward
-- /campaignV2/getExMissionReward
+- [x] /campaignV2/battleFinish
+- [x] /campaignV2/battleStart
+- [x] /campaignV2/battleSweep
+- [x] /campaignV2/getBreakReward
+- [x] /campaignV2/getExMissionReward
 
 ## account (4)
 
@@ -320,19 +320,19 @@
 - /account/syncPushMessage
 - /account/syncStatus
 
-## charRotation (4)
+## charRotation (4) — 已完成（2026-11-16，见 [实机验证报告](charRotation-2026-11-16.md)）
 
-- /charRotation/createPreset
-- /charRotation/deletePreset
-- /charRotation/setCurrent
-- /charRotation/updatePreset
+- [x] /charRotation/createPreset
+- [x] /charRotation/deletePreset
+- [x] /charRotation/setCurrent
+- [x] /charRotation/updatePreset
 
-## reslock (4) — 已审：2 OK / 2 WEAK（见 [misc.md](misc.md)）
+## reslock (4) — [x] 已完成逐域复核（2026-11-16，见 [报告](reslock-retro-2026-11-16.md)）
 
-- /reslock/lockConsumable
-- /reslock/lockInventory
-- /reslock/unlockConsumable
-- /reslock/unlockInventory
+- [x] /reslock/lockConsumable
+- [x] /reslock/lockInventory
+- [x] /reslock/unlockConsumable
+- [x] /reslock/unlockInventory
 
 ## invite (4)
 
@@ -341,13 +341,13 @@
 - /invite/sendInvite
 - /invite/switchInviteAccept
 
-## retro (3) — 已审：1 OK / 2 WEAK（见 [gapaudit.md](gapaudit.md)）
+## retro (3) — [x] 已完成逐域复核；播种／周补充及 pass 奖励仍有缺口（2026-11-16，见 [报告](reslock-retro-2026-11-16.md)）
 
-- /retro/getRetroPassReward
-- /retro/getRetroTrailReward
-- /retro/unlockRetroBlock
+- [x] /retro/getRetroPassReward（奖励数据源仍缺失，保留兼容空响应）
+- [x] /retro/getRetroTrailReward
+- [x] /retro/unlockRetroBlock
 
-## rlv2 (19) — 已审：3 OK / 16 WEAK（见 [rlv2.md](rlv2.md)）
+## rlv2 (23) — 已审：3 OK / 20 WEAK（见 [rlv2.md](rlv2.md)）
 
 - /rlv2/createGame
 - /rlv2/chooseInitialRelic
@@ -366,8 +366,12 @@
 - /rlv2/closeRecruitTicket
 - /rlv2/diceChoice
 - /rlv2/gameSettle
-- /rlv2/buyGoods
-- /rlv2/leaveShop
+- /rlv2/shopBattleStart
+- /rlv2/readEndingChange
+- /rlv2/setPinned
+- /rlv2/chooseInitialExploreTool
+- /rlv2/confirmZoneReward
+- /rlv2/rerollNode
 
 ## recalRune (3)
 
@@ -385,10 +389,10 @@
 - /medal/rewardMedal
 - /medal/setCustomData
 
-## businessCard (2)
+## businessCard (2) — 已完成（2026-11-16，见 [实机验证报告](businessCard-2026-11-16.md)）
 
-- /businessCard/editNameCard
-- /businessCard/getOtherPlayerNameCard
+- [x] /businessCard/editNameCard
+- [x] /businessCard/getOtherPlayerNameCard
 
 ## admin (2) — 已审：0 OK / 2 WEAK（见 [misc.md](misc.md)）
 
@@ -414,37 +418,37 @@
 
 - /auth/general/v1/server_time
 
-## general (1)
+## general (1) — 已完成（2026-11-16，见 [实机验证报告](general-2026-11-16.md)）
 
-- /general/v1/server_time
+- [x] /general/v1/server_time
 
-## char (1) — 已审：1 OK（见 [gapaudit.md](gapaudit.md)）
+## char (1) — [x] 已完成逐域复核（2026-11-16，见 [报告](char-2026-11-16.md)）
 
-- /char/changeMarkStar
+- [x] /char/changeMarkStar
 
-## homeTheme (1)
+## homeTheme (1) — 已完成（2026-11-16，见 [实机验证报告](homeTheme-2026-11-16.md)）
 
-- /homeTheme/change
+- [x] /homeTheme/change
 
-## background (1)
+## background (1) — 已完成（2026-11-16，见 [实机验证报告](background-2026-11-16.md)）
 
-- /background/setBackground
+- [x] /background/setBackground
 
-## setting (1)
+## setting (1) — [x] 已完成逐域复核（2026-11-16，见 [报告](setting-survey-story-2026-11-16.md)）
 
-- /setting/perf/setLowPower
+- [x] /setting/perf/setLowPower
 
-## npcAudio (1)
+## npcAudio (1) — 已完成（2026-11-16，见 [实机验证报告](npcAudio-2026-11-16.md)）
 
-- /npcAudio/changeLan
+- [x] /npcAudio/changeLan
 
-## story (1)
+## story (1) — [x] 已完成逐域复核（2026-11-16，见 [报告](setting-survey-story-2026-11-16.md)）
 
-- /story/finishStory
+- [x] /story/finishStory
 
-## mailCollection (1)
+## mailCollection (1) — [x] 已完成逐域复核（2026-11-16，见 [报告](mailCollection-2026-11-16.md)）
 
-- /mailCollection/getList
+- [x] /mailCollection/getList
 
 ## templateTrap (1) — 已审：1 OK（见 [misc.md](misc.md)）
 
@@ -454,9 +458,9 @@
 
 - /performanceStory/startStory
 
-## survey (1) — 已审：0 OK / 1 WEAK（见 [misc.md](misc.md)）
+## survey (1) — [x] 已完成入口复核；外部问卷服务未配置（2026-11-16，见 [报告](setting-survey-story-2026-11-16.md)）
 
-- /survey/startSurvey
+- [x] /survey/startSurvey（无可用 URL 时明确拒绝，不代表问卷服务已实现）
 
 ## vecBreakV2 (1)
 

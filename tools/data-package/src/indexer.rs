@@ -38,7 +38,9 @@ pub struct Schema {
 pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
     // 目录遍历顺序不稳定：先排序，保证同一 schema 目录每次产出同样的合并结果。
     let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in std::fs::read_dir(dir).with_context(|| format!("read schema dir {}", dir.display()))? {
+    for entry in
+        std::fs::read_dir(dir).with_context(|| format!("read schema dir {}", dir.display()))?
+    {
         let path = entry?.path();
         if path.extension().and_then(|e| e.to_str()) == Some("json") {
             paths.push(path);
@@ -97,7 +99,14 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
                 }
             }
         }
-        out.insert(name, Schema { root, tables, enums });
+        out.insert(
+            name,
+            Schema {
+                root,
+                tables,
+                enums,
+            },
+        );
     }
     Ok(out)
 }
@@ -106,7 +115,10 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
 ///
 /// 同一个类出现在多份 schema 里时按文件名排序取第一个（实测只有 3 个 sandbox 相关
 /// 类有差异，且 sandbox_table 走 AES-JSON 分支，不进 FBO 索引）。
-pub fn write_schema_json(schemas: &HashMap<String, Schema>, out_path: &Path) -> Result<(usize, usize)> {
+pub fn write_schema_json(
+    schemas: &HashMap<String, Schema>,
+    out_path: &Path,
+) -> Result<(usize, usize)> {
     let mut names: Vec<&String> = schemas.keys().collect();
     names.sort();
 
@@ -164,7 +176,12 @@ fn u32le(buf: &[u8], off: usize) -> Option<u32> {
     if off + 4 > buf.len() {
         return None;
     }
-    Some(u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]))
+    Some(u32::from_le_bytes([
+        buf[off],
+        buf[off + 1],
+        buf[off + 2],
+        buf[off + 3],
+    ]))
 }
 
 fn i32le(buf: &[u8], off: usize) -> Option<i32> {
@@ -277,7 +294,9 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
 
         for i in 0..len as usize {
             let child_pos = base + 4 * i;
-            let Some(child_rel) = u32le(fbo, child_pos) else { continue };
+            let Some(child_rel) = u32le(fbo, child_pos) else {
+                continue;
+            };
             let elem_pos = child_pos + child_rel as usize;
             if elem_pos >= fbo.len() {
                 continue;
@@ -290,8 +309,12 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                 };
                 let key_field = dict_fields.iter().find(|f| f.name == "Key");
                 let value_field = dict_fields.iter().find(|f| f.name == "Value");
-                let (Some(kf), Some(vf)) = (key_field, value_field) else { continue };
-                let Some(key_off) = field_offset(fbo, elem_pos, kf.slot) else { continue };
+                let (Some(kf), Some(vf)) = (key_field, value_field) else {
+                    continue;
+                };
+                let Some(key_off) = field_offset(fbo, elem_pos, kf.slot) else {
+                    continue;
+                };
                 let key_bytes = match kf.ty.as_str() {
                     "string" => match read_string(fbo, key_off) {
                         Some(s) => s.into_bytes(),
@@ -306,8 +329,12 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                     }
                     _ => continue,
                 };
-                let Some(value_off) = field_offset(fbo, elem_pos, vf.slot) else { continue };
-                let Some(value_rel) = u32le(fbo, value_off) else { continue };
+                let Some(value_off) = field_offset(fbo, elem_pos, vf.slot) else {
+                    continue;
+                };
+                let Some(value_rel) = u32le(fbo, value_off) else {
+                    continue;
+                };
                 let record_pos = value_off + value_rel as usize;
                 if record_pos >= fbo.len() {
                     continue;
@@ -317,8 +344,12 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
             } else {
                 // vec:clz_X：键来自记录自身字段（记录内字符串记录 id）
                 let record_type = ty;
-                let Some(fields) = schema.tables.get(record_type) else { continue };
-                let Some((key, _)) = key_from_record(fbo, elem_pos, fields) else { continue };
+                let Some(fields) = schema.tables.get(record_type) else {
+                    continue;
+                };
+                let Some((key, _)) = key_from_record(fbo, elem_pos, fields) else {
+                    continue;
+                };
                 keys.push(key.into_bytes());
                 record_offsets.push(elem_pos as u32);
             }
@@ -363,7 +394,8 @@ pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Re
     let mut pool: Vec<u8> = Vec::with_capacity(key_bytes);
     for (i, key) in container.keys.iter().enumerate() {
         let rec = container.record_offsets[i];
-        buf[record_off_start + i * 4..record_off_start + i * 4 + 4].copy_from_slice(&rec.to_le_bytes());
+        buf[record_off_start + i * 4..record_off_start + i * 4 + 4]
+            .copy_from_slice(&rec.to_le_bytes());
         let off = pool.len() as u32;
         buf[key_off_start + i * 4..key_off_start + i * 4 + 4].copy_from_slice(&off.to_le_bytes());
         pool.extend_from_slice(key);
@@ -393,7 +425,8 @@ pub fn validate_index_file(bytes: &[u8]) -> Result<(usize, u8)> {
     }
     // 记录偏移必须落在 FBO 内
     for i in 0..count {
-        let off = u32::from_le_bytes(bytes[32 + i * 4..32 + i * 4 + 4].try_into().unwrap()) as usize;
+        let off =
+            u32::from_le_bytes(bytes[32 + i * 4..32 + i * 4 + 4].try_into().unwrap()) as usize;
         if off >= fbo_bytes {
             bail!("record offset {off} out of fbo range {fbo_bytes}");
         }

@@ -32,7 +32,7 @@
 | /rlv2/createGame | RoguelikeTopicCreateGameRequest{theme,mode,modeGrade,predefinedId,activityId} | RoguelikeTopicCreateGameResponse（delta） | 10/10/1 | 已实现 | 产生开局链：GAME_INIT_RELIC、GAME_INIT_GIFT（可选）、GAME_INIT_SUPPORT（可选）、GAME_INIT_RECRUIT_SET、GAME_INIT_RECRUIT | 是 |
 | /rlv2/chooseInitialRelic | RoguelikeSelectInitialRelicRequest{select} | RoguelikeSelectInitialRelicResponse（delta） | 10/10/1 | 已实现 | 消费 GAME_INIT_RELIC | 是 |
 | /rlv2/chooseInitialRecruitSet | RoguelikeSelectInitialRecruitSetRequest{select} | RoguelikeSelectInitialRecruitSetResponse（delta） | 10/10/1 | 已实现 | 消费 GAME_INIT_RECRUIT_SET；生成 3 张初始招募券并回写 GAME_INIT_RECRUIT.tickets（本仓 rlv2.rs:469-522） | 是 |
-| /rlv2/chooseInitialExploreTool | RoguelikeSelectInitialExploreToolRequest{select} | RoguelikeSelectInitialExploreToolResponse（delta） | 0/0/0 | 未实现 | 消费 GAME_INIT_EXPLORE_TOOL（深入调查类主题开局才有） | 条件 |
+| /rlv2/chooseInitialExploreTool | RoguelikeSelectInitialExploreToolRequest{select} | RoguelikeSelectInitialExploreToolResponse（delta） | 0/0/0 | 已实现（WEAK） | 消费 GAME_INIT_EXPLORE_TOOL，写入 inventory.exploreTool | 条件 |
 | /rlv2/activeRecruitTicket | RoguelikeActivateTicketRequest{id} | RoguelikeActivateTicketResponse（delta） | 28/28/1 | 已实现（WEAK） | 初始招募第一步：ticket.state=1、list=可选干员，并（参考实现）插入 RECRUIT pending | 是（P0-1） |
 | /rlv2/getTicketAssistList | RoguelikeGetTicketAssistListRequest{ticketIndex,profession} | RoguelikeGetTicketAssistListResponse（delta） | 14/14/0 | 未实现 | UI：助战干员列表（无 pending） | 否（可选） |
 | /rlv2/recruitAssistChar | RoguelikeRecruitAssistCharRequest{ticketIndex,profession,assistUid,assistCharId} | RoguelikeRecruitAssistCharResponse（delta+chars） | 6/6/0 | 未实现 | UI：选助战并写入 ticket | 否（可选） |
@@ -56,7 +56,7 @@
 | /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 未实现 | RL06 步数确认（stepRemain=0、needConfirmStepZero） | 条件（仅 rogue_6） |
 | /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 未实现 | RL06 起点确认并产生追猎 BATTLE | 条件（仅 rogue_6） |
 
-### 1.3 战斗奖励与商店（9 条）
+### 1.3 战斗奖励与商店（10 条）
 
 | 路由 | 请求类 | 响应类（额外顶层） | 抓包 req/res/裸 | 本仓 | 触发的 pending / UI 动作 | 阻塞主循环 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -65,10 +65,10 @@
 | /rlv2/buyGoods | RoguelikeShopActionRequest 同型（{select[],leave}） | RoguelikeShopActionResponse 同型（delta） | 36/36/1 | 未实现 | 购买商品（招募票/藏品/主动道具/探索工具） | 否（可选购买；离开必须下一行） |
 | /rlv2/leaveShop | 空体 | delta | 10/10/1 | 未实现 | 清商店 pending；触发层推进（x>1 换层）或回起点 | 是（P0-3） |
 | /rlv2/refreshShop | RoguelikeShopRefreshRequest（空体） | RoguelikeShopRefreshResponse（delta） | 8/8/1 | 未实现 | 刷新 goods | 否（可选） |
-| /rlv2/shopBattleStart | RoguelikeShopBattleRequest（空体） | RoguelikeShopBattleResponse（delta） | 0/0/1 | 未实现 | 商店打劫：产生 BATTLE | 否（可选） |
-| /rlv2/bankPut | RoguelikeBankInvestRequest（空体） | RoguelikeBankInvestResponse（delta） | 3/3/1 | 未实现 | 银行存钱 | 否（可选） |
-| /rlv2/bankWithdraw | RoguelikeBankWithdrawRequest{count} | RoguelikeBankWithdrawResponse（delta） | 1/1/0 | 未实现 | 银行取钱 | 否（可选） |
-| /rlv2/confirmTraderReturn | RoguelikeTraderReturnRequest（空体） | RoguelikeTraderReturnResponse（delta） | 0/0/0 | 未实现 | 交易者/商店节点返回 | 条件（节点出现时） |
+| /rlv2/shopBattleStart | RoguelikeShopBattleRequest（空体） | RoguelikeShopBattleResponse（delta） | 0/0/1 | 已实现（WEAK） | 商店打劫：BATTLE 前插并把商店冻结为战后零价拾取态 | 否（可选） |
+| /rlv2/bankPut | RoguelikeBankInvestRequest（空体） | RoguelikeBankInvestResponse（delta） | 3/3/1 | 已实现（WEAK） | 银行存钱 | 否（可选） |
+| /rlv2/bankWithdraw | RoguelikeBankWithdrawRequest（2.7.71 空体；旧版 count） | RoguelikeBankWithdrawResponse（delta） | 1/1/0 + r4 47 对 | 已实现（WEAK） | 银行取钱 | 否（可选） |
+| /rlv2/confirmTraderReturn | RoguelikeTraderReturnRequest（空体） | RoguelikeTraderReturnResponse（delta） | 0/0/0 | 已实现（WEAK，无抓包） | 交易者/商店节点返回 | 条件（节点出现时） |
 
 ### 1.4 场景与节点交互（12 条）
 
@@ -82,9 +82,9 @@
 | /rlv2/nodeMission/confirm | RoguelikeConfirmNodeMissionRequest（空体） | delta | 1/1/0 | 未实现 | 任务节点确认 | 条件 |
 | /rlv2/nodeMission/giveUp | RoguelikeGiveUpNodeMissionRequest（空体） | delta | 0/0/0 | 未实现 | 放弃任务 | 否（可选） |
 | /rlv2/nodeMission/closeTip | RoguelikeReadMissionTipRequest（空体） | delta | 1/1/0 | 未实现 | 关闭任务提示 | 否 |
-| /rlv2/rerollNode | RoguelikeRollNodeRequest{nodeIndex} | RoguelikeRollNodeResponse（delta） | 0/0/0 | 未实现 | 节点重抽（nodeUpgrade 主题） | 否（可选） |
+| /rlv2/rerollNode | RoguelikeRollNodeRequest{nodeIndex} | RoguelikeRollNodeResponse（delta） | 0/0/0 | 已实现（rogue_4，WEAK） | 节点重抽；内容包 rollNodeData + 构想成本 | 条件（地图带 refresh 时） |
 | /rlv2/upgradeNode | RoguelikeUpgradeNodeRequest{nodeType} | RoguelikeUpgradeNodeResponse（delta） | 0/0/0 | 未实现 | 节点升级（nodeUpgrade 主题） | 否（可选） |
-| /rlv2/confirmZoneReward | RoguelikeZoneRewardRequest{itemType} | RoguelikeZoneRewardResponse（delta） | 0/0/0 | 未实现 | 层末奖励领取 | 条件（层末奖励界面出现时） |
+| /rlv2/confirmZoneReward | RoguelikeZoneRewardRequest{itemType} | RoguelikeZoneRewardResponse（delta） | 2/2/0 | 已实现 | 区域奖励展示通知消费（不发奖） | 条件（zoneReward 界面出现时） |
 | /rlv2/specialZone/leave | RoguelikeSpecialZoneLeaveRequest（空体） | delta | 0/0/0 | 未实现 | 离开特殊区 | 条件 |
 
 ### 1.5 结算与元流程（10 条）
@@ -97,10 +97,10 @@
 | /rlv2/battlePass/getReward | 空体/通用（类名未取证） | delta + items | 1/1/1 | 未实现 | 结算后领战令奖励 | 否（待验证是否阻断新开） |
 | /rlv2/battlePass/buyReward | {theme,reward,cost}（类名未取证） | delta | 0/0/0 | 未实现 | 购买战令奖励 | 否 |
 | /rlv2/setSeed | {theme,activityId,seed}（类名未取证） | delta | 0/0/0 | 未实现 | 设置对局种子（每日种子/自选种子） | 否 |
-| /rlv2/setPinned | RoguelikePinTopicRequest{id} | delta | 0/0/0 | 未实现 | 钉选主题 | 否 |
+| /rlv2/setPinned | RoguelikePinTopicRequest{id:string\|null} | RoguelikePinTopicResponse（delta） | 0/0/0 | 已实现（WEAK） | 设置/取消全局置顶主题 | 否 |
 | /rlv2/normal/unlockBuff | {theme,buff}（类名未取证） | delta | 0/0/0 | 未实现 | 解锁主题加成 | 否 |
 | /rlv2/normal/refreshMission | {theme,index}（类名未取证） | delta | 0/0/0 | 未实现 | 刷新主题任务 | 否 |
-| /rlv2/readEndingChange | RoguelikeReadEndingChangeRequest（空体） | delta | 4/4/0 | 未实现 | 阅读结局变更 | 否 |
+| /rlv2/readEndingChange | RoguelikeReadEndingChangeRequest（空体） | RoguelikeReadEndingChangeResponse（delta） | 4/4/0 | 已实现（WEAK） | 清 chgEnding 并回 WAIT_MOVE | 否 |
 
 ### 1.6 主题专属（RL03-RL06，13 条）
 
@@ -183,9 +183,9 @@ createGame -> chooseInitialRelic -> chooseInitialRecruitSet -> activeRecruitTick
 | P0-2 | gameSettle（并补齐 giveUpGame 对局中结算、battleFinish 的 GAME_SETTLE 真实 brief/record） | 1 | GAME_SETTLE 4-6 实例；失败分支与 boss 胜必产；docs/research/rlv2-game-settle.md §0/§1 | 失败/终战停在结算页；弃局后状态不干净，无法开下一局 |
 | P0-3 | 商店族：buyGoods、leaveShop、shopAction（2.7.71 兼容别名）、refreshShop、shopBattleStart、bankPut、bankWithdraw、confirmTraderReturn | 8 | BATTLE_SHOP pending 50-72 实例；leaveShop 10 份请求 | 进商店即卡死，无法离开/换层；这是 moveTo 之后最常见的第二类 pending |
 | P1-1 | finishBattleReward 层末分支（无新路由） | 0 | 51 样本中 2 例清奖励后立刻转 DICE/PREDICT，本仓 WEAK | 层末战斗后 pending 不空，地图不展开，客户端停在奖励层 |
-| P1-2 | 地图交互族：diceChoice、sacrificeChoice、expeditionChoice、game/confirmExpeditonReturn、nodeMission/confirm+giveUp+closeTip、readEndingChange、rerollNode、upgradeNode、confirmZoneReward、specialZone/leave | 12 | DICE pending 19 例、EXPEDITION pending 2 例；nodeMission/readEndingChange 有 2-4 份响应 | 出现对应节点/pending 时卡死；不出现时可继续 |
-| P2-1 | 元流程：battlePass/getReward+buyReward、finishGame、setSeed、setPinned、normal/unlockBuff、normal/refreshMission | 7 | battlePass 1 实例；其余未观测 | 不阻断对局，阻断元进度/领奖/换主题 |
-| P2-2 | 主题专属：useTotem、alchemy+alchemyReward、loseFragment、useInspiration、setTroopCarry、copper/change+confirmDraw+redraw+gild、scrap/changeVehicle+loseScrap+identify、chooseInitialExploreTool、gridZone/moveTo+moveAndBattleStart+emptyStep+readStepZero | 18 | 多数 0 样本（C 级） | 只在对应主题（rogue_3/4/5/6）或深入调查主题中阻断 |
+| P1-2 | 地图交互族：diceChoice、sacrificeChoice、expeditionChoice、game/confirmExpeditonReturn、nodeMission/confirm+giveUp+closeTip、upgradeNode、specialZone/leave | 9 | DICE pending 19 例、EXPEDITION pending 2 例；nodeMission 有 2-4 份响应 | 出现对应节点/pending 时卡死；不出现时可继续 |
+| P2-1 | 元流程：battlePass/getReward+buyReward、finishGame、setSeed、normal/unlockBuff、normal/refreshMission | 6 | battlePass 1 实例；其余未观测 | 不阻断对局，阻断元进度/领奖/换主题 |
+| P2-2 | 主题专属：useTotem、alchemy+alchemyReward、loseFragment、useInspiration、setTroopCarry、copper/change+confirmDraw+redraw+gild、scrap/changeVehicle+loseScrap+identify、gridZone/moveTo+moveAndBattleStart+emptyStep+readStepZero | 17 | 多数 0 样本（C 级） | 只在对应主题（rogue_3/4/5/6）或深入调查主题中阻断 |
 
 ### 3.3 结论与「一局走不到结算」的准确表述
 

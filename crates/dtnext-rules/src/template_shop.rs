@@ -504,6 +504,11 @@ impl TemplateShopTables {
             state.set_i64(&path, remaining)?;
         }
         crate::medal_progress::record_activity_coin(state, shop_id, price);
+        if price > 0 {
+            if let Some(package) = package {
+                crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
+            }
+        }
         Ok(BuyOutcome {
             applied: true,
             items,
@@ -569,6 +574,12 @@ impl TemplateShopTables {
         }
         // 勋章 ActivityCoinCost：重放路径同口径累计（与实时 buy_good 对齐，否则 WAL 对拍不一致）。
         crate::medal_progress::record_activity_coin(state, shop_id, price);
+        if price > 0 {
+            if let Some(package) = package {
+                // 与实时共用判定；恢复期间不发送完成推送。
+                crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
+            }
+        }
         Ok(true)
     }
 }

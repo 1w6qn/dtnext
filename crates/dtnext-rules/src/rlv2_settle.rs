@@ -84,9 +84,7 @@ pub fn game_settle(
     pkg: &Package,
     _now: i64,
 ) -> Result<GameSettleOutcome, RuleError> {
-    let current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(no_run)?;
+    let current = state.get(&["rlv2", "current"]).ok_or_else(no_run)?;
     if current.is_null() {
         return Err(no_run());
     }
@@ -118,7 +116,12 @@ pub fn game_settle(
         .cloned()
         .ok_or_else(invalid)?;
     let theme = current_theme(&current)
-        .or_else(|| brief.get("theme").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| {
+            brief
+                .get("theme")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .ok_or_else(invalid)?;
     let mode = brief
         .get("mode")
@@ -154,8 +157,8 @@ pub fn game_settle(
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
     }
-    let buff_score_after = (buff_score_before.saturating_add(score_i64))
-        .min(buff_score_cap(&theme));
+    let buff_score_after =
+        (buff_score_before.saturating_add(score_i64)).min(buff_score_cap(&theme));
 
     // ---- 写 outer 两节（其余三节保持原值，阶段 2 强制下发）----
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
@@ -233,7 +236,11 @@ fn build_score(
         ZONE_SCORES
     };
     let zone_score = table[zone_tier];
-    let steps = if record.get("cntArrivedNode").and_then(Value::as_i64).is_some() {
+    let steps = if record
+        .get("cntArrivedNode")
+        .and_then(Value::as_i64)
+        .is_some()
+    {
         record_i64(record, "cntArrivedNode")
     } else {
         current
@@ -407,7 +414,12 @@ fn progress_recruits(state: &mut PlayerState, current: &Value) -> i64 {
     current
         .pointer("/inventory/recruit")
         .and_then(Value::as_object)
-        .map(|recruit| recruit.values().filter(|entry| truthy(entry.get("result"))).count())
+        .map(|recruit| {
+            recruit
+                .values()
+                .filter(|entry| truthy(entry.get("result")))
+                .count()
+        })
         .unwrap_or(0) as i64
 }
 
@@ -443,10 +455,7 @@ pub fn build_detail_str(
     record: &Value,
 ) -> String {
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let player = current
-        .get("player")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let map = current.get("map").cloned().unwrap_or_else(|| json!({}));
     let trace = player
         .get("trace")
@@ -823,10 +832,7 @@ pub fn build_summary(
                 .collect()
         })
         .unwrap_or_default();
-    let squad_buff = buff
-        .get("squadBuff")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
+    let squad_buff = buff.get("squadBuff").cloned().unwrap_or_else(|| json!([]));
 
     // 结局：成功时读 player.toEnding（createGame 已按主题写入默认结局）。
     let ending = if success == 1 {
@@ -1208,9 +1214,10 @@ fn inner_mission_fields(player: &Value) -> (bool, Value) {
                 .unwrap_or(Value::Null);
             (true, progress)
         }
-        Some(Value::Object(mission)) if !mission.is_empty() => {
-            (true, mission.get("progress").cloned().unwrap_or(Value::Null))
-        }
+        Some(Value::Object(mission)) if !mission.is_empty() => (
+            true,
+            mission.get("progress").cloned().unwrap_or(Value::Null),
+        ),
         Some(Value::Bool(true)) => (
             true,
             player

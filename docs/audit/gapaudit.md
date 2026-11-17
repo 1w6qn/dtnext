@@ -1,5 +1,7 @@
 # 补审：retro 3 条 + /char/changeMarkStar（第一百七十四切片续）
 
+> `/retro` 的 2026-11-16 后续修复与原生验证见[联合报告](reslock-retro-2026-11-16.md)。布尔幂等、开放时间、原生计星及唯一奖励前置已补；原生响应声明确有 result:int，不能把字段省略的历史成功包解释成“多余字段”。骑兵与猎人满星为 39；下文保留历史切片证据，当前行为以新报告为准。2026-11-17 [续补](retro-gap-2026-11-17.md)已完成 fresh／周补充，pass 待领权限与原生关联校验已修，实际补发仍缺权威奖励源。
+
 > 范围：`contracts/endpoints.json` 里 implemented 但目前没有任何审计文档覆盖的 4 条路由：
 > `/retro/unlockRetroBlock`、`/retro/getRetroTrailReward`、`/retro/getRetroPassReward`、`/char/changeMarkStar`。
 > 起因：第一百七十四切片对账时发现「按路径去重已审 310 / implemented 314」，除 rlv2 4 条外还漏了这 4 条（summary 第五节）。
@@ -10,7 +12,7 @@
 
 | 路由 | 判定 | 一句话 |
 | --- | --- | --- |
-| `/char/changeMarkStar` | **OK** | wire/delta/持久化/WAL 重放与官方抓包一致 |
+| `/char/changeMarkStar` | **OK（2026-11-16 复核）** | 原生字段与成功 delta 保持；新增全量 0/1 预检，修复非法值及混合包部分写入，见[本轮报告](char-2026-11-16.md) |
 | `/retro/unlockRetroBlock` | **WEAK** | 扣币/幂等/重放正确；成功响应比官服多一个 `result:0`（客户端默认值，无害） |
 | `/retro/getRetroTrailReward` | **OK** | 星级门槛/幂等/重放正确；奖励落点缺陷（M1）本切片已修并验证 |
 | `/retro/getRetroPassReward` | **WEAK** | 当前内容包没有 `retroData` 数据源，恒空 items 且无副作用 |
@@ -24,7 +26,7 @@
 - 客户端：`Torappu/ChangeStarMarkCharRequest.cs`（`chrIdDict` + `[JsonProperty("set")]`）、`ChangeStarMarkCharResponse : PlayerDeltaResponse`；type-map 原为 null/plain，本切片用 overrides 补齐（类名词序 change**MarkStar** vs Change**StarMark**Char，启发式不命中）。
 - 实现：`crates/dtnext-net/src/server.rs:2023` 解析并拒绝非对象 `set`；`crates/dtnext-rules/src/char_ops.rs:613` 按 charId 找实例写 `troop.chars.<instId>.starMark`；WAL `OP_CHANGE_MARK_STAR=71`（`shard/lib.rs:5862`，重放 `:15664`）。
 - 证据：官方抓包成功响应仅 `playerDataDelta.modified.troop.chars.<instId>.starMark`；真实档 `char_002_amiya` 无 `starMark` 字段，置 1 后 delta/持久化正确。
-- 探针：23 项全 PASS（置 1/置 0/`chrIdDict` 别名/非对象与坏 JSON 400/未知 charId 空 delta 不动档/字符串值静默忽略/SIGKILL 后保持且可再置 0/无 ERROR）。
+- 历史探针：23 项全 PASS（置 1/置 0/`chrIdDict` 别名/非对象与坏 JSON 400/未知 charId 空 delta 不动档/字符串值静默忽略/SIGKILL 后保持且可再置 0/无 ERROR）。2026-11-16 已将字符串静默忽略改为整个请求拒绝，并限制整数 0/1；本轮只做正常停服／冷启动与实际 WAL 重放，未重复该历史 SIGKILL 实验，见[报告](char-2026-11-16.md)。
 
 ## 2. `/retro/unlockRetroBlock` — WEAK
 

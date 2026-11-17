@@ -2,7 +2,7 @@
 //!
 //! 数据（内容包第一权威）：
 //! - `uniequip_table.MissionList` 978 条任务：`Template` + `ParamList` + `UniEquipId`；
-//! - `uniequip_table.EquipDict.<equipId>` 给出任务所属模组的 `CharId` / `TmplId`（489 个模组 × 2 任务）；
+//! - `uniequip_table.EquipDict.<equipId>` 的 `CharId` 绑定本体、`TmplId` 区分职业形态；
 //! - 客户端 `Torappu.PlayerEquipment.missions: ListDict<string, PlayerEquipMission{value,target}>`
 //!   （reference/client-src/Assembly-CSharp/Torappu/PlayerEquipment.cs、PlayerEquipMission.cs）
 //!   与真实官服存档 `equipment: {}` 一致：只有发生进度事件才建条目，登录/同步不凭空播种。
@@ -91,7 +91,7 @@ struct MissionDef {
     params: Vec<String>,
     /// 所属模组（EquipDict 键）。
     equip_id: String,
-    /// 所属模组干员（EquipDict.CharId）。
+    /// 战斗中的职业形态（EquipDict.TmplId，未设置时为 CharId）。
     char_id: String,
 }
 
@@ -138,7 +138,13 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
             let equip_id = rec.str("UniEquipId").unwrap_or("").to_string();
             let char_id = package
                 .record(UNIEQUIP_TABLE, EQUIP_CONTAINER, &equip_id)
-                .and_then(|equip| equip.str("CharId").map(str::to_string))
+                .and_then(|equip| {
+                    equip
+                        .str("TmplId")
+                        .filter(|id| !id.is_empty())
+                        .or_else(|| equip.str("CharId"))
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             if char_id.is_empty() {
                 continue;
@@ -260,7 +266,9 @@ impl StatView {
             view.has_char_stats = !rows.is_empty();
             for row in rows {
                 let key = row.get("Key");
-                let Some(char_id) = key.and_then(|key| key.get("charId")).and_then(Value::as_str)
+                let Some(char_id) = key
+                    .and_then(|key| key.get("charId"))
+                    .and_then(Value::as_str)
                 else {
                     continue;
                 };
@@ -281,7 +289,9 @@ impl StatView {
             view.has_skill_stats = !rows.is_empty();
             for row in rows {
                 let key = row.get("Key");
-                let Some(char_id) = key.and_then(|key| key.get("charId")).and_then(Value::as_str)
+                let Some(char_id) = key
+                    .and_then(|key| key.get("charId"))
+                    .and_then(Value::as_str)
                 else {
                     continue;
                 };
@@ -407,7 +417,7 @@ struct BattleCtx {
 }
 
 impl BattleCtx {
-    fn build(state: &mut PlayerState, input: &EquipBattleInput<'_>) -> Self {
+    fn build(state: &mut PlayerState, package: &Package, input: &EquipBattleInput<'_>) -> Self {
         let assist = input.assist_inst.unwrap_or("");
         let mut ctx = BattleCtx {
             stage_id: input.stage_id.to_string(),
@@ -444,6 +454,31 @@ impl BattleCtx {
             if is_assist {
                 continue;
             }
+            // PlayerSquadMemberProto.currentTmpl 是开战编队选择，不受结算时角色页切换影响。
+            // 空值表示基础形态；非空形态必须属于本体，不能借请求模板伪装成另一名干员。
+            let selected = slot
+                .get("currentTmpl")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .unwrap_or(&char_id);
+            if selected != char_id {
+                let allowed = package
+                    .record(
+                        crate::char_ops::CHAR_PATCH_TABLE,
+                        crate::char_ops::PATCH_INFOS_CONTAINER,
+                        &char_id,
+                    )
+                    .and_then(|patch| patch.list("TmplIds"))
+                    .is_some_and(|ids| (0..ids.len()).any(|i| ids.str(i) == Some(selected)));
+                if !allowed
+                    || !state.contains(&["troop", "chars", inst_text.as_str(), "tmpl", selected])
+                    || !crate::char_ops::template_unlocked(state, package, selected)
+                {
+                    ctx.has_unresolved_member = true;
+                    continue;
+                }
+            }
+            let char_id = selected.to_string();
             ctx.squad_char_ids.push(char_id.clone());
             ctx.on_field.insert(char_id.clone());
             ctx.inst_by_char.insert(char_id, inst);
@@ -569,7 +604,15 @@ fn target_of(template: &str, params: &[String]) -> i64 {
         Kind::Sum => match template {
             "EquipmentDamageTotal" | "EquipmentDamageTotalWithToken" => param_num(params, 1, 1),
             "EquipmentDamageTypeTotal" | "EquipmentElementBurst" | "EquipmentSkillCast" => {
-                param_num(params, if template == "EquipmentSkillCast" { 2 } else { 1 }, 1)
+                param_num(
+                    params,
+                    if template == "EquipmentSkillCast" {
+                        2
+                    } else {
+                        1
+                    },
+                    1,
+                )
             }
             "EquipmentDeployTotal" => param_num(params, 0, 1),
             "EquipmentCharKilled" => param_num(params, 1, 1),
@@ -622,7 +665,11 @@ fn squad_rule_hit(
     // 多组「上限,约束」：上限取各组最大值，约束取并集逐人校验。
     let mut max_others: Option<i64> = None;
     let mut constraints: Vec<String> = Vec::new();
-    for group in spec.split(';').map(str::trim).filter(|part| !part.is_empty()) {
+    for group in spec
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
         let (max_raw, constraint) = match group.split_once(',') {
             Some((max, constraint)) => (max.trim(), constraint.trim()),
             None => (group, ""),
@@ -692,7 +739,9 @@ fn advance_for(
             if ctx.complete_state < 3 {
                 return None;
             }
-            if !required_stage.is_empty() && !required_stage.contains(';') && ctx.stage_id != required_stage
+            if !required_stage.is_empty()
+                && !required_stage.contains(';')
+                && ctx.stage_id != required_stage
             {
                 return None;
             }
@@ -831,7 +880,10 @@ fn advance_for(
             deploy >= deploy_need && kills >= kill_need
         }
         // ===== ONCE（一次性）=====
-        "EquipmentSquadPro" | "EquipmentSquadPos" | "EquipmentSquadStar" | "EquipmentSquadNum"
+        "EquipmentSquadPro"
+        | "EquipmentSquadPos"
+        | "EquipmentSquadStar"
+        | "EquipmentSquadNum"
         | "EquipmentSquadProEx" => squad_rule_hit(package, template, params, char_id, ctx, 3)?,
         "EquipmentSquadNoAnyDead" => {
             let members = ctx.other_char_ids(char_id)?;
@@ -899,7 +951,9 @@ fn advance_for(
             let deployers = stats
                 .deploy
                 .iter()
-                .filter(|(id, count)| **count > 0 && !id.starts_with("token_") && id.as_str() != char_id)
+                .filter(|(id, count)| {
+                    **count > 0 && !id.starts_with("token_") && id.as_str() != char_id
+                })
                 .count() as i64;
             deployers <= max_others
         }
@@ -913,7 +967,10 @@ fn advance_for(
 // ---------------------------------------------------------------------------
 
 /// 读已有任务的 (value, target)；缺失返回 None。
-fn saved_mission(state: &mut PlayerState, mission_id: &str) -> Option<(i64, i64, Map<String, Value>)> {
+fn saved_mission(
+    state: &mut PlayerState,
+    mission_id: &str,
+) -> Option<(i64, i64, Map<String, Value>)> {
     let value = state.get(&["equipment", "missions", mission_id])?;
     let object = value.as_object()?.clone();
     let current = object.get("value").and_then(Value::as_i64).unwrap_or(0);
@@ -1014,7 +1071,7 @@ pub fn record_battle_progress(
         return Ok(Vec::new());
     }
     let index = mission_index(package);
-    let ctx = BattleCtx::build(state, input);
+    let ctx = BattleCtx::build(state, package, input);
     if ctx.on_field.is_empty() {
         return Ok(Vec::new());
     }
