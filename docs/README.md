@@ -7,7 +7,7 @@
 | 改架构、请求执行或持久化 | [架构约束](design.md) | `crates/dtnext-shard`、`dtnext-state`、`dtnext-store` |
 | 查表、改状态或协议 | [数据导航](data/00-index.md) | [内容包](data/01-tables.md)、[玩家状态](data/02-player-state.md)、[协议](data/03-protocol.md) |
 | 改管理 API 或控制台 | [管理面约束](gui-design.md) | `crates/dtnext-manage`、`crates/dtnext-bin/src/manage_backend.rs` |
-| 查游戏业务依据和缺口 | [审计导航](audit/README.md) | 对应域的报告及 [research/](research/) 专题 |
+| 查游戏业务依据和缺口 | [审计导航](audit/README.md) | [PRTS Wiki](https://prts.wiki/)、对应域的报告及 [research/](research/) 专题 |
 | 用户要求审计或客户端联调 | [按需审计流程](audit/workflow.md) | 对应工具与既有证据 |
 | 启动本机私服、选择存档 | [客户端接入](client-service-2026-11-16.md) | [官服／私服切换](client-server-switching.md) |
 | 更新和发布游戏资源 | [资源更新](resource-updates.md) | `tools/data-package`、`dtnext-data::resources` |
