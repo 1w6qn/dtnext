@@ -48,7 +48,7 @@ pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
 /// 模块 #2：/building/batchRestChar（显式清岗 + 自动补宿舍）。
 pub const OP_BATCH_REST_CHAR: u16 = 12;
 
-/// 模块 #2：/building/useOnePresetQueue（应用心情比例最高的预设队列）。
+/// /building/useOnePresetQueue：payload 可含 index；显式索引应用该组，缺省兼容旧自动推荐。
 pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
 
 /// /building/changeBGM：payload {musicId}，重放按同一权威表校验后写 selected/inUse。
@@ -68,7 +68,7 @@ pub const OP_CHANGE_MANUFACTURE_SOLUTION: u16 = 7;
 pub const OP_BUILD_ROOM: u16 = 8;
 /// /building/upgradeRoom：payload {roomSlotId,targetLevel}，重放=重新过解锁/成本/电力校验。
 pub const OP_UPGRADE_ROOM: u16 = 9;
-/// /building/completeUpgradeRoom：payload 空，ts=请求 now（重放=同一 ts 完成结算）。
+/// /building/completeUpgradeRoom：v2 为 {version,roomSlotId,targetLevel}；旧空 payload 保留全量完工。
 pub const OP_COMPLETE_UPGRADE_ROOM: u16 = 10;
 /// /building/degradeRoom：payload {roomSlotId}。
 pub const OP_DEGRADE_ROOM: u16 = 11;
@@ -905,7 +905,7 @@ pub const OP_GAIN_INTIMACY: u16 = 28;
 /// 模块 #2：/building/gainAllIntimacy（payload 为空，ts=请求 now）。
 pub const OP_GAIN_ALL_INTIMACY: u16 = 29;
 
-/// 模块 #2：/building/gainAssistIntimacy（payload 为空，ts=请求 now）。
+/// /building/gainAssistIntimacy：v3 含 charInstId/maxFavor，按人消费；v2 全量气泡，旧空体固定全量。
 pub const OP_GAIN_ASSIST_INTIMACY: u16 = 30;
 
 /// 模块 #2：/building/confirmPrivateDormIntimacy（payload = {charInstId,maxFavor}）。
