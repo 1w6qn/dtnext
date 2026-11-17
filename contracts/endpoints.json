@@ -11767,7 +11767,7 @@
       "priority": 1,
       "status": 200,
       "state": "implemented",
-      "source": "client-observed",
+      "source": "client-decompiled",
       "type_source": "internal",
       "body": {
         "mode": "optional-object",
@@ -11779,7 +11779,10 @@
             ],
             "ty": "string",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "non_empty": true
+            }
           }
         ]
       },
@@ -11790,20 +11793,22 @@
           {
             "name": "data",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "next_sync_time",
             "wire": "nextSyncTime",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
-            "kind": "delta"
+            "kind": "delta",
+            "source": "compat"
           }
         ]
-      }
+      },
+      "note": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751085–751107：Torappu.UI.TemplateShop.TemplateGetGoodListRequest 仅 shopId:string；TemplateGetGoodListResponse 无基类，仅 data:TemplateShopData、nextSyncTime:long。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中。历史官服 reference/tmp/templateShop/getGoodList/1020.json:561–562 含 nextSyncTime 与 playerDataDelta；原生 DTO 仍按 plain/无基类记录，端点另保留抓包证实的 delta 信封，不能虚构 PlayerDeltaResponse 继承。 type_source=internal 仅隔离 DTO plain 与抓包 delta 的信封差异；请求与 data/nextSyncTime 仍是原生字段。"
     },
     {
       "service": "templateShop/buyGood",
@@ -11815,8 +11820,8 @@
       "priority": 1,
       "status": 200,
       "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
+      "source": "client-decompiled",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -11827,7 +11832,10 @@
             ],
             "ty": "string",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "non_empty": true
+            }
           },
           {
             "name": "good_id",
@@ -11836,7 +11844,10 @@
             ],
             "ty": "string",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "non_empty": true
+            }
           },
           {
             "name": "count",
@@ -11844,8 +11855,12 @@
               "count"
             ],
             "ty": "i64",
-            "required": false,
-            "source": "client"
+            "required": true,
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 2147483647
+            }
           }
         ]
       },
@@ -11857,14 +11872,15 @@
             "name": "item_list",
             "wire": "itemList",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
             "kind": "delta"
           }
         ]
-      }
+      },
+      "note": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751109–751133：Torappu.UI.TemplateShop.TemplateBuyGoodRequest 声明 shopId:string、goodId:string、count:int；TemplateBuyGoodResponse 继承 PlayerDeltaResponse，仅自有 itemList:List<RewardItemModel>，没有 result。PlayerDeltaResponse 在同文件:124571–124577 声明 playerDataDelta:PlayerDataDelta 与 pushMessage:List<PlayerPushMessage>。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中，显式补全字段。"
     },
     {
       "service": "pay/getUnconfirmedOrderIdList",
