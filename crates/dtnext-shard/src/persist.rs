@@ -1311,3 +1311,6 @@ pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 
 /// 形艺特辑：版本化状态与隐藏 JPEG 缩略图分区收据。
 pub const OP_GALLERY_COMMIT: u16 = 272;
+
+/// 社交事实提交：已验证的分区 patch（含源 outbox／接收去重），旧记录不重算新规则。
+pub const OP_SOCIAL_COMMIT: u16 = 267;

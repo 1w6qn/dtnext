@@ -72,6 +72,8 @@ mod shop_items;
 pub mod template_shop;
 pub mod social_profile;
 pub mod social_ops;
+pub mod social_credit;
+pub mod social_events;
 pub mod sp_char;
 pub mod specialization;
 pub mod story_review;
