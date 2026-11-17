@@ -1,83 +1,57 @@
-# 已实现路由语义对齐审计（331 条，已全部审计）
+# 业务依据与审计导航
 
-## 目的
+本目录保存不同日期、范围和证据层级的报告。报告中的“完成”只对其记录的范围成立；当前路由以 `contracts/endpoints.json` 和源码为准。日常修改不要求重跑整域审计。
 
-把仓库里**已经实现**的全部路由（331 条，见 [roster.md](roster.md)；已全部审计：333 行判定，含跨模块重复判定）逐族核对语义，找出
-「与官服行为不一致 / 参考实现简化后照抄 / 数值或条件和游戏数据不符」的地方，产出可执行的修复清单。
+## 怎样使用
 
-## 逐域实机复核（2026-11-16）
+先找到目标域的报告，复用已有依据，读取本轮涉及的问题即可。用户要求审计或客户端联调时，再按[按需流程](workflow.md)选择最短操作路径。
 
-| 路由域 | 完成状态 | 路由覆盖 | 记录 |
-| --- | --- | --- | --- |
-| `/building` | 进行中：校验、领取、分享与恢复已提交；气泡生成及技能升级日志兼容待补 | 63 / 63 HTTP 与原生网络；70 / 70 成功响应 DTO；29 项 HTTP＋8 项模型检查 | [基建集成、官服差分与恢复](building-2026-11-17.md) |
-| `/gallery` | 服务端与隔离 HTTP／图片／WAL 验证完成；原生 UI 待验 | 6 / 6 | [版面、收藏奖励、图片与恢复](gallery-2026-11-17.md) |
-| `/shop` | 已完成购买／实例／结果 WAL 闭环；外部能力与数据缺口明示，原连接重登身份同步阻塞 | 34 / 34 | [计价、兑换、原生模型与新旧 WAL](shop-2026-11-17.md) |
-| `/quest` | 服务端补修与恢复核验完成；原生大厅链及专属隐藏任务仍有缺口 | 13 / 13 HTTP；响应 DTO 通过 | [编队、战斗、奖励、契约与恢复](quest-training-2026-11-17.md) |
-| `/trainingGround` | 服务端补修、胜负／首通／恢复核验完成；原生战斗待验 | 2 / 2 HTTP；响应 DTO 通过 | [训练场解锁、加密战报与新旧 WAL](quest-training-2026-11-17.md) |
-| `/rune` | 服务端归档选约／计分／持久化已恢复；原生内容与经济待补 | 2 / 2 | [PRTS 目录、归档恢复与 WAL 验收](rune-restore-2026-11-17.md) |
-| `/crisis`、`/crisisV2` | 凭证、计分、领奖及 PRTS 归档商店已补修；V1 奖励键／新解锁、快照与原生验证仍缺 | 18 / 18 HTTP；商店读写及迁移／恢复复验 | [PRTS 商店落地](crisis-prts-2026-11-17.md)；[前轮规则与恢复](crisis-2026-11-17.md) |
+协议形状优先看客户端声明与抓包，数值优先看内容包；机制描述可参考 PRTS，第三方服务端只作线索。结论区分读码、抓包、实际操作与推断，缺证据处直接注明。
 
-## 判据优先级（重要）
+## 按域找报告
 
-1. **内容包数据**（第一权威）：\`data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793/\` 里的表与数值。
-   机制类行为先看数据字段（如 \`stage_table.Stages[].ApCost\`、\`building_data\`、\`gacha_table\`、\`mission_table\`）。
-2. **PRTS Wiki**（https://prts.wiki）：玩家可验证的机制说明（阈值、重置时间、概率、上限、材料/价格表）。
-3. **参考实现**（\`D:/develop/ref/\`、\`D:/develop/DoctorateTs/\`）：**只作线索**。参考实现明确是简化版，
-   很多地方（掉落、解锁链、事件、概率、周期切换）被砍掉或写死，不能当作权威；与 1/2 冲突时以 1/2 为准，
-   并在结论里写清「参考实现如何简化」。
+以下保留现有专题入口，不维护一份容易漂移的全局“全部通过”计数。
 
-## 判定档
+| 域 | 专题报告 |
+| --- | --- |
+| `/building` | [building-2026-11-17](building-2026-11-17.md) |
+| `/gallery` | [gallery-2026-11-17](gallery-2026-11-17.md) |
+| `/user` | [user-2026-11-16](user-2026-11-16.md) |
+| `/gacha` | [gacha-2026-11-17](gacha-2026-11-17.md) |
+| `/shop` | [shop-2026-11-17](shop-2026-11-17.md) |
+| `/mission` | [mission-medal-2026-11-17](mission-medal-2026-11-17.md) |
+| `/medal` | [mission-medal-2026-11-17](mission-medal-2026-11-17.md) |
+| `/background` | [background-2026-11-16](background-2026-11-16.md) |
+| `/charRotation` | [charRotation-2026-11-16](charRotation-2026-11-16.md) |
+| `/homeTheme` | [homeTheme-2026-11-16](homeTheme-2026-11-16.md) |
+| `/general` | [general-2026-11-16](general-2026-11-16.md) |
+| `/businessCard` | [businessCard-2026-11-16](businessCard-2026-11-16.md) |
+| `/npcAudio` | [npcAudio-2026-11-16](npcAudio-2026-11-16.md) |
+| `/mail` | [mail-2026-11-16](mail-2026-11-16.md) |
+| `/mailCollection` | [mailCollection-2026-11-16](mailCollection-2026-11-16.md) |
+| `/charBuild` | [charBuild-2026-11-16](charBuild-2026-11-16.md) |
+| `/char` | [char-2026-11-16](char-2026-11-16.md) |
+| `/campaignV2` | [campaignV2-2026-11-16](campaignV2-2026-11-16.md) |
+| `/quest` | [quest-training-2026-11-17](quest-training-2026-11-17.md) |
+| `/trainingGround` | [quest-training-2026-11-17](quest-training-2026-11-17.md) |
+| `/setting` | [setting-survey-story-2026-11-16](setting-survey-story-2026-11-16.md) |
+| `/survey` | [setting-survey-story-2026-11-16](setting-survey-story-2026-11-16.md) |
+| `/storyreview` | [setting-survey-story-2026-11-16](setting-survey-story-2026-11-16.md) |
+| `/story` | [setting-survey-story-2026-11-16](setting-survey-story-2026-11-16.md) |
+| `/reslock` | [reslock-retro-2026-11-16](reslock-retro-2026-11-16.md) |
+| `/retro` | [retro-gap-2026-11-17](retro-gap-2026-11-17.md) |
+| `/social` | [social-gaps-2026-11-17](social-gaps-2026-11-17.md); [social-2026-11-16](social-2026-11-16.md) |
+| `/depot` | [depot-2026-11-16](depot-2026-11-16.md) |
+| `/rune` | [rune-restore-2026-11-17](rune-restore-2026-11-17.md) |
+| `/crisis`、`/crisisV2` | [crisis-prts-2026-11-17](crisis-prts-2026-11-17.md); [crisis-2026-11-17](crisis-2026-11-17.md) |
+| `/rlv2` | [规则概览](rlv2.md)；[端点与专题映射](../research/rlv2-endpoint-map.md) |
 
-| 档 | 含义 | 处理 |
-| --- | --- | --- |
-| OK | 与数据/机制一致 | 无需行动 |
-| WEAK | 简化但影响小（如省略统计、缺非关键字段） | 记录，低优先级 |
-| DEV | 行为偏差（数值/条件/响应字段不对） | 需修，给修法 |
-| BUG | 明确错误（会破坏存档/经济/进度/崩溃） | 高优先级 |
-| MISSING | 该路由应有但完全缺一块语义 | 需评估是否本轮修 |
+跨域问题可查看 [summary.md](summary.md)，旧路由清单见 [roster.md](roster.md)。它们同样是历史快照，先看目标报告的日期和范围。
 
-## 每族输出格式
+## 记录结论
 
-\`\`\`markdown
-# <族名> 审计
+`BUG` 表示明确错误，`DEV` 表示行为偏差，`MISSING` 表示所需语义缺失，`WEAK` 表示已知简化，`OK` 表示在已查范围与依据一致。
 
-## 摘要
-- 结论：OK n / WEAK n / DEV n / BUG n / MISSING n
-- TOP 5 需要修的问题（一行一条，含 path）
+只有任务要求报告时才新增或更新专题：写清问题、依据、改动和仍未确定的边界即可，不为凑覆盖重复列请求。用户只要求审查时保持只读；要求修复时完成对应代码修改。
 
-## 逐路由表
-
-| 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
-| --- | --- | --- | --- | --- |
-| /building/getAsset | ... | crates/...:123 | DEV | ... |
-
-## 细节（只写 DEV/BUG/MISSING 的复现与修法）
-\`\`\`
-
-## 审计结果
-
-| 面 | 文件 | 覆盖 | OK/WEAK/DEV/BUG/MISSING |
-| --- | --- | --- | --- |
-| battle | [battle.md](battle.md) | 76 | 42/26/0/0/8 |
-| economy | [economy.md](economy.md) | 66 | 37/28/0/0/1 |
-| building | [building.md](building.md) | 67 | 54/11/0/0/2 |
-| session | [session.md](session.md) | 58 | 32/23/1/0/2 |
-| mission | [mission.md](mission.md) | 8 | 8/0/0/0/0 |
-| storyreview | [storyreview.md](storyreview.md) | 5 | 2/3/0/0/0 |
-| charBuild | [charbuild.md](charbuild.md) | 24 | 19/5/0/0/0 |
-| misc | [misc.md](misc.md) | 4 | 2/2/0/0/0 |
-| rlv2 | [rlv2.md](rlv2.md) | 19 | 3/16/0/0/0 |
-| retro | [gapaudit.md](gapaudit.md) | 3 | 1/2/0/0/0 |
-| char | [gapaudit.md](gapaudit.md) | 1 | 1/0/0/0/0 |
-| **合计** | — | **331** | **201/116/1/0/13** |
-
-按路径去重覆盖 implemented 329 条：`/rlv2` 19 条（开局链 4 条 + `finishEvent` + `confirmPredict` + `moveAndBattleStart` + `battleFinish` + `chooseBattleReward` + `finishBattleReward` + `moveTo` + `selectChoice` + `activeRecruitTicket`/`recruitChar`/`closeRecruitTicket` + `diceChoice` + `gameSettle` + `buyGoods` + `leaveShop`）与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四/一百七十五/一百七十六/一百七十七/一百七十八切片补审，无未覆盖路由。
-
-跨族根因、修复优先级与未覆盖率见 [summary.md](summary.md)。
-
-## 纪律
-
-- 审计阶段**只读**：不改 \`crates/\`、\`contracts/\`、\`README.md\`、\`docs/design.md\` 等任何文件；只写本族自己的 \`docs/audit/<族>.md\`。
-- 需要跑内容包探针时，用 \`crates/dtnext-data/examples/tmp_<族>_probe.rs\` 形式，跑完**删除**（临时文件不入库）。
-- 构建/运行命令：\`. D:/develop/DoctorateNext/scripts/env.ps1\` 之后 \`cargo ...\`；长命令放后台作业。
-- 结论必须带证据：数据字段路径+实际值，或 wiki URL，或 \`文件:行号\`。没有证据的判断标「待证」。
+早期总表、覆盖数字和逐域状态的完整原文见[本次改写前快照](../archive/common-docs-2026-11-17/audit/README.md)。
