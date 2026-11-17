@@ -1248,6 +1248,102 @@
         }
       ],
       "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. GET_MAINLINE_CACHE=/quest/getMainlineCache; empty request; response owns items:List<ItemBundle>, inherits PlayerDeltaResponse."
+    },
+    {
+      "path": "/crisisV2/battleStart",
+      "request": "CrisisV2BattleStartRequest",
+      "response": "CrisisV2BattleStartResponse",
+      "request_fields": [
+        {
+          "name": "squad",
+          "ty": "CommonStartBattleRequest.SquadModel"
+        },
+        {
+          "name": "assistFriend",
+          "ty": "SquadFriendData"
+        },
+        {
+          "name": "mapId",
+          "ty": "string"
+        },
+        {
+          "name": "runeSlots",
+          "ty": "List<string>"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127106–127116、127370–127389；2.7.71 Torappu/CrisisStartBattleBaseRequest.cs:6–14 与 CrisisV2BattleStartRequest.cs:7–15。原生请求继承 squad/assistFriend，另含 mapId/runeSlots；显式字段防止继承字段漏扫。响应继承 CrisisStartBattleBaseResponse/CommonStartBattleResponse（result/battleId）及 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/crisisV2/buyGood",
+      "request": "CrisisBuyShopRequest",
+      "response": "CrisisBuyShopResponse",
+      "request_fields": [
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        },
+        {
+          "name": "perm",
+          "ty": "int"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机 V1/V2 购买共用 goodId:string/count:int/perm:int，请求原生 perm 不可丢弃；响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGood 与类名 BuyShop 异名，旧映射未命中。"
+    },
+    {
+      "path": "/crisis/buyGoods",
+      "request": "CrisisBuyShopRequest",
+      "response": "CrisisBuyShopResponse",
+      "request_fields": [
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        },
+        {
+          "name": "perm",
+          "ty": "int"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机商店共用购买请求 goodId:string/count:int/perm:int，响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGoods 与类名 BuyShop 异名，旧映射未命中。"
+    },
+    {
+      "path": "/crisisV2/battleFinish",
+      "request": "CrisisV2BattleFinishRequest",
+      "response": "CrisisV2BattleFinishResponse",
+      "request_fields": [
+        {
+          "name": "data",
+          "ty": "string"
+        },
+        {
+          "name": "battleData",
+          "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+        },
+        {
+          "name": "battleLog",
+          "ty": "string"
+        }
+      ],
+      "evidence": "PC 2.7.91 dump.cs:127392–127445、127788–127792；2.7.71 Torappu/CrisisV2BattleFinishRequest.cs:6–10、CommonFinishBattleRequest.cs:15–36,141–147：请求继承 AES 战报 data:string 与 battleData（isCheat:string/completeTime:long/stats:Dictionary<string,string>），另含 battleLog:string。显式字段避免 CommonFinishBattleRequest 嵌套类令扫描器漏掉外层字段。响应原生 mapId/scoreRecord/scoreCurrent/isNewRecord/commentNew/commentOld/runeCount/ts/runeIds，并继承 CommonFinishBattleResponse/PlayerDeltaResponse。"
+    },
+    {
+      "path": "/crisis/getGoodList",
+      "request": "CrisisCommonGetShopDataRequest",
+      "response": "CrisisCommonGetShopDataResponse",
+      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：请求为空；响应继承 PlayerDeltaResponse，字段 permanent/season/progressGoodList。危机商店共用 DTO，路径 GetGoodList 与类名 GetShopData 异名，显式覆盖避免启发式漏配。"
+    },
+    {
+      "path": "/crisisV2/getGoodList",
+      "request": "CrisisCommonGetShopDataRequest",
+      "response": "CrisisCommonGetShopDataResponse",
+      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：危机 V1/V2 商店共用空请求与 permanent/season/progressGoodList 三列表响应，响应继承 PlayerDeltaResponse。客户端没有 CrisisV2GetGoodList DTO，显式映射共用类型。"
     }
   ]
 }

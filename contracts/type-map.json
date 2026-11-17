@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 348,
-    "both": 205,
+    "both": 207,
     "request_only": 6,
     "response_only": 2,
-    "unmatched": 135,
+    "unmatched": 133,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 51
+    "manual_overrides": 57
   },
   "ground_truth": [
     {
@@ -2435,23 +2435,41 @@
     {
       "path": "/crisis/buyGoods",
       "request": {
-        "class": "Act5D1BuyGoodsRequest",
-        "confidence": "suffix",
+        "class": "CrisisBuyShopRequest",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          },
+          {
+            "name": "perm",
+            "ty": "int"
+          }
+        ]
       },
       "response": {
-        "class": "Act5D1BuyGoodsResponse",
-        "confidence": "suffix",
+        "class": "CrisisBuyShopResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机商店共用购买请求 goodId:string/count:int/perm:int，响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGoods 与类名 BuyShop 异名，旧映射未命中。"
     },
     {
       "path": "/crisis/challengeRewardAll",
@@ -2480,23 +2498,24 @@
     {
       "path": "/crisis/getGoodList",
       "request": {
-        "class": "VoucherSkinGetGoodListRequest",
-        "confidence": "suffix",
+        "class": "CrisisCommonGetShopDataRequest",
+        "confidence": "manual-override",
         "base": null,
         "fields": []
       },
       "response": {
-        "class": "VoucherSkinGetGoodListResponse",
-        "confidence": "suffix",
-        "base": null,
+        "class": "CrisisCommonGetShopDataResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
         "fields": [
           {
-            "name": "goodList",
-            "ty": "List<ShopSkinItemViewModel>"
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
           }
         ]
       },
-      "envelope": "plain"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：请求为空；响应继承 PlayerDeltaResponse，字段 permanent/season/progressGoodList。危机商店共用 DTO，路径 GetGoodList 与类名 GetShopData 异名，显式覆盖避免启发式漏配。"
     },
     {
       "path": "/crisis/getInfo",
@@ -2543,9 +2562,17 @@
       "path": "/crisisV2/battleFinish",
       "request": {
         "class": "CrisisV2BattleFinishRequest",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleRequest",
         "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          },
           {
             "name": "battleLog",
             "ty": "string"
@@ -2554,7 +2581,7 @@
       },
       "response": {
         "class": "CrisisV2BattleFinishResponse",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleResponse",
         "fields": [
           {
@@ -2575,13 +2602,14 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:127392–127445、127788–127792；2.7.71 Torappu/CrisisV2BattleFinishRequest.cs:6–10、CommonFinishBattleRequest.cs:15–36,141–147：请求继承 AES 战报 data:string 与 battleData（isCheat:string/completeTime:long/stats:Dictionary<string,string>），另含 battleLog:string。显式字段避免 CommonFinishBattleRequest 嵌套类令扫描器漏掉外层字段。响应原生 mapId/scoreRecord/scoreCurrent/isNewRecord/commentNew/commentOld/runeCount/ts/runeIds，并继承 CommonFinishBattleResponse/PlayerDeltaResponse。"
     },
     {
       "path": "/crisisV2/battleStart",
       "request": {
         "class": "CrisisV2BattleStartRequest",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "CrisisStartBattleBaseRequest",
         "fields": [
           {
@@ -2604,7 +2632,7 @@
       },
       "response": {
         "class": "CrisisV2BattleStartResponse",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "CrisisStartBattleBaseResponse",
         "fields": [
           {
@@ -2621,13 +2649,47 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:127106–127116、127370–127389；2.7.71 Torappu/CrisisStartBattleBaseRequest.cs:6–14 与 CrisisV2BattleStartRequest.cs:7–15。原生请求继承 squad/assistFriend，另含 mapId/runeSlots；显式字段防止继承字段漏扫。响应继承 CrisisStartBattleBaseResponse/CommonStartBattleResponse（result/battleId）及 PlayerDeltaResponse。"
     },
     {
       "path": "/crisisV2/buyGood",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CrisisBuyShopRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          },
+          {
+            "name": "perm",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CrisisBuyShopResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:127235–127257 与 2.7.71 Torappu/CrisisBuyShopRequest.cs:6–18、CrisisBuyShopResponse.cs:7–11：危机 V1/V2 购买共用 goodId:string/count:int/perm:int，请求原生 perm 不可丢弃；响应 items:List<RewardItemModel> 继承 PlayerDeltaResponse。路径 BuyGood 与类名 BuyShop 异名，旧映射未命中。"
     },
     {
       "path": "/crisisV2/confirmMissions",
@@ -2666,9 +2728,25 @@
     },
     {
       "path": "/crisisV2/getGoodList",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "CrisisCommonGetShopDataRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "CrisisCommonGetShopDataResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 dump.cs:127140–127233 与 2.7.71 Torappu/CrisisCommonGetShopDataRequest.cs、CrisisCommonGetShopDataResponse.cs：危机 V1/V2 商店共用空请求与 permanent/season/progressGoodList 三列表响应，响应继承 PlayerDeltaResponse。客户端没有 CrisisV2GetGoodList DTO，显式映射共用类型。"
     },
     {
       "path": "/crisisV2/getInfo",

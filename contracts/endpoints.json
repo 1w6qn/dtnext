@@ -10447,7 +10447,17 @@
       "response": "CrisisV1BattleFinishResponse",
       "body": {
         "mode": "optional-object",
-        "fields": []
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
       },
       "handler": "crisis-battle-finish",
       "auth": true,
@@ -10545,6 +10555,15 @@
             "ty": "i64",
             "required": true,
             "source": "compat"
+          },
+          {
+            "name": "perm",
+            "wire": [
+              "perm"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
           }
         ]
       },
@@ -10888,6 +10907,24 @@
             "ty": "string-list",
             "required": true,
             "source": "client"
+          },
+          {
+            "name": "squad",
+            "wire": [
+              "squad"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "assist_friend",
+            "wire": [
+              "assistFriend"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
           }
         ]
       },
@@ -10932,6 +10969,24 @@
               "battleLog"
             ],
             "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
             "required": false,
             "source": "client"
           }
@@ -11164,6 +11219,15 @@
             "ty": "i64",
             "required": true,
             "source": "compat"
+          },
+          {
+            "name": "perm",
+            "wire": [
+              "perm"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
           }
         ]
       },

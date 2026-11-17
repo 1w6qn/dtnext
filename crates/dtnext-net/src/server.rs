@@ -3765,7 +3765,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisBattleFinish => {
-            let Some(_req) =
+            let Some(req) =
                 dtnext_contract::request::CrisisV1BattleFinishRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
@@ -3775,6 +3775,7 @@ async fn handle(
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBattleFinish {
                 uid: uid_for_shard,
                 now,
+                data: req.data.unwrap_or_default(),
                 reply,
             })
             .await;
@@ -3961,37 +3962,17 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisV2BattleFinish => {
-            let Some(_req) =
-                dtnext_contract::request::CrisisV2BattleFinishRequest::parse(&body).ok()
-            else {
+            let Some(req) = dtnext_contract::request::CrisisV2BattleFinishRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
-            // 客户端 `CrisisV2BattleFinishRequest` 继承 `CommonFinishBattleRequest`，请求体里除
-            // 契约声明的 `battleLog` 外还会有 `data`（AES 加密战报，与 quest battleFinish /
-            // recalRune 同格式，含 completeState）与 `battleData`。契约暂未声明这两个继承字段，
-            // 这里从原始 body 只读提取（不改契约形状），供 shard/rules 做通关校验。
-            let raw: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
-            let battle_data = raw
-                .get("data")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let battle_log = raw
-                .get("battleLog")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .or_else(|| _req.battle_log.clone())
-                .unwrap_or_default();
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleFinish {
-                uid: uid_for_shard,
-                now,
-                battle_data,
-                battle_log,
+                uid: uid_for_shard, now,
+                battle_data: req.data.unwrap_or_default(),
+                battle_log: req.battle_log.unwrap_or_default(),
                 reply,
-            })
-            .await;
+            }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisV2GetSnapshot => {
