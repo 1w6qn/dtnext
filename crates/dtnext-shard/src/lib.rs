@@ -33,6 +33,7 @@ use dtnext_contract::encode::{body, Part, EMPTY_DELTA};
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_mail::{MailItem, MailState, MailTemplate};
+use dtnext_rules::trading::{delivery_mission_items, DeliverySelection};
 use dtnext_rules::{
     BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
     TradingConstants, WorkshopFormula,
@@ -356,6 +357,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         room_slot_id: String,
+        index: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：追加一个预设队列（用当前排班或显式列表；WAL op=14）。
@@ -412,6 +414,8 @@ pub enum ShardRequest {
     CompleteUpgradeRoom {
         uid: String,
         now: i64,
+        room_slot_id: String,
+        target_level: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：降级房间（CanLevelDown/电力校验；WAL op=11）。
@@ -532,6 +536,7 @@ pub enum ShardRequest {
     GainAssistIntimacy {
         uid: String,
         now: i64,
+        char_inst_id: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：/building/confirmPrivateDormIntimacy（抬到上限；WAL op=31）。
@@ -2360,7 +2365,12 @@ impl ClueOp {
 
     /// 从 WAL payload 反解（缺字段 → None，重放时跳过这条记录）。
     fn from_payload(payload: &serde_json::Value) -> Option<Self> {
-        let text = |key: &str| payload.get(key).and_then(|v| v.as_str()).map(str::to_string);
+        let text = |key: &str| {
+            payload
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
         match payload.get("op").and_then(|v| v.as_str())? {
             "daily" => Some(Self::Daily),
             "send" => Some(Self::Send {
@@ -2379,11 +2389,17 @@ impl ClueOp {
                     })
                     .unwrap_or_default(),
             }),
-            "putBoard" => Some(Self::PutBoard { clue_id: text("clueId")? }),
+            "putBoard" => Some(Self::PutBoard {
+                clue_id: text("clueId")?,
+            }),
             "putBoardAuto" => Some(Self::PutBoardAuto),
             "takeBoard" => Some(Self::TakeBoard { ty: text("ty")? }),
-            "deleteOwn" => Some(Self::DeleteOwn { clue_id: text("clueId")? }),
-            "deleteReceive" => Some(Self::DeleteReceive { clue_id: text("clueId")? }),
+            "deleteOwn" => Some(Self::DeleteOwn {
+                clue_id: text("clueId")?,
+            }),
+            "deleteReceive" => Some(Self::DeleteReceive {
+                clue_id: text("clueId")?,
+            }),
             "box" => Some(Self::Box),
             "meetingReward" => Some(Self::MeetingReward),
             "messageBoardContent" => Some(Self::BoardContent),
@@ -2872,9 +2888,10 @@ fn run_shard(
                 uid,
                 now,
                 room_slot_id,
+                index,
                 reply,
             } => {
-                let out = worker.use_one_preset_queue(&uid, now, &room_slot_id);
+                let out = worker.use_one_preset_queue(&uid, now, &room_slot_id, index);
                 let _ = reply.send(out);
             }
             ShardRequest::AddPresetQueue {
@@ -2906,7 +2923,8 @@ fn run_shard(
                 queue,
                 reply,
             } => {
-                let out = worker.edit_preset_queue(&uid, now, &room_slot_id, index, queue.as_deref());
+                let out =
+                    worker.edit_preset_queue(&uid, now, &room_slot_id, index, queue.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::ChangeManufactureSolution {
@@ -2946,8 +2964,8 @@ fn run_shard(
                 let out = worker.upgrade_room(&uid, now, &room_slot_id, target_level);
                 let _ = reply.send(out);
             }
-            ShardRequest::CompleteUpgradeRoom { uid, now, reply } => {
-                let out = worker.complete_upgrade_room(&uid, now);
+            ShardRequest::CompleteUpgradeRoom { uid, now, room_slot_id, target_level, reply } => {
+                let out = worker.complete_upgrade_room(&uid, now, &room_slot_id, target_level);
                 let _ = reply.send(out);
             }
             ShardRequest::DegradeRoom {
@@ -3089,8 +3107,8 @@ fn run_shard(
                 let out = worker.gain_all_intimacy(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::GainAssistIntimacy { uid, now, reply } => {
-                let out = worker.gain_assist_intimacy(&uid, now);
+            ShardRequest::GainAssistIntimacy { uid, now, char_inst_id, reply } => {
+                let out = worker.gain_assist_intimacy(&uid, now, char_inst_id);
                 let _ = reply.send(out);
             }
             ShardRequest::ConfirmPrivateDormIntimacy {
@@ -3241,7 +3259,8 @@ fn run_shard(
                 target_skill,
                 reply,
             } => {
-                let out = worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
+                let out =
+                    worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
                 let _ = reply.send(out);
             }
             ShardRequest::SocialRead { uid, now, reply } => {
@@ -5116,6 +5135,7 @@ struct ShardWorker {
     shop_free_cash: bool,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
+    manufact_input_capacity: i64,
     /// 内容包里的加工站配方（B：加工站合成）；缺包时为空表，合成 no-op。
     workshop_formulas: HashMap<String, WorkshopFormula>,
     /// 内容包里的加工站蓄力表（charId → ws_bonus id）；缺包时为空表，蓄力不参与。
@@ -5197,6 +5217,10 @@ impl ShardWorker {
             .as_deref()
             .map(dtnext_rules::load_manufact_formulas)
             .unwrap_or_default();
+        let manufact_input_capacity = package
+            .as_deref()
+            .map(dtnext_rules::manufact_input_capacity)
+            .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
         let building_constants = package
             .as_deref()
             .map(dtnext_rules::load_building_constants)
@@ -5248,7 +5272,9 @@ impl ShardWorker {
             pay_orders_path,
             mail_seed,
             recal_rune,
-            manufact_formulas,            training_ground,
+            manufact_formulas,
+            manufact_input_capacity,
+            training_ground,
 
             workshop_formulas,
             workshop_bonus,
@@ -5350,9 +5376,12 @@ impl ShardWorker {
             });
         }
         let mut prepared = player.player.fork();
-        let data = dtnext_rules::social_events::apply(
-            &mut prepared, &package, uid, now, action, args,
-        ).map_err(ShardError::from)?;
+        let data = match dtnext_rules::building_events::apply(&mut prepared, &package, uid, now, action, args)
+            .map_err(ShardError::from)? {
+            Some(data) => data,
+            None => dtnext_rules::social_events::apply(&mut prepared, &package, uid, now, action, args)
+                .map_err(ShardError::from)?,
+        };
         let mut parts = serde_json::Map::new();
         for key in prepared
             .persist_dirty_partitions()
@@ -5507,7 +5536,10 @@ impl ShardWorker {
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(ts, uid, OP_BUILDING_SYNC, &[]);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let formulas = &self.manufact_formulas;
         let constants = &self.building_constants;
         let trading = &self.trading;
@@ -5533,9 +5565,13 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SETTLE_MANUFACTURE, &payload);
         let formulas = &self.manufact_formulas;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let input_capacity = self.manufact_input_capacity;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
-            .settle_manufacture_response(now, room_slot_ids, supplement, formulas)
+            .settle_manufacture_response(now, room_slot_ids, supplement, input_capacity, formulas)
             .map_err(ShardError::from)
     }
 
@@ -5556,9 +5592,12 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ASSIGN_CHAR, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
-            .assign_char_response(room_slot_id, char_inst_ids, package.as_deref())
+            .assign_char_response(now, room_slot_id, char_inst_ids, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -5579,9 +5618,12 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_CHANGE_WORK_CHAR, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
-            .batch_change_work_char_response(room_slot_id, char_inst_ids, package.as_deref())
+            .batch_change_work_char_response(now, room_slot_id, char_inst_ids, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -5598,23 +5640,29 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_REST_CHAR, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
-            .batch_rest_char_response(char_inst_ids, package.as_deref())
+            .batch_rest_char_response(now, char_inst_ids, package.as_deref())
             .map_err(ShardError::from)
     }
 
     /// 模块 #2：/building/useOnePresetQueue（先写 WAL，再应用预设队列，响应带 delta）。
-    fn use_one_preset_queue(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
+    fn use_one_preset_queue(&mut self, uid: &str, now: i64, room_slot_id: &str, index: Option<i64>) -> ShardResult {
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotId": room_slot_id });
+        let payload = serde_json::json!({ "slotId": room_slot_id, "index": index });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_USE_ONE_PRESET_QUEUE, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
-            .use_one_preset_queue_response(room_slot_id, package.as_deref())
+            .use_one_preset_queue_response(now, room_slot_id, index, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -5633,10 +5681,12 @@ impl ShardWorker {
         if let Some(ids) = char_inst_ids {
             payload.insert("charInstIdList".into(), serde_json::json!(ids));
         }
-        let payload =
-            serde_json::to_vec(&serde_json::Value::Object(payload)).unwrap_or_default();
+        let payload = serde_json::to_vec(&serde_json::Value::Object(payload)).unwrap_or_default();
         self.log_record(now, uid, OP_ADD_PRESET_QUEUE, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
             .add_preset_queue_response(room_slot_id, char_inst_ids)
             .map_err(ShardError::from)
@@ -5655,7 +5705,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": room_slot_id, "index": index });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DELETE_PRESET_QUEUE, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
             .delete_preset_queue_response(room_slot_id, index)
             .map_err(ShardError::from)
@@ -5679,7 +5732,10 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EDIT_PRESET_QUEUE, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
             .edit_preset_queue_response(room_slot_id, index, queue)
             .map_err(ShardError::from)
@@ -5703,21 +5759,32 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_MANUFACTURE_SOLUTION, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let formulas = &self.manufact_formulas;
+        let input_capacity = self.manufact_input_capacity;
         player
             .change_manufacture_solution_response(
                 formulas,
                 room_slot_id,
                 target_formula_id,
                 solution_count,
+                input_capacity,
                 now,
             )
             .map_err(ShardError::from)
     }
 
     /// 模块 #2：/building/buildRoom（先写 WAL，再扣成本建房间，响应带 delta）。
-    fn build_room(&mut self, uid: &str, now: i64, room_slot_id: &str, room_id: &str) -> ShardResult {
+    fn build_room(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        room_id: &str,
+    ) -> ShardResult {
         self.prepare_social_period(uid, now)?;
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5728,7 +5795,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BUILD_ROOM, &payload);
         let package = self.package.as_deref();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
             .build_room_response(now, room_slot_id, room_id, package)
             .map_err(ShardError::from)
@@ -5744,28 +5814,35 @@ impl ShardWorker {
     ) -> ShardResult {
         self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
+        let payload = serde_json::json!({ "version": 2,
             "roomSlotId": room_slot_id,
             "targetLevel": target_level,
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_ROOM, &payload);
         let package = self.package.as_deref();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
             .upgrade_room_response(room_slot_id, target_level, package)
             .map_err(ShardError::from)
     }
 
     /// 模块 #2：/building/completeUpgradeRoom（先写 WAL，再完成结算，响应 202 + delta）。
-    fn complete_upgrade_room(&mut self, uid: &str, now: i64) -> ShardResult {
+    fn complete_upgrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str, target_level: i64) -> ShardResult {
         self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &[]);
+        let payload = serde_json::to_vec(&serde_json::json!({"version":2,"roomSlotId":room_slot_id,"targetLevel":target_level})).unwrap_or_default();
+        self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
-            .complete_upgrade_room_response(now, package.as_deref())
+            .complete_upgrade_room_response(now, room_slot_id, target_level, package.as_deref())
             .map_err(ShardError::from)
     }
 
@@ -5777,7 +5854,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DEGRADE_ROOM, &payload);
         let package = self.package.as_deref();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player
             .degrade_room_response(room_slot_id, package)
             .map_err(ShardError::from)
@@ -5791,7 +5871,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_BGM, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_bgm_response(music_id, package.as_deref())
     }
 
@@ -5808,7 +5891,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "type": slot_type, "charInstId": char_inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_BUILDING_ASSIST, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_building_assist_response(slot_type, char_inst_id)
     }
 
@@ -5826,7 +5912,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BUY_LABOR, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.buy_labor_response(buy_count, cost_ap, package.as_deref())
     }
 
@@ -5840,10 +5929,13 @@ impl ShardWorker {
     ) -> ShardResult {
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotId": slot_id, "charInstId": char_inst_id });
+        let payload = serde_json::json!({ "version": 2, "slotId": slot_id, "charInstId": char_inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_PRIVATE_DORM_OWNER, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_private_dorm_owner_response(slot_id, char_inst_id)
     }
 
@@ -5855,19 +5947,25 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CLEAN_ROOM_SLOT, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.clean_room_slot_response(room_slot_id, package.as_deref())
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.clean_room_slot_response(now, room_slot_id, package.as_deref())
     }
 
     /// 模块 #2：/building/settleSale（先写 WAL，再结算每个房间的全部贸易订单）。
     fn settle_sale(&mut self, uid: &str, now: i64, room_slot_ids: &[String]) -> ShardResult {
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "roomSlotIdList": room_slot_ids });
+        let payload = serde_json::json!({ "version": 2, "roomSlotIdList": room_slot_ids });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SETTLE_SALE, &payload);
         let trading = self.trading;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.settle_sale_response(now, room_slot_ids, &trading)
     }
 
@@ -5880,22 +5978,28 @@ impl ShardWorker {
         order_id: Option<i64>,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id });
+        let payload = serde_json::json!({ "version": 2, "slotId": slot_id, "orderId": order_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DELIVERY_ORDER, &payload);
         let trading = self.trading;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.delivery_order_response(now, slot_id, order_id, &trading)
     }
 
     /// 模块 #2：/building/deliveryBatchOrder（先写 WAL，再批量交付贸易订单）。
     fn delivery_batch_order(&mut self, uid: &str, now: i64, slot_list: &[String]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotList": slot_list });
+        let payload = serde_json::json!({ "version": 2, "slotList": slot_list });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DELIVERY_BATCH_ORDER, &payload);
         let trading = self.trading;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.delivery_batch_order_response(now, slot_list, &trading)
     }
 
@@ -5913,7 +6017,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ACCELERATE_ORDER, &payload);
         let trading = self.trading;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.accelerate_order_response(now, slot_id, order_id, cost, &trading)
     }
 
@@ -5925,37 +6032,51 @@ impl ShardWorker {
         self.log_record(now, uid, OP_CLUE, &payload);
         let clue = self.clue.clone();
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.clue_response(now, op, &clue, package.as_deref())
     }
 
     /// 模块 #2：/building/gainIntimacy（先写 WAL，再给单名干员加信赖）。
     fn gain_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id });
+        let payload = serde_json::json!({ "version":2,"maxFavor":self.max_favor,"charInstId": char_inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_GAIN_INTIMACY, &payload);
-        let basic = self.building_constants.basic_favor_per_day;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let basic = self.max_favor;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.gain_intimacy_response(basic, char_inst_id)
     }
 
     /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
     fn gain_all_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_GAIN_ALL_INTIMACY, &[]);
-        let basic = self.building_constants.basic_favor_per_day;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let payload = serde_json::to_vec(&serde_json::json!({"version":2,"maxFavor":self.max_favor})).unwrap_or_default();
+        self.log_record(now, uid, OP_GAIN_ALL_INTIMACY, &payload);
+        let basic = self.max_favor;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.gain_all_intimacy_response(basic)
     }
 
     /// 模块 #2：/building/gainAssistIntimacy（只处理助战干员）。
-    fn gain_assist_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
+    fn gain_assist_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_GAIN_ASSIST_INTIMACY, &[]);
-        let basic = self.building_constants.basic_favor_per_day;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.gain_assist_intimacy_response(basic)
+        let payload = serde_json::to_vec(&serde_json::json!({"version":3,"maxFavor":self.max_favor,"charInstId":char_inst_id})).unwrap_or_default();
+        self.log_record(now, uid, OP_GAIN_ASSIST_INTIMACY, &payload);
+        let basic = self.max_favor;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.gain_assist_intimacy_response(basic, char_inst_id)
     }
 
     /// 模块 #2：/building/confirmPrivateDormIntimacy（直接抬到信赖上限）。
@@ -5967,24 +6088,33 @@ impl ShardWorker {
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let max_favor = self.max_favor;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "maxFavor": max_favor });
+        let payload = serde_json::json!({ "version":2,"charInstId": char_inst_id, "maxFavor": max_favor });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CONFIRM_PRIVATE_DORM_INTIMACY, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.confirm_private_dorm_intimacy_response(char_inst_id, max_favor)
     }
 
     /// 模块 #2：/building/getAssistReport（只读，不写 WAL）。
     fn get_assist_report(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.get_assist_report_response(now)
     }
 
     /// 模块 #2：/building/getThumbnailUrl（只读，不写 WAL）。
     fn get_thumbnail_url(&mut self, uid: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.get_thumbnail_url_response()
     }
 
@@ -5992,7 +6122,10 @@ impl ShardWorker {
     fn upgrade_diy_level(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(now, uid, OP_UPGRADE_DIY_LEVEL, &[]);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.upgrade_diy_level_response(now)
     }
 
@@ -6008,7 +6141,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": slot_id, "strategy": strategy });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_STRATEGY, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_strategy_response(slot_id, strategy)
     }
 
@@ -6030,7 +6166,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_SALE_SOLUTION, &payload);
         let trading = self.trading;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_sale_solution_response(slot_id, strategy, stock_limit, &trading)
     }
 
@@ -6040,18 +6179,31 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DELETE_ORDER, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.delete_order_response(slot_id, order_id)
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        let trading = self.trading;
+        player.delete_order_response(now, slot_id, order_id, &trading)
     }
 
     /// 模块 #2：/building/workshopDecomposition（家具分解 → 产物入库存）。
-    fn workshop_decomposition(&mut self, uid: &str, now: i64, furni_id: &str, times: i64) -> ShardResult {
+    fn workshop_decomposition(
+        &mut self,
+        uid: &str,
+        now: i64,
+        furni_id: &str,
+        times: i64,
+    ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "furniId": furni_id, "times": times });
+        let payload = serde_json::json!({ "version": 2, "furniId": furni_id, "times": times });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_WORKSHOP_DECOMPOSITION, &payload);
         let furniture = self.furniture.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.workshop_decomposition_response(furni_id, times, &furniture)
     }
     /// 模块 #2：/building/changePresetName（预设队列名称写 building.presetQueues[slot].name）。
@@ -6066,7 +6218,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": slot_id, "name": name });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_PRESET_NAME, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_preset_name_response(slot_id, name)
     }
 
@@ -6088,7 +6243,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &payload);
         let furniture = self.furniture.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.save_diy_preset_solution_response(name, solution_id, solution, &furniture)
     }
 
@@ -6102,18 +6260,16 @@ impl ShardWorker {
     ) -> ShardResult {
         self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "roomSlotId": room_slot_id, "solution": solution });
+        let payload = serde_json::json!({ "version": 2, "roomSlotId": room_slot_id, "solution": solution });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_DIY_SOLUTION, &payload);
         let furniture = self.furniture.clone();
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.change_diy_solution_response(
-            room_slot_id,
-            solution,
-            &furniture,
-            package.as_deref(),
-        )
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.change_diy_solution_response(room_slot_id, solution, &furniture, package.as_deref())
     }
 
     /// 模块 #2：/building/editLockQueue（lockPos → rooms.DORMITORY[slot].lockQueue）。
@@ -6133,7 +6289,10 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EDIT_LOCK_QUEUE, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.edit_lock_queue_response(lock_pos, slot_id, locked)
     }
 
@@ -6155,14 +6314,20 @@ impl ShardWorker {
             .map(dtnext_rules::manufact_reduce_time_unit)
             .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
         let formula = {
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let player = self
+                .players
+                .get_mut(uid)
+                .expect("player entry was just ensured");
             player
                 .player
                 .get(&["building", "rooms", "MANUFACTURE", slot_id, "formulaId"])
                 .and_then(|value| value.as_str().map(str::to_string))
                 .and_then(|formula_id| self.manufact_formulas.get(&formula_id).cloned())
         };
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.accelerate_solution_response(now, slot_id, cost, formula.as_ref(), reduce_time_unit)
     }
 
@@ -6185,7 +6350,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_SPECIALIZATION, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.upgrade_specialization_response(
             now,
             char_inst_id,
@@ -6212,7 +6380,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_SPECIALIZATION, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.complete_upgrade_specialization_response(
             now,
             char_inst_id,
@@ -6315,7 +6486,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_VISIT_BUILDING, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.visit_building_response(now, friend_id, package.as_deref())
     }
     /// 模块 #4：/mission/confirmMission（先写 WAL，再按存档任务进度发奖）。
@@ -16249,8 +16423,18 @@ fn apply_record(
                 .get("supplement")
                 .and_then(|value| value.as_i64())
                 .unwrap_or(0);
-            match dtnext_rules::settle_manufacture(state, formulas, &room_slot_ids, supplement, record.ts)
-            {
+            let input_capacity = package
+                .as_deref()
+                .map(|pkg| dtnext_rules::manufact_input_capacity(pkg.as_ref()))
+                .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
+            match dtnext_rules::settle_manufacture(
+                state,
+                formulas,
+                &room_slot_ids,
+                supplement,
+                input_capacity,
+                record.ts,
+            ) {
                 Ok(outcome) => {
                     if let Some(pkg) = package.map(|value| &**value) {
                         if let Err(err) = dtnext_rules::mission_on_manufacture_settle(
@@ -16265,6 +16449,18 @@ fn apply_record(
                                 error = %err,
                                 "replay mission manufacture progress failed"
                             );
+                        }
+                        if outcome.produced_total > 0 {
+                            if let Err(err) =
+                                dtnext_rules::medal_progress::settle_event_counter_medals(
+                                    state,
+                                    pkg,
+                                    record.ts,
+                                    "BuildingManufactureProductTimes",
+                                )
+                            {
+                                tracing::warn!(error = %err, "replay manufacture medals failed");
+                            }
                         }
                     }
                     // 副手报告日聚合：重放与实时路径同函数同 ts，桶取值幂等不双计。
@@ -16366,6 +16562,7 @@ fn apply_record(
             match dtnext_rules::assign_char(
                 state,
                 package.map(|pkg| pkg.as_ref()),
+                record.ts,
                 &room_slot_id,
                 &char_inst_ids,
             ) {
@@ -16406,6 +16603,7 @@ fn apply_record(
             match dtnext_rules::batch_change_work_char(
                 state,
                 package.map(|pkg| pkg.as_ref()),
+                record.ts,
                 room_slot_id.as_deref(),
                 char_inst_ids.as_deref(),
             ) {
@@ -16442,6 +16640,7 @@ fn apply_record(
             match dtnext_rules::batch_rest_char(
                 state,
                 package.map(|pkg| pkg.as_ref()),
+                record.ts,
                 char_inst_ids.as_deref(),
             ) {
                 Ok(_) => {}
@@ -16474,7 +16673,14 @@ fn apply_record(
                 );
                 return;
             };
-            match dtnext_rules::use_one_preset_queue(state, package.map(|pkg| pkg.as_ref()), slot_id) {
+            // 旧 WAL 缺 index 时保留历史自动推荐行为。
+            match dtnext_rules::room::use_one_preset_queue_at(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                record.ts,
+                slot_id,
+                payload.get("index").and_then(serde_json::Value::as_i64),
+            ) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -16508,7 +16714,12 @@ fn apply_record(
             let list: Option<Vec<i64>> = payload
                 .get("charInstIdList")
                 .and_then(|value| value.as_array())
-                .map(|values| values.iter().filter_map(serde_json::Value::as_i64).collect());
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                });
             match dtnext_rules::add_preset_queue(state, slot_id, list.as_deref()) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
@@ -16603,8 +16814,9 @@ fn apply_record(
                 );
                 return;
             };
-            let Some(char_inst_id) =
-                payload.get("charInstId").and_then(serde_json::Value::as_i64)
+            let Some(char_inst_id) = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64)
             else {
                 tracing::warn!(
                     seq = record.seq,
@@ -16643,7 +16855,8 @@ fn apply_record(
             };
             let buy_count = payload.get("buyCount").and_then(serde_json::Value::as_i64);
             let cost_ap = payload.get("costAp").and_then(serde_json::Value::as_i64);
-            match dtnext_rules::buy_labor(state, package.map(|value| &**value), buy_count, cost_ap) {
+            match dtnext_rules::buy_labor(state, package.map(|value| &**value), buy_count, cost_ap)
+            {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -16681,7 +16894,12 @@ fn apply_record(
                 );
                 return;
             }
-            match dtnext_rules::set_private_dorm_owner(state, slot_id, char_inst_id) {
+            let result = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::set_private_dorm_owner(state, slot_id, char_inst_id)
+            } else {
+                dtnext_rules::housing::set_private_dorm_owner_legacy(state, slot_id, char_inst_id)
+            };
+            match result {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -16716,7 +16934,12 @@ fn apply_record(
                 );
                 return;
             }
-            match dtnext_rules::clean_room_slot(state, package.map(|pkg| pkg.as_ref()), room_slot_id) {
+            match dtnext_rules::clean_room_slot(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                record.ts,
+                room_slot_id,
+            ) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -16739,6 +16962,9 @@ fn apply_record(
                     return;
                 }
             };
+            let legacy = payload.get("version").and_then(serde_json::Value::as_i64) != Some(2);
+            let settle = if legacy { dtnext_rules::trading::settle_sale_legacy } else { dtnext_rules::trading::settle_sale };
+            let mission_snapshot = if legacy { dtnext_rules::trading::delivery_mission_items_legacy } else { delivery_mission_items };
             let room_slot_ids: Vec<String> = payload
                 .get("roomSlotIdList")
                 .and_then(|value| value.as_array())
@@ -16749,7 +16975,12 @@ fn apply_record(
                 })
                 .unwrap_or_default();
             // 与实时路径同序：先在记录时刻推进订单时间模型，再结算。
-            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+            if let Err(err) = dtnext_rules::accrue_trading_with_package(
+                state,
+                trading,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16757,8 +16988,22 @@ fn apply_record(
                     "replay settleSale accrue failed"
                 );
             }
-            match dtnext_rules::settle_sale(state, trading, &room_slot_ids, record.ts) {
+            let mission_items =
+                mission_snapshot(state, &room_slot_ids, DeliverySelection::All);
+            match settle(state, trading, &room_slot_ids, record.ts) {
                 Ok(outcome) => {
+                    if !legacy && outcome.settled_orders > 0 {
+                        if let Err(err) = dtnext_rules::recompute_char_scales_at(state, package.map(|value| &**value), record.ts) {
+                            tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay trade speed refresh failed");
+                        }
+                    }
+                    if let Err(err) = advance_delivery_missions(
+                        state,
+                        package.map(|value| &**value),
+                        &mission_items,
+                    ) {
+                        tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay mission settle sale progress failed");
+                    }
                     // 副手报告日聚合：与实时路径一致（完成订单数 + 龙门币）。
                     assist_report_add_trading(
                         state,
@@ -16774,6 +17019,11 @@ fn apply_record(
                     "replay settleSale failed; skipping (original request did not apply)"
                 ),
             }
+            if let Err(err) =
+                dtnext_rules::refresh_trading_timeline(state, trading, &room_slot_ids, record.ts)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay settleSale timeline refresh failed");
+            }
         }
         OP_DELIVERY_ORDER => {
             let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
@@ -16788,6 +17038,9 @@ fn apply_record(
                     return;
                 }
             };
+            let legacy = payload.get("version").and_then(serde_json::Value::as_i64) != Some(2);
+            let settle = if legacy { dtnext_rules::trading::delivery_order_legacy } else { dtnext_rules::trading::delivery_order };
+            let mission_snapshot = if legacy { dtnext_rules::trading::delivery_mission_items_legacy } else { delivery_mission_items };
             let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
                 tracing::warn!(
                     seq = record.seq,
@@ -16797,7 +17050,12 @@ fn apply_record(
                 return;
             };
             let order_id = payload.get("orderId").and_then(serde_json::Value::as_i64);
-            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+            if let Err(err) = dtnext_rules::accrue_trading_with_package(
+                state,
+                trading,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16805,9 +17063,18 @@ fn apply_record(
                     "replay deliveryOrder accrue failed"
                 );
             }
-            match dtnext_rules::delivery_order(state, slot_id, order_id) {
+            let selection = order_id
+                .map(DeliverySelection::Order)
+                .unwrap_or(DeliverySelection::First);
+            let mission_items = mission_snapshot(state, &[slot_id.to_string()], selection);
+            match settle(state, slot_id, order_id) {
                 Ok(outcome) => {
                     if outcome.delivered {
+                        if !legacy {
+                            if let Err(err) = dtnext_rules::recompute_char_scales_at(state, package.map(|value| &**value), record.ts) {
+                                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay trade speed refresh failed");
+                            }
+                        }
                         // 副手报告日聚合：完成 1 单 + 龙门币收益。
                         assist_report_add_trading(
                             state,
@@ -16815,17 +17082,17 @@ fn apply_record(
                             assist_report_gold(&outcome.gains),
                             1,
                         );
-                        if let Some(pkg) = package.map(|value| &**value) {
-                            if let Err(err) =
-                                dtnext_rules::mission_on_delivery_order(state, pkg, 1)
-                            {
-                                tracing::warn!(
-                                    seq = record.seq,
-                                    uid = %record.uid,
-                                    error = %err,
-                                    "replay mission delivery progress failed"
-                                );
-                            }
+                        if let Err(err) = advance_delivery_missions(
+                            state,
+                            package.map(|value| &**value),
+                            &mission_items,
+                        ) {
+                            tracing::warn!(
+                                seq = record.seq,
+                                uid = %record.uid,
+                                error = %err,
+                                "replay mission delivery progress failed"
+                            );
                         }
                     }
                 }
@@ -16835,6 +17102,14 @@ fn apply_record(
                     error = %err,
                     "replay deliveryOrder failed; skipping (original request did not apply)"
                 ),
+            }
+            if let Err(err) = dtnext_rules::refresh_trading_timeline(
+                state,
+                trading,
+                &[slot_id.to_string()],
+                record.ts,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deliveryOrder timeline refresh failed");
             }
         }
         OP_DELIVERY_BATCH_ORDER => {
@@ -16850,6 +17125,9 @@ fn apply_record(
                     return;
                 }
             };
+            let legacy = payload.get("version").and_then(serde_json::Value::as_i64) != Some(2);
+            let settle = if legacy { dtnext_rules::trading::delivery_batch_legacy } else { dtnext_rules::trading::delivery_batch };
+            let mission_snapshot = if legacy { dtnext_rules::trading::delivery_mission_items_legacy } else { delivery_mission_items };
             let slot_list: Vec<String> = payload
                 .get("slotList")
                 .and_then(|value| value.as_array())
@@ -16859,7 +17137,12 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+            if let Err(err) = dtnext_rules::accrue_trading_with_package(
+                state,
+                trading,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16868,24 +17151,26 @@ fn apply_record(
                 );
             }
             // 规则会清空库存，完成订单数必须在调用前统计（与实时路径同序）。
-            let orders = assist_report_pending_orders(state, &slot_list);
-            match dtnext_rules::delivery_batch(state, &slot_list) {
+            let mission_items = mission_snapshot(state, &slot_list, DeliverySelection::All);
+            let orders = mission_items.len() as i64;
+            match settle(state, &slot_list) {
                 Ok(delivered) => {
-                    if !delivered.is_empty() {
-                        if let Some(pkg) = package.map(|value| &**value) {
-                            if let Err(err) = dtnext_rules::mission_on_delivery_order(
-                                state,
-                                pkg,
-                                delivered.len() as i64,
-                            ) {
-                                tracing::warn!(
-                                    seq = record.seq,
-                                    uid = %record.uid,
-                                    error = %err,
-                                    "replay mission delivery batch progress failed"
-                                );
-                            }
+                    if !legacy && orders > 0 {
+                        if let Err(err) = dtnext_rules::recompute_char_scales_at(state, package.map(|value| &**value), record.ts) {
+                            tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay trade speed refresh failed");
                         }
+                    }
+                    if let Err(err) = advance_delivery_missions(
+                        state,
+                        package.map(|value| &**value),
+                        &mission_items,
+                    ) {
+                        tracing::warn!(
+                            seq = record.seq,
+                            uid = %record.uid,
+                            error = %err,
+                            "replay mission delivery batch progress failed"
+                        );
                     }
                     // 副手报告日聚合：批量交付完成订单数 + 龙门币收益。
                     if orders > 0 {
@@ -16909,6 +17194,11 @@ fn apply_record(
                     error = %err,
                     "replay deliveryBatchOrder failed; skipping (original request did not apply)"
                 ),
+            }
+            if let Err(err) =
+                dtnext_rules::refresh_trading_timeline(state, trading, &slot_list, record.ts)
+            {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deliveryBatchOrder timeline refresh failed");
             }
         }
         OP_ACCELERATE_ORDER => {
@@ -16941,7 +17231,12 @@ fn apply_record(
                 return;
             };
             let cost = payload.get("cost").and_then(serde_json::Value::as_i64);
-            if let Err(err) = dtnext_rules::accrue_trading(state, trading, record.ts) {
+            if let Err(err) = dtnext_rules::accrue_trading_with_package(
+                state,
+                trading,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16955,25 +17250,24 @@ fn apply_record(
                 slot_id,
                 order_id,
                 cost,
+                record.ts,
                 package.map(|value| &**value),
             ) {
-                Ok(outcome) => {
-                    if outcome.applied {
-                        // 副手报告日聚合：加速完成 1 单 + 龙门币收益。
-                        assist_report_add_trading(
-                            state,
-                            record.ts,
-                            assist_report_gold(&outcome.gains),
-                            1,
-                        );
-                    }
-                }
+                Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay accelerateOrder failed; skipping (original request did not apply)"
                 ),
+            }
+            if let Err(err) = dtnext_rules::refresh_trading_timeline(
+                state,
+                trading,
+                &[slot_id.to_string()],
+                record.ts,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay accelerateOrder timeline refresh failed");
             }
         }
         OP_CLUE => {
@@ -16997,7 +17291,9 @@ fn apply_record(
                 );
                 return;
             };
-            if let Err(err) = replay_clue(state, clue, &op, record.ts, package.map(|value| &**value)) {
+            if let Err(err) =
+                replay_clue(state, clue, &op, record.ts, package.map(|value| &**value))
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -17007,6 +17303,9 @@ fn apply_record(
             }
         }
         OP_GAIN_INTIMACY => {
+            let versioned = serde_json::from_slice::<serde_json::Value>(&record.payload).unwrap_or(serde_json::Value::Null);
+            let current = versioned.get("version").and_then(serde_json::Value::as_i64) == Some(2);
+            let maximum = versioned.get("maxFavor").and_then(serde_json::Value::as_i64).unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -17021,39 +17320,77 @@ fn apply_record(
                 );
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::gain_intimacy(state, constants.basic_favor_per_day, char_inst_id)
-            {
-                tracing::warn!(
+            let result = if current { dtnext_rules::intimacy::consume_intimacy(state, char_inst_id, maximum) } else { dtnext_rules::gain_intimacy(state, constants.basic_favor_per_day, char_inst_id) };
+            match result {
+                Ok(outcome) => {
+                    if outcome.applied {
+                        if let Some(package) = package {
+                            let _ = dtnext_rules::mission_on_gain_intimacy(state, package, 1);
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay gainIntimacy failed; skipping (original request did not apply)"
-                );
+                ),
             }
         }
         OP_GAIN_ALL_INTIMACY => {
-            if let Err(err) =
-                dtnext_rules::gain_all_intimacy(state, constants.basic_favor_per_day)
-            {
-                tracing::warn!(
+            let versioned = serde_json::from_slice::<serde_json::Value>(&record.payload).unwrap_or(serde_json::Value::Null);
+            let current = versioned.get("version").and_then(serde_json::Value::as_i64) == Some(2);
+            let maximum = versioned.get("maxFavor").and_then(serde_json::Value::as_i64).unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
+            let result = if current { dtnext_rules::intimacy::consume_all_intimacy(state, maximum) } else { dtnext_rules::gain_all_intimacy(state, constants.basic_favor_per_day) };
+            match result {
+                Ok(outcome) => {
+                    if let Some(package) = package {
+                        let _ = dtnext_rules::mission_on_gain_intimacy(
+                            state,
+                            package,
+                            outcome.normal.saturating_add(outcome.assist).saturating_add(outcome.private_related),
+                        );
+                    }
+                }
+                Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay gainAllIntimacy failed; skipping (original request did not apply)"
-                );
+                ),
             }
         }
         OP_GAIN_ASSIST_INTIMACY => {
-            if let Err(err) =
-                dtnext_rules::gain_assist_intimacy(state, constants.basic_favor_per_day)
-            {
-                tracing::warn!(
+            let versioned = serde_json::from_slice::<serde_json::Value>(&record.payload).unwrap_or(serde_json::Value::Null);
+            let maximum = versioned.get("maxFavor").and_then(serde_json::Value::as_i64).unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
+            let result = match versioned.get("version").and_then(serde_json::Value::as_i64) {
+                Some(3) => {
+                    let Some(char_inst_id) = versioned.get("charInstId").and_then(serde_json::Value::as_i64) else {
+                        tracing::warn!(seq=record.seq, uid=%record.uid, "replay gainAssistIntimacy has no charInstId; skipping");
+                        return;
+                    };
+                    dtnext_rules::intimacy::consume_assist_intimacy_for(state, char_inst_id, maximum)
+                }
+                Some(2) => dtnext_rules::intimacy::consume_assist_intimacy(state, maximum),
+                None => dtnext_rules::gain_assist_intimacy(state, constants.basic_favor_per_day),
+                Some(version) => {
+                    tracing::warn!(seq=record.seq, uid=%record.uid, version, "unsupported gainAssistIntimacy WAL version; skipping");
+                    return;
+                }
+            };
+            match result {
+                Ok(outcome) => {
+                    if let Some(package) = package {
+                        let _ =
+                            dtnext_rules::mission_on_gain_intimacy(state, package, outcome.assist);
+                    }
+                }
+                Err(err) => tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay gainAssistIntimacy failed; skipping (original request did not apply)"
-                );
+                ),
             }
         }
         OP_CONFIRM_PRIVATE_DORM_INTIMACY => {
@@ -17063,9 +17400,7 @@ fn apply_record(
             let char_inst_id = payload
                 .get("charInstId")
                 .and_then(serde_json::Value::as_i64);
-            let max_favor = payload
-                .get("maxFavor")
-                .and_then(serde_json::Value::as_i64);
+            let max_favor = payload.get("maxFavor").and_then(serde_json::Value::as_i64);
             let (Some(char_inst_id), Some(max_favor)) = (char_inst_id, max_favor) else {
                 tracing::warn!(
                     seq = record.seq,
@@ -17074,11 +17409,13 @@ fn apply_record(
                 );
                 return;
             };
-            if let Err(err) = dtnext_rules::confirm_private_dorm_intimacy(
-                state,
-                char_inst_id,
-                max_favor,
-            ) {
+            let result = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::intimacy::consume_private_dorm_intimacy(state, char_inst_id, max_favor).map(|_| ())
+            } else {
+                dtnext_rules::confirm_private_dorm_intimacy(state, char_inst_id, max_favor).map(|_| ())
+            };
+            if let Err(err) = result
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -17163,6 +17500,14 @@ fn apply_record(
                 );
                 return;
             };
+            if let Err(err) = dtnext_rules::accrue_trading_with_package(
+                state,
+                trading,
+                package.map(|value| &**value),
+                record.ts,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deleteOrder accrue failed");
+            }
             if let Err(err) = dtnext_rules::delete_order(state, slot_id, order_id) {
                 tracing::warn!(
                     seq = record.seq,
@@ -17170,6 +17515,14 @@ fn apply_record(
                     error = %err,
                     "replay deleteOrder failed; skipping (original request did not apply)"
                 );
+            }
+            if let Err(err) = dtnext_rules::refresh_trading_timeline(
+                state,
+                trading,
+                &[slot_id.to_string()],
+                record.ts,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deleteOrder timeline refresh failed");
             }
         }
         OP_WORKSHOP_DECOMPOSITION => {
@@ -17186,9 +17539,8 @@ fn apply_record(
                 );
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::decompose_furniture(state, furniture, furni_id, times)
-            {
+            let decompose = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) { dtnext_rules::furniture::decompose_furniture } else { dtnext_rules::furniture::decompose_furniture_legacy };
+            if let Err(err) = decompose(state, furniture, furni_id, times) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -17217,14 +17569,20 @@ fn apply_record(
                 return;
             };
             let name = payload.get("name").and_then(serde_json::Value::as_str);
-            let solution_id = payload.get("solutionId").and_then(serde_json::Value::as_i64);
+            let solution_id = payload
+                .get("solutionId")
+                .and_then(serde_json::Value::as_i64);
             let solution = payload
                 .get("solution")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(err) =
-                dtnext_rules::save_diy_preset_solution(state, furniture, name, solution_id, &solution)
-            {
+            if let Err(err) = dtnext_rules::save_diy_preset_solution(
+                state,
+                furniture,
+                name,
+                solution_id,
+                &solution,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -17245,7 +17603,8 @@ fn apply_record(
                 .get("solution")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(err) = dtnext_rules::change_diy_solution(
+            let change = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) { dtnext_rules::diy::change_diy_solution } else { dtnext_rules::diy::change_diy_solution_legacy };
+            if let Err(err) = change(
                 state,
                 furniture,
                 room_slot_id,
@@ -17311,8 +17670,12 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            let char_inst_id = payload.get("charInstId").and_then(serde_json::Value::as_i64);
-            let skill_index = payload.get("skillIndex").and_then(serde_json::Value::as_i64);
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64);
+            let skill_index = payload
+                .get("skillIndex")
+                .and_then(serde_json::Value::as_i64);
             let instant = payload
                 .get("instant")
                 .and_then(serde_json::Value::as_bool)
@@ -17322,13 +17685,9 @@ fn apply_record(
                 skill_index,
                 target_level: None,
             };
-            if let Err(err) = dtnext_rules::upgrade_specialization(
-                state,
-                package,
-                record.ts,
-                &request,
-                instant,
-            ) {
+            if let Err(err) =
+                dtnext_rules::upgrade_specialization(state, package, record.ts, &request, instant)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -17341,8 +17700,12 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let char_inst_id = payload.get("charInstId").and_then(serde_json::Value::as_i64);
-            let target_skill = payload.get("targetSkill").and_then(serde_json::Value::as_i64);
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64);
+            let target_skill = payload
+                .get("targetSkill")
+                .and_then(serde_json::Value::as_i64);
             let Some(package) = package else {
                 return;
             };
@@ -19756,7 +20119,12 @@ fn apply_record(
             let queue: Option<Vec<i64>> = payload
                 .get("queue")
                 .and_then(|value| value.as_array())
-                .map(|values| values.iter().filter_map(serde_json::Value::as_i64).collect());
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(serde_json::Value::as_i64)
+                        .collect()
+                });
             match dtnext_rules::edit_preset_queue(state, slot_id, index, queue.as_deref()) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
@@ -19800,12 +20168,17 @@ fn apply_record(
                 );
                 return;
             }
+            let input_capacity = package
+                .as_deref()
+                .map(|pkg| dtnext_rules::manufact_input_capacity(pkg.as_ref()))
+                .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
             match dtnext_rules::change_manufacture_solution(
                 state,
                 formulas,
                 room_slot_id,
                 target_formula_id,
                 solution_count,
+                input_capacity,
                 record.ts,
             ) {
                 Ok(_) => {}
@@ -19891,7 +20264,8 @@ fn apply_record(
                 );
                 return;
             }
-            match dtnext_rules::upgrade_room(
+            let upgrade = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) { dtnext_rules::construction::upgrade_room } else { dtnext_rules::construction::upgrade_room_legacy };
+            match upgrade(
                 state,
                 package.map(|pkg| pkg.as_ref()),
                 room_slot_id,
@@ -19907,11 +20281,22 @@ fn apply_record(
             }
         }
         OP_COMPLETE_UPGRADE_ROOM => {
-            match dtnext_rules::complete_upgrade_room(
-                state,
-                package.map(|pkg| pkg.as_ref()),
-                record.ts,
-            ) {
+            // 历史记录 payload 为空；新记录只完成明确指定且已到期的房间。
+            let result = if record.payload.is_empty() {
+                dtnext_rules::complete_upgrade_room(state, package.map(|pkg| pkg.as_ref()), record.ts)
+            } else {
+                let Some(payload) = record_payload(record) else { return; };
+                let (Some(2), Some(slot), Some(level)) = (
+                    payload.get("version").and_then(serde_json::Value::as_i64),
+                    payload.get("roomSlotId").and_then(serde_json::Value::as_str),
+                    payload.get("targetLevel").and_then(serde_json::Value::as_i64),
+                ) else {
+                    tracing::warn!(seq=record.seq, uid=%record.uid, "invalid completeUpgradeRoom payload; skipping");
+                    return;
+                };
+                dtnext_rules::construction::complete_upgrade_room_targeted(state, package.map(|pkg| pkg.as_ref()), slot, level, record.ts)
+            };
+            match result {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -19946,11 +20331,7 @@ fn apply_record(
                 );
                 return;
             }
-            match dtnext_rules::degrade_room(
-                state,
-                package.map(|pkg| pkg.as_ref()),
-                room_slot_id,
-            ) {
+            match dtnext_rules::degrade_room(state, package.map(|pkg| pkg.as_ref()), room_slot_id) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -20179,10 +20560,16 @@ impl PlayerWorker {
             if cache.ts == ts && cache.version == version {
                 if accept_gzip {
                     if let Some(gz) = &cache.gzip {
-                        return Ok(ShardReply { bytes: gz.clone(), gzip: true });
+                        return Ok(ShardReply {
+                            bytes: gz.clone(),
+                            gzip: true,
+                        });
                     }
                 } else {
-                    return Ok(ShardReply { bytes: cache.identity.clone(), gzip: false });
+                    return Ok(ShardReply {
+                        bytes: cache.identity.clone(),
+                        gzip: false,
+                    });
                 }
             }
         }
@@ -20195,7 +20582,9 @@ impl PlayerWorker {
             None => {
                 let part = match self.player.take_delta_json_with_forced(&forced) {
                     Some(json) => delta_part(&json).unwrap_or_else(|| {
-                        tracing::warn!("unexpected forced delta shape; falling back to empty delta");
+                        tracing::warn!(
+                            "unexpected forced delta shape; falling back to empty delta"
+                        );
                         String::from_utf8_lossy(EMPTY_DELTA).into_owned()
                     }),
                     None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
@@ -20209,10 +20598,21 @@ impl PlayerWorker {
             None
         };
         let reply = match &gzip {
-            Some(gz) => ShardReply { bytes: gz.clone(), gzip: true },
-            None => ShardReply { bytes: identity.clone(), gzip: false },
+            Some(gz) => ShardReply {
+                bytes: gz.clone(),
+                gzip: true,
+            },
+            None => ShardReply {
+                bytes: identity.clone(),
+                gzip: false,
+            },
         };
-        self.building_cache = Some(BodyCache { ts, version, identity, gzip });
+        self.building_cache = Some(BodyCache {
+            ts,
+            version,
+            identity,
+            gzip,
+        });
         Ok(reply)
     }
 
@@ -20242,11 +20642,17 @@ impl PlayerWorker {
         ts: i64,
         room_slot_ids: &[String],
         supplement: i64,
+        input_capacity: i64,
         formulas: &HashMap<String, ManufactFormula>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
-        let outcome =
-            dtnext_rules::settle_manufacture(&mut self.player, formulas, room_slot_ids, supplement, ts)?;
+        let outcome = dtnext_rules::settle_manufacture(
+            &mut self.player,
+            formulas,
+            room_slot_ids,
+            supplement,
+            input_capacity,
+            ts,
+        )?;
         if let Some(pkg) = self.package.clone() {
             // 任务事件：制造站生产（ManufactureItem）。
             dtnext_rules::mission_on_manufacture_settle(
@@ -20255,6 +20661,14 @@ impl PlayerWorker {
                 &outcome.gained,
                 outcome.produced_total,
             )?;
+            if outcome.produced_total > 0 {
+                dtnext_rules::medal_progress::settle_event_counter_medals(
+                    &mut self.player,
+                    &pkg,
+                    ts,
+                    "BuildingManufactureProductTimes",
+                )?;
+            }
         }
         // 副手报告日聚合：制造产出 itemId→{count,time}（time = 方案数×CostPoint/有效速度）。
         for (item_id, count, seconds) in &outcome.assist {
@@ -20262,7 +20676,10 @@ impl PlayerWorker {
         }
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::settle_manufacture_body(outcome.rooms as i64, part.as_bytes())),
+            bytes: Bytes::from(response::settle_manufacture_body(
+                outcome.rooms as i64,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -20298,13 +20715,13 @@ impl PlayerWorker {
     /// 模块 #2：/building/assignChar —— 派驻干员，响应 {playerDataDelta}。
     fn assign_char_response(
         &mut self,
+        now: i64,
         room_slot_id: &str,
         char_inst_ids: &[i64],
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
         let outcome =
-            dtnext_rules::assign_char(&mut self.player, package, room_slot_id, char_inst_ids)?;
+            dtnext_rules::assign_char(&mut self.player, package, now, room_slot_id, char_inst_ids)?;
         if let Some(reject) = outcome.reject {
             tracing::warn!(
                 slot = room_slot_id,
@@ -20324,14 +20741,15 @@ impl PlayerWorker {
     /// 参考实现返回 202（Accepted）；状态变化同样走 delta，pushMessage 的 num 只记日志。
     fn batch_change_work_char_response(
         &mut self,
+        now: i64,
         room_slot_id: Option<&str>,
         char_inst_ids: Option<&[i64]>,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
         let outcome = dtnext_rules::batch_change_work_char(
             &mut self.player,
             package,
+            now,
             room_slot_id,
             char_inst_ids,
         )?;
@@ -20351,11 +20769,11 @@ impl PlayerWorker {
     /// 模块 #2：/building/batchRestChar —— 清岗 + 自动补宿舍，响应 {playerDataDelta}（HTTP 200）。
     fn batch_rest_char_response(
         &mut self,
+        now: i64,
         char_inst_ids: Option<&[i64]>,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
-        let outcome = dtnext_rules::batch_rest_char(&mut self.player, package, char_inst_ids)?;
+        let outcome = dtnext_rules::batch_rest_char(&mut self.player, package, now, char_inst_ids)?;
         tracing::info!(
             removed = outcome.removed,
             filled = outcome.filled,
@@ -20372,12 +20790,13 @@ impl PlayerWorker {
     /// 模块 #2：/building/useOnePresetQueue —— 应用推荐预设队列，响应 {playerDataDelta}（HTTP 202）。
     fn use_one_preset_queue_response(
         &mut self,
+        now: i64,
         room_slot_id: &str,
+        index: Option<i64>,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
         let outcome =
-            dtnext_rules::use_one_preset_queue(&mut self.player, package, room_slot_id)?;
+            dtnext_rules::room::use_one_preset_queue_at(&mut self.player, package, now, room_slot_id, index)?;
         tracing::info!(
             slot = room_slot_id,
             applied = outcome.applied,
@@ -20397,7 +20816,8 @@ impl PlayerWorker {
         room_slot_id: &str,
         char_inst_ids: Option<&[i64]>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::add_preset_queue(&mut self.player, room_slot_id, char_inst_ids)?;
+        let outcome =
+            dtnext_rules::add_preset_queue(&mut self.player, room_slot_id, char_inst_ids)?;
         tracing::info!(
             slot = room_slot_id,
             applied = outcome.applied,
@@ -20405,7 +20825,7 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "addPresetQueue applied"
         );
-                let part = self.take_delta_part();
+        let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::add_preset_queue_body(part.as_bytes())),
             gzip: false,
@@ -20426,7 +20846,7 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "deletePresetQueue applied"
         );
-                let part = self.take_delta_part();
+        let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::delete_preset_queue_body(part.as_bytes())),
             gzip: false,
@@ -20449,7 +20869,7 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "editPresetQueue applied"
         );
-                let part = self.take_delta_part();
+        let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::edit_preset_queue_body(part.as_bytes())),
             gzip: false,
@@ -20464,8 +20884,12 @@ impl PlayerWorker {
             tracing::warn!(music = music_id, reject = ?reject, "changeBGM rejected");
             return Err(business_error(errors::BGM_UNKNOWN));
         }
-        tracing::info!(music = music_id, changed = outcome.changed, "changeBGM applied");
-                let part = self.take_delta_part();
+        tracing::info!(
+            music = music_id,
+            changed = outcome.changed,
+            "changeBGM applied"
+        );
+        let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::change_bgm_body(part.as_bytes())),
             gzip: false,
@@ -20486,8 +20910,13 @@ impl PlayerWorker {
             tracing::warn!(slot = slot_type, inst = char_inst_id, reject = ?reject, "setBuildingAssist rejected");
             return Err(business_error(errors::CHAR_INST_NOT_FOUND));
         }
-        tracing::info!(slot = slot_type, inst = char_inst_id, changed = outcome.changed, "setBuildingAssist applied");
-                let part = self.take_delta_part();
+        tracing::info!(
+            slot = slot_type,
+            inst = char_inst_id,
+            changed = outcome.changed,
+            "setBuildingAssist applied"
+        );
+        let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::set_building_assist_body(part.as_bytes())),
             gzip: false,
@@ -20546,10 +20975,11 @@ impl PlayerWorker {
     /// 模块 #2：/building/cleanRoomSlot —— 未知槽位时返回空 delta（200）。
     fn clean_room_slot_response(
         &mut self,
+        now: i64,
         room_slot_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::clean_room_slot(&mut self.player, package, room_slot_id)
+        let outcome = dtnext_rules::clean_room_slot(&mut self.player, package, now, room_slot_id)
             .map_err(ShardError::from)?;
         tracing::info!(
             slot = room_slot_id,
@@ -20571,9 +21001,28 @@ impl PlayerWorker {
         room_slot_ids: &[String],
         trading: &TradingConstants,
     ) -> ShardResult {
-        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        {
+            let package = self.package.clone();
+            dtnext_rules::accrue_trading_with_package(
+                &mut self.player,
+                trading,
+                package.as_deref(),
+                ts,
+            )
+            .map_err(ShardError::from)?;
+        }
+        let mission_items =
+            delivery_mission_items(&mut self.player, room_slot_ids, DeliverySelection::All);
         let outcome = dtnext_rules::settle_sale(&mut self.player, trading, room_slot_ids, ts)
             .map_err(ShardError::from)?;
+        if outcome.settled_orders > 0 {
+            let package = self.package.clone();
+            dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
+                .map_err(ShardError::from)?;
+        }
+        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, room_slot_ids, ts)
+            .map_err(ShardError::from)?;
+        advance_delivery_missions(&mut self.player, self.package.as_deref(), &mission_items)?;
         // 副手报告日聚合：贸易站完成订单数 + 龙门币收益。
         assist_report_add_trading(
             &mut self.player,
@@ -20601,17 +21050,38 @@ impl PlayerWorker {
         order_id: Option<i64>,
         trading: &TradingConstants,
     ) -> ShardResult {
-        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
-        let outcome =
-            dtnext_rules::delivery_order(&mut self.player, slot_id, order_id).map_err(ShardError::from)?;
+        {
+            let package = self.package.clone();
+            dtnext_rules::accrue_trading_with_package(
+                &mut self.player,
+                trading,
+                package.as_deref(),
+                ts,
+            )
+            .map_err(ShardError::from)?;
+        }
+        let selection = order_id
+            .map(DeliverySelection::Order)
+            .unwrap_or(DeliverySelection::First);
+        let mission_items =
+            delivery_mission_items(&mut self.player, &[slot_id.to_string()], selection);
+        let outcome = dtnext_rules::delivery_order(&mut self.player, slot_id, order_id)
+            .map_err(ShardError::from)?;
         if outcome.delivered {
-            if let Some(pkg) = self.package.clone() {
-                // 任务事件：贸易站交付订单（DeliveryOrder）。
-                dtnext_rules::mission_on_delivery_order(&mut self.player, pkg.as_ref(), 1)?;
-            }
+            let package = self.package.clone();
+            dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
+                .map_err(ShardError::from)?;
+            advance_delivery_missions(&mut self.player, self.package.as_deref(), &mission_items)?;
             // 副手报告日聚合：完成 1 单 + 龙门币收益。
             assist_report_add_trading(&mut self.player, ts, assist_report_gold(&outcome.gains), 1);
         }
+        dtnext_rules::refresh_trading_timeline(
+            &mut self.player,
+            trading,
+            &[slot_id.to_string()],
+            ts,
+        )
+        .map_err(ShardError::from)?;
         tracing::info!(
             slot = slot_id,
             order_id = order_id,
@@ -20633,21 +21103,30 @@ impl PlayerWorker {
         slot_list: &[String],
         trading: &TradingConstants,
     ) -> ShardResult {
-        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        {
+            let package = self.package.clone();
+            dtnext_rules::accrue_trading_with_package(
+                &mut self.player,
+                trading,
+                package.as_deref(),
+                ts,
+            )
+            .map_err(ShardError::from)?;
+        }
         // 规则会清空库存，副手报告需要的完成订单数必须在调用前统计。
-        let orders = assist_report_pending_orders(&mut self.player, slot_list);
+        let mission_items =
+            delivery_mission_items(&mut self.player, slot_list, DeliverySelection::All);
+        let orders = mission_items.len() as i64;
         let delivered =
             dtnext_rules::delivery_batch(&mut self.player, slot_list).map_err(ShardError::from)?;
-        if !delivered.is_empty() {
-            if let Some(pkg) = self.package.clone() {
-                // 任务事件：批量交付（按成功交付的房间数累计；响应本身按房间聚合）。
-                dtnext_rules::mission_on_delivery_order(
-                    &mut self.player,
-                    pkg.as_ref(),
-                    delivered.len() as i64,
-                )?;
-            }
+        if orders > 0 {
+            let package = self.package.clone();
+            dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
+                .map_err(ShardError::from)?;
         }
+        dtnext_rules::refresh_trading_timeline(&mut self.player, trading, slot_list, ts)
+            .map_err(ShardError::from)?;
+        advance_delivery_missions(&mut self.player, self.package.as_deref(), &mission_items)?;
         // 副手报告日聚合：本次批量交付完成的订单数 + 龙门币收益。
         if orders > 0 {
             let gold: i64 = delivered
@@ -20692,7 +21171,16 @@ impl PlayerWorker {
         cost: Option<i64>,
         trading: &TradingConstants,
     ) -> ShardResult {
-        dtnext_rules::accrue_trading(&mut self.player, trading, ts).map_err(ShardError::from)?;
+        {
+            let package = self.package.clone();
+            dtnext_rules::accrue_trading_with_package(
+                &mut self.player,
+                trading,
+                package.as_deref(),
+                ts,
+            )
+            .map_err(ShardError::from)?;
+        }
         if let Some(order_id) = order_id {
             let package = self.package.clone();
             let outcome = dtnext_rules::accelerate_order(
@@ -20701,6 +21189,7 @@ impl PlayerWorker {
                 slot_id,
                 order_id,
                 cost,
+                ts,
                 package.as_deref(),
             )
             .map_err(ShardError::from)?;
@@ -20711,18 +21200,19 @@ impl PlayerWorker {
                 drone_cost = outcome.drone_cost,
                 "accelerateOrder"
             );
-            if outcome.applied {
-                // 副手报告日聚合：加速完成 1 单 + 龙门币收益。
-                assist_report_add_trading(
-                    &mut self.player,
-                    ts,
-                    assist_report_gold(&outcome.gains),
-                    1,
-                );
-            }
         } else {
-            tracing::warn!(slot = slot_id, "accelerateOrder missing orderId; empty delta");
+            tracing::warn!(
+                slot = slot_id,
+                "accelerateOrder missing orderId; empty delta"
+            );
         }
+        dtnext_rules::refresh_trading_timeline(
+            &mut self.player,
+            trading,
+            &[slot_id.to_string()],
+            ts,
+        )
+        .map_err(ShardError::from)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::accelerate_order_body(0, part.as_bytes())),
@@ -22184,15 +22674,16 @@ impl PlayerWorker {
         room_slot_id: &str,
         target_formula_id: &str,
         solution_count: i64,
+        input_capacity: i64,
         ts: i64,
     ) -> std::result::Result<ShardReply, RuleError> {
-
         let outcome = dtnext_rules::change_manufacture_solution(
             &mut self.player,
             formulas,
             room_slot_id,
             target_formula_id,
             solution_count,
+            input_capacity,
             ts,
         )?;
         tracing::info!(
@@ -22205,7 +22696,10 @@ impl PlayerWorker {
         );
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::change_manufacture_solution_body(false, part.as_bytes())),
+            bytes: Bytes::from(response::change_manufacture_solution_body(
+                false,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -22217,13 +22711,8 @@ impl PlayerWorker {
         target_level: i64,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
-        let outcome = dtnext_rules::upgrade_room(
-            &mut self.player,
-            package,
-            room_slot_id,
-            target_level,
-        )?;
+        let outcome =
+            dtnext_rules::upgrade_room(&mut self.player, package, room_slot_id, target_level)?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
                 slot = room_slot_id,
@@ -22243,10 +22732,11 @@ impl PlayerWorker {
     fn complete_upgrade_room_response(
         &mut self,
         now: i64,
+        room_slot_id: &str,
+        target_level: i64,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
-        let outcome = dtnext_rules::complete_upgrade_room(&mut self.player, package, now)?;
+        let outcome = dtnext_rules::construction::complete_upgrade_room_targeted(&mut self.player, package, room_slot_id, target_level, now)?;
         tracing::info!(
             completed = outcome.completed.len(),
             event_building = outcome.event_building,
@@ -22265,7 +22755,6 @@ impl PlayerWorker {
         room_slot_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
         let outcome = dtnext_rules::degrade_room(&mut self.player, package, room_slot_id)?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
@@ -22289,14 +22778,8 @@ impl PlayerWorker {
         room_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-
-        let outcome = dtnext_rules::build_room(
-            &mut self.player,
-            package,
-            room_slot_id,
-            room_id,
-            now,
-        )?;
+        let outcome =
+            dtnext_rules::build_room(&mut self.player, package, room_slot_id, room_id, now)?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
                 slot = room_slot_id,
@@ -22350,9 +22833,20 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：/building/gainIntimacy。
-    fn gain_intimacy_response(&mut self, basic_favor_per_day: i64, char_inst_id: i64) -> ShardResult {
-        let outcome = dtnext_rules::gain_intimacy(&mut self.player, basic_favor_per_day, char_inst_id)
-            .map_err(anyhow_to_shard)?;
+    fn gain_intimacy_response(
+        &mut self,
+        basic_favor_per_day: i64,
+        char_inst_id: i64,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::intimacy::consume_intimacy(&mut self.player, char_inst_id, basic_favor_per_day)
+                .map_err(anyhow_to_shard)?;
+        if outcome.applied {
+            if let Some(package) = self.package.clone() {
+                dtnext_rules::mission_on_gain_intimacy(&mut self.player, &package, 1)
+                    .map_err(ShardError::from)?;
+            }
+        }
         tracing::info!(
             applied = outcome.applied,
             char = char_inst_id,
@@ -22369,15 +22863,27 @@ impl PlayerWorker {
 
     /// 模块 #2：/building/gainAllIntimacy。
     fn gain_all_intimacy_response(&mut self, basic_favor_per_day: i64) -> ShardResult {
-        let outcome = dtnext_rules::gain_all_intimacy(&mut self.player, basic_favor_per_day)
+        let outcome = dtnext_rules::intimacy::consume_all_intimacy(&mut self.player, basic_favor_per_day)
             .map_err(anyhow_to_shard)?;
-        tracing::info!(normal = outcome.normal, assist = outcome.assist, "gainAllIntimacy");
+        if let Some(package) = self.package.clone() {
+            dtnext_rules::mission_on_gain_intimacy(
+                &mut self.player,
+                &package,
+                outcome.normal.saturating_add(outcome.assist).saturating_add(outcome.private_related),
+            )
+            .map_err(ShardError::from)?;
+        }
+        tracing::info!(
+            normal = outcome.normal,
+            assist = outcome.assist,
+            "gainAllIntimacy"
+        );
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::gain_all_intimacy_body(
                 outcome.normal,
                 outcome.assist,
-                0,
+                outcome.private_related,
                 part.as_bytes(),
             )),
             gzip: false,
@@ -22385,10 +22891,14 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：/building/gainAssistIntimacy。
-    fn gain_assist_intimacy_response(&mut self, basic_favor_per_day: i64) -> ShardResult {
-        let outcome = dtnext_rules::gain_assist_intimacy(&mut self.player, basic_favor_per_day)
+    fn gain_assist_intimacy_response(&mut self, max_favor: i64, char_inst_id: i64) -> ShardResult {
+        let outcome = dtnext_rules::intimacy::consume_assist_intimacy_for(&mut self.player, char_inst_id, max_favor)
             .map_err(anyhow_to_shard)?;
-        tracing::info!(assist = outcome.assist, "gainAssistIntimacy");
+        if let Some(package) = self.package.clone() {
+            dtnext_rules::mission_on_gain_intimacy(&mut self.player, &package, outcome.assist)
+                .map_err(ShardError::from)?;
+        }
+        tracing::info!(char = char_inst_id, assist = outcome.assist, "gainAssistIntimacy");
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::gain_assist_intimacy_body(part.as_bytes())),
@@ -22403,7 +22913,7 @@ impl PlayerWorker {
         max_favor: i64,
     ) -> ShardResult {
         let outcome =
-            dtnext_rules::confirm_private_dorm_intimacy(&mut self.player, char_inst_id, max_favor)
+            dtnext_rules::intimacy::consume_private_dorm_intimacy(&mut self.player, char_inst_id, max_favor)
                 .map_err(anyhow_to_shard)?;
         tracing::info!(
             applied = outcome.applied,
@@ -22413,7 +22923,9 @@ impl PlayerWorker {
         );
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_private_dorm_intimacy_body(part.as_bytes())),
+            bytes: Bytes::from(response::confirm_private_dorm_intimacy_body(
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -22426,8 +22938,7 @@ impl PlayerWorker {
     /// 贸易 `4001→{count,order}`、副手 `favorChange:[before,after]`；缺桶返回空对象/空数组（不伪造历史）。
     fn get_assist_report_response(&mut self, now: i64) -> ShardResult {
         // 官服 assistReport 的 favorChange 上限即 FavorTable.maxFavor（25570）。
-        let reports =
-            assist_report_read(&mut self.player, now, dtnext_rules::DEFAULT_MAX_FAVOR);
+        let reports = assist_report_read(&mut self.player, now, dtnext_rules::DEFAULT_MAX_FAVOR);
         let reports = serde_json::to_vec(&reports).unwrap_or_else(|_| b"[]".to_vec());
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -22447,8 +22958,8 @@ impl PlayerWorker {
 
     /// 模块 #2：/building/upgradeDiyLevel（刷 event.building，不扣费）。
     fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
-        let outcome = dtnext_rules::upgrade_diy_level(&mut self.player, now)
-            .map_err(anyhow_to_shard)?;
+        let outcome =
+            dtnext_rules::upgrade_diy_level(&mut self.player, now).map_err(anyhow_to_shard)?;
         tracing::info!(
             changed = outcome.changed,
             event_building = outcome.event_building,
@@ -22508,9 +23019,29 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：/building/deleteOrder。
-    fn delete_order_response(&mut self, slot_id: &str, order_id: i64) -> ShardResult {
+    fn delete_order_response(
+        &mut self,
+        ts: i64,
+        slot_id: &str,
+        order_id: i64,
+        trading: &TradingConstants,
+    ) -> ShardResult {
+        dtnext_rules::accrue_trading_with_package(
+            &mut self.player,
+            trading,
+            self.package.as_deref(),
+            ts,
+        )
+        .map_err(ShardError::from)?;
         let outcome = dtnext_rules::delete_order(&mut self.player, slot_id, order_id)
             .map_err(ShardError::from)?;
+        dtnext_rules::refresh_trading_timeline(
+            &mut self.player,
+            trading,
+            &[slot_id.to_string()],
+            ts,
+        )
+        .map_err(ShardError::from)?;
         tracing::info!(
             slot = slot_id,
             order = order_id,
@@ -22705,8 +23236,14 @@ impl PlayerWorker {
                     skill_index,
                     target_level: None,
                 };
-                dtnext_rules::upgrade_specialization(&mut self.player, package, now, &request, instant)
-                    .map_err(ShardError::from)?
+                dtnext_rules::upgrade_specialization(
+                    &mut self.player,
+                    package,
+                    now,
+                    &request,
+                    instant,
+                )
+                .map_err(ShardError::from)?
             }
             None => dtnext_rules::SpecUpgradeOutcome {
                 reject: Some(dtnext_rules::SpecReject::NoCondition),
@@ -22763,7 +23300,9 @@ impl PlayerWorker {
         );
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::complete_upgrade_specialization_body(part.as_bytes())),
+            bytes: Bytes::from(response::complete_upgrade_specialization_body(
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -23132,13 +23671,7 @@ fn assist_report_add_manufacture(
     if assist_report_advance(state, now).is_none() {
         return;
     }
-    let path = [
-        "building",
-        "assistReport",
-        "cur",
-        "manufacture",
-        item_id,
-    ];
+    let path = ["building", "assistReport", "cur", "manufacture", item_id];
     let mut count_total = count;
     let mut time_total = seconds.max(0);
     if let Some(value) = dtnext_rules::ext_get(state, &path) {
@@ -23163,13 +23696,7 @@ fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, order
     if assist_report_advance(state, now).is_none() {
         return;
     }
-    let path = [
-        "building",
-        "assistReport",
-        "cur",
-        "trading",
-        "4001",
-    ];
+    let path = ["building", "assistReport", "cur", "trading", "4001"];
     let mut count_total = gold.max(0);
     let mut order_total = orders.max(0);
     if let Some(value) = dtnext_rules::ext_get(state, &path) {
@@ -23187,19 +23714,27 @@ fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, order
 }
 
 /// 规则调用前统计某批贸易站库存订单数（deliveryBatchOrder 完成后库存被清空，需先读）。
-fn assist_report_pending_orders(state: &mut PlayerState, slot_ids: &[String]) -> i64 {
-    slot_ids
-        .iter()
-        .map(|slot_id| {
-            state
-                .get(&["building", "rooms", "TRADING", slot_id.as_str(), "stock"])
-                .and_then(|value| value.as_array().map(|stock| stock.len() as i64))
-                .unwrap_or(0)
-        })
-        .sum()
-}
+
 
 /// 贸易结算 gains 里的龙门币（4001/GOLD）总量。
+fn advance_delivery_missions(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    items: &[String],
+) -> Result<(), RuleError> {
+    let Some(package) = package else {
+        return Ok(());
+    };
+    let mut counts = std::collections::BTreeMap::new();
+    for item in items {
+        *counts.entry(item.as_str()).or_insert(0_i64) += 1;
+    }
+    for (item, count) in counts {
+        dtnext_rules::mission_on_delivery_order(state, package, item, count)?;
+    }
+    Ok(())
+}
+
 fn assist_report_gold(gains: &[dtnext_rules::Bundle]) -> i64 {
     gains
         .iter()
@@ -23253,13 +23788,7 @@ fn assist_report_record_favor(
     }
     for ((id, before_favor), (_, after_favor)) in before.iter().zip(after.iter()) {
         let inst = id.to_string();
-        let path = [
-            "building",
-            "assistReport",
-            "cur",
-            "favor",
-            inst.as_str(),
-        ];
+        let path = ["building", "assistReport", "cur", "favor", inst.as_str()];
         let existing = dtnext_rules::ext_get(state, &path);
         let day_before = existing
             .as_ref()
@@ -23290,12 +23819,9 @@ fn assist_report_clamp_favor(value: i64, max_favor: i64) -> i64 {
 
 /// 读端：按 04:00 日界起连续 0/-1/-2/-3 天的**已结束**游戏日桶组装 4 个报告；
 /// 缺桶的日期返回空对象/空数组（不伪造）。
-fn assist_report_read(
-    state: &mut PlayerState,
-    now: i64,
-    max_favor: i64,
-) -> Vec<serde_json::Value> {
-    let boundary = assist_report_advance(state, now).unwrap_or_else(|| assist_report_day_boundary(now));
+fn assist_report_read(state: &mut PlayerState, now: i64, max_favor: i64) -> Vec<serde_json::Value> {
+    let boundary =
+        assist_report_advance(state, now).unwrap_or_else(|| assist_report_day_boundary(now));
     let current = assist_report_favor_snapshot(state);
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in [0i64, -86_400, -172_800, -259_200] {

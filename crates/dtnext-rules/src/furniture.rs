@@ -95,7 +95,8 @@ impl FurnitureIndex {
 
     /// 家具主题 id（无主题的家具返回 None）。
     pub fn theme(&self, furniture_id: &str) -> Option<&str> {
-        self.get(furniture_id).and_then(|info| info.theme_id.as_deref())
+        self.get(furniture_id)
+            .and_then(|info| info.theme_id.as_deref())
     }
 
     /// 某主题在内容包里的家具件数（未知主题返回 0）。
@@ -126,7 +127,9 @@ impl FurnitureIndex {
     pub fn product(&self, furniture_id: &str) -> (String, i64) {
         match self.get(furniture_id) {
             Some(info) => (
-                info.product_id.clone().unwrap_or_else(|| DEFAULT_PRODUCT_ID.to_string()),
+                info.product_id
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_PRODUCT_ID.to_string()),
                 info.product_count.unwrap_or(DEFAULT_PRODUCT_COUNT).max(0),
             ),
             None => (DEFAULT_PRODUCT_ID.to_string(), DEFAULT_PRODUCT_COUNT),
@@ -174,8 +177,12 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     };
     for i in 0..list.len() {
         let Some(entry) = list.table(i) else { continue };
-        let Some(key) = entry.str("Key") else { continue };
-        let Some(value) = entry.table("Value") else { continue };
+        let Some(key) = entry.str("Key") else {
+            continue;
+        };
+        let Some(value) = entry.table("Value") else {
+            continue;
+        };
         let byproduct_percentage = value
             .i64("ProcessedByProductPercentage")
             .unwrap_or(0)
@@ -184,7 +191,9 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
         if let Some(group) = value.list("ProcessedByProductGroup") {
             for j in 0..group.len() {
                 let Some(item) = group.table(j) else { continue };
-                let Some(item_id) = item.str("ItemId") else { continue };
+                let Some(item_id) = item.str("ItemId") else {
+                    continue;
+                };
                 byproduct_group.push(ByProductItem {
                     item_id: item_id.to_string(),
                     item_count: item.i64("ItemCount").unwrap_or(1).max(1),
@@ -267,7 +276,7 @@ pub struct DecompositionOutcome {
 }
 
 /// `/building/workshopDecomposition`：扣家具、按 Excel 产物入库存（先校验后扣，失败不落状态）。
-pub fn decompose_furniture_checked(
+pub fn decompose_furniture(
     state: &mut PlayerState,
     index: &FurnitureIndex,
     furni_id: &str,
@@ -278,7 +287,7 @@ pub fn decompose_furniture_checked(
 
 /// 只供无 version=2 的历史 WAL 重放：保留已摆放家具可扣及未知家具默认产物行为。
 /// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
-pub fn decompose_furniture(
+pub fn decompose_furniture_legacy(
     state: &mut PlayerState,
     index: &FurnitureIndex,
     furni_id: &str,

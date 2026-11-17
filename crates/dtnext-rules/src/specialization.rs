@@ -16,13 +16,15 @@
 //!
 //! 状态写入约定（见 docs/design.md §5）：PlayerState 的 Raw 叶子不能再往下写子路径，
 //! 因此这里对 training 房间只写标量叶子（trainee.xxx / trainer.xxx / lastUpdateTime），
-//! 技能表则整体读改写 troop.chars.<inst>.skills（数组在该模型里本来就是 Raw 叶子）。
+//! 技能表则整体读改写当前职业的 skills（数组在该模型里本来就是 Raw 叶子）。
 //!
 //! 与参考实现的已知差异（README 记录）：
-//! - 不维护教官暖机 warmupSec → 不折算 train_spd_reduceTime 的「协助满 5 小时 -50%」；
+//! - 训练教官消费 `warmupSec`：协助满 5 小时时下一次训练时长 -50%；
 //! - 武道（train_spd_bd&reduceTime）按技能前缀 + 累计上限 3 + 目标职业匹配实现，
 //!   与参考实现同口径（协助者心情 0 时不累计也不消耗）；
 //! - 训练推进挂在 /building/sync 的 tick 与领取请求前的按需结算上（两者等价）。
+//! - `trainee.speed = 1 + room.buff.speed`，`maxPoint` 保留基础秒数；skill
+//!   `completeUpgradeTime = now + ceil(maxPoint/speed)`，换班改变速度后按剩余点数重算 ETA。
 
 use serde_json::{Map, Value};
 
@@ -105,7 +107,7 @@ pub enum SpecReject {
     NoCondition,
     /// 档位自带的精英化前置未满足。
     NeedPhase,
-    /// 他人正在训练（同一训练室只能一个训练计划）。
+    /// 已有训练或待领取计划（同一训练室只能一个训练计划）。
     TrainerBusy,
     /// 材料不足。
     CannotAfford,
@@ -170,7 +172,9 @@ pub fn spec_cond(
     if skill_index < 0 || !(1..=3).contains(&target_level) {
         return None;
     }
-    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let record = package
+        .record("char_patch_table", "PatchChars", char_id)
+        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
     let skills = record.list("Skills")?;
     let skill = skills.table(skill_index as usize)?;
     let data = skill.list("SpecializeLevelUpData")?;
@@ -210,7 +214,9 @@ pub fn spec_cond(
 
 /// 干员职业名（CharacterData.Profession → WARRIOR / PIONEER ...）。
 fn char_profession(package: &Package, char_id: &str) -> Option<String> {
-    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let record = package
+        .record("char_patch_table", "PatchChars", char_id)
+        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
     let value = record.i64("Profession").unwrap_or(0);
     package
         .enum_name(PROFESSION_ENUM, value)
@@ -232,7 +238,11 @@ fn path_refs(segments: &[String]) -> Vec<&str> {
     segments.iter().map(String::as_str).collect()
 }
 
-fn set_scalar(state: &mut PlayerState, segments: &[String], value: Value) -> Result<bool, RuleError> {
+fn set_scalar(
+    state: &mut PlayerState,
+    segments: &[String],
+    value: Value,
+) -> Result<bool, RuleError> {
     Ok(state.set_value(&path_refs(segments), value)?)
 }
 
@@ -315,11 +325,9 @@ fn room_chars(state: &mut PlayerState, slot_id: &str) -> Vec<i64> {
     state
         .get(&["building", "roomSlots", slot_id, "charInstIds"])
         .and_then(|value| {
-            value.as_array().map(|list| {
-                list.iter()
-                    .filter_map(Value::as_i64)
-                    .collect::<Vec<i64>>()
-            })
+            value
+                .as_array()
+                .map(|list| list.iter().filter_map(Value::as_i64).collect::<Vec<i64>>())
         })
         .unwrap_or_default()
 }
@@ -338,6 +346,44 @@ fn trainer_inst(room: &Value, slot_chars: &[i64]) -> i64 {
     }
 }
 
+/// 教官 `train_spd_reduceTime`：当前教官协助满 5 小时时，本次训练时长减免 50%。
+fn training_time_reduction(
+    state: &mut PlayerState,
+    package: &Package,
+    room: &Value,
+    slot_id: &str,
+) -> f64 {
+    let slot_chars = room_chars(state, slot_id);
+    let trainer = trainer_inst(room, &slot_chars);
+    if trainer <= 0 || is_dispersed(state, trainer) {
+        return 0.0;
+    }
+    let key = char_key(trainer);
+    let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+        return 0.0;
+    };
+    let level = state
+        .get_i64(&["troop", "chars", key.as_str(), "level"])
+        .unwrap_or(1);
+    let phase = state
+        .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+        .unwrap_or(0);
+    let has_reduction = active_buffs(package, &char_id, level, phase, TRAINING_ROOM_TYPE, false)
+        .iter()
+        .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"));
+    if !has_reduction {
+        return 0.0;
+    }
+    let warmup_sec = state
+        .get_i64(&["building", "chars", key.as_str(), "warmupSec"])
+        .unwrap_or(0);
+    if warmup_sec >= 5 * 3600 {
+        0.5
+    } else {
+        0.0
+    }
+}
+
 /// 干员是否涣散（心情 AP <= 0；缺失按不涣散处理）。
 fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
     let key = char_key(inst);
@@ -348,7 +394,11 @@ fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
 }
 
 /// 教官是否有武道技能（train_spd_bd&reduceTime），返回目标职业过滤。
-fn wisdom_profession(state: &mut PlayerState, package: &Package, inst: i64) -> Option<Option<String>> {
+fn wisdom_profession(
+    state: &mut PlayerState,
+    package: &Package,
+    inst: i64,
+) -> Option<Option<String>> {
     if inst <= 0 {
         return None;
     }
@@ -357,7 +407,10 @@ fn wisdom_profession(state: &mut PlayerState, package: &Package, inst: i64) -> O
     let troop = troop.as_object()?;
     let char_id = troop.get("charId").and_then(Value::as_str)?;
     let level = troop.get("level").and_then(Value::as_i64).unwrap_or(0);
-    let evolve = troop.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0);
+    let evolve = troop
+        .get("evolvePhase")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     let dispersed = is_dispersed(state, inst);
     let buffs = active_buffs(
         package,
@@ -445,11 +498,11 @@ fn reset_trainee_waiting(
     Ok(())
 }
 
-/// 读技能条目（troop.chars.<inst>.skills[index]）。
-fn read_skill(state: &mut PlayerState, inst: i64, index: i64) -> Option<Value> {
-    let key = char_key(inst);
-    let skills = state.get(&["troop", "chars", key.as_str(), "skills"])?;
-    let list = skills.as_array()?;
+/// 读当前职业的技能条目（含原生 PlayerCharPatch）。
+pub(crate) fn read_skill(state: &mut PlayerState, inst: i64, index: i64) -> Option<Value> {
+    let char = crate::char_ops::char_object(state, inst)?;
+    let (_, _, profile) = crate::char_ops::active_profile(&char)?;
+    let list = profile.get("skills")?.as_array()?;
     list.get(index as usize).cloned()
 }
 
@@ -461,8 +514,13 @@ fn write_skill(
     now: i64,
     training_seconds: Option<i64>,
 ) -> Result<bool, RuleError> {
-    let key = char_key(inst);
-    let Some(mut skills) = state.get(&["troop", "chars", key.as_str(), "skills"]) else {
+    let Some(char) = crate::char_ops::char_object(state, inst) else {
+        return Ok(false);
+    };
+    let Some((_, template, profile)) = crate::char_ops::active_profile(&char) else {
+        return Ok(false);
+    };
+    let Some(mut skills) = profile.get("skills").cloned() else {
         return Ok(false);
     };
     let Some(list) = skills.as_array_mut() else {
@@ -487,7 +545,9 @@ fn write_skill(
             skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
         }
     }
-    Ok(state.set_value(&["troop", "chars", key.as_str(), "skills"], skills)?)
+    crate::char_ops::set_profile_value(
+        state, inst, &char, template.as_deref(), "skills", skills,
+    )
 }
 
 /// 结算专精：specializeLevel = target_level，state=0，completeUpgradeTime=-1。
@@ -497,8 +557,13 @@ fn settle_skill(
     index: i64,
     target_level: i64,
 ) -> Result<bool, RuleError> {
-    let key = char_key(inst);
-    let Some(mut skills) = state.get(&["troop", "chars", key.as_str(), "skills"]) else {
+    let Some(char) = crate::char_ops::char_object(state, inst) else {
+        return Ok(false);
+    };
+    let Some((_, template, profile)) = crate::char_ops::active_profile(&char) else {
+        return Ok(false);
+    };
+    let Some(mut skills) = profile.get("skills").cloned() else {
         return Ok(false);
     };
     let Some(list) = skills.as_array_mut() else {
@@ -513,7 +578,9 @@ fn settle_skill(
     skill.insert("specializeLevel".to_string(), Value::from(target_level));
     skill.insert("state".to_string(), Value::from(0));
     skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
-    Ok(state.set_value(&["troop", "chars", key.as_str(), "skills"], skills)?)
+    crate::char_ops::set_profile_value(
+        state, inst, &char, template.as_deref(), "skills", skills,
+    )
 }
 
 /// 材料足额校验：返回第一件不足的材料。
@@ -580,7 +647,105 @@ fn choose_room<'a>(
             return Some((key, room));
         }
     }
-    keys.first().and_then(|key| rooms.get(*key).map(|room| (*key, room)))
+    keys.first()
+        .and_then(|key| rooms.get(*key).map(|room| (*key, room)))
+}
+
+/// 训练室当前有效速度（1 + 房间 `buff.speed`）。房间 speed 已包含在岗训练技能与中枢全局训练加成。
+fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -> f64 {
+    1.0 + state
+        .get_f64(&[
+            "building",
+            "rooms",
+            TRAINING_ROOMS_FIELD,
+            slot_id,
+            "buff",
+            "speed",
+        ])
+        .unwrap_or(0.0)
+}
+
+/// 换班/中枢变更后刷新进行中训练的计划速度与剩余 ETA。
+pub(crate) fn refresh_training_speeds(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<usize, RuleError> {
+    let Some(rooms) = training_rooms(state) else {
+        return Ok(0);
+    };
+    let mut changed = 0;
+    for (slot_id, room) in rooms {
+        if trainee_state(&room) != 1 {
+            continue;
+        }
+        let speed = effective_training_speed(state, &slot_id).max(0.01);
+        let trainee = room.get("trainee").and_then(Value::as_object);
+        let current = trainee
+            .and_then(|trainee| trainee.get("speed"))
+            .and_then(Value::as_f64)
+            .unwrap_or(f64::NAN);
+        if (current - speed).abs() > 1e-9 {
+            let path = vec![
+                "building".to_string(),
+                "rooms".to_string(),
+                TRAINING_ROOMS_FIELD.to_string(),
+                slot_id.clone(),
+                "trainee".to_string(),
+                "speed".to_string(),
+            ];
+            set_scalar(state, &path, Value::from(speed))?;
+            changed += 1;
+        }
+        if now > 0 {
+            let inst = trainee
+                .and_then(|trainee| trainee.get("charInstId"))
+                .and_then(Value::as_i64)
+                .unwrap_or(-1);
+            let skill = trainee
+                .and_then(|trainee| trainee.get("targetSkill"))
+                .and_then(Value::as_i64)
+                .unwrap_or(-1);
+            let process = trainee
+                .and_then(|trainee| trainee.get("processPoint"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let max_point =
+                crate::ext::ext_get(state, &["building", "trainingMaxPoint", slot_id.as_str()])
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.0);
+            if inst > 0 && skill >= 0 && max_point > 0.0 {
+                let remaining = (max_point - process).max(0.0);
+                let eta = now.saturating_add((remaining / speed).ceil() as i64);
+                let Some(char) = crate::char_ops::char_object(state, inst) else {
+                    continue;
+                };
+                let Some((_, template, profile)) = crate::char_ops::active_profile(&char) else {
+                    continue;
+                };
+                let Some(mut skills) = profile.get("skills").cloned() else {
+                    continue;
+                };
+                let current_eta = skills
+                    .as_array()
+                    .and_then(|skills| skills.get(skill as usize))
+                    .and_then(|entry| entry.get("completeUpgradeTime"))
+                    .and_then(Value::as_i64);
+                if current_eta != Some(eta) {
+                    if let Some(entry) = skills
+                        .as_array_mut()
+                        .and_then(|skills| skills.get_mut(skill as usize))
+                    {
+                        entry["completeUpgradeTime"] = Value::from(eta);
+                        crate::char_ops::set_profile_value(
+                            state, inst, &char, template.as_deref(), "skills", skills,
+                        )?;
+                        changed += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(changed)
 }
 
 /// 写训练开始后的 trainee/trainer/lastUpdateTime（逐标量叶子）。
@@ -605,7 +770,10 @@ fn write_training_start(
         ("state", Value::from(1)),
         ("targetSkill", Value::from(target_skill)),
         ("processPoint", Value::from(0.0)),
-        ("speed", Value::from(1.0)),
+        (
+            "speed",
+            Value::from(effective_training_speed(state, slot_id)),
+        ),
     ];
     for (field, value) in fields {
         let mut path = trainee.clone();
@@ -620,7 +788,13 @@ fn write_training_start(
     )?;
     // trainer：缺失时按参考实现建 {charInstId:-1,state:1}（只写标量，保持对象可继续写）。
     let has_trainer = state
-        .get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "trainer"])
+        .get(&[
+            "building",
+            "rooms",
+            TRAINING_ROOMS_FIELD,
+            slot_id,
+            "trainer",
+        ])
         .is_some();
     if !has_trainer {
         let mut trainer_inst = base.clone();
@@ -683,15 +857,14 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::NoChar);
         return Ok(out);
     };
-    if troop_char.as_object().is_none() {
+    let Some(troop_char) = troop_char.as_object() else {
         out.reject = Some(SpecReject::NoChar);
         return Ok(out);
-    }
-    let char_id = troop_char
-        .get("charId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    };
+    let Some((char_id, _, _)) = crate::char_ops::active_profile(troop_char) else {
+        out.reject = Some(SpecReject::NoChar);
+        return Ok(out);
+    };
     let evolve_phase = troop_char
         .get("evolvePhase")
         .and_then(Value::as_i64)
@@ -737,14 +910,32 @@ pub fn upgrade_specialization(
         .get("completeUpgradeTime")
         .and_then(Value::as_i64)
         .unwrap_or(-1);
-    if instant && skill_state == 1 && complete_at > 0 {
+    let Some((slot_id, room)) = choose_room(&rooms, char_inst_id, derived.map(|(slot, _)| slot))
+    else {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
+    };
+    let slot_id = slot_id.clone();
+    let room_state = trainee_state(room);
+    let stored_skill = room_trainee(room)
+        .and_then(|trainee| trainee.get("targetSkill"))
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    let matching_plan = trainee_inst(room) == char_inst_id
+        && stored_skill == target_skill
+        && matches!(room_state, 1 | 2);
+    if instant && matching_plan && skill_state == 1 && complete_at > 0 {
         settle_skill(state, char_inst_id, target_skill, target_level)?;
-        if let Some((slot, _)) = choose_room(&rooms, char_inst_id, derived.map(|(slot, _)| slot)) {
-            reset_trainee_waiting(state, slot, char_inst_id, now)?;
-        }
+        reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
         out.applied = true;
         out.instant = true;
         out.complete_time = now;
+        return Ok(out);
+    }
+    // 包括重复发起自己的训练和覆盖待领取结果：都不能再次扣费或重置进度。
+    // 孤立的 skill.state=1 也不能被当成新的免费／付费训练计划。
+    if matches!(room_state, 1 | 2) || skill_state != 0 || complete_at > 0 {
+        out.reject = Some(SpecReject::TrainerBusy);
         return Ok(out);
     }
     let Some(cond) = spec_cond(package, &char_id, target_skill, target_level) else {
@@ -753,16 +944,6 @@ pub fn upgrade_specialization(
     };
     if evolve_phase < cond.phase_need {
         out.reject = Some(SpecReject::NeedPhase);
-        return Ok(out);
-    }
-    let Some((slot_id, room)) = choose_room(&rooms, char_inst_id, derived.map(|(slot, _)| slot)) else {
-        out.reject = Some(SpecReject::NoTrainee);
-        return Ok(out);
-    };
-    let slot_id = slot_id.clone();
-    // 同一时间只能一个训练计划：他人 TRAINING → 拒绝。
-    if trainee_inst(room) > 0 && trainee_inst(room) != char_inst_id && trainee_state(room) == 1 {
-        out.reject = Some(SpecReject::TrainerBusy);
         return Ok(out);
     }
     if target_level > room_level(state, &slot_id) {
@@ -810,17 +991,20 @@ pub fn upgrade_specialization(
         return Ok(out);
     }
 
-    let training_seconds = cond.lvl_up_time.max(1);
+    let reduction = training_time_reduction(state, package, room, &slot_id);
+    let max_point = ((cond.lvl_up_time as f64 * (1.0 - reduction)).round() as i64).max(1);
+    let effective_speed = effective_training_speed(state, &slot_id).max(0.01);
+    let completion_seconds = (max_point as f64 / effective_speed).ceil() as i64;
     write_skill(
         state,
         char_inst_id,
         target_skill,
         now,
-        Some(training_seconds),
+        Some(completion_seconds.max(1)),
     )?;
-    write_training_start(state, &slot_id, char_inst_id, target_skill, now, training_seconds)?;
+    write_training_start(state, &slot_id, char_inst_id, target_skill, now, max_point)?;
     out.applied = true;
-    out.complete_time = now.saturating_add(training_seconds);
+    out.complete_time = now.saturating_add(completion_seconds.max(1));
     Ok(out)
 }
 
@@ -828,6 +1012,24 @@ pub fn upgrade_specialization(
 ///
 /// 先按 now 结算训练进度（等价于客户端先做一次 /building/sync），再做时长门控。
 pub fn complete_upgrade_specialization(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_inst_id: Option<i64>,
+    target_skill: Option<i64>,
+) -> Result<SpecCompleteOutcome, RuleError> {
+    // 只有成功领取才提交按需时间推进；非法或未完成请求不留下缺少 WAL 的部分变化。
+    let mut prepared = state.fork();
+    let out = complete_upgrade_specialization_prepared(
+        &mut prepared, package, now, char_inst_id, target_skill,
+    )?;
+    if out.applied {
+        *state = prepared;
+    }
+    Ok(out)
+}
+
+fn complete_upgrade_specialization_prepared(
     state: &mut PlayerState,
     package: &Package,
     now: i64,

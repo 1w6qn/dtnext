@@ -46,7 +46,7 @@ pub struct ChangeDiyOutcome {
 /// - 其余槽位按 roomSlots[slotId].roomId 找房间类型，写 diySolution 与 comfort
 ///   （墙纸/地板/地毯/其它家具的 comfort 求和）；
 /// - 槽位不存在 / solution 不是对象 → 200/202 + 空 delta。
-pub fn change_diy_solution_checked(
+pub fn change_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
     room_slot_id: &str,
@@ -81,7 +81,7 @@ pub fn change_diy_solution_checked(
             .max(in_use.saturating_sub(previous.get(id).copied().unwrap_or(0)));
         if *count > owned.saturating_sub(elsewhere).max(0) { return Ok(rejected()); }
     }
-    let out = change_diy_solution(state, furniture, room_slot_id, solution, package)?;
+    let out = change_diy_solution_legacy(state, furniture, room_slot_id, solution, package)?;
     if out.applied {
         for id in previous.keys().chain(wanted.keys()).collect::<std::collections::BTreeSet<_>>() {
             let in_use = others.get(id).copied().unwrap_or(0) + wanted.get(id).copied().unwrap_or(0);
@@ -113,7 +113,7 @@ fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTr
 }
 
 /// 无 version=2 的旧 WAL 专用；全部旧日志检查点化后可移除。
-pub fn change_diy_solution(
+pub fn change_diy_solution_legacy(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
     room_slot_id: &str,
@@ -156,13 +156,7 @@ pub fn change_diy_solution(
     }
     let comfort = furniture.solution_comfort(solution);
     state.set_value(
-        &[
-            "building",
-            "rooms",
-            &room_type,
-            room_slot_id,
-            "diySolution",
-        ],
+        &["building", "rooms", &room_type, room_slot_id, "diySolution"],
         solution.clone(),
     )?;
     state.set_i64(

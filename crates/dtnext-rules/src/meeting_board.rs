@@ -21,7 +21,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::clue::{CLUE_TABLE};
+use crate::clue::CLUE_TABLE;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::RuleError;
 
@@ -168,11 +168,7 @@ fn read_leave(state: &mut PlayerState, slot_id: &str) -> Option<Value> {
 }
 
 /// 整字段写回 messageLeave（读改写，避免把对象写成 Raw 叶子）。
-fn store_leave(
-    state: &mut PlayerState,
-    slot_id: &str,
-    leave: &Value,
-) -> Result<(), RuleError> {
+fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<(), RuleError> {
     state.set_value(
         &["building", "rooms", "MEETING", slot_id, "messageLeave"],
         leave.clone(),
@@ -235,7 +231,10 @@ pub fn confirm_message_board_reward(
         return Ok(BoardRewardOutcome::default());
     }
     let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-    state.set_i64(&["status", "socialPoint"], social_point.saturating_add(reward))?;
+    state.set_i64(
+        &["status", "socialPoint"],
+        social_point.saturating_add(reward),
+    )?;
     let last_week_sum = sp_i64(&leave, "lastWeekSum").saturating_add(reward);
     if let Some(object) = leave.as_object_mut() {
         object.insert("lastUpdateSpTs".to_string(), json!(now));
@@ -283,7 +282,13 @@ pub fn start_info_share(
         object.insert("reward".to_string(), json!(reward));
     }
     state.set_value(
-        &["building", "rooms", "MEETING", slot_id.as_str(), "infoShare"],
+        &[
+            "building",
+            "rooms",
+            "MEETING",
+            slot_id.as_str(),
+            "infoShare",
+        ],
         info_share,
     )?;
     // 任务事件：开启情报分享（参考实现 misc.ts 在写档后 emit StartInfoShare）。
@@ -291,6 +296,163 @@ pub fn start_info_share(
         let _ = crate::mission::on_start_info_share(state, package);
     }
     Ok(())
+}
+
+/// 原生 `transferExpireTime` 读取截止时间，`transferringSocialPoint` 读取 InitiatorBonus。
+/// 历史 start_info_share/get_info_share_reward 仍供旧 OP_CLUE WAL 重放；
+/// 新请求由 social_events 候选状态和 OP_SOCIAL_COMMIT 原子提交，避免改变旧日志语义。
+fn info_share_constants(package: Option<&Package>) -> (i64, i64) {
+    let root = package.and_then(|package| package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS));
+    let duration = root
+        .as_ref()
+        .and_then(|root| root.i64("CommunicationDuration"))
+        .filter(|value| *value > 0)
+        .unwrap_or(86_400);
+    let bonus = root
+        .as_ref()
+        .and_then(|root| root.i64("InitiatorBonus"))
+        .filter(|value| *value >= 0)
+        .unwrap_or(210);
+    (duration, bonus)
+}
+
+/// 只为本服已开始且未领取的分享推进到期红点；导入的历史截止时间不补发奖励。
+pub fn accrue_info_share(
+    state: &mut PlayerState,
+    _package: Option<&Package>,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let Some(slot) = meeting_slot(state) else {
+        return Ok(false);
+    };
+    let path = ["building", "rooms", "MEETING", slot.as_str(), "infoShare", "ts"];
+    let deadline = state.get_i64(&path).unwrap_or(0);
+    if deadline <= 0
+        || deadline > now
+        || ext_get_i64(state, &["meetingBoard", "infoShare", "deadline"]) != Some(deadline)
+        || ext_get_i64(state, &["meetingBoard", "infoShare", "claimed"]) == Some(deadline)
+    {
+        return Ok(false);
+    }
+    Ok(state.set_i64(
+        &["building", "rooms", "MEETING", &slot, "infoShare", "reward"],
+        1,
+    )?)
+}
+
+/// 开启一次真实分享：验证完整线索板后消费七张线索，并记录可恢复的单次会话。
+pub fn start_info_share_session(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let constants = crate::clue::load_clue_constants(package);
+    crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
+    accrue_info_share(state, Some(package), now)?;
+    let slot = meeting_slot(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+    let room = state
+        .get(&["building", "rooms", "MEETING", &slot])
+        .ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+    let share = room.get("infoShare").unwrap_or(&Value::Null);
+    if share.get("ts").and_then(Value::as_i64).unwrap_or(0) > now {
+        return Err(RuleError::bad_request("情报分享仍在进行"));
+    }
+    if share.get("reward").and_then(Value::as_i64).unwrap_or(0) > 0 {
+        return Err(RuleError::bad_request("请先领取上次情报分享奖励"));
+    }
+    let board = room
+        .get("board")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::bad_request("情报线索尚未集齐"))?;
+    let stock = room
+        .get("ownStock")
+        .and_then(Value::as_array)
+        .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
+    let mut consumed = std::collections::BTreeSet::new();
+    for faction in &constants.factions {
+        let id = board
+            .get(faction)
+            .and_then(Value::as_str)
+            .ok_or_else(|| RuleError::bad_request("情报线索尚未集齐"))?;
+        if !consumed.insert(id.to_string())
+            || !stock.iter().any(|clue| {
+                clue.get("id").and_then(Value::as_str) == Some(id)
+                    && clue.get("type").and_then(Value::as_str) == Some(faction.as_str())
+                    && clue.get("inUse").and_then(Value::as_i64) == Some(1)
+                    && clue.get("ts").and_then(Value::as_i64).is_some_and(|ts| ts > now)
+            })
+        {
+            return Err(RuleError::bad_request("线索板包含无效或过期线索"));
+        }
+    }
+    let remaining = stock
+        .iter()
+        .filter(|clue| {
+            !clue.get("id").and_then(Value::as_str).is_some_and(|id| consumed.contains(id))
+        })
+        .cloned()
+        .collect();
+    let (duration, _) = info_share_constants(Some(package));
+    let deadline = now.saturating_add(duration);
+    crate::accrue::accrue_char_ap(state, now)?;
+    state.set_value(&["building", "rooms", "MEETING", &slot, "ownStock"], Value::Array(remaining))?;
+    state.set_value(&["building", "rooms", "MEETING", &slot, "board"], json!({}))?;
+    state.set_value(&["building", "rooms", "MEETING", &slot, "visitedUser"], json!([]))?;
+    state.set_value(&["building", "rooms", "MEETING", &slot, "infoShare"], json!({"ts":deadline,"reward":0}))?;
+    ext_set(state, &["meetingBoard", "infoShare"], json!({"deadline":deadline}))?;
+    ext_set(state, &["socialRelations", "shareVisitors"], json!({"share":deadline,"visitors":{}}))?;
+    crate::mission::on_start_info_share(state, package)?;
+    Ok(())
+}
+
+/// 只暴露真实投递的访客事实给 net；名片字段仍由所属分片读取并按客户端白名单投影。
+pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
+    let recent = ext_get(state, &["socialRelations", "visitors"])
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    let deadline = meeting_slot(state)
+        .and_then(|slot| state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]))
+        .unwrap_or(0);
+    let session = ext_get(state, &["socialRelations", "shareVisitors"]).unwrap_or(Value::Null);
+    let sharing = if session.get("share").and_then(Value::as_i64) == Some(deadline) {
+        session.get("visitors").and_then(Value::as_object).cloned().unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+    let valid = |visitors: serde_json::Map<String, Value>| -> Value {
+        Value::Object(visitors.into_iter().filter(|(uid, ts)| {
+            !uid.is_empty() && ts.as_i64().is_some_and(|ts| ts > 0 && ts <= now)
+        }).collect())
+    };
+    json!({"share":deadline,"recent":valid(recent),"sharing":valid(sharing)})
+}
+
+/// 到期发起者奖励固定为内容包 InitiatorBonus；同一截止时间只允许领取一次。
+/// 访客人数只用于展示，不再参与奖励数值，亦不重新填充 socialReward.search。
+pub fn claim_info_share_reward(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    expected_share: i64,
+) -> Result<bool, RuleError> {
+    let constants = crate::clue::load_clue_constants(package);
+    crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
+    crate::accrue::accrue_char_ap(state, now)?;
+    accrue_info_share(state, Some(package), now)?;
+    let Some(slot) = meeting_slot(state) else { return Ok(false); };
+    let deadline = state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]).unwrap_or(0);
+    if deadline <= 0 || deadline > now || deadline != expected_share
+        || state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"]).unwrap_or(0) <= 0
+        || ext_get_i64(state, &["meetingBoard", "infoShare", "claimed"]) == Some(deadline)
+    {
+        return Ok(false);
+    }
+    let (_, bonus) = info_share_constants(Some(package));
+    let point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
+    state.set_i64(&["status", "socialPoint"], point.saturating_add(bonus))?;
+    state.set_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"], 0)?;
+    ext_set_i64(state, &["meetingBoard", "infoShare", "claimed"], deadline)?;
+    Ok(true)
 }
 
 /// 会客室槽位等级（building.roomSlots 里 roomId == MEETING 的第一个槽位，缺省 1）。
@@ -312,8 +474,13 @@ pub fn meeting_credit_per_visit(package: Option<&Package>, state: &mut PlayerSta
         None => MeetingBoardConstants::default(),
     };
     let level = meeting_slot_level(state).unwrap_or(1).max(1);
-    if let Some(root) = package.and_then(|package| package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)) {
-        if let Some(phases) = root.table("MeetingData").and_then(|data| data.list("Phases")) {
+    if let Some(root) =
+        package.and_then(|package| package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
+    {
+        if let Some(phases) = root
+            .table("MeetingData")
+            .and_then(|data| data.list("Phases"))
+        {
             if let Some(phase) = phases.table((level - 1) as usize) {
                 if let Some(value) = phase.i64("FriendSlotInc").filter(|value| *value > 0) {
                     return value;
@@ -391,7 +558,13 @@ pub fn get_info_share_reward(
             object.insert("search".to_string(), json!(search_credit));
         }
         state.set_value(
-            &["building", "rooms", "MEETING", slot_id.as_str(), "socialReward"],
+            &[
+                "building",
+                "rooms",
+                "MEETING",
+                slot_id.as_str(),
+                "socialReward",
+            ],
             social_reward.clone(),
         )?;
     }
@@ -409,7 +582,13 @@ pub fn get_info_share_reward(
         object.insert("reward".to_string(), json!(reward));
     }
     state.set_value(
-        &["building", "rooms", "MEETING", slot_id.as_str(), "infoShare"],
+        &[
+            "building",
+            "rooms",
+            "MEETING",
+            slot_id.as_str(),
+            "infoShare",
+        ],
         info_share,
     )?;
     Ok(InfoShareOutcome {
@@ -488,7 +667,11 @@ pub fn visit_building(
     let next_point = social_point.saturating_add(bonus);
     state.set_i64(&["status", "socialPoint"], next_point)?;
     ext_set_i64(state, &["meetingBoard", "visitCreditDay"], day_key)?;
-    ext_set_i64(state, &["meetingBoard", "visitCreditCount"], used.saturating_add(1))?;
+    ext_set_i64(
+        state,
+        &["meetingBoard", "visitCreditCount"],
+        used.saturating_add(1),
+    )?;
     let mut ids = credited;
     ids.push(friend_id.to_string());
     ext_set(

@@ -3,13 +3,15 @@
 //! 官方服务端把「房间内干员技能提供的生产效率」算好后下发，客户端据此显示效率；此前本端从不写这两个
 //! 字段，换班后客户端显示的生产效率会停留在种子存档的时刻。本模块按官方存档反推出的口径重算：
 //!
-//! `speed = Σ(每个在岗干员的同组最高百分比) + 房间基础系数`
+//! `speed = Σ(每个在岗干员的同组最高百分比) + 房间基础系数 + 中枢全局系数`
 //! - 同组取最高：同一干员的多个同族技能（如 `manu_prod_spd[001]` 与 `[011]`）只取最高一档；
 //! - 基础系数读内容包 building_data：MANUFACTURE/TRADING 每名在岗干员各加 BasicSpeedBuff（官方 0.01，
 //!   真实存档 3 人制造站 = 0.03）；POWER/HIRE/TRAINING 每间房只在有在岗时加一次 BasicSpeedBuff（官方 0.05，
 //!   真实存档训练室 2 人仍是 0.05）。探针实证：把基础系数置 0 后，贸易 slot_14 技能和 0.90、官方 0.93（3 人×0.01），
 //!   训练 slot_13 技能和 0.60、官方 0.65（一次 0.05）——「所有房间都乘在岗人数」是审计的误读。
 //! - POWER 的字段名是 `laborSpeed`（无人机充能速度），其余房间是 `speed`。
+//! - 中枢 `control_prod_*` / `control_tra_*` / `control_train_spd*` 的全局系数由 mood 投影后回灌到
+//!   制造/贸易/训练房间；否则换班重算会抹掉官方存档 `buff.speed` 里已包含的中枢加成。
 //!
 //! **计数型技能**（描述含「每…间/条/名/个/级/点」的百分比）按族求值：
 //! - 资源点消费（`每 N 点/个/瓶 <$cc.bd_x> … +M%`）→ `floor(池 / N) × M%`（真实存档制造站 slot_25：
@@ -23,14 +25,33 @@
 //! - 设施数量（`manu_prod_spd&power` / `&manu` / `&trade`）→ `floor(设施数 / 步长) × M%`：发电站、贸易站按全基建
 //!   房间数计，`&manu` 按当前房间在岗人数计。这部分官方单独放进 `buff.sSpeed`（不参与归零），房间 speed
 //!   仍包含它（真实存档制造站 slot_5：3 间发电站 ⇒ weedy 0.45 + zumama 0.15 + pasngr 0.15 = sSpeed 0.75，speed 0.78）。
+//! - 招募位（`hire_spd_cost&extra` / `hire_spd&clue`）：额外招募位数 = 办公室等级（不含初始位）；纯招募位加成按
+//!   `M% × 招募位数`，带基础联络速度的技能只把基础值计入房间 speed，线索速度部分交给会客室计算。
+//! - 同房/在岗条件族：`trade_ord_spd&share` 按同站其他工作干员数；`trade_ord_spd_par` /
+//!   `manu_formula_spd&bd` 按同房派系或具名干员；`manu_prod_spd&bd` 按全基建派系人数（可封顶）；
+//!   条件不成立时取基础百分比而不是把所有百分比相加。
+//! - 全基建房间/等级条件：`trade_ord_spd&tag` 按进驻指定派系的设施数（可封顶）、
+//!   `trade_ord_spd&meet` 按会客室等级、`trade_ord_spd&formula` 按制造配方种类数。
+//! - 动态效率：`trade_ord_spd_variable` / `_variable3` 读取最终 `buff.limit`；
+//!   `trade_ord_spd_variable2` 与 `manu_prod_spd_variable2` 先用固定效率分母做房间级汇总，
+//!   variable2 自身与计数乘算不进入分母。`trade_ord_limit_count` 以其他干员固定效率降上限，
+//!   并按当前订单数加效率；`trade_ord_limit_diff` 按最终上限与当前订单差加效率。
+//! - 特殊贸易效率：`trade_ord_vodfox` 归零他人并按其人数给自身加成；`trade_ord_par&per` 按
+//!   指定干员是否进驻任一工作场所追加；`trade_ord_closure` 的固定 10% 计入 room speed。
+//! - 发电站：`power_rec_rhine` 按除自身外的莱茵在岗人数追加，`power_rec_drone` 按
+//!   `building.status.labor.maxValue / 10` 折算，封顶 25%。
+//! - 暖机曲线：`*_addition` 按 `building.chars[].warmupSec` 的小时数计算首小时/每小时/最终封顶；
+//!   `manu_prod_cost_min` 按单次工作时长阈值决定固定生产力是否生效。
+//! - 制造仓容：干员「仓库容量上限 +N」投影到 `buff.capacity`；`manu_prod_spd_variable` 按每格 2%，
+//!   `_variable3` 按 16 格内 1%/格、超出部分 3%/格折算；`manu_prod_bd` 的乌萨斯特饮每瓶 +2 格。
 //!
 //! **归零技能**（「当前制造站内其他干员提供的生产力全部归零（不包含根据设施数量提供加成的生产力）」）：
 //! 非持有者的普通生产力（含资源点/宿舍等级/赤金产线计数）清零，设施数量类保留；同时把
 //! `buff.flag.ignoreGlobalSpeed` 置 1，技能撤离后归零。
 //!
-//! **fail-safe**：其余无法求值的计数/条件族（训练室每级、干员/技能名计数、仓库容量/心情落差、MEETING 线索
+//! **fail-safe**：其余无法求值的计数/条件族（训练室每级、干员/技能名计数、心情落差、MEETING 线索
 //! 速度未确认）整间跳过，保留官方下发的值——宁可显示旧值，也不写一个可能算错的值。
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -50,9 +71,41 @@ use crate::RuleError;
 /// 基础系数从 building_data 的对应房间 bean 读 BasicSpeedBuff；缺表/缺字段时用缺省值
 /// （官方值：Manufact/Trading 0.01，Power/Hire/Training 0.05）。
 const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
-    ("MANUFACTURE", "speed", &["manu_prod_spd", "manu_formula_spd"], 0.01, true),
-    ("TRADING", "speed", &["trade_ord_spd", "trade_ord_line"], 0.01, true),
-    ("POWER", "laborSpeed", &["power_rec_spd"], 0.05, false),
+    (
+        "MANUFACTURE",
+        "speed",
+        &[
+            "manu_prod_spd",
+            "manu_formula_spd",
+            "manu_prod_bd",
+            "manu_prod_cost_min",
+            "manu_skill_spd1",
+        ],
+        0.01,
+        true,
+    ),
+    (
+        "TRADING",
+        "speed",
+        &[
+            "trade_ord_spd",
+            "trade_ord_line",
+            "trade_ord_closure",
+            "trade_ord_par&per",
+            "trade_ord_vodfox",
+            "trade_ord_limit_count",
+            "trade_ord_limit_diff",
+        ],
+        0.01,
+        true,
+    ),
+    (
+        "POWER",
+        "laborSpeed",
+        &["power_rec_spd", "power_rec_rhine", "power_rec_drone"],
+        0.05,
+        false,
+    ),
     ("HIRE", "speed", &["hire_spd"], 0.05, false),
     ("TRAINING", "speed", &["train_spd"], 0.05, false),
 ];
@@ -133,6 +186,7 @@ fn count_scaled_value(
     pool: &HashMap<String, i64>,
     dorm_level_total: i64,
     gold_lines: Option<i64>,
+    extra_recruit_slots: i64,
 ) -> Option<f64> {
     if description.contains("每间宿舍每级") {
         let percent = parse_percent_values(description).into_iter().next()?;
@@ -141,6 +195,18 @@ fn count_scaled_value(
     if description.contains("赤金生产线") {
         // 不知道产线数就不猜：整间跳过，保留官方值。
         return Some(gold_line_value(description, gold_lines?));
+    }
+    if let Some(anchor) = description.find("每个招募位") {
+        // 办公室等级就是「不含初始位」的额外招募位数。`hire_spd&clue` 的首个百分比是
+        // 基础联络速度（每招募位的线索速度在第二个百分比）；`hire_spd_cost&extra` 则只有
+        // 每招募位百分比。按百分比与「每个招募位」的先后顺序区分，避免把两者相加。
+        if let Some(base) = parse_percent_values(&description[..anchor]).last() {
+            return Some(*base);
+        }
+        let per = parse_percent_values(&description[anchor..])
+            .into_iter()
+            .next()?;
+        return Some(per * extra_recruit_slots.max(0) as f64);
     }
     resource_scaled_bonus(description, pool)
 }
@@ -246,7 +312,8 @@ fn gold_line_base(
         if room_type != "MANUFACTURE" {
             continue;
         }
-        let Some(formula_id) = state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"])
+        let Some(formula_id) =
+            state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"])
         else {
             continue;
         };
@@ -275,11 +342,7 @@ pub(crate) fn term_member_names(package: &Package, term_id: &str) -> Vec<String>
 }
 
 /// 基建内在岗（`building.roomSlots` 的干员）里属于该术语名单的人数。
-fn stationed_term_count(
-    char_ids: &HashMap<i64, String>,
-    package: &Package,
-    term_id: &str,
-) -> i64 {
+fn stationed_term_count(char_ids: &HashMap<i64, String>, package: &Package, term_id: &str) -> i64 {
     let names = term_member_names(package, term_id);
     if names.is_empty() {
         return 0;
@@ -293,6 +356,348 @@ fn stationed_term_count(
                 .is_some_and(|name| names.iter().any(|candidate| candidate == name))
         })
         .count() as i64
+}
+
+/// 房间内条件技能需要的成员上下文。
+struct RoomMemberContext<'a> {
+    room_chars: &'a [String],
+    working_room_chars: &'a [String],
+    stationed: &'a HashMap<i64, String>,
+    slots: &'a [(String, String, i64, Vec<i64>)],
+    package: &'a Package,
+    meeting_level_sum: i64,
+    formula_type_count: i64,
+    /// 当前制造站配方类型（`M_GOLD` 等）；用于 variable2 的 targets 过滤。
+    formula_type: Option<&'a str>,
+    /// 无人机上限（`building.status.labor.maxValue`），供每 10 架 +1% 充能消费。
+    labor_capacity: i64,
+    /// 当前房间在岗实例与已解析技能，供技能类别术语计数。
+    room_members: &'a [i64],
+    active: &'a HashMap<i64, Vec<ActiveBuff>>,
+}
+
+/// 从描述里的富文本标签提取术语 id（`<$cc.tag.sees>` → `cc.tag.sees`）。
+fn description_term_id(description: &str) -> Option<String> {
+    let start = description.find("<$cc.")? + "<$cc.".len();
+    let rest = &description[start..];
+    let end = rest.find('>')?;
+    let term = &rest[..end];
+    (term.starts_with("g.") || term.starts_with("tag.") || term.starts_with("nation."))
+        .then(|| format!("cc.{term}"))
+}
+
+/// 描述里任意 `<$cc.xxx>` 标签对应的术语 id（`<$cc.sk.manu1>` → `cc.sk.manu1`）。
+fn description_cc_tag(description: &str) -> Option<String> {
+    let start = description.find("<$cc.")? + "<$cc.".len();
+    let rest = &description[start..];
+    let end = rest.find('>')?;
+    Some(format!("cc.{}", &rest[..end]))
+}
+
+/// 当前制造站内某组技能类别术语命中的不同技能组数。
+fn room_skill_class_count(context: &RoomMemberContext<'_>, terms: &[String]) -> i64 {
+    let mut names = HashSet::new();
+    for term in terms {
+        names.extend(term_member_names(context.package, term));
+    }
+    if names.is_empty() {
+        return 0;
+    }
+    let mut count = 0_i64;
+    for inst in context.room_members {
+        let mut groups = HashSet::new();
+        for buff in context.active.get(inst).map(Vec::as_slice).unwrap_or(&[]) {
+            let Some(name) = context
+                .package
+                .record(crate::trading::BUILDING_TABLE, "Buffs", &buff.buff_id)
+                .and_then(|record| record.str("BuffName"))
+            else {
+                continue;
+            };
+            if names.contains(name) {
+                groups.insert(buff_group_key(&buff.buff_id).to_string());
+            }
+        }
+        count += groups.len() as i64;
+    }
+    count
+}
+
+/// 当前房间是否存在“莱茵/红松技能视作标准化”的转换技能。
+fn has_standard_conversion(context: &RoomMemberContext<'_>) -> bool {
+    context.room_members.iter().any(|inst| {
+        context.active.get(inst).is_some_and(|buffs| {
+            buffs
+                .iter()
+                .any(|buff| buff.buff_id.starts_with("manu_skill_change"))
+        })
+    })
+}
+
+/// 指定干员集合里命中术语名单的人数。
+fn term_count(chars: &[String], package: &Package, term_id: &str) -> i64 {
+    let names = term_member_names(package, term_id);
+    if names.is_empty() {
+        return 0;
+    }
+    chars
+        .iter()
+        .filter(|char_id| {
+            package
+                .record("character_table", "Characters", char_id)
+                .and_then(|record| record.str("Name"))
+                .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+        })
+        .count() as i64
+}
+
+/// 有至少一名命中术语的干员进驻的设施槽位数（同房多人只计一间）。
+fn rooms_with_term(context: &RoomMemberContext<'_>, term_id: &str) -> i64 {
+    context
+        .slots
+        .iter()
+        .filter(|(_, _, _, members)| {
+            let chars: Vec<String> = members
+                .iter()
+                .filter_map(|inst| context.stationed.get(inst).cloned())
+                .collect();
+            term_count(&chars, context.package, term_id) > 0
+        })
+        .count() as i64
+}
+
+/// 描述里所有 `<@cc.kw>名称</>` 标签（按出现顺序）。
+fn keyword_texts(description: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = description;
+    while let Some(start) = rest.find("<@cc.kw>") {
+        let after = &rest[start + "<@cc.kw>".len()..];
+        let Some(end) = after.find("</>") else {
+            break;
+        };
+        let raw = &after[..end];
+        out.push(raw.rsplit('>').next().unwrap_or(raw));
+        rest = &after[end + "</>".len()..];
+    }
+    out
+}
+
+/// 「工作场所」口径：输出型设施，不含宿舍/私人房间。
+fn is_work_place(room_type: &str) -> bool {
+    matches!(
+        room_type,
+        "CONTROL"
+            | "POWER"
+            | "MANUFACTURE"
+            | "TRADING"
+            | "MEETING"
+            | "HIRE"
+            | "TRAINING"
+            | "WORKSHOP"
+    )
+}
+
+/// 指定显示名是否进驻任一工作场所（副手不在 `roomSlots`，天然排除）。
+fn name_in_work_place(context: &RoomMemberContext<'_>, name: &str) -> bool {
+    context.slots.iter().any(|(_, room_type, _, members)| {
+        is_work_place(room_type)
+            && members.iter().any(|inst| {
+                context
+                    .stationed
+                    .get(inst)
+                    .and_then(|char_id| {
+                        context
+                            .package
+                            .record("character_table", "Characters", char_id)
+                    })
+                    .and_then(|record| record.str("Name"))
+                    == Some(name)
+            })
+    })
+}
+
+/// `当与<@cc.kw>某干员</>` 里的显示名；兼容名字前再包一层 `<$cc.*>` 的写法。
+fn keyword_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
+    let start = description.find(anchor)? + anchor.len();
+    let rest = &description[start..];
+    let kw = rest.find("<@cc.kw>")? + "<@cc.kw>".len();
+    let tail = &rest[kw..];
+    let end = tail.find("</>")?;
+    let raw = &tail[..end];
+    Some(raw.rsplit('>').next().unwrap_or(raw))
+}
+
+/// 房间内/全基建条件型速度技能。返回 `None` 表示不是本函数识别的条件句式。
+fn conditional_speed_value(
+    description: &str,
+    context: Option<&RoomMemberContext<'_>>,
+) -> Option<f64> {
+    let percentages = parse_percent_values(description);
+    let first = percentages.first().copied().unwrap_or(0.0);
+    // 技能类别计数：当前房间内每个指定类别技能为自身追加一份百分比。
+    if description.contains("<$cc.sk.") && description.contains("为自身") {
+        let context = context?;
+        let mut terms = vec![description_cc_tag(description)?];
+        if terms[0] == "cc.sk.manu1" && has_standard_conversion(context) {
+            terms.push("cc.sk.manu2".to_string());
+            terms.push("cc.sk.manu3".to_string());
+        }
+        let count = room_skill_class_count(context, &terms);
+        return Some(first * count as f64);
+    }
+    // 莱茵生命：除自身外每名在岗莱茵干员 +3%，最多 5 名。
+    if description.contains("无人机充能速度")
+        && description.contains("除自身以外")
+        && description.contains("干员")
+    {
+        let context = context?;
+        let term = description_term_id(description)?;
+        let count = stationed_term_count(context.stationed, context.package, &term)
+            .saturating_sub(1)
+            .min(number_after(description, "最多").unwrap_or(5).max(0));
+        return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count as f64);
+    }
+    // 无人机上限：每完整 10 架 +1% 充能，封顶 25%。
+    if description.contains("无人机上限") && description.contains("无人机充能速度") {
+        let context = context?;
+        let step = number_after(description, "每").unwrap_or(10).max(1);
+        let per = percent_after(description, description.find("每")?)?;
+        let cap = description
+            .find("最多")
+            .and_then(|pos| percent_after(description, pos))
+            .unwrap_or(0.25);
+        let steps = (context.labor_capacity.max(0) / step) as f64;
+        return Some((steps * per).min(cap));
+    }
+    // 狐火：其他干员的订单效率归零，每名其他干员为自身提供固定订单效率。
+    if description.contains("订单获取效率")
+        && description.contains("全部归零")
+        && description.contains("每人为自身")
+    {
+        let context = context?;
+        return Some(first * context.room_chars.len().saturating_sub(1) as f64);
+    }
+    // 赫德雷：指定干员进驻任一工作场所时，每个命中名字追加一份效率。
+    if description.contains("入驻") && description.contains("工作场所") {
+        let context = context?;
+        let mut matched = HashSet::new();
+        for name in keyword_texts(description) {
+            if name != "工作场所" && name_in_work_place(context, name) {
+                matched.insert(name);
+            }
+        }
+        let extra = percentages.get(1).copied().unwrap_or(0.0);
+        return Some(first + extra * matched.len() as f64);
+    }
+    // 贸易站内每名其他工作干员。
+    if description.contains("贸易站内除自身以外每名处于工作状态的干员") {
+        let context = context?;
+        let others = context.working_room_chars.len().saturating_sub(1) as f64;
+        return Some(first * others);
+    }
+    // 「每有一个<派系>干员进驻贸易站」。
+    if description.contains("每有一个") && description.contains("干员进驻贸易站") {
+        let context = context?;
+        let term = description_term_id(description)?;
+        let count = term_count(context.working_room_chars, context.package, &term);
+        return Some(first * count as f64);
+    }
+    // 同房派系计数：「同个贸易站中每有 1 名<派系>干员」。
+    if description.contains("同个贸易站中每有") {
+        let context = context?;
+        let term = description_term_id(description)?;
+        let count = term_count(context.working_room_chars, context.package, &term);
+        let mut value = first * count as f64;
+        if description.contains("当与") {
+            if let Some(name) = keyword_after(description, "当与") {
+                let matched = context.room_chars.iter().any(|char_id| {
+                    context
+                        .package
+                        .record("character_table", "Characters", char_id)
+                        .and_then(|record| record.str("Name"))
+                        == Some(name)
+                });
+                if matched {
+                    value += percentages.get(1).copied().unwrap_or(0.0);
+                }
+            }
+        }
+        return Some(value);
+    }
+    // 会客室等级：基础 + 每级额外，额外部分受上限约束。
+    if description.contains("会客室每级") {
+        let context = context?;
+        let per_level = percentages.get(1).copied().unwrap_or(0.0);
+        let cap = percentages.get(2).copied().unwrap_or(f64::INFINITY);
+        return Some(first + (per_level * context.meeting_level_sum as f64).min(cap));
+    }
+    // 制造站配方种类数：基础 + 每类配方额外。
+    if description.contains("制造站每有") && description.contains("配方") {
+        let context = context?;
+        return Some(
+            first + percentages.get(1).copied().unwrap_or(0.0) * context.formula_type_count as f64,
+        );
+    }
+    // 基建内每有一间进驻某派系的设施：基础 + 房间数 × 额外，支持房间数上限。
+    if description.contains("每有一间") && description.contains("设施") {
+        let context = context?;
+        let term = description_term_id(description)?;
+        let rooms = rooms_with_term(context, &term);
+        let cap = number_after(description, "最多").unwrap_or(rooms).max(0);
+        let rooms = rooms.min(cap) as f64;
+        let base = parse_percent_values(&description[..description.find("每有一间")?])
+            .last()
+            .copied()
+            .unwrap_or(0.0);
+        let per = if base > 0.0 {
+            percentages.get(1).copied().unwrap_or(0.0)
+        } else {
+            first
+        };
+        return Some(base + per * rooms);
+    }
+    // 同房干员/派系条件：「当与 X 在同一个制造/贸易站」。
+    if description.contains("当与")
+        && (description.contains("同一个制造站") || description.contains("同一个贸易站"))
+    {
+        let context = context?;
+        let matched = if let Some(term) = description_term_id(description) {
+            term_count(context.working_room_chars, context.package, &term) > 0
+        } else if let Some(name) = keyword_after(description, "当与") {
+            context.room_chars.iter().any(|char_id| {
+                context
+                    .package
+                    .record("character_table", "Characters", char_id)
+                    .and_then(|record| record.str("Name"))
+                    == Some(name)
+            })
+        } else {
+            false
+        };
+        return Some(
+            first
+                + if matched {
+                    percentages.get(1).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+        );
+    }
+    // 全基建派系计数：「基建内每有 N 名<派系>干员」，可带「最多 N 名」。
+    let personnel_count = description.find("每有").is_some_and(|every| {
+        let tail = &description[every..];
+        tail.find("干员")
+            .is_some_and(|role| tail[..role].contains("名"))
+    });
+    if description.contains("基建内") && personnel_count {
+        let context = context?;
+        let term = description_term_id(description)?;
+        let count = stationed_term_count(context.stationed, context.package, &term);
+        let cap = number_after(description, "最多").unwrap_or(count).max(0);
+        let count = count.min(cap) as f64;
+        return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count);
+    }
+    None
 }
 
 /// 杜林族术语（`trade_ord_line_durin` 的计数口径）。
@@ -356,6 +761,265 @@ fn facility_family(buff_id: &str) -> bool {
         || buff_id.starts_with("manu_prod_spd&trade")
 }
 
+/// 「仓库容量上限 +N」：从关键词之后的第一个带符号整数读取（可位于 vup/vdown 标签内）。
+fn capacity_points(description: &str) -> Option<i64> {
+    let anchor = description.find("仓库容量上限")? + "仓库容量上限".len();
+    let rest = &description[anchor..];
+    let start = rest.find(|ch: char| ch == '+' || ch == '-' || ch.is_ascii_digit())?;
+    let tail = &rest[start..];
+    let end = tail
+        .find(|ch: char| !(ch == '+' || ch == '-' || ch.is_ascii_digit()))
+        .unwrap_or(tail.len());
+    tail[..end].parse::<i64>().ok()
+}
+
+/// 每格仓库容量 → 生产力（`manu_prod_spd_variable` / `_variable3`）。
+fn warehouse_capacity_speed_value(buff_id: &str, description: &str, capacity: i64) -> Option<f64> {
+    let capacity = capacity.max(0) as f64;
+    if capacity <= 0.0 {
+        return Some(0.0);
+    }
+    if buff_id.starts_with("manu_prod_spd_variable3") {
+        let low = percent_after(description, description.find("格以下")?)?;
+        let high = percent_after(description, description.find("大于")?)?;
+        let below = capacity.min(16.0);
+        let above = (capacity - 16.0).max(0.0);
+        return Some(below * low + above * high);
+    }
+    let anchor = description.find("每格仓库容量")?;
+    Some(capacity * percent_after(description, anchor)?)
+}
+
+/// 单名干员提供的仓库容量加成（格），同组多档取绝对增量最大者。
+fn member_capacity_bonus(
+    buffs: &[ActiveBuff],
+    members: i64,
+    pool: &HashMap<String, i64>,
+    context: Option<&RoomMemberContext<'_>>,
+) -> i64 {
+    let mut best: HashMap<String, i64> = HashMap::new();
+    for buff in buffs {
+        let desc = buff.description.as_str();
+        if !desc.contains("仓库容量上限") && !buff.buff_id.starts_with("manu_skill_limit") {
+            continue;
+        }
+        // 技能术语计数暂不展开，避免把固定值误当完整容量。
+        if desc.contains("技能为自身") {
+            continue;
+        }
+        if !buff_targets_match(
+            &buff.targets,
+            context.and_then(|context| context.formula_type),
+        ) {
+            continue;
+        }
+        let mut value = if buff.buff_id.starts_with("manu_skill_limit") {
+            let Some(context) = context else {
+                continue;
+            };
+            let count = room_skill_class_count(context, &["cc.sk.manu2".to_string()]);
+            number_after(desc, "自身")
+                .unwrap_or(0)
+                .saturating_mul(count)
+        } else {
+            let Some(value) = capacity_points(desc) else {
+                continue;
+            };
+            value
+        };
+        if desc.contains("乌萨斯特饮") {
+            let step = number_after(desc, "每有").unwrap_or(1).max(1);
+            let bottles = pool.get("bd_tachanka").copied().unwrap_or(0).max(0);
+            value = value.saturating_mul(bottles / step);
+        } else if desc.contains("每个当前制造站内干员") {
+            value = value.saturating_mul(members.max(0));
+        }
+        let group = buff_group_key(&buff.buff_id).to_string();
+        match best.get(&group).copied() {
+            Some(previous) if value.abs() <= previous.abs() => {}
+            _ => {
+                best.insert(group, value);
+            }
+        }
+    }
+    best.values().copied().sum()
+}
+
+/// 当前制造站所有在岗干员提供的仓库容量加成合计。
+fn manufacture_capacity_bonus(
+    members: &[i64],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    pool: &HashMap<String, i64>,
+    context: Option<&RoomMemberContext<'_>>,
+) -> Option<i64> {
+    let mut total = 0_i64;
+    for inst in members {
+        let buffs = active.get(inst)?;
+        total = total.saturating_add(member_capacity_bonus(
+            buffs,
+            members.len() as i64,
+            pool,
+            context,
+        ));
+    }
+    Some(total)
+}
+
+/// variable2 家族：分母来自房间成员固定效率，由房间级单独汇总，避免逐干员重复计。
+fn station_scaled_family(buff_id: &str) -> bool {
+    buff_id.starts_with("manu_prod_spd_variable2") || buff_id.starts_with("trade_ord_spd_variable2")
+}
+
+/// 订单上限驱动的贸易效率（`trade_ord_spd_variable` / `_variable3`）；variable2 不走此分支。
+fn trade_limit_speed_family(buff_id: &str) -> bool {
+    buff_id.starts_with("trade_ord_spd_variable") && !buff_id.starts_with("trade_ord_spd_variable2")
+}
+
+/// 配方 targets 与当前制造配方匹配；空 targets 表示不限。
+fn buff_targets_match(targets: &[String], formula_type: Option<&str>) -> bool {
+    if targets.is_empty() {
+        return true;
+    }
+    let Some(formula_type) = formula_type else {
+        return false;
+    };
+    fn suffix(value: &str) -> &str {
+        value.split_once('_').map(|(_, tail)| tail).unwrap_or(value)
+    }
+    targets
+        .iter()
+        .any(|target| target == formula_type || suffix(target) == suffix(formula_type))
+}
+
+/// 市井之道 / 摊贩经济：实时订单数或订单差 → 订单获取效率。
+fn order_state_speed_value(
+    buff_id: &str,
+    description: &str,
+    stock: i64,
+    stock_limit: i64,
+) -> Option<f64> {
+    if buff_id.starts_with("trade_ord_limit_count") {
+        let anchor = description.find("每有")?;
+        return Some(percent_after(description, anchor)? * stock.max(0) as f64);
+    }
+    if buff_id.starts_with("trade_ord_limit_diff") {
+        let anchor = description.find("每差")?;
+        return Some(percent_after(description, anchor)? * (stock_limit - stock).abs() as f64);
+    }
+    None
+}
+
+/// 市井之道：其他干员每完整 10% 固定订单效率，降低 1 格订单上限。
+fn member_order_limit_delta(buffs: &[ActiveBuff], other_fixed: f64) -> i64 {
+    let other_fixed = other_fixed.max(0.0);
+    let mut best: HashMap<String, i64> = HashMap::new();
+    for buff in buffs
+        .iter()
+        .filter(|buff| buff.buff_id.starts_with("trade_ord_limit_count"))
+    {
+        let Some(step) = parse_percent_values(&buff.description).first().copied() else {
+            continue;
+        };
+        if step <= 0.0 {
+            continue;
+        }
+        let penalty = (other_fixed / step + 1e-9).floor().max(0.0) as i64;
+        let group = buff_group_key(&buff.buff_id).to_string();
+        let best_value = best.entry(group).or_insert(0);
+        if penalty > *best_value {
+            *best_value = penalty;
+        }
+    }
+    -best.values().copied().sum::<i64>()
+}
+
+/// 房间内所有市井之道持有者按「其他干员固定效率」分别计算降上限，再跨人求和。
+fn trade_order_limit_delta(
+    members: &[i64],
+    member_fixed: &[f64],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> Option<i64> {
+    let fixed_total: f64 = member_fixed.iter().sum();
+    let mut total = 0_i64;
+    for (index, inst) in members.iter().enumerate() {
+        let buffs = active.get(inst)?;
+        total = total.saturating_add(member_order_limit_delta(
+            buffs,
+            fixed_total - member_fixed.get(index).copied().unwrap_or(0.0),
+        ));
+    }
+    Some(total)
+}
+
+/// 「每个订单上限 +N%」与「每 N 个订单上限 +M%，封顶 C%」。
+///
+/// 输入是 `buff.limit`（干员提供的订单上限增量），不是站级 `stockLimit`；负增量按 0 处理。
+fn trade_limit_speed_value(buff_id: &str, description: &str, limit: i64) -> Option<f64> {
+    let limit = limit.max(0) as f64;
+    if limit <= 0.0 {
+        return Some(0.0);
+    }
+    let limit_anchor = description.find("订单上限")?;
+    if buff_id.starts_with("trade_ord_spd_variable3") {
+        let step = number_after(description, "每")?.max(1) as f64;
+        let per = percent_after(description, limit_anchor)?;
+        let cap = description
+            .find("最多提供")
+            .and_then(|pos| percent_after(description, pos))
+            .unwrap_or(1.0);
+        return Some(((limit / step).floor() * per).min(cap));
+    }
+    let per = percent_after(description, limit_anchor)?;
+    Some(limit * per)
+}
+
+/// 暖机曲线：首小时基础值，此后每小时递增，最终封顶。
+fn ramp_speed_value(description: &str, warmup_sec: i64) -> Option<f64> {
+    if description.contains("单次工作时长达到") {
+        let threshold = number_after(description, "达到")?.max(0) * 3600;
+        if warmup_sec < threshold {
+            return Some(0.0);
+        }
+        let anchor = description.find("生产力")?;
+        return percent_after(description, anchor);
+    }
+    if !description.contains("最终达到") || !description.contains("每小时") {
+        return None;
+    }
+    let percentages = parse_percent_values(description);
+    let (first, per_hour, final_value) = if description.contains("此后每小时") {
+        (
+            percentages.first().copied()?,
+            percentages.get(1).copied()?,
+            percentages.get(2).copied()?,
+        )
+    } else {
+        (
+            0.0,
+            percentages.first().copied()?,
+            percentages.get(1).copied()?,
+        )
+    };
+    let hours = (warmup_sec.max(0) / 3600) as f64;
+    Some((first + per_hour * hours).min(final_value))
+}
+
+/// variable2 描述：每 X% 固定效率 → 额外 Y%，最多 Z%。
+fn station_scaled_bonus(description: &str, base_bonus: f64) -> Option<f64> {
+    let every = description.find('每')?;
+    let percentages = parse_percent_values(&description[every..]);
+    let step = percentages.first().copied()?;
+    let add = percentages.get(1).copied()?;
+    let cap = percentages.get(2).copied().unwrap_or(f64::INFINITY);
+    if step <= 0.0 || add <= 0.0 {
+        return None;
+    }
+    if base_bonus <= 0.0 {
+        return Some(0.0);
+    }
+    // 容差避免 0.15 / 0.05 的 IEEE754 商落在 2.999… 而少算一档。
+    Some(((base_bonus / step + 1e-9).floor() * add).min(cap))
+}
 /// 设施计数上下文（全基建口径）。
 struct FacilityCounts {
     power: i64,
@@ -395,7 +1059,10 @@ fn facility_count_value(description: &str, counts: &FacilityCounts) -> Option<f6
     } else {
         return None;
     };
-    let percent = percent_after(description, anchor)?;
+    let Some(percent) = percent_after(description, anchor) else {
+        // `manu_prod_spd&manu[000]` 只有归零 + 每名干员仓库容量 +5，没有生产效率。
+        return description.contains("仓库容量上限").then_some(0.0);
+    };
     let step = count_step(description).max(1);
     Some((count / step).max(0) as f64 * percent)
 }
@@ -411,8 +1078,14 @@ struct RoomSpeed {
     speed: f64,
     /// 官方 `buff.sSpeed`：只含设施数量类生产力（真实存档 MANUFACTURE slot_5 的 0.75）。
     s_speed: f64,
+    /// 官方 `buff.capacity`：干员提供的仓库容量加成（格）。
+    capacity: i64,
     /// 本房间是否有「其他干员生产力归零」类技能（对应官方 `flag.ignoreGlobalSpeed = 1`）。
     zeroing: bool,
+    /// 贸易站最终 `buff.limit`（静态上限 + 实时效率降上限）。
+    trade_limit: Option<i64>,
+    /// 贸易站最终 `stockLimit`（动态上限同步写回，最低 1）。
+    trade_stock_limit: Option<i64>,
 }
 
 /// 四舍五入到 4 位小数（官方数值只有 4 位，写入前取整避免浮点尾巴）。
@@ -420,7 +1093,10 @@ fn round4(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
-/// 某个成员在本房间的速度技能贡献：`(设施数量类, 普通类)`，各自按同组取最高后求和。
+/// 某个成员在本房间的速度技能贡献：`(设施数量类, 普通类, 固定类)`。
+///
+/// 普通类参与最终 `buff.speed`；固定类额外用于 variable2 的房间级分母，因此计数乘算族与
+/// variable2 自身只记 0。这里不做跨成员汇总，避免 variable2 反馈到自身。
 fn member_speed_contributions(
     buffs: &[ActiveBuff],
     families: &[&str],
@@ -428,38 +1104,157 @@ fn member_speed_contributions(
     pool: &HashMap<String, i64>,
     dorm_levels: i64,
     room_gold: Option<i64>,
-) -> Option<(f64, f64)> {
+    extra_recruit_slots: i64,
+    trade_order_limit: i64,
+    trade_stock: i64,
+    trade_stock_limit: i64,
+    manufacture_capacity: i64,
+    warmup_sec: i64,
+    context: Option<&RoomMemberContext<'_>>,
+) -> Option<(f64, f64, f64)> {
     let mut best_facility: HashMap<String, f64> = HashMap::new();
     let mut best_normal: HashMap<String, f64> = HashMap::new();
-    for buff in buffs
-        .iter()
-        .filter(|buff| families.iter().any(|family| buff.buff_id.starts_with(family)))
-    {
+    let mut best_fixed: HashMap<String, f64> = HashMap::new();
+    for buff in buffs.iter().filter(|buff| {
+        families
+            .iter()
+            .any(|family| buff.buff_id.starts_with(family))
+    }) {
+        let station_scaled = station_scaled_family(&buff.buff_id);
+        let capacity_variable =
+            buff.buff_id.starts_with("manu_prod_spd_variable") && !station_scaled;
+        let trade_limit = trade_limit_speed_family(&buff.buff_id);
+        let order_state = buff.buff_id.starts_with("trade_ord_limit_count")
+            || buff.buff_id.starts_with("trade_ord_limit_diff");
         let facility = facility_family(&buff.buff_id);
-        let value = if facility {
-            facility_count_value(&buff.description, counts)?
+        let (normal_value, fixed_value) = if station_scaled {
+            // 由 station_scaled_room_bonus 统一计算，不能再落入普通百分比求和。
+            (0.0, 0.0)
+        } else if capacity_variable {
+            (
+                warehouse_capacity_speed_value(
+                    &buff.buff_id,
+                    &buff.description,
+                    manufacture_capacity,
+                )?,
+                0.0,
+            )
+        } else if order_state {
+            (
+                order_state_speed_value(
+                    &buff.buff_id,
+                    &buff.description,
+                    trade_stock,
+                    trade_stock_limit,
+                )?,
+                0.0,
+            )
+        } else if trade_limit {
+            (
+                trade_limit_speed_value(&buff.buff_id, &buff.description, trade_order_limit)?,
+                0.0,
+            )
+        } else if facility {
+            (facility_count_value(&buff.description, counts)?, 0.0)
+        } else if let Some(value) = ramp_speed_value(&buff.description, warmup_sec) {
+            (value, value)
+        } else if let Some(value) = conditional_speed_value(&buff.description, context) {
+            (value, value)
         } else if count_based(&buff.description) {
-            count_scaled_value(&buff.description, pool, dorm_levels, room_gold)?
+            (
+                count_scaled_value(
+                    &buff.description,
+                    pool,
+                    dorm_levels,
+                    room_gold,
+                    extra_recruit_slots,
+                )?,
+                0.0,
+            )
         } else {
-            parse_percent_values(&buff.description).iter().sum()
+            let value = parse_percent_values(&buff.description).iter().sum::<f64>();
+            (value, value)
         };
         let group = buff_group_key(&buff.buff_id).to_string();
-        let best = if facility {
-            best_facility.entry(group).or_insert(0.0)
-        } else {
-            best_normal.entry(group).or_insert(0.0)
-        };
-        if value > *best {
-            *best = value;
+        if !station_scaled {
+            let best = if facility {
+                best_facility.entry(group.clone()).or_insert(normal_value)
+            } else {
+                best_normal.entry(group.clone()).or_insert(normal_value)
+            };
+            if normal_value > *best {
+                *best = normal_value;
+            }
+        }
+        let formula_matches = context
+            .map(|context| buff_targets_match(&buff.targets, context.formula_type))
+            .unwrap_or_else(|| buff.targets.is_empty());
+        if !station_scaled && !facility && formula_matches {
+            let best = best_fixed.entry(group).or_insert(fixed_value);
+            if fixed_value > *best {
+                *best = fixed_value;
+            }
         }
     }
     Some((
         best_facility.values().sum::<f64>(),
         best_normal.values().sum::<f64>(),
+        best_fixed.values().sum::<f64>(),
     ))
 }
 
+/// variable2 家族的房间级加成。分母只含「固定百分比」口径，且不含设施数量类与 variable2 自身。
+fn station_scaled_room_bonus(
+    members: &[i64],
+    member_fixed: &[f64],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    zeroing: bool,
+    zeroers: &[bool],
+    context: Option<&RoomMemberContext<'_>>,
+) -> Option<f64> {
+    let fixed_total: f64 = member_fixed
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !zeroing || zeroers.get(*index).copied().unwrap_or(false))
+        .map(|(_, value)| *value)
+        .sum();
+    let mut total = 0.0;
+    for (index, inst) in members.iter().enumerate() {
+        if zeroing && !zeroers.get(index).copied().unwrap_or(false) {
+            continue;
+        }
+        let buffs = active.get(inst)?;
+        let mut best: HashMap<String, f64> = HashMap::new();
+        for buff in buffs
+            .iter()
+            .filter(|buff| station_scaled_family(&buff.buff_id))
+        {
+            if !buff_targets_match(
+                &buff.targets,
+                context.and_then(|context| context.formula_type),
+            ) {
+                continue;
+            }
+            let include_self = buff.buff_id.starts_with("trade_ord_spd_variable2");
+            let base = if include_self {
+                fixed_total
+            } else {
+                fixed_total - member_fixed.get(index).copied().unwrap_or(0.0)
+            };
+            let value = station_scaled_bonus(&buff.description, base)?;
+            let group = buff_group_key(&buff.buff_id).to_string();
+            let best = best.entry(group).or_insert(0.0);
+            if value > *best {
+                *best = value;
+            }
+        }
+        total += best.values().sum::<f64>();
+    }
+    Some(total)
+}
+
 /// 单个房间的生产系数；`None` 表示出现无法求值的技能族或缺少技能数据（整间跳过）。
+#[allow(clippy::too_many_arguments)]
 fn speed_from_active(
     members: &[i64],
     families: &[&str],
@@ -469,39 +1264,105 @@ fn speed_from_active(
     dorm_levels: i64,
     room_gold: Option<i64>,
     facility: &FacilityCounts,
+    extra_recruit_slots: i64,
+    trade_order_limit: i64,
+    trade_stock: i64,
+    trade_stock_limit: i64,
+    warmup_secs: &HashMap<i64, i64>,
+    central_bonus: f64,
+    context: Option<&RoomMemberContext<'_>>,
 ) -> Option<RoomSpeed> {
+    let manufacture_capacity = manufacture_capacity_bonus(members, active, pool, context)?;
+
     // 第一遍：先确认房间里有没有归零技能（它会影响所有非持有者的普通生产力）。
     let mut zeroing = false;
     let mut zeroers: Vec<bool> = Vec::with_capacity(members.len());
     for inst in members {
         let buffs = active.get(inst)?;
         let is_zeroer = buffs.iter().any(|buff| {
-            families.iter().any(|family| buff.buff_id.starts_with(family))
+            families
+                .iter()
+                .any(|family| buff.buff_id.starts_with(family))
                 && zeroes_others(&buff.description)
         });
         zeroing |= is_zeroer;
         zeroers.push(is_zeroer);
     }
 
-    // 第二遍：按成员累加。归零技能只抹掉「其他干员」的普通生产力，设施数量类不受影响。
+    // 第二遍：先算普通贡献与固定效率分母；市井之道据此降上限，再按最终上限重算变量效率。
+    let mut contributions = Vec::with_capacity(members.len());
+    for inst in members {
+        let buffs = active.get(inst)?;
+        contributions.push(member_speed_contributions(
+            buffs,
+            families,
+            facility,
+            pool,
+            dorm_levels,
+            room_gold,
+            extra_recruit_slots,
+            trade_order_limit,
+            trade_stock,
+            trade_stock_limit,
+            manufacture_capacity,
+            warmup_secs.get(inst).copied().unwrap_or(0),
+            context,
+        )?);
+    }
+    let trade_room = families.iter().any(|family| *family == "trade_ord_spd");
+    let mut member_fixed: Vec<f64> = contributions.iter().map(|(_, _, fixed)| *fixed).collect();
+    let limit_delta = if trade_room {
+        trade_order_limit_delta(members, &member_fixed, active)?
+    } else {
+        0
+    };
+    let effective_trade_limit = trade_order_limit.saturating_add(limit_delta);
+    let effective_stock_limit = if trade_room {
+        trade_stock_limit.saturating_add(limit_delta).max(1)
+    } else {
+        trade_stock_limit
+    };
+    if limit_delta != 0 {
+        for (index, inst) in members.iter().enumerate() {
+            let buffs = active.get(inst)?;
+            contributions[index] = member_speed_contributions(
+                buffs,
+                families,
+                facility,
+                pool,
+                dorm_levels,
+                room_gold,
+                extra_recruit_slots,
+                effective_trade_limit,
+                trade_stock,
+                effective_stock_limit,
+                manufacture_capacity,
+                warmup_secs.get(inst).copied().unwrap_or(0),
+                context,
+            )?;
+        }
+        member_fixed = contributions.iter().map(|(_, _, fixed)| *fixed).collect();
+    }
+
     let mut facility_total = 0.0;
     let mut normal_total = 0.0;
-    for (index, inst) in members.iter().enumerate() {
-        let buffs = active.get(inst)?;
-        let (facility_value, normal_value) =
-            member_speed_contributions(buffs, families, facility, pool, dorm_levels, room_gold)?;
-        facility_total += facility_value;
+    for (index, (facility_value, normal_value, _)) in contributions.iter().enumerate() {
+        facility_total += *facility_value;
         if !zeroing || zeroers[index] {
-            normal_total += normal_value;
+            normal_total += *normal_value;
         }
     }
+    normal_total +=
+        station_scaled_room_bonus(members, &member_fixed, active, zeroing, &zeroers, context)?;
     Some(RoomSpeed {
-        speed: round4(base + normal_total + facility_total),
+        speed: round4(base + normal_total + facility_total + central_bonus),
         s_speed: round4(facility_total),
+        capacity: manufacture_capacity,
         zeroing,
+        trade_limit: trade_room.then_some(effective_trade_limit),
+        trade_stock_limit: trade_room.then_some(effective_stock_limit),
     })
 }
-
 /// 换班热路径入口：复用 `recompute_char_scales` 已经解析好的在岗干员与激活技能，
 /// 避免为投影再解析一遍 `troop.chars` / 技能表。`pool` 是资源点消费端的输入（全基建口径）。
 pub(crate) fn write_from_active(
@@ -511,8 +1372,10 @@ pub(crate) fn write_from_active(
     pool: &HashMap<String, i64>,
     package: Option<&Package>,
     char_ids: &HashMap<i64, String>,
+    control: Option<&crate::mood::ControlProjection>,
 ) -> Result<usize, RuleError> {
     let dorm_levels = dorm_level_total(slots);
+    let extra_recruit_slots = crate::resource_points::extra_recruit_slots(slots);
     let gold = package.map(|package| gold_context(state, package, slots, active, char_ids));
     let power_rooms = slots
         .iter()
@@ -522,6 +1385,29 @@ pub(crate) fn write_from_active(
         .iter()
         .filter(|(_, room_type, _, _)| room_type == "TRADING")
         .count() as i64;
+    let meeting_level_sum = slots
+        .iter()
+        .filter(|(_, room_type, _, _)| room_type == "MEETING")
+        .map(|(_, _, level, _)| *level)
+        .sum();
+    let formula_type_count = package
+        .map(|package| {
+            let mut types = HashSet::new();
+            for (slot, room_type, _, _) in slots {
+                if room_type != "MANUFACTURE" {
+                    continue;
+                }
+                if let Some(formula_id) =
+                    state.get_str(&["building", "rooms", "MANUFACTURE", slot, "formulaId"])
+                {
+                    if let Some(buff_type) = formula_buff_type(package, &formula_id) {
+                        types.insert(buff_type);
+                    }
+                }
+            }
+            types.len() as i64
+        })
+        .unwrap_or(0);
     let mut written = 0;
     for (room, field, families, default_base, per_member) in ROOM_SPEEDS {
         let Some(room_slots) = state.object_keys(&["building", "rooms", room]) else {
@@ -536,6 +1422,96 @@ pub(crate) fn write_from_active(
             if members.is_empty() {
                 continue;
             }
+            let room_chars: Vec<String> = members
+                .iter()
+                .filter_map(|inst| char_ids.get(inst).cloned())
+                .collect();
+            let working_room_chars: Vec<String> = members
+                .iter()
+                .filter(|inst| {
+                    state
+                        .get_i64(&["building", "chars", &inst.to_string(), "ap"])
+                        .unwrap_or(1)
+                        > 0
+                })
+                .filter_map(|inst| char_ids.get(inst).cloned())
+                .collect();
+            let room_formula_type = if room == "MANUFACTURE" {
+                package.and_then(|package| {
+                    state
+                        .get_str(&["building", "rooms", room, &slot, "formulaId"])
+                        .and_then(|formula_id| formula_buff_type(package, &formula_id))
+                })
+            } else {
+                None
+            };
+            let trade_order_limit = if room == "TRADING" {
+                state
+                    .get_i64(&["building", "rooms", "TRADING", &slot, "buff", "limit"])
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let trade_stock = if room == "TRADING" {
+                state
+                    .array_len(&["building", "rooms", "TRADING", &slot, "stock"])
+                    .unwrap_or(0) as i64
+            } else {
+                0
+            };
+            let trade_stock_limit = if room == "TRADING" {
+                state
+                    .get_i64(&["building", "rooms", "TRADING", &slot, "stockLimit"])
+                    .unwrap_or(1)
+                    .max(1)
+            } else {
+                1
+            };
+            let labor_capacity = state
+                .get_i64(&["building", "status", "labor", "maxValue"])
+                .unwrap_or(0);
+            let warmup_secs: HashMap<i64, i64> = members
+                .iter()
+                .map(|inst| {
+                    let key = inst.to_string();
+                    (
+                        *inst,
+                        state
+                            .get_i64(&["building", "chars", &key, "warmupSec"])
+                            .unwrap_or(0),
+                    )
+                })
+                .collect();
+            let member_context = package.map(|package| RoomMemberContext {
+                room_chars: &room_chars,
+                working_room_chars: &working_room_chars,
+                stationed: char_ids,
+                slots,
+                package,
+                meeting_level_sum,
+                formula_type_count,
+                formula_type: room_formula_type.as_deref(),
+                labor_capacity,
+                room_members: members,
+                active,
+            });
+            let gold_formula = room_formula_type.as_deref() == Some("M_GOLD");
+            let central_bonus = control
+                .map(|projection| match room {
+                    "MANUFACTURE" => {
+                        projection.manufacture_speed
+                            + if gold_formula {
+                                projection.manufacture_gold_speed
+                            } else {
+                                0.0
+                            }
+                    }
+                    "TRADING" => projection.trading_speed,
+                    "HIRE" => projection.hire_speed,
+                    "TRAINING" => projection.training_speed,
+                    _ => 0.0,
+                })
+                .unwrap_or(0.0);
             // 基础系数：制造/贸易按在岗人数各加一次，其余房间每间只加一次（有在岗才加）。
             let basic = package
                 .and_then(|package| basic_speed_buff(package, room))
@@ -567,6 +1543,13 @@ pub(crate) fn write_from_active(
                 dorm_levels,
                 room_gold,
                 &facility,
+                extra_recruit_slots,
+                trade_order_limit,
+                trade_stock,
+                trade_stock_limit,
+                &warmup_secs,
+                central_bonus,
+                member_context.as_ref(),
             ) else {
                 continue;
             };
@@ -584,7 +1567,45 @@ pub(crate) fn write_from_active(
                 )?;
                 written += 1;
             }
+            if room == "TRADING" {
+                if let Some(limit) = outcome.trade_limit {
+                    let current =
+                        state.get_i64(&["building", "rooms", "TRADING", &slot, "buff", "limit"]);
+                    if current != Some(limit) {
+                        state.set_i64(
+                            &["building", "rooms", "TRADING", &slot, "buff", "limit"],
+                            limit,
+                        )?;
+                        written += 1;
+                    }
+                }
+                if let Some(stock_limit) = outcome.trade_stock_limit {
+                    let current =
+                        state.get_i64(&["building", "rooms", "TRADING", &slot, "stockLimit"]);
+                    if current != Some(stock_limit) {
+                        state.set_i64(
+                            &["building", "rooms", "TRADING", &slot, "stockLimit"],
+                            stock_limit,
+                        )?;
+                        written += 1;
+                    }
+                }
+            }
             if room == "MANUFACTURE" {
+                // 官方把干员仓库容量加成单独放在 buff.capacity。
+                let capacity =
+                    state.get_i64(&["building", "rooms", room, &slot, "buff", "capacity"]);
+                let capacity_changed = match capacity {
+                    Some(current) => current != outcome.capacity,
+                    None => outcome.capacity != 0,
+                };
+                if capacity_changed {
+                    state.set_i64(
+                        &["building", "rooms", room, &slot, "buff", "capacity"],
+                        outcome.capacity,
+                    )?;
+                    written += 1;
+                }
                 // 官方把设施数量类生产力单独放在 sSpeed，并把归零状态放在 flag.ignoreGlobalSpeed。
                 let s_speed = state
                     .get(&["building", "rooms", room, &slot, "buff", "sSpeed"])
@@ -632,6 +1653,7 @@ pub(crate) fn write_from_active(
 }
 
 /// 独立入口（测试/工具用）：自行解析在岗干员技能后重算所有产出房间的生产系数。
+/// 该入口不重建中枢投影；换班热路径由 `mood::recompute_char_scales` 传入，确保中枢系数已回灌。
 pub fn apply_room_speed_projection(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -669,5 +1691,13 @@ pub fn apply_room_speed_projection(
     }
     let pool =
         crate::resource_points::resource_pool_from_active(state, &slots, &active, Some(package));
-    write_from_active(state, &slots, &active, &pool, Some(package), &char_ids)
+    write_from_active(
+        state,
+        &slots,
+        &active,
+        &pool,
+        Some(package),
+        &char_ids,
+        None,
+    )
 }

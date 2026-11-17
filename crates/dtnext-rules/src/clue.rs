@@ -7,6 +7,8 @@
 //! - 线索对象对齐官方存档：{id, type, number, uid, name, nickNum, chars, inUse, ts}；
 //!   自有/接收线索都带绝对过期时间戳 ts（now + expiredDays×86400），过期即从库存移除；
 //!   上板线索保留在 ownStock 里、以 inUse=1 标记（官方模型，不是移动）。
+//! - 会客室线索速度计入「每个额外招募位 +5%」（办公室等级；不含初始位），汇总人力办公室的
+//!   `hire_spd&clue` 全局加成，并读取中枢 `buff.meeting.speedUp`。
 //! - 信用经济（clue_data 常数）：产出线索 +20（outputBasicBonus）、转赠 +20（transferBonus）、
 //!   回收自有线索 +5（recycleBonus）、接收好友线索第 1/2/3 张 +15/10/5（receiveTimeBonus）。
 //! - 红点：pushFlags.hasClues = 存在 inUse=0 的线索。
@@ -159,10 +161,7 @@ fn store_room(
     field: &str,
     value: Value,
 ) -> Result<(), RuleError> {
-    state.set_value(
-        &["building", "rooms", "MEETING", slot_id, field],
-        value,
-    )?;
+    state.set_value(&["building", "rooms", "MEETING", slot_id, field], value)?;
     Ok(())
 }
 
@@ -246,12 +245,7 @@ fn roll(uid: &str, now: i64, salt: u64) -> f64 {
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((now as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
         .wrapping_add(salt.wrapping_mul(0x94D0_49BB_1331_11EB));
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = x;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    ((z >> 11) as f64) / ((1u64 << 53) as f64)
+    crate::random::next_f64(&mut x)
 }
 
 /// 按阵营清单均匀抽一个派系（确定性）。
@@ -380,7 +374,12 @@ fn buff_family(buff_id: &str) -> &str {
 /// - 描述含「只有自身处于工作状态」：房间只有 1 名干员时才生效；
 /// - 描述含「与其他干员进驻会客室一起工作时」：房间至少 2 名干员时才生效；
 /// - 「当与 X 一起工作时额外提升」的追加项不单独计入（只取基础提升值，参考实现同口径）。
-fn skill_speed_bonus(buffs: &[crate::mood::ActiveBuff], members: i64, in_exchange: bool) -> f64 {
+fn skill_speed_bonus(
+    buffs: &[crate::mood::ActiveBuff],
+    members: i64,
+    in_exchange: bool,
+    extra_recruit_slots: i64,
+) -> f64 {
     let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
     for buff in buffs {
         let description = buff.description.as_str();
@@ -396,16 +395,25 @@ fn skill_speed_bonus(buffs: &[crate::mood::ActiveBuff], members: i64, in_exchang
         if description.contains("与其他干员进驻会客室一起工作时") && members < 2 {
             continue;
         }
+        let Some(anchor) = description.find("线索搜集速度") else {
+            continue;
+        };
+        let value = if description.contains("每个招募位") {
+            // 该族写作「每个招募位 … +5% 线索搜集速度」，数值在锚点之前。
+            percent_values(&description[..anchor])
+                .last()
+                .copied()
+                .or_else(|| percent_values(&description[anchor..]).into_iter().next())
+        } else {
+            percent_values(&description[anchor..]).into_iter().next()
+        };
+        let Some(mut value) = value else {
+            continue;
+        };
         if description.contains("每个招募位") {
-            // 依赖人力办公室招募位数量，当前没有该口径的稳定输入 → 不计。
-            continue;
+            // 不含初始招募位；办公室等级就是额外招募位数。
+            value *= extra_recruit_slots.max(0) as f64;
         }
-        let Some(anchor) = description.find("线索搜集速度提升") else {
-            continue;
-        };
-        let Some(value) = percent_values(&description[anchor..]).into_iter().next() else {
-            continue;
-        };
         let family = buff_family(&buff.buff_id);
         let entry = best.entry(family).or_insert(0.0);
         if value > *entry {
@@ -413,6 +421,94 @@ fn skill_speed_bonus(buffs: &[crate::mood::ActiveBuff], members: i64, in_exchang
         }
     }
     best.values().sum()
+}
+
+/// 人力办公室技能对会客室的全局线索速度加成。
+///
+/// `hire_spd&clue` 的「每个招募位 … +5% 会客室线索搜集速度」不作用于办公室本身，
+/// 而是全局影响会客室；这里扫描 HIRE 在岗干员并按技能族取最高。
+fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slots: i64) -> f64 {
+    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
+        return 0.0;
+    };
+    let mut best: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    for slot_id in slot_keys {
+        if state
+            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
+            .as_deref()
+            != Some("HIRE")
+        {
+            continue;
+        }
+        let members = state
+            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default();
+        for inst in members
+            .iter()
+            .filter_map(Value::as_i64)
+            .filter(|id| *id > 0)
+        {
+            let key = inst.to_string();
+            let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+                continue;
+            };
+            let char_level = state
+                .get_i64(&["troop", "chars", key.as_str(), "level"])
+                .unwrap_or(1);
+            let phase = state
+                .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+                .unwrap_or(0);
+            let ap = state
+                .get_i64(&["building", "chars", key.as_str(), "ap"])
+                .unwrap_or(1);
+            for buff in active_buffs(package, &char_id, char_level, phase, "HIRE", ap <= 0) {
+                let description = buff.description.as_str();
+                if !description.contains("线索搜集速度") || !description.contains("每个招募位")
+                {
+                    continue;
+                }
+                let Some(anchor) = description.find("线索搜集速度") else {
+                    continue;
+                };
+                let Some(per) = percent_values(&description[..anchor])
+                    .last()
+                    .copied()
+                    .or_else(|| percent_values(&description[anchor..]).into_iter().next())
+                else {
+                    continue;
+                };
+                let value = per * extra_recruit_slots.max(0) as f64;
+                let group = buff_family(&buff.buff_id).to_string();
+                let entry = best.entry(group).or_insert(0.0);
+                if value > *entry {
+                    *entry = value;
+                }
+            }
+        }
+    }
+    best.values().sum()
+}
+
+/// 控制中枢 `buff.meeting.speedUp`：中枢干员对会客室线索速度的全局加成。
+fn control_meeting_speed_up(state: &mut PlayerState) -> f64 {
+    let Some(slots) = state.object_keys(&["building", "rooms", "CONTROL"]) else {
+        return 0.0;
+    };
+    let Some(slot_id) = slots.first() else {
+        return 0.0;
+    };
+    state
+        .get_f64(&[
+            "building",
+            "rooms",
+            "CONTROL",
+            slot_id.as_str(),
+            "buff",
+            "meeting",
+            "speedUp",
+        ])
+        .unwrap_or(0.0)
 }
 
 /// 会客室等级基础效率（越界夹到 1..=3）。
@@ -605,6 +701,7 @@ fn meeting_speed_at(
         .unwrap_or(false);
     let mut deficit = 0.0;
     let mut skill_bonus = 0.0;
+    let extra_recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state);
     let count = members.len() as i64;
     for inst in members {
         let key = inst.to_string();
@@ -623,8 +720,9 @@ fn meeting_speed_at(
         let dispersed = ap <= 0;
         deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
         let buffs = active_buffs(package, &char_id, char_level, phase, "MEETING", dispersed);
-        skill_bonus += skill_speed_bonus(&buffs, count, in_exchange);
+        skill_bonus += skill_speed_bonus(&buffs, count, in_exchange, extra_recruit_slots);
     }
+    skill_bonus += hire_clue_bonus(state, package, extra_recruit_slots);
     let total_comfort: i64 = state
         .get(&["building", "rooms", "DORMITORY"])
         .and_then(|value| value.as_object().cloned())
@@ -635,8 +733,11 @@ fn meeting_speed_at(
                 .sum()
         })
         .unwrap_or(0);
-    let multiplier =
-        phase_efficiency(level) + comfort_clue_bonus(total_comfort) + deficit + skill_bonus;
+    let multiplier = phase_efficiency(level)
+        + comfort_clue_bonus(total_comfort)
+        + deficit
+        + skill_bonus
+        + control_meeting_speed_up(state);
     let speed = (gathering_speed(package) as f64 * multiplier).round() as i64;
     Some(MeetingSpeed {
         speed,
@@ -1079,7 +1180,11 @@ pub fn receive_clue_to_stock(
     room["ownStock"] = Value::Array(own);
     room["receiveStock"] = Value::Array(receive);
     if receive_count > 0 {
-        crate::ext::ext_set_i64(state, &["clue", "receiveCount", slot_id.as_str()], receive_count)?;
+        crate::ext::ext_set_i64(
+            state,
+            &["clue", "receiveCount", slot_id.as_str()],
+            receive_count,
+        )?;
     }
     commit_room(state, &slot_id, &old, &room)?;
     let social_point = add_social_point(state, credits)?;
@@ -1165,10 +1270,7 @@ pub fn put_clue_to_the_board_auto(state: &mut PlayerState) -> Result<BoardOutcom
 }
 
 /// 从留言板取回线索（board 删除条目，库存里 inUse=0）。
-pub fn take_clue_from_board(
-    state: &mut PlayerState,
-    ty: &str,
-) -> Result<BoardOutcome, RuleError> {
+pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> Result<BoardOutcome, RuleError> {
     let mut outcome = BoardOutcome::default();
     if ty.is_empty() {
         return Ok(outcome);
@@ -1375,9 +1477,7 @@ pub struct MeetingRewardOutcome {
 }
 
 /// 获取会客室奖励（socialReward.daily + search 一次性发放并清零）。
-pub fn get_meetingroom_reward(
-    state: &mut PlayerState,
-) -> Result<MeetingRewardOutcome, RuleError> {
+pub fn get_meetingroom_reward(state: &mut PlayerState) -> Result<MeetingRewardOutcome, RuleError> {
     let mut outcome = MeetingRewardOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
@@ -1393,7 +1493,16 @@ pub fn get_meetingroom_reward(
         return Ok(outcome);
     }
     room["socialReward"] = json!({ "daily": 0, "search": 0 });
-    if room.get("infoShare").map(|v| v.is_object()).unwrap_or(false) {
+    // 新分享的发起者奖励由 shareReward 独立结算；领取普通产出信用不能清掉其到期红点。
+    // 无本服会话标记的旧状态保留原语义，确保历史 OP_CLUE 重放一致。
+    let managed_share = room.get("infoShare").and_then(|value| value.get("ts"))
+        .and_then(Value::as_i64)
+        .is_some_and(|deadline| ext_get_i64(state, &["meetingBoard", "infoShare", "deadline"]) == Some(deadline));
+    if !managed_share && room
+        .get("infoShare")
+        .map(|v| v.is_object())
+        .unwrap_or(false)
+    {
         room["infoShare"]["reward"] = json!(0);
     }
     commit_room(state, &slot_id, &old, &room)?;

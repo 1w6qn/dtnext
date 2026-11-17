@@ -53,10 +53,46 @@ fn ctx_from_slots(slots: &[(String, String, i64, Vec<i64>)]) -> ResourcePointCtx
             ctx.dorm_level_sum += *level;
         }
         if room_type == "HIRE" {
-            ctx.extra_recruit_slots = (*level).max(0);
+            ctx.extra_recruit_slots = ctx.extra_recruit_slots.max((*level).max(0));
         }
     }
     ctx
+}
+
+/// 不含初始位的额外招募位数：办公室等级。
+///
+/// 招募位技能（宿舍恢复、会客室线索速度、办公室联络速度、资源点产出）共用这一口径；
+/// 多间办公室只可能来自异常存档，取最高等级而不是累加，避免重复计算同一组招募位。
+pub(crate) fn extra_recruit_slots(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
+    slots
+        .iter()
+        .filter(|(_, room_type, _, _)| room_type == "HIRE")
+        .map(|(_, _, level, _)| (*level).max(0))
+        .max()
+        .unwrap_or(0)
+}
+
+/// 从 `building.roomSlots` 直接读取额外招募位数（供不带完整房间列表的规则入口复用）。
+pub(crate) fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
+    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
+        return 0;
+    };
+    let mut best = 0_i64;
+    for slot_id in slot_keys {
+        if state
+            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
+            .as_deref()
+            == Some("HIRE")
+        {
+            best = best.max(
+                state
+                    .get_i64(&["building", "roomSlots", slot_id.as_str(), "level"])
+                    .unwrap_or(0)
+                    .max(0),
+            );
+        }
+    }
+    best
 }
 
 /// 「每有 N 名…」的步长：N 既可能是富文本标签，也可能是纯数字（官方中枢技能用纯数字）。
@@ -312,10 +348,9 @@ pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, Resource
             ctx.facility_level_sum += level;
         }
         if room_type == "HIRE" {
-            ctx.extra_recruit_slots = level.max(0);
+            ctx.extra_recruit_slots = ctx.extra_recruit_slots.max(level.max(0));
         }
-        let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"])
-        else {
+        let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"]) else {
             continue;
         };
         let Some(list) = members.as_array() else {
@@ -378,7 +413,11 @@ fn parse_tag_number_at(text: &str, tag_start: usize) -> Option<TagNumber> {
     let raw = inner[..end].trim();
     let has_percent = raw.ends_with("%");
     let value = raw.trim_end_matches("%").parse::<f64>().ok()?;
-    Some(TagNumber { value, has_percent, end: tag_start + close + 1 + end })
+    Some(TagNumber {
+        value,
+        has_percent,
+        end: tag_start + close + 1 + end,
+    })
 }
 
 /// `from` 之后第一个富文本数值标签的位置（vup/vdown 取靠前者）。
@@ -497,7 +536,10 @@ pub fn resource_point_scaled_percent(
         return None;
     }
     let after = after_step.trim_start();
-    let after = after.strip_prefix("</>").map(str::trim_start).unwrap_or(after);
+    let after = after
+        .strip_prefix("</>")
+        .map(str::trim_start)
+        .unwrap_or(after);
     let unit_len = match after.chars().next()? {
         '点' => '点'.len_utf8(),
         '瓶' => '瓶'.len_utf8(),
@@ -553,7 +595,10 @@ fn is_consumption_clause(text: &str) -> bool {
             continue;
         };
         let after = rest[end..].trim_start();
-        let after = after.strip_prefix("</>").map(str::trim_start).unwrap_or(after);
+        let after = after
+            .strip_prefix("</>")
+            .map(str::trim_start)
+            .unwrap_or(after);
         let unit_tail = after
             .strip_prefix('点')
             .or_else(|| after.strip_prefix('瓶'))
@@ -617,7 +662,9 @@ pub fn resource_point_produce(
             .flat_map(|part| part.split(";"))
             .flat_map(|part| part.split("，同时"))
         {
-            if !clause.contains("<$cc.") && !(clause.contains("工程机器人") && clause.contains("每级")) {
+            if !clause.contains("<$cc.")
+                && !(clause.contains("工程机器人") && clause.contains("每级"))
+            {
                 continue;
             }
             let cleaned = strip_transformation(clause);
@@ -846,11 +893,7 @@ fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<(i64, String, String)> {
             if from_tag == to_tag {
                 continue;
             }
-            rules.push((
-                per_value,
-                from_tag.to_string(),
-                to_tag.to_string(),
-            ));
+            rules.push((per_value, from_tag.to_string(), to_tag.to_string()));
             let _ = multiplier;
         }
     }
@@ -975,13 +1018,26 @@ pub fn write_from_active(
     for (slot_id, room_type, _, _) in slots {
         let base = |state: &mut PlayerState| -> bool {
             state
-                .get(&["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff"])
+                .get(&[
+                    "building",
+                    "rooms",
+                    room_type.as_str(),
+                    slot_id.as_str(),
+                    "buff",
+                ])
                 .is_some()
         };
         if !base(state) {
             continue;
         }
-        let path_point = ["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point"];
+        let path_point = [
+            "building",
+            "rooms",
+            room_type.as_str(),
+            slot_id.as_str(),
+            "buff",
+            "point",
+        ];
         let current = state.object_keys(&path_point).unwrap_or_default();
         let desired = produced
             .get(&(room_type.clone(), slot_id.clone()))
@@ -989,12 +1045,28 @@ pub fn write_from_active(
             .unwrap_or_default();
         for tag in &current {
             let have = state
-                .get_i64(&["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point", tag.as_str()])
+                .get_i64(&[
+                    "building",
+                    "rooms",
+                    room_type.as_str(),
+                    slot_id.as_str(),
+                    "buff",
+                    "point",
+                    tag.as_str(),
+                ])
                 .unwrap_or(0);
             let want = desired.get(tag).copied().unwrap_or(0);
             if have != want {
                 state.set_i64(
-                    &["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point", tag.as_str()],
+                    &[
+                        "building",
+                        "rooms",
+                        room_type.as_str(),
+                        slot_id.as_str(),
+                        "buff",
+                        "point",
+                        tag.as_str(),
+                    ],
                     want,
                 )?;
                 changed += 1;
@@ -1005,7 +1077,15 @@ pub fn write_from_active(
                 continue;
             }
             state.set_i64(
-                &["building", "rooms", room_type.as_str(), slot_id.as_str(), "buff", "point", tag.as_str()],
+                &[
+                    "building",
+                    "rooms",
+                    room_type.as_str(),
+                    slot_id.as_str(),
+                    "buff",
+                    "point",
+                    tag.as_str(),
+                ],
                 *want,
             )?;
             changed += 1;

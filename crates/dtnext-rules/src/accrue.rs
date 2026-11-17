@@ -7,13 +7,15 @@
 //! 与参考实现的已知差异（见 README）：
 //! - 充能速率只读存档里的 labor.buffSpeed，不重算发电站干员加成（需要 buff 技能解析）；
 //! - lastApAddTime / lastFavorAddTime 写整数秒（参考实现写浮点毫秒秒），便于确定性回放。
+//! - `accrue_building_outputs_to` 在换班等改写速度之前，用旧速度推进制造/贸易/训练；
+//!   导入档缺少 `dnExt.trainingMaxPoint` 时用 troop skill 的 `completeUpgradeTime` 兜底完成。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// 默认充能恢复间隔（秒/点）；内容包缺表时使用（官方建筑表 360）。
 pub const DEFAULT_LABOR_RECOVER_TIME: i64 = 360;
@@ -73,10 +75,7 @@ pub struct PassiveAccrual {
 
 impl PassiveAccrual {
     pub fn changed(&self) -> bool {
-        self.labor_gain > 0
-            || self.labor_advanced
-            || self.ap_advanced > 0
-            || self.favor_targets > 0
+        self.labor_gain > 0 || self.labor_advanced || self.ap_advanced > 0 || self.favor_targets > 0
     }
 }
 
@@ -155,11 +154,7 @@ pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize
 ///
 /// 与 AP 一样只走标量叶子：不再逐人克隆 building.chars / troop.chars 对象
 /// （真实存档 48 个在岗目标，每人 2-3 次对象克隆在 tick 里累计约 0.5-1.5 ms）。
-fn accrue_favor(
-    player: &mut PlayerState,
-    constants: &BuildingConstants,
-    ts: i64,
-) -> Result<usize> {
+fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, ts: i64) -> Result<usize> {
     let per_day = constants.basic_favor_per_day.max(0) as f64;
     let per_sec = (per_day / 24.0).max(1.0) / 3600.0;
     if per_sec <= 0.0 {
@@ -285,30 +280,181 @@ pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccr
             .unwrap_or(0.0);
         let after = before + elapsed * speed;
         // 训练时长上限存在 dnExt（旧版写在 trainee.maxPoint，客户端契约里没有）。
-        let max_point = crate::ext::ext_get(player, &["building", "trainingMaxPoint", slot_id.as_str()])
-            .and_then(|value| value.as_f64())
-            .unwrap_or(0.0);
-        let completed = max_point > 0.0 && after >= max_point;
+        let max_point =
+            crate::ext::ext_get(player, &["building", "trainingMaxPoint", slot_id.as_str()])
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.0);
+        // 官服/导入档的进行中训练没有 dnExt.maxPoint；此时以 troop skill 的绝对
+        // completeUpgradeTime 作为完成兜底，避免 state=1 永久卡住。
+        let trainee_inst = trainee
+            .get("charInstId")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        let target_skill = trainee
+            .get("targetSkill")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        let complete_at = if trainee_inst > 0 && target_skill >= 0 {
+            crate::specialization::read_skill(player, trainee_inst, target_skill)
+                .and_then(|skill| skill.get("completeUpgradeTime").and_then(Value::as_i64))
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
+        let completed = if max_point > 0.0 {
+            after >= max_point
+        } else {
+            complete_at > 0 && ts >= complete_at
+        };
         // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。
-        let progress = if completed { max_point } else { after };
+        let progress = if completed && max_point > 0.0 {
+            max_point
+        } else {
+            after
+        };
         player.set_f64(
-            &["building", "rooms", "TRAINING", slot_id.as_str(), "trainee", "processPoint"],
+            &[
+                "building",
+                "rooms",
+                "TRAINING",
+                slot_id.as_str(),
+                "trainee",
+                "processPoint",
+            ],
             progress,
         )?;
         if completed {
             player.set_i64(
-                &["building", "rooms", "TRAINING", slot_id.as_str(), "trainee", "state"],
+                &[
+                    "building",
+                    "rooms",
+                    "TRAINING",
+                    slot_id.as_str(),
+                    "trainee",
+                    "state",
+                ],
                 2,
             )?;
             out.rooms_completed += 1;
         }
         player.set_i64(
-            &["building", "rooms", "TRAINING", slot_id.as_str(), "lastUpdateTime"],
+            &[
+                "building",
+                "rooms",
+                "TRAINING",
+                slot_id.as_str(),
+                "lastUpdateTime",
+            ],
             ts,
         )?;
         out.rooms_advanced += 1;
     }
     Ok(out)
+}
+
+/// 在会改变房间 speed / stockLimit 的操作前，用旧速度把制造、贸易、训练推进到 `ts`。
+///
+/// 否则换班会改写 `buff.speed` 后，下一次 sync 会把整段历史时间按新速度追溯计算。
+/// 没有内容包时仍推进训练（训练算法不依赖内容包）。
+/// 维护在岗暖机工时：工作区（宿舍/中枢以外）按槽位累计，离岗或换槽位清零。
+///
+/// 扩展字段与参考实现一致：`building.chars[].warmupSec` / `warmupTs` / `warmupSlot`。
+pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::RuleError> {
+    let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
+        return Ok(false);
+    };
+    let mut work_slot_of: HashMap<i64, String> = HashMap::new();
+    for slot_id in slot_ids {
+        let room_type = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
+        if matches!(room_type.as_deref(), Some("DORMITORY" | "CONTROL")) {
+            continue;
+        }
+        let Some(members) = state
+            .get(&["building", "roomSlots", &slot_id, "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+        else {
+            continue;
+        };
+        for inst in members
+            .iter()
+            .filter_map(Value::as_i64)
+            .filter(|inst| *inst > 0)
+        {
+            work_slot_of.insert(inst, slot_id.clone());
+        }
+    }
+    let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    for key in char_keys {
+        let inst = key.parse::<i64>().ok();
+        let slot = inst.and_then(|inst| work_slot_of.get(&inst).cloned());
+        let base = ["building", "chars", key.as_str()];
+        let sec_path: Vec<&str> = base.iter().copied().chain(["warmupSec"]).collect();
+        let slot_path: Vec<&str> = base.iter().copied().chain(["warmupSlot"]).collect();
+        let Some(slot) = slot else {
+            if state.get_i64(&sec_path).unwrap_or(0) != 0 {
+                state.set_i64(&sec_path, 0)?;
+                changed = true;
+            }
+            if state
+                .get_str(&slot_path)
+                .is_some_and(|value| !value.is_empty())
+            {
+                state.set_value(&slot_path, json!(""))?;
+                changed = true;
+            }
+            continue;
+        };
+        let ts_path: Vec<&str> = base.iter().copied().chain(["warmupTs"]).collect();
+        let last = state.get_i64(&ts_path).unwrap_or(ts);
+        let elapsed = ts.saturating_sub(last).max(0);
+        let previous_sec = state.get_i64(&sec_path).unwrap_or(0).max(0);
+        let same_slot = state.get_str(&slot_path).as_deref() == Some(slot.as_str());
+        let next_sec = if same_slot {
+            previous_sec.saturating_add(elapsed)
+        } else {
+            0
+        };
+        if state.get_i64(&sec_path) != Some(next_sec) {
+            state.set_i64(&sec_path, next_sec)?;
+            changed = true;
+        }
+        if state.get_str(&slot_path).as_deref() != Some(slot.as_str()) {
+            state.set_value(&slot_path, json!(slot))?;
+            changed = true;
+        }
+        if state.get_i64(&ts_path) != Some(ts) {
+            state.set_i64(&ts_path, ts)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+/// 在换班等改写速度之前，用旧速度推进制造/贸易/训练；导入档缺少
+/// `dnExt.trainingMaxPoint` 时用 troop skill 的 `completeUpgradeTime` 兜底完成。
+pub fn accrue_building_outputs_to(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    ts: i64,
+) -> std::result::Result<(), crate::RuleError> {
+    accrue_warmup(state, ts)?;
+    if let Some(package) = package {
+        let formulas = crate::manufacture::load_manufact_formulas(package);
+        let mut slots = state
+            .object_keys(&["building", "rooms", "MANUFACTURE"])
+            .unwrap_or_default();
+        slots.sort();
+        for slot_id in slots {
+            crate::manufacture::accrue_manufacture(state, &formulas, &slot_id, ts)?;
+        }
+        let trading = crate::trading::load_trading_constants(package);
+        crate::trading::accrue_trading_with_package(state, &trading, Some(package), ts)?;
+    }
+    accrue_training(state, ts).map_err(|err| crate::RuleError::internal(err.to_string()))?;
+    Ok(())
 }
 
 fn number_f64(value: &Value) -> Option<f64> {

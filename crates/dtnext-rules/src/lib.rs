@@ -74,6 +74,8 @@ pub mod social_profile;
 pub mod social_ops;
 pub mod social_credit;
 pub mod social_events;
+pub mod building_events;
+mod random;
 pub mod sp_char;
 pub mod specialization;
 pub mod story_review;
@@ -90,13 +92,13 @@ pub mod workshop_synth;
 pub use blob_source::{BlobSource, DirSource, MemorySource};
 pub use sync_refresh::{refresh_sync, SyncRefresh};
 pub use accrue::{
-    accrue_char_ap, accrue_passive, accrue_training, load_building_constants, BuildingConstants, PassiveAccrual,
-    TrainingAccrual,
-    DEFAULT_BASIC_FAVOR_PER_DAY, DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
+    accrue_char_ap, accrue_passive, accrue_training, accrue_warmup, load_building_constants,
+    BuildingConstants, PassiveAccrual, TrainingAccrual, DEFAULT_BASIC_FAVOR_PER_DAY,
+    DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
 pub use diy::{
-    change_diy_solution, save_diy_preset_solution, upgrade_diy_level, ChangeDiyOutcome, DiyLevelOutcome,
-    SavePresetOutcome,
+    change_diy_solution, save_diy_preset_solution, upgrade_diy_level, ChangeDiyOutcome,
+    DiyLevelOutcome, SavePresetOutcome,
 };
 pub use business_card::{edit_name_card, NameCardKind};
 pub use battle::{
@@ -238,10 +240,10 @@ pub use intimacy::{
 pub use meeting_board::{
     confirm_message_board_reward, default_message_leave, empty_board, get_info_share_reward,
     get_message_board_content, load_meeting_board_constants, meeting_credit_per_visit,
-    others_message_board_content, start_info_share, visit_building, BoardContent, BoardRewardOutcome,
-    InfoShareOutcome, MeetingBoardConstants, VisitOutcome, DEFAULT_CREDIT_GUARANTEED,
-    DEFAULT_CREDIT_INITIATIVE_LIMIT, DEFAULT_CREDIT_PASSIVE_LIMIT, DEFAULT_VISITOR_BONUS,
-    DEFAULT_VISITOR_BONUS_LIMIT,
+    others_message_board_content, start_info_share, visit_building, BoardContent,
+    BoardRewardOutcome, InfoShareOutcome, MeetingBoardConstants, VisitOutcome,
+    DEFAULT_CREDIT_GUARANTEED, DEFAULT_CREDIT_INITIATIVE_LIMIT, DEFAULT_CREDIT_PASSIVE_LIMIT,
+    DEFAULT_VISITOR_BONUS, DEFAULT_VISITOR_BONUS_LIMIT,
 };
 pub use char_rotation::{
     create_preset, delete_preset, set_current, update_preset, DEFAULT_BACKGROUND, DEFAULT_PRESET_NAME,
@@ -277,10 +279,10 @@ pub use recruit::{
     RefreshOutcome,
 };
 pub use construction::{
-    build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level, room_phase,
-    room_type_flag, upgrade_room, BuildCost, BuildCostItem, BuildReject, BuildRoomOutcome,
-    CompleteOutcome, DegradeOutcome, DegradeReject, RoomPhase, UpgradeOutcome, UpgradeReject,
-    ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
+    build_room, complete_upgrade_room, degrade_room, room_can_level_down, room_max_level,
+    room_phase, room_type_flag, upgrade_room, BuildCost, BuildCostItem, BuildReject,
+    BuildRoomOutcome, CompleteOutcome, DegradeOutcome, DegradeReject, RoomPhase, UpgradeOutcome,
+    UpgradeReject, ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
 };
 pub use housing::{
     clean_room_slot, set_private_dorm_owner, CleanRoomOutcome, CleanRoomReject, DormReject,
@@ -290,11 +292,11 @@ pub use item::{check_use_item, grant_ap, use_item, GrantedItem, UseItemOutcome, 
 pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};
 pub use mood::{
     active_buffs, apply_dorm_mood_exchange, apply_room_ap_cost_projection, buff_group_key,
-    classify_dorm_scope, headcount_relief, normalize_room_type,
-    parse_control_dorm_points, parse_mood_cost_points, parse_mood_eliminate,
-    parse_room_wide_relief_points, parse_vup_values, points_to_scale, recompute_char_scales,
-    recompute_control_projection, split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff,
-    ControlProjection, DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
+    classify_dorm_scope, headcount_relief, normalize_room_type, parse_control_dorm_points,
+    parse_mood_cost_points, parse_mood_eliminate, parse_room_wide_relief_points, parse_vup_values,
+    points_to_scale, recompute_char_scales, recompute_char_scales_at, recompute_control_projection,
+    split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff, ControlProjection,
+    DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
     DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
 };
 pub use preset::{
@@ -326,11 +328,11 @@ pub use resource_points::{
 };
 pub use room_speed::apply_room_speed_projection;
 pub use manufacture::{
-    accrue_manufacture, accrue_manufacture_with, accelerate_solution, accelerate_solution_with,
-    change_manufacture_solution, load_manufact_formulas, manufact_capacity, manufact_reduce_time_unit,
-    settle_manufacture, AccelerateSolutionOutcome, DEFAULT_MANUFACT_REDUCE_TIME_UNIT,
-    ChangeSolutionOutcome, ManufactCost, ManufactFormula, ManufactureAccrual, SettleOutcome,
-    MANUFACT_INPUT_CAPACITY,
+    accelerate_solution, accelerate_solution_with, accrue_manufacture, accrue_manufacture_with,
+    change_manufacture_solution, load_manufact_formulas, manufact_capacity,
+    manufact_input_capacity, manufact_reduce_time_unit, settle_manufacture,
+    AccelerateSolutionOutcome, ChangeSolutionOutcome, ManufactCost, ManufactFormula,
+    ManufactureAccrual, SettleOutcome, DEFAULT_MANUFACT_REDUCE_TIME_UNIT, MANUFACT_INPUT_CAPACITY,
 };
 pub use room::{
     add_preset_queue, assign_char, batch_change_work_char, batch_rest_char, delete_preset_queue,
@@ -359,11 +361,13 @@ pub use story_review::{
 };
 
 pub use trading::{
-    accrue_trading, accelerate_order, change_sale_solution, change_strategy, delete_order,
-    delivery_batch, delivery_order, load_trading_constants, settle_sale, AccelerateOutcome, Bundle,
-    DeleteOrderOutcome, DeliveryOutcome, SaleSolutionOutcome, SettleSaleOutcome, StrategyOutcome,
-    TradingAccrual, TradingConstants, BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE,
-    DEFAULT_ORDER_LIMITS, DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
+    accelerate_order, accrue_trading, accrue_trading_with_package, change_sale_solution,
+    change_strategy, delete_order, delivery_batch, delivery_order, load_trading_constants,
+    refresh_trading_timeline,
+    settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,
+    SaleSolutionOutcome, SettleSaleOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
+    BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE, DEFAULT_ORDER_LIMITS,
+    DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
 };
 pub use credit_shop::{
     refresh_daily as credit_shop_refresh_daily, social_good_list as credit_shop_social_good_list,

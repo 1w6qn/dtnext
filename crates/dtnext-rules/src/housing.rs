@@ -95,12 +95,9 @@ fn string_list(value: Option<Value>) -> Vec<String> {
 fn int_list(value: Option<Value>) -> Vec<i64> {
     value
         .and_then(|value| {
-            value.as_array().map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_i64)
-                    .collect()
-            })
+            value
+                .as_array()
+                .map(|items| items.iter().filter_map(Value::as_i64).collect())
         })
         .unwrap_or_default()
 }
@@ -112,11 +109,16 @@ fn int_values(items: &[i64]) -> Value {
 
 /// 把字符串数组转成 JSON 数组。
 fn string_values(items: &[String]) -> Value {
-    Value::Array(items.iter().map(|item| Value::String(item.clone())).collect())
+    Value::Array(
+        items
+            .iter()
+            .map(|item| Value::String(item.clone()))
+            .collect(),
+    )
 }
 
 /// /building/setPrivateDormOwner：设置私人宿舍归属（一干员最多一个私人宿舍）。
-pub fn set_private_dorm_owner_checked(
+pub fn set_private_dorm_owner(
     state: &mut PlayerState,
     slot_id: &str,
     char_inst_id: Option<i64>,
@@ -126,7 +128,7 @@ pub fn set_private_dorm_owner_checked(
 
 /// 只供无 version=2 的历史 WAL 重放：恢复旧日志已写入的未知 owner / -1 数组。
 /// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
-pub fn set_private_dorm_owner(
+pub fn set_private_dorm_owner_legacy(
     state: &mut PlayerState,
     slot_id: &str,
     char_inst_id: Option<i64>,
@@ -196,10 +198,7 @@ fn set_private_dorm_owner_inner(
         if !rooms.iter().any(|room| room == slot_id) {
             continue;
         }
-        let next: Vec<String> = rooms
-            .into_iter()
-            .filter(|room| room != slot_id)
-            .collect();
+        let next: Vec<String> = rooms.into_iter().filter(|room| room != slot_id).collect();
         if state.set_value(
             &["building", "chars", key.as_str(), "privateRooms"],
             string_values(&next),
@@ -209,9 +208,12 @@ fn set_private_dorm_owner_inner(
     }
 
     // ②③ 同步新 owner：先退出其它私人宿舍，再把本宿舍追加到 privateRooms 末尾。
-    let new_key = char_inst_id.to_string();
-    if state.get(&["building", "chars", new_key.as_str()]).is_some() {
-        let current = string_list(state.get(&["building", "chars", new_key.as_str(), "privateRooms"]));
+    if state
+        .get(&["building", "chars", new_key.as_str()])
+        .is_some()
+    {
+        let current =
+            string_list(state.get(&["building", "chars", new_key.as_str(), "privateRooms"]));
         for other_slot in &current {
             if other_slot == slot_id {
                 continue;
@@ -227,7 +229,13 @@ fn set_private_dorm_owner_inner(
             owners.retain(|id| *id != char_inst_id);
             if owners != before {
                 if state.set_value(
-                    &["building", "rooms", PRIVATE_ROOMS, other_slot.as_str(), "owners"],
+                    &[
+                        "building",
+                        "rooms",
+                        PRIVATE_ROOMS,
+                        other_slot.as_str(),
+                        "owners",
+                    ],
                     int_values(&owners),
                 )? {
                     changed = true;
@@ -278,6 +286,7 @@ fn set_private_dorm_owner_inner(
 pub fn clean_room_slot(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: &str,
 ) -> Result<CleanRoomOutcome, RuleError> {
     let Some(slot) = state.get(&["building", "roomSlots", room_slot_id]) else {
@@ -288,20 +297,28 @@ pub fn clean_room_slot(
         });
     };
     let Some(ids) = slot.get("charInstIds").and_then(Value::as_array).cloned() else {
-        tracing::warn!(slot = room_slot_id, "cleanRoomSlot: slot has no charInstIds");
+        tracing::warn!(
+            slot = room_slot_id,
+            "cleanRoomSlot: slot has no charInstIds"
+        );
         return Ok(CleanRoomOutcome {
             changed: false,
             reject: Some(CleanRoomReject::MissingCharInstIds),
         });
     };
     let cleaned = vec![EMPTY_CHAR_INST; ids.len()];
+    let would_change = ids.iter().any(|id| id.as_i64() != Some(EMPTY_CHAR_INST));
+    if would_change {
+        // 清岗会改变生产/训练速度；先按旧速度推进到请求时刻。
+        crate::accrue::accrue_building_outputs_to(state, package, now)?;
+    }
     let changed = state.set_value(
         &["building", "roomSlots", room_slot_id, "charInstIds"],
         int_values(&cleaned),
     )?;
     if changed {
         // 与 assignChar/batchRestChar 一致：写入口立即重算心情档位。
-        crate::mood::recompute_char_scales(state, package)?;
+        crate::mood::recompute_char_scales_at(state, package, now)?;
     }
     Ok(CleanRoomOutcome {
         changed,
