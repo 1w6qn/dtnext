@@ -1,0 +1,60 @@
+-- Plain dashboard text, kept separate from native UI construction.
+local D={}
+local function num(value,format) return type(value)=='number' and string.format(format or '%.0f',value) or '—' end
+local function label(value,limit)
+  value=tostring(value or '—'):gsub('[%c]',' ')
+  -- Truncate on UTF-8 boundaries; the native Text also has bounded wrapping.
+  local out,at={},1
+  for _=1,limit or 22 do
+    if at>#value then return table.concat(out) end
+    local b=value:byte(at); local size=b<128 and 1 or (b<224 and 2 or (b<240 and 3 or 4))
+    out[#out+1]=value:sub(at,at+size-1); at=at+size
+  end
+  return table.concat(out)..'…'
+end
+local sides={ally='我方',enemy='敌方',uncertain='假设敏感',timeout='超时未分胜负',mutual='同归于尽'}
+function D.format(view)
+  if not view or not view.available then
+    return '卫戍协议辅助\n'..label(view and view.reason or '等待只读快照',42)..
+      '\n\n进入自己的卫戍棋盘后启用。\n仅在交战中估算当前存活单位。',
+      '预测边界\n简化普攻消耗战，不是原生战斗回放。\n不提供未经校准的胜率。\n不会自动操作、花费资源或修改随机数。',
+      view and view.reason or '等待卫戍协议场景'
+  end
+  local snapshot=view.snapshot or {}; local economy=snapshot.economy or {}; local round=snapshot.roundStatus or {}
+  local left={'回合 '..num(snapshot.round)..'  ·  '..label(snapshot.activityId,24),
+    '生命 '..num(economy.hp)..'  ·  金币 '..num(economy.coins)..'  ·  商店 Lv.'..num(economy.shopLevel),
+    '部署上限 '..num(economy.deploymentLimit)..'  ·  已漏 '..num(round.escaped)..'  ·  扣血 '..num(round.lostHp),
+    '回合剩余敌人 '..num(round.remaining)..' / '..num(round.total),''}
+  local counts={ally=0,enemy=0}; local shown=0
+  for _,unit in ipairs(snapshot.units or {}) do counts[unit.side]=(counts[unit.side] or 0)+1 end
+  left[#left+1]='当前存活  我方 '..counts.ally..' / 敌方 '..counts.enemy
+  for _,unit in ipairs(snapshot.units or {}) do
+    if shown<6 then
+      left[#left+1]=(unit.side=='ally' and '友 ' or '敌 ')..label(unit.name,12)..'  HP '..num(unit.hp)
+      shown=shown+1
+    end
+  end
+  if #(snapshot.units or {})>shown then left[#left+1]='其余单位请复制快照查看' end
+  local p=view.prediction or {}; local right={'当前交战结果估算（低可信度）'}
+  if view.stale then right[#right+1]='快照已过期，请刷新后查看估算。'
+  elseif not p.available then right[#right+1]=label(p.reason or '当前无法估算',38)
+  else
+    right[#right+1]=p.winner=='ally' and '各假设均偏向我方清除当前敌方'
+      or (p.winner=='enemy' and '各假设均偏向敌方清除当前我方' or (sides[p.winner] or '无法判断'))
+    local names={physical='未知全物理',arts='未知全法术',baseline='已知类型',unfavorable='我方不利假设',favorable='我方有利假设'}
+    for _,scenario in ipairs(p.scenarios or {}) do
+      right[#right+1]=(names[scenario.id] or label(scenario.name,10))..'：'..
+        (sides[scenario.winner] or '未完成')..' '..num(scenario.elapsedSeconds,'%.1f')..'s'
+    end
+  end
+  right[#right+1]=''; right[#right+1]='只估算已生成单位的普攻消耗。'
+  right[#right+1]='未识别攻击 '..num(snapshot.unknownAttackCount)..' 个，分物／法假设。'
+  right[#right+1]='技能倍率、技能释放、羁绊触发未覆盖。'
+  right[#right+1]='不模拟位移、射程、阻挡、漏怪及后续波次。'
+  right[#right+1]='不能据此断言卫戍回合的实际胜负。'
+  local status='只读快照 '..num(view.ageSeconds,'%.1f')..' 秒前  ·  '..(snapshot.playing and '交战中' or '非交战阶段')
+  if view.stale then status=status..'  ·  快照已过期，请刷新' end
+  return table.concat(left,'\n'),table.concat(right,'\n'),status
+end
+DTNEXT_STRONGHOLD_DASHBOARD=D
+return D
