@@ -7980,24 +7980,32 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
 
     /// 模块 #16：/performanceStory/startStory（WAL op=128）。
     fn performance_story_start(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        let changed = {
-            let package = self.package.clone();
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::start_story(&mut player.player, package.as_deref(), story_id)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "storyId": story_id })).unwrap_or_default();
-            self.log_record(now, uid, OP_PERFORMANCE_STORY_START, &payload);
-        }
-        tracing::info!(story_id, changed, "startPerformanceStory");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let package = self.package.clone();
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let changed = dtnext_rules::start_story(&mut staged.player, package.as_deref(), story_id)
+            .map_err(ShardError::from)?;
+        let part = staged.take_delta_part();
+        let reply = ShardReply {
             bytes: Bytes::from(response::performance_story_start_story_body(part.as_bytes())),
             gzip: false,
-        })
+        };
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({ "storyId": story_id }))
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            if let Some(store) = self.store.as_mut() {
+                store.append_checked(now, uid, OP_PERFORMANCE_STORY_START, &payload)
+                    .map_err(anyhow_to_shard)?;
+            }
+        }
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        if changed {
+            player.cache = None;
+            player.building_cache = None;
+        }
+        tracing::info!(story_id, changed, "startPerformanceStory");
+        Ok(reply)
     }
 
     /// 模块 #16：/vecBreakV2/getSeasonRecord（只读）。
@@ -19550,21 +19558,16 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(package) = package else {
-                return;
-            };
             let story_id = payload
                 .get("storyId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::start_story(state, Some(package.as_ref()), story_id)
-            {
+            if let Err(err) = dtnext_rules::performance_story::replay_start_story(state, story_id) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
-                    "replay startPerformanceStory failed; skipping (original request did not apply)"
+                    "replay startPerformanceStory failed"
                 );
             }
         }

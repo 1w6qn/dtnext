@@ -3976,8 +3976,8 @@
         ]
       },
       "response": null,
-      "envelope": "plain",
-      "evidence": "客户端 Torappu/PerformanceStoryRequest.cs（storyId:string）确认请求类；响应在 2.7.71 CS 树里没有具体类（ExaminResponse 是 abstract，无 *PerformanceStory*Response），故不覆盖 response、envelope 保持 plain 并在审计里记录为「客户端响应类未知」。"
+      "envelope": "delta",
+      "evidence": "客户端 Torappu/PerformanceStoryRequest.cs 确认 storyId:string；misc 审计记录成功响应为 playerDataDelta 信封，与 endpoints.json 一致。2.7.71 CS 树没有具体响应类（ExaminResponse 是 abstract），response 保持未知，不能据此把信封推成 plain。"
     },
     {
       "path": "/quest/battleFinish",
