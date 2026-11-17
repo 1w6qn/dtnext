@@ -68,6 +68,9 @@ pub struct Config {
     /// 危机合约 V2 赛季文件名（缺省 cc1）
     #[serde(default)]
     pub crisis_v2_season: Option<String>,
+    /// 初代危机合约归档日（1..=14）；None 保持退役入口关闭，不修改全服时间。
+    #[serde(default)]
+    pub rune_archive_day: Option<u8>,
     /// 寻访卡池详情表（`data/gacha/gacha_detail_table.json`）；缺省同路径
     #[serde(default)]
     pub gacha_detail_path: Option<String>,
@@ -149,6 +152,7 @@ impl Default for Config {
             crisis_v2_path: None,
             crisis_v1_season: None,
             crisis_v2_season: None,
+            rune_archive_day: None,
             gacha_detail_path: None,
             pay_orders_path: None,
             config_path: None,

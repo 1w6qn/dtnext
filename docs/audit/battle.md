@@ -101,8 +101,8 @@
 | /recalRune/gainSeasonReward | RecalRuneData 奖励 | RULES/recal_rune.rs:498-573 | OK | 奖章门槛 + 幂等 + grant_rewards |
 
 ### rune（2，符文活动）
-| /rune/battleStart | 当前关卡／活动表为空；原生 Rune DTO | NET：RuneBattleStart | OK | 退役边界已完成：结构校验后明确 400，不再借普通关卡扣费或覆盖凭证；见[报告](rune-2026-11-17.md) |
-| /rune/battleFinish | 原生 score/from/to；当前无可执行内容 | NET：RuneBattleFinish | MISSING | 历史玩法仍无数据依据；退役入口边界已完成，明确 400，不再消费普通战斗凭证或发奖；op201 仅保留历史重放；见[报告](rune-2026-11-17.md) |
+| /rune/battleStart | PRTS 2019 重建目录；原生 Rune DTO | NET→RULES/rune.rs | OK | 默认关闭；显式归档日启用，校验 1-10、当日地图和选约，独立凭证且无理智消耗；见[报告](rune-restore-2026-11-17.md) |
+| /rune/battleFinish | 原生 score 显示与 to>from；归档本期最高分 | RULES/rune.rs | MISSING | 归档 AES 校验、计分和进度保存已恢复；原始 ID／效果、奖励与客户端内容仍缺。新 op270，旧201重放保留；见[报告](rune-restore-2026-11-17.md) |
 
 ### trainingGround（2）
 | /trainingGround/battleStart | story_review_meta_table.TrainingCampData.StageData | RULES/training_ground.rs:207 | OK | ch_1..ch_7 收录校验；奖励 4003×200 已探针确认 |
@@ -191,9 +191,9 @@
 
 验证：首同步 tower 分区与官服逐字节一致（period 三字段 + 无 squad），跨期清空 items、扫荡累计封顶、满额零发放、二次同步幂等——`tmp/s152/verify-tower.mjs` 18 断言；官服档全 60 分区 diff 55→4（tower 4→0）。残留：本仓旧档若带旧「剩余额度」形状的 items（60/24）会被读成已入库满额（至多等到下一奖励周期）。
 
-### /rune：退役边界完成，历史计分仍无内容依据
+### /rune：服务端归档已恢复，原生内容与经济仍待补
 
-2026-11-17 已核实当前关卡组、活动类型数据均为空；两条入口明确拒绝，移除实时普通战斗旁路。客户端仍有 `PlayerActivity.act5D1ActivityList` 历史存档 schema，不能用“无顶层 rune”推导其完全不存在。此前从 battleData 或 activity 表猜分并写分数的建议撤销。历史计分保留 MISSING，退役边界及 op200/201 恢复已验证，详见[专题报告](rune-2026-11-17.md)。
+2026-11-17 续补已根据 PRTS 和官方公告恢复独立归档选约、风险计分及最高分持久化；默认仍关闭。原生只显示已证的 scores 和 to>from 新纪录。当前官方包的活动／关卡组仍为空，原始合约 ID、效果、经济与客户端内容未恢复，因此保留历史玩法 MISSING；见[恢复报告](rune-restore-2026-11-17.md)。
 
 ### MISSING-3 football 小游戏结算
 证据：SHARD:9001-9024 固定 0 分；探针 activity_table.Activity 无 TypeActFootballData（只有 TypeActArcadeData: act1museum/act1arcade、TypeActVecBreakV2Data: act3break/act2break/act1break）。修法：先确认足球活动数据表名（可能为 TypeActFootballData 的变体或活动外置 JSON），再从 battleData 读 selfScore/enemyScore，按 milestone 表发奖励并写 activity 存档；无数据时保持空壳但返回 result=0 并注释。

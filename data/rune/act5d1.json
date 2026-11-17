@@ -1,0 +1,2917 @@
+{
+  "schemaVersion": 1,
+  "activityId": "act5d1",
+  "keyKind": "prtsSemantic",
+  "status": "research-archive-not-wire",
+  "fetchedAt": "2026-11-17",
+  "dayDefinition": "北京时间自然日期计日，2019-11-19为day1，day1/day2共用首段；day8=2019-11-26",
+  "activity": {
+    "name": "危机合约 BETA",
+    "timezone": "Asia/Shanghai",
+    "start": "2019-11-19T16:00:00+08:00",
+    "endExclusive": "2019-12-03T04:00:00+08:00",
+    "shopEndExclusive": "2019-12-10T04:00:00+08:00",
+    "gateStage": "main_01-10",
+    "staminaCost": 0,
+    "additionalContractsDay": 8
+  },
+  "stages": [
+    {
+      "stageId": "rune_01-01",
+      "levelId": "level_rune_01-01",
+      "kind": "daily",
+      "name": "荒芜广场",
+      "zone": "龙门外环",
+      "days": [
+        1,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12,
+        14
+      ],
+      "base": {
+        "部署上限": "8",
+        "初始COST": "4",
+        "COST上限": "99",
+        "目标点耐久": "3",
+        "敌人数量": "75",
+        "地图大小": "10×7",
+        "作战消耗": "0"
+      },
+      "runes": [
+        {
+          "id": "archive:beta:rune_01-01:buff_char_attackspeed:c8b3ec40",
+          "key": "buff_char_attackspeed",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：突击",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            8
+          ],
+          "assist": true,
+          "description": "所有我方单位的攻击速度增加100",
+          "rawTemplate": "{{合约|协同战术：突击|0|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_hp_1:cfa10708",
+          "key": "enemy_hp_1",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性 I",
+          "score": 1,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升25%",
+          "rawTemplate": "{{危机合约词条|enemy_hp_1|源石环境：活性 I|1|所有敌人的生命值提升25%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_lifepoint_1:2e15487a",
+          "key": "global_lifepoint_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：最后防线",
+          "score": 1,
+          "group": "global_lifepoint",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            8,
+            10
+          ],
+          "assist": false,
+          "description": "我方防御点可承受的敌方数量变为1",
+          "rawTemplate": "{{危机合约词条|global_lifepoint_1|目标：最后防线|1|我方防御点可承受的敌方数量变为1}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_hp_2:53228b74",
+          "key": "char_hp_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：侵蚀 II",
+          "score": 2,
+          "group": "char_hp",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            6
+          ],
+          "assist": false,
+          "description": "所有我方单位的生命值上限降低50%",
+          "rawTemplate": "{{危机合约词条|char_hp_2|源石环境：侵蚀 II|2|所有我方单位的生命值上限降低50%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_def_2:2a79f6f7",
+          "key": "char_def_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：秘密作战 II",
+          "score": 2,
+          "group": "char_def",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            12
+          ],
+          "assist": false,
+          "description": "所有我方单位的防御力降低70%",
+          "rawTemplate": "{{危机合约词条|char_def_2|目标：秘密作战 II|2|所有我方单位的防御力降低70%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_costrecovery_2:cd431256",
+          "key": "global_costrecovery_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透 II",
+          "score": 2,
+          "group": "global_costrecovery",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            12
+          ],
+          "assist": false,
+          "description": "部署费用的自然回复速度降低50%",
+          "rawTemplate": "{{危机合约词条|global_costrecovery_2|目标：深度渗透 II|2|部署费用的自然回复速度降低50%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_squadnum_2:c9fd5095",
+          "key": "global_squadnum_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动 II",
+          "score": 2,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            14
+          ],
+          "assist": false,
+          "description": "最多可编入6名干员进入作战",
+          "rawTemplate": "{{危机合约词条|global_squadnum_2|目标：隐秘行动 II|2|最多可编入6名干员进入作战}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_hp_3:c88f22e9",
+          "key": "enemy_hp_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性 III",
+          "score": 3,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            12,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升150%",
+          "rawTemplate": "{{危机合约词条|enemy_hp_3|源石环境：活性 III|3|所有敌人的生命值提升150%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:buff_char_atk:cc19c410",
+          "key": "buff_char_atk",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：军械",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            4
+          ],
+          "assist": true,
+          "description": "所有我方单位的攻击力增加100%",
+          "rawTemplate": "{{危机合约词条|buff_char_atk|协同战术：军械|0|所有我方单位的攻击力增加100%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_def_1:c9fbcb27",
+          "key": "char_def_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：秘密作战 I",
+          "score": 1,
+          "group": "char_def",
+          "unlockDay": 1,
+          "days": [
+            4
+          ],
+          "assist": false,
+          "description": "所有我方单位的防御力降低35%",
+          "rawTemplate": "{{危机合约词条|char_def_1|目标：秘密作战 I|1|所有我方单位的防御力降低35%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_atk_1:dff1cd8e",
+          "key": "char_atk_1",
+          "keyKind": "prtsSemantic",
+          "label": "环境：高价值目标 I",
+          "score": 1,
+          "group": "char_atk",
+          "unlockDay": 1,
+          "days": [
+            4
+          ],
+          "assist": false,
+          "description": "所有我方单位的攻击力降低10%",
+          "rawTemplate": "{{危机合约词条|char_atk_1|环境：高价值目标 I|1|所有我方单位的攻击力降低10%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_atk_2:0c1ec466",
+          "key": "char_atk_2",
+          "keyKind": "prtsSemantic",
+          "label": "环境：高价值目标 II",
+          "score": 2,
+          "group": "char_atk",
+          "unlockDay": 1,
+          "days": [
+            4,
+            6,
+            14
+          ],
+          "assist": false,
+          "description": "所有我方单位的攻击力降低25%",
+          "rawTemplate": "{{危机合约词条|char_atk_2|环境：高价值目标 II|2|所有我方单位的攻击力降低25%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_hp_2:9ff39f64",
+          "key": "enemy_hp_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性II",
+          "score": 2,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            4,
+            8,
+            10
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升60%",
+          "rawTemplate": "{{危机合约词条|enemy_hp_2|源石环境：活性II|2|所有敌人的生命值提升60%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_exclude_healerdefender_2:ff699f24",
+          "key": "char_exclude_healerdefender_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：战略调度",
+          "score": 2,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            4
+          ],
+          "assist": false,
+          "description": "禁止部署医疗和重装干员",
+          "rawTemplate": "{{危机合约词条|char_exclude_healerdefender_2|目标：战略调度|2|禁止部署医疗和重装干员}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_exclude_ranged_3:17aea7eb",
+          "key": "char_exclude_ranged_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：低能见度",
+          "score": 3,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            4
+          ],
+          "assist": false,
+          "description": "禁止部署远程单位",
+          "rawTemplate": "{{危机合约词条|char_exclude_ranged_3|环境：低能见度|3|禁止部署远程单位}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_costrecovery_3:a785d1d5",
+          "key": "global_costrecovery_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透III",
+          "score": 3,
+          "group": "global_costrecovery",
+          "unlockDay": 1,
+          "days": [
+            4,
+            10,
+            14
+          ],
+          "assist": false,
+          "description": "部署费用的自然恢复速度降低75%",
+          "rawTemplate": "{{危机合约词条|global_costrecovery_3|目标：深度渗透III|3|部署费用的自然恢复速度降低75%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:buff_char_hpdef:96ad82ca",
+          "key": "buff_char_hpdef",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：备战",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            6
+          ],
+          "assist": true,
+          "description": "所有我方单位的防御力增加50%，生命值增加100%",
+          "rawTemplate": "{{危机合约词条|buff_char_hpdef|协同战术：备战|0|所有我方单位的防御力增加50%，生命值增加100%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_costrecovery_1:8dfc4921",
+          "key": "global_costrecovery_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透I",
+          "score": 1,
+          "group": "global_costrecovery",
+          "unlockDay": 1,
+          "days": [
+            6,
+            12
+          ],
+          "assist": false,
+          "description": "部署费用的自然回复速度降低25%",
+          "rawTemplate": "{{危机合约词条|global_costrecovery_1|目标：深度渗透I|1|部署费用的自然回复速度降低25%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_squadnum_1:f40b5ae6",
+          "key": "global_squadnum_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动I",
+          "score": 1,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            6,
+            14
+          ],
+          "assist": false,
+          "description": "最多可编入8名干员进入作战",
+          "rawTemplate": "{{合约|目标：隐秘行动I|1|8}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_exclude_casterdefender_2:492a1ff0",
+          "key": "char_exclude_casterdefender_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：战略调度",
+          "score": 2,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            6,
+            10,
+            14
+          ],
+          "assist": false,
+          "description": "禁止部署术师和重装干员",
+          "rawTemplate": "{{危机合约词条|char_exclude_casterdefender_2|目标：战略调度|2|禁止部署术师和重装干员}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_exclude_melee_3:8cfca291",
+          "key": "char_exclude_melee_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：腐蚀气体",
+          "score": 3,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            6
+          ],
+          "assist": false,
+          "description": "禁止部署近战单位",
+          "rawTemplate": "{{危机合约词条|char_exclude_melee_3|环境：腐蚀气体|3|禁止部署近战单位}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_atk_3:7f4f41eb",
+          "key": "char_atk_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：高价值目标 III",
+          "score": 3,
+          "group": "char_atk",
+          "unlockDay": 1,
+          "days": [
+            6
+          ],
+          "assist": false,
+          "description": "所有我方单位的攻击力降低50%",
+          "rawTemplate": "{{危机合约词条|char_atk_3|环境：高价值目标 III|3|所有我方单位的攻击力降低50%}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_attackradius_1:a505fe37",
+          "key": "enemy_attackradius_1",
+          "keyKind": "prtsSemantic",
+          "label": "反狙击I",
+          "score": 1,
+          "group": "enemy_attackradius",
+          "unlockDay": 1,
+          "days": [
+            8,
+            10
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击范围扩大50%",
+          "rawTemplate": "{{合约|反狙击I|1|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:char_cost_healerdefender_1:c5743b81",
+          "key": "char_cost_healerdefender_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：应急合约",
+          "score": 1,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            8,
+            14
+          ],
+          "assist": false,
+          "description": "医疗和重装干员的部署费用提升至3倍",
+          "rawTemplate": "{{合约|目标：应急合约|2|3|class=医疗和重装}}",
+          "warnings": [
+            "原模板标记等级2，但置于等级1行；采用所在行等级，并以旧合约内容表交叉核对应急合约均为1级"
+          ],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_atk_2:cbda942d",
+          "key": "enemy_atk_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激II",
+          "score": 2,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            8
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升50%",
+          "rawTemplate": "{{合约|源石环境：刺激II|2|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_attackspeed_2:09c3cb5d",
+          "key": "enemy_attackspeed_2",
+          "keyKind": "prtsSemantic",
+          "label": "反集群",
+          "score": 2,
+          "group": "enemy_attackspeed",
+          "unlockDay": 1,
+          "days": [
+            8,
+            10,
+            12
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击速度提升50",
+          "rawTemplate": "{{合约|反集群|2|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:global_squadnum_3:3012dc76",
+          "key": "global_squadnum_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动III",
+          "score": 3,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            8,
+            10
+          ],
+          "assist": false,
+          "description": "最多可编入4名干员进入作战",
+          "rawTemplate": "{{合约|目标：隐秘行动III|3|4}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:buff_char_skillcd:37cd0322",
+          "key": "buff_char_skillcd",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：技巧",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            10,
+            12
+          ],
+          "assist": true,
+          "description": "所有我方干员的技能技力消耗降低50%",
+          "rawTemplate": "{{合约|协同战术：技巧|0|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_atk_1:eab34fab",
+          "key": "enemy_atk_1",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激I",
+          "score": 1,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            12
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升20%",
+          "rawTemplate": "{{合约|源石环境：刺激I|1|20}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:enemy_atk_3:1680382f",
+          "key": "enemy_atk_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激III",
+          "score": 3,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            12
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升100%",
+          "rawTemplate": "{{合约|源石环境：刺激III|3|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-01:buff_char_respawntime:65adfe5d",
+          "key": "buff_char_respawntime",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：重部署",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            14
+          ],
+          "assist": true,
+          "description": "所有我方干员的再部署时间减少65%",
+          "rawTemplate": "{{合约|协同战术：重部署|0|65}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        }
+      ]
+    },
+    {
+      "stageId": "rune_01-02",
+      "levelId": "level_rune_01-02",
+      "kind": "daily",
+      "name": "无人危楼",
+      "zone": "龙门外环",
+      "days": [
+        3,
+        5,
+        7,
+        9,
+        11,
+        13
+      ],
+      "base": {
+        "部署上限": "8",
+        "初始COST": "10",
+        "COST上限": "99",
+        "目标点耐久": "3",
+        "敌人数量": "114",
+        "地图大小": "11×7",
+        "作战消耗": "0"
+      },
+      "runes": [
+        {
+          "id": "archive:beta:rune_01-02:buff_char_skillcd:37cd0322",
+          "key": "buff_char_skillcd",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：技巧",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            3,
+            9
+          ],
+          "assist": true,
+          "description": "所有我方干员的技能技力消耗降低50%",
+          "rawTemplate": "{{合约|协同战术：技巧|0|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_lifepoint_1:2e15487a",
+          "key": "global_lifepoint_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：最后防线",
+          "score": 1,
+          "group": "global_lifepoint",
+          "unlockDay": 1,
+          "days": [
+            3,
+            7
+          ],
+          "assist": false,
+          "description": "我方防御点可承受的敌方数量变为1",
+          "rawTemplate": "{{合约|目标：最后防线|1}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_attackradius_1:a505fe37",
+          "key": "enemy_attackradius_1",
+          "keyKind": "prtsSemantic",
+          "label": "反狙击I",
+          "score": 1,
+          "group": "enemy_attackradius",
+          "unlockDay": 1,
+          "days": [
+            3,
+            13
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击范围扩大50%",
+          "rawTemplate": "{{合约|反狙击I|1|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_bombd_2:448a8402",
+          "key": "enemy_bombd_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：抹消机型II",
+          "score": 2,
+          "group": "enemy_bombd",
+          "unlockDay": 1,
+          "days": [
+            3
+          ],
+          "assist": false,
+          "description": "所有<暴鸰>的生命值提升100%，攻击力提升40%",
+          "rawTemplate": "{{合约|目标：抹消机型II|2|100|40}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_forbidloc_2:2ca973e7",
+          "key": "global_forbidloc_2",
+          "keyKind": "prtsSemantic",
+          "label": "环境：险峻地势II",
+          "score": 2,
+          "group": "global_forbidloc",
+          "unlockDay": 1,
+          "days": [
+            3,
+            11
+          ],
+          "assist": false,
+          "description": "战场中的5个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,4)(2,4)(3,4)(4,4)(5,4)",
+          "rawTemplate": "{{危机合约词条|global_forbidloc_2|环境：险峻地势II|2|战场中的5个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,4)(2,4)(3,4)(4,4)(5,4)}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_exclude_defenderguard_2:29984e49",
+          "key": "char_exclude_defenderguard_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：战略调度",
+          "score": 2,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            3,
+            7,
+            13
+          ],
+          "assist": false,
+          "description": "禁止部署近卫和重装干员",
+          "rawTemplate": "{{合约|目标：战略调度|2|class=近卫和重装}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_bombd_3:bc81f417",
+          "key": "enemy_bombd_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：抹消机型III",
+          "score": 3,
+          "group": "enemy_bombd",
+          "unlockDay": 1,
+          "days": [
+            3,
+            13
+          ],
+          "assist": false,
+          "description": "所有<暴鸰>的生命值提升300%，攻击力提升100%",
+          "rawTemplate": "{{合约|目标：抹消机型III|3|300|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_hp_3:2ce0435e",
+          "key": "enemy_hp_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性III",
+          "score": 3,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            3
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升120%",
+          "rawTemplate": "{{合约|源石环境：活性III|3|120}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:buff_char_attackspeed:c8b3ec40",
+          "key": "buff_char_attackspeed",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：突击",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            5
+          ],
+          "assist": true,
+          "description": "所有我方单位的攻击速度增加100",
+          "rawTemplate": "{{合约|协同战术：突击|0|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_bombd_1:63732833",
+          "key": "enemy_bombd_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：抹消机型I",
+          "score": 1,
+          "group": "enemy_bombd",
+          "unlockDay": 1,
+          "days": [
+            5,
+            11
+          ],
+          "assist": false,
+          "description": "所有<暴鸰>的生命值提升50%，攻击力提升20%",
+          "rawTemplate": "{{合约|目标：抹消机型I|1|50|20}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_squadnum_1:c1bd17e7",
+          "key": "global_squadnum_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动I",
+          "score": 1,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            5,
+            11
+          ],
+          "assist": false,
+          "description": "最多可编入10名干员进入作战",
+          "rawTemplate": "{{合约|目标：隐秘行动I|1|10}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_movespeed_2:82c1836f",
+          "key": "enemy_movespeed_2",
+          "keyKind": "prtsSemantic",
+          "label": "反机动II",
+          "score": 2,
+          "group": "enemy_movespeed",
+          "unlockDay": 1,
+          "days": [
+            5,
+            9
+          ],
+          "assist": false,
+          "description": "所有敌人的移动速度提升100%",
+          "rawTemplate": "{{合约|反机动II|2|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_atk_2:86587dc1",
+          "key": "char_atk_2",
+          "keyKind": "prtsSemantic",
+          "label": "环境：高价值目标II",
+          "score": 2,
+          "group": "char_atk",
+          "unlockDay": 1,
+          "days": [
+            5
+          ],
+          "assist": false,
+          "description": "所有我方单位的攻击力降低20%",
+          "rawTemplate": "{{合约|环境：高价值目标II|2|20}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_ncbow_2:540c37bd",
+          "key": "enemy_ncbow_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：摧毁弓弩II",
+          "score": 2,
+          "group": "enemy_ncbow",
+          "unlockDay": 1,
+          "days": [
+            5
+          ],
+          "assist": false,
+          "description": "所有<弩手组长>的生命值提升300%，攻击速度提升100",
+          "rawTemplate": "{{合约|目标：摧毁弓弩II|2|300|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_exclude_melee_3:8cfca291",
+          "key": "char_exclude_melee_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：腐蚀气体",
+          "score": 3,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            5
+          ],
+          "assist": false,
+          "description": "禁止部署近战单位",
+          "rawTemplate": "{{合约|环境：腐蚀气体|3}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_squadnum_3:f6cdb4c2",
+          "key": "global_squadnum_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动III",
+          "score": 3,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            5,
+            13
+          ],
+          "assist": false,
+          "description": "最多可编入5名干员进入作战",
+          "rawTemplate": "{{合约|目标：隐秘行动III|3|5}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:buff_char_atk:cc19c410",
+          "key": "buff_char_atk",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：军械",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            7
+          ],
+          "assist": true,
+          "description": "所有我方单位的攻击力增加100%",
+          "rawTemplate": "{{合约|协同战术：军械|0|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_cost_guarddefender_1:a0a5fe4b",
+          "key": "char_cost_guarddefender_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：应急合约",
+          "score": 1,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            7,
+            13
+          ],
+          "assist": false,
+          "description": "近卫和重装干员的部署费用提升至3倍",
+          "rawTemplate": "{{合约|目标：应急合约|1|class=近卫和重装}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_atk_1:dff1cd8e",
+          "key": "char_atk_1",
+          "keyKind": "prtsSemantic",
+          "label": "环境：高价值目标I",
+          "score": 1,
+          "group": "char_atk",
+          "unlockDay": 1,
+          "days": [
+            7,
+            9,
+            13
+          ],
+          "assist": false,
+          "description": "所有我方单位的攻击力降低10%",
+          "rawTemplate": "{{合约|环境：高价值目标I|1|10}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_attackradius_2:0530b7a2",
+          "key": "enemy_attackradius_2",
+          "keyKind": "prtsSemantic",
+          "label": "反狙击II",
+          "score": 2,
+          "group": "enemy_attackradius",
+          "unlockDay": 1,
+          "days": [
+            7,
+            9
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击范围扩大100%",
+          "rawTemplate": "{{合约|反狙击II|2|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_atk_3:5c3c2b3a",
+          "key": "enemy_atk_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激III",
+          "score": 3,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            7
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升80%",
+          "rawTemplate": "{{合约|源石环境：刺激III|3|80}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_forbidloc_3:f6372609",
+          "key": "global_forbidloc_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：险峻地势Ⅲ",
+          "score": 3,
+          "group": "global_forbidloc",
+          "unlockDay": 1,
+          "days": [
+            7
+          ],
+          "assist": false,
+          "description": "战场中的10个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,4)(2,4)(2,8)(3,1)(3,4)(3,8)(3,9)(4,4)(4,8)(5,4)",
+          "rawTemplate": "{{危机合约词条|global_forbidloc_3|环境：险峻地势Ⅲ|3|战场中的10个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,4)(2,4)(2,8)(3,1)(3,4)(3,8)(3,9)(4,4)(4,8)(5,4)}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_costrecovery_1:8dfc4921",
+          "key": "global_costrecovery_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透I",
+          "score": 1,
+          "group": "global_costrecovery",
+          "unlockDay": 1,
+          "days": [
+            9
+          ],
+          "assist": false,
+          "description": "部署费用的自然回复速度降低25%",
+          "rawTemplate": "{{合约|目标：深度渗透I|1|25}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_atk_1:21e158a1",
+          "key": "enemy_atk_1",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激I",
+          "score": 1,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            9
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升15%",
+          "rawTemplate": "{{合约|源石环境：刺激I|1|15}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_atk_3:654b6716",
+          "key": "char_atk_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：高价值目标III",
+          "score": 3,
+          "group": "char_atk",
+          "unlockDay": 1,
+          "days": [
+            9
+          ],
+          "assist": false,
+          "description": "所有我方单位的攻击力降低40%",
+          "rawTemplate": "{{合约|环境：高价值目标III|3|40}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_exclude_snipercaster_3:dbcebb72",
+          "key": "char_exclude_snipercaster_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：战略调度",
+          "score": 3,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            9
+          ],
+          "assist": false,
+          "description": "禁止部署狙击和术师干员",
+          "rawTemplate": "{{合约|目标：战略调度|3|class=狙击和术师}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:buff_char_respawntime:65adfe5d",
+          "key": "buff_char_respawntime",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：重部署",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            11
+          ],
+          "assist": true,
+          "description": "所有我方干员的再部署时间减少65%",
+          "rawTemplate": "{{合约|协同战术：重部署|0|65}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_atk_2:14b0142a",
+          "key": "enemy_atk_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激II",
+          "score": 2,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            11
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升35%",
+          "rawTemplate": "{{合约|源石环境：刺激II|2|35}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_pcharnum_2:54c914f9",
+          "key": "global_pcharnum_2",
+          "keyKind": "prtsSemantic",
+          "label": "环境：交战区II",
+          "score": 2,
+          "group": "global_pcharnum",
+          "unlockDay": 1,
+          "days": [
+            11
+          ],
+          "assist": false,
+          "description": "可同时部署的单位数量减少至5",
+          "rawTemplate": "{{合约|环境：交战区II|2|5}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_costrecovery_3:a785d1d5",
+          "key": "global_costrecovery_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透III",
+          "score": 3,
+          "group": "global_costrecovery",
+          "unlockDay": 1,
+          "days": [
+            11
+          ],
+          "assist": false,
+          "description": "部署费用的自然回复速度降低75%",
+          "rawTemplate": "{{合约|目标：深度渗透III|3|75}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:global_pcharnum_3:34c5f103",
+          "key": "global_pcharnum_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：交战区III",
+          "score": 3,
+          "group": "global_pcharnum",
+          "unlockDay": 1,
+          "days": [
+            11
+          ],
+          "assist": false,
+          "description": "可同时部署的单位数量减少至4",
+          "rawTemplate": "{{合约|环境：交战区III|3|4}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:buff_char_hpdef:96ad82ca",
+          "key": "buff_char_hpdef",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：备战",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            13
+          ],
+          "assist": true,
+          "description": "所有我方单位的防御力增加50%，生命值增加100%",
+          "rawTemplate": "{{合约|协同战术：备战|0|50|100}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:enemy_ncbow_1:fe5b3ad5",
+          "key": "enemy_ncbow_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：摧毁弓弩I",
+          "score": 1,
+          "group": "enemy_ncbow",
+          "unlockDay": 1,
+          "days": [
+            13
+          ],
+          "assist": false,
+          "description": "所有<弩手组长>的生命值提升100%，攻击速度提升50",
+          "rawTemplate": "{{合约|目标：摧毁弓弩I|1|100|50}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        },
+        {
+          "id": "archive:beta:rune_01-02:char_hp_2:cd022f5f",
+          "key": "char_hp_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：侵蚀II",
+          "score": 2,
+          "group": "char_hp",
+          "unlockDay": 1,
+          "days": [
+            13
+          ],
+          "assist": false,
+          "description": "所有我方单位的生命值上限降低35%",
+          "rawTemplate": "{{合约|源石环境：侵蚀II|2|35}}",
+          "warnings": [],
+          "groupEvidence": "semantic-inference"
+        }
+      ]
+    },
+    {
+      "stageId": "rune_01-03",
+      "levelId": "level_rune_01-03",
+      "kind": "permanent",
+      "name": "59区废墟",
+      "zone": "切尔诺伯格",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "base": {
+        "部署上限": "9",
+        "初始COST": "10",
+        "COST上限": "99",
+        "目标点耐久": "2",
+        "敌人数量": "59",
+        "地图大小": "11×8",
+        "作战消耗": "0"
+      },
+      "runes": [
+        {
+          "id": "archive:beta:rune_01-03:buff_char_attackspeed:c8b3ec40",
+          "key": "buff_char_attackspeed",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：突击",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": true,
+          "description": "所有我方单位的攻击速度增加100",
+          "rawTemplate": "{{危机合约词条|buff_char_attackspeed|协同战术：突击|0|所有我方单位的攻击速度增加100}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:buff_char_hpdef:96ad82ca",
+          "key": "buff_char_hpdef",
+          "keyKind": "prtsSemantic",
+          "label": "协同战术：备战",
+          "score": 0,
+          "group": "support",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": true,
+          "description": "所有我方单位的防御力增加50%，生命值增加100%",
+          "rawTemplate": "{{危机合约词条|buff_char_hpdef|协同战术：备战|0|所有我方单位的防御力增加50%，生命值增加100%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_atk_1:21e158a1",
+          "key": "enemy_atk_1",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激 I",
+          "score": 1,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升15%",
+          "rawTemplate": "{{危机合约词条|enemy_atk_1|源石环境：刺激 I|1|所有敌人的攻击力提升15%|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_hp_1:cfa10708",
+          "key": "enemy_hp_1",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性 I",
+          "score": 1,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升25%",
+          "rawTemplate": "{{危机合约词条|enemy_hp_1|源石环境：活性 I|1|所有敌人的生命值提升25%|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:char_cost_casterhealer_1:aa775b34",
+          "key": "char_cost_casterhealer_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：应急合约",
+          "score": 1,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "术师和医疗干员的部署费用提升至3倍",
+          "rawTemplate": "{{危机合约词条|char_cost_casterhealer_1|目标：应急合约|1|术师和医疗干员的部署费用提升至3倍|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_costrecovery_1:8dfc4921",
+          "key": "global_costrecovery_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透 I",
+          "score": 1,
+          "group": "global_costrecovery",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "部署费用的自然回复速度降低25%",
+          "rawTemplate": "{{危机合约词条|global_costrecovery_1|目标：深度渗透 I|1|部署费用的自然回复速度降低25%|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_squadnum_1:c1bd17e7",
+          "key": "global_squadnum_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动 I",
+          "score": 1,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "最多可编入10名干员进入作战",
+          "rawTemplate": "{{危机合约词条|global_squadnum_1|目标：隐秘行动 I|1|最多可编入10名干员进入作战|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
+          "key": "global_lifepoint_1",
+          "keyKind": "prtsSemantic",
+          "label": "目标：最后防线",
+          "score": 1,
+          "group": "global_lifepoint",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "我方防御点可承受的敌方数量变为1",
+          "rawTemplate": "{{危机合约词条|global_lifepoint_1|目标：最后防线|1|我方防御点可承受的敌方数量变为1}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_def_1:873301ea",
+          "key": "enemy_def_1",
+          "keyKind": "prtsSemantic",
+          "label": "反装甲 I",
+          "score": 1,
+          "group": "enemy_def",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的防御力提升50%",
+          "rawTemplate": "{{危机合约词条|enemy_def_1|反装甲 I|1|所有敌人的防御力提升50%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_movespeed_1:b65ec268",
+          "key": "enemy_movespeed_1",
+          "keyKind": "prtsSemantic",
+          "label": "反机动",
+          "score": 1,
+          "group": "enemy_movespeed",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的移动速度提升50%",
+          "rawTemplate": "{{危机合约词条|enemy_movespeed_1|反机动|1|所有敌人的移动速度提升50%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_attackradius_1:a505fe37",
+          "key": "enemy_attackradius_1",
+          "keyKind": "prtsSemantic",
+          "label": "反狙击 I",
+          "score": 1,
+          "group": "enemy_attackradius",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击范围提升50%",
+          "rawTemplate": "{{危机合约词条|enemy_attackradius_1|反狙击 I|1|所有敌人的攻击范围提升50%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_reveng_2:912705f6",
+          "key": "enemy_reveng_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：绞碎利刃 II",
+          "score": 2,
+          "group": "enemy_reveng",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有<寻仇者>和<复仇者>的防御力提升100%，生命值提升80%",
+          "rawTemplate": "{{危机合约词条|enemy_reveng_2|目标：绞碎利刃 II|2|所有<寻仇者>和<复仇者>的防御力提升100%，生命值提升80%|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_haxe_2:ed7f11cf",
+          "key": "enemy_haxe_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：破坏武装 II",
+          "score": 2,
+          "group": "enemy_haxe",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有<武装人员>的生命值提升80%，攻击力提升40%，法术抗性提升至50，重量提升两个等级",
+          "rawTemplate": "{{危机合约词条|enemy_haxe_2|目标：破坏武装 II|2|所有<武装人员>的生命值提升80%，攻击力提升40%，法术抗性提升至50，重量提升两个等级|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_atk_2:14b0142a",
+          "key": "enemy_atk_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激 II",
+          "score": 2,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升35%",
+          "rawTemplate": "{{危机合约词条|enemy_atk_2|源石环境：刺激 II|2|所有敌人的攻击力提升35%|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_hp_2:9ff39f64",
+          "key": "enemy_hp_2",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性 II",
+          "score": 2,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升60%",
+          "rawTemplate": "{{危机合约词条|enemy_hp_2|源石环境：活性 II|2|所有敌人的生命值提升60%|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:char_exclude_defenderguard_2:29984e49",
+          "key": "char_exclude_defenderguard_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：战略调度",
+          "score": 2,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "禁止部署近卫和重装干员",
+          "rawTemplate": "{{危机合约词条|char_exclude_defenderguard_2|目标：战略调度|2|禁止部署近卫和重装干员|右}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:char_exclude_casterhealer_2:1a196ca3",
+          "key": "char_exclude_casterhealer_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：战略调度",
+          "score": 2,
+          "group": "occupation_restriction",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "禁止部署术师和医疗干员",
+          "rawTemplate": "{{危机合约词条|char_exclude_casterhealer_2|目标：战略调度|2|禁止部署术师和医疗干员}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_costrecovery_2:cd431256",
+          "key": "global_costrecovery_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：深度渗透 II",
+          "score": 2,
+          "group": "global_costrecovery",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "部署费用的自然回复速度降低50%",
+          "rawTemplate": "{{危机合约词条|global_costrecovery_2|目标：深度渗透 II|2|部署费用的自然回复速度降低50%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_squadnum_2:b4a23807",
+          "key": "global_squadnum_2",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动 II",
+          "score": 2,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "最多可编入7名干员进入作战",
+          "rawTemplate": "{{危机合约词条|global_squadnum_2|目标：隐秘行动 II|2|最多可编入7名干员进入作战|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_forbidloc_2:b2dc1164",
+          "key": "global_forbidloc_2",
+          "keyKind": "prtsSemantic",
+          "label": "环境：险峻地势II",
+          "score": 2,
+          "group": "global_forbidloc",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "战场中的6个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(2,3)(2,4)(2,5)(3,6)(5,5)(5,7)",
+          "rawTemplate": "{{危机合约词条|global_forbidloc_2|环境：险峻地势II|2|战场中的6个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(2,3)(2,4)(2,5)(3,6)(5,5)(5,7)|下}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_reveng_3:04cf2ce8",
+          "key": "enemy_reveng_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：绞碎利刃 III",
+          "score": 3,
+          "group": "enemy_reveng",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有<寻仇者>和<复仇者>的防御力提升200%，生命值提升120%，攻击力提升80%",
+          "rawTemplate": "{{危机合约词条|enemy_reveng_3|目标：绞碎利刃 III|3|所有<寻仇者>和<复仇者>的防御力提升200%，生命值提升120%，攻击力提升80%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_haxe_3:c6c82172",
+          "key": "enemy_haxe_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：破坏武装 III",
+          "score": 3,
+          "group": "enemy_haxe",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有<武装人员>的生命值提升150%，攻击力提升80%，法术抗性提升至75，重量提升两个等级",
+          "rawTemplate": "{{危机合约词条|enemy_haxe_3|目标：破坏武装 III|3|所有<武装人员>的生命值提升150%，攻击力提升80%，法术抗性提升至75，重量提升两个等级}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_atk_3:5c3c2b3a",
+          "key": "enemy_atk_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：刺激 III",
+          "score": 3,
+          "group": "enemy_atk",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的攻击力提升80%",
+          "rawTemplate": "{{危机合约词条|enemy_atk_3|源石环境：刺激 III|3|所有敌人的攻击力提升80%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:enemy_hp_3:c88f22e9",
+          "key": "enemy_hp_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：活性 III",
+          "score": 3,
+          "group": "enemy_hp",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有敌人的生命值提升150%",
+          "rawTemplate": "{{危机合约词条|enemy_hp_3|源石环境：活性 III|3|所有敌人的生命值提升150%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:char_hp_3:f4aca402",
+          "key": "char_hp_3",
+          "keyKind": "prtsSemantic",
+          "label": "源石环境：侵蚀 III",
+          "score": 3,
+          "group": "char_hp",
+          "unlockDay": 8,
+          "days": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "所有我方单位的生命值上限降低75%",
+          "rawTemplate": "{{危机合约词条|char_hp_3|源石环境：侵蚀 III|3|所有我方单位的生命值上限降低75%}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_squadnum_3:3012dc76",
+          "key": "global_squadnum_3",
+          "keyKind": "prtsSemantic",
+          "label": "目标：隐秘行动 III",
+          "score": 3,
+          "group": "global_squadnum",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "最多可编入4名干员进入作战",
+          "rawTemplate": "{{危机合约词条|global_squadnum_3|目标：隐秘行动 III|3|最多可编入4名干员进入作战}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        },
+        {
+          "id": "archive:beta:rune_01-03:global_forbidloc_3:abf63e3d",
+          "key": "global_forbidloc_3",
+          "keyKind": "prtsSemantic",
+          "label": "环境：险峻地势III",
+          "score": 3,
+          "group": "global_forbidloc",
+          "unlockDay": 1,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14
+          ],
+          "assist": false,
+          "description": "战场中的10个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,3)(1,4)(2,3)(2,4)(2,5)(2,8)(3,6)(4,8)(5,5)(5,7)",
+          "rawTemplate": "{{危机合约词条|global_forbidloc_3|环境：险峻地势III|3|战场中的10个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,3)(1,4)(2,3)(2,4)(2,5)(2,8)(3,6)(4,8)(5,5)(5,7)}}",
+          "warnings": [],
+          "groupEvidence": "matrix"
+        }
+      ]
+    }
+  ],
+  "rotations": [
+    {
+      "days": [
+        1,
+        2
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-11-19T16:00:00+08:00",
+      "end": "2019-11-21T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_attackspeed:c8b3ec40",
+      "runeIds": [
+        "archive:beta:rune_01-01:enemy_hp_1:cfa10708",
+        "archive:beta:rune_01-01:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-01:char_hp_2:53228b74",
+        "archive:beta:rune_01-01:char_def_2:2a79f6f7",
+        "archive:beta:rune_01-01:global_costrecovery_2:cd431256",
+        "archive:beta:rune_01-01:global_squadnum_2:c9fd5095",
+        "archive:beta:rune_01-01:enemy_hp_3:c88f22e9"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:enemy_hp_3:c88f22e9"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年11月19日-20日"
+    },
+    {
+      "days": [
+        3
+      ],
+      "stageId": "rune_01-02",
+      "start": "2019-11-21T04:00:00+08:00",
+      "end": "2019-11-22T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-02:buff_char_skillcd:37cd0322",
+      "runeIds": [
+        "archive:beta:rune_01-02:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-02:enemy_attackradius_1:a505fe37",
+        "archive:beta:rune_01-02:enemy_bombd_2:448a8402",
+        "archive:beta:rune_01-02:global_forbidloc_2:2ca973e7",
+        "archive:beta:rune_01-02:char_exclude_defenderguard_2:29984e49",
+        "archive:beta:rune_01-02:enemy_bombd_3:bc81f417",
+        "archive:beta:rune_01-02:enemy_hp_3:2ce0435e"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-02:enemy_bombd_2:448a8402"
+      ],
+      "source": "prts-area2-history.wikitext",
+      "sourceHeading": "2019年11月21日"
+    },
+    {
+      "days": [
+        4
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-11-22T04:00:00+08:00",
+      "end": "2019-11-23T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_atk:cc19c410",
+      "runeIds": [
+        "archive:beta:rune_01-01:char_def_1:c9fbcb27",
+        "archive:beta:rune_01-01:char_atk_1:dff1cd8e",
+        "archive:beta:rune_01-01:char_atk_2:0c1ec466",
+        "archive:beta:rune_01-01:enemy_hp_2:9ff39f64",
+        "archive:beta:rune_01-01:char_exclude_healerdefender_2:ff699f24",
+        "archive:beta:rune_01-01:char_exclude_ranged_3:17aea7eb",
+        "archive:beta:rune_01-01:global_costrecovery_3:a785d1d5"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:global_costrecovery_3:a785d1d5"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年11月22日"
+    },
+    {
+      "days": [
+        5
+      ],
+      "stageId": "rune_01-02",
+      "start": "2019-11-23T04:00:00+08:00",
+      "end": "2019-11-24T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-02:buff_char_attackspeed:c8b3ec40",
+      "runeIds": [
+        "archive:beta:rune_01-02:enemy_bombd_1:63732833",
+        "archive:beta:rune_01-02:global_squadnum_1:c1bd17e7",
+        "archive:beta:rune_01-02:enemy_movespeed_2:82c1836f",
+        "archive:beta:rune_01-02:char_atk_2:86587dc1",
+        "archive:beta:rune_01-02:enemy_ncbow_2:540c37bd",
+        "archive:beta:rune_01-02:char_exclude_melee_3:8cfca291",
+        "archive:beta:rune_01-02:global_squadnum_3:f6cdb4c2"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-02:enemy_ncbow_2:540c37bd"
+      ],
+      "source": "prts-area2-history.wikitext",
+      "sourceHeading": "2019年11月23日"
+    },
+    {
+      "days": [
+        6
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-11-24T04:00:00+08:00",
+      "end": "2019-11-25T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_hpdef:96ad82ca",
+      "runeIds": [
+        "archive:beta:rune_01-01:global_costrecovery_1:8dfc4921",
+        "archive:beta:rune_01-01:global_squadnum_1:f40b5ae6",
+        "archive:beta:rune_01-01:char_atk_2:0c1ec466",
+        "archive:beta:rune_01-01:char_hp_2:53228b74",
+        "archive:beta:rune_01-01:char_exclude_casterdefender_2:492a1ff0",
+        "archive:beta:rune_01-01:char_exclude_melee_3:8cfca291",
+        "archive:beta:rune_01-01:char_atk_3:7f4f41eb"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:char_atk_3:7f4f41eb"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年11月24日"
+    },
+    {
+      "days": [
+        7
+      ],
+      "stageId": "rune_01-02",
+      "start": "2019-11-25T04:00:00+08:00",
+      "end": "2019-11-26T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-02:buff_char_atk:cc19c410",
+      "runeIds": [
+        "archive:beta:rune_01-02:char_cost_guarddefender_1:a0a5fe4b",
+        "archive:beta:rune_01-02:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-02:char_atk_1:dff1cd8e",
+        "archive:beta:rune_01-02:char_exclude_defenderguard_2:29984e49",
+        "archive:beta:rune_01-02:enemy_attackradius_2:0530b7a2",
+        "archive:beta:rune_01-02:enemy_atk_3:5c3c2b3a",
+        "archive:beta:rune_01-02:global_forbidloc_3:f6372609"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-02:global_forbidloc_3:f6372609"
+      ],
+      "source": "prts-area2-history.wikitext",
+      "sourceHeading": "2019年11月25日"
+    },
+    {
+      "days": [
+        8
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-11-26T04:00:00+08:00",
+      "end": "2019-11-27T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_attackspeed:c8b3ec40",
+      "runeIds": [
+        "archive:beta:rune_01-01:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-01:enemy_attackradius_1:a505fe37",
+        "archive:beta:rune_01-01:char_cost_healerdefender_1:c5743b81",
+        "archive:beta:rune_01-01:enemy_atk_2:cbda942d",
+        "archive:beta:rune_01-01:enemy_hp_2:9ff39f64",
+        "archive:beta:rune_01-01:enemy_attackspeed_2:09c3cb5d",
+        "archive:beta:rune_01-01:global_squadnum_3:3012dc76"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:global_squadnum_3:3012dc76"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年11月26日"
+    },
+    {
+      "days": [
+        9
+      ],
+      "stageId": "rune_01-02",
+      "start": "2019-11-27T04:00:00+08:00",
+      "end": "2019-11-28T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-02:buff_char_skillcd:37cd0322",
+      "runeIds": [
+        "archive:beta:rune_01-02:global_costrecovery_1:8dfc4921",
+        "archive:beta:rune_01-02:enemy_atk_1:21e158a1",
+        "archive:beta:rune_01-02:char_atk_1:dff1cd8e",
+        "archive:beta:rune_01-02:enemy_attackradius_2:0530b7a2",
+        "archive:beta:rune_01-02:enemy_movespeed_2:82c1836f",
+        "archive:beta:rune_01-02:char_atk_3:654b6716",
+        "archive:beta:rune_01-02:char_exclude_snipercaster_3:dbcebb72"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-02:char_atk_3:654b6716"
+      ],
+      "source": "prts-area2-history.wikitext",
+      "sourceHeading": "2019年11月27日"
+    },
+    {
+      "days": [
+        10
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-11-28T04:00:00+08:00",
+      "end": "2019-11-29T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_skillcd:37cd0322",
+      "runeIds": [
+        "archive:beta:rune_01-01:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-01:enemy_attackradius_1:a505fe37",
+        "archive:beta:rune_01-01:enemy_hp_2:9ff39f64",
+        "archive:beta:rune_01-01:enemy_attackspeed_2:09c3cb5d",
+        "archive:beta:rune_01-01:char_exclude_casterdefender_2:492a1ff0",
+        "archive:beta:rune_01-01:global_squadnum_3:3012dc76",
+        "archive:beta:rune_01-01:global_costrecovery_3:a785d1d5"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:char_exclude_casterdefender_2:492a1ff0"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年11月28日"
+    },
+    {
+      "days": [
+        11
+      ],
+      "stageId": "rune_01-02",
+      "start": "2019-11-29T04:00:00+08:00",
+      "end": "2019-11-30T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-02:buff_char_respawntime:65adfe5d",
+      "runeIds": [
+        "archive:beta:rune_01-02:enemy_bombd_1:63732833",
+        "archive:beta:rune_01-02:global_squadnum_1:c1bd17e7",
+        "archive:beta:rune_01-02:enemy_atk_2:14b0142a",
+        "archive:beta:rune_01-02:global_forbidloc_2:2ca973e7",
+        "archive:beta:rune_01-02:global_pcharnum_2:54c914f9",
+        "archive:beta:rune_01-02:global_costrecovery_3:a785d1d5",
+        "archive:beta:rune_01-02:global_pcharnum_3:34c5f103"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-02:global_pcharnum_2:54c914f9"
+      ],
+      "source": "prts-area2-history.wikitext",
+      "sourceHeading": "2019年11月29日"
+    },
+    {
+      "days": [
+        12
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-11-30T04:00:00+08:00",
+      "end": "2019-12-01T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_skillcd:37cd0322",
+      "runeIds": [
+        "archive:beta:rune_01-01:enemy_atk_1:eab34fab",
+        "archive:beta:rune_01-01:global_costrecovery_1:8dfc4921",
+        "archive:beta:rune_01-01:global_costrecovery_2:cd431256",
+        "archive:beta:rune_01-01:enemy_attackspeed_2:09c3cb5d",
+        "archive:beta:rune_01-01:char_def_2:2a79f6f7",
+        "archive:beta:rune_01-01:enemy_atk_3:1680382f",
+        "archive:beta:rune_01-01:enemy_hp_3:c88f22e9"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:enemy_atk_3:1680382f"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年11月30日"
+    },
+    {
+      "days": [
+        13
+      ],
+      "stageId": "rune_01-02",
+      "start": "2019-12-01T04:00:00+08:00",
+      "end": "2019-12-02T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-02:buff_char_hpdef:96ad82ca",
+      "runeIds": [
+        "archive:beta:rune_01-02:char_atk_1:dff1cd8e",
+        "archive:beta:rune_01-02:enemy_ncbow_1:fe5b3ad5",
+        "archive:beta:rune_01-02:char_cost_guarddefender_1:a0a5fe4b",
+        "archive:beta:rune_01-02:enemy_attackradius_1:a505fe37",
+        "archive:beta:rune_01-02:char_exclude_defenderguard_2:29984e49",
+        "archive:beta:rune_01-02:char_hp_2:cd022f5f",
+        "archive:beta:rune_01-02:enemy_bombd_3:bc81f417",
+        "archive:beta:rune_01-02:global_squadnum_3:f6cdb4c2"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-02:char_hp_2:cd022f5f"
+      ],
+      "source": "prts-area2-history.wikitext",
+      "sourceHeading": "2019年12月1日"
+    },
+    {
+      "days": [
+        14
+      ],
+      "stageId": "rune_01-01",
+      "start": "2019-12-02T04:00:00+08:00",
+      "end": "2019-12-03T04:00:00+08:00",
+      "supportId": "archive:beta:rune_01-01:buff_char_respawntime:65adfe5d",
+      "runeIds": [
+        "archive:beta:rune_01-01:global_squadnum_1:f40b5ae6",
+        "archive:beta:rune_01-01:enemy_hp_1:cfa10708",
+        "archive:beta:rune_01-01:char_cost_healerdefender_1:c5743b81",
+        "archive:beta:rune_01-01:char_exclude_casterdefender_2:492a1ff0",
+        "archive:beta:rune_01-01:char_atk_2:0c1ec466",
+        "archive:beta:rune_01-01:global_squadnum_2:c9fd5095",
+        "archive:beta:rune_01-01:global_costrecovery_3:a785d1d5",
+        "archive:beta:rune_01-01:enemy_hp_3:c88f22e9"
+      ],
+      "challengeIds": [
+        "archive:beta:rune_01-01:global_squadnum_2:c9fd5095"
+      ],
+      "source": "prts-area1-history.wikitext",
+      "sourceHeading": "2019年12月2日"
+    }
+  ],
+  "challengeSets": [
+    {
+      "id": "archive:beta:challenge:1",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-03:char_cost_casterhealer_1:aa775b34",
+        "archive:beta:rune_01-03:global_forbidloc_2:b2dc1164"
+      ],
+      "unlockDay": 1,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    },
+    {
+      "id": "archive:beta:challenge:2",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-03:enemy_hp_2:9ff39f64",
+        "archive:beta:rune_01-03:global_forbidloc_3:abf63e3d"
+      ],
+      "unlockDay": 1,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    },
+    {
+      "id": "archive:beta:challenge:3",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:char_exclude_defenderguard_2:29984e49",
+        "archive:beta:rune_01-03:enemy_reveng_3:04cf2ce8"
+      ],
+      "unlockDay": 1,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    },
+    {
+      "id": "archive:beta:challenge:4",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-03:enemy_atk_2:14b0142a",
+        "archive:beta:rune_01-03:global_squadnum_3:3012dc76"
+      ],
+      "unlockDay": 1,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    },
+    {
+      "id": "archive:beta:challenge:5",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-03:enemy_atk_3:5c3c2b3a",
+        "archive:beta:rune_01-03:enemy_hp_3:c88f22e9"
+      ],
+      "unlockDay": 1,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    },
+    {
+      "id": "archive:beta:challenge:6",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
+        "archive:beta:rune_01-03:global_costrecovery_2:cd431256",
+        "archive:beta:rune_01-03:enemy_haxe_2:ed7f11cf"
+      ],
+      "unlockDay": 8,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    },
+    {
+      "id": "archive:beta:challenge:7",
+      "stageId": "rune_01-03",
+      "runeIds": [
+        "archive:beta:rune_01-03:enemy_atk_3:5c3c2b3a",
+        "archive:beta:rune_01-03:enemy_haxe_3:c6c82172"
+      ],
+      "unlockDay": 8,
+      "reward": {
+        "name": "合约赏金（旧）",
+        "count": 700
+      },
+      "source": "prts-contracts.wikitext"
+    }
+  ],
+  "shop": [
+    {
+      "id": "archive:beta:shop:1",
+      "name": "推进之王时装：遗石",
+      "itemCount": 1,
+      "stock": 1,
+      "price": 3000,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{皮肤头像|推进之王|30px|1|link=https://prts.wiki/w/时装回廊/生命之地#遗石}} 遗石;;1;;3000;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:2",
+      "name": "双极纳米片",
+      "itemCount": 1,
+      "stock": 5,
+      "price": 500,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|双极纳米片||30}} 双极纳米片;;5;;500;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:3",
+      "name": "白马醇",
+      "itemCount": 1,
+      "stock": 10,
+      "price": 150,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|白马醇||30}} 白马醇;;10;;150;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:4",
+      "name": "五水研磨石",
+      "itemCount": 1,
+      "stock": 10,
+      "price": 150,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|五水研磨石||30}} 五水研磨石;;10;;150;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:5",
+      "name": "三水锰矿",
+      "itemCount": 1,
+      "stock": 10,
+      "price": 150,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|三水锰矿||30}} 三水锰矿;;10;;150;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:6",
+      "name": "聚酸酯组",
+      "itemCount": 1,
+      "stock": 40,
+      "price": 35,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|聚酸酯组||30}} 聚酸酯组;;40;;35;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:7",
+      "name": "RMA70-12",
+      "itemCount": 1,
+      "stock": 30,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|RMA70-12||30}} RMA70-12;;30;;60;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:8",
+      "name": "龙门币",
+      "itemCount": 2000,
+      "stock": 75,
+      "price": 15,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|龙门币||30}} 龙门币<small>'''×2000'''</small>;;75;;15;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:9",
+      "name": "中级作战记录",
+      "itemCount": 2,
+      "stock": 75,
+      "price": 15,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|中级作战记录||30}} 中级作战记录<small>'''×2'''</small>;;75;;15;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:10",
+      "name": "家具零件",
+      "itemCount": 20,
+      "stock": 50,
+      "price": 20,
+      "currency": "合约赏金（旧）",
+      "limited": true,
+      "raw": "1;;{{材料消耗|家具零件||30}} 家具零件<small>'''×20'''</small>;;50;;20;;#f0d2ac"
+    },
+    {
+      "id": "archive:beta:shop:11",
+      "name": "聚酸酯组",
+      "itemCount": 1,
+      "stock": null,
+      "price": 55,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|聚酸酯组||30}} 聚酸酯组;;∞;;55;;"
+    },
+    {
+      "id": "archive:beta:shop:12",
+      "name": "RMA70-12",
+      "itemCount": 1,
+      "stock": null,
+      "price": 90,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|RMA70-12||30}} RMA70-12;;∞;;90;;"
+    },
+    {
+      "id": "archive:beta:shop:13",
+      "name": "龙门币",
+      "itemCount": 85,
+      "stock": null,
+      "price": 1,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|龙门币||30}} 龙门币<small>'''×85'''</small>;;∞;;1;;"
+    },
+    {
+      "id": "archive:beta:shop:14",
+      "name": "中级作战记录",
+      "itemCount": 1,
+      "stock": null,
+      "price": 12,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|中级作战记录||30}} 中级作战记录<small>'''×1'''</small>;;∞;;12;;"
+    },
+    {
+      "id": "archive:beta:shop:15",
+      "name": "技巧概要·卷2",
+      "itemCount": 1,
+      "stock": null,
+      "price": 15,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|技巧概要·卷2||30}} 技巧概要·卷2<small>'''×1'''</small>;;∞;;15;;"
+    },
+    {
+      "id": "archive:beta:shop:16",
+      "name": "固源岩",
+      "itemCount": 1,
+      "stock": null,
+      "price": 15,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|固源岩||30}} 固源岩;;∞;;15;;"
+    },
+    {
+      "id": "archive:beta:shop:17",
+      "name": "糖",
+      "itemCount": 1,
+      "stock": null,
+      "price": 20,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|糖||30}} 糖;;∞;;20;;"
+    },
+    {
+      "id": "archive:beta:shop:18",
+      "name": "聚酸酯",
+      "itemCount": 1,
+      "stock": null,
+      "price": 20,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|聚酸酯||30}} 聚酸酯;;∞;;20;;"
+    },
+    {
+      "id": "archive:beta:shop:19",
+      "name": "异铁",
+      "itemCount": 1,
+      "stock": null,
+      "price": 25,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|异铁||30}} 异铁;;∞;;25;;"
+    },
+    {
+      "id": "archive:beta:shop:20",
+      "name": "酮凝集",
+      "itemCount": 1,
+      "stock": null,
+      "price": 25,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|酮凝集||30}} 酮凝集;;∞;;25;;"
+    },
+    {
+      "id": "archive:beta:shop:21",
+      "name": "装置",
+      "itemCount": 1,
+      "stock": null,
+      "price": 35,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|装置||30}} 装置;;∞;;35;;"
+    },
+    {
+      "id": "archive:beta:shop:22",
+      "name": "先锋芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|先锋芯片||30}} 先锋芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:23",
+      "name": "近卫芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|近卫芯片||30}} 近卫芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:24",
+      "name": "重装芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|重装芯片||30}} 重装芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:25",
+      "name": "狙击芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|狙击芯片||30}} 狙击芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:26",
+      "name": "术师芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|术师芯片||30}} 术师芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:27",
+      "name": "医疗芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|医疗芯片||30}} 医疗芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:28",
+      "name": "辅助芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|辅助芯片||30}} 辅助芯片;;∞;;60;;"
+    },
+    {
+      "id": "archive:beta:shop:29",
+      "name": "特种芯片",
+      "itemCount": 1,
+      "stock": null,
+      "price": 60,
+      "currency": "合约赏金（旧）",
+      "limited": false,
+      "raw": "0;;{{材料消耗|特种芯片||30}} 特种芯片;;∞;;60;;"
+    }
+  ],
+  "sources": [
+    {
+      "file": "prts-2019-historical.json",
+      "title": "危机合约/2019",
+      "revid": 38981,
+      "timestamp": "2019-12-02T05:51:49Z",
+      "url": "https://prts.wiki/w/危机合约/2019?oldid=38981",
+      "sha256": "1e6648e772e0c54d00dc71685c7d489ac9f608d0b8594af609d0a8f15b553158"
+    },
+    {
+      "file": "prts-2019.json",
+      "title": "危机合约/2019",
+      "revid": 402125,
+      "timestamp": "2026-06-11T14:16:26Z",
+      "url": "https://prts.wiki/w/危机合约/2019?oldid=402125",
+      "sha256": "c9c2310ff60f7d88711fa72952be95c9bbc2d52ef0af424465854f00efd301bc"
+    },
+    {
+      "file": "prts-announcement.json",
+      "title": "危机合约/2019/活动公告",
+      "revid": 288131,
+      "timestamp": "2023-12-06T16:20:43Z",
+      "url": "https://prts.wiki/w/危机合约/2019/活动公告?oldid=288131",
+      "sha256": "3918d297e280bd799558cb3dd2531874ea0dfbc8f57e970c21aea19cfe606e35"
+    },
+    {
+      "file": "prts-area0-history.json",
+      "title": "切尔诺伯格 59区废墟/历史合约",
+      "revid": 434298,
+      "timestamp": "2026-10-04T06:46:11Z",
+      "url": "https://prts.wiki/w/切尔诺伯格_59区废墟/历史合约?oldid=434298",
+      "sha256": "b576ffc9a58e9e1e4daf904f5825c61e5e701db3fd86b6a4d7cd0c42d01f9289"
+    },
+    {
+      "file": "prts-area0.json",
+      "title": "切尔诺伯格 59区废墟",
+      "revid": 324053,
+      "timestamp": "2024-10-31T04:01:35Z",
+      "url": "https://prts.wiki/w/切尔诺伯格_59区废墟?oldid=324053",
+      "sha256": "df226959df4c05e4477454289461306c59b13bd9788dec3fa887d30e5a952f9f"
+    },
+    {
+      "file": "prts-area1-history.json",
+      "title": "龙门外环 荒芜广场/历史合约",
+      "revid": 434325,
+      "timestamp": "2026-10-04T06:48:39Z",
+      "url": "https://prts.wiki/w/龙门外环_荒芜广场/历史合约?oldid=434325",
+      "sha256": "0e3dd3f0b310876af7cac2fb0c7af29939dcdefbe20826ce3296713520325d08"
+    },
+    {
+      "file": "prts-area1.json",
+      "title": "龙门外环 荒芜广场",
+      "revid": 324052,
+      "timestamp": "2024-10-31T04:00:30Z",
+      "url": "https://prts.wiki/w/龙门外环_荒芜广场?oldid=324052",
+      "sha256": "8fb76d97d986704796a490b1272e1e0bcc4972f74012be6b05754260d88d0a7e"
+    },
+    {
+      "file": "prts-area2-history.json",
+      "title": "龙门外环 无人危楼/历史合约",
+      "revid": 434324,
+      "timestamp": "2026-10-04T06:48:34Z",
+      "url": "https://prts.wiki/w/龙门外环_无人危楼/历史合约?oldid=434324",
+      "sha256": "72da0e01e9abcfdbf5ae027a08022188bfc35e82e6ce429c2e32ed1ce9236c8a"
+    },
+    {
+      "file": "prts-area2.json",
+      "title": "龙门外环 无人危楼",
+      "revid": 324054,
+      "timestamp": "2024-10-31T04:02:37Z",
+      "url": "https://prts.wiki/w/龙门外环_无人危楼?oldid=324054",
+      "sha256": "206d8f3a159b9dbb0e764a31112064616056792f8b421cf3f44ba6e2f56c3570"
+    },
+    {
+      "file": "prts-cc-all-contracts.json",
+      "title": "危机合约/历史合约",
+      "revid": 434305,
+      "timestamp": "2026-10-04T06:46:46Z",
+      "url": "https://prts.wiki/w/危机合约/历史合约?oldid=434305",
+      "sha256": "35d776b18e20948c9e54024101a8c97a141c4c970ce53ea01588239248ede96b"
+    },
+    {
+      "file": "prts-cc-classic.json",
+      "title": "危机合约/存档：经典赛季",
+      "revid": 430591,
+      "timestamp": "2026-10-01T03:06:07Z",
+      "url": "https://prts.wiki/w/危机合约/存档：经典赛季?oldid=430591",
+      "sha256": "c6558e52811fac9db8ba9d70c0c831395af2d4d17a34fab67fdeaf34d4e068e2"
+    },
+    {
+      "file": "prts-cc-main.json",
+      "title": "危机合约",
+      "revid": 448688,
+      "timestamp": "2026-11-08T07:08:19Z",
+      "url": "https://prts.wiki/w/危机合约?oldid=448688",
+      "sha256": "b42ae134b6601a105d7d155ee14c53d0306132d2229820cffb0901db864a560e"
+    },
+    {
+      "file": "prts-contracts.json",
+      "title": "危机合约/2019/合约详情",
+      "revid": 96381,
+      "timestamp": "2020-06-20T17:58:03Z",
+      "url": "https://prts.wiki/w/危机合约/2019/合约详情?oldid=96381",
+      "sha256": "49d3415361955fa20746bb1110e7f083dbee644a1e62faefc2fbc6219cde7874"
+    },
+    {
+      "file": "prts-module-rune-intro.json",
+      "title": "模块:GetRuneIntro",
+      "revid": 90763,
+      "timestamp": "2020-06-12T03:50:51Z",
+      "url": "https://prts.wiki/w/模块:GetRuneIntro?oldid=90763",
+      "sha256": "f9705230acdc8e3581fb8ef48e1c7f66a1a335eac6b037afd723c7f89af4bc87"
+    },
+    {
+      "file": "prts-module-rune-key.json",
+      "title": "模块:GetRuneKey",
+      "revid": 89810,
+      "timestamp": "2020-06-10T00:40:21Z",
+      "url": "https://prts.wiki/w/模块:GetRuneKey?oldid=89810",
+      "sha256": "f9d54f695dfd4c7f0dee6dc69061c6a81347fe01c6130d5bb81aa8f60f0e8a0e"
+    },
+    {
+      "file": "prts-original-contracts.json",
+      "title": "危机合约/2019/合约内容",
+      "revid": 393586,
+      "timestamp": "2026-05-09T06:25:17Z",
+      "url": "https://prts.wiki/w/危机合约/2019/合约内容?oldid=393586",
+      "sha256": "0671135a029311959b32224286f96e931660ae9023208c34e6cc591265e8e31d"
+    },
+    {
+      "file": "prts-template-contract-detail.json",
+      "title": "模板:合约详情",
+      "revid": 298569,
+      "timestamp": "2024-02-25T07:39:24Z",
+      "url": "https://prts.wiki/w/模板:合约详情?oldid=298569",
+      "sha256": "7ca5bb23cb6dddb5cc171d63490914f2a7a997886f7519aa2d3bf60c35fae913"
+    },
+    {
+      "file": "prts-template-contract-rune.json",
+      "title": "模板:危机合约词条",
+      "revid": 434295,
+      "timestamp": "2026-10-04T06:45:44Z",
+      "url": "https://prts.wiki/w/模板:危机合约词条?oldid=434295",
+      "sha256": "9c88e02cdc9f0355f78a07d41b82c86cc9a5cc79a15cce018853431d2024cbdf"
+    },
+    {
+      "file": "prts-template-contract.json",
+      "title": "模板:合约",
+      "revid": 87886,
+      "timestamp": "2020-06-06T03:06:11Z",
+      "url": "https://prts.wiki/w/模板:合约?oldid=87886",
+      "sha256": "a03692ae4e7f02df174f08f17c157681ce1cec655e98f078c956346e806100cf"
+    }
+  ],
+  "gaps": [
+    "全部archive:*和key均为本地研究标识，不是官方runeId、任务ID或商品ID；stageId由levelId去除level_推导，需与历史官方表交叉核对",
+    "每日矩阵未绘互斥连线；group依据同语义族归并，occupation_restriction跨职业限制的互斥边界未由每日独立证据确认",
+    "支援合约标示0级；启用后总危机等级是否强制归0，尚缺2019客户端/官方教程证据",
+    "总危机等级相加、无漏怪要求、completeState与score/from/to语义尚缺2019协议证据",
+    "没有从PRTS获得每日/常驻危机等级任务的ID、逐档阈值/奖励、任务领奖状态机；这里只收录七组明确的常驻挑战各700赏金及每日挑战指定合约",
+    "行动协议用于解锁常驻合约有公告证据，但未找到逐项消耗、前置完成数、解锁状态枚举；unlockDay仅为时间门槛",
+    "PRTS合约详情有11月28/30日section闭合标签写成11月24日；抽取按四级日期标题分段避免串日",
+    "原PRTS每日11月26、12月2应急合约在等级1行却模板等级填2；本catalog score=1，并保留警告",
+    "PRTS主页面与模块可能有晚期编辑；读取2019 section且保留修订ID，不能替代2019客户端官方资产"
+  ],
+  "implementationBoundary": {
+    "mode": "conservative-server-archive",
+    "confirmed": [
+      "三张历史levelId",
+      "13段每日轮换",
+      "常驻第二周追加时间",
+      "PRTS合约名/危机等级/效应数值",
+      "七组常驻挑战及其各700旧赏金奖励",
+      "旧商店库存/售价"
+    ],
+    "unconfirmed": [
+      "原始wire runeId",
+      "总分算法的2019官方协议定义",
+      "支援强制归零",
+      "三星/无漏怪为结算条件",
+      "2019 rune解锁状态枚举",
+      "逐条行动协议解锁费用",
+      "危机等级任务逐档奖励"
+    ],
+    "integrationPolicy": [
+      "archive:*仅供本服务归档入口使用，不能当作客户端官方符文资产ID",
+      "支援归零和三星通关如采用，必须标明本地保守边界而非已证官服规则",
+      "仅实施可证的时间门槛；不推断消耗行动协议或自动解锁",
+      "不使用后续/crisis或/crisisV2赛季任务、商店与货币数据补首期"
+    ]
+  }
+}

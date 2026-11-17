@@ -58,6 +58,7 @@ pub mod rlv2_shop;
 pub mod rlv2_totem;
 pub mod reset;
 pub mod resource_points;
+pub mod rune;
 pub mod room;
 pub mod room_speed;
 pub mod settings;

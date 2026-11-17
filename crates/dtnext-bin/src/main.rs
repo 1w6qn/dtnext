@@ -193,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         pay_orders_path: Some(std::path::PathBuf::from(pay_orders_path)),
         crisis_v1_season,
         crisis_v2_season,
+        rune_archive_day: cfg.rune_archive_day,
         mail_legacy_path: Some(std::path::PathBuf::from(
             cfg.mail_path
                 .clone()
