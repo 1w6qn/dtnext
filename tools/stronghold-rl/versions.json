@@ -1,0 +1,18 @@
+{
+  "schema": "doctoratenext.stronghold-local.v1",
+  "baseline": {
+    "activity": "act2autochess",
+    "rlRepository": "Stardust-minus/Stronghold-RL",
+    "rlCommit": "340c047647d612a45a7f520f87f6c9ed085b7de1",
+    "gameRepository": "Stardust-minus/Stronghold-Protocol",
+    "gameCommit": "9d6a1b4e75daf3f77fd00336a5d305d015efec12",
+    "expectedDataId": "act2autochess-75d38e72a6cf"
+  },
+  "target": {
+    "activity": "act3autochess",
+    "version": "V3_1",
+    "dataRepository": "Kengxxiao/ArknightsGameData",
+    "dataCommit": "6f63c14e27b847ef74b53b00fe51fc322b3cd7ff",
+    "activityTable": "zh_CN/gamedata/excel/activity_table.json"
+  }
+}
