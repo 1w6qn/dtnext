@@ -13,6 +13,7 @@
 
 mod building;
 mod persist;
+mod shop_wal;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -1662,6 +1663,7 @@ pub enum ShardRequest {
         now: i64,
         group_id: Option<String>,
         goods: serde_json::Value,
+        cost_type: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #19：/shop/buySkinGood（WAL op=157；响应只有 delta）。
@@ -1708,6 +1710,7 @@ pub enum ShardRequest {
         good_id: String,
         skin_id: Option<String>,
         item_id: Option<String>,
+        inst_id: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
 
@@ -4423,10 +4426,10 @@ fn run_shard(
                 now,
                 group_id,
                 goods,
+                cost_type,
                 reply,
             } => {
-                let out =
-                    worker.shop_buy_furni_group(&uid, now, group_id.as_deref(), &goods);
+                let out = worker.shop_buy_furni_group(&uid, now, group_id.as_deref(), &goods, cost_type.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::ShopBuySkinGood {
@@ -4482,6 +4485,7 @@ fn run_shard(
                 good_id,
                 skin_id,
                 item_id,
+                inst_id,
                 reply,
             } => {
                 let out = worker.shop_use_voucher_skin(
@@ -4490,6 +4494,7 @@ fn run_shard(
                     &good_id,
                     skin_id.as_deref(),
                     item_id.as_deref(),
+                    inst_id,
                 );
                 let _ = reply.send(out);
             }
@@ -8001,10 +8006,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
         let gacha = self.gacha.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        // 凭证区月度轮转（官方语义：每月 1 日 04:00 后的第一次列表请求推进本期编号/清档，
-        // 见 docs/research/shop-monthly-rotation-notes.md）——放在列表端点而不是 syncData。
-        let mut shop_rotated = false;
+        let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let mut rotated = false;
         if matches!(
             kind,
             dtnext_rules::ShopListKind::Low
@@ -8012,57 +8015,49 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 | dtnext_rules::ShopListKind::Classic
                 | dtnext_rules::ShopListKind::Extra
         ) {
-            match dtnext_rules::refresh_monthly_shop(&mut player.player, now) {
-                Ok(changed) => shop_rotated = changed,
-                Err(err) => tracing::warn!(uid, error = %err, "refresh monthly shop on list failed"),
-            }
+            rotated |=
+                dtnext_rules::refresh_monthly_shop(&mut prepared, now).map_err(ShardError::from)?;
         }
-        // 切片 161：GP 周/月组轮转（官方 playerDataDelta 实证：组 id 变化时改写
-        // shop.GP.{weekly,monthly} 为 {curGroupId,info:[]}）。与凭证区月度轮转同一模式：
-        // 列表端点推进 + 写 WAL，崩溃后按记录时戳重放（幂等）。
-        // 切片 164：LS 期次轮转（官服 getLowGoodList 的 playerDataDelta 实证：
-        // 期次变更时改写 shop.LS={curShopId,curGroupId,info:[],lggCostTotal:0}）。
-        let mut ls_rotated = false;
         if kind == dtnext_rules::ShopListKind::Low {
-            match dtnext_rules::refresh_ls_shop(&mut player.player, &tables, now) {
-                Ok(changed) => ls_rotated = changed,
-                Err(err) => tracing::warn!(uid, error = %err, "refresh ls shop on list failed"),
-            }
+            rotated |= dtnext_rules::refresh_ls_shop(&mut prepared, &tables, now)
+                .map_err(ShardError::from)?;
         }
-        let mut gp_rotated = false;
         if kind == dtnext_rules::ShopListKind::Gp {
-            match dtnext_rules::refresh_gp_shop(&mut player.player, &tables, now) {
-                Ok(changed) => gp_rotated = changed,
-                Err(err) => tracing::warn!(uid, error = %err, "refresh gp shop on list failed"),
-            }
+            rotated |= dtnext_rules::refresh_gp_shop(&mut prepared, &tables, now)
+                .map_err(ShardError::from)?;
         }
-        // charIdList 目前不参与过滤（参考实现同样忽略，见 docs/research/shop-read-spec.md R5）。
-        let _ = &char_id_list;
+        if kind == dtnext_rules::ShopListKind::Social {
+            rotated |= dtnext_rules::credit_shop::refresh_daily(&mut prepared, now)
+                .map_err(ShardError::from)?;
+        }
+        let _ = char_id_list;
         let body = tables.list_body(
             kind,
             package.as_deref(),
-            &mut player.player,
+            &mut prepared,
             now,
             gacha.as_deref(),
         );
-        let item_count = ["goodList", "goods", "groups"]
-            .iter()
-            .filter_map(|key| body.get(key).and_then(serde_json::Value::as_array))
-            .map(|list| list.len())
-            .sum::<usize>();
-        let part = player.take_delta_part();
-        if shop_rotated || ls_rotated {
-            // 轮转已落到内存，补一条 WAL：崩溃后按同一基线+ts 重放，保证轮转与后续购买
-            // 记录按原顺序生效（重放幂等）。player 借用已随 take_delta_part 结束。
-            // payload 带 ls 标志区分「LS 期次轮转」与「凭证区月度轮转」（切片 164）。
-            let payload = serde_json::to_vec(&serde_json::json!({ "ls": ls_rotated }))
-                .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_REFRESH_MONTHLY, &payload);
+        if rotated {
+            let outcome = dtnext_rules::BuyOutcome {
+                accepted: true,
+                ..Default::default()
+            };
+            let op = if kind == dtnext_rules::ShopListKind::Gp {
+                OP_SHOP_REFRESH_GP
+            } else {
+                OP_SHOP_REFRESH_MONTHLY
+            };
+            self.commit_shop_result(
+                uid,
+                now,
+                op,
+                &outcome,
+                prepared,
+                serde_json::json!({"list":format!("{kind:?}")}),
+            )?;
         }
-        if gp_rotated {
-            self.log_record(now, uid, OP_SHOP_REFRESH_GP, &[]);
-        }
-        tracing::info!(?kind, item_count, "shop list");
+        let part = self.tower_part(uid);
         let bytes = Self::depot_merged_body(body, &part)?;
         Ok(ShardReply {
             bytes: Bytes::from(bytes),
@@ -8141,6 +8136,38 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// 模块 #19：/shop/buy*Good 同构商店购买（Low/High/Classic/Extra/LMTGS/EPGS/REP/Social）。
+    fn commit_shop_result(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        outcome: &dtnext_rules::BuyOutcome,
+        mut prepared: PlayerState,
+        request: serde_json::Value,
+    ) -> Result<(), ShardError> {
+        if !outcome.accepted {
+            return Err(ShardError::from(RuleError::bad_request(
+                "商品不可购买、已达限购或余额不足",
+            )));
+        }
+        let player = self.players.get_mut(uid).expect("shop player was prepared");
+        let mut receipt =
+            shop_wal::receipt(&mut player.player, &mut prepared).map_err(anyhow_to_shard)?;
+        receipt["request"] = request;
+        let bytes = serde_json::to_vec(&receipt)
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        if let Some(store) = self.store.as_mut() {
+            store
+                .append_checked(now, uid, op, &bytes)
+                .map_err(anyhow_to_shard)?;
+        }
+        let player = self.players.get_mut(uid).expect("shop player was prepared");
+        player.player = prepared;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(())
+    }
+
     fn shop_buy_good(
         &mut self,
         uid: &str,
@@ -8160,28 +8187,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
         let gacha = self.gacha.clone();
-        // 切片 164：LS 购买前先做期次轮转并单独写 WAL（重放时先重放轮转记录、
-        // 再重放购买记录，二者顺序一致；规则层内部再调一次为幂等空操作）。
-        let ls_rotated = if list_kind == dtnext_rules::ShopListKind::Low {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            match dtnext_rules::refresh_ls_shop(&mut player.player, &tables, now) {
-                Ok(changed) => changed,
-                Err(err) => {
-                    tracing::warn!(uid, error = %err, "refresh ls shop on buy failed");
-                    false
-                }
-            }
-        } else {
-            false
-        };
-        if ls_rotated {
-            let payload = serde_json::to_vec(&serde_json::json!({ "ls": true })).unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_REFRESH_MONTHLY, &payload);
-        }
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_store_good(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_store_good(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
@@ -8190,19 +8200,29 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 good_id,
                 count,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
-        let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({
+        self.commit_shop_result(
+            uid,
+            now,
+            op,
+            &outcome,
+            prepared,
+            serde_json::json!({
                 "kind": kind,
                 "goodId": good_id,
                 "count": count,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, op, &payload);
-        }
-        tracing::info!(kind, good_id, count, accepted = outcome.accepted, "shopBuyGood");
+            }),
+        )?;
+        let part = self.tower_part(uid);
+        tracing::info!(
+            kind,
+            good_id,
+            count,
+            accepted = outcome.accepted,
+            "shopBuyGood"
+        );
         let items = Self::granted_items_json(&outcome.items)?;
         let result = i64::from(!outcome.accepted);
         Self::tower_bytes(Self::shop_store_body(list_kind, result, &items, &part))
@@ -8213,24 +8233,29 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
         let free_cash = self.shop_free_cash;
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_cash_good(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_cash_good(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
                 good_id,
                 free_cash,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_BUY_CASH_GOOD,
+            &outcome,
+            prepared,
+            serde_json::json!({ "goodId": good_id }),
+        )?;
         let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({ "goodId": good_id }))
-                .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_BUY_CASH_GOOD, &payload);
-        }
         tracing::info!(good_id, accepted = outcome.accepted, "shopBuyCashGood");
         let items = Self::granted_items_json(&outcome.items)?;
         let result = i64::from(!outcome.accepted);
@@ -8252,10 +8277,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     ) -> ShardResult {
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_furni_good(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_furni_good(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
@@ -8263,19 +8289,28 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 buy_count,
                 cost_type,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
-        let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_BUY_FURNI_GOOD,
+            &outcome,
+            prepared,
+            serde_json::json!({
                 "goodId": good_id,
                 "buyCount": buy_count,
                 "costType": cost_type,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_BUY_FURNI_GOOD, &payload);
-        }
-        tracing::info!(good_id, buy_count, accepted = outcome.accepted, "shopBuyFurniGood");
+            }),
+        )?;
+        let part = self.tower_part(uid);
+        tracing::info!(
+            good_id,
+            buy_count,
+            accepted = outcome.accepted,
+            "shopBuyFurniGood"
+        );
         let items = Self::granted_items_json(&outcome.items)?;
         let result = i64::from(!outcome.accepted);
         Self::tower_bytes(response::shop_buy_furni_good_body(
@@ -8292,29 +8327,38 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         now: i64,
         group_id: Option<&str>,
         goods: &serde_json::Value,
+        cost_type: Option<&str>,
     ) -> ShardResult {
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_furni_group(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_furni_group(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
+                group_id,
                 goods,
+                cost_type,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
-        let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_BUY_FURNI_GROUP,
+            &outcome,
+            prepared,
+            serde_json::json!({
                 "groupId": group_id,
                 "goods": goods,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_BUY_FURNI_GROUP, &payload);
-        }
+                "costType": cost_type,
+            }),
+        )?;
+        let part = self.tower_part(uid);
         tracing::info!(group_id, accepted = outcome.accepted, "shopBuyFurniGroup");
         let items = Self::granted_items_json(&outcome.items)?;
         let result = i64::from(!outcome.accepted);
@@ -8329,45 +8373,37 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     fn shop_buy_skin_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_skin_good(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_skin_good(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
                 good_id,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_BUY_SKIN_GOOD,
+            &outcome,
+            prepared,
+            serde_json::json!({ "goodId": good_id }),
+        )?;
         let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({ "goodId": good_id }))
-                .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_BUY_SKIN_GOOD, &payload);
-        }
         tracing::info!(good_id, skin = ?outcome.skin_id, accepted = outcome.accepted, "shopBuySkinGood");
         Self::tower_bytes(response::shop_buy_skin_good_body(part.as_bytes()))
     }
 
     /// 模块 #19：/shop/buyGachaSkinGood（无盲盒数据，恒业务拒绝 + skinId null）。
-    fn shop_buy_gacha_skin_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
-        let _ = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let outcome = dtnext_rules::buy_gacha_skin_good();
-        let part = self.tower_part(uid);
-        tracing::info!(good_id, accepted = outcome.accepted, "shopBuyGachaSkinGood");
-        let items = Self::granted_items_json(&outcome.items)?;
-        let skin_id = match &outcome.skin_id {
-            Some(skin_id) => serde_json::to_vec(&serde_json::json!(skin_id))
-                .map_err(|err| ShardError::internal(err.to_string()))?,
-            None => b"null".to_vec(),
-        };
-        let _ = now;
-        Self::tower_bytes(response::shop_buy_gacha_skin_good_body(
-            &skin_id,
-            &items,
-            part.as_bytes(),
-        ))
+    fn shop_buy_gacha_skin_good(&mut self, _uid: &str, _now: i64, _good_id: &str) -> ShardResult {
+        Err(ShardError::from(RuleError::bad_request(
+            "当前没有已配置的盲盒皮肤商品",
+        )))
     }
 
     /// 模块 #19：/shop/buyGPGood（外部支付未接入；shop_free_cash 关闭时业务拒绝）。
@@ -8375,24 +8411,29 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
         let free_cash = self.shop_free_cash;
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_gp_good(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_gp_good(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
                 good_id,
                 free_cash,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_BUY_GP_GOOD,
+            &outcome,
+            prepared,
+            serde_json::json!({ "goodId": good_id }),
+        )?;
         let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({ "goodId": good_id }))
-                .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_BUY_GP_GOOD, &payload);
-        }
         tracing::info!(good_id, accepted = outcome.accepted, "shopBuyGPGood");
         let items = Self::granted_items_json(&outcome.items)?;
         let result = i64::from(!outcome.accepted);
@@ -8413,28 +8454,38 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     ) -> ShardResult {
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_gp_good_with_ticket(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::buy_gp_good_with_ticket(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
                 good_id,
                 ticket_id,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
-        let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_BUY_GP_GOOD_WITH_TICKET,
+            &outcome,
+            prepared,
+            serde_json::json!({
                 "goodId": good_id,
                 "ticketId": ticket_id,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, &payload);
-        }
-        tracing::info!(good_id, ticket_id, accepted = outcome.accepted, "shopBuyGPGoodWithTicket");
+            }),
+        )?;
+        let part = self.tower_part(uid);
+        tracing::info!(
+            good_id,
+            ticket_id,
+            accepted = outcome.accepted,
+            "shopBuyGPGoodWithTicket"
+        );
         let items = Self::granted_items_json(&outcome.items)?;
         let result = i64::from(!outcome.accepted);
         Self::tower_bytes(response::shop_buy_gp_good_with_ticket_body(
@@ -8455,32 +8506,41 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let Some(package) = self.package.clone() else {
             return Err(ShardError::internal("内容包未加载，无法分解潜能道具"));
         };
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::decompose_potential_item(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::decompose_potential_item(
+                &mut prepared,
                 &package,
                 now,
                 classic,
                 char_inst_ids,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
-        let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "classic": classic,
-                "charInstIds": char_inst_ids,
-            }))
-            .unwrap_or_default();
-            let op = if classic {
+        self.commit_shop_result(
+            uid,
+            now,
+            if classic {
                 OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL
             } else {
                 OP_SHOP_DECOMPOSE_POTENTIAL
-            };
-            self.log_record(now, uid, op, &payload);
-        }
-        tracing::info!(classic, count = char_inst_ids.len(), accepted = outcome.accepted, "shopDecomposePotential");
+            },
+            &outcome,
+            prepared,
+            serde_json::json!({
+                "classic": classic,
+                "charInstIds": char_inst_ids,
+            }),
+        )?;
+        let part = self.tower_part(uid);
+        tracing::info!(
+            classic,
+            count = char_inst_ids.len(),
+            accepted = outcome.accepted,
+            "shopDecomposePotential"
+        );
         let items = Self::granted_items_json(&outcome.items)?;
         let body = if classic {
             response::shop_decompose_classic_potential_item_body(&items, part.as_bytes())
@@ -8498,32 +8558,40 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         good_id: &str,
         skin_id: Option<&str>,
         item_id: Option<&str>,
+        inst_id: Option<i64>,
     ) -> ShardResult {
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::use_voucher_skin(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::use_voucher_skin(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 &tables,
                 good_id,
                 skin_id,
                 item_id,
+                inst_id,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            (outcome, prepared)
         };
-        let part = self.tower_part(uid);
-        if outcome.accepted {
-            let payload = serde_json::to_vec(&serde_json::json!({
+        self.commit_shop_result(
+            uid,
+            now,
+            OP_SHOP_USE_VOUCHER_SKIN,
+            &outcome,
+            prepared,
+            serde_json::json!({
                 "goodId": good_id,
                 "skinId": skin_id,
                 "itemId": item_id,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_SHOP_USE_VOUCHER_SKIN, &payload);
-        }
+                "instId": inst_id,
+            }),
+        )?;
+        let part = self.tower_part(uid);
         tracing::info!(good_id, skin = ?outcome.skin_id, accepted = outcome.accepted, "shopUseVoucherSkin");
         Self::tower_bytes(response::shop_use_voucher_skin_body(part.as_bytes()))
     }
@@ -13461,6 +13529,15 @@ fn apply_record(
     state: &mut PlayerState,
     record: &Record,
 ) {
+    if (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&record.op)
+        || matches!(record.op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP) {
+        if let Some(payload) = record_payload(record).filter(|payload| payload.get("shopVersion").is_some()) {
+            if let Err(error) = shop_wal::replay(state, &payload) {
+                tracing::error!(seq=record.seq, %error, "shop receipt replay failed; state unchanged");
+            }
+            return;
+        }
+    }
     match record.op {
         OP_SYNC_DATA => {
             // pushFlags.status 与 lastOnlineTs 由下面的 refresh_missions 按同一「新会话」
@@ -14331,7 +14408,7 @@ fn apply_record(
                 .get("count")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
-            if let Err(err) = dtnext_rules::buy_store_good(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_store_good(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14361,7 +14438,7 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             // 已落 WAL 的现金购买说明当时放行过，重放按放行走（否则重启后与客户端不一致）。
-            if let Err(err) = dtnext_rules::buy_cash_good(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_cash_good(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14392,10 +14469,8 @@ fn apply_record(
                 .get("buyCount")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
-            let cost_type = payload
-                .get("costType")
-                .and_then(serde_json::Value::as_str);
-            if let Err(err) = dtnext_rules::buy_furni_good(
+            let cost_type = payload.get("costType").and_then(serde_json::Value::as_str);
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_furni_good(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14423,7 +14498,7 @@ fn apply_record(
                 .get("goods")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(err) = dtnext_rules::buy_furni_group(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_furni_group(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14449,7 +14524,7 @@ fn apply_record(
                 .get("goodId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::buy_skin_good(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_skin_good(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14476,7 +14551,7 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             // 同 buyCashGood：记录存在即代表当时放行。
-            if let Err(err) = dtnext_rules::buy_gp_good(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_gp_good(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14507,7 +14582,7 @@ fn apply_record(
                 .get("ticketId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::buy_gp_good_with_ticket(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::buy_gp_good_with_ticket(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -14544,7 +14619,7 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::decompose_potential_item(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::decompose_potential_item(
                 state,
                 package.as_ref(),
                 record.ts,
@@ -14572,7 +14647,7 @@ fn apply_record(
                 .unwrap_or_default();
             let skin_id = payload.get("skinId").and_then(serde_json::Value::as_str);
             let item_id = payload.get("itemId").and_then(serde_json::Value::as_str);
-            if let Err(err) = dtnext_rules::use_voucher_skin(
+            if let Err(err) = dtnext_rules::shop_buy::legacy::use_voucher_skin(
                 state,
                 package.map(|value| &**value),
                 record.ts,

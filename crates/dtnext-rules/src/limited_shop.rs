@@ -148,6 +148,16 @@ pub fn view(tables: Option<&GachaTables>, now: i64) -> LimitedShopView {
         push_good(&mut goods, pool, &coin_id, &char_id, SIX_STAR_PRICE);
         added += 1;
     }
+    // 寻访关闭后仍有兑换期；只认官方 LimitedShopSchedule，不借寻访 end_time 当商店期限。
+    let Some(end) = tables
+        .limited_shop_end(pool)
+        .filter(|end| pool.open_time <= now && now <= *end)
+    else {
+        return LimitedShopView::default();
+    };
+    for good in &mut goods {
+        good["endTime"] = json!(end);
+    }
     LimitedShopView {
         pool_id: Some(pool.pool_id.clone()),
         coin_id,
@@ -170,7 +180,10 @@ pub fn limit_list(static_list: &Value, tables: Option<&GachaTables>, now: i64) -
                 let Some(good_id) = good.get("goodId").and_then(Value::as_str) else {
                     continue;
                 };
-                if !good_id.starts_with(pool_id) || seen.iter().any(|item| item == good_id) {
+                if !good_id.starts_with(pool_id)
+                    || seen.iter().any(|item| item == good_id)
+                    || !crate::shop::good_window_open(good, now)
+                {
                     continue;
                 }
                 seen.push(good_id.to_string());

@@ -5,6 +5,8 @@
 
 ## 摘要
 
+- 2026-11-17 `/shop` 续核：34 条路由的计价、限购、实例扣减、明确失败和新旧 WAL 已完成本轮验证，详见 [商店闭环报告](shop-2026-11-17.md)。下方逐行判定保留历史阶段；尤其 `useVoucherSkin` 把 `currencyUnit` 当券 ID、末档复购及空成功等问题，以续报为准。支付、盲盒和缺少可信 live-ops 数据的边界没有据此变成可售。
+
 - 结论：**OK 37 / WEAK 28 / DEV 0 / BUG 0 / MISSING 1**（合计 66；第一百七十切片把支付订单迁入玩家所属分片状态库 aux（`pay:orders`，`aux_set_durable`，旧 `data/pay/orders.json` 仅一次性导入）⇒ `/pay/getUnconfirmedOrderIdList` 的「全局文件无锁、跨分片可能丢单」风险消除、WEAK→OK ⇒ OK 36→37、WEAK 29→28；第一百六十四切片把 High/Classic/Low/EPGS/Rep 五条列表端点换成 2026-11-12 官服真实响应载荷并透传窗口/分组/progressGoodList（DEV→WEAK，缺的只是随 live-ops 刷新数据）、`/shop/getSocialGoodList` 对照官服抓包后由 OK 降 WEAK（日命名/形状一致，但商品池与累计信用仍是夹具推导）⇒ DEV 5→0、WEAK 23→29、OK 37→36；第一百六十一切片实现 `/shop/getGPGoodList` 官方载荷数据化（MISSING→OK，36 件礼包 + 组/商品窗口 + 等级门 + 目录校验 + 月卡禁售），第一百六十切片实现 `/gacha/tenAdvancedGacha` 限定十连券（DEV→OK）、第一百六十轮把 `/templateShop/buyGood` 复核为 WEAK（营业窗口/分组解锁/限购/PROGRESS 均已在位，仅夹具数值不可信）⇒ OK 35→36、WEAK 22→23、DEV 7→5；第一百五十九切片复核 B3（`doubleCount` 首充口径 + `/pay/confirmOrder` 共用发货）、第一百六十轮复核 B2（`/templateShop/getGoodList` 已只读）后把三条过期 BUG 行改判 OK；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
 - 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
   （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是

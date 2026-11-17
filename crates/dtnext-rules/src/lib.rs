@@ -64,6 +64,7 @@ pub mod settings;
 pub mod limited_shop;
 pub mod shop;
 pub mod shop_buy;
+mod shop_items;
 pub mod template_shop;
 pub mod social_profile;
 pub mod social_ops;

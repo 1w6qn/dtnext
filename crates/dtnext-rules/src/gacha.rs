@@ -449,6 +449,12 @@ impl GachaTables {
             .or_else(|| pools.first().copied())
     }
 
+    /// 限定兑换商店的到期与寻访池关闭时间不同；价格币与排期必须精确匹配。
+    pub(crate) fn limited_shop_end(&self, pool: &PoolInfo) -> Option<i64> {
+        self.limited_coin_end.get(&(pool.pool_id.clone(), pool.lmtgsid.clone()))
+            .copied().filter(|end| *end > 0)
+    }
+
     pub fn pool(&self, pool_id: &str) -> Option<&PoolInfo> {
         self.pools.get(pool_id)
     }
