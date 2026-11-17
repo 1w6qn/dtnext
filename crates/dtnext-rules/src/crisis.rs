@@ -1,20 +1,11 @@
-//! /crisis/* 与 /crisisV2/* —— 危机合约 V1/V2（切片 71）。
+//! 危机合约 V1/V2：实时规则与历史 WAL 解释。
 //!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/crisis/（routes / crisis-v1 /
-//! crisis-v1-claims / crisis-v2 / crisis-v2-score / crisis-v2-missions / crisis-shop），
-//! 场景静态数据不在内容包里：只有赛季元数据来自 crisis_table/crisis_v2_table，地图 / 节点 /
-//! 符文 / 挑战 / 奖励只在参考仓库的 data/crisis 与 data/crisisV2 JSON 中，故按外置目录
-//! （data/crisis、data/crisisV2，先例 data/shop）启动期加载，按 config 选赛季文件（缺省 cc1）。
-//!
-//! 与参考实现的差异（参考实现缺陷，见 docs/research/crisis-spec.md §9）：
-//! - 战斗上下文落存档（crisis.pendingBattle / crisisV2.pendingBattle）并由 battleFinish 消费，
-//!   进程重启不丢；参考实现存进程内 Map。
-//! - getInfo 每次从只读表克隆响应，绝不改共享缓存（参考实现就地改模块级对象）。
-//! - V2 runeIds 跳过 runeId=null 的 START/END 节点（参考实现把 null push 进 List<string>）。
-//! - 商店两端点只记录购买、items 恒空（缺商品定义表，与参考实现一致，文档标注取舍）。
-//! - V2 getSnapshot 返回 simple/detail 空对象（客户端 JsonProperty 键名）。
-//!
-//! 时间由调用方传入（秒）；本模块不做 IO 以外的事（读静态 JSON 在加载期一次完成）。
+//! 场景数据从启动期外置目录加载；客户端 DTO、内容包与有来源的场景数据是依据，
+//! 第三方服务只作线索。实时入口校验选约和加密战报，凭证保存在隐藏分区 dnExt。
+//! 商品和 V1 奖励缺少可信定义时明确拒绝，不伪造购买或消费领取资格。
+//! V2 领奖先在候选态完整发货，再提交领取状态；新 WAL 保存结果收据。
+//! 父模块中仍被旧命令 WAL 调用的宽松函数仅保留用于历史解释，不能重新接回网络。
+//! getSnapshot 尚缺已核实的非空快照键语义，保留客户端可解析的空字典。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,6 +19,9 @@ use crate::grant::{grant_rewards, merge_item, RewardBundle};
 use crate::GrantedItem;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
+
+mod v1;
+pub use v1::*;
 
 /// 外置静态数据目录（相对工作目录）。
 pub const CRISIS_V1_DIR: &str = "data/crisis";
@@ -43,6 +37,37 @@ pub const CRISIS_V2_STATE_CLAIMED: i64 = 2;
 const PENDING_V1: &str = "v1";
 const PENDING_V2: &str = "v2";
 const ONE_DAY_SECONDS: i64 = 86400;
+
+mod battle;
+mod rewards;
+pub use battle::{v2_battle_start_live, v2_buy_good_live};
+pub use rewards::v2_confirm_missions;
+
+/// 旧 START 没有可绑定战报的独立战斗号。危机开局没有资源扣费，允许在成功新开局的
+/// 候选态中作废这类凭证及已切出当前目录的凭证；不能覆盖当前赛季的新版本有效凭证。
+fn discard_obsolete_pending(
+    state: &mut PlayerState,
+    tables: &CrisisTables,
+) -> Result<(), RuleError> {
+    for (key, kind, version, current) in [
+        ("v1Pending", PENDING_V1, "version", tables.v1_season_id()),
+        (
+            "v2Pending",
+            PENDING_V2,
+            "rulesVersion",
+            tables.v2_season_id(),
+        ),
+    ] {
+        if ext_get(state, &["crisis", key]).is_some_and(|p| {
+            json_str(&p, "kind") == kind
+                && (p.get(version).is_none()
+                    || (!current.is_empty() && json_str(&p, "seasonId") != current))
+        }) {
+            ext_remove(state, &["crisis", key])?;
+        }
+    }
+    Ok(())
+}
 
 /// 危机合约只读静态表（启动期加载一次，跨分片共享）。
 #[derive(Debug, Clone, Default)]
@@ -282,6 +307,8 @@ pub struct CrisisV1Finish {
     pub score: i64,
     pub before: i64,
     pub after: i64,
+    /// 实时已验证的完美通关判定；新 WAL 保存此值，重放不再次解密战报。
+    pub cleared: bool,
 }
 
 /// 只记购买记录 / 领奖时间戳的端点返回（items 恒空，V1 参考实现不发物品）。
@@ -325,7 +352,8 @@ pub fn v1_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> 
     CrisisV1Info { ts: now, data, changed }
 }
 
-/// /crisis/battleStart：按所选符文累加风险点数并落战斗凭证。
+/// 历史 WAL 专用：保留旧版不校验选约、允许覆盖凭证的解释。
+/// 实时请求必须调用 `v1_battle_start_live`；旧 START op 仍有重放调用，迁完日志前不能删除。
 pub fn v1_battle_start(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -365,7 +393,8 @@ pub fn v1_battle_start(
     CrisisBattleStart { total_risks: total }
 }
 
-/// /crisis/battleFinish：消费战斗凭证，permanent.point / challenge.topPoint 取历史最高。
+/// 历史 WAL 专用：保留旧版无战报结算（包含缺凭证 no-op）的解释。
+/// 实时请求必须调用 `v1_battle_finish_live`；新 FINISH 用 `v1_battle_finish_replay` 分流。
 pub fn v1_battle_finish(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -424,6 +453,7 @@ pub fn v1_battle_finish(
         score,
         before,
         after,
+        cleared: pending.is_some(),
     }
 }
 
@@ -436,7 +466,7 @@ pub fn v1_get_good_list(_state: &mut PlayerState) -> Value {
     json!({ "permanent": [], "season": [], "progressGoodList": {} })
 }
 
-/// /crisis/buyGoods：只记购买计数（无价格/库存表，不扣币不发货）。
+/// 历史 WAL 专用：恢复旧版只记购买计数的结果；实时调用 `v1_buy_goods_live` 明确拒绝缺目录交易。
 pub fn v1_buy_goods(
     state: &mut PlayerState,
     good_id: &str,
@@ -470,7 +500,7 @@ fn ensure_v1_task<'a>(season_value: &'a mut Value, task_id: &str) -> &'a mut Val
     task
 }
 
-/// /crisis/challengeRewardTask：fts>=0 且未领取时写 rts=now（items 恒空）。
+/// 历史 WAL 专用：恢复旧版只写 rts 的结果；实时调用 `v1_challenge_reward_task_live`。
 pub fn v1_challenge_reward_task(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -500,7 +530,7 @@ pub fn v1_challenge_reward_task(
     Ok(CrisisEmptyOutcome::default())
 }
 
-/// /crisis/challengeRewardPoint：pointList[id] 为 -1 时写 now（items 恒空）。
+/// 历史 WAL 专用：恢复旧版只写 pointList 的结果；实时调用 `v1_challenge_reward_point_live`。
 pub fn v1_challenge_reward_point(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -533,7 +563,7 @@ pub fn v1_challenge_reward_point(
     Ok(CrisisEmptyOutcome::default())
 }
 
-/// /crisis/challengeRewardAll：pointList 里所有 -1 置 now。
+/// 历史 WAL 专用：恢复旧版只写领奖时间戳的结果；实时调用 `v1_challenge_reward_all_live`。
 pub fn v1_challenge_reward_all(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -575,7 +605,7 @@ pub fn v1_get_all_items(state: &mut PlayerState) -> Value {
     })
 }
 
-/// /crisis/unlockMapRank：confirmed 置 1（rank 不变）。
+/// 历史 WAL 专用：恢复旧版直接创建 map 记录的结果；实时调用 `v1_unlock_map_rank_live`。
 pub fn v1_unlock_map_rank(
     state: &mut PlayerState,
     map_id: &str,
@@ -598,7 +628,7 @@ pub fn v1_unlock_map_rank(
     Ok(CrisisEmptyOutcome::default())
 }
 
-/// /crisis/unlockRune：permanent.rune[runeId] 置 3（首次解锁；重复幂等）。
+/// 历史 WAL 专用：恢复旧版直接写 rune=3 的结果；实时调用 `v1_unlock_rune_live`。
 pub fn v1_unlock_rune(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -824,7 +854,12 @@ fn compute_v2_score(detail: &Value, rune_slots: &[String]) -> V2Score {
 }
 
 /// 求值本局新达成的挑战节点（PassWithDimScore / PassWithRunes）。
-fn evaluate_v2_nodes(detail: &Value, current: &[i64; 6], rune_slots: &[String]) -> Vec<String> {
+fn evaluate_v2_nodes(
+    detail: &Value,
+    current: &[i64; 6],
+    rune_slots: &[String],
+    modern: bool,
+) -> Vec<String> {
     let mut done = Vec::new();
     let Some(map) = child(detail, "challengeNodeDataMap").and_then(Value::as_object) else {
         return done;
@@ -853,13 +888,27 @@ fn evaluate_v2_nodes(detail: &Value, current: &[i64; 6], rune_slots: &[String]) 
         };
         match json_str(node, "missionType") {
             "PassWithDimScore" => {
-                let hit = list.iter().any(|dimension| {
-                    dimension
-                        .parse::<usize>()
-                        .ok()
-                        .map(|idx| idx < 6 && current[idx] >= need)
-                        .unwrap_or(false)
-                });
+                let scores: Vec<i64> = list
+                    .iter()
+                    .filter_map(|dimension| {
+                        dimension
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|idx| *idx < 6)
+                            .map(|idx| current[idx])
+                    })
+                    .collect();
+                // 参数是参与计分的维度集合（如 0;1;2;3;4;5），阈值比较它们的合计。
+                // 无规则版本的旧 WAL 保留历史逐维判定，避免重放额外解锁领奖节点。
+                let hit = if modern {
+                    !scores.is_empty()
+                        && scores
+                            .iter()
+                            .fold(0_i64, |sum, score| sum.saturating_add(*score))
+                            >= need
+                } else {
+                    scores.iter().any(|score| *score >= need)
+                };
                 if hit {
                     done.push(key.clone());
                 }
@@ -904,7 +953,7 @@ pub struct CrisisV2Finish {
     /// `selectSeason.runeCount` 同时写进 old/current）。本仓不持久化「解锁词条数」，
     /// 故两元都填本局实际携带的非空词条数（不伪造增长）。
     pub rune_count: [i64; 2],
-    /// 本局是否通过战报校验为「通关」（completeState >= COMPLETE=3）。
+    /// 本局是否通过战报校验为「通关」（completeState == COMPLETE=3）。
     pub cleared: bool,
 }
 
@@ -912,10 +961,7 @@ pub struct CrisisV2Finish {
 pub fn v2_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> CrisisV2Info {
     let info = tables.v2_info().cloned().unwrap_or_else(|| json!({}));
     let season_id = tables.v2_season_id();
-    let ts = {
-        let doc_ts = tables.v2_ts();
-        if doc_ts > 0 { doc_ts } else { now.saturating_sub(10) }
-    };
+    let ts = now;
     let mut changed = false;
     if !season_id.is_empty() {
         let mut root = read_crisis_v2(state);
@@ -971,25 +1017,6 @@ pub fn v2_battle_start(
 /// 通关判定档位（`Torappu.PlayerBattleRank.COMPLETE = 3`）：只有 3 星/完整通关才计分。
 const CRISIS_V2_COMPLETE_RANK: i64 = 3;
 
-/// 解析危机合约 V2 战报：返回客户端 `completeState`（`PlayerBattleRank`）。
-///
-/// 战报就是 `CommonFinishBattleRequest.data`：与 quest `battleFinish` / recalRune 同一份
-/// AES-128-CBC 加密载荷（key = md5("pM6Umv*^hVQuB6t&" + 登录时间戳)，hex 末 32 位为 IV）。
-/// 锚点优先用 battleStart 快照（`crisis.v2Pending.loginTime`），回退当前 pushFlags.status
-/// （进程重启重放后快照可能缺失或漂移）；两种锚点都解不出即视为坏战报。
-fn v2_report_rank(state: &mut PlayerState, data: &str, pending_login: i64) -> Option<i64> {
-    if pending_login > 0 {
-        if let Ok(report) = crate::tower::decrypt_battle_data(data, pending_login) {
-            if let Some(rank) = report.get("completeState").and_then(Value::as_i64) {
-                return Some(rank);
-            }
-        }
-    }
-    let anchor = crate::tower::login_time_of(state);
-    let report = crate::tower::decrypt_battle_data(data, anchor).ok()?;
-    report.get("completeState").and_then(Value::as_i64)
-}
-
 /// /crisisV2/battleFinish：先用战斗数据校验通关，再计分/写档。
 ///
 /// 官方请求 `CrisisV2BattleFinishRequest` 继承 `CommonFinishBattleRequest`（`data` 是客户端
@@ -998,7 +1025,7 @@ fn v2_report_rank(state: &mut PlayerState, data: &str, pending_login: i64) -> Op
 /// 剩余生命等，**没有 completeState/星级** ⇒ 不能作为「是否三星通关」的判据，也不参与计分）。
 /// 因此本仓以 **`data`** 为唯一计分依据（与 quest battleFinish / recalRune 同源）：
 /// - 缺 data / 解密失败 / 解析失败 → 400 拒收，**不消费 v2Pending**（客户端可用正确载荷重试）；
-/// - `completeState >= 3`（`PlayerBattleRank.COMPLETE`）→ 正常计分并写最高分；
+/// - `completeState == 3`（`PlayerBattleRank.COMPLETE`）→ 正常计分并写最高分；
 /// - 合法战报但未通关（completeState 1/2）→ 消费上下文、**不写** score/runePack/challenge/
 ///   reward，响应回存档现有 scoreRecord + 0 分 scoreCurrent（isNewRecord=false）。
 ///
@@ -1013,19 +1040,16 @@ pub fn v2_battle_finish(
 ) -> Result<CrisisV2Finish, RuleError> {
     let pending = ext_get(state, &["crisis", "v2Pending"])
         .filter(|value| json_str(value, "kind") == PENDING_V2)
+        .filter(|value| {
+            json_i64(value, "rulesVersion") >= 2 && !json_str(value, "battleId").is_empty()
+        })
         .ok_or_else(|| RuleError::bad_request("危机合约V2战斗上下文与当前赛季不匹配"))?;
     let data = battle_data.map(str::trim).unwrap_or("");
     if data.is_empty() {
         return Err(RuleError::bad_request("危机合约V2战斗数据缺失"));
     }
-    let pending_login = json_i64(&pending, "loginTime");
-    let Some(rank) = v2_report_rank(state, data, pending_login) else {
-        tracing::warn!(
-            battle_log_len = battle_log.map(str::len).unwrap_or(0),
-            "crisisV2 battleFinish 战报解密失败（battleLog 仅透传、不参与计分）"
-        );
-        return Err(RuleError::bad_request("危机合约V2战斗数据解密失败"));
-    };
+    let report = battle::report(state, data, &pending)?;
+    let rank = json_i64(&report, "completeState");
     if battle_log.map(str::len).unwrap_or(0) > 0 {
         tracing::info!(
             battle_log_len = battle_log.map(str::len).unwrap_or(0),
@@ -1033,7 +1057,10 @@ pub fn v2_battle_finish(
             "crisisV2 battleFinish 收到 battleLog（Journal，非计分源）"
         );
     }
-    v2_settle(state, tables, now, rank >= CRISIS_V2_COMPLETE_RANK)
+    let mut draft = state.fork();
+    let out = v2_settle(&mut draft, tables, now, rank == CRISIS_V2_COMPLETE_RANK)?;
+    *state = draft;
+    Ok(out)
 }
 
 /// /crisisV2/battleFinish 的 WAL 重放：不重新解密战报，按 payload 记录的通关判定结算。
@@ -1073,6 +1100,7 @@ fn v2_settle(
         ));
     }
     let permanent = stage_type == Some("PERMANENT");
+    let modern = json_i64(&pending, "rulesVersion") >= 2;
     let rune_slots: Vec<String> = pending
         .get("runeSlots")
         .and_then(Value::as_array)
@@ -1146,7 +1174,7 @@ fn v2_settle(
             }
         }
         // 挑战节点：写 ACTIVED(1)（领取由 confirmMissions 迁移）。
-        let node_keys = evaluate_v2_nodes(&detail, &scored.current, &rune_slots);
+        let node_keys = evaluate_v2_nodes(&detail, &scored.current, &rune_slots, modern);
         {
             let record = if permanent {
                 ensure_obj_child(season, "permanent")
@@ -1156,14 +1184,24 @@ fn v2_settle(
             };
             let challenge = ensure_obj_child(record, "challenge");
             for key in &node_keys {
-                challenge[key] = json!(CRISIS_V2_STATE_READY);
+                if !modern
+                    || challenge.get(key).and_then(Value::as_i64).unwrap_or(0)
+                        < CRISIS_V2_STATE_READY
+                {
+                    challenge[key] = json!(CRISIS_V2_STATE_READY);
+                }
             }
         }
         if permanent {
             let perm = ensure_obj_child(season, "permanent");
             let rune_pack = ensure_obj_child(perm, "runePack");
             for pack in &scored.satisfied {
-                rune_pack[pack] = json!(CRISIS_V2_STATE_READY);
+                if !modern
+                    || rune_pack.get(pack).and_then(Value::as_i64).unwrap_or(0)
+                        < CRISIS_V2_STATE_READY
+                {
+                    rune_pack[pack] = json!(CRISIS_V2_STATE_READY);
+                }
             }
             // 奖励节点（TREASURE）：清单内指标集全部命中且数量达标。
             let reward_nodes = child(&detail, "rewardNodeDataMap")
@@ -1245,7 +1283,7 @@ pub fn v2_get_good_list() -> Value {
     json!({ "permanent": [], "season": [], "progressGoodList": {} })
 }
 
-/// /crisisV2/buyGood：只记购买计数（同 V1，无价格/库存表）。
+/// 历史命令 WAL 专用：保留旧购买计数；实时请求使用拒绝缺目录交易的 v2_buy_good_live。
 pub fn v2_buy_good(
     state: &mut PlayerState,
     good_id: &str,
@@ -1319,10 +1357,10 @@ fn reward_bundles(list: &[Value], package: Option<&Package>) -> Vec<RewardBundle
     out
 }
 
-/// /crisisV2/confirmMissions：三类节点的 ACTIVED(1) → CLAIMED(2) 迁移并发奖。
+/// 历史命令 WAL 专用：保留旧领取解释；实时请求使用 rewards 子模块的原子入口。
 ///
 /// 未达成 / 已领取 / 未知 id / 类型不符一律跳过且不改状态（fail-closed，不空成功）。
-pub fn v2_confirm_missions(
+pub fn v2_confirm_missions_legacy(
     state: &mut PlayerState,
     package: Option<&Package>,
     tables: &CrisisTables,

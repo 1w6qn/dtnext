@@ -1685,20 +1685,20 @@ pub mod types {
         TypeMapping { path: "/charRotation/updatePreset", request: Some("CharRotationUpdatePresetRequest"), response: Some("CharRotationUpdatePresetResponse"), response_base: Some("ExaminResponse"), envelope: EnvelopeKind::Delta, confidence: "exact", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "ExaminResultType" }, ] },
         TypeMapping { path: "/crisis/battleFinish", request: Some("HandBookAddonStageBattleFinishRequest"), response: Some("HandBookAddonStageBattleFinishResponse"), response_base: Some("CommonFinishBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "suffix", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "firstRewards", ty: "List<RewardModel>" }, ] },
         TypeMapping { path: "/crisis/battleStart", request: Some("HandBookAddonStageBattleStartRequest"), response: Some("HandBookAddonStageBattleStartResponse"), response_base: Some("CommonStartBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "suffix", request_fields: &[FieldSpec { name: "charId", ty: "string" }, FieldSpec { name: "stageId", ty: "string" }, FieldSpec { name: "squad", ty: "CommonStartBattleRequest.SquadModel" }, FieldSpec { name: "stageType", ty: "StageType" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "battleId", ty: "string" }, ] },
-        TypeMapping { path: "/crisis/buyGoods", request: Some("Act5D1BuyGoodsRequest"), response: Some("Act5D1BuyGoodsResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "suffix", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
+        TypeMapping { path: "/crisis/buyGoods", request: Some("CrisisBuyShopRequest"), response: Some("CrisisBuyShopResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "goodId", ty: "string" }, FieldSpec { name: "count", ty: "int" }, FieldSpec { name: "perm", ty: "int" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<RewardItemModel>" }, ] },
         TypeMapping { path: "/crisis/challengeRewardAll", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/crisis/challengeRewardPoint", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/crisis/challengeRewardTask", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/crisis/getAllItems", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/crisis/getGoodList", request: Some("VoucherSkinGetGoodListRequest"), response: Some("VoucherSkinGetGoodListResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "suffix", request_fields: &[], response_fields: &[FieldSpec { name: "goodList", ty: "List<ShopSkinItemViewModel>" }, ] },
+        TypeMapping { path: "/crisis/getGoodList", request: Some("CrisisCommonGetShopDataRequest"), response: Some("CrisisCommonGetShopDataResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
         TypeMapping { path: "/crisis/getInfo", request: Some("CrisisV2GetInfoRequest"), response: Some("CrisisV2GetInfoResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "suffix", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "ts", ty: "long" }, FieldSpec { name: "info", ty: "CrisisV2CacheServerData" }, ] },
         TypeMapping { path: "/crisis/unlockMapRank", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
         TypeMapping { path: "/crisis/unlockRune", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
-        TypeMapping { path: "/crisisV2/battleFinish", request: Some("CrisisV2BattleFinishRequest"), response: Some("CrisisV2BattleFinishResponse"), response_base: Some("CommonFinishBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "exact", request_fields: &[FieldSpec { name: "battleLog", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "mapId", ty: "string" }, FieldSpec { name: "isNewRecord", ty: "bool" }, FieldSpec { name: "ts", ty: "long" }, ] },
-        TypeMapping { path: "/crisisV2/battleStart", request: Some("CrisisV2BattleStartRequest"), response: Some("CrisisV2BattleStartResponse"), response_base: Some("CrisisStartBattleBaseResponse"), envelope: EnvelopeKind::Delta, confidence: "exact", request_fields: &[FieldSpec { name: "squad", ty: "CommonStartBattleRequest.SquadModel" }, FieldSpec { name: "assistFriend", ty: "SquadFriendData" }, FieldSpec { name: "mapId", ty: "string" }, FieldSpec { name: "runeSlots", ty: "List<string>" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "battleId", ty: "string" }, ] },
-        TypeMapping { path: "/crisisV2/buyGood", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/crisisV2/battleFinish", request: Some("CrisisV2BattleFinishRequest"), response: Some("CrisisV2BattleFinishResponse"), response_base: Some("CommonFinishBattleResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "data", ty: "string" }, FieldSpec { name: "battleData", ty: "CommonFinishBattleRequest.BattleDataInRequest" }, FieldSpec { name: "battleLog", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "mapId", ty: "string" }, FieldSpec { name: "isNewRecord", ty: "bool" }, FieldSpec { name: "ts", ty: "long" }, ] },
+        TypeMapping { path: "/crisisV2/battleStart", request: Some("CrisisV2BattleStartRequest"), response: Some("CrisisV2BattleStartResponse"), response_base: Some("CrisisStartBattleBaseResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "squad", ty: "CommonStartBattleRequest.SquadModel" }, FieldSpec { name: "assistFriend", ty: "SquadFriendData" }, FieldSpec { name: "mapId", ty: "string" }, FieldSpec { name: "runeSlots", ty: "List<string>" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "result", ty: "int" }, FieldSpec { name: "battleId", ty: "string" }, ] },
+        TypeMapping { path: "/crisisV2/buyGood", request: Some("CrisisBuyShopRequest"), response: Some("CrisisBuyShopResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "goodId", ty: "string" }, FieldSpec { name: "count", ty: "int" }, FieldSpec { name: "perm", ty: "int" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "List<RewardItemModel>" }, ] },
         TypeMapping { path: "/crisisV2/confirmMissions", request: Some("CrisisV2GetMissionRewardsRequest"), response: Some("CrisisV2GetMissionRewardsResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "mapId", ty: "string" }, FieldSpec { name: "missions", ty: "List<CrisisV2MissionInfo>" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "rewards", ty: "List<RewardItemModel>" }, ] },
-        TypeMapping { path: "/crisisV2/getGoodList", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
+        TypeMapping { path: "/crisisV2/getGoodList", request: Some("CrisisCommonGetShopDataRequest"), response: Some("CrisisCommonGetShopDataResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
         TypeMapping { path: "/crisisV2/getInfo", request: Some("CrisisV2GetInfoRequest"), response: Some("CrisisV2GetInfoResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "exact", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "ts", ty: "long" }, FieldSpec { name: "info", ty: "CrisisV2CacheServerData" }, ] },
         TypeMapping { path: "/crisisV2/getSnapshot", request: Some("CrisisV2GetSnapshotRequest"), response: Some("CrisisV2GetSnapshotResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "exact", request_fields: &[], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "simpleData", ty: "Dictionary<string, CrisisV2SimpleSnapshot>" }, FieldSpec { name: "detailData", ty: "Dictionary<string, CrisisV2DetailSnapshot>" }, ] },
         TypeMapping { path: "/depot/getCharGachaVoucherDetail", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
@@ -4114,14 +4114,17 @@ pub mod request {
     /// /crisis/battleFinish 的请求体（CrisisV1BattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1BattleFinishRequest {
+        pub data: Option<String>,
     }
 
     impl CrisisV1BattleFinishRequest {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.string(&["data"])?,
+            })
         }
     }
 
@@ -4149,6 +4152,7 @@ pub mod request {
     pub struct CrisisV1BuyGoodsRequest {
         pub good_id: String,
         pub count: i64,
+        pub perm: Option<i64>,
     }
 
     impl CrisisV1BuyGoodsRequest {
@@ -4159,6 +4163,7 @@ pub mod request {
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
+                perm: body.i64(&["perm"])?,
             })
         }
     }
@@ -4300,6 +4305,8 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2BattleFinishRequest {
         pub battle_log: Option<String>,
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
     }
 
     impl CrisisV2BattleFinishRequest {
@@ -4309,6 +4316,8 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 battle_log: body.string(&["battleLog"])?,
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
             })
         }
     }
@@ -4318,6 +4327,8 @@ pub mod request {
     pub struct CrisisV2BattleStartRequest {
         pub map_id: String,
         pub rune_slots: Vec<String>,
+        pub squad: serde_json::Value,
+        pub assist_friend: serde_json::Value,
     }
 
     impl CrisisV2BattleStartRequest {
@@ -4328,6 +4339,8 @@ pub mod request {
             Ok(Self {
                 map_id: body.required_string(&["mapId"])?,
                 rune_slots: body.required_string_list(&["runeSlots"])?,
+                squad: body.json(&["squad"])?,
+                assist_friend: body.json(&["assistFriend"])?,
             })
         }
     }
@@ -4337,6 +4350,7 @@ pub mod request {
     pub struct CrisisV2BuyGoodRequest {
         pub good_id: String,
         pub count: i64,
+        pub perm: Option<i64>,
     }
 
     impl CrisisV2BuyGoodRequest {
@@ -4347,6 +4361,7 @@ pub mod request {
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
+                perm: body.i64(&["perm"])?,
             })
         }
     }
