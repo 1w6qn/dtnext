@@ -1,0 +1,147 @@
+-- Read the existing AutoChess scene only. No singleton creation, hooks or game requests.
+local B=DTNEXT_BATTLE
+local S={}
+local function get(o,k) return B.get(o,k) end
+local function fail(message) error(message,0) end
+local function number(value,label,optional)
+  local n=B.number(value)
+  if n and n==n and math.abs(n)<math.huge then return n end
+  if not optional then fail('无法读取'..label) end
+end
+local function text(value,fallback)
+  if type(value)~='string' or value=='' then return fallback end
+  value=value:gsub('[%c]',' ')
+  local stop=160
+  while #value>stop and value:byte(stop+1)>=128 and value:byte(stop+1)<192 do stop=stop-1 end
+  return value:sub(1,stop)
+end
+local function staticExisting(class)
+  -- Generic singleton getters are not always exported on the xLua class wrapper.
+  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),26)
+  local kind=typeof(class)
+  for _=1,8 do
+    if not kind then break end
+    local property=kind:GetProperty('instanceOrNull',flags)
+    if property and property:GetGetMethod(true).IsStatic then return property:GetValue(nil,nil) end
+    kind=kind.BaseType
+  end
+  fail('当前版本未提供只读 instanceOrNull 入口')
+end
+local function each(list,limit,fn)
+  local count=number(get(list,'Count') or get(list,'Length') or get(list,'count'),'单位列表长度')
+  if count%1~=0 or count<0 or count>limit then fail('单位列表超过安全上限') end
+  for index=0,count-1 do
+    local item=list[index]
+    if item==nil then fail('单位列表有空洞，未生成不完整预测') end
+    fn(item)
+  end
+end
+local function optionalNumber(object,key) return number(get(object,key),key,true) end
+local function attackType(unit)
+  -- Read the concrete ability's protected property through reflection. Do not
+  -- call the abstract base getter or install hotfixes/private-access wrappers.
+  local ok,value=pcall(function()
+    local ability=get(unit,'attack') or get(unit,'combat')
+    if not ability then return nil end
+    -- Heal/RangedHeal are not AbstractBasicAttack subclasses.
+    if typeof(CS.Torappu.Battle.Abilities.Heal):IsAssignableFrom(ability:GetType()) then return 'heal' end
+    local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+    local kind=ability:GetType()
+    for _=1,12 do
+      if not kind then break end
+      local property=kind:GetProperty('damageType',flags)
+      if property then return property:GetValue(ability,nil) end
+      kind=kind.BaseType
+    end
+  end)
+  if not ok or value==nil then return 'unknown' end
+  if value=='heal' then return 'heal' end
+  local enum=CS.Torappu.Battle.DamageType
+  local code=B.enum(value)
+  for _,pair in ipairs({{'PHYSICAL','physical'},{'MAGICAL','arts'},{'PURE','true'},{'HEAL','heal'},{'ELEMENT','element'},{'NONE','none'}}) do
+    local native=B.enum(get(enum,pair[1]))
+    if native~=nil and native==code then return pair[2] end
+  end
+  return 'unknown'
+end
+function S.context()
+  local controller=B.context()
+  if not controller or get(controller,'isAutoChessMode')~=true then return nil,'等待卫戍协议场景' end
+  local center=staticExisting(CS.Torappu.Battle.DataCenter.AutoChessDataCenter)
+  if not center then return nil,'等待卫戍协议数据中心' end
+  local phase=staticExisting(CS.Torappu.Battle.AutoChess.AutoChessGameStatus)
+  return {controller=controller,center=center,phase=phase}
+end
+function S.capture()
+  local context,reason=S.context()
+  if not context then return {available=false,reason=reason} end
+  local c,center=context.controller,context.center
+  local result={available=true,schema='dtnext-stronghold-snapshot/v1',readOnly=true,
+    capturedAt=B.clock(),activityId=text(get(center,'actId')),modeId=text(get(center,'modeId')),
+    round=optionalNumber(center,'currentRound'),units=B.array(),warnings=B.array(),
+    spectating=get(center,'inObMode'),
+    helping=get(center,'isMultiPlayerHelp'),selfBattle=get(context.phase,'inSelfBattleState'),
+    bossRound=get(center,'inBossRound'),playing=get(c,'isPlaying'),finished=get(c,'isFinished')}
+  result.time,result.frame=B.time(c)
+  local player=get(center,'selfPlayerData')
+  if player then
+    result.economy={hp=optionalNumber(player,'hp'),coins=optionalNumber(player,'shopCoin'),
+      shopLevel=optionalNumber(player,'shopLevel'),deploymentLimit=optionalNumber(player,'maxDeploymentCnt')}
+  end
+  local status=get(center,'battleStatus')
+  result.roundStatus={total=optionalNumber(status,'enemyCntInTotal'),remaining=optionalNumber(status,'curEnemyCnt'),
+    escaped=optionalNumber(status,'enemyEscapedDisplay'),lostHp=optionalNumber(status,'lostHpDisplay'),
+    finished=get(status,'battleFinished')}
+  if result.playing~=true or result.finished~=false or result.roundStatus.finished~=false then
+    result.forecastBlocked='仅在进行中的交战阶段估算，准备与结算阶段只显示信息'
+  elseif result.helping~=false or result.spectating~=false or result.bossRound~=false
+    or result.selfBattle~=true then
+    result.forecastBlocked='协战、观战、首领回合或模式状态不明，当前模型不作结果判断'
+  end
+  local ownIndex=optionalNumber(center,'selfPlayerIndex')
+  local viewIndex=optionalNumber(center,'playerViewIndex')
+  result.playerViewIndex=viewIndex
+  if ownIndex==nil or viewIndex~=ownIndex then result.forecastBlocked='当前不是自己的棋盘视角' end
+  if result.forecastBlocked then return result,context end
+  local side=get(c,'playerSide')
+  local ally=B.enum(get(CS.Torappu.Battle.SideType,'ALLY'))
+  local enemy=B.enum(get(CS.Torappu.Battle.SideType,'ENEMY'))
+  if side==nil or ally==nil or enemy==nil or ally==enemy then fail('无法核实棋盘与阵营枚举') end
+  local units=get(get(c,'unitManager'),'allUnits')
+  local seen,foreign,unknownSide,unknownAttack={},0,0,0
+  each(units,2048,function(unit)
+    if get(unit,'isAlive')~=true then return end
+    if get(unit,'playerSide')~=side then foreign=foreign+1; return end
+    local power=B.enum(get(unit,'side'))
+    if power~=ally and power~=enemy then unknownSide=unknownSide+1; return end
+    if #result.units>=64 then fail('当前存活单位超过 64，未截断阵容预测') end
+    local uid=number(get(unit,'instanceUid'),'单位标识')
+    if uid%1~=0 or uid<0 or seen[uid] then fail('单位标识无效或重复') end
+    seen[uid]=true
+    local data=get(unit,'data')
+    local speed=number(get(unit,'attackSpeed'),'攻击速度')
+    local base=number(get(unit,'baseAttackTime'),'基础攻击间隔')
+    if speed<=0 or base<=0 then fail('当前单位攻击间隔不可用于模型') end
+    local point=get(unit,'footMapPosition')
+    local x,y=optionalNumber(point,'x'),optionalNumber(point,'y')
+    if not x or not y then x,y=nil,nil end
+    local damage=attackType(unit)
+    if damage=='element' then result.forecastBlocked='存在元素伤害单位，当前模型不支持' end
+    if damage=='unknown' then unknownAttack=unknownAttack+1 end
+    result.units[#result.units+1]={id=tostring(uid),name=text(get(data,'nameCn')) or text(get(data,'name'))
+        or text(get(data,'charId')) or text(get(data,'id')) or ('单位 '..tostring(uid)),
+      side=power==ally and 'ally' or 'enemy',hp=number(get(unit,'hp'),'生命值'),
+      maxHp=number(get(unit,'maxHp'),'最大生命值'),atk=damage=='none' and 0 or number(get(unit,'atk'),'攻击力'),
+      def=number(get(unit,'def'),'防御力'),resistance=number(get(unit,'magicResistance'),'法术抗性'),
+      interval=base*100/speed,damageType=(damage=='none' or damage=='element') and 'unknown' or damage,x=x,y=y}
+  end)
+  table.sort(result.units,function(a,b) return a.id<b.id end)
+  if foreign>0 then result.forecastBlocked='存在其他棋盘存活单位，无法核实当前交战的完整归属' end
+  if unknownSide>0 then result.forecastBlocked='存在中立或复合阵营单位，当前模型不支持' end
+  result.unknownAttackCount=unknownAttack
+  if unknownAttack>0 then result.warnings[#result.warnings+1]='部分伤害类型尚未核实，分别按未知攻击全物理／全法术估算；其中可能含治疗单位' end
+  result.warnings[#result.warnings+1]='只覆盖当前已生成单位；未生成波次、技能、羁绊触发、位移、射程、阻挡与漏怪均未模拟'
+  return result,context
+end
+DTNEXT_STRONGHOLD_SOURCE=S
+return S

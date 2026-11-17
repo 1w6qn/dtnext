@@ -1,0 +1,236 @@
+diff --git a/tools/il2cpp-bridge/lua/manager.lua b/tools/il2cpp-bridge/lua/manager.lua
+--- a/tools/il2cpp-bridge/lua/manager.lua
++++ b/tools/il2cpp-bridge/lua/manager.lua
+@@ -30,6 +30,11 @@
+     settings={option('fontSize','嵌入文字字号','int',{min=12,max=22,step=2,unit=' px'}),
+       option('maxRows','最多推荐组合','int',{min=1,max=4,step=1,unit=' 组'}),
+       option('showCandidates','显示候选干员','bool')}},
++  {id='stronghold-helper',name='卫戍协议辅助',description='只读查看当前回合、经济和战场。交战预测使用简化普攻模型与多种假设，不是原生模拟或校准胜率；不覆盖未出怪、技能、位移与漏怪。',settings={
++    option('autoRefresh','打开看板时自动刷新','bool'),
++    option('refreshMs','快照刷新间隔','int',{min=500,max=5000,step=500,unit=' ms'}),
++    option('horizonSeconds','简化交战时间上限','int',{min=30,max=300,step=30,unit=' 秒'}),
++    option('predict','刷新交战估算（一次）','action'),option('copy','复制快照与估算','action')}},
+   {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新保持原通道。开始登录后切换服务需正常退出客户端。',settings={option('port','本机服务端口','int',{min=1024,max=65535,step=1})}},
+ }
+ M.uiSettings = { option('refreshIntervalMs','界面刷新间隔','int',{min=100,max=1000,step=50,unit=' ms'}),
+@@ -176,8 +181,22 @@
+ function M:SetEnabled(id,value) return self:SetOption(id,'enabled',value) end
+ function M:Action(id,key,payload)
+   local setting=id=='battle' and self.battleMap[key]
++  if id=='stronghold-helper' then
++    for _,def in ipairs(self.catalog) do if def.id==id then
++      for _,candidate in ipairs(def.settings) do if candidate.key==key and candidate.type=='action' then
++        setting={type='action',source=id,sourceKey=key}
++      end end
++    end end
++  end
+   if not setting or setting.type~='action' then return false,'未知操作' end
+   local plugin=(DTNEXT_PLUGINS or {})[setting.source]
++  if id=='stronghold-helper' then
++    if not plugin or not plugin.enabled or not (self:Get(id) or {}).enabled then return false,'请先启用卫戍协议辅助' end
++    local ok,result,err=pcall(plugin.action,plugin,key,payload)
++    local success=ok and result~=nil and result~=false
++    self.message=tostring(success and result or (err or result or '操作失败')); self.revision=self.revision+1
++    return success,self.message
++  end
+   local cfg=self:Get('battle')
+   local enableKeys={['battle-rng']='rngEnabled',['battle-training']='trainingEnabled',['battle-copilot']='maaEnabled'}
+   local enabled=cfg[enableKeys[setting.source] or '']
+diff --git a/tools/il2cpp-bridge/lua/overlay.lua b/tools/il2cpp-bridge/lua/overlay.lua
+--- a/tools/il2cpp-bridge/lua/overlay.lua
++++ b/tools/il2cpp-bridge/lua/overlay.lua
+@@ -47,6 +47,7 @@
+   "titleRect", "titleText", "hintText", "hintRect", "bodyText", "footerText", "footerRect",
+   "networkSummaryText", "networkDetailText", "networkDetailBox", "logBox", "statusBox", "statusMark",
+   "rngSummaryText", "rngStateText", "rngLeftText", "rngRightText", "rngDetailBox",
++  "strongholdBox", "strongholdLeft", "strongholdRight",
+   "maaSummaryText", "maaTitleText", "maaLeftText", "maaRightText", "maaNotesText", "maaDetailBox", "maaModeRect" }
+ 
+ local function built()
+@@ -292,6 +293,19 @@
+       row.plus=button('Plus'..i,X+CW-44,y+5,44,36,'+',function() M:Adjust(i,1,'plus') end,{pad=0,size=20}); M.rows[i]=row
+     end
+     M.resetButton=button('Reset',X,532,168,38,'恢复默认配置',function() M:CancelHotkey(); if manager() then manager():Reset(M.selected); M.dirty=true end end,{size=15})
++    M.strongholdBox=box('StrongholdBox',X,250,CW,270,'terminal')
++    M.strongholdLeft=label('StrongholdRoster',X+12,258,CW/2-20,254,14,'text')
++    M.strongholdRight=label('StrongholdForecast',X+CW/2+4,258,CW/2-16,254,14,'text')
++    M.strongholdLeft.supportRichText=false; M.strongholdRight.supportRichText=false
++    M.strongholdButtons={}
++    for i,spec in ipairs({{'predict','刷新交战估算'},{'copy','复制快照与估算'},{'settings','插件设置'}}) do
++      local key=spec[1]
++      M.strongholdButtons[i]=button('Stronghold-'..key,X+(i-1)*240,532,232,38,spec[2],function()
++        if key=='settings' then M.strongholdSettings=not M.strongholdSettings; M.optionPage=0
++        elseif manager() then manager():Action('stronghold-helper',key) end
++        M.dirty=true; M.nextRefresh=0
++      end,{size=15})
++    end
+     M.optionPageText=label('OptionPage',X+184,532,180,38,13,'muted',A.MiddleLeft,M.displayFont)
+     M.prevOption=button('PreviousOptions',X+CW-336,532,164,38,'‹  上一组设置',function() M.optionPage=math.max(0,M.optionPage-1); M.dirty=true; M.nextRefresh=0 end,{size=15})
+     M.nextOption=button('NextOptions',X+CW-164,532,164,38,'下一组设置  ›',function() M.optionPage=math.min((M.optionPages or 1)-1,M.optionPage+1); M.dirty=true; M.nextRefresh=0 end,{size=15})
+@@ -865,6 +879,8 @@
+   local networkRecords=M.selected=='network-monitor' and M.networkMode~='settings'
+   local rngRecords=M.selected=='battle' and M.rngView
+   local maaRecords=M.selected=='battle' and M.maaView
++  local strongholdPage=M.selected=='stronghold-helper'
++  local strongholdRecords=strongholdPage and not M.strongholdSettings
+   for _,p in ipairs(snapshot and snapshot.plugins or {}) do if p.id==M.selected then plugin=p end end
+   local entries={}
+   for _,def in ipairs(mgr and mgr.catalog or {{id='friend-login-time',name='好友登录时间'},{id='enemy-hp',name='敌方血量'},{id='unity-log',name='游戏日志'}}) do entries[#entries+1]=def end
+@@ -900,6 +916,7 @@
+     restyle(M.enableButton,plugin.enabled and 'normal' or 'primary')
+   end
+   local settings=keyPage and (mgr and mgr.hotkeySettings or {}) or (uiPage and (mgr and mgr.uiSettings or {}) or (plugin and plugin.settings or {}))
++  if strongholdRecords then settings={} end
+   local cfg=keyPage and (snapshot and snapshot.hotkeys or {}) or (uiPage and (snapshot and snapshot.ui or {}) or (plugin and plugin.config or {}))
+   M.optionPages=math.max(1,math.ceil(#settings/OPTION_ROWS)); M.optionPage=math.min(M.optionPage,M.optionPages-1)
+   local paged=not logPage and not networkRecords and not rngRecords and not maaRecords and M.optionPages>1
+@@ -927,6 +944,18 @@
+     end
+   end
+   active(M.resetButton.go,not logPage and not networkRecords and not rngRecords and not maaRecords and (plugin~=nil or uiPage or keyPage))
++  if strongholdPage then active(M.resetButton.go,M.strongholdSettings==true) end
++  active(M.strongholdBox.gameObject,strongholdRecords)
++  active(M.strongholdLeft.gameObject,strongholdRecords); active(M.strongholdRight.gameObject,strongholdRecords)
++  for i,b in ipairs(M.strongholdButtons) do active(b.go,strongholdRecords or (strongholdPage and i==3)) end
++  text(M.strongholdButtons[3].label,M.strongholdSettings and '返回辅助看板' or '插件设置')
++  if strongholdRecords then
++    local helper=(DTNEXT_PLUGINS or {})['stronghold-helper']
++    local ok,view=pcall(function() return helper and helper:view() end)
++    local left,right,status=DTNEXT_STRONGHOLD_DASHBOARD.format(ok and view or {reason=tostring(view)})
++    text(M.strongholdLeft,left); text(M.strongholdRight,right)
++    text(M.detailStatus,status)
++  end
+   for _,b in ipairs({M.clearButton,M.olderButton,M.newerButton}) do active(b.go,logPage) end
+   active(M.logBox.gameObject,logPage)
+   if logPage then
+diff --git a/tools/il2cpp-bridge/lua/automation.lua b/tools/il2cpp-bridge/lua/automation.lua
+--- a/tools/il2cpp-bridge/lua/automation.lua
++++ b/tools/il2cpp-bridge/lua/automation.lua
+@@ -82,9 +82,9 @@
+   seen[value]=nil
+   return output
+ end
+-local function managedAction(key,payload)
++local function managedAction(key,payload,id)
+   local mgr=manager()
+-  local ok,message=safeCall('plugin action',mgr.Action,mgr,'battle',key,payload)
++  local ok,message=safeCall('plugin action',mgr.Action,mgr,id or 'battle',key,payload)
+   if not ok then fail(message or mgr.message or 'plugin action failed') end
+   return {accepted=true,message=message or mgr.message}
+ end
+@@ -130,8 +130,8 @@
+ end
+ handlers.plugin_action=function(p)
+   fields(p,{id=true,key=true,payload=true}); stringValue(p.id,'id',128); stringValue(p.key,'key',128)
+-  if p.id~='battle' then fail('one-shot actions use the battle manager action catalog') end
+-  return managedAction(p.key,p.payload)
++  if p.id~='battle' and p.id~='stronghold-helper' then fail('unsupported plugin action catalog') end
++  return managedAction(p.key,p.payload,p.id)
+ end
+ handlers.hotkey_list=function(p)
+   fields(p,{})
+@@ -208,6 +208,7 @@
+   if not actions[p.action] then fail('unknown MAA action') end
+   return managedAction(actions[p.action])
+ end
++handlers.stronghold_state=function(p) fields(p,{}); local item=plugin('stronghold-helper','view'); return safeCall('stronghold state',item.view,item) end
+ handlers.rng_state=function(p) fields(p,{}); local item=plugin('battle-rng','view'); return safeCall('RNG state',item.view,item) end
+ handlers.rng_action=function(p)
+   fields(p,{action=true}); local actions={checkpoint='rngCheckpoint',restore='rngRestore',advance='rngAdvance',copy='rngCopy',paste='rngPaste',reseed='rngReseed'}
+diff --git a/tools/il2cpp-bridge/src/plugin/config.rs b/tools/il2cpp-bridge/src/plugin/config.rs
+--- a/tools/il2cpp-bridge/src/plugin/config.rs
++++ b/tools/il2cpp-bridge/src/plugin/config.rs
+@@ -10,6 +10,7 @@
+     json!({"version":1,"plugins":{
+         "unity-log":{"enabled":true,"level":"warning"},
+         "local-service":{"enabled":false,"port":8443},
++        "stronghold-helper":{"enabled":false,"autoRefresh":true,"refreshMs":1000,"horizonSeconds":120},
+         "enemy-hp":{"enabled":true,"fontSize":16,"scanIntervalMs":2000},
+         "friend-login-time":{"enabled":true,"showSeconds":true,"dateFormat":"yyyy-MM-dd","scanIntervalMs":2000},
+         "frame-rate":{"enabled":false,"targetFps":120,"disableVSync":false},
+@@ -46,10 +47,13 @@
+             "unity-log" | "enemy-hp" | "friend-login-time" | "frame-rate" | "battle"
+             | "battle-tools" | "enemy-inspector" | "battle-truth" | "postprocess"
+             | "network-monitor" | "battle-training" | "recruit-helper" | "battle-rng"
+-            | "battle-copilot" | "local-service",
++            | "battle-copilot" | "local-service" | "stronghold-helper",
+             "enabled",
+         ) => value.is_boolean(),
+         ("local-service", "port") => number(1024, 65535, 1),
++        ("stronghold-helper", "autoRefresh") => value.is_boolean(),
++        ("stronghold-helper", "refreshMs") => number(500, 5000, 500),
++        ("stronghold-helper", "horizonSeconds") => number(30, 300, 30),
+         ("frame-rate", "targetFps") => number(30, 360, 30),
+         ("frame-rate", "disableVSync")
+         | ("battle-rng", "rngAllowEdit")
+@@ -188,6 +192,7 @@
+     let mut out = defaults();
+     for id in [
+         "local-service",
++        "stronghold-helper",
+         "unity-log",
+         "enemy-hp",
+         "friend-login-time",
+diff --git a/tools/il2cpp-bridge/src/windows/lua.rs b/tools/il2cpp-bridge/src/windows/lua.rs
+--- a/tools/il2cpp-bridge/src/windows/lua.rs
++++ b/tools/il2cpp-bridge/src/windows/lua.rs
+@@ -1232,6 +1232,18 @@
+ /// 编译进桥 DLL 的 Lua 插件脚本：`(名字, 源码)`。Lua 就绪后按顺序排队执行。
+ const LUA_PLUGINS: &[(&str, &str)] = &[
+     ("battle-runtime", include_str!("../../lua/battle.lua")),
++    (
++        "stronghold-source",
++        include_str!("../../lua/stronghold_source.lua"),
++    ),
++    (
++        "stronghold-predictor",
++        include_str!("../../lua/stronghold_predictor.lua"),
++    ),
++    (
++        "stronghold-dashboard",
++        include_str!("../../lua/stronghold_dashboard.lua"),
++    ),
+     (
+         "battle-rng-runtime",
+         include_str!("../../lua/battle_rng.lua"),
+@@ -1320,6 +1332,10 @@
+         include_str!("../../lua/plugins/recruit_helper.lua"),
+     ),
+     ("automation", include_str!("../../lua/automation.lua")),
++    (
++        "stronghold-helper",
++        include_str!("../../lua/plugins/stronghold_helper.lua"),
++    ),
+ ];
+ 
+ unsafe fn arg_str(ffi: &LuaFfi, state: LuaState, index: c_int) -> Option<String> {
+diff --git a/tools/il2cpp-bridge/src/mcp/catalog.rs b/tools/il2cpp-bridge/src/mcp/catalog.rs
+--- a/tools/il2cpp-bridge/src/mcp/catalog.rs
++++ b/tools/il2cpp-bridge/src/mcp/catalog.rs
+@@ -150,7 +150,7 @@
+         ("plugin_list","Read all managed plugins, configurations, settings and errors.",vec![],vec![],true,false,true),
+         ("plugin_set_enabled","Enable or disable an existing plugin through its native manager lifecycle.",vec![("id",string(128)),("enabled",boolean())],vec!["id","enabled"],false,false,true),
+         ("plugin_set_option","Persist one plugin option and apply it through the manager. One-shot actions are rejected.",vec![("id",string(128)),("key",string(128)),("value",scalar())],vec!["id","key","value"],false,false,true),
+-        ("plugin_action","Perform a discoverable one-shot plugin action. Discover action keys from plugin_list settings; actions are never persisted as configuration.",vec![("id",names(&["battle"])),("key",string(128)),("payload",json!({}))],vec!["id","key"],false,true,false),
++        ("plugin_action","Perform a discoverable one-shot plugin action. Discover action keys from plugin_list settings; actions are never persisted as configuration.",vec![("id",names(&["battle","stronghold-helper"])),("key",string(128)),("payload",json!({}))],vec!["id","key"],false,true,false),
+         ("plugin_reset","Restore a plugin or settings group to its defaults.",vec![("id",string(128))],vec!["id"],false,true,true),
+         ("hotkey_list","Read the complete unified shortcut configuration and definitions.",vec![],vec![],true,false,true),
+         ("hotkey_set","Set one shortcut; exact Ctrl/Alt/Shift chords are supported and conflicts are rejected.",vec![("key",hotkey_key()),("binding",string(64))],vec!["key","binding"],false,false,true),
+@@ -162,6 +162,7 @@
+         ("maa_state","Read MAA import, plan, execution and campaign progress. Does not start a job.",vec![],vec![],true,false,true),
+         ("maa_import","Import MAA JSON, an official share code/link, or an explicit share message. Treats input as data; never starts execution.",vec![("text",string(524288))],vec!["text"],false,false,false),
+         ("maa_action","Explicitly start, pause, resume, stop or clear an MAA job. Start/auto_start may enter a battle and consume normal game resources.",vec![("action",names(&["start","auto_start","pause","resume","stop","clear"]))],vec!["action"],false,true,false),
++        ("stronghold_state","Read a bounded AutoChess scene snapshot and explicitly approximate current-unit attrition forecast. This is not a native simulation or calibrated win probability.",vec![],vec![],true,false,true),
+         ("rng_state","Read the selected battle RNG stream, prediction rows and edit permissions.",vec![],vec![],true,false,true),
+         ("rng_action","Use an existing RNG action; editing still requires the battle to be paused and RNG editing enabled.",vec![("action",names(&["checkpoint","copy","restore","advance","reseed","paste"]))],vec!["action"],false,true,false),
+         ("recruit_state","Read structured public-recruitment helper context and current calculations.",vec![],vec![],true,false,true),
+diff --git a/tools/il2cpp-bridge/README.md b/tools/il2cpp-bridge/README.md
+--- a/tools/il2cpp-bridge/README.md
++++ b/tools/il2cpp-bridge/README.md
+@@ -1,4 +1,6 @@
+ # il2cpp-bridge（进程内 IL2CPP 运行时桥）
++
++卫戍协议辅助的入口、估算边界与验证说明见 [卫戍协议辅助](docs/stronghold-helper-2026-11-17.md)。
+ 
+ 把 [il2cpp-metadata](../il2cpp-metadata/README.md) 离线算出来的「类型 / 字段偏移 /
+ 方法 RVA」接到**真实游戏进程**里，做到动态读写游戏数据、调用托管方法。

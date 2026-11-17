@@ -1,0 +1,74 @@
+-- Explicitly approximate, read-only stronghold dashboard. Captures only on demand/visible refresh.
+local B,S,P=DTNEXT_BATTLE,DTNEXT_STRONGHOLD_SOURCE,DTNEXT_STRONGHOLD_PREDICTOR
+local M={name='stronghold-helper',enabled=false,intervalMs=250,options={}}
+function M:clear()
+  self.snapshot,self.prediction,self.sampledAt,self.error=nil,nil,nil,nil
+  self.controller,self.center=nil,nil
+end
+function M:configure(options) self.options=options or {}; self:clear() end
+function M:enable() self.enabled=true; self:clear() end
+function M:disable() self.enabled=false; self:clear() end
+function M:refresh()
+  self:clear(); self.sampledAt=B.clock()
+  local ok,snapshot,context=pcall(S.capture)
+  if not ok then self.error=tostring(snapshot); return nil,self.error end
+  self.snapshot=snapshot
+  if context then self.controller,self.center=context.controller,context.center end
+  if snapshot.available then
+    if snapshot.forecastBlocked then self.prediction={available=false,reason=snapshot.forecastBlocked}
+    else
+      local predicted,result=pcall(P.predict,snapshot,{horizonSeconds=self.options.horizonSeconds or 120})
+      if predicted then self.prediction=result
+      else self.error=tostring(result); return nil,self.error end
+    end
+  end
+  return true
+end
+function M:update()
+  local overlay=DTNEXT_OVERLAY
+  if not self.enabled or self.options.autoRefresh==false or not overlay or not overlay.visible
+    or overlay.selected~=self.name then return end
+  if not self.sampledAt or B.clock()-self.sampledAt>=(self.options.refreshMs or 1000)/1000 then self:refresh() end
+end
+function M:view()
+  if not self.enabled then return {enabled=false,available=false,reason='请先启用卫戍协议辅助'} end
+  if not self.sampledAt or B.clock()-self.sampledAt>=(self.options.refreshMs or 1000)/1000 then
+    if self.options.autoRefresh~=false or not self.sampledAt then self:refresh() end
+  end
+  local snapshot=self.snapshot
+  -- Never retain a completed prediction across a new controller, scene or round.
+  if snapshot and snapshot.available then
+    local ok,ctx=pcall(S.context)
+    local currentTime,currentFrame
+    if ok and ctx then currentTime,currentFrame=B.time(ctx.controller) end
+    if not ok or not ctx or B.get(ctx.center,'currentRound')~=snapshot.round
+      or B.get(ctx.controller,'isPlaying')~=snapshot.playing or B.get(ctx.controller,'isFinished')~=snapshot.finished
+      or B.get(ctx.center,'playerViewIndex')~=snapshot.playerViewIndex
+      or B.get(B.get(ctx.center,'battleStatus'),'battleFinished')~=(snapshot.roundStatus or {}).finished
+      or B.get(ctx.center,'inObMode')~=snapshot.spectating or B.get(ctx.center,'inBossRound')~=snapshot.bossRound
+      or B.get(ctx.center,'isMultiPlayerHelp')~=snapshot.helping
+      or B.get(ctx.phase,'inSelfBattleState')~=snapshot.selfBattle
+      or (currentFrame and snapshot.frame and currentFrame<snapshot.frame)
+      or (currentTime and snapshot.time and currentTime<snapshot.time)
+      or ctx.controller~=self.controller or ctx.center~=self.center then
+      self:refresh(); snapshot=self.snapshot
+    end
+  end
+  return {enabled=true,available=snapshot and snapshot.available or false,
+    reason=self.error or (snapshot and snapshot.reason),sampledAt=self.sampledAt,
+    ageSeconds=self.sampledAt and math.max(0,B.clock()-self.sampledAt),snapshot=snapshot,prediction=self.prediction,
+    stale=self.sampledAt and B.clock()-self.sampledAt>(self.options.refreshMs or 1000)/500,
+    scope='current-live-units-only',battleOutcomeAvailable=false}
+end
+function M:action(key)
+  if not self.enabled then return nil,'请先启用卫戍协议辅助' end
+  if key~='predict' and key~='copy' then return nil,'未知卫戍辅助操作' end
+  local ok,err=self:refresh(); if not ok then return nil,err end
+  if not self.snapshot or not self.snapshot.available then return nil,self.snapshot and self.snapshot.reason or '战场不可用' end
+  if key=='copy' then
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=B.json(self:view())
+    return '已复制只读战场快照与估算；不包含账号凭据'
+  end
+  return self.prediction and (self.prediction.summary or self.prediction.reason) or '已刷新卫戍信息'
+end
+return B.register(M)
