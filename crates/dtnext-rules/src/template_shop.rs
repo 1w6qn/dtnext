@@ -1,23 +1,19 @@
 //! /templateShop/* —— 模板商店（奇象巡展 / 方舟枢纽商店）的列表与购买。
 //!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/templateShop：
-//! - 静态表在内容包外置目录 data/shop/templateShop.json（34 家商店，随仓库提交；
-//!   形状取自参考仓库、数值不可信），与 /shop/* 共用配置 shop_path；
-//! - 表内 shopGroup/shopGood/progressGoods 存在字典与数组两种序列化形态
-//!   （shop_act42sre 为数组形态），加载期统一归一为字典形态后响应与查找同形；
-//! - getGoodList 返回归一后的商店配置 + allPriceDict（[{startTime,maxPrice}]，
-//!   maxPrice = 购全店一次的货币总额），nextSyncTime 固定 -1；**读端点不补币、不写档**
-//!   （参考实现「只补差把 tshop 币抬到总额」是私服便利，会造成免费货币漏洞，已去掉）；
-//! - buyGood 先校验营业窗口与分组解锁，再校验限购/PROGRESS 档位/余额后扣币、
-//!   记 tshop.{shopId}.info 购买次数、PROGRESS 写 progressInfo[progressGoodId].{order,count}，
-//!   再经 grant_rewards 按 ItemBundle 入账；业务失败（商店未营业/阶段未解锁/未知商品、
-//!   非法 count、超限购、档位不足、余额不足）回 {result:1,itemList:[]} 且零副作用；
-//! - 营业窗口：内容包 `activity_table.BasicInfo.TemplateShopId` → 活动
-//!   [StartTime, RewardEndTime] 优先（115/327 条活动登记了模板商店 id）；内容包没有的
-//!   商店（sandbox_1/2）回退外置表 startTime/endTime（end=-1 = 无期限），窗口外拒绝购买；
-//! - 分组解锁：外置表 `preGroup` + `lockDesc`（「购买完前一阶段解锁新奖励」）要求前一组
-//!   商品买完才可买下一组（实测仅 sandbox_1/2 的 13 个组使用）；组 startTime 未到同样拒绝；
-//! - 重放不查静态表：购买记录价格/档位/物品由 WAL 记录，重放直接落档。
+//! 客户端依据：PC 2.7.91 dump.cs:751085–751133 的 TemplateGet/BuyGood DTO，
+//! 以及 reference/tmp/templateShop/getGoodList/1020.json、buyGood/1021.json 历史官服载荷。
+//! - 目录从配置源 templateShop.json 读取；只有 shop_act39side 已与上述目录捕获逐字段核对，
+//!   其他店仍受旧目录的版本与价格证据限制，不把第三方数据当作官方定价。
+//! - 数组/字典统一归一；保留分组开放时间与 allPriceDict，后者的 maxPrice 语义未证实，
+//!   不能由售价求和覆盖。列表不改状态；nextSyncTime 按下一组开放时间推算，无后续为 -1。
+//! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
+//!   终档保持 order 并置 count=1，不从普通 info 推断档位。失败由分片返回明确错误。
+//! - 营业窗口与活动映射使用 BasicInfo.TemplateShopId/Type/Id；同步现存 coin/actCoin，
+//!   两处余额不一致时拒绝，不取较大值补币。无活动映射的店使用目录窗口。
+//! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
+//!   分片编码响应并成功追加 shopVersion:2 结果收据后提交，恢复不重算奖励或勋章。
+//! - get_good_list_replay/buy_good_replay 只保留历史无版本 op189/190 的恢复语义；
+//!   完成旧 WAL 迁移、确认不再需要恢复后方可移除。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -35,11 +31,11 @@ use crate::RuleError;
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 /// 存档分区。
 pub const ROOT: &str = "tshop";
-/// 枢纽店（货币与 activity.ARK_HUB.act1arkhub.coin 镜像）。
+/// 历史 WAL 的枢纽店币镜像；新请求通过内容包活动映射。
 const ARKHUB_SHOP_ID: &str = "shop_act1arkhub";
-/// act53side 店（货币与 activity.TYPE_ACT53SIDE.act53side.actCoin 镜像）。
+/// 历史 WAL 的 act53side 币镜像。
 const ACT53_SHOP_ID: &str = "shop_act53side";
-/// 商品列表同步时间（参考实现固定 -1）。
+/// 没有未来扩充时的同步时间（历史官服响应为 -1）。
 const NEXT_SYNC_TIME: i64 = -1;
 /// 活动表：模板商店的营业窗口以内容包活动时间为准（外置表 startTime/endTime 仅兜底）。
 const ACTIVITY_TABLE: &str = "activity_table";
@@ -86,48 +82,26 @@ impl TemplateShopTables {
         self.shops.len()
     }
 
-    /// 商品列表：归一配置 + allPriceDict + nextSyncTime。
-    ///
-    /// 官方语义：读端点只返回静态配置与购全店价格字典，**不发放也不补足商店币**
-    /// （参考实现里的「补足到购全店总额」是私服便利，会造成免费货币漏洞，已去掉）。
-    /// 商店币来源是活动（tshop.coin / activity 分区），没有来源时保持客户端余额。
-    pub fn get_good_list(
-        &self,
-        state: &mut PlayerState,
-        shop_id: &str,
-    ) -> Result<GoodListOutcome, RuleError> {
-        let shop = self
+    /// 商品列表只读；价格计划直接保留来源值，不能从商品售价重算。
+    pub fn get_good_list(&self, shop_id: &str, now: i64) -> Result<GoodListOutcome, RuleError> {
+        let data = self
             .shops
             .get(shop_id)
             .cloned()
-            .unwrap_or_else(|| Value::Object(Map::new()));
-        let total = shop_purchase_power(&shop);
-        let coin = {
-            let root = tshop_root(state);
-            let shop_coin = root
-                .get(shop_id)
-                .and_then(|entry| entry.get("coin"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            effective_coin(state, shop_id, shop_coin)
-        };
-        let all_price_dict = if shop.get("startTime").is_some() {
-            json!([{
-                "startTime": shop.get("startTime").cloned().unwrap_or(Value::Null),
-                "maxPrice": total,
-            }])
-        } else {
-            json!([])
-        };
-        let mut data = shop;
-        if let Value::Object(map) = &mut data {
-            map.insert("allPriceDict".to_string(), all_price_dict);
-        }
+            .ok_or_else(|| RuleError::bad_request("未知模板商店"))?;
+        // 原生用此值显示下一次扩充倒计时；没有未来分组时与已抓取响应一样为 -1。
+        let next_sync_time = data
+            .get("shopGroup")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|groups| groups.values())
+            .filter_map(|group| group.get("startTime").and_then(Value::as_i64))
+            .filter(|start| *start > now)
+            .min()
+            .unwrap_or(NEXT_SYNC_TIME);
         Ok(GoodListOutcome {
             data,
-            next_sync_time: NEXT_SYNC_TIME,
-            changed: false,
-            coin,
+            next_sync_time,
         })
     }
 }
@@ -137,9 +111,6 @@ impl TemplateShopTables {
 pub struct GoodListOutcome {
     pub data: Value,
     pub next_sync_time: i64,
-    pub changed: bool,
-    /// 落档后的有效币值（WAL 重放用）。
-    pub coin: i64,
 }
 
 /// 字典/数组双形态归一：数组按 key_field 取键（缺失时用下标）。
@@ -193,10 +164,7 @@ fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
 /// 单家商店归一：shopGroup/shopGood/progressGoods 数组形态转字典。
 fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
-    let normalized_id = raw
-        .get("shopId")
-        .and_then(Value::as_str)
-        .unwrap_or(shop_id);
+    let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
     shop.insert("shopId".to_string(), json!(normalized_id));
     for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes"] {
         if let Some(value) = raw.get(field) {
@@ -213,6 +181,12 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
             shop.insert(field.to_string(), value.clone());
         }
     }
+    shop.insert(
+        "allPriceDict".to_string(),
+        raw.get("allPriceDict")
+            .cloned()
+            .unwrap_or_else(|| json!([])),
+    );
     let mut groups = Map::new();
     for (index, (fallback_id, group)) in keyed(raw.get("shopGroup"), "shopGroupId")
         .into_iter()
@@ -231,7 +205,14 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
                 }
             });
         normalized.insert("shopGroupId".to_string(), json!(group_key.clone()));
-        for field in ["sortId", "preGroup", "bkgIconId", "lockDesc"] {
+        for field in [
+            "sortId",
+            "preGroup",
+            "bkgIconId",
+            "lockDesc",
+            "startTime",
+            "endTime",
+        ] {
             if let Some(value) = group.get(field) {
                 normalized.insert(field.to_string(), value.clone());
             }
@@ -250,38 +231,6 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     Value::Object(shop)
 }
 
-/// 购全店一次的货币总额：NORMAL 按 price；PROGRESS 追加全部档位价。
-fn shop_purchase_power(shop: &Value) -> i64 {
-    let mut total = 0i64;
-    let Some(groups) = shop.get("shopGroup").and_then(Value::as_object) else {
-        return total;
-    };
-    for group in groups.values() {
-        let Some(goods) = group.get("shopGood").and_then(Value::as_object) else {
-            continue;
-        };
-        let tiers = group.get("progressGoods").and_then(Value::as_object);
-        for good in goods.values() {
-            total = total.saturating_add(good.get("price").and_then(Value::as_i64).unwrap_or(0));
-            if good.get("goodType").and_then(Value::as_str) != Some("PROGRESS") {
-                continue;
-            }
-            let (Some(progress_id), Some(tiers)) = (
-                good.get("progressGoodId").and_then(Value::as_str),
-                tiers,
-            ) else {
-                continue;
-            };
-            if let Some(list) = tiers.get(progress_id).and_then(Value::as_array) {
-                for tier in list {
-                    total = total.saturating_add(tier.get("price").and_then(Value::as_i64).unwrap_or(0));
-                }
-            }
-        }
-    }
-    total
-}
-
 /// 活动币镜像路径：枢纽店 → ARK_HUB.act1arkhub.coin；act53side → TYPE_ACT53SIDE.act53side.actCoin。
 fn activity_coin_path(shop_id: &str) -> Option<[&'static str; 4]> {
     match shop_id {
@@ -289,15 +238,6 @@ fn activity_coin_path(shop_id: &str) -> Option<[&'static str; 4]> {
         ACT53_SHOP_ID => Some(["activity", "TYPE_ACT53SIDE", "act53side", "actCoin"]),
         _ => None,
     }
-}
-
-/// 读有效商店币：tshop 币与活动币取较大者（参考实现同口径）。
-fn effective_coin(state: &mut PlayerState, shop_id: &str, shop_coin: i64) -> i64 {
-    let activity = activity_coin_path(shop_id)
-        .filter(|path| state.get(&[path[0], path[1], path[2]]).is_some())
-        .and_then(|path| state.get_i64(&path))
-        .unwrap_or(i64::MIN);
-    shop_coin.max(activity)
 }
 
 /// 写商店币：tshop 与（存在的）活动币镜像同值。
@@ -340,43 +280,37 @@ fn shop_entry<'a>(root: &'a mut Value, shop_id: &str) -> &'a mut Map<String, Val
     if !entry.get("info").map(Value::is_array).unwrap_or(false) {
         entry.insert("info".to_string(), Value::Array(Vec::new()));
     }
-    if !entry.get("progressInfo").map(Value::is_object).unwrap_or(false) {
+    if !entry
+        .get("progressInfo")
+        .map(Value::is_object)
+        .unwrap_or(false)
+    {
         entry.insert("progressInfo".to_string(), Value::Object(Map::new()));
     }
     entry
 }
 
-/// 购买结果。
+/// 购买结果；拒绝由分片转换为客户端可识别的 HTTP 错误。
 #[derive(Debug, Clone)]
 pub struct BuyOutcome {
-    /// 业务成功（false → 路由回 result:1，零副作用）。
     pub applied: bool,
-    pub changed: bool,
-    /// 响应 itemList 的 ItemBundle（成功时）。
-    pub items: Vec<RewardBundle>,
-    /// 实际扣币总额（WAL 重放用）。
+    /// 原生 RewardItemModel，干员奖励包含同一次发放产生的 charGet。
+    pub items: Vec<Value>,
     pub price: i64,
-    /// PROGRESS 档位推进后的 (progressGoodId, order, count)。
-    pub progress: Option<(String, i64, i64)>,
-    /// 落档后的有效币值。
-    pub coin: i64,
 }
 
 impl BuyOutcome {
     fn rejected() -> Self {
         Self {
             applied: false,
-            changed: false,
             items: Vec::new(),
             price: 0,
-            progress: None,
-            coin: 0,
         }
     }
 }
 
 impl TemplateShopTables {
-    /// 购买商品：校验限购/档位/余额后扣币、记购买、发物品；失败零副作用。
+    /// 校验、扣费、发奖在隔离状态中完成，任一步失败都不发布部分变更。
     pub fn buy_good(
         &self,
         state: &mut PlayerState,
@@ -384,116 +318,200 @@ impl TemplateShopTables {
         now: i64,
         shop_id: &str,
         good_id: &str,
-        count: Option<i64>,
+        count: i64,
     ) -> Result<BuyOutcome, RuleError> {
-        let Some(count) = count.filter(|count| *count > 0) else {
+        let mut prepared = state.fork();
+        let outcome = self.buy_good_inner(&mut prepared, package, now, shop_id, good_id, count)?;
+        if outcome.applied {
+            *state = prepared;
+        }
+        Ok(outcome)
+    }
+
+    fn buy_good_inner(
+        &self,
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        now: i64,
+        shop_id: &str,
+        good_id: &str,
+        count: i64,
+    ) -> Result<BuyOutcome, RuleError> {
+        if !(1..=i64::from(i32::MAX)).contains(&count) {
             return Ok(BuyOutcome::rejected());
-        };
+        }
         let Some(shop) = self.shops.get(shop_id) else {
             return Ok(BuyOutcome::rejected());
         };
-        // 营业窗口：内容包 activity_table.BasicInfo.TemplateShopId → 活动 [StartTime, RewardEndTime]
-        // 优先；内容包没有该商店（sandbox_*）时回退外置表 startTime/endTime。
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
-        let mut root = tshop_root(state);
-        let (coin, price, items, progress) = {
-            let mut price = 0i64;
-            let mut items: Vec<RewardBundle> = Vec::new();
-            let mut progress = None;
-            let entry = shop_entry(&mut root, shop_id);
-            // 分组解锁（外置表 groupExtraData/lockDesc：「购买完前一阶段解锁新奖励」，
-            // 内容包实测仅 sandbox_1/sandbox_2 的 13 个组带 preGroup）+ 组开放时间。
-            if !group_unlocked(entry, shop, group_id, now) {
-                return Ok(BuyOutcome::rejected());
+        let mut root = match state.get(&[ROOT]) {
+            None => json!({}),
+            Some(root) if root.is_object() => root,
+            _ => return Err(RuleError::internal("模板商店存档必须是对象")),
+        };
+        if let Some(entry) = root.get(shop_id) {
+            if !entry.is_object()
+                || entry.get("coin").is_some_and(|v| v.as_i64().is_none())
+                || entry.get("info").is_some_and(|v| !v.is_array())
+                || entry.get("progressInfo").is_some_and(|v| !v.is_object())
+            {
+                return Err(RuleError::internal("模板商店存档字段形状无效"));
             }
-            let shop_coin = entry.get("coin").and_then(Value::as_i64).unwrap_or(0);
-            let mut coin_after_fee = effective_coin(state, shop_id, shop_coin);
-            let bought = bought_count(entry, good_id);
-            let avail = good.get("availCount").and_then(Value::as_i64).unwrap_or(0);
-            if avail > 0 && bought.saturating_add(count) > avail {
-                return Ok(BuyOutcome::rejected());
+        }
+        let entry = shop_entry(&mut root, shop_id);
+        if !group_unlocked(entry, shop, group_id, now) {
+            return Ok(BuyOutcome::rejected());
+        }
+        let mirrors = coin_mirrors(state, package, shop_id, now);
+        let coin = entry
+            .get("coin")
+            .and_then(Value::as_i64)
+            .filter(|coin| *coin >= 0)
+            .ok_or_else(|| RuleError::internal("模板商店余额无效"))?;
+        // 已有两处余额必须一致；来源未证实时不能取 max 重新释放已花掉的币。
+        for path in &mirrors {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            if state.get_i64(&path) != Some(coin) {
+                return Err(RuleError::internal("模板商店与活动余额不一致"));
             }
-            let progress_good_id = good
-                .get("progressGoodId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let is_progress = good.get("goodType").and_then(Value::as_str) == Some("PROGRESS")
-                && progress_good_id.is_some();
-            if is_progress {
-                let progress_id = progress_good_id.clone().unwrap_or_default();
+        }
+        let mut rewards = Vec::new();
+        let (price, progress, bought) = match good.get("goodType").and_then(Value::as_str) {
+            Some("PROGRESS") => {
+                // 原生阶梯详情每次只购买一档；info 不记录阶梯次数。
+                if count != 1 {
+                    return Ok(BuyOutcome::rejected());
+                }
+                let progress_id = good
+                    .get("progressGoodId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| RuleError::internal("模板商店阶梯 id 缺失"))?;
                 let tiers = group
                     .get("progressGoods")
-                    .and_then(Value::as_object)
-                    .and_then(|map| map.get(&progress_id))
+                    .and_then(|map| map.get(progress_id))
                     .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                let mut tier_items = Vec::new();
-                for index in 0..count {
-                    let Some(tier) = tiers.get((bought + index) as usize) else {
-                        return Ok(BuyOutcome::rejected());
-                    };
-                    price = price
-                        .saturating_add(tier.get("price").and_then(Value::as_i64).unwrap_or(0));
-                    if let Some(item) = tier.get("item") {
-                        tier_items.push(item_bundle(item, good_id));
-                    }
+                    .filter(|tiers| !tiers.is_empty())
+                    .ok_or_else(|| RuleError::internal("模板商店阶梯定义缺失"))?;
+                if entry
+                    .get("progressInfo")
+                    .and_then(|map| map.get(progress_id))
+                    .is_some_and(|record| {
+                        record.get("order").and_then(Value::as_i64).is_none()
+                            || record.get("count").and_then(Value::as_i64).is_none()
+                    })
+                {
+                    return Err(RuleError::internal("模板商店阶梯存档无效"));
                 }
-                if coin_after_fee < price {
+                let (order, consumed) = progress_state(entry, progress_id);
+                if consumed != 0 {
                     return Ok(BuyOutcome::rejected());
                 }
-                let (mut order, mut extra) = progress_state(entry, &progress_id);
-                for _ in 0..count {
-                    if order < tiers.len() as i64 {
-                        order += 1;
-                    } else {
-                        extra += 1;
+                // 按显式 order 查找，不依赖数组顺序或普通商品购买记录。
+                let mut orders = std::collections::BTreeSet::new();
+                for tier in tiers {
+                    let order = tier
+                        .get("order")
+                        .and_then(Value::as_i64)
+                        .filter(|order| (1..=i64::from(i32::MAX)).contains(order))
+                        .ok_or_else(|| RuleError::internal("模板商店阶梯顺序无效"))?;
+                    if !orders.insert(order) {
+                        return Err(RuleError::internal("模板商店阶梯顺序重复"));
                     }
                 }
-                store_progress(entry, &progress_id, order, extra);
-                progress = Some((progress_id, order, extra));
-                items = tier_items;
-            } else {
-                let unit_price = good.get("price").and_then(Value::as_i64).unwrap_or(0);
-                price = unit_price.saturating_mul(count);
-                if coin_after_fee < price {
+                let Some(tier) = tiers
+                    .iter()
+                    .find(|tier| tier.get("order").and_then(Value::as_i64) == Some(order))
+                else {
                     return Ok(BuyOutcome::rejected());
-                }
-                if let Some(item) = good.get("item") {
-                    let mut bundle = item_bundle(item, good_id);
-                    bundle.count = bundle.count.saturating_mul(count);
-                    items.push(bundle);
-                }
+                };
+                let next_order = orders
+                    .range((std::ops::Bound::Excluded(order), std::ops::Bound::Unbounded))
+                    .next()
+                    .copied();
+                let price = configured_price(tier)?;
+                rewards
+                    .push(item_bundle(tier.get("item").ok_or_else(|| {
+                        RuleError::internal("模板商店阶梯奖励缺失")
+                    })?)?);
+                (
+                    price,
+                    Some((
+                        progress_id,
+                        next_order.unwrap_or(order),
+                        i64::from(next_order.is_none()),
+                    )),
+                    None,
+                )
             }
-            coin_after_fee -= price;
-            let coin = coin_after_fee;
-            entry.insert("coin".to_string(), json!(coin));
-            record_bought(entry, good_id, bought.saturating_add(count));
-            (coin, price, items, progress)
+            Some("NORMAL") => {
+                let bought = bought_count(entry, good_id);
+                let Some(total) = bought
+                    .checked_add(count)
+                    .filter(|total| bought >= 0 && *total <= i64::from(i32::MAX))
+                else {
+                    return Ok(BuyOutcome::rejected());
+                };
+                let avail = good
+                    .get("availCount")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| RuleError::internal("模板商店限购配置缺失"))?;
+                if avail > 0 && total > avail {
+                    return Ok(BuyOutcome::rejected());
+                }
+                let Some(price) = configured_price(good)?.checked_mul(count) else {
+                    return Ok(BuyOutcome::rejected());
+                };
+                let mut reward = item_bundle(
+                    good.get("item")
+                        .ok_or_else(|| RuleError::internal("模板商店奖励缺失"))?,
+                )?;
+                let Some(amount) = reward
+                    .count
+                    .checked_mul(count)
+                    .filter(|n| *n <= i64::from(i32::MAX))
+                else {
+                    return Ok(BuyOutcome::rejected());
+                };
+                reward.count = amount;
+                rewards.push(reward);
+                (price, None, Some(total))
+            }
+            _ => return Err(RuleError::internal("模板商店商品类型无效")),
         };
-        write_coin(state, &mut root, shop_id, coin);
-        state.set_value(&[ROOT], root)?;
-        if !items.is_empty() {
-            grant_rewards(state, package, now, &items)?;
+        let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
+            return Ok(BuyOutcome::rejected());
+        };
+        let items = grant_template_rewards(state, package, now, &rewards)?;
+        if let Some((id, order, consumed)) = progress {
+            store_progress(entry, id, order, consumed);
         }
-        // 勋章 ActivityCoinCost：活动商店代币消耗累计（重放在 buy_good_replay 里同口径补记）。
+        if let Some(total) = bought {
+            record_bought(entry, good_id, total);
+        }
+        entry.insert("coin".to_string(), json!(remaining));
+        state.set_value(
+            &[ROOT, shop_id],
+            root.get(shop_id).cloned().expect("prepared shop entry"),
+        )?;
+        for path in mirrors {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            state.set_i64(&path, remaining)?;
+        }
         crate::medal_progress::record_activity_coin(state, shop_id, price);
         Ok(BuyOutcome {
             applied: true,
-            changed: true,
             items,
             price,
-            progress,
-            coin,
         })
     }
 
-    /// 列表补币重放：把 tshop 币（及存在的活动币）抬到记录值，不查静态表。
+    /// 仅供历史 op189 重放；新列表请求不写档。旧日志迁移完毕前保留其补币语义。
     pub fn get_good_list_replay(
         state: &mut PlayerState,
         shop_id: &str,
@@ -517,7 +535,7 @@ impl TemplateShopTables {
         Ok(changed)
     }
 
-    /// 购买重放：按记录的价格/档位/物品落档（不查静态表、不重算价格）。
+    /// 仅供无 shopVersion 的历史 op190；新日志重放结果收据，不再重新发奖。
     #[allow(clippy::too_many_arguments)]
     pub fn buy_good_replay(
         state: &mut PlayerState,
@@ -577,7 +595,14 @@ fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, 
 /// TemplateShopId）。模板商店（活动商店）跟随**奖励兑换截止** `RewardEndTime` 关闭
 /// （晚于活动 EndTime）；同一商店可因复刻出现多期窗口，任一覆盖 now 即营业。
 struct ShopWindows {
-    windows: HashMap<String, Vec<(i64, i64)>>,
+    windows: HashMap<String, Vec<ShopWindow>>,
+}
+
+struct ShopWindow {
+    start: i64,
+    end: i64,
+    activity_id: String,
+    activity_type: String,
 }
 
 static SHOP_WINDOWS: Mutex<Option<(usize, Arc<ShopWindows>)>> = Mutex::new(None);
@@ -592,14 +617,15 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
     }
     let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let list = root.list("BasicInfo")?;
-    let mut windows: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
     for index in 0..list.len() {
-        let Some(entry) = list.table(index) else { continue };
-        let Some(value) = entry.table("Value") else { continue };
-        let Some(shop_id) = value
-            .str("TemplateShopId")
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(entry) = list.table(index) else {
+            continue;
+        };
+        let Some(value) = entry.table("Value") else {
+            continue;
+        };
+        let Some(shop_id) = value.str("TemplateShopId").filter(|id| !id.is_empty()) else {
             continue;
         };
         let start = value.i64("StartTime").unwrap_or(0);
@@ -613,7 +639,20 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
         windows
             .entry(shop_id.to_string())
             .or_default()
-            .push((start, end));
+            .push(ShopWindow {
+                start,
+                end,
+                activity_id: value
+                    .str("Id")
+                    .or_else(|| entry.str("Key"))
+                    .unwrap_or("")
+                    .to_string(),
+                activity_type: value
+                    .i64("Type")
+                    .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
+                    .unwrap_or("")
+                    .to_string(),
+            });
     }
     let index = Arc::new(ShopWindows { windows });
     *SHOP_WINDOWS.lock().unwrap() = Some((key, Arc::clone(&index)));
@@ -626,7 +665,7 @@ fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -
         if let Some(list) = index.windows.get(shop_id) {
             return list
                 .iter()
-                .any(|(start, end)| now >= *start && (*end <= 0 || now <= *end));
+                .any(|window| now >= window.start && (window.end <= 0 || now <= window.end));
         }
     }
     let start = shop.get("startTime").and_then(Value::as_i64).unwrap_or(0);
@@ -640,16 +679,54 @@ fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -
     true
 }
 
+/// BasicInfo 的精确活动映射；只同步已存在的 coin/actCoin，不凭 shopId 猜活动类型或造状态。
+fn coin_mirrors(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    shop_id: &str,
+    now: i64,
+) -> Vec<Vec<String>> {
+    let Some(index) = shop_windows(package) else {
+        return Vec::new();
+    };
+    let Some(windows) = index.windows.get(shop_id) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for window in windows {
+        if window.activity_id.is_empty()
+            || window.activity_type.is_empty()
+            || now < window.start
+            || (window.end > 0 && now > window.end)
+        {
+            continue;
+        }
+        for field in ["coin", "actCoin"] {
+            if state.contains(&[
+                "activity",
+                &window.activity_type,
+                &window.activity_id,
+                field,
+            ]) {
+                paths.push(vec![
+                    "activity".to_string(),
+                    window.activity_type.clone(),
+                    window.activity_id.clone(),
+                    field.to_string(),
+                ]);
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
 /// 分组解锁：组自身 `startTime` 未到 → 未解锁；`preGroup` 指向的前一组必须已「买完」。
 ///
 /// 数据语义：`groupExtraData.lockDesc` = 「购买完前一阶段解锁新奖励」，`preGroup` 指向前一组
 /// （内容包实测仅 sandbox_1（9 组）/sandbox_2（4 组）使用；活动商店 32 家全部没有 preGroup）。
-fn group_unlocked(
-    entry: &Map<String, Value>,
-    shop: &Value,
-    group_id: &str,
-    now: i64,
-) -> bool {
+fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now: i64) -> bool {
     let Some(groups) = shop.get("shopGroup").and_then(Value::as_object) else {
         return false;
     };
@@ -660,6 +737,13 @@ fn group_unlocked(
         if start > 0 && now < start {
             return false;
         }
+    }
+    if group
+        .get("endTime")
+        .and_then(Value::as_i64)
+        .is_some_and(|end| end > 0 && now > end)
+    {
+        return false;
     }
     let Some(pre) = group
         .get("preGroup")
@@ -686,19 +770,24 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
             .get("progressGoodId")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let is_progress =
-            good.get("goodType").and_then(Value::as_str) == Some("PROGRESS") && !progress_id.is_empty();
+        let is_progress = good.get("goodType").and_then(Value::as_str) == Some("PROGRESS")
+            && !progress_id.is_empty();
         if is_progress {
-            let total = tiers
+            let last_order = tiers
                 .and_then(|map| map.get(progress_id))
                 .and_then(Value::as_array)
-                .map(Vec::len)
+                .and_then(|tiers| {
+                    tiers
+                        .iter()
+                        .filter_map(|tier| tier.get("order").and_then(Value::as_i64))
+                        .max()
+                })
                 .unwrap_or(0);
-            if total == 0 {
+            if last_order <= 0 {
                 return false;
             }
             let (order, extra) = progress_state(entry, progress_id);
-            if order < total as i64 || extra <= 0 {
+            if order != last_order || extra != 1 {
                 return false;
             }
         } else {
@@ -769,18 +858,118 @@ fn store_progress(entry: &mut Map<String, Value>, progress_id: &str, order: i64,
     );
 }
 
-/// ItemBundle 归一（id/type/count 缺省回落商品 id/MATERIAL/1）。
-fn item_bundle(item: &Value, fallback_id: &str) -> RewardBundle {
+/// 商品数值缺失或为负属于配置错误，不能降为免费商品。
+fn configured_price(value: &Value) -> Result<i64, RuleError> {
+    value
+        .get("price")
+        .and_then(Value::as_i64)
+        .filter(|price| *price >= 0)
+        .ok_or_else(|| RuleError::internal("模板商店价格缺失或无效"))
+}
+
+fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
     let id = item
         .get("id")
         .and_then(Value::as_str)
-        .unwrap_or(fallback_id)
-        .to_string();
-    let item_type = item
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RuleError::internal("模板商店物品 id 缺失"))?;
+    let ty = item
         .get("type")
         .and_then(Value::as_str)
-        .unwrap_or("MATERIAL")
-        .to_string();
-    let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
-    RewardBundle::new(id, count, item_type)
+        .filter(|ty| !ty.is_empty())
+        .ok_or_else(|| RuleError::internal("模板商店物品类型缺失"))?;
+    let count = item
+        .get("count")
+        .and_then(Value::as_i64)
+        .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
+        .ok_or_else(|| RuleError::internal("模板商店物品数量缺失或无效"))?;
+    Ok(RewardBundle::new(id, count, ty))
+}
+
+fn grant_template_rewards(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    rewards: &[RewardBundle],
+) -> Result<Vec<Value>, RuleError> {
+    let mut items = Vec::new();
+    for reward in rewards {
+        if reward.item_type == "CHAR" {
+            let package =
+                package.ok_or_else(|| RuleError::internal("模板商店干员奖励需要内容包"))?;
+            if reward.count > 8
+                || package
+                    .record("character_table", "Characters", &reward.id)
+                    .is_none()
+            {
+                return Err(RuleError::internal("模板商店干员奖励无效"));
+            }
+            for _ in 0..reward.count {
+                let received =
+                    crate::char_grant::grant_char(state, package, now, &reward.id, "NORMAL")?;
+                let item_get: Vec<Value> = received
+                    .items
+                    .iter()
+                    .map(|item| json!({"id":item.id,"type":item.ty,"count":item.count}))
+                    .collect();
+                let potent = received
+                    .potent
+                    .map(|potent| json!({"delta":potent.delta,"now":potent.now}));
+                items.push(json!({
+                    "id":reward.id,"type":reward.item_type,"count":1,
+                    "charGet":{
+                        "charInstId":received.char_inst_id,"charId":received.char_id,
+                        "isNew":received.is_new,"itemGet":item_get,"potent":potent,
+                    },
+                }));
+            }
+        } else if reward.item_type == "NAME_CARD_SKIN" {
+            let skins = package
+                .and_then(|package| {
+                    package.root_record(
+                        crate::business_card::DISPLAY_META_TABLE,
+                        crate::business_card::DISPLAY_META_CLASS,
+                    )
+                })
+                .and_then(|root| root.table("NameCardV2Data"))
+                .and_then(|data| data.list("SkinData"));
+            if reward.count != 1
+                || !skins.is_some_and(|skins| {
+                    (0..skins.len()).any(|index| {
+                        skins.table(index).is_some_and(|entry| {
+                            entry.str("Key") == Some(reward.id.as_str())
+                                && entry.table("Value").is_some()
+                        })
+                    })
+                })
+            {
+                return Err(RuleError::internal("模板商店名片皮肤定义无效"));
+            }
+            // 原生拥有判定使用 unlock；progress 是可空的解锁任务进度，保留已有记录。
+            state.set_value(
+                &["nameCardStyle", "skin", "state", &reward.id, "unlock"],
+                json!(true),
+            )?;
+            if !state.contains(&["nameCardStyle", "skin", "state", &reward.id, "progress"]) {
+                state.set_value(
+                    &["nameCardStyle", "skin", "state", &reward.id, "progress"],
+                    Value::Null,
+                )?;
+            }
+            items.push(json!({"id":reward.id,"type":reward.item_type,"count":1}));
+        } else {
+            let granted = crate::shop_items::grant_rewards(
+                state,
+                package,
+                now,
+                std::slice::from_ref(reward),
+            )?;
+            items.extend(
+                granted
+                    .into_iter()
+                    .map(|item| json!({"id":item.id,"type":item.ty,"count":item.count})),
+            );
+        }
+    }
+    Ok(items)
 }

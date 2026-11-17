@@ -1356,6 +1356,62 @@
       "request": "CharBuildIncIntimacyRequest",
       "response": "CharBuildIncIntimacyResponse",
       "evidence": "PC 2.7.91 metadata 确认 Torappu.CharBuildIncIntimacyRequest/Response；2.7.71 Assembly-CSharp/Torappu/CharBuildIncIntimacyRequest.cs 唯一字段 charInstId:int，响应继承 PlayerDeltaResponse 且无自有字段。服务码 CHAR_BUILD_INC_INTIMACY 与路径 gainIntimacy 的命名不同，需显式覆盖。"
+    },
+    {
+      "path": "/templateShop/getGoodList",
+      "request": "TemplateGetGoodListRequest",
+      "response": "TemplateGetGoodListResponse",
+      "request_fields": [
+        {
+          "name": "shopId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "data",
+          "ty": "TemplateShopData"
+        },
+        {
+          "name": "nextSyncTime",
+          "ty": "long"
+        }
+      ],
+      "evidence": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751085–751107：Torappu.UI.TemplateShop.TemplateGetGoodListRequest 仅 shopId:string；TemplateGetGoodListResponse 无基类，仅 data:TemplateShopData、nextSyncTime:long。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中。历史官服 reference/tmp/templateShop/getGoodList/1020.json:561–562 含 nextSyncTime 与 playerDataDelta；原生 DTO 仍按 plain/无基类记录，端点另保留抓包证实的 delta 信封，不能虚构 PlayerDeltaResponse 继承。"
+    },
+    {
+      "path": "/templateShop/buyGood",
+      "request": "TemplateBuyGoodRequest",
+      "response": "TemplateBuyGoodResponse",
+      "request_fields": [
+        {
+          "name": "shopId",
+          "ty": "string"
+        },
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "itemList",
+          "ty": "List<RewardItemModel>"
+        }
+      ],
+      "evidence": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751109–751133：Torappu.UI.TemplateShop.TemplateBuyGoodRequest 声明 shopId:string、goodId:string、count:int；TemplateBuyGoodResponse 继承 PlayerDeltaResponse，仅自有 itemList:List<RewardItemModel>，没有 result。PlayerDeltaResponse 在同文件:124571–124577 声明 playerDataDelta:PlayerDataDelta 与 pushMessage:List<PlayerPushMessage>。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中，显式补全字段。"
     }
   ]
 }

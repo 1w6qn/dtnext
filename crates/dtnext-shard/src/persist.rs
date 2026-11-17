@@ -1163,9 +1163,9 @@ pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
 pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
 /// /recalRune/gainSeasonReward（赛季奖励；payload {seasonId,senior,items}）。
 pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
-/// 模块 #23：/templateShop/getGoodList（读端点补足商店币时记一条）。
+/// 历史 /templateShop/getGoodList 补币日志；当前读请求不再记录，保留旧 WAL 恢复。
 pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
-/// 模块 #23：/templateShop/buyGood。
+/// /templateShop/buyGood；新记录使用 shopVersion:2 结果收据，无版本记录沿用旧重放。
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
 /// 模块 #24：/pay/confirmOrder（发货成功时记；payload {orderId,goodId,storeId,amount,productName}）。
 pub const OP_PAY_CONFIRM: u16 = 191;

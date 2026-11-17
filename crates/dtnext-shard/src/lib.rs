@@ -1916,7 +1916,7 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
-    /// 模块 #23：/templateShop/getGoodList（补币时 WAL op=189；只读不记）。
+    /// /templateShop/getGoodList（只读；op189 仅供历史 WAL）。
     TemplateShopGetGoodList {
         uid: String,
         now: i64,
@@ -1929,7 +1929,7 @@ pub enum ShardRequest {
         now: i64,
         shop_id: String,
         good_id: String,
-        count: Option<i64>,
+        count: i64,
         reply: oneshot::Sender<ShardResult>,
     },
 
@@ -9462,36 +9462,19 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         ))
     }
 
-    /// 模块 #23：/templateShop/getGoodList（补币时 WAL op=189；只读不记）。
+    /// 模板商店列表只读；op189 只保留给历史补币日志恢复。
     fn template_shop_get_good_list(&mut self, uid: &str, now: i64, shop_id: &str) -> ShardResult {
-        let tables = self.template_shop.clone();
-        let (outcome, part) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome = match tables.as_deref() {
-                Some(tables) => tables.get_good_list(&mut player.player, shop_id),
-                None => dtnext_rules::TemplateShopTables::default()
-                    .get_good_list(&mut player.player, shop_id),
-            }
+        let tables = self
+            .template_shop
+            .as_deref()
+            .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
+        let outcome = tables
+            .get_good_list(shop_id, now)
             .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
-        };
-        if outcome.changed {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "shopId": shop_id,
-                "coin": outcome.coin,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_TEMPLATE_SHOP_GET, &payload);
-        }
-        tracing::info!(
-            shop_id,
-            changed = outcome.changed,
-            coin = outcome.coin,
-            "templateShop getGoodList"
-        );
         let data = serde_json::to_vec(&outcome.data)
             .map_err(|err| ShardError::internal(err.to_string()))?;
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let part = player.take_delta_part();
         Self::tower_bytes(response::template_shop_get_good_list_body(
             &data,
             outcome.next_sync_time,
@@ -9499,82 +9482,74 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         ))
     }
 
-    /// 模块 #23：/templateShop/buyGood（WAL op=190；只在成功购买时记）。
+    /// op190 记录已结算结果；规则、响应和 WAL 全部成功才发布准备态。
     fn template_shop_buy_good(
         &mut self,
         uid: &str,
         now: i64,
         shop_id: &str,
         good_id: &str,
-        count: Option<i64>,
+        count: i64,
     ) -> ShardResult {
-        let tables = self.template_shop.clone();
+        let tables = self
+            .template_shop
+            .clone()
+            .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
         let package = self.package.clone();
-        let (outcome, part) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome = match tables.as_deref() {
-                Some(tables) => tables.buy_good(
-                    &mut player.player,
-                    package.as_deref(),
-                    now,
-                    shop_id,
-                    good_id,
-                    count,
-                ),
-                None => dtnext_rules::TemplateShopTables::default().buy_good(
-                    &mut player.player,
-                    package.as_deref(),
-                    now,
-                    shop_id,
-                    good_id,
-                    count,
-                ),
-            }
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let outcome = tables
+            .buy_good(
+                &mut staged.player,
+                package.as_deref(),
+                now,
+                shop_id,
+                good_id,
+                count,
+            )
             .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
-        };
         if !outcome.applied {
-            let mut bytes: Vec<u8> = Vec::new();
-            bytes.extend_from_slice(b"{\"result\":1,\"itemList\":[],\"playerDataDelta\":{");
-            bytes.extend_from_slice(part.as_bytes());
-            bytes.extend_from_slice(b"}}");
-            tracing::info!(shop_id, good_id, "templateShop buyGood rejected");
-            return Ok(ShardReply {
-                bytes: Bytes::from(bytes),
-                gzip: false,
-            });
+            // 原生 TemplateBuyGoodResponse 没有 result；不能用 result:1 伪装一次成功购买。
+            return Err(ShardError::from(RuleError::bad_request(
+                "模板商店商品不可购买、已售罄或余额不足",
+            )));
         }
-        let progress = outcome.progress.as_ref().map(|(id, order, extra)| {
-            serde_json::json!([id, order, extra])
-        });
-        let items_json: Vec<serde_json::Value> = outcome
-            .items
-            .iter()
-            .map(|item| {
-                serde_json::json!({ "id": item.id, "count": item.count, "type": item.item_type })
-            })
-            .collect();
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "shopId": shop_id,
-            "goodId": good_id,
-            "count": count.unwrap_or(1),
-            "price": outcome.price,
-            "progress": progress,
-            "items": &items_json,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_TEMPLATE_SHOP_BUY, &payload);
+        let items = serde_json::to_vec(&outcome.items)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let part = staged.take_delta_part();
+        let reply = Self::tower_bytes(response::template_shop_buy_good_body(
+            &items,
+            part.as_bytes(),
+        ))?;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("template shop player was prepared");
+        let mut receipt =
+            shop_wal::receipt(&mut player.player, &mut staged.player).map_err(anyhow_to_shard)?;
+        receipt["request"] = serde_json::json!({"shopId":shop_id,"goodId":good_id,"count":count,"price":outcome.price});
+        let bytes =
+            serde_json::to_vec(&receipt).map_err(|err| ShardError::internal(err.to_string()))?;
+        if let Some(store) = self.store.as_mut() {
+            store
+                .append_checked(now, uid, OP_TEMPLATE_SHOP_BUY, &bytes)
+                .map_err(anyhow_to_shard)?;
+        }
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("template shop player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
         tracing::info!(
             shop_id,
             good_id,
-            count = count.unwrap_or(1),
+            count,
             price = outcome.price,
             "templateShop buyGood"
         );
-        let items = serde_json::to_vec(&items_json)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        Self::tower_bytes(response::template_shop_buy_good_body(&items, part.as_bytes()))
+        Ok(reply)
     }
 
     /// 读支付订单行（"pay:orders"）：缺行 = 空；无状态库 = 空（端点降级为不接单）。
@@ -13778,7 +13753,7 @@ fn apply_record(
         return;
     }
     if (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&record.op)
-        || matches!(record.op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP) {
+        || matches!(record.op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP | OP_TEMPLATE_SHOP_BUY) {
         if let Some(payload) = record_payload(record).filter(|payload| payload.get("shopVersion").is_some()) {
             if let Err(error) = shop_wal::replay(state, &payload) {
                 tracing::error!(seq=record.seq, %error, "shop receipt replay failed; state unchanged");
