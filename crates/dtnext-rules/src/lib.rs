@@ -61,6 +61,7 @@ pub mod resource_points;
 pub mod rune;
 pub mod room;
 pub mod room_speed;
+pub mod save_repair;
 pub mod settings;
 pub mod limited_shop;
 pub mod shop;
