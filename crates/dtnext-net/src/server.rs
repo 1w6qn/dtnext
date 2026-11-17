@@ -3567,6 +3567,7 @@ async fn handle(
                 now,
                 group_id: req.group_id,
                 goods: req.goods,
+                cost_type: req.cost_type,
                 reply,
             })
             .await;
@@ -3683,6 +3684,7 @@ async fn handle(
                 good_id: req.good_id,
                 skin_id: req.skin_id,
                 item_id: req.item_id,
+                inst_id: req.inst_id,
                 reply,
             })
             .await;

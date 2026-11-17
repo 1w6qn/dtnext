@@ -293,6 +293,7 @@ impl ShopTables {
             }
             ShopListKind::Skin => {
                 let mut out = self.skin.clone();
+                retain_open_goods(&mut out, now);
                 filter_skin_goods(&mut out, package);
                 set_field(&mut out, "gachaGoodList", json!([]));
                 out
@@ -307,12 +308,15 @@ impl ShopTables {
                 let mut out = self.furni.clone();
                 ensure_array(&mut out, "goods");
                 ensure_array(&mut out, "groups");
+                if let Some(goods) = out.get_mut("goods").and_then(Value::as_array_mut) { goods.retain(|good| good_window_open(good,now)); }
+                if let Some(groups) = out.get_mut("groups").and_then(Value::as_array_mut) { groups.retain(|group| good_window_open(group,now)); }
                 add_furni_image_lists(&mut out);
                 out
             }
             ShopListKind::Social => self.social_list(package, state, now),
             ShopListKind::VoucherSkin => {
                 let mut out = self.skin.clone();
+                retain_open_goods(&mut out, now);
                 filter_voucher_skin_goods(&mut out, package);
                 json!({ "goodList": out.get("goodList").cloned().unwrap_or_else(|| json!([])) })
             }
@@ -565,7 +569,9 @@ pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
     let start = good
         .get("goodStartTime")
         .and_then(value_i64)
-        .or_else(|| good.get("startTime").and_then(value_i64));
+        .or_else(|| good.get("startTime").and_then(value_i64))
+        .or_else(|| good.get("startDateTime").and_then(value_i64))
+        .or_else(|| good.get("saleBegin").and_then(value_i64));
     if let Some(start) = start {
         if start > 0 && now < start {
             return false;
@@ -574,7 +580,10 @@ pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
     let end = good
         .get("goodEndTime")
         .and_then(value_i64)
-        .or_else(|| good.get("endTime").and_then(value_i64));
+        .or_else(|| good.get("endTime").and_then(value_i64))
+        .or_else(|| good.get("endDateTime").and_then(value_i64))
+        .or_else(|| good.get("saleEnd").and_then(value_i64))
+        .or_else(|| good.get("end").and_then(value_i64));
     if let Some(end) = end {
         if end > 0 && now > end {
             return false;
@@ -740,7 +749,8 @@ pub fn refresh_ls_shop(
     let cur_group = state
         .get_str(&["shop", "LS", "curGroupId"])
         .unwrap_or_default();
-    if cur_shop == shop_id && cur_group == group_id {
+    // curGroupId 是本期已解锁组；同一期升级分组不能清空消费与购买记录。
+    if cur_shop == shop_id && !cur_group.is_empty() {
         return Ok(false);
     }
     state.set_value(&["shop", "LS", "curShopId"], json!(shop_id))?;
