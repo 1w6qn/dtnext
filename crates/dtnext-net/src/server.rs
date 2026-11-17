@@ -198,6 +198,9 @@ async fn handle(
         Handler::UserGuestLogin => Ok(json_ok(user_guest_login_body(&state, clock.server_time_seconds()))),
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
+            if social_drain(&state, &uid, ts).await.is_err() {
+                tracing::warn!(uid, "social outbox delivery deferred");
+            }
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
                 uid: uid_for_shard,
@@ -210,6 +213,9 @@ async fn handle(
         }
         Handler::SyncStatus => {
             let ts = clock.server_time_seconds();
+            if social_drain(&state, &uid, ts).await.is_err() {
+                tracing::warn!(uid, "social outbox delivery deferred");
+            }
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
                 uid: uid_for_shard,
@@ -221,6 +227,9 @@ async fn handle(
         }
         Handler::SyncPushMessage => {
             let ts = clock.server_time_seconds();
+            if social_drain(&state, &uid, ts).await.is_err() {
+                tracing::warn!(uid, "social outbox delivery deferred");
+            }
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
                 uid: uid_for_shard,
@@ -500,19 +509,12 @@ async fn handle(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let op = ClueOp::Send {
-                clue_id: req.clue_id.or(req.id).unwrap_or_default(),
-                friend_id: req.friend_id.unwrap_or_default(),
-            };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+            let target=req.friend_id.unwrap_or_default();
+            if target==uid || !state.social().read(|s|s.has_friend(&uid,&target)){return Ok(social_bad_request("只能赠送给真实好友"));}
+            if let Err(r)=social_profiles_checked(&state,std::slice::from_ref(&target)).await{return Ok(r)}
+            let value=match social_command(&state,&uid,now,"gift",serde_json::json!({"target":target,"clueId":req.clue_id.or(req.id).unwrap_or_default(),"manual":true}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
+            if social_drain(&state,&uid,now).await.is_err(){tracing::warn!(uid,"clue committed to durable outbox; delivery deferred");}
+            Ok(json_status(StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),dtnext_contract::response::send_clue_body(&social_command_delta(&value))))
         }
         Handler::SendClueAuto => {
             let Some(_req) =
@@ -521,15 +523,11 @@ async fn handle(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op: ClueOp::SendAuto,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+            let Some(target)=social_friend_ids(&state,&uid).into_iter().filter(|s|s!=&uid).min() else{return Ok(social_bad_request("没有可接收线索的好友"))};
+            if let Err(r)=social_profiles_checked(&state,std::slice::from_ref(&target)).await{return Ok(r)}
+            let value=match social_command(&state,&uid,now,"gift",serde_json::json!({"target":target,"manual":false}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
+            if social_drain(&state,&uid,now).await.is_err(){tracing::warn!(uid,"automatic clue delivery deferred");}
+            Ok(json_status(StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),dtnext_contract::response::send_clue_auto_body(&social_command_delta(&value))))
         }
         Handler::ReceiveClueToStock => {
             let Some(req) = dtnext_contract::request::BuildingMeetingClueReceiveClueToStockRequest::parse(&body).ok()
@@ -1198,7 +1196,8 @@ async fn handle(
             ))
         }
         Handler::VisitBuilding => {
-            let Some(req) = dtnext_contract::request::BuildingVisitBuildingRequest::parse(&body).ok()
+            let Some(req) =
+                dtnext_contract::request::BuildingVisitBuildingRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -1217,16 +1216,11 @@ async fn handle(
                 ));
             }
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let friend_id = req.friend_id.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VisitBuilding {
-                uid: uid_for_shard,
-                now,
-                friend_id,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+            let profiles=match social_profiles_checked(&state,std::slice::from_ref(&req.friend_id)).await{Ok(v)=>v,Err(r)=>return Ok(r)};
+            let share=profiles.first().and_then(|b|serde_json::from_slice::<serde_json::Value>(b).ok()).and_then(|v|v.get("infoShare").and_then(serde_json::Value::as_i64)).unwrap_or(0);
+            let value=match social_command(&state,&uid,now,"visit",serde_json::json!({"target":req.friend_id,"share":share}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
+            if social_drain(&state,&uid,now).await.is_err(){tracing::warn!(uid,"visit receipt delivery deferred");}
+            Ok(json_status(StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),dtnext_contract::response::visit_building_body(&social_command_delta(&value))))
         }
         Handler::GetFriendList => {
             let Some(req) =
@@ -6155,12 +6149,104 @@ async fn social_profiles(state: &ServerState, uids: &[String]) -> Option<Vec<Vec
     for uid in uids {
         let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
             uid: uid.clone(),
+            require_existing: false,
             reply,
         })
         .await?;
         profiles.push(out.ok()?.bytes.to_vec());
     }
     Some(profiles)
+}
+
+async fn social_profiles_checked(
+    state: &ServerState,
+    uids: &[String],
+) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+    let mut profiles = Vec::with_capacity(uids.len());
+    for uid in uids {
+        let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
+            uid: uid.clone(),
+            require_existing: true,
+            reply,
+        })
+        .await
+        .ok_or_else(service_unavailable)?;
+        match out {
+            Ok(reply) => profiles.push(reply.bytes.to_vec()),
+            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
+        }
+    }
+    Ok(profiles)
+}
+
+async fn social_read(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+    let out = send_to_shard(state, uid, |reply| ShardRequest::SocialRead {
+        uid: uid.to_string(),
+        now,
+        reply,
+    })
+    .await
+    .ok_or_else(service_unavailable)?;
+    match out {
+        Ok(reply) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
+        Err(err) => Err(shard_reply(Some(Err(err)), 200)),
+    }
+}
+async fn social_command(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+    action: &str,
+    args: serde_json::Value,
+    take_delta: bool,
+) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+    let out = send_to_shard(state, uid, |reply| ShardRequest::SocialCommand {
+        uid: uid.to_string(),
+        now,
+        action: action.to_string(),
+        args,
+        take_delta,
+        reply,
+    })
+    .await
+    .ok_or_else(service_unavailable)?;
+    match out {
+        Ok(reply) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
+        Err(err) => Err(shard_reply(Some(Err(err)), 200)),
+    }
+}
+async fn social_drain(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+) -> Result<(), Response<Full<Bytes>>> {
+    let source = social_read(state, uid, now).await?;
+    if let Some(events) = source.get("outbox").and_then(serde_json::Value::as_object) {
+        for (id, event) in events.iter().take(32) {
+            let target = event
+                .get("target")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(service_unavailable)?;
+            social_command(state, target, now, "receive", event.clone(), false).await?;
+            social_command(state, uid, now, "ack", serde_json::json!({"id":id}), false).await?;
+        }
+    }
+    Ok(())
+}
+fn social_command_delta(value: &serde_json::Value) -> Vec<u8> {
+    let delta = value
+        .get("delta")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"modified":{},"deleted":{}}));
+    let bytes = serde_json::to_vec(&delta).unwrap_or_else(|_| b"{}".to_vec());
+    bytes
+        .get(1..bytes.len().saturating_sub(1))
+        .unwrap_or(b"")
+        .to_vec()
 }
 
 /// 把一堆已经是合法 JSON 的片段按原样拼成数组（好友名片）。

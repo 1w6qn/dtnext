@@ -649,9 +649,23 @@ pub enum ShardRequest {
         target_skill: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 社交：读一个账号的好友名片（只读；玩家不在内存时用种子存档拼）。
+    SocialRead {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    SocialCommand {
+        uid: String,
+        now: i64,
+        action: String,
+        args: serde_json::Value,
+        take_delta: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 社交：读一个账号的好友名片；checked 路径只接受真实已有账号。
     SocialProfile {
         uid: String,
+        require_existing: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 社交：写 pushFlags 的某个键（好友申请红点；WAL op=44）。
@@ -3223,8 +3237,16 @@ fn run_shard(
                 let out = worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
                 let _ = reply.send(out);
             }
-            ShardRequest::SocialProfile { uid, reply } => {
-                let out = worker.social_profile(&uid);
+            ShardRequest::SocialRead { uid, now, reply } => {
+                let out=worker.social_read(&uid,now);
+                let _=reply.send(out);
+            }
+            ShardRequest::SocialCommand { uid, now, action, args, take_delta, reply } => {
+                let out=worker.social_command(&uid,now,&action,&args,take_delta);
+                let _=reply.send(out);
+            }
+            ShardRequest::SocialProfile { uid, require_existing, reply } => {
+                let out = worker.social_profile(&uid, require_existing);
                 let _ = reply.send(out);
             }
             ShardRequest::SetPushFlag {
@@ -5239,6 +5261,136 @@ impl ShardWorker {
         }
     }
 
+    fn prepare_social_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if self.package.is_none() {
+            return Ok(());
+        }
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let day = dtnext_rules::social_credit::day_index(now);
+        if player
+            .player
+            .get_i64(&["dnExt", "socialCredit", "day"])
+            .is_some_and(|saved| saved >= day)
+        {
+            return Ok(());
+        }
+        self.social_command(uid, now, "refresh", &serde_json::Value::Null, false)?;
+        Ok(())
+    }
+
+    fn social_command(
+        &mut self,
+        uid: &str,
+        now: i64,
+        action: &str,
+        args: &serde_json::Value,
+        take_delta: bool,
+    ) -> ShardResult {
+        let package = self
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
+        if action == "receive" && !self.players.contains_key(uid) {
+            self.social_profile(uid, true)?;
+        }
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let no_change = match action {
+            "flag" => args
+                .get("hasRequest")
+                .and_then(serde_json::Value::as_bool)
+                .is_some_and(|flag| {
+                    player
+                        .player
+                        .get_i64(&["pushFlags", "hasFriendRequest"])
+                        .unwrap_or(0)
+                        == i64::from(flag)
+                }),
+            "receive" => args
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|id| {
+                    player
+                        .player
+                        .get(&["dnExt", "socialReceipts", id])
+                        .is_some()
+                }),
+            "ack" => args
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|id| player.player.get(&["dnExt", "socialOutbox", id]).is_none()),
+            _ => false,
+        };
+        if no_change && !take_delta {
+            return Ok(ShardReply {
+                bytes: Bytes::from_static(
+                    b"{\"data\":null,\"delta\":{\"modified\":{},\"deleted\":{}}}",
+                ),
+                gzip: false,
+            });
+        }
+        let mut prepared = player.player.fork();
+        let data = dtnext_rules::social_events::apply(
+            &mut prepared, &package, uid, now, action, args,
+        ).map_err(ShardError::from)?;
+        let mut parts = serde_json::Map::new();
+        for key in prepared
+            .persist_dirty_partitions()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+        {
+            if let Some(value) = prepared.get(&[&key]) {
+                if Some(&value) != player.player.get(&[&key]).as_ref() {
+                    parts.insert(key, value);
+                }
+            }
+        }
+        if !parts.is_empty() {
+            let payload = serde_json::to_vec(&serde_json::json!({"version":1,"partitions":parts}))
+                .map_err(|e| ShardError::internal(e.to_string()))?;
+            let store = self
+                .store
+                .as_mut()
+                .ok_or_else(|| ShardError::unavailable("社交写入需要可用的持久化日志"))?;
+            store
+                .append_checked(now, uid, persist::OP_SOCIAL_COMMIT, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared player");
+            player.player = prepared;
+            player.cache = None;
+            player.building_cache = None;
+        }
+        let delta = if take_delta {
+            self.players
+                .get_mut(uid)
+                .expect("prepared player")
+                .take_delta_part()
+        } else {
+            String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+        };
+        let delta: serde_json::Value = serde_json::from_str(&format!("{{{delta}}}"))
+            .or_else(|_| serde_json::from_str(&delta))
+            .map_err(|e| ShardError::internal(e.to_string()))?;
+        let bytes = serde_json::to_vec(&serde_json::json!({"data":data,"delta":delta}))
+            .map_err(|e| ShardError::internal(e.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    fn social_read(&mut self, uid: &str, _now: i64) -> ShardResult {
+        if !self.players.contains_key(uid) {
+            self.social_profile(uid, true)?;
+        }
+        let player = self.players.get_mut(uid).expect("existing player");
+        let outbox = dtnext_rules::ext::ext_get(&mut player.player, &["socialOutbox"])
+            .unwrap_or_else(|| serde_json::json!({}));
+        let bytes = serde_json::to_vec(&serde_json::json!({"outbox":outbox}))
+            .map_err(|e| ShardError::internal(e.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+    }
+
     /// 记下本场战斗的勋章结算结果（WAL op=210）：新达成 id + 累计计数增量 + 冻结的目标进度。
     /// 勋章与计数器已在战斗结算里写进存档，这条记录只为崩溃恢复补写 fts、计数器与 val。
     fn log_battle_medals(
@@ -5545,6 +5697,7 @@ impl ShardWorker {
 
     /// 模块 #2：/building/buildRoom（先写 WAL，再扣成本建房间，响应带 delta）。
     fn build_room(&mut self, uid: &str, now: i64, room_slot_id: &str, room_id: &str) -> ShardResult {
+        self.prepare_social_period(uid, now)?;
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
@@ -5568,6 +5721,7 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
+        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "roomSlotId": room_slot_id,
@@ -5584,6 +5738,7 @@ impl ShardWorker {
 
     /// 模块 #2：/building/completeUpgradeRoom（先写 WAL，再完成结算，响应 202 + delta）。
     fn complete_upgrade_room(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &[]);
         let package = self.package.clone();
@@ -5595,6 +5750,7 @@ impl ShardWorker {
 
     /// 模块 #2：/building/degradeRoom（先写 WAL，再降级，响应带 delta）。
     fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
+        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "roomSlotId": room_slot_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
@@ -5923,6 +6079,7 @@ impl ShardWorker {
         room_slot_id: &str,
         solution: &serde_json::Value,
     ) -> ShardResult {
+        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "roomSlotId": room_slot_id, "solution": solution });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
@@ -6048,7 +6205,26 @@ impl ShardWorker {
     /// 玩家在内存时用实时状态；不在内存时用**种子存档**即时拼一份（不物化玩家，避免
     /// 好友列表/搜索每次请求都把陌生 uid 拉进分片内存）。已知限制：被 LRU 淘汰或重启后
     /// 尚未重新登录的玩家，其名片回退为种子基线（不含 WAL 增量）。
-    fn social_profile(&mut self, uid: &str) -> ShardResult {
+    fn social_profile(&mut self, uid: &str, require_existing: bool) -> ShardResult {
+        if require_existing && !self.players.contains_key(uid) {
+            // 详情查询不能把任意陌生 uid 伪装成种子账号。已有账号走正常恢复路径，
+            // 读出快照和 WAL 的最新状态；不记登录/同步操作，也不写业务 WAL。
+            let known = match self.store.as_ref() {
+                Some(store) => {
+                    store.pending.contains_key(uid)
+                        || store
+                            .db
+                            .load_player(uid)
+                            .map_err(anyhow_to_shard)?
+                            .is_some()
+                }
+                None => false,
+            };
+            if !known {
+                return Err(ShardError::from(RuleError::bad_request("玩家不存在")));
+            }
+            self.player_mut(uid).map_err(anyhow_to_shard)?;
+        }
         let mut profile = match self.players.get_mut(uid) {
             Some(player) => dtnext_rules::social_profile(&mut player.player, uid),
             None => {
@@ -13638,6 +13814,22 @@ fn apply_record(
         }
     }
     match record.op {
+        persist::OP_SOCIAL_COMMIT => {
+            let Some(payload) = record_payload(record) else { return; };
+            if payload.get("version").and_then(serde_json::Value::as_i64) != Some(1) {
+                tracing::error!(seq = record.seq, "unsupported social commit version");
+                return;
+            }
+            let Some(parts) = payload.get("partitions").and_then(serde_json::Value::as_object) else { return; };
+            let mut prepared = state.fork();
+            for (key, value) in parts {
+                if let Err(error) = prepared.set_value(&[key], value.clone()) {
+                    tracing::error!(seq = record.seq, op = record.op, %error, "replay social partition commit failed");
+                    return;
+                }
+            }
+            *state = prepared;
+        }
         OP_SYNC_DATA => {
             // pushFlags.status 与 lastOnlineTs 由下面的 refresh_missions 按同一「新会话」
             // 判定重算（与 live 路径同一函数），这里不再单独置位。

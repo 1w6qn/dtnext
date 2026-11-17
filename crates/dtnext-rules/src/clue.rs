@@ -14,8 +14,8 @@
 //! 与参考实现的已知差异：
 //! - 派系抽取用「均匀权重 + (uid, now, 库存) 派生的确定性伪随机」（参考实现按在岗干员技能加权、
 //!   用全局随机数）；WAL 重放凭 now 与库存复现同一张线索，delta 逐字一致。
-//! - 单账号没有真实好友投递：sendClue 把线索投进本玩家的 receiveStock（自环），线索身份字段
-//!   保持玩家自己；好友列表/访客/情报分享在 net 层返回真话空，不再拿好友名片伪造。
+//! - 历史 send_clue/send_clue_auto 保留自环语义供旧 WAL 重放；跨玩家发送使用独立的
+//!   prepare_clue_gift/accept_clue_gift，投递与跨玩家提交由外层协调。
 //! - getMeetingroomReward 按参考实现一次性发放 socialReward{daily+search} 并清零。
 
 use dtnext_data::Package;
@@ -867,6 +867,168 @@ pub fn send_clue_auto(
         .to_string();
     outcome = send_clue_inner(state, constants, &clue_id, &friend_id, now)?;
     Ok(outcome)
+}
+
+/// 可赠送的库存线索：必须尚未过期、未上板，且有可定位的真实 id。
+fn giftable_clue(clue: &Value, now: i64) -> bool {
+    clue
+        .get("id")
+        .and_then(Value::as_str)
+        .map(|id| !id.is_empty())
+        .unwrap_or(false)
+        && clue.get("inUse").and_then(Value::as_i64) == Some(0)
+        && clue
+            .get("ts")
+            .and_then(Value::as_i64)
+            .map(|ts| ts > now)
+            .unwrap_or(false)
+}
+
+/// 官方线索 uid 为整数，兼容既有存档中的字符串表示；不改写原字段。
+fn clue_uid(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|uid| !uid.is_empty())
+        .map(str::to_string)
+        .or_else(|| value.as_i64().map(|uid| uid.to_string()))
+}
+
+/// 校验跨玩家投递对象；不以库存数量或裸 clue id 推测接收上限／全局唯一性。
+fn validate_clue_gift(
+    constants: &ClueConstants,
+    gift: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !gift.is_object() || !giftable_clue(gift, now) {
+        return Err(RuleError::bad_request("线索不存在、已过期或正在使用"));
+    }
+    let faction = gift.get("type").and_then(Value::as_str);
+    if !constants
+        .factions
+        .iter()
+        .any(|known| Some(known.as_str()) == faction)
+    {
+        return Err(RuleError::bad_request("线索阵营无效"));
+    }
+    let valid_number = gift
+        .get("number")
+        .and_then(Value::as_i64)
+        .map(|number| (1..=i64::from(i32::MAX)).contains(&number))
+        .unwrap_or(false);
+    if !valid_number
+        || gift.get("uid").and_then(clue_uid).is_none()
+        || gift.get("name").and_then(Value::as_str).is_none()
+        || gift.get("nickNum").and_then(Value::as_str).is_none()
+    {
+        return Err(RuleError::bad_request("线索来源字段无效"));
+    }
+    let Some(chars) = gift.get("chars").and_then(Value::as_array) else {
+        return Err(RuleError::bad_request("线索干员字段无效"));
+    };
+    for character in chars {
+        let char_id = character.get("charId").and_then(Value::as_str);
+        let valid_numbers = ["level", "evolvePhase"].iter().all(|key| {
+            character
+                .get(key)
+                .and_then(Value::as_i64)
+                .map(|number| (0..=i64::from(i32::MAX)).contains(&number))
+                .unwrap_or(false)
+        });
+        if !char_id.map(|id| !id.is_empty()).unwrap_or(false) || !valid_numbers {
+            return Err(RuleError::bad_request("线索干员字段无效"));
+        }
+    }
+    Ok(())
+}
+
+/// 自动派发选择库存顺序中的第一张有效线索；不写状态、不补活过期／缺 ts 线索。
+pub fn first_giftable_clue_id(state: &mut PlayerState, now: i64) -> Option<String> {
+    let (_, room) = load_meeting(state)?;
+    room.get("ownStock")?
+        .as_array()?
+        .iter()
+        .find(|clue| giftable_clue(clue, now))?
+        .get("id")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// 从源玩家准备跨玩家礼物；目标存在性／好友关系由调用方校验。
+///
+/// 保留线索原有来源与 id，只重置赠送后的有效期。源扣除、奖金与手动任务推进
+/// 应在调用方的候选状态上执行；跨玩家 WAL 提交失败时由外层丢弃候选状态。
+/// 旧 `send_clue`／`send_clue_auto` 留给历史 OP_CLUE 重放，不复用其自环语义。
+pub fn prepare_clue_gift(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    package: Option<&Package>,
+    clue_id: &str,
+    friend_id: &str,
+    now: i64,
+    count_mission: bool,
+) -> Result<Value, RuleError> {
+    let source_uid = state
+        .get(&["status", "uid"])
+        .and_then(|value| clue_uid(&value))
+        .ok_or_else(|| RuleError::bad_request("线索赠送来源账号无效"))?;
+    if clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid {
+        return Err(RuleError::bad_request("线索赠送目标无效"));
+    }
+    let (slot_id, old) =
+        load_meeting(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+    let mut own = old
+        .get("ownStock")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
+    let index = find_clue(&own, clue_id)
+        .ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
+    validate_clue_gift(constants, &own[index], now)?;
+    let mut gift = own.remove(index);
+    gift["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
+    let mut room = old.clone();
+    room["ownStock"] = Value::Array(own);
+    commit_room(state, &slot_id, &old, &room)?;
+    add_social_point(state, constants.transfer_bonus)?;
+    if count_mission {
+        if let Some(package) = package {
+            crate::mission::on_send_clue(state, package)?;
+        }
+    }
+    refresh_clue_flag(state, &room)?;
+    Ok(gift)
+}
+
+/// 接收真实跨玩家礼物到线索盒；事件幂等由外层 WAL／投递事件 id 负责。
+///
+/// 不按裸 clue id 去重，不发源玩家奖金／任务进度，也不自动领取入 ownStock。
+/// InventoryLimit 仅有自有库存依据，不能据此限制待领取 receiveStock。
+pub fn accept_clue_gift(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    gift: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    validate_clue_gift(constants, gift, now)?;
+    let receiver_uid = state
+        .get(&["status", "uid"])
+        .and_then(|value| clue_uid(&value))
+        .ok_or_else(|| RuleError::bad_request("线索接收账号无效"))?;
+    if gift.get("uid").and_then(clue_uid).as_deref() == Some(receiver_uid.as_str()) {
+        return Err(RuleError::bad_request("不能接收自己的赠送线索"));
+    }
+    let (slot_id, old) =
+        load_meeting(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
+    let mut receive = match old.get("receiveStock") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(receive)) => receive.clone(),
+        Some(_) => return Err(RuleError::bad_request("线索接收库存无效")),
+    };
+    receive.push(gift.clone());
+    let mut room = old.clone();
+    room["receiveStock"] = Value::Array(receive);
+    commit_room(state, &slot_id, &old, &room)?;
+    refresh_clue_flag(state, &room)
 }
 
 /// 接收线索结果。
