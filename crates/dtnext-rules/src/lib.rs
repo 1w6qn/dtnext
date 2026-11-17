@@ -5,6 +5,7 @@
 
 pub mod blob_source;
 pub mod accrue;
+pub mod april_fool;
 pub mod battle;
 pub mod campaign;
 mod calendar;

@@ -16564,6 +16564,1160 @@
       "surface": "generic",
       "handler": "gallery-thumbnail",
       "auth": false
+    },
+    {
+      "service": "aprilFool/act3fun/battleStart",
+      "path": "/aprilFool/act3fun/battleStart",
+      "method": "POST",
+      "request": "Act3FunBattleStartRequst",
+      "response": "Act3FunBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act3-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "kind": "json",
+            "wire": "battleId"
+          },
+          {
+            "name": "is_ap_protect",
+            "kind": "bool",
+            "wire": "isApProtect"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "kind": "bool",
+            "wire": "notifyPowerScoreNotEnoughIfFailed"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "kind": "bool",
+            "wire": "inApProtectPeriod"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act3fun/Act3FunService.cs service constants; Torappu.Activity.Act3fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. Act3FunBattleStartRequst.stageId; BattleStartResponse : DefaultStartBattleResponse : CommonStartBattleResponse."
+    },
+    {
+      "service": "aprilFool/act3fun/battleFinish",
+      "path": "/aprilFool/act3fun/battleFinish",
+      "method": "POST",
+      "request": "Act3FunBattleFinishRequest",
+      "response": "Act3FunBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act3-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "item_return",
+            "kind": "json",
+            "wire": "itemReturn"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "kind": "json",
+            "wire": "unusualRewards"
+          },
+          {
+            "name": "override_rewards",
+            "kind": "json",
+            "wire": "overrideRewards"
+          },
+          {
+            "name": "additional_rewards",
+            "kind": "json",
+            "wire": "additionalRewards"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "kind": "json",
+            "wire": "diamondMaterialRewards"
+          },
+          {
+            "name": "furniture_rewards",
+            "kind": "json",
+            "wire": "furnitureRewards"
+          },
+          {
+            "name": "gold_scale",
+            "kind": "json",
+            "wire": "goldScale"
+          },
+          {
+            "name": "exp_scale",
+            "kind": "json",
+            "wire": "expScale"
+          },
+          {
+            "name": "first_rewards",
+            "kind": "json",
+            "wire": "firstRewards"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages"
+          },
+          {
+            "name": "pry_result",
+            "kind": "json",
+            "wire": "pryResult"
+          },
+          {
+            "name": "alert",
+            "kind": "json"
+          },
+          {
+            "name": "suggest_friend",
+            "kind": "bool",
+            "wire": "suggestFriend"
+          },
+          {
+            "name": "extra",
+            "kind": "json"
+          },
+          {
+            "name": "score",
+            "kind": "i64"
+          },
+          {
+            "name": "in_rank",
+            "kind": "bool",
+            "wire": "inRank"
+          },
+          {
+            "name": "score_item",
+            "kind": "json",
+            "wire": "scoreItem"
+          },
+          {
+            "name": "rank",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act3fun/Act3FunService.cs service constants; Torappu.Activity.Act3fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. CommonFinishBattleRequest.data and battleData (BattleDataInRequest: isCheat, completeTime, stats); the network requires battleData to be an object and forwards it unchanged, including stats. BattleFinishResponse : DefaultFinishBattleResponse : CommonFinishBattleResponse. "
+    },
+    {
+      "service": "aprilFool/act4fun/battleStart",
+      "path": "/aprilFool/act4fun/battleStart",
+      "method": "POST",
+      "request": "Act4FunBattleStartRequst",
+      "response": "Act4FunBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act4-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "kind": "json",
+            "wire": "battleId"
+          },
+          {
+            "name": "is_ap_protect",
+            "kind": "bool",
+            "wire": "isApProtect"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "kind": "bool",
+            "wire": "notifyPowerScoreNotEnoughIfFailed"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "kind": "bool",
+            "wire": "inApProtectPeriod"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act4fun/Act4FunService.cs service constants; Torappu.Activity.Act4fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. Act4FunBattleStartRequst.stageId; BattleStartResponse : DefaultStartBattleResponse : CommonStartBattleResponse."
+    },
+    {
+      "service": "aprilFool/act4fun/battleFinish",
+      "path": "/aprilFool/act4fun/battleFinish",
+      "method": "POST",
+      "request": "Act4FunBattleFinishRequest",
+      "response": "Act4FunBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act4-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "item_return",
+            "kind": "json",
+            "wire": "itemReturn"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "kind": "json",
+            "wire": "unusualRewards"
+          },
+          {
+            "name": "override_rewards",
+            "kind": "json",
+            "wire": "overrideRewards"
+          },
+          {
+            "name": "additional_rewards",
+            "kind": "json",
+            "wire": "additionalRewards"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "kind": "json",
+            "wire": "diamondMaterialRewards"
+          },
+          {
+            "name": "furniture_rewards",
+            "kind": "json",
+            "wire": "furnitureRewards"
+          },
+          {
+            "name": "gold_scale",
+            "kind": "json",
+            "wire": "goldScale"
+          },
+          {
+            "name": "exp_scale",
+            "kind": "json",
+            "wire": "expScale"
+          },
+          {
+            "name": "first_rewards",
+            "kind": "json",
+            "wire": "firstRewards"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages"
+          },
+          {
+            "name": "pry_result",
+            "kind": "json",
+            "wire": "pryResult"
+          },
+          {
+            "name": "alert",
+            "kind": "json"
+          },
+          {
+            "name": "suggest_friend",
+            "kind": "bool",
+            "wire": "suggestFriend"
+          },
+          {
+            "name": "extra",
+            "kind": "json"
+          },
+          {
+            "name": "live_id",
+            "kind": "json",
+            "wire": "liveId"
+          },
+          {
+            "name": "materials",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act4fun/Act4FunService.cs service constants; Torappu.Activity.Act4fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. CommonFinishBattleRequest.data and battleData (BattleDataInRequest: isCheat, completeTime, stats); the network requires battleData to be an object and forwards it unchanged, including stats. BattleFinishResponse : DefaultFinishBattleResponse : CommonFinishBattleResponse. "
+    },
+    {
+      "service": "aprilFool/act5fun/battleStart",
+      "path": "/aprilFool/act5fun/battleStart",
+      "method": "POST",
+      "request": "Act5FunBattleStartRequst",
+      "response": "Act5FunBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act5-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "kind": "json",
+            "wire": "battleId"
+          },
+          {
+            "name": "is_ap_protect",
+            "kind": "bool",
+            "wire": "isApProtect"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "kind": "bool",
+            "wire": "notifyPowerScoreNotEnoughIfFailed"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "kind": "bool",
+            "wire": "inApProtectPeriod"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act5fun/Act5FunService.cs service constants; Torappu.Activity.Act5fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. Act5FunBattleStartRequst.stageId; BattleStartResponse : DefaultStartBattleResponse : CommonStartBattleResponse."
+    },
+    {
+      "service": "aprilFool/act5fun/battleFinish",
+      "path": "/aprilFool/act5fun/battleFinish",
+      "method": "POST",
+      "request": "Act5FunBattleFinishRequest",
+      "response": "Act5FunBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act5-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "item_return",
+            "kind": "json",
+            "wire": "itemReturn"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "kind": "json",
+            "wire": "unusualRewards"
+          },
+          {
+            "name": "override_rewards",
+            "kind": "json",
+            "wire": "overrideRewards"
+          },
+          {
+            "name": "additional_rewards",
+            "kind": "json",
+            "wire": "additionalRewards"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "kind": "json",
+            "wire": "diamondMaterialRewards"
+          },
+          {
+            "name": "furniture_rewards",
+            "kind": "json",
+            "wire": "furnitureRewards"
+          },
+          {
+            "name": "gold_scale",
+            "kind": "json",
+            "wire": "goldScale"
+          },
+          {
+            "name": "exp_scale",
+            "kind": "json",
+            "wire": "expScale"
+          },
+          {
+            "name": "first_rewards",
+            "kind": "json",
+            "wire": "firstRewards"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages"
+          },
+          {
+            "name": "pry_result",
+            "kind": "json",
+            "wire": "pryResult"
+          },
+          {
+            "name": "alert",
+            "kind": "json"
+          },
+          {
+            "name": "suggest_friend",
+            "kind": "bool",
+            "wire": "suggestFriend"
+          },
+          {
+            "name": "extra",
+            "kind": "json"
+          },
+          {
+            "name": "score",
+            "kind": "i64"
+          },
+          {
+            "name": "is_high_score",
+            "kind": "bool",
+            "wire": "isHighScore"
+          },
+          {
+            "name": "npc_result",
+            "kind": "json",
+            "wire": "npcResult"
+          },
+          {
+            "name": "player_result",
+            "kind": "json",
+            "wire": "playerResult"
+          },
+          {
+            "name": "reward",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act5fun/Act5FunService.cs service constants; Torappu.Activity.Act5fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. CommonFinishBattleRequest.data and battleData (BattleDataInRequest: isCheat, completeTime, stats); the network requires battleData to be an object and forwards it unchanged, including stats. BattleFinishResponse : DefaultFinishBattleResponse : CommonFinishBattleResponse. "
+    },
+    {
+      "service": "aprilFool/act6fun/battleStart",
+      "path": "/aprilFool/act6fun/battleStart",
+      "method": "POST",
+      "request": "Act6FunBattleStartRequest",
+      "response": "Act6FunBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act6-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "kind": "json",
+            "wire": "battleId"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act6fun/Act6FunService.cs service constants; Torappu.Activity.Act6fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. Act6FunBattleStartRequest.stageId; Act6FunBattleStartResponse : CommonStartBattleResponse, with result/battleId only; no AP fields."
+    },
+    {
+      "service": "aprilFool/act6fun/battleFinish",
+      "path": "/aprilFool/act6fun/battleFinish",
+      "method": "POST",
+      "request": "Act6FunBattleFinishRequest",
+      "response": "Act6FunBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act6-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "item_return",
+            "kind": "json",
+            "wire": "itemReturn"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "kind": "json",
+            "wire": "unusualRewards"
+          },
+          {
+            "name": "override_rewards",
+            "kind": "json",
+            "wire": "overrideRewards"
+          },
+          {
+            "name": "additional_rewards",
+            "kind": "json",
+            "wire": "additionalRewards"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "kind": "json",
+            "wire": "diamondMaterialRewards"
+          },
+          {
+            "name": "furniture_rewards",
+            "kind": "json",
+            "wire": "furnitureRewards"
+          },
+          {
+            "name": "gold_scale",
+            "kind": "json",
+            "wire": "goldScale"
+          },
+          {
+            "name": "exp_scale",
+            "kind": "json",
+            "wire": "expScale"
+          },
+          {
+            "name": "first_rewards",
+            "kind": "json",
+            "wire": "firstRewards"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages"
+          },
+          {
+            "name": "pry_result",
+            "kind": "json",
+            "wire": "pryResult"
+          },
+          {
+            "name": "alert",
+            "kind": "json"
+          },
+          {
+            "name": "suggest_friend",
+            "kind": "bool",
+            "wire": "suggestFriend"
+          },
+          {
+            "name": "extra",
+            "kind": "json"
+          },
+          {
+            "name": "complete_state",
+            "kind": "i64",
+            "wire": "completeState"
+          },
+          {
+            "name": "pass_sec",
+            "kind": "i64",
+            "wire": "passSec"
+          },
+          {
+            "name": "new_record",
+            "kind": "bool",
+            "wire": "newRecord"
+          },
+          {
+            "name": "coin",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act6fun/Act6FunService.cs service constants; Torappu.Activity.Act6fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. CommonFinishBattleRequest.data and battleData (BattleDataInRequest: isCheat, completeTime, stats); the network requires battleData to be an object and forwards it unchanged, including stats. BattleFinishResponse : DefaultFinishBattleResponse : CommonFinishBattleResponse. "
+    },
+    {
+      "service": "aprilFool/act7fun/battleStart",
+      "path": "/aprilFool/act7fun/battleStart",
+      "method": "POST",
+      "request": "Act7FunBattleStartRequst",
+      "response": "Act7FunBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act7-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "kind": "json",
+            "wire": "battleId"
+          },
+          {
+            "name": "is_ap_protect",
+            "kind": "bool",
+            "wire": "isApProtect"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "kind": "bool",
+            "wire": "notifyPowerScoreNotEnoughIfFailed"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "kind": "bool",
+            "wire": "inApProtectPeriod"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act7fun/Act7FunService.cs service constants; Torappu.Activity.Act7fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. Act7FunBattleStartRequst.stageId; BattleStartResponse : DefaultStartBattleResponse : CommonStartBattleResponse."
+    },
+    {
+      "service": "aprilFool/act7fun/battleFinish",
+      "path": "/aprilFool/act7fun/battleFinish",
+      "method": "POST",
+      "request": "Act7FunBattleFinishRequest",
+      "response": "Act7FunBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act7-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "kind": "i64",
+            "wire": "apFailReturn"
+          },
+          {
+            "name": "item_return",
+            "kind": "json",
+            "wire": "itemReturn"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "kind": "json",
+            "wire": "unusualRewards"
+          },
+          {
+            "name": "override_rewards",
+            "kind": "json",
+            "wire": "overrideRewards"
+          },
+          {
+            "name": "additional_rewards",
+            "kind": "json",
+            "wire": "additionalRewards"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "kind": "json",
+            "wire": "diamondMaterialRewards"
+          },
+          {
+            "name": "furniture_rewards",
+            "kind": "json",
+            "wire": "furnitureRewards"
+          },
+          {
+            "name": "gold_scale",
+            "kind": "json",
+            "wire": "goldScale"
+          },
+          {
+            "name": "exp_scale",
+            "kind": "json",
+            "wire": "expScale"
+          },
+          {
+            "name": "first_rewards",
+            "kind": "json",
+            "wire": "firstRewards"
+          },
+          {
+            "name": "unlock_stages",
+            "kind": "json",
+            "wire": "unlockStages"
+          },
+          {
+            "name": "pry_result",
+            "kind": "json",
+            "wire": "pryResult"
+          },
+          {
+            "name": "alert",
+            "kind": "json"
+          },
+          {
+            "name": "suggest_friend",
+            "kind": "bool",
+            "wire": "suggestFriend"
+          },
+          {
+            "name": "extra",
+            "kind": "json"
+          },
+          {
+            "name": "complete_state",
+            "kind": "i64",
+            "wire": "completeState"
+          },
+          {
+            "name": "unlocked_stages",
+            "kind": "json",
+            "wire": "unlockedStages"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act7fun/Act7FunService.cs service constants; Torappu.Activity.Act7fun request/response classes. Dynamic module service codes are outside the global service-code/type-map manifests; internal/generic register these dynamic paths, while the declared C# names and fields remain the client contract. CommonFinishBattleRequest.data and battleData (BattleDataInRequest: isCheat, completeTime, stats); the network requires battleData to be an object and forwards it unchanged, including stats. BattleFinishResponse : DefaultFinishBattleResponse : CommonFinishBattleResponse. Act7FunBattleFinishResponse shadows rewards with List<RewardItemModel>; unlockedStages differs from inherited unlockStages."
+    },
+    {
+      "service": "aprilFool/act6fun/recvReward",
+      "path": "/aprilFool/act6fun/recvReward",
+      "method": "POST",
+      "request": "Act6FunReceiveRewardsRequest",
+      "response": "Act6FunReceiveRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "reward_id",
+            "wire": [
+              "rewardId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act6-recv-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Client 2.7.71 Assembly-CSharp/Torappu.Activity.Act6fun/Act6FunService.cs:17 RECEIVE_REWARD; Act6FunReceiveRewardsRequest.cs rewardId:string; Act6FunReceiveRewardsResponse.cs items:List<RewardItemModel>, base PlayerDeltaResponse. Dynamic module service codes are outside the global service-code/type-map manifests."
+    },
+    {
+      "service": "aprilFool/act4fun/liveSettle",
+      "path": "/aprilFool/act4fun/liveSettle",
+      "method": "POST",
+      "request": "Act4FunLiveSettleRequest",
+      "response": "Act4FunLiveSettleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "live_id",
+            "wire": [
+              "liveId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "process",
+            "wire": [
+              "process"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "april-fool-act4-live-settle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "ending",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Official Lua data/[uc]lua/Act4funLivePageDlg.lua:87-110,211 LIVE_SETTLE; Act4funLiveData.lua:574-583 GetLiveProcess returns an array of {instId, sc?}. The network requires process to be an array and preserves its entries for rule validation. Response ending is a nonempty EndingDict key; UISender supplies playerDataDelta. The internal request/response names describe this Lua-only contract, not nonexistent C# types."
+    },
+    {
+      "service": "aprilFool/act4fun/recvMission",
+      "path": "/aprilFool/act4fun/recvMission",
+      "method": "POST",
+      "request": "Act4FunReceiveMissionRequest",
+      "response": "Act4FunReceiveMissionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": []
+      },
+      "handler": "april-fool-act4-recv-mission",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Official Lua data/[uc]lua/ActFun4MainDlg.lua:420-425,467 RECV_MISSION sends {}; 375-378 consumes response.items through UIMiscHelper.ShowGainedItems. UISender supplies playerDataDelta. The internal request/response names describe this Lua-only contract, not nonexistent C# types."
     }
   ]
 }

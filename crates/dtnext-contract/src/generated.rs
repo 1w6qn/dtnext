@@ -70,6 +70,32 @@ pub enum Handler {
     AdminCheat,
     /// `admin-get-version`
     AdminGetVersion,
+    /// `april-fool-act3-battle-finish`
+    AprilFoolAct3BattleFinish,
+    /// `april-fool-act3-battle-start`
+    AprilFoolAct3BattleStart,
+    /// `april-fool-act4-battle-finish`
+    AprilFoolAct4BattleFinish,
+    /// `april-fool-act4-battle-start`
+    AprilFoolAct4BattleStart,
+    /// `april-fool-act4-live-settle`
+    AprilFoolAct4LiveSettle,
+    /// `april-fool-act4-recv-mission`
+    AprilFoolAct4RecvMission,
+    /// `april-fool-act5-battle-finish`
+    AprilFoolAct5BattleFinish,
+    /// `april-fool-act5-battle-start`
+    AprilFoolAct5BattleStart,
+    /// `april-fool-act6-battle-finish`
+    AprilFoolAct6BattleFinish,
+    /// `april-fool-act6-battle-start`
+    AprilFoolAct6BattleStart,
+    /// `april-fool-act6-recv-reward`
+    AprilFoolAct6RecvReward,
+    /// `april-fool-act7-battle-finish`
+    AprilFoolAct7BattleFinish,
+    /// `april-fool-act7-battle-start`
+    AprilFoolAct7BattleStart,
     /// `server-time-auth`
     ServerTimeAuth,
     /// `set-background`
@@ -764,7 +790,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 354;
+pub const ENDPOINT_COUNT: usize = 367;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -786,6 +812,19 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/vecBreakV2/setDefend", path: "/activity/vecBreakV2/setDefend", method: Method::Post, request: Some("VecBreakV2SetDefendRequest"), response: "VecBreakV2SetDefendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2SetDefend), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/cheat", path: "/admin/cheat", method: Method::Post, request: Some("CheatRequest"), response: "CheatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminCheat), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/getVersion", path: "/admin/getVersion", method: Method::Post, request: None, response: "AdminVersionResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminGetVersion), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/aprilFool/act3fun/battleFinish", path: "/aprilFool/act3fun/battleFinish", method: Method::Post, request: Some("Act3FunBattleFinishRequest"), response: "Act3FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct3BattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act3fun/battleStart", path: "/aprilFool/act3fun/battleStart", method: Method::Post, request: Some("Act3FunBattleStartRequst"), response: "Act3FunBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct3BattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act4fun/battleFinish", path: "/aprilFool/act4fun/battleFinish", method: Method::Post, request: Some("Act4FunBattleFinishRequest"), response: "Act4FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct4BattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act4fun/battleStart", path: "/aprilFool/act4fun/battleStart", method: Method::Post, request: Some("Act4FunBattleStartRequst"), response: "Act4FunBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct4BattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act4fun/liveSettle", path: "/aprilFool/act4fun/liveSettle", method: Method::Post, request: Some("Act4FunLiveSettleRequest"), response: "Act4FunLiveSettleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct4LiveSettle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act4fun/recvMission", path: "/aprilFool/act4fun/recvMission", method: Method::Post, request: Some("Act4FunReceiveMissionRequest"), response: "Act4FunReceiveMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct4RecvMission), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act5fun/battleFinish", path: "/aprilFool/act5fun/battleFinish", method: Method::Post, request: Some("Act5FunBattleFinishRequest"), response: "Act5FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct5BattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act5fun/battleStart", path: "/aprilFool/act5fun/battleStart", method: Method::Post, request: Some("Act5FunBattleStartRequst"), response: "Act5FunBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct5BattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act6fun/battleFinish", path: "/aprilFool/act6fun/battleFinish", method: Method::Post, request: Some("Act6FunBattleFinishRequest"), response: "Act6FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct6BattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act6fun/battleStart", path: "/aprilFool/act6fun/battleStart", method: Method::Post, request: Some("Act6FunBattleStartRequest"), response: "Act6FunBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct6BattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act6fun/recvReward", path: "/aprilFool/act6fun/recvReward", method: Method::Post, request: Some("Act6FunReceiveRewardsRequest"), response: "Act6FunReceiveRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct6RecvReward), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act7fun/battleFinish", path: "/aprilFool/act7fun/battleFinish", method: Method::Post, request: Some("Act7FunBattleFinishRequest"), response: "Act7FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct7BattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/aprilFool/act7fun/battleStart", path: "/aprilFool/act7fun/battleStart", method: Method::Post, request: Some("Act7FunBattleStartRequst"), response: "Act7FunBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct7BattleStart), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
@@ -2294,6 +2333,236 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 cmd: body.string(&["cmd"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act3fun/battleFinish 的请求体（Act3FunBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act3FunBattleFinishRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl Act3FunBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.required_json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act3fun/battleStart 的请求体（Act3FunBattleStartRequst；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act3FunBattleStartRequst {
+        pub stage_id: String,
+    }
+
+    impl Act3FunBattleStartRequst {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act4fun/battleFinish 的请求体（Act4FunBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act4FunBattleFinishRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl Act4FunBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.required_json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act4fun/battleStart 的请求体（Act4FunBattleStartRequst；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act4FunBattleStartRequst {
+        pub stage_id: String,
+    }
+
+    impl Act4FunBattleStartRequst {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act4fun/liveSettle 的请求体（Act4FunLiveSettleRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act4FunLiveSettleRequest {
+        pub live_id: String,
+        pub process: serde_json::Value,
+    }
+
+    impl Act4FunLiveSettleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                live_id: body.required_string(&["liveId"])?,
+                process: body.required_json(&["process"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act4fun/recvMission 的请求体（Act4FunReceiveMissionRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act4FunReceiveMissionRequest {
+    }
+
+    impl Act4FunReceiveMissionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /aprilFool/act5fun/battleFinish 的请求体（Act5FunBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act5FunBattleFinishRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl Act5FunBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.required_json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act5fun/battleStart 的请求体（Act5FunBattleStartRequst；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act5FunBattleStartRequst {
+        pub stage_id: String,
+    }
+
+    impl Act5FunBattleStartRequst {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act6fun/battleFinish 的请求体（Act6FunBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act6FunBattleFinishRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl Act6FunBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.required_json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act6fun/battleStart 的请求体（Act6FunBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act6FunBattleStartRequest {
+        pub stage_id: String,
+    }
+
+    impl Act6FunBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act6fun/recvReward 的请求体（Act6FunReceiveRewardsRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act6FunReceiveRewardsRequest {
+        pub reward_id: String,
+    }
+
+    impl Act6FunReceiveRewardsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                reward_id: body.required_string(&["rewardId"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act7fun/battleFinish 的请求体（Act7FunBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act7FunBattleFinishRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl Act7FunBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.required_json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /aprilFool/act7fun/battleStart 的请求体（Act7FunBattleStartRequst；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act7FunBattleStartRequst {
+        pub stage_id: String,
+    }
+
+    impl Act7FunBattleStartRequst {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
             })
         }
     }
@@ -8283,6 +8552,228 @@ pub mod response {
         ])
     }
 
+    /// /aprilFool/act3fun/battleFinish 的响应体（成功状态 200）。
+    pub fn april_fool_act3_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], score: i64, in_rank: bool, score_item: &[u8], rank: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::Json(extra)),
+            ("score", Part::I64(score)),
+            ("inRank", Part::Bool(in_rank)),
+            ("scoreItem", Part::Json(score_item)),
+            ("rank", Part::Json(rank)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act3fun/battleStart 的响应体（成功状态 200）。
+    pub fn april_fool_act3_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("isApProtect", Part::Bool(is_ap_protect)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act4fun/battleFinish 的响应体（成功状态 200）。
+    pub fn april_fool_act4_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], live_id: &[u8], materials: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::Json(extra)),
+            ("liveId", Part::Json(live_id)),
+            ("materials", Part::Json(materials)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act4fun/battleStart 的响应体（成功状态 200）。
+    pub fn april_fool_act4_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("isApProtect", Part::Bool(is_ap_protect)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act4fun/liveSettle 的响应体（成功状态 200）。
+    pub fn april_fool_act4_live_settle_body(ending: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("ending", Part::Json(ending)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act4fun/recvMission 的响应体（成功状态 200）。
+    pub fn april_fool_act4_recv_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act5fun/battleFinish 的响应体（成功状态 200）。
+    pub fn april_fool_act5_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], score: i64, is_high_score: bool, npc_result: &[u8], player_result: &[u8], reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::Json(extra)),
+            ("score", Part::I64(score)),
+            ("isHighScore", Part::Bool(is_high_score)),
+            ("npcResult", Part::Json(npc_result)),
+            ("playerResult", Part::Json(player_result)),
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act5fun/battleStart 的响应体（成功状态 200）。
+    pub fn april_fool_act5_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("isApProtect", Part::Bool(is_ap_protect)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act6fun/battleFinish 的响应体（成功状态 200）。
+    pub fn april_fool_act6_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], complete_state: i64, pass_sec: i64, new_record: bool, coin: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::Json(extra)),
+            ("completeState", Part::I64(complete_state)),
+            ("passSec", Part::I64(pass_sec)),
+            ("newRecord", Part::Bool(new_record)),
+            ("coin", Part::I64(coin)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act6fun/battleStart 的响应体（成功状态 200）。
+    pub fn april_fool_act6_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act6fun/recvReward 的响应体（成功状态 200）。
+    pub fn april_fool_act6_recv_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act7fun/battleFinish 的响应体（成功状态 200）。
+    pub fn april_fool_act7_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], complete_state: i64, unlocked_stages: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::Json(extra)),
+            ("completeState", Part::I64(complete_state)),
+            ("unlockedStages", Part::Json(unlocked_stages)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /aprilFool/act7fun/battleStart 的响应体（成功状态 200）。
+    pub fn april_fool_act7_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("isApProtect", Part::Bool(is_ap_protect)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /background/setBackground 的响应体（成功状态 200）。
     pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -10632,5 +11123,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 302;
+    pub const RESPONSE_COUNT: usize = 315;
 }

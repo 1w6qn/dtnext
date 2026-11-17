@@ -4418,6 +4418,42 @@ async fn handle(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::AprilFoolAct3BattleStart
+        | Handler::AprilFoolAct3BattleFinish
+        | Handler::AprilFoolAct4BattleStart
+        | Handler::AprilFoolAct4BattleFinish
+        | Handler::AprilFoolAct5BattleStart
+        | Handler::AprilFoolAct5BattleFinish
+        | Handler::AprilFoolAct6BattleStart
+        | Handler::AprilFoolAct6BattleFinish
+        | Handler::AprilFoolAct7BattleStart
+        | Handler::AprilFoolAct7BattleFinish
+        | Handler::AprilFoolAct6RecvReward
+        | Handler::AprilFoolAct4LiveSettle
+        | Handler::AprilFoolAct4RecvMission => {
+            let Some((family, action)) = endpoint
+                .path
+                .strip_prefix("/aprilFool/")
+                .and_then(|path| path.split_once('/'))
+            else {
+                return Ok(bad_request());
+            };
+            let Some(args) = april_fool_args(family, action, &body) else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AprilFoolCommand {
+                uid: uid_for_shard,
+                now,
+                family: family.to_string(),
+                action: action.to_string(),
+                args,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ActivityArcadeBattleStart => {
             let Some(_req) =
                 dtnext_contract::request::ActivityMiniBattleStartRequest::parse(&body).ok()
@@ -6129,6 +6165,56 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ServerTime | Handler::ServerTimeAuth | Handler::GalleryThumbnail => Ok(not_found(&method, &path)),
+    }
+}
+
+/// 活动动态路由仍使用各自生成的请求契约；嵌套战斗统计交规则层完整校验。
+fn april_fool_args(family: &str, action: &str, body: &[u8]) -> Option<serde_json::Value> {
+    use dtnext_contract::request;
+
+    macro_rules! battle_start {
+        ($request:ty) => {{
+            let req = <$request>::parse(body).ok()?;
+            Some(serde_json::json!({"stageId": req.stage_id}))
+        }};
+    }
+    macro_rules! battle_finish {
+        ($request:ty) => {{
+            let req = <$request>::parse(body).ok()?;
+            if !req.battle_data.is_object() {
+                return None;
+            }
+            Some(serde_json::json!({"data": req.data, "battleData": req.battle_data}))
+        }};
+    }
+
+    match (family, action) {
+        ("act3fun", "battleStart") => battle_start!(request::Act3FunBattleStartRequst),
+        ("act3fun", "battleFinish") => battle_finish!(request::Act3FunBattleFinishRequest),
+        ("act4fun", "battleStart") => battle_start!(request::Act4FunBattleStartRequst),
+        ("act4fun", "battleFinish") => battle_finish!(request::Act4FunBattleFinishRequest),
+        ("act5fun", "battleStart") => battle_start!(request::Act5FunBattleStartRequst),
+        ("act5fun", "battleFinish") => battle_finish!(request::Act5FunBattleFinishRequest),
+        ("act6fun", "battleStart") => battle_start!(request::Act6FunBattleStartRequest),
+        ("act6fun", "battleFinish") => battle_finish!(request::Act6FunBattleFinishRequest),
+        ("act7fun", "battleStart") => battle_start!(request::Act7FunBattleStartRequst),
+        ("act7fun", "battleFinish") => battle_finish!(request::Act7FunBattleFinishRequest),
+        ("act6fun", "recvReward") => {
+            let req = request::Act6FunReceiveRewardsRequest::parse(body).ok()?;
+            Some(serde_json::json!({"rewardId": req.reward_id}))
+        }
+        ("act4fun", "liveSettle") => {
+            let req = request::Act4FunLiveSettleRequest::parse(body).ok()?;
+            if !req.process.is_array() {
+                return None;
+            }
+            Some(serde_json::json!({"liveId": req.live_id, "process": req.process}))
+        }
+        ("act4fun", "recvMission") => {
+            request::Act4FunReceiveMissionRequest::parse(body).ok()?;
+            Some(serde_json::json!({}))
+        }
+        _ => None,
     }
 }
 

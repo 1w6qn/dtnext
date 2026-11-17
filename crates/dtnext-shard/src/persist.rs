@@ -1314,3 +1314,5 @@ pub const OP_GALLERY_COMMIT: u16 = 272;
 
 /// 社交事实提交：已验证的分区 patch（含源 outbox／接收去重），旧记录不重算新规则。
 pub const OP_SOCIAL_COMMIT: u16 = 267;
+/// 愚人节活动：version=1 的已提交分区结果，包含独立战斗/直播凭证与实际奖励。
+pub const OP_APRIL_FOOL_COMMIT: u16 = 273;
