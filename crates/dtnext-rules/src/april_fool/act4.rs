@@ -2,7 +2,7 @@
 //!
 //! 依据：Act4funLiveData/LiveValueModel/LivePhotoCardData*.lua、ActFun4MainDlg.lua，
 //! 以及 FunLiveGameMode.FunLiveLogEvent、PlayerActFun4 和 ActivityTable.Act4FunData。
-//! 客户端表不含粉丝收益、相机升级门槛，已有值保留，不伪造服务端公式。
+//! 相机成长依据 PRTS 修炼手册，等级读取官方内容包；粉丝收益仍缺少公式。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,18 +75,52 @@ fn stage_ids(data: Record<'_>) -> Result<Vec<String>, RuleError> {
         .collect())
 }
 
+fn camera_levels(data: Record<'_>) -> Result<Vec<i64>, RuleError> {
+    let mut levels = entries(data, "TokenLevelInfos")
+        .iter()
+        .filter_map(|(_, info)| info.i64("TokenLevelNum"))
+        .filter(|level| *level > 0)
+        .collect::<Vec<_>>();
+    levels.sort_unstable();
+    levels.dedup();
+    if levels.is_empty() {
+        return Err(RuleError::internal("缺少主播 U 相机等级表"));
+    }
+    Ok(levels)
+}
+
+fn refresh_camera(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleError> {
+    // [PRTS-A4-CAMERA-01] https://prts.wiki/w/愚人节活动/2023#照相技术
+    // 修炼手册：通过完成直播提升照相技术，每完成过一次结局提升 1 级。
+    // 没有“首次/新结局”限定，因此按有效完播数 posts 解释，重复结局同样计数；
+    // 此处为手册文字的语义解释，尚无重复同结局前后抓包作进一步验证。
+    let levels = camera_levels(data)?;
+    let completed = state
+        .get_i64(&[USER[0], USER[1], "posts"])
+        .unwrap_or(0)
+        .max(0);
+    // [PRTS-A4-CAMERA-02] https://prts.wiki/w/愚人节活动/2023#照相技术
+    // 手册的 1～7 级表与 Package.TokenLevelInfos 对应。
+    // 从初始等级逐项提升并停在内容包末级，不另写等级上限；同时补齐旧实现漏加的等级。
+    let index = usize::try_from(completed)
+        .unwrap_or(usize::MAX)
+        .min(levels.len() - 1);
+    let earned = levels[index];
+    let path = [USER[0], USER[1], "cameraLv"];
+    let previous = state.get_i64(&path).unwrap_or(levels[0]);
+    if earned > previous {
+        state.set_i64(&path, earned)?;
+    }
+    Ok(())
+}
+
 pub(super) fn initialize(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
     let data = data(pkg)?;
     set_missing(state, &USER, json!({}))?;
     for field in ["stages", "liveEndings", "missions"] {
         set_missing(state, &[USER[0], USER[1], field], json!({}))?;
     }
-    let initial_camera = entries(data, "TokenLevelInfos")
-        .iter()
-        .filter_map(|(_, info)| info.i64("TokenLevelNum"))
-        .filter(|level| *level > 0)
-        .min()
-        .ok_or_else(|| RuleError::internal("缺少主播 U 相机初始等级"))?;
+    let initial_camera = camera_levels(data)?[0];
     set_missing(
         state,
         &[USER[0], USER[1], "cameraLv"],
@@ -116,6 +150,7 @@ pub(super) fn initialize(state: &mut PlayerState, pkg: &Package) -> Result<(), R
             set_missing(state, &[USER[0], USER[1], "missions", &id, field], value)?;
         }
     }
+    refresh_camera(state, data)?;
     refresh_missions(state, data)
 }
 
@@ -168,6 +203,8 @@ fn normal_material(data: Record<'_>, stage_id: &str, inst_id: i64) -> Result<Val
     }
     // Act4funLivePageDlg:_GetTestPlayerLiveData 证明 ±10000 是客户端支持的强度。
     // 官服分布未公开，采用该样例的最小负强度；不声称复现官服随机分布。
+    // [PRTS-A4-PHOTO-GAP-01] https://prts.wiki/w/愚人节活动/2023#明日方舟×主播U：全能系美少女勇闯泰拉大陆！
+    // 修炼手册仅说明普通照片的状态走向不可预测，没有给出强度区间或概率，无法据此恢复分布。
     // MATERIAL 首段是日志标识，绝不能把它当作 addon 或让请求直接指定强度。
     let addon = -10_000;
     Ok(
@@ -461,6 +498,7 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
     state.set_i64(&[USER[0], USER[1], "posts"], posts)?;
     state.set_i64(&ending_path, ending_times)?;
     state.remove_value(&PENDING)?;
+    refresh_camera(state, data)?;
     refresh_missions(state, data)?;
     Ok(json!({"ending": ending}))
 }
