@@ -2,6 +2,7 @@
 //! 开战和结算使用独立凭证；战报沿用客户端 AES 协议，不能经普通关卡入口发奖。
 //! 所有操作在候选态执行，分片将已提交的分区结果写入 WAL，不在恢复时重算随机结果。
 
+mod achievements;
 mod act4;
 mod battles;
 
@@ -59,13 +60,35 @@ fn window(package: &Package, family: &str, now: i64, reward: bool) -> bool {
     {
         return false;
     }
-    let Some(start) = info.i64("StartTime") else {
+    let Some(first_start) = info
+        .i64("StartTime")
+        .filter(|start| *start >= 0 && *start <= now)
+    else {
         return false;
     };
-    let Some(end) = info.i64(if reward { "RewardEndTime" } else { "EndTime" }) else {
-        return false;
-    };
-    start >= 0 && end >= start && now >= start && now <= end
+    // PRTS《四月辑录》：往年愚人节玩法在后续年份的愚人节活动中复刻。
+    // https://prts.wiki/w/四月辑录
+    // 复用内容包已登记的后续窗口，不根据系统年份虚构每年开放日期；
+    // 首次上线之前的玩法仍不可用，普通窗口与领奖截止也分别读取。
+    FAMILIES.iter().any(|event| {
+        let Some(info) = package.record("activity_table", "BasicInfo", event) else {
+            return false;
+        };
+        if info
+            .i64("Type")
+            .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
+            != Some("APRIL_FOOL")
+        {
+            return false;
+        }
+        let (Some(start), Some(end)) = (
+            info.i64("StartTime"),
+            info.i64(if reward { "RewardEndTime" } else { "EndTime" }),
+        ) else {
+            return false;
+        };
+        start >= first_start && end >= start && now >= start && now <= end
+    })
 }
 
 fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> Result<(), RuleError> {

@@ -51,10 +51,20 @@ pub(super) fn finish(
 ) -> Result<Value, RuleError> {
     let passed = complete >= 2;
     match family {
-        // C# 与 Lua 只恢复出六项分数的形状，未恢复官方系数或日志→分项的映射。
-        // 不采用参考服的 kill*1000+(600-time)，也不以零分成功消费本场凭证。
+        "act3fun" if !passed => {
+            // PRTS《四月辑录》2022“狂弹要塞攻略手册”：仅成功通关才计算分数。
+            // https://prts.wiki/w/四月辑录#2022
+            // 合法失败可以正常结束本场，不写排行榜、不发首通奖励。
+            let rank = state
+                .get(&["aprilFool", family, "stages", stage, "scores"])
+                .filter(Value::is_array)
+                .unwrap_or_else(|| json!([]));
+            Ok(json!({"result":0,"score":0,"inRank":false,"scoreItem":[0,0,0,0,0,0],"rank":rank}))
+        }
+        // PRTS 只说明击杀和用时的得分方向，未给出精确系数；客户端也仅恢复出六项形状。
+        // 不采用参考服的 kill*1000+(600-time)，也不以零分成功消费已通关的凭证。
         "act3fun" => Err(RuleError::bad_request(
-            "弹幕玩法的官方计分规则尚未恢复，战斗未结算",
+            "弹幕玩法的精确计分系数尚未确认，通关战报未结算",
         )),
         "act5fun" => {
             let mut result = act5(state, package, stage, report, passed)?;
@@ -196,19 +206,13 @@ fn act6(
     report: &Value,
     complete: i64,
 ) -> Result<Value, RuleError> {
-    let data = fun_data(package)?
-        .table("Act6FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act6FunData"))?;
     let pass = report
         .pointer("/battleData/completeTime")
         .and_then(Value::as_i64)
         .filter(|n| *n >= 0)
         .ok_or_else(|| RuleError::bad_request("战报缺少合法耗时"))?;
     let stats = extra(report);
-    let coin = stats
-        .and_then(|stats| stats.get("coin_collect_cnt"))
-        .and_then(count)
-        .unwrap_or(0);
+    let coin = super::achievements::coin_count(stats).unwrap_or(0);
     let old = state
         .get_i64(&["aprilFool", "act6fun", "stages", stage, "speedrunning"])
         .unwrap_or(0);
@@ -226,25 +230,8 @@ fn act6(
         .get(&["aprilFool", "act6fun", "stages", stage, "achievements"])
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    let threshold = dict(data, "StageAdditionMap", stage).and_then(|v| v.i64("FeverCoinNum"));
-    if let Some(list) = entry(data, "StageAchievementMap", stage).and_then(|v| v.list("Value")) {
-        for i in 0..list.len() {
-            let Some(row) = list.table(i) else { continue };
-            let Some(id) = row.str("AchievementId") else {
-                continue;
-            };
-            // 首枚成就的收集门槛由 FeverCoinNum 定义；其余只认准确成就 ID，
-            // 不采用参考服的任意子串匹配。未恢复的 Action 日志键不推测达成。
-            let logged = stats
-                .and_then(|s| s.get(id))
-                .and_then(count)
-                .is_some_and(|v| v > 0);
-            let collected =
-                row.i64("SortId") == Some(1) && threshold.is_some_and(|n| n > 0 && coin >= n);
-            if logged || collected {
-                achievements.entry(id.to_owned()).or_insert(json!(1));
-            }
-        }
+    for id in super::achievements::earned(package, stage, complete, pass, stats)? {
+        achievements.entry(id).or_insert(json!(1));
     }
     state.set_value(
         &["aprilFool", "act6fun", "stages", stage, "achievements"],
