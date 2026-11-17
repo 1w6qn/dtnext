@@ -116,6 +116,8 @@ pub struct PlayerState {
     version: u64,
     /// 全量 user 对象字节缓存（None = 需要重建）。
     full: Option<Vec<u8>>,
+    /// 本响应尚未投影到 `deleted` 的完整路径（含顶层分区名）。
+    deleted: Vec<Vec<String>>,
 }
 
 impl PlayerState {
@@ -150,6 +152,7 @@ impl PlayerState {
             index,
             version: 0,
             full: None,
+            deleted: Vec::new(),
         })
     }
 
@@ -166,6 +169,7 @@ impl PlayerState {
             index,
             version: 0,
             full: None,
+            deleted: Vec::new(),
         })
     }
 
@@ -184,6 +188,31 @@ impl PlayerState {
 
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// 准备一次可回滚的业务操作；保留版本、delta 和持久化脏位，写入互不影响。
+    /// 调用方必须先完成校验/持久化，再用准备好的状态替换原状态。
+    pub fn fork(&self) -> Self {
+        Self {
+            parts: self
+                .parts
+                .iter()
+                .map(|part| Partition {
+                    key: part.key.clone(),
+                    key_json: part.key_json.clone(),
+                    raw: Some(Raw::Owned(part.encoded())),
+                    tree: None,
+                    dirty: part.dirty,
+                    whole: part.whole,
+                    paths: part.paths.clone(),
+                    persist_dirty: part.persist_dirty,
+                })
+                .collect(),
+            index: self.index.clone(),
+            version: self.version,
+            full: None,
+            deleted: self.deleted.clone(),
+        }
     }
 
     /// 全量 user 对象字节（拼接一次，之后复用缓存）。
@@ -242,7 +271,8 @@ impl PlayerState {
     /// 读取即清空脏标记；无脏分区且 forced 为空时返回 None。
     pub fn take_delta_json_with_forced(&mut self, forced: &[&[&str]]) -> Option<String> {
         let dirty = self.parts.iter().any(|part| part.dirty);
-        if !dirty && forced.is_empty() {
+        let deleted_paths = std::mem::take(&mut self.deleted);
+        if !dirty && forced.is_empty() && deleted_paths.is_empty() {
             return None;
         }
         let mut node = DeltaNode::default();
@@ -299,6 +329,28 @@ impl PlayerState {
         for (path, bytes) in extra {
             node.insert(&path, bytes);
         }
+        // 官方删除投影：路径对到父对象，叶子数组列出要删除的兄弟键，例如
+        // {"rlv2":{"current":{"player":{"zoneReward":["RELIC"]}}}}。
+        let mut grouped: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        for path in deleted_paths {
+            let Some((leaf, parent)) = path.split_last() else {
+                continue;
+            };
+            if parent.is_empty() {
+                continue;
+            }
+            match grouped.iter_mut().find(|(keys, _)| keys == parent) {
+                Some((_, leaves)) => leaves.push(leaf.clone()),
+                None => grouped.push((parent.to_vec(), vec![leaf.clone()])),
+            }
+        }
+        let mut deleted_node = DeltaNode::default();
+        for (parent, leaves) in grouped {
+            let Ok(bytes) = serde_json::to_vec(&leaves) else {
+                continue;
+            };
+            deleted_node.insert(&parent, bytes);
+        }
         for part in &mut self.parts {
             part.dirty = false;
             part.whole = false;
@@ -307,7 +359,9 @@ impl PlayerState {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(b"{\"playerDataDelta\":{\"modified\":");
         node.encode(&mut out);
-        out.extend_from_slice(b",\"deleted\":{}}}");
+        out.extend_from_slice(b",\"deleted\":");
+        deleted_node.encode(&mut out);
+        out.extend_from_slice(b"}}");
         Some(String::from_utf8(out).expect("delta is utf8"))
     }
 
@@ -318,6 +372,7 @@ impl PlayerState {
             part.whole = false;
             part.paths.clear();
         }
+        self.deleted.clear();
     }
 
     /// 仍以原始/共享字节保存的分区数（诊断与内存预算用）。
@@ -376,21 +431,36 @@ impl PlayerState {
 
     /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
     pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
+        self.remove_value_inner(path, false)
+    }
+
+    /// 删除一条状态路径并把删除投影到下一次 delta 的 `deleted` 段。
+    pub fn remove_value_with_delta(&mut self, path: &[&str]) -> Result<bool> {
+        self.remove_value_inner(path, true)
+    }
+
+    fn remove_value_inner(&mut self, path: &[&str], record_delta: bool) -> Result<bool> {
         let Some((head, rest)) = path.split_first() else {
             return Err(anyhow!("empty state path"));
         };
         let Some(&idx) = self.index.get(*head) else {
             return Ok(false);
         };
-        let part = &mut self.parts[idx];
         if rest.is_empty() {
             return Ok(false);
         }
-        let tree = part.tree_mut()?;
-        if !tree.remove_at(rest) {
+        let removed = self.parts[idx].tree_mut()?.remove_at(rest);
+        if !removed {
             return Ok(false);
         }
+        let part = &mut self.parts[idx];
         part.persist_dirty = true;
+        if record_delta && part.key != EXT_PARTITION {
+            let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
+            if !self.deleted.contains(&full) {
+                self.deleted.push(full);
+            }
+        }
         self.full = None;
         self.version += 1;
         Ok(true)

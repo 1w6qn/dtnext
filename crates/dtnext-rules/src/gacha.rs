@@ -263,6 +263,8 @@ pub struct GachaTables {
     free: HashMap<String, FreeEntry>,
     /// 限定十连券：ItemId → EndTime（gacha_table.LimitTenGachaItem）。
     limit_ten: HashMap<String, i64>,
+    /// 精确限定商店档期：(卡池, 契约币) → EndTime；0 表示配置冲突。
+    limited_coin_end: HashMap<(String, String), i64>,
     details: Map<String, Value>,
     fallback: Option<Value>,
 }
@@ -392,6 +394,29 @@ impl GachaTables {
                 limit_ten.insert(id, rec.i64("EndTime").unwrap_or(0));
             }
         }
+        let mut limited_coin_end: HashMap<(String, String), i64> = HashMap::new();
+        if let Some(root) = package.root_record("shop_client_table", "clz_Torappu_ShopClientData") {
+            if let Some(list) = root.list("LimitedShopSchedule") {
+                for index in 0..list.len() {
+                    if let Some(rec) = list.table(index) {
+                        if let (Some(pool), Some(item), Some(end)) = (
+                            rec.str("GachaPoolId"),
+                            rec.str("LMTGSId"),
+                            rec.i64("EndTime"),
+                        ) {
+                            limited_coin_end
+                                .entry((pool.to_string(), item.to_string()))
+                                .and_modify(|previous| {
+                                    if *previous != end {
+                                        *previous = 0;
+                                    }
+                                })
+                                .or_insert(end);
+                        }
+                    }
+                }
+            }
+        }
         let mut details = Map::new();
         if let Some(root) = detail {
             if let Some(map) = root.get("details").and_then(Value::as_object) {
@@ -418,6 +443,7 @@ impl GachaTables {
             pools,
             free,
             limit_ten,
+            limited_coin_end,
             details,
             fallback,
         }
