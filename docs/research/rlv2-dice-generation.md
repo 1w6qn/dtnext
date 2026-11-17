@@ -3,7 +3,7 @@
 > 范围：明日方舟 2.7.71 客户端 + 官方抓包 `D:/develop/DoctorateTs/reference/tmp` + 内容包 `roguelike_topic_table`（导出 JSON 与项目内 `.fbo` 同源）。
 > 本文只回答「DICE pending 怎么生成」：面数、投点、事件档位、规则组选择、rerollCount、_isSancheck、mutation/virtue 落地与 M 阶段实现清单；`/rlv2/diceChoice` 的 wire 与 LEAVE/REROLL 结算已由 `docs/research/rlv2-dice-choice.md` 覆盖，不重复。
 > **实施状态（task-146 / M 阶段调研，尚无产品代码改动）**：`dice_event_content` 仍是占位（全事件随机、固定 6 面、不选组、不产生 mutation/virtue）；本文给出可实现的生成口径、改法与风险。
-> **实施状态（第一百九十切片，2026-11-13，已落地）**：§6 P0/P1/P5 已全部落地——面数读 `DiceFaceCount`（空回退 6）、档位组按 `DicePointMax` 升序、组来源按灯火 `SanRanges`/CHALLENGE +18/秘匣 g9/WISH `DiceChoices`/REROLL 沿用、`rerollCount` 三条件 + run 级 `dnExt.rlv2.run`、mutation 池 18 条、`createGame` 初始重投 = 1 + `display_dice_point`；探针 `tmp/s191/probe.mjs` 433/0。残余 WEAK：P2 层终点 DICE、P3 商店 g5、P4 outbuff_45、其它 `DiceChoices`、VIRTUE 叠层。
+> **实施计划（切片190，进行中）**：按 §6 P0/P1/P5 落地（面数读 `DiceFaceCount`、档位升序、组选择按来源、`rerollCount` 三条件 + run 级 `player.diceRerollUsed`、`_isSancheck`、mutation 人数）；P2/P3（层末 DICE、refreshShop）待层推进与商店端点。
 > 证据等级：**A**=客户端反编译类或内容包字段直读；**B**=官方抓包直接观测或与内容包规则 100% 对拍；**C**=参考实现/推断/未验证。
 
 ## 0. 结论速览

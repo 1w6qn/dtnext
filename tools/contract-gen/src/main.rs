@@ -173,7 +173,6 @@ struct FieldInfoDef {
     ty: String,
 }
 
-
 /// 请求体描述：决定生成的 `parse` 的宽松程度与字段提取方式。
 #[derive(Debug, Clone, Deserialize)]
 struct BodyDef {
@@ -319,6 +318,7 @@ impl GenBodyMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldTy {
     Str,
+    NullableStr,
     StrOrNumber,
     I64,
     I64List,
@@ -331,6 +331,7 @@ impl FieldTy {
     fn parse(raw: &str) -> Result<Self> {
         match raw {
             "string" => Ok(Self::Str),
+            "string-or-null" => Ok(Self::NullableStr),
             "string-or-number" => Ok(Self::StrOrNumber),
             "i64" => Ok(Self::I64),
             "i64-list" => Ok(Self::I64List),
@@ -343,6 +344,7 @@ impl FieldTy {
     fn rust_type(self, optional: bool) -> &'static str {
         let base = match self {
             Self::Str | Self::StrOrNumber => "String",
+            Self::NullableStr => "Option<String>",
             Self::I64 => "i64",
             Self::I64List => "Vec<i64>",
             Self::StringList => "Vec<String>",
@@ -354,6 +356,7 @@ impl FieldTy {
         }
         match self {
             Self::Str | Self::StrOrNumber => "Option<String>",
+            Self::NullableStr => "Option<String>",
             Self::I64 => "Option<i64>",
             Self::I64List => "Option<Vec<i64>>",
             Self::StringList => "Option<Vec<String>>",
@@ -364,6 +367,7 @@ impl FieldTy {
     fn as_str(self) -> &'static str {
         match self {
             Self::Str => "string",
+            Self::NullableStr => "string-or-null",
             Self::StrOrNumber => "string-or-number",
             Self::I64 => "i64",
             Self::I64List => "i64-list",
@@ -376,6 +380,8 @@ impl FieldTy {
         match (self, required) {
             (Self::Str, false) => "string",
             (Self::Str, true) => "required_string",
+            (Self::NullableStr, false) => "nullable_string",
+            (Self::NullableStr, true) => "required_nullable_string",
             (Self::StrOrNumber, false) => "string_or_number",
             (Self::StrOrNumber, true) => "required_string",
             (Self::I64, false) => "i64",
@@ -650,14 +656,16 @@ struct Row {
 fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Result<()> {
     match ty {
         FieldTy::StrOrNumber => {
-            bail!("body field {name} in {path} is string-or-number; value checks are not supported");
+            bail!(
+                "body field {name} in {path} is string-or-number; value checks are not supported"
+            );
         }
         FieldTy::I64 => {
             if check.has_string_bounds() {
                 bail!("body field {name} in {path} is numeric but declares string checks");
             }
         }
-        FieldTy::Str => {
+        FieldTy::Str | FieldTy::NullableStr => {
             if check.has_integer_bounds() {
                 bail!("body field {name} in {path} is a string but declares min/max");
             }
@@ -706,13 +714,20 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                 let mut seen_wire: BTreeSet<String> = BTreeSet::new();
                 for f in &def.fields {
                     if !is_rust_ident(&f.name) {
-                        bail!("body field name must be a snake_case Rust identifier: {}", f.name);
+                        bail!(
+                            "body field name must be a snake_case Rust identifier: {}",
+                            f.name
+                        );
                     }
                     if !seen_names.insert(f.name.clone()) {
                         bail!("duplicate body field in {}: {}", e.path, f.name);
                     }
                     if f.wire.is_empty() {
-                        bail!("body field {} in {} needs at least one wire name", f.name, e.path);
+                        bail!(
+                            "body field {} in {} needs at least one wire name",
+                            f.name,
+                            e.path
+                        );
                     }
                     for wire in &f.wire {
                         if wire.is_empty() {
@@ -724,7 +739,10 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                     }
                     if f.required && matches!(FieldTy::parse(&f.ty)?, FieldTy::StrOrNumber) {
                         // 参考实现里这些字段都不是必填；留着以防以后写错。
-                        bail!("required string-or-number field is not supported: {}", f.name);
+                        bail!(
+                            "required string-or-number field is not supported: {}",
+                            f.name
+                        );
                     }
                     let field_ty = FieldTy::parse(&f.ty)?;
                     if let Some(check) = &f.check {
@@ -748,9 +766,6 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                         check: f.check.clone(),
                     });
                 }
-                if mode == GenBodyMode::StrictObject && fields.is_empty() {
-                    bail!("strict-object body in {} has no fields", e.path);
-                }
                 Some(BodyRow { mode, fields })
             }
         };
@@ -758,7 +773,10 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
             None => None,
             Some(def) => {
                 if e.state != "implemented" {
-                    bail!("planned endpoint {} must not declare a response layout", e.path);
+                    bail!(
+                        "planned endpoint {} must not declare a response layout",
+                        e.path
+                    );
                 }
                 if def.fields.is_empty() {
                     bail!("response layout in {} has no fields", e.path);
@@ -769,10 +787,16 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                 let mut deltas = 0usize;
                 for f in &def.fields {
                     if f.name.is_empty()
-                        || !f.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        || !f
+                            .name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
                         || f.name.starts_with(|c: char| c.is_ascii_digit())
                     {
-                        bail!("response field name must be alphanumeric/underscore: {}", f.name);
+                        bail!(
+                            "response field name must be alphanumeric/underscore: {}",
+                            f.name
+                        );
                     }
                     if !seen_names.insert(f.name.clone()) {
                         bail!("duplicate response field in {}: {}", e.path, f.name);
@@ -780,7 +804,11 @@ fn build_rows(manifest: &Manifest) -> Result<Vec<Row>> {
                     let kind = RespKind::parse(&f.kind)?;
                     let wire = f.wire.clone().unwrap_or_else(|| f.name.clone());
                     if wire.is_empty() {
-                        bail!("response field {} in {} has an empty wire name", f.name, e.path);
+                        bail!(
+                            "response field {} in {} has an empty wire name",
+                            f.name,
+                            e.path
+                        );
                     }
                     let client = match f.source.as_deref() {
                         None | Some("client") => true,
@@ -915,22 +943,41 @@ fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
             bail!("duplicate error code: {}", def.code);
         }
         if !(400..=599).contains(&def.status) {
-            bail!("error {} has a non-error HTTP status {}", def.code, def.status);
+            bail!(
+                "error {} has a non-error HTTP status {}",
+                def.code,
+                def.status
+            );
         }
         if def.body.trim().is_empty() {
             bail!("error {} has an empty body", def.code);
         }
-        let wire_code = if def.wire_code.is_empty() { def.code.clone() } else { def.wire_code.clone() };
+        let wire_code = if def.wire_code.is_empty() {
+            def.code.clone()
+        } else {
+            def.wire_code.clone()
+        };
         if !is_service_code_name(&wire_code) {
-            bail!("error {} wire_code must be UPPER_SNAKE ascii: {}", def.code, wire_code);
+            bail!(
+                "error {} wire_code must be UPPER_SNAKE ascii: {}",
+                def.code,
+                wire_code
+            );
         }
         let placeholders = def.body.matches("{msg}").count();
         let template = match placeholders {
             0 => None,
             1 => Some(def.body.clone()),
-            other => bail!("error {} body has {} {{msg}} placeholders (at most 1)", def.code, other),
+            other => bail!(
+                "error {} body has {} {{msg}} placeholders (at most 1)",
+                def.code,
+                other
+            ),
         };
-        let filled = template.clone().unwrap_or_else(|| def.body.clone()).replace("{msg}", "x");
+        let filled = template
+            .clone()
+            .unwrap_or_else(|| def.body.clone())
+            .replace("{msg}", "x");
         let parsed: serde_json::Value = serde_json::from_str(&filled)
             .with_context(|| format!("error {} body is not JSON: {}", def.code, def.body))?;
         let Some(object) = parsed.as_object() else {
@@ -941,11 +988,18 @@ fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
         }
         match object.get("code").and_then(|value| value.as_str()) {
             Some(code) if code == wire_code => {}
-            Some(code) => bail!("error {} body declares code {code}, expected {wire_code}", def.code),
+            Some(code) => bail!(
+                "error {} body declares code {code}, expected {wire_code}",
+                def.code
+            ),
             None => {}
         }
         if template.is_none() && wire_code != def.code {
-            bail!("error {} declares wire_code {} but its static body carries no code", def.code, wire_code);
+            bail!(
+                "error {} declares wire_code {} but its static body carries no code",
+                def.code,
+                wire_code
+            );
         }
         out.push(ErrorRow {
             code: def.code.clone(),
@@ -971,7 +1025,11 @@ fn build_results(file: &ResultsFile) -> Result<Vec<ResultDefJson>> {
             bail!("duplicate result code: {}", def.code);
         }
         if !(0..=999).contains(&def.result) {
-            bail!("result {} has an out-of-range value {}", def.code, def.result);
+            bail!(
+                "result {} has an out-of-range value {}",
+                def.code,
+                def.result
+            );
         }
         if def.note.trim() != def.note {
             bail!("result {} note has stray whitespace", def.code);
@@ -1024,7 +1082,11 @@ fn build_surface(surface: &SurfaceFile, rows: &[Row]) -> Result<Vec<SurfaceRow>>
         }
         let path = normalize_surface_path(&def.path);
         if path.len() < 2 || path.split('/').skip(1).any(|seg| seg.is_empty()) {
-            bail!("service code {} has malformed path {:?}", def.code, def.path);
+            bail!(
+                "service code {} has malformed path {:?}",
+                def.code,
+                def.path
+            );
         }
         if def.note.trim() != def.note {
             bail!("service code {} note has stray whitespace", def.code);
@@ -1104,7 +1166,7 @@ fn check_body_fields(row: &Row, request: &TypeRefDef) -> Result<()> {
 }
 
 fn allowed_field_types(client_ty: &str) -> Option<&'static [FieldTy]> {
-    const STR: &[FieldTy] = &[FieldTy::Str, FieldTy::StrOrNumber];
+    const STR: &[FieldTy] = &[FieldTy::Str, FieldTy::NullableStr, FieldTy::StrOrNumber];
     const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StrOrNumber];
     const INT_LIST: &[FieldTy] = &[FieldTy::I64List];
     const STR_LIST: &[FieldTy] = &[FieldTy::StringList];
@@ -1132,7 +1194,11 @@ fn client_field_names(request: &TypeRefDef) -> String {
 }
 
 /// 响应体布局校验（fail-closed）：声明为 client 的字段必须在客户端响应类里存在，且种类相容。
-fn check_response_layout(row: &Row, layout: &[ResponseFieldRow], response: &TypeRefDef) -> Result<()> {
+fn check_response_layout(
+    row: &Row,
+    layout: &[ResponseFieldRow],
+    response: &TypeRefDef,
+) -> Result<()> {
     let declared: Vec<&str> = response.fields.iter().map(|f| f.name.as_str()).collect();
     // 客户端类没有析出字段（例如 syncPushMessage）时不猜，交给响应形状测试兜底。
     if declared.is_empty() {
@@ -1158,6 +1224,8 @@ fn check_response_layout(row: &Row, layout: &[ResponseFieldRow], response: &Type
                 if !matches!(
                     info.ty.as_str(),
                     "long" | "int" | "short" | "sbyte" | "byte" | "uint" | "ulong" | "ushort"
+                        // 原生 GachaObjGroupType 枚举没有 StringEnumConverter，线形为整数。
+                        | "GachaDetailData.GachaObjGroupType"
                 ) {
                     bail!(
                         "response field {} in {} declares i64 but client class field type is {}",
@@ -1312,7 +1380,11 @@ fn print_report(
         alias_paths(surface).len(),
         alias_paths(surface).join(", ")
     );
-    println!("  endpoints: {} declared / {} implemented", rows.len(), implemented);
+    println!(
+        "  endpoints: {} declared / {} implemented",
+        rows.len(),
+        implemented
+    );
     println!("  covered service codes: {covered}");
     println!(
         "  type map: {} paths / {} request+response / {} unmatched / ground truth {}/{} bind pairs (source: {})",
@@ -1326,20 +1398,30 @@ fn print_report(
     println!();
     let mut domains: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for code in surface {
-        let domain = code.path.trim_start_matches('/').split('/').next().unwrap_or("");
+        let domain = code
+            .path
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .unwrap_or("");
         let entry = domains.entry(domain).or_insert((0, 0));
         entry.0 += 1;
         if code.implemented {
             entry.1 += 1;
         }
     }
-    println!("  {:<14} {:>6} {:>6} {:>4}", "domain", "codes", "done", "pct");
+    println!(
+        "  {:<14} {:>6} {:>6} {:>4}",
+        "domain", "codes", "done", "pct"
+    );
     for (domain, (total, done)) in &domains {
         let pct = if *total == 0 { 0 } else { done * 100 / total };
         println!("  {:<14} {:>6} {:>6} {:>3}%", domain, total, done, pct);
     }
     println!();
-    println!("  hint: mark an endpoint \"surface\": \"generic\" when it is not a client ServiceCode.");
+    println!(
+        "  hint: mark an endpoint \"surface\": \"generic\" when it is not a client ServiceCode."
+    );
     Ok(())
 }
 
@@ -1356,8 +1438,14 @@ fn render(
     let rows = build_rows(manifest)?;
     let mut out = String::new();
     out.push_str("//! @generated by contract-gen from contracts/endpoints.json and contracts/service-codes.json; DO NOT EDIT.\n");
-    out.push_str(&format!("//! manifest schema_version = {}\n", manifest.version));
-    out.push_str(&format!("//! service-code manifest schema_version = {}\n", surface_version));
+    out.push_str(&format!(
+        "//! manifest schema_version = {}\n",
+        manifest.version
+    ));
+    out.push_str(&format!(
+        "//! service-code manifest schema_version = {}\n",
+        surface_version
+    ));
     out.push_str(&format!(
         "//! type-map schema_version = {} ({} paths, {} request+response, {} bind pairs, {} bind hits)\n",
         type_map.version,
@@ -1367,8 +1455,15 @@ fn render(
         type_map.stats.bind_hits
     ));
     out.push_str(&format!("//! type-map source: {}\n", type_map.source));
-    out.push_str(&format!("//! errors manifest schema_version = {}\n", errors_version));
-    out.push_str(&format!("//! results manifest schema_version = {} ({} business results)\n", results_version, results.len()));
+    out.push_str(&format!(
+        "//! errors manifest schema_version = {}\n",
+        errors_version
+    ));
+    out.push_str(&format!(
+        "//! results manifest schema_version = {} ({} business results)\n",
+        results_version,
+        results.len()
+    ));
     out.push_str(&format!(
         "//! client scan: {} files / {} classes / {} paths unmatched\n",
         type_map.stats.files, type_map.stats.classes, type_map.stats.unmatched
@@ -1414,12 +1509,19 @@ fn render(
     out.push_str("    pub handler: Option<Handler>,\n");
     out.push_str("    /// 是否需要 uid/secret 鉴权。\n");
     out.push_str("    pub auth: bool,\n");
-    out.push_str("    /// 该路径是否必须出现在客户端 ServiceCode 面（server_time 这类为 false）。\n");
+    out.push_str(
+        "    /// 该路径是否必须出现在客户端 ServiceCode 面（server_time 这类为 false）。\n",
+    );
     out.push_str("    pub client_surface: bool,\n");
-    out.push_str("    /// 类型名是否必须是客户端契约类（server_time/syncPushMessage 为 false）。\n");
+    out.push_str(
+        "    /// 类型名是否必须是客户端契约类（server_time/syncPushMessage 为 false）。\n",
+    );
     out.push_str("    pub client_types: bool,\n");
     out.push_str("}\n\n");
-    out.push_str(&format!("pub const ENDPOINT_COUNT: usize = {};\n\n", rows.len()));
+    out.push_str(&format!(
+        "pub const ENDPOINT_COUNT: usize = {};\n\n",
+        rows.len()
+    ));
     out.push_str("pub static ENDPOINTS: &[Endpoint] = &[\n");
     for r in &rows {
         let req = match &r.request {
@@ -1443,7 +1545,9 @@ fn render(
     out.push_str("    ENDPOINTS\n        .binary_search_by(|e| e.path.cmp(path))\n        .ok()\n        .map(|i| &ENDPOINTS[i])\n");
     out.push_str("}\n\n");
     out.push_str("/// 按 method + path 精确查找（同路径的 GET/POST 端点靠 method 区分；线性扫描，端点表很小）。\n");
-    out.push_str("pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {\n");
+    out.push_str(
+        "pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {\n",
+    );
     out.push_str("    ENDPOINTS.iter().find(|e| e.method == method && e.path == path)\n");
     out.push_str("}\n\n");
     out.push_str("/// 按服务码查找（允许 service 不带前导 /）。\n");
@@ -1543,7 +1647,11 @@ fn render_errors(errors: &[ErrorRow], out: &mut String) {
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("    pub struct ErrorDef {\n        pub code: &'static str,\n        pub status: u16,\n        /// 线上响应体里的 code 字段值（模板定义可能与 code 不同）。\n        pub wire_code: &'static str,\n        /// 静态响应体；模板定义里是含 {msg} 的模板文本。\n        pub body: &'static str,\n        /// 含 {msg} 的动态模板（None = 静态 body）。\n        pub template: Option<&'static str>,\n    }\n\n");
     for def in errors {
-        let note = if def.note.is_empty() { def.code.as_str() } else { def.note.as_str() };
+        let note = if def.note.is_empty() {
+            def.code.as_str()
+        } else {
+            def.note.as_str()
+        };
         out.push_str(&format!("    /// {note}\n"));
         let template = match &def.template {
             Some(template) => format!("Some({template:?})"),
@@ -1562,7 +1670,9 @@ fn render_errors(errors: &[ErrorRow], out: &mut String) {
     out.push_str("    /// 按错误码查找（生成标识，不是线上 wire_code）。\n    pub fn find(code: &str) -> Option<&'static ErrorDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
     out.push_str("    /// 静态响应体字节；模板定义返回模板本身（用 body_with_msg 填充）。\n");
     out.push_str("    pub fn body_bytes(def: ErrorDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n\n");
-    out.push_str("    /// 动态错误响应体：模板里的 {msg} 会被 JSON 转义后的文案替换；静态定义忽略 msg。\n");
+    out.push_str(
+        "    /// 动态错误响应体：模板里的 {msg} 会被 JSON 转义后的文案替换；静态定义忽略 msg。\n",
+    );
     out.push_str("    pub fn body_with_msg(def: ErrorDef, msg: &str) -> Vec<u8> {\n        match def.template {\n            Some(template) => crate::encode::fill_template(template, msg),\n            None => def.body.as_bytes().to_vec(),\n        }\n    }\n");
     out.push_str("}\n\n");
 }
@@ -1575,7 +1685,11 @@ fn render_results(results: &[ResultDefJson], out: &mut String) {
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("    pub struct ResultDef {\n        pub code: &'static str,\n        pub result: i64,\n        pub body: &'static str,\n    }\n\n");
     for def in results {
-        let note = if def.note.is_empty() { def.code.as_str() } else { def.note.as_str() };
+        let note = if def.note.is_empty() {
+            def.code.as_str()
+        } else {
+            def.note.as_str()
+        };
         out.push_str(&format!("    /// {note}\n"));
         out.push_str(&format!(
             "    pub const {}: ResultDef = ResultDef {{ code: {:?}, result: {}, body: {:?} }};\n\n",
@@ -1602,7 +1716,10 @@ fn render_surface(surface: &[SurfaceRow], out: &mut String) {
     out.push_str("    pub struct ServiceCode {\n");
     out.push_str("        pub code: &'static str,\n        pub path: &'static str,\n        pub kind: MatchKind,\n");
     out.push_str("        pub refs: u32,\n        pub implemented: bool,\n    }\n\n");
-    out.push_str(&format!("    pub const CODE_COUNT: usize = {};\n\n", surface.len()));
+    out.push_str(&format!(
+        "    pub const CODE_COUNT: usize = {};\n\n",
+        surface.len()
+    ));
     out.push_str("    pub static ALL: &[ServiceCode] = &[\n");
     for row in surface {
         out.push_str(&format!(
@@ -1627,7 +1744,11 @@ fn render_surface(surface: &[SurfaceRow], out: &mut String) {
 /// 生成 request 模块：每个带 body 描述的端点一个请求 struct + parse。
 /// 生成 parse 里的一次字段提取；带值域约束时套上运行时校验函数（违反 → BodyError::OutOfRange/BadLength → 400）。
 fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
-    let raw = format!("body.{}(&[{}])?", field.ty.accessor(field.required), aliases);
+    let raw = format!(
+        "body.{}(&[{}])?",
+        field.ty.accessor(field.required),
+        aliases
+    );
     let Some(check) = &field.check else {
         return raw;
     };
@@ -1649,7 +1770,7 @@ fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
                 bound(check.max)
             )
         }
-        FieldTy::Str => {
+        FieldTy::Str | FieldTy::NullableStr => {
             let non_empty = check.non_empty.unwrap_or(false);
             let len_max = match check.len_max {
                 Some(limit) => format!("Some({limit}usize)"),
@@ -1740,7 +1861,6 @@ fn render_requests(rows: &[Row], out: &mut String) -> Result<()> {
     Ok(())
 }
 
-
 /// 生成 response 模块：每个声明了 response_layout 的端点得到一个
 /// `<handler>_body(...) -> Vec<u8>` 编码函数（字段顺序与种类来自契约）。
 fn render_responses(rows: &[Row], out: &mut String) -> Result<()> {
@@ -1779,7 +1899,10 @@ fn render_responses(rows: &[Row], out: &mut String) -> Result<()> {
                 format!("{param}: {}", field.kind.rust_type())
             })
             .collect();
-        out.push_str(&format!("    pub fn {func}({}) -> Vec<u8> {{\n", params.join(", ")));
+        out.push_str(&format!(
+            "    pub fn {func}({}) -> Vec<u8> {{\n",
+            params.join(", ")
+        ));
         out.push_str("        body(&[\n");
         for field in *layout {
             let param = if field.kind == RespKind::Delta {

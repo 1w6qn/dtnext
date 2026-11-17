@@ -83,6 +83,9 @@ pub struct Config {
     pub config_path: Option<String>,
     #[serde(default)]
     pub log: LogConfig,
+    /// 管理面配置（管理 API + Web 控制台）；缺省不监听，安全默认。
+    #[serde(default)]
+    pub manage: ManageConfig,
 }
 
 /// 启动前资源更新。相对路径均按进程工作目录解析。
@@ -121,7 +124,52 @@ pub struct LogConfig {
 
 impl Default for LogConfig {
     fn default() -> Self {
-        Self { filter: default_log_filter() }
+        Self {
+            filter: default_log_filter(),
+        }
+    }
+}
+
+/// 管理面配置。缺省 = 不监听（listen=None）、只读、token 文件相对配置目录。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ManageConfig {
+    /// 管理面监听地址；None = 不启用管理面。
+    pub listen: Option<String>,
+    /// 只读模式：true 时所有写端点 403（缺省 true）。
+    pub readonly: bool,
+    /// token 文件路径；相对路径按进程工作目录解析。
+    pub token_file: Option<String>,
+    /// 浏览器会话 TTL（秒）。
+    pub session_ttl_sec: u64,
+    /// 允许的浏览器 Origin（逗号分隔）；空 = 只做同源/Host 校验。
+    pub allowed_origins: String,
+    /// 是否提供内置控制台静态资源。
+    pub enable_console: bool,
+    /// 请求体上限（字节）。
+    pub max_body_bytes: usize,
+    /// 审计文件路径；None = 不写审计（Phase 1）。
+    pub audit_path: Option<String>,
+    /// 控制面库（redb）路径；None = run/control.redb（Phase 2 启用）。
+    pub control_db: Option<String>,
+    /// 健康端点是否公开（无需 token）。
+    pub health_public: bool,
+}
+
+impl Default for ManageConfig {
+    fn default() -> Self {
+        Self {
+            listen: None,
+            readonly: true,
+            token_file: None,
+            session_ttl_sec: 3600,
+            allowed_origins: String::new(),
+            enable_console: true,
+            max_body_bytes: 65_536,
+            audit_path: None,
+            control_db: None,
+            health_public: true,
+        }
     }
 }
 
@@ -158,6 +206,7 @@ impl Default for Config {
             config_path: None,
             shop_free_cash_purchase: false,
             log: LogConfig::default(),
+            manage: ManageConfig::default(),
         }
     }
 }
@@ -196,4 +245,3 @@ fn default_snapshot_interval_ms() -> u64 {
 fn default_log_filter() -> String {
     "info".to_string()
 }
-

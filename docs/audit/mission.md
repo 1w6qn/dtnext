@@ -1,5 +1,12 @@
 # mission / medal 族审计（mission 6 + medal 2 = 8 条）
 
+> 2026-11-17：既有 8 条路由的批量原子性、数字消耗品实例、布局校验、原生模型与新旧 WAL 闭环已复核；当前结果见 [本轮报告](mission-medal-2026-11-17.md)。下文保留历史切片口径。
+
+> 2026-11-14 更新：本文件为历史切片记录。任务图/任务组前置、活动领奖条件、勋章事件与
+> C# 响应字段的新修正见 [本轮综合记录](existing-routes-alignment-2026-11-14.md)、
+> [mission 修正](mission-alignment-2026-11-14.md)、[medal 修正](medal-alignment-2026-11-14.md)。
+> 下文“活动任务盲发暂不收紧”“任务组响应不含 items”等旧结论已被本轮修正取代。
+
 > 范围：已实现路由里任务确认与勋章两条族的语义对齐（第一百零八切片）；第一百零九切片补上任务播种与周期刷新（遗留 #1）。审计方法/判据/纪律见 [README.md](README.md)。
 > 内容包探针 `crates/dtnext-data/examples/tmp_activity_mission_probe.rs`、`tmp_group_probe.rs`、`tmp_enum_probe.rs`、`tmp_arkhub_probe.rs` 用完已删。
 

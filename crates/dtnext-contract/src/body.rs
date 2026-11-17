@@ -124,6 +124,36 @@ impl Body {
         }
     }
 
+    /// 可选字符串字段：缺失/null → None，非字符串 → 类型错误。
+    pub fn nullable_string(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
+        match self.lookup(aliases) {
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+        }
+    }
+
+    /// 必填可为 null 的字符串字段：字段缺失 → MissingField；显式 null → None。
+    pub fn required_nullable_string(
+        &self,
+        aliases: &[&'static str],
+    ) -> Result<Option<String>, BodyError> {
+        let Some(object) = self.object.as_ref() else {
+            return Err(BodyError::MissingField(Self::field(aliases)));
+        };
+        for name in aliases {
+            let Some(value) = object.get(*name) else {
+                continue;
+            };
+            return match value {
+                Value::Null => Ok(None),
+                Value::String(text) => Ok(Some(text.clone())),
+                _ => Err(BodyError::FieldType(Self::field(aliases))),
+            };
+        }
+        Err(BodyError::MissingField(Self::field(aliases)))
+    }
+
     /// 可选"字符串或数字"字段（客户端旧版本会把 id 发成数字）。
     pub fn string_or_number(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
         match self.lookup(aliases) {
@@ -138,9 +168,11 @@ impl Body {
     pub fn i64(&self, aliases: &[&'static str]) -> Result<Option<i64>, BodyError> {
         match self.lookup(aliases) {
             None => Ok(None),
-            Some(value) => Ok(Some(parse_i64(value).ok_or_else(|| {
-                BodyError::FieldType(Self::field(aliases))
-            })?)),
+            Some(value) => {
+                Ok(Some(parse_i64(value).ok_or_else(|| {
+                    BodyError::FieldType(Self::field(aliases))
+                })?))
+            }
         }
     }
 
@@ -159,9 +191,10 @@ impl Body {
             Some(Value::Array(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    out.push(parse_i64(item).ok_or_else(|| {
-                        BodyError::FieldType(Self::field(aliases))
-                    })?);
+                    out.push(
+                        parse_i64(item)
+                            .ok_or_else(|| BodyError::FieldType(Self::field(aliases)))?,
+                    );
                 }
                 Ok(Some(out))
             }
@@ -301,4 +334,3 @@ fn parse_i64(value: &Value) -> Option<i64> {
         _ => None,
     }
 }
-

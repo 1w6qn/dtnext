@@ -91,8 +91,10 @@ impl Package {
                     .with_context(|| format!("mmap {}", path.display()))?;
                 (Some(mmap), None)
             } else {
-                (None, Some(std::fs::read(&path)
-                    .with_context(|| format!("read {}", path.display()))?))
+                (
+                    None,
+                    Some(std::fs::read(&path).with_context(|| format!("read {}", path.display()))?),
+                )
             };
 
             let mut indexes = HashMap::new();

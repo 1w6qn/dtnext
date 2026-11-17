@@ -86,7 +86,8 @@ pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
     let mut snapshot = RoomUnlockSnapshot::default();
     if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
         for slot_id in slot_ids {
-            let Some(room_id) = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]) else {
+            let Some(room_id) = state.get_str(&["building", "roomSlots", &slot_id, "roomId"])
+            else {
                 continue;
             };
             let Some(flag) = room_type_flag(&room_id) else {
@@ -134,7 +135,11 @@ pub fn requirements_satisfied_with(
     snapshot: RoomUnlockSnapshot,
 ) -> bool {
     for req in rooms {
-        let reached = snapshot.max_levels.get(&req.room_flag).copied().unwrap_or(0);
+        let reached = snapshot
+            .max_levels
+            .get(&req.room_flag)
+            .copied()
+            .unwrap_or(0);
         if reached < req.room_level {
             return false;
         }

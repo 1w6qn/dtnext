@@ -28,8 +28,8 @@ pub struct Index {
 
 impl Index {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("open index {}", path.display()))?;
+        let file =
+            std::fs::File::open(path).with_context(|| format!("open index {}", path.display()))?;
         let mmap = unsafe { Mmap::map(&file) }
             .with_context(|| format!("mmap index {}", path.display()))?;
         Self::parse(Data::MMmap(mmap))
@@ -124,4 +124,3 @@ impl Index {
         None
     }
 }
-

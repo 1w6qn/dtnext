@@ -334,10 +334,7 @@ async fn run_phase(
         let _ = task.await;
     }
     let elapsed = start.elapsed().as_secs_f64().max(0.001);
-    let per_op = hist
-        .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
+    let per_op = hist.lock().map(|guard| guard.clone()).unwrap_or_default();
     PhaseStats {
         ok: ok.load(Ordering::Relaxed),
         failed: failed.load(Ordering::Relaxed),

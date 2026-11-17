@@ -25,12 +25,7 @@ impl fmt::Debug for Record<'_> {
 use std::fmt;
 
 impl<'a> Record<'a> {
-    pub fn new(
-        buf: &'a [u8],
-        pos: usize,
-        class: &'a ClassDef,
-        schema: &'a Schema,
-    ) -> Option<Self> {
+    pub fn new(buf: &'a [u8], pos: usize, class: &'a ClassDef, schema: &'a Schema) -> Option<Self> {
         // 表头 4 字节 soffset 必须能指向一个合法 vtable
         if pos + 4 > buf.len() {
             return None;

@@ -15,9 +15,9 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::blob_source::{BlobSource, DirSource};
+use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, merge_item, RewardBundle};
 use crate::GrantedItem;
-use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
 mod v1;
@@ -196,7 +196,9 @@ fn ensure_array_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Vec<Value
     if needs {
         map.insert(key.to_string(), json!([]));
     }
-    map.get_mut(key).and_then(Value::as_array_mut).expect("array")
+    map.get_mut(key)
+        .and_then(Value::as_array_mut)
+        .expect("array")
 }
 
 /// 购买记录：shop.info 里按 id 累加（参考实现 recordPurchase 同口径）。
@@ -241,12 +243,12 @@ fn ensure_crisis_root(mut root: Value) -> Value {
     map.entry("lst").or_insert_with(|| json!(0));
     map.entry("nst").or_insert_with(|| json!(0));
     map.entry("map").or_insert_with(|| json!({}));
-    map.entry("shop").or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
+    map.entry("shop")
+        .or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
     map.entry("season").or_insert_with(|| json!({}));
     map.entry("box").or_insert_with(|| json!([]));
-    map.entry("training").or_insert_with(|| {
-        json!({ "nst": 0, "currentStage": [], "stage": {} })
-    });
+    map.entry("training")
+        .or_insert_with(|| json!({ "nst": 0, "currentStage": [], "stage": {} }));
     root
 }
 
@@ -352,11 +354,12 @@ pub fn v1_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> 
         root["current"] = json!(season_id);
     }
     let changed = store_crisis(state, &root).unwrap_or(false);
-    let data = tables
-        .v1_data()
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    CrisisV1Info { ts: now, data, changed }
+    let data = tables.v1_data().cloned().unwrap_or_else(|| json!({}));
+    CrisisV1Info {
+        ts: now,
+        data,
+        changed,
+    }
 }
 
 /// 历史 WAL 专用：保留旧版不校验选约、允许覆盖凭证的解释。
@@ -551,7 +554,11 @@ pub fn v1_challenge_reward_point(
         let challenge = ensure_obj_child(permanent, "challenge");
         let point_list = ensure_obj_child(challenge, "pointList");
         let current = json_i64(point_list, point_id);
-        if !point_list.as_object().map(|map| map.contains_key(point_id)).unwrap_or(false) {
+        if !point_list
+            .as_object()
+            .map(|map| map.contains_key(point_id))
+            .unwrap_or(false)
+        {
             point_list[point_id] = json!(now);
         } else if current == -1 {
             point_list[point_id] = json!(now);
@@ -674,7 +681,8 @@ fn ensure_crisis_v2_root(mut root: Value) -> Value {
         }
     }
     map.entry("seasons").or_insert_with(|| json!({}));
-    map.entry("shop").or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
+    map.entry("shop")
+        .or_insert_with(|| json!({ "coin": 0, "info": [], "progressInfo": {} }));
     // 官服初值都是 -1（无「上次新纪录」「下次刷新」）。
     map.entry("newRecordTs").or_insert_with(|| json!(-1));
     map.entry("nst").or_insert_with(|| json!(-1));
@@ -706,8 +714,10 @@ fn ensure_v2_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
     }
     let pm = perm.as_object_mut().expect("permanent");
     pm.entry("state").or_insert_with(|| json!(0));
-    pm.entry("scoreTotal").or_insert_with(|| json!([0, 0, 0, 0, 0, 0]));
-    pm.entry("scoreSingle").or_insert_with(|| json!([0, 0, 0, 0, 0, 0]));
+    pm.entry("scoreTotal")
+        .or_insert_with(|| json!([0, 0, 0, 0, 0, 0]));
+    pm.entry("scoreSingle")
+        .or_insert_with(|| json!([0, 0, 0, 0, 0, 0]));
     pm.entry("comment").or_insert_with(|| json!([]));
     pm.entry("rune").or_insert_with(|| json!({}));
     pm.entry("exRunes").or_insert_with(|| json!({}));
@@ -868,10 +878,7 @@ fn evaluate_v2_nodes(
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let first = params
-            .first()
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let first = params.first().and_then(Value::as_str).unwrap_or("");
         let list: Vec<&str> = first
             .split(';')
             .map(str::trim)
@@ -1137,6 +1144,10 @@ fn v2_settle(
     };
     if cleared {
         let season = ensure_v2_season(&mut root, &season_id);
+        let current_total = scored
+            .current
+            .iter()
+            .fold(0_i64, |sum, score| sum.saturating_add(*score));
         if permanent {
             season["permanent"]["state"] = json!(1);
             let mut single = six_array(season["permanent"].get("scoreSingle"));
@@ -1147,6 +1158,15 @@ fn v2_settle(
                 }
             }
             season["permanent"]["scoreSingle"] = six_json(&single);
+            // 总分纪录保留同一次通关的完整向量；单维历史最高分另存于 scoreSingle。
+            let totals = six_array(season["permanent"].get("scoreTotal"));
+            let record_total = totals
+                .iter()
+                .fold(0_i64, |sum, score| sum.saturating_add(*score));
+            if current_total > record_total {
+                season["permanent"]["scoreTotal"] = six_json(&scored.current);
+                outcome.is_new_record = true;
+            }
             outcome.score_record = single;
         } else {
             let temporary = ensure_obj_child(season, "temporary");
@@ -1156,11 +1176,12 @@ fn v2_settle(
                 map["scoreTotal"] = json!([0, 0, 0, 0, 0, 0]);
             }
             let mut totals = six_array(map.get("scoreTotal"));
-            for idx in 0..6 {
-                if scored.current[idx] > totals[idx] {
-                    totals[idx] = scored.current[idx];
-                    outcome.is_new_record = true;
-                }
+            let record_total = totals
+                .iter()
+                .fold(0_i64, |sum, score| sum.saturating_add(*score));
+            if current_total > record_total {
+                totals = scored.current;
+                outcome.is_new_record = true;
             }
             map["scoreTotal"] = six_json(&totals);
             outcome.score_record = totals;
@@ -1206,8 +1227,7 @@ fn v2_settle(
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            let satisfied: BTreeSet<&str> =
-                scored.satisfied.iter().map(String::as_str).collect();
+            let satisfied: BTreeSet<&str> = scored.satisfied.iter().map(String::as_str).collect();
             let reward = ensure_obj_child(perm, "reward");
             for (reward_id, node) in &reward_nodes {
                 let need_ids: Vec<&str> = node

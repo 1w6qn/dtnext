@@ -1,14 +1,16 @@
-//! 主页/背景/低电量/家具音效语言设置四个端点，语义按参考实现
+//! 主页/背景/低电量/NPC 图鉴语音设置，参考路由入口位于
 //! `D:/develop/DoctorateTs/app/game/modules/home/home-manager.ts`：
 //!
-//! - setBackground：背景 id 必须在 `display_meta_table.homeBackgroundData.homeBgDataList[].bgId`；
-//! - setHomeTheme：主题 id 必须在 `...homeBackgroundData.themeList[].id`；
+//! - setBackground：背景 id 必须在 `display_meta_table.homeBackgroundData.homeBgDataList[].bgId`，
+//!   且玩家 `background.bgs[id].unlock` 为正时间戳；仅有解锁条件的记录不表示已拥有；
+//! - setHomeTheme：主题 id 必须在 `...homeBackgroundData.themeList[].id` 且玩家已解锁；
 //! - setLowPower：直接写 `setting.perf.lowPower`（客户端只发 0/1，越界由契约 check 拦成 400）；
-//! - changeLan：干员 id 不在 character_table 时返回业务结果 1（参考实现返回 false 后包成 result:1），
-//!   语种不在客户端白名单里 400，成功后写 `npcAudio[id].npcShowAudioInfoFlag`。
+//! - changeLan：id 必须是图鉴中有音频的 NPC，且该 NPC 的 VoiceLangDict 包含请求语种；
+//!   未知 NPC/未提供的语种回 result:1，全局非法语种回 400，成功后写语言枚举的 JSON 字段
+//!   `npcAudio[id].npcShowAudioInfoFlag`（此处不是 NPCData 中同名的 bool 展示开关）。
 //!
 //! 与参考实现的偏离：任务事件（如设置背景触发的任务进度）不实现；`npcAudio` 缺条目时只补
-//! `npcShowAudioInfoFlag`（旧实现的 `voiceLan` 字段在 2.7 客户端已不存在）。
+//! `npcShowAudioInfoFlag`。原生 PlayerNpcWithAudio.voiceLan 使用该 JSON 别名，不能另写 voiceLan。
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -95,10 +97,20 @@ pub fn set_home_theme(
     if !known {
         return Err(RuleError::bad_request(format!("未知主题：{theme_id}")));
     }
-    Ok(state.set_value(&["homeTheme", "selected"], Value::String(theme_id.to_string()))?)
+    if state
+        .get_i64(&["homeTheme", "themes", theme_id, "unlock"])
+        .unwrap_or(0)
+        <= 0
+    {
+        return Err(RuleError::bad_request(format!("主题未解锁：{theme_id}")));
+    }
+    Ok(state.set_value(
+        &["homeTheme", "selected"],
+        Value::String(theme_id.to_string()),
+    )?)
 }
 
-/// /background/setBackground：写 `background.selected`。
+/// /background/setBackground：校验内容与玩家解锁记录后写 `background.selected`。
 pub fn set_background(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -110,7 +122,17 @@ pub fn set_background(
     if !known {
         return Err(RuleError::bad_request(format!("未知背景：{bg_id}")));
     }
-    Ok(state.set_value(&["background", "selected"], Value::String(bg_id.to_string()))?)
+    if state
+        .get_i64(&["background", "bgs", bg_id, "unlock"])
+        .unwrap_or(0)
+        <= 0
+    {
+        return Err(RuleError::bad_request(format!("背景未解锁：{bg_id}")));
+    }
+    Ok(state.set_value(
+        &["background", "selected"],
+        Value::String(bg_id.to_string()),
+    )?)
 }
 
 /// /setting/perf/setLowPower：写 `setting.perf.lowPower`。
@@ -130,14 +152,41 @@ pub fn char_known(package: &Package, char_id: &str) -> bool {
         .is_some()
 }
 
-/// /npcAudio/changeLan 的结果：`result` 是回包字段（0 成功 / 1 未知干员）。
+/// /npcAudio/changeLan 的兼容回包字段（0 成功 / 1 非音频 NPC 或该语种不可用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NpcAudioOutcome {
     pub changed: bool,
     pub result: i64,
 }
 
-/// /npcAudio/changeLan：校验干员与语种后写 `npcAudio[id].npcShowAudioInfoFlag`。
+/// NPC 图鉴音频独立于玩家 troop 实例；仅接受该 NPC 实际提供的语种。
+pub(crate) fn npc_audio_known(package: &Package, npc_id: &str) -> bool {
+    package
+        .record("handbook_info_table", "NpcDict", npc_id)
+        .is_some_and(|npc| {
+            npc.str("NpcId") == Some(npc_id) && npc.bool("NpcShowAudioInfoFlag") == Some(true)
+        })
+}
+
+pub(crate) fn npc_voice_available(package: &Package, npc_id: &str, voice_lan: &str) -> bool {
+    let Some(languages) = package
+        .record("charword_table", "VoiceLangDict", npc_id)
+        .and_then(|data| data.list("VoiceLangInfoDataDict"))
+    else {
+        return false;
+    };
+    (0..languages.len()).any(|index| {
+        languages.table(index).is_some_and(|entry| {
+            entry.table("Value").is_some()
+                && entry
+                    .i64("Key")
+                    .and_then(|key| package.enum_name("enum__Torappu_VoiceLangType", key))
+                    == Some(voice_lan)
+        })
+    })
+}
+
+/// /npcAudio/changeLan：写入 PlayerNpcWithAudio.voiceLan 的 JSON 别名，保留兼容结果形状。
 pub fn npc_audio_change_lan(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -145,7 +194,7 @@ pub fn npc_audio_change_lan(
     voice_lan: &str,
 ) -> Result<NpcAudioOutcome, RuleError> {
     let known = package
-        .map(|pkg| char_known(pkg, char_id))
+        .map(|pkg| npc_audio_known(pkg, char_id))
         .unwrap_or(false);
     if !known {
         return Ok(NpcAudioOutcome {
@@ -156,12 +205,15 @@ pub fn npc_audio_change_lan(
     if !VOICE_LANGS.contains(&voice_lan) {
         return Err(RuleError::bad_request(format!("非法语种：{voice_lan}")));
     }
+    if !package.is_some_and(|pkg| npc_voice_available(pkg, char_id, voice_lan)) {
+        return Ok(NpcAudioOutcome {
+            changed: false,
+            result: 1,
+        });
+    }
     let changed = state.set_value(
         &["npcAudio", char_id, "npcShowAudioInfoFlag"],
         Value::String(voice_lan.to_string()),
     )?;
-    Ok(NpcAudioOutcome {
-        changed,
-        result: 0,
-    })
+    Ok(NpcAudioOutcome { changed, result: 0 })
 }

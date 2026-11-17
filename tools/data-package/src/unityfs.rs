@@ -123,7 +123,10 @@ fn decompress_lz4ak(compressed: &[u8], expected: usize) -> Result<Vec<u8>> {
         let mut lit = literal_length;
         if literal_length == 0x0f {
             loop {
-                let b = *data.get(ip).ok_or_else(|| anyhow::anyhow!("lz4ak: literal ext eof"))? as usize;
+                let b = *data
+                    .get(ip)
+                    .ok_or_else(|| anyhow::anyhow!("lz4ak: literal ext eof"))?
+                    as usize;
                 ip += 1;
                 lit += b;
                 if b != 0xff {
@@ -137,8 +140,12 @@ fn decompress_lz4ak(compressed: &[u8], expected: usize) -> Result<Vec<u8>> {
             break;
         }
 
-        let hi = *data.get(ip).ok_or_else(|| anyhow::anyhow!("lz4ak: offset eof"))? as usize;
-        let lo = *data.get(ip + 1).ok_or_else(|| anyhow::anyhow!("lz4ak: offset eof"))? as usize;
+        let hi = *data
+            .get(ip)
+            .ok_or_else(|| anyhow::anyhow!("lz4ak: offset eof"))? as usize;
+        let lo = *data
+            .get(ip + 1)
+            .ok_or_else(|| anyhow::anyhow!("lz4ak: offset eof"))? as usize;
         let offset = (hi << 8) | lo;
         data[ip] = (offset & 0xff) as u8;
         data[ip + 1] = ((offset >> 8) & 0xff) as u8;
@@ -147,7 +154,10 @@ fn decompress_lz4ak(compressed: &[u8], expected: usize) -> Result<Vec<u8>> {
         let mut m = match_length;
         if match_length == 0x0f {
             loop {
-                let b = *data.get(ip).ok_or_else(|| anyhow::anyhow!("lz4ak: match ext eof"))? as usize;
+                let b = *data
+                    .get(ip)
+                    .ok_or_else(|| anyhow::anyhow!("lz4ak: match ext eof"))?
+                    as usize;
                 ip += 1;
                 m += b;
                 if b != 0xff {
@@ -304,7 +314,11 @@ pub fn parse_serialized_file(sf: &[u8]) -> Result<Vec<TextAsset>> {
             r.skip(2)?; // scriptTypeIndex
         }
         if version >= 13 {
-            let has_script_id = if version >= 16 { class_id == 114 } else { class_id < 0 };
+            let has_script_id = if version >= 16 {
+                class_id == 114
+            } else {
+                class_id < 0
+            };
             if has_script_id {
                 r.skip(16)?;
             }
@@ -341,7 +355,11 @@ pub fn parse_serialized_file(sf: &[u8]) -> Result<Vec<TextAsset>> {
         };
         let size = r.i32le()? as usize;
         let type_id = r.i32le()?;
-        objs.push(ObjectEntry { start, size, type_id });
+        objs.push(ObjectEntry {
+            start,
+            size,
+            type_id,
+        });
     }
 
     let ta_type_idx = class_ids.iter().position(|&c| c == 49);

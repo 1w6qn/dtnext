@@ -17,20 +17,21 @@ mod persist;
 mod shop_wal;
 mod rune;
 mod gallery;
+pub use dtnext_rules::social_profile::SocialProfileContext;
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dtnext_contract::encode::{body, Part, EMPTY_DELTA};
+use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_mail::{MailItem, MailState, MailTemplate};
@@ -53,6 +54,13 @@ const MAIL_SEQ_KEY: &str = "mail:seq";
 /// 旧邮件库导入标记（每个分片库一次）。
 const MAIL_IMPORTED_KEY: &str = "mail:imported";
 
+#[derive(Clone, Copy)]
+enum MailReplyKind {
+    Single,
+    Batch,
+    Remove,
+}
+
 /// 状态库 aux 里的支付订单行（整份订单列表序列化为一条 JSON 数组）。
 const PAY_ORDERS_KEY: &str = "pay:orders";
 /// 旧订单文件导入标记（每个分片库一次）。
@@ -62,95 +70,77 @@ const PAY_IMPORTED_KEY: &str = "pay:imported";
 static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 use persist::{
-    Record, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR,
-    OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_PAY_CONFIRM,
-    OP_TRAINING_GROUND_BATTLE_FINISH, OP_TRAINING_GROUND_BATTLE_START,
-    OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR, OP_DELETE_PRESET_QUEUE,
-    OP_EDIT_PRESET_QUEUE, OP_USE_ONE_PRESET_QUEUE,
-    OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
-    OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_SET_BUILDING_ASSIST, OP_SETTLE_MANUFACTURE,
-    OP_BUY_LABOR, OP_CLEAN_ROOM_SLOT, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA, OP_UPGRADE_ROOM,
-    OP_USE_ITEM, OP_WORKSHOP_SYNTHESIS,
+    Record, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
+    OP_BATCH_REST_CHAR, OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM,
+    OP_CHANGE_MANUFACTURE_SOLUTION, OP_CLEAN_ROOM_SLOT, OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM,
+    OP_DELETE_PRESET_QUEUE, OP_EDIT_PRESET_QUEUE, OP_PAY_CONFIRM, OP_SETTLE_MANUFACTURE,
+    OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA, OP_TEMPLATE_SHOP_BUY,
+    OP_TEMPLATE_SHOP_GET, OP_TRAINING_GROUND_BATTLE_FINISH, OP_TRAINING_GROUND_BATTLE_START,
+    OP_UPGRADE_ROOM, OP_USE_ITEM, OP_USE_ONE_PRESET_QUEUE, OP_WORKSHOP_SYNTHESIS,
 };
 use persist::{
-    OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR, OP_GACHA_TEN_ADVANCED,
-    OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
+    OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_ADDON_STORY_UNLOCK, OP_AUTO_CONFIRM_MISSIONS,
+    OP_BATCH_SET_CHAR_VOICE_LAN, OP_BIND_NICK_NAME, OP_BOOST_POTENTIAL, OP_BUY_AP,
+    OP_CAMPAIGN_BATTLE_SWEEP, OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD,
+    OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START, OP_CHAIN_LOGIN_FINAL_REWARDS,
+    OP_CHAIN_LOGIN_REWARD, OP_CHANGE_AVATAR, OP_CHANGE_CHAR_SKIN, OP_CHANGE_CHAR_TEMPLATE,
+    OP_CHANGE_DIY_SOLUTION, OP_CHANGE_MARK_STAR, OP_CHANGE_PRESET_NAME, OP_CHANGE_RESUME,
+    OP_CHANGE_SALE_SOLUTION, OP_CHANGE_SECRETARY, OP_CHANGE_SKIN_SP_STATE, OP_CHANGE_SQUAD_NAME,
+    OP_CHANGE_STRATEGY, OP_CHAR_BUILD_ADDON_FINISH, OP_CHAR_BUILD_ADDON_START,
+    OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET, OP_CHAR_ROTATION_SET_CURRENT,
+    OP_CHAR_ROTATION_UPDATE_PRESET, OP_CHECK_IN, OP_CLUE, OP_COMPLETE_UPGRADE_SPECIALIZATION,
+    OP_CONFIRM_MISSION, OP_CONFIRM_MISSION_GROUP, OP_CONFIRM_MISSION_LIST,
+    OP_CONFIRM_MULTI_GROUP_MISSION_LIST, OP_CONFIRM_PRIVATE_DORM_INTIMACY, OP_CRISIS_BATTLE_FINISH,
+    OP_CRISIS_BATTLE_START, OP_CRISIS_BUY_GOODS, OP_CRISIS_CHALLENGE_REWARD_ALL,
+    OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_GET_ALL_ITEMS,
+    OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_GET_INFO, OP_CRISIS_UNLOCK_MAP_RANK, OP_CRISIS_UNLOCK_RUNE,
+    OP_CRISIS_V2_BATTLE_FINISH, OP_CRISIS_V2_BATTLE_START, OP_CRISIS_V2_BUY_GOOD,
+    OP_CRISIS_V2_CONFIRM_MISSIONS, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_GET_INFO,
+    OP_CRISIS_V2_GET_SNAPSHOT, OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER,
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
-    OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA,
-    OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_PRESET_NAME,
-    OP_CHANGE_SALE_SOLUTION, OP_CHANGE_STRATEGY, OP_CLUE, OP_COMPLETE_UPGRADE_SPECIALIZATION,
-    OP_CONFIRM_PRIVATE_DORM_INTIMACY,
-    OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER, OP_EDIT_LOCK_QUEUE,
-    OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_SAVE_DIY_PRESET_SOLUTION,
-    OP_RECEIVE_SOCIAL_POINT, OP_SET_ASSIST_CHAR_LIST, OP_SET_CARD_SHOW_MEDAL, OP_SET_PUSH_FLAG,
-    OP_BIND_NICK_NAME, OP_BUY_AP, OP_CHANGE_AVATAR, OP_CHANGE_RESUME, OP_CHANGE_SECRETARY,
-    OP_EXCHANGE_DIAMOND_SHARD, OP_USE_ITEMS, OP_USE_RENAME_CARD,
-    OP_CONFIRM_MISSION, OP_CONFIRM_MISSION_LIST, OP_AUTO_CONFIRM_MISSIONS,
-    OP_CONFIRM_MISSION_GROUP, OP_CONFIRM_MULTI_GROUP_MISSION_LIST, OP_EXCHANGE_MISSION_REWARDS,
-    OP_SET_DEFAULT_SKILL, OP_UPGRADE_SKILL, OP_CHANGE_CHAR_SKIN, OP_CHANGE_CHAR_TEMPLATE,
-    OP_CHANGE_SKIN_SP_STATE, OP_BOOST_POTENTIAL, OP_SET_CHAR_VOICE_LAN,
-    OP_BATCH_SET_CHAR_VOICE_LAN, OP_CHANGE_MARK_STAR,
-    OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM, OP_UPGRADE_CHAR, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM,
-    OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM,    OP_SET_EQUIPMENT, OP_UNLOCK_EQUIPMENT, OP_UPGRADE_EQUIPMENT,
-    OP_SET_HOME_THEME, OP_SET_BACKGROUND, OP_SET_LOW_POWER, OP_NPC_AUDIO_CHANGE_LAN,
-    OP_CHAR_ROTATION_SET_CURRENT, OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET,
-    OP_CHAR_ROTATION_UPDATE_PRESET,
-    OP_GRANT_MAIL_ITEMS,
-    OP_SQUAD_FORMATION, OP_CHANGE_SQUAD_NAME, OP_UNLOCK_HIDE_STAGE, OP_FINISH_STORY_STAGE,
-    OP_GET_MAINLINE_CACHE, OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_RECORD_REWARDS,
-    OP_RESLOCK, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM, OP_EDIT_NAME_CARD, OP_CHECK_IN,
-    OP_EQUIP_MISSION_PROGRESS,
-    OP_TEAM_COLLECTION_REWARD,
-    OP_STORY_REVIEW_MARK_ACCE_KNOWN, OP_STORY_REVIEW_READ, OP_STORY_REVIEW_UNLOCK_BY_COIN,
-    OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD, OP_FINISH_STORY,
-    OP_SP_CHAR_MISSION_REWARD, OP_ADDON_STORY_UNLOCK,
-    OP_RECRUIT_SYNC, OP_RECRUIT_CANCEL, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_NORMAL,
-    OP_RECRUIT_BOOST, OP_RECRUIT_FINISH, OP_RECRUIT_REFRESH_TAGS,
-    OP_RETRO_UNLOCK_BLOCK, OP_RETRO_TRAIL_REWARD,
-    OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD, OP_CAMPAIGN_BATTLE_SWEEP,
-    OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START,
+    OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_EDIT_LOCK_QUEUE, OP_EDIT_NAME_CARD,
+    OP_EQUIP_MISSION_PROGRESS, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM, OP_EXCHANGE_DIAMOND_SHARD,
+    OP_EXCHANGE_MISSION_REWARDS, OP_FINISH_STORY, OP_FINISH_STORY_STAGE, OP_FOOTBALL_BATTLE_START,
+    OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR, OP_GACHA_TEN_ADVANCED,
+    OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_GET_COW_LEVEL_REWARD,
+    OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS, OP_GRANT_MAIL_ITEMS, OP_INVITE_PROCESS,
+    OP_INVITE_SWITCH_ACCEPT, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM,
+    OP_NPC_AUDIO_CHANGE_LAN, OP_OPEN_SERVER_CHECKIN_REWARD, OP_PERFORMANCE_STORY_START,
     OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
-    OP_FOOTBALL_BATTLE_START, OP_RUNE_BATTLE_FINISH, OP_RUNE_BATTLE_START,
-    OP_VEC_BREAK_CHANGE_BUFF, OP_VEC_BREAK_DEFEND_FINISH, OP_VEC_BREAK_DEFEND_START,
-    OP_VEC_BREAK_OFFENSE_FINISH, OP_VEC_BREAK_OFFENSE_START, OP_VEC_BREAK_SET_DEFEND,
-    OP_CHAR_BUILD_ADDON_FINISH, OP_CHAR_BUILD_ADDON_START,
-    OP_CHAIN_LOGIN_REWARD, OP_CHAIN_LOGIN_FINAL_REWARDS, OP_OPEN_SERVER_CHECKIN_REWARD,
-    OP_INVITE_SWITCH_ACCEPT, OP_INVITE_PROCESS,
-    OP_TEMPLATE_TRAP_SET_SQUAD, OP_PERFORMANCE_STORY_START,
-    OP_TOWER_LAYER_REWARD, OP_TOWER_SEASON_MISSION_AWARD, OP_TOWER_SWEEP_GAME,
-    OP_TOWER_BATTLE_FINISH, OP_TOWER_BATTLE_START, OP_TOWER_CHOOSE_SUB_GOD_CARD, OP_TOWER_CREATE_GAME,
-    OP_TOWER_INIT_CARD, OP_TOWER_INIT_GAME, OP_TOWER_INIT_GOD_CARD, OP_TOWER_RECRUIT,
-    OP_TOWER_SETTLE_GAME,
-    OP_SHOP_BUY_LOW_GOOD, OP_SHOP_BUY_HIGH_GOOD, OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EXTRA_GOOD,
-    OP_SHOP_BUY_LMTGS_GOOD, OP_SHOP_BUY_EPGS_GOOD, OP_SHOP_BUY_REP_GOOD, OP_SHOP_BUY_SOCIAL_GOOD,
-    OP_SHOP_BUY_CASH_GOOD, OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_SKIN_GOOD,
-    OP_SHOP_BUY_GACHA_SKIN_GOOD, OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_DECOMPOSE_POTENTIAL,
-    OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_USE_VOUCHER_SKIN,
-    OP_SHOP_REFRESH_MONTHLY, OP_SHOP_REFRESH_GP,
-    OP_RLV2_CREATE_GAME, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
-    OP_RLV2_GIVE_UP_GAME, OP_RLV2_FINISH_EVENT, OP_RLV2_CONFIRM_PREDICT,
-    OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
-    OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_MOVE_TO, OP_RLV2_SELECT_CHOICE,
-    OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_RECRUIT_CHAR, OP_RLV2_CLOSE_RECRUIT_TICKET,
-    OP_RLV2_DICE_CHOICE, OP_RLV2_GAME_SETTLE, OP_RLV2_BUY_GOODS, OP_RLV2_LEAVE_SHOP,
-    OP_RLV2_EXPEDITION_CHOICE, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
-    OP_RLV2_REFRESH_SHOP, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_BANK_PUT,
-    OP_RLV2_BANK_WITHDRAW, OP_RLV2_CONFIRM_TRADER_RETURN,
-    OP_RLV2_BP_GET_REWARD,
-    OP_RLV2_USE_TOTEM,
-    OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_NODE_MISSION_CLOSE_TIP, OP_RLV2_NODE_MISSION_CONFIRM,
-    OP_RLV2_GET_TICKET_ASSIST_LIST,
-    OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, OP_RLV2_SET_PINNED, OP_RLV2_NODE_MISSION_GIVE_UP,
-    OP_CRISIS_GET_INFO, OP_CRISIS_BATTLE_START, OP_CRISIS_BATTLE_FINISH,
-    OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_ALL,
-    OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_BUY_GOODS, OP_CRISIS_GET_ALL_ITEMS, OP_CRISIS_UNLOCK_MAP_RANK,
-    OP_CRISIS_UNLOCK_RUNE,
-    OP_CRISIS_V2_GET_INFO, OP_CRISIS_V2_BATTLE_START, OP_CRISIS_V2_BATTLE_FINISH,
-    OP_CRISIS_V2_GET_SNAPSHOT, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_BUY_GOOD,
-    OP_CRISIS_V2_CONFIRM_MISSIONS,
-
-    OP_SETTLE_SALE, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_SPECIALIZATION, OP_VISIT_BUILDING,
-    OP_WORKSHOP_DECOMPOSITION,
+    OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
+    OP_RECEIVE_SOCIAL_POINT, OP_RECRUIT_BOOST, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_CANCEL,
+    OP_RECRUIT_FINISH, OP_RECRUIT_NORMAL, OP_RECRUIT_REFRESH_TAGS, OP_RECRUIT_SYNC, OP_RESLOCK,
+    OP_RETRO_TRAIL_REWARD, OP_RETRO_UNLOCK_BLOCK, OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_BANK_PUT,
+    OP_RLV2_BANK_WITHDRAW, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
+    OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
+    OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CLOSE_RECRUIT_TICKET, OP_RLV2_CONFIRM_PREDICT,
+    OP_RLV2_CONFIRM_TRADER_RETURN, OP_RLV2_CONFIRM_ZONE_REWARD, OP_RLV2_CREATE_GAME,
+    OP_RLV2_DICE_CHOICE, OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_FINISH_EVENT, OP_RLV2_GAME_SETTLE,
+    OP_RLV2_GIVE_UP_GAME, OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_MOVE_TO,
+    OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_RECRUIT_CHAR, OP_RLV2_REFRESH_SHOP, OP_RLV2_SELECT_CHOICE,
+    OP_RLV2_SET_PINNED, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_REROLL_NODE,
+    OP_RUNE_BATTLE_FINISH, OP_RUNE_BATTLE_START, OP_SAVE_DIY_PRESET_SOLUTION, OP_SETTLE_SALE,
+    OP_SET_ASSIST_CHAR_LIST,
+    OP_SET_BACKGROUND, OP_SET_CARD_SHOW_MEDAL, OP_SET_CHAR_VOICE_LAN, OP_SET_DEFAULT_SKILL,
+    OP_SET_EQUIPMENT, OP_SET_HOME_THEME, OP_SET_LOW_POWER, OP_SET_PUSH_FLAG, OP_SHOP_BUY_CASH_GOOD,
+    OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EPGS_GOOD, OP_SHOP_BUY_EXTRA_GOOD,
+    OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_GACHA_SKIN_GOOD,
+    OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_BUY_HIGH_GOOD,
+    OP_SHOP_BUY_LMTGS_GOOD, OP_SHOP_BUY_LOW_GOOD, OP_SHOP_BUY_REP_GOOD, OP_SHOP_BUY_SKIN_GOOD,
+    OP_SHOP_BUY_SOCIAL_GOOD, OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL, OP_SHOP_DECOMPOSE_POTENTIAL,
+    OP_SHOP_REFRESH_GP, OP_SHOP_REFRESH_MONTHLY, OP_SHOP_USE_VOUCHER_SKIN,
+    OP_SP_CHAR_MISSION_REWARD, OP_SQUAD_FORMATION, OP_STORY_REVIEW_MARK_ACCE_KNOWN,
+    OP_STORY_REVIEW_READ, OP_STORY_REVIEW_REWARD_GROUP, OP_STORY_REVIEW_TRAIL_REWARD,
+    OP_STORY_REVIEW_UNLOCK_BY_COIN, OP_TEAM_COLLECTION_REWARD, OP_TEMPLATE_TRAP_SET_SQUAD,
+    OP_TOWER_BATTLE_FINISH, OP_TOWER_BATTLE_START, OP_TOWER_CHOOSE_SUB_GOD_CARD,
+    OP_TOWER_CREATE_GAME, OP_TOWER_INIT_CARD, OP_TOWER_INIT_GAME, OP_TOWER_INIT_GOD_CARD,
+    OP_TOWER_LAYER_REWARD, OP_TOWER_RECRUIT, OP_TOWER_SEASON_MISSION_AWARD, OP_TOWER_SETTLE_GAME,
+    OP_TOWER_SWEEP_GAME, OP_UNLOCK_EQUIPMENT, OP_UNLOCK_HIDE_STAGE, OP_UPGRADE_CHAR,
+    OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM, OP_UPGRADE_DIY_LEVEL, OP_UPGRADE_EQUIPMENT,
+    OP_UPGRADE_SKILL, OP_UPGRADE_SPECIALIZATION, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM,
+    OP_USE_ITEMS, OP_USE_RENAME_CARD, OP_VEC_BREAK_CHANGE_BUFF, OP_VEC_BREAK_DEFEND_FINISH,
+    OP_VEC_BREAK_DEFEND_START, OP_VEC_BREAK_OFFENSE_FINISH, OP_VEC_BREAK_OFFENSE_START,
+    OP_VEC_BREAK_SET_DEFEND, OP_VISIT_BUILDING, OP_WORKSHOP_DECOMPOSITION,
 };
 
 /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
@@ -353,7 +343,7 @@ pub enum ShardRequest {
         char_inst_ids: Option<Vec<i64>>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #2：使用推荐预设队列（自动挑心情比例最高的一组并应用；WAL op=13）。
+    /// 模块 #2：应用指定预设；旧请求不带 index 时自动推荐（WAL op=13）。
     UseOnePresetQueue {
         uid: String,
         now: i64,
@@ -533,7 +523,7 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #2：/building/gainAssistIntimacy（只处理助战；WAL op=30）。
+    /// 模块 #2：/building/gainAssistIntimacy（领取指定干员助战信赖；WAL op=30）。
     GainAssistIntimacy {
         uid: String,
         now: i64,
@@ -655,6 +645,10 @@ pub enum ShardRequest {
         target_skill: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 社交：列出驻留、WAL 与状态库中真实存在的账号，不物化新玩家。
+    SocialPlayerIds {
+        reply: oneshot::Sender<ShardResult>,
+    },
     SocialRead {
         uid: String,
         now: i64,
@@ -668,10 +662,13 @@ pub enum ShardRequest {
         take_delta: bool,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 社交：读一个账号的好友名片；checked 路径只接受真实已有账号。
+    /// 社交：读好友资料；详情模式只接受已有账号并恢复其持久化状态。
     SocialProfile {
         uid: String,
+        /// 名片详情只接受已有账号，并从持久化状态恢复非驻留账号。
         require_existing: bool,
+        context: Option<dtnext_rules::social_profile::SocialProfileContext>,
+        sort_keys: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 社交：写 pushFlags 的某个键（好友申请红点；WAL op=44）。
@@ -928,6 +925,7 @@ pub enum ShardRequest {
         now: i64,
         char_inst_id: i64,
         item_id: String,
+        inst_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（WAL op=75）。
@@ -936,6 +934,7 @@ pub enum ShardRequest {
         now: i64,
         char_inst_id: i64,
         item_id: String,
+        inst_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（WAL op=76）。
@@ -945,6 +944,7 @@ pub enum ShardRequest {
         char_inst_id: i64,
         skill_index: i64,
         item_id: String,
+        inst_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #6：/charBuild/setEquipment（WAL op=77）。
@@ -1029,6 +1029,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         preset_id: String,
+        flag: i64,
         data: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -1166,6 +1167,7 @@ pub enum ShardRequest {
     /// 模块 #9：/businessCard/editNameCard（WAL op=99）。
     EditNameCard {
         uid: String,
+        now: i64,
         flag: i64,
         content: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
@@ -1306,6 +1308,14 @@ pub enum ShardRequest {
         reward_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 历史复刻的回溯通关奖励补领；rewardPerm 是待领取权限。
+    RetroPassReward {
+        uid: String,
+        now: i64,
+        retro_id: String,
+        activity_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #14：/campaignV2/getBreakReward（WAL op=119）。
     CampaignBreakReward {
         uid: String,
@@ -1338,6 +1348,8 @@ pub enum ShardRequest {
         use_practice_ticket: bool,
         squad: serde_json::Value,
         assist_friend: Option<String>,
+        provider_uid: Option<String>,
+        provider_is_friend: bool,
         is_replay: bool,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -1356,6 +1368,8 @@ pub enum ShardRequest {
         use_practice_ticket: bool,
         squad: serde_json::Value,
         assist_friend: Option<String>,
+        provider_uid: Option<String>,
+        provider_is_friend: bool,
         is_replay: bool,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -1370,6 +1384,7 @@ pub enum ShardRequest {
     CharBuildAddonBattleStart {
         uid: String,
         now: i64,
+        char_id: String,
         stage_id: Option<String>,
         squad: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
@@ -1472,7 +1487,10 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #15：/mailCollection/getList（只读，取内容包邮件收藏 id 列表）。
-    MailCollectionSnapshot { reply: oneshot::Sender<ShardResult> },
+    MailCollectionSnapshot {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #16：/templateTrap/setTrapSquad（WAL op=127）。
     TemplateTrapSetSquad {
         uid: String,
@@ -1762,7 +1780,11 @@ pub enum ShardRequest {
     },
 
     /// 模块 #20：/crisis/getInfo（WAL op=164；仅 dirty 记）。
-    CrisisGetInfo { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    CrisisGetInfo {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisis/battleStart（WAL op=165）。
     CrisisBattleStart {
         uid: String,
@@ -1790,7 +1812,11 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/getGoodList（WAL op=170）。
-    CrisisGetGoodList { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    CrisisGetGoodList {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisis/buyGoods（WAL op=171）。
     CrisisBuyGoods {
         uid: String,
@@ -1801,7 +1827,11 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/getAllItems（WAL op=172）。
-    CrisisGetAllItems { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    CrisisGetAllItems {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisis/unlockMapRank（WAL op=173）。
     CrisisUnlockMapRank {
         uid: String,
@@ -1818,7 +1848,11 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/getInfo（WAL op=175；仅 dirty 记）。
-    CrisisV2GetInfo { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    CrisisV2GetInfo {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisisV2/battleStart（WAL op=176）。
     CrisisV2BattleStart {
         uid: String,
@@ -1841,9 +1875,17 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/getSnapshot（WAL op=178）。
-    CrisisV2GetSnapshot { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    CrisisV2GetSnapshot {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisisV2/getGoodList（WAL op=179）。
-    CrisisV2GetGoodList { uid: String, now: i64, reply: oneshot::Sender<ShardResult> },
+    CrisisV2GetGoodList {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #20：/crisisV2/buyGood（WAL op=180）。
     CrisisV2BuyGood {
         uid: String,
@@ -2054,26 +2096,6 @@ pub enum ShardRequest {
         select: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/chooseInitialExploreTool（WAL op=248）。
-    Rlv2ChooseInitialExploreTool {
-        uid: String,
-        now: i64,
-        select: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/setPinned（WAL op=249）。
-    Rlv2SetPinned {
-        uid: String,
-        now: i64,
-        id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/nodeMission/giveUp（WAL op=250）。
-    Rlv2NodeMissionGiveUp {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
     /// /rlv2/giveUpGame（WAL op=217；无对局时不写 WAL）。
     Rlv2GiveUpGame {
         uid: String,
@@ -2170,123 +2192,78 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/buyGoods（WAL op=231；payload {select}）。
-    Rlv2BuyGoods {
-        uid: String,
-        now: i64,
-        select: Vec<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/leaveShop（WAL op=232；payload 空）。
-    Rlv2LeaveShop {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/expeditionChoice（WAL op=244；payload {choice,leave}）。
-    Rlv2ExpeditionChoice {
-        uid: String,
-        now: i64,
-        choice: String,
-        leave: bool,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/game/confirmExpeditonReturn（WAL op=245；payload 空，重放读存档内 expeditionReturn）。
-    Rlv2ConfirmExpeditionReturn {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/refreshShop（WAL op=233；payload 空）。
-    Rlv2RefreshShop {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/shopAction（WAL op=234；payload {buy,recycle,leave}）。
+    /// /rlv2/shopAction（WAL op=232；buyGoods/leaveShop 也适配到本请求）。
     Rlv2ShopAction {
         uid: String,
         now: i64,
         buy: Vec<String>,
         recycle: Vec<String>,
-        leave: i64,
+        leave: bool,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/shopBattleStart（WAL op=235；payload 空）。
-    Rlv2ShopBattleStart {
+    /// /rlv2/refreshShop（WAL op=233）。
+    Rlv2RefreshShop {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/bankPut（WAL op=236；payload 空）。
+    /// /rlv2/bankPut（WAL op=253）。
     Rlv2BankPut {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/bankWithdraw（WAL op=237；payload {count}）。
+    /// /rlv2/bankWithdraw（WAL op=254；旧版可带 count，2.7.91 空体）。
     Rlv2BankWithdraw {
         uid: String,
         now: i64,
         count: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/confirmTraderReturn（WAL op=238；payload 空）。
+    /// /rlv2/confirmTraderReturn（WAL op=255）。
     Rlv2ConfirmTraderReturn {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/battlePass/getReward（WAL op=246；payload {theme,rewards}）。
-    Rlv2BattlePassGetReward {
+    /// /rlv2/shopBattleStart（WAL op=256）。
+    Rlv2ShopBattleStart {
         uid: String,
         now: i64,
-        theme: String,
-        rewards: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/readEndingChange（WAL op=239；payload 空）。
+    /// /rlv2/readEndingChange（WAL op=257）。
     Rlv2ReadEndingChange {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/nodeMission/closeTip（WAL op=240；payload 空）。
-    Rlv2NodeMissionCloseTip {
+    /// /rlv2/setPinned（WAL op=258；id=None 表示取消置顶）。
+    Rlv2SetPinned {
         uid: String,
         now: i64,
+        id: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/nodeMission/confirm（WAL op=241；payload 空）。
-    Rlv2NodeMissionConfirm {
+    /// /rlv2/chooseInitialExploreTool（WAL op=259；payload {select}）。
+    Rlv2ChooseInitialExploreTool {
         uid: String,
         now: i64,
+        select: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/getTicketAssistList（WAL op=242；payload {ticketIndex,profession}）。
-    Rlv2GetTicketAssistList {
+    /// /rlv2/confirmZoneReward（WAL op=260；payload {itemType}）。
+    Rlv2ConfirmZoneReward {
         uid: String,
         now: i64,
-        ticket_index: String,
-        profession: String,
+        item_type: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/recruitAssistChar（fail-closed，不写 WAL；op=243 保留）。
-    Rlv2RecruitAssistChar {
+    /// /rlv2/rerollNode（WAL op=261；payload {nodeIndex}）。
+    Rlv2RerollNode {
         uid: String,
         now: i64,
-        ticket_index: String,
-        profession: String,
-        assist_uid: String,
-        assist_char_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/useTotem（WAL op=247；payload {totemIndex,nodeIndex}）。
-    Rlv2UseTotem {
-        uid: String,
-        now: i64,
-        totem_index: Vec<String>,
-        node_index: Option<Vec<String>>,
+        node_index: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 形艺特辑业务与缩略图读取不推进无关周期。
@@ -2294,6 +2271,281 @@ pub enum ShardRequest {
     GalleryThumbnail { uid: String, leaf_id: String, version: i64, reply: oneshot::Sender<ShardResult> },
     /// 优雅关停：写最终快照、关闭日志后退出线程。
     Shutdown { reply: std::sync::mpsc::Sender<()> },
+}
+
+impl ShardRequest {
+    /// 普通玩家请求的业务时钟；无业务时间的请求不推进周期。
+    /// 穷尽匹配确保新增请求必须显式选择周期策略。
+    fn mission_period_context(&self) -> Option<(&str, i64)> {
+        match self {
+            Self::SyncData { uid, ts: now, .. }
+            | Self::SyncStatus { uid, ts: now, .. }
+            | Self::SyncPushMessage { uid, ts: now, .. }
+            | Self::BuildingSync { uid, ts: now, .. }
+            | Self::EditNameCard { uid, now, .. }
+            | Self::SettleManufacture { uid, now, .. }
+            | Self::AssignChar { uid, now, .. }
+            | Self::BatchChangeWorkChar { uid, now, .. }
+            | Self::BatchRestChar { uid, now, .. }
+            | Self::UseOnePresetQueue { uid, now, .. }
+            | Self::AddPresetQueue { uid, now, .. }
+            | Self::DeletePresetQueue { uid, now, .. }
+            | Self::EditPresetQueue { uid, now, .. }
+            | Self::ChangeManufactureSolution { uid, now, .. }
+            | Self::BuildRoom { uid, now, .. }
+            | Self::UpgradeRoom { uid, now, .. }
+            | Self::CompleteUpgradeRoom { uid, now, .. }
+            | Self::DegradeRoom { uid, now, .. }
+            | Self::ChangeBgm { uid, now, .. }
+            | Self::SetBuildingAssist { uid, now, .. }
+            | Self::BuyLabor { uid, now, .. }
+            | Self::SetPrivateDormOwner { uid, now, .. }
+            | Self::CleanRoomSlot { uid, now, .. }
+            | Self::UseItem { uid, now, .. }
+            | Self::WorkshopSynthesis { uid, now, .. }
+            | Self::SettleSale { uid, now, .. }
+            | Self::DeliveryOrder { uid, now, .. }
+            | Self::DeliveryBatchOrder { uid, now, .. }
+            | Self::AccelerateOrder { uid, now, .. }
+            | Self::Clue { uid, now, .. }
+            | Self::GainIntimacy { uid, now, .. }
+            | Self::GainAllIntimacy { uid, now, .. }
+            | Self::GainAssistIntimacy { uid, now, .. }
+            | Self::ConfirmPrivateDormIntimacy { uid, now, .. }
+            | Self::GetAssistReport { uid, now, .. }
+            | Self::UpgradeDiyLevel { uid, now, .. }
+            | Self::ChangeStrategy { uid, now, .. }
+            | Self::ChangeSaleSolution { uid, now, .. }
+            | Self::DeleteOrder { uid, now, .. }
+            | Self::WorkshopDecomposition { uid, now, .. }
+            | Self::ChangePresetName { uid, now, .. }
+            | Self::SaveDiyPresetSolution { uid, now, .. }
+            | Self::ChangeDiySolution { uid, now, .. }
+            | Self::EditLockQueue { uid, now, .. }
+            | Self::AccelerateSolution { uid, now, .. }
+            | Self::UpgradeSpecialization { uid, now, .. }
+            | Self::CompleteUpgradeSpecialization { uid, now, .. }
+            | Self::SetPushFlag { uid, now, .. }
+            | Self::VisitBuilding { uid, now, .. }
+            | Self::SetAssistCharList { uid, now, .. }
+            | Self::SetCardShowMedal { uid, now, .. }
+            | Self::ReceiveSocialPoint { uid, now, .. }
+            | Self::ChangeSecretary { uid, now, .. }
+            | Self::ChangeAvatar { uid, now, .. }
+            | Self::ChangeResume { uid, now, .. }
+            | Self::BindNickName { uid, now, .. }
+            | Self::UseRenameCard { uid, now, .. }
+            | Self::BuyAp { uid, now, .. }
+            | Self::ExchangeDiamondShard { uid, now, .. }
+            | Self::UseItems { uid, now, .. }
+            | Self::ConfirmMission { uid, now, .. }
+            | Self::ConfirmMissionList { uid, now, .. }
+            | Self::AutoConfirmMissions { uid, now, .. }
+            | Self::ConfirmMissionGroup { uid, now, .. }
+            | Self::ConfirmMultiGroupMissionList { uid, now, .. }
+            | Self::ExchangeMissionRewards { uid, now, .. }
+            | Self::SetDefaultSkill { uid, now, .. }
+            | Self::UpgradeSkill { uid, now, .. }
+            | Self::ChangeCharSkin { uid, now, .. }
+            | Self::ChangeCharTemplate { uid, now, .. }
+            | Self::ChangeSkinSpState { uid, now, .. }
+            | Self::BoostPotential { uid, now, .. }
+            | Self::SetCharVoiceLan { uid, now, .. }
+            | Self::BatchSetCharVoiceLan { uid, now, .. }
+            | Self::ChangeMarkStar { uid, now, .. }
+            | Self::UpgradeChar { uid, now, .. }
+            | Self::EvolveChar { uid, now, .. }
+            | Self::EvolveCharUseItem { uid, now, .. }
+            | Self::UpgradeCharLevelMaxUseItem { uid, now, .. }
+            | Self::UpgradeSpecializedSkillUseItem { uid, now, .. }
+            | Self::SetEquipment { uid, now, .. }
+            | Self::UnlockEquipment { uid, now, .. }
+            | Self::UpgradeEquipment { uid, now, .. }
+            | Self::SetHomeTheme { uid, now, .. }
+            | Self::SetBackground { uid, now, .. }
+            | Self::SetLowPower { uid, now, .. }
+            | Self::NpcAudioChangeLan { uid, now, .. }
+            | Self::CharRotationSetCurrent { uid, now, .. }
+            | Self::CharRotationCreatePreset { uid, now, .. }
+            | Self::CharRotationDeletePreset { uid, now, .. }
+            | Self::CharRotationUpdatePreset { uid, now, .. }
+            | Self::MailGrantItems { uid, now, .. }
+            | Self::MailMeta { uid, now, .. }
+            | Self::MailList { uid, now, .. }
+            | Self::MailReceive { uid, now, .. }
+            | Self::MailReceiveAll { uid, now, .. }
+            | Self::MailRemoveAll { uid, now, .. }
+            | Self::SquadFormation { uid, now, .. }
+            | Self::ChangeSquadName { uid, now, .. }
+            | Self::UnlockHideStage { uid, now, .. }
+            | Self::FinishStoryStage { uid, now, .. }
+            | Self::GetMainlineCache { uid, now, .. }
+            | Self::GetCowLevelReward { uid, now, .. }
+            | Self::GetMainlineRecordRewards { uid, now, .. }
+            | Self::Reslock { uid, now, .. }
+            | Self::MedalReward { uid, now, .. }
+            | Self::CheckIn { uid, now, .. }
+            | Self::TeamCollectionReward { uid, now, .. }
+            | Self::StoryReviewMarkAcceKnown { uid, now, .. }
+            | Self::StoryReviewRead { uid, now, .. }
+            | Self::StoryReviewUnlock { uid, now, .. }
+            | Self::StoryReviewRewardGroup { uid, now, .. }
+            | Self::StoryReviewTrailReward { uid, now, .. }
+            | Self::FinishStory { uid, now, .. }
+            | Self::SpCharMissionReward { uid, now, .. }
+            | Self::AddonStoryUnlock { uid, now, .. }
+            | Self::RecruitSync { uid, now, .. }
+            | Self::RecruitCancel { uid, now, .. }
+            | Self::RecruitBuySlot { uid, now, .. }
+            | Self::RecruitNormal { uid, now, .. }
+            | Self::RecruitBoost { uid, now, .. }
+            | Self::RecruitFinish { uid, now, .. }
+            | Self::RecruitRefreshTags { uid, now, .. }
+            | Self::RetroUnlockBlock { uid, now, .. }
+            | Self::RetroTrailReward { uid, now, .. }
+            | Self::RetroPassReward { uid, now, .. }
+            | Self::CampaignBreakReward { uid, now, .. }
+            | Self::CampaignExMissionReward { uid, now, .. }
+            | Self::CampaignBattleSweep { uid, now, .. }
+            | Self::CampaignV2BattleStart { uid, now, .. }
+            | Self::CampaignV2BattleFinish { uid, now, .. }
+            | Self::QuestBattleStart { uid, now, .. }
+            | Self::QuestBattleFinish { uid, now, .. }
+            | Self::CharBuildAddonBattleStart { uid, now, .. }
+            | Self::CharBuildAddonBattleFinish { uid, now, .. }
+            | Self::QuestSaveBattleReplay { uid, now, .. }
+            | Self::ArcadeBattleStart { uid, now, .. }
+            | Self::FootballBattleStart { uid, now, .. }
+            | Self::ActivityChainLogInReward { uid, now, .. }
+            | Self::ActivityChainLogInFinalRewards { uid, now, .. }
+            | Self::ActivityOpenServerCheckInReward { uid, now, .. }
+            | Self::InviteSwitchAccept { uid, now, .. }
+            | Self::InviteProcess { uid, now, .. }
+            | Self::TemplateTrapSetSquad { uid, now, .. }
+            | Self::PerformanceStoryStart { uid, now, .. }
+            | Self::AprilFoolCommand { uid, now, .. }
+            | Self::VecBreakSeasonRecord { uid, now, .. }
+            | Self::DepotVoucherGacha { uid, now, .. }
+            | Self::DepotUseCharVoucher { uid, now, .. }
+            | Self::DepotUseMaterialVoucher { uid, now, .. }
+            | Self::DepotUseFullPotential { uid, now, .. }
+            | Self::DepotUseOptionVoucher { uid, now, .. }
+            | Self::TowerCreateGame { uid, now, .. }
+            | Self::TowerInitGodCard { uid, now, .. }
+            | Self::TowerInitGame { uid, now, .. }
+            | Self::TowerInitCard { uid, now, .. }
+            | Self::TowerBattleStart { uid, now, .. }
+            | Self::TowerBattleFinish { uid, now, .. }
+            | Self::TowerRecruit { uid, now, .. }
+            | Self::TowerChooseSubGodCard { uid, now, .. }
+            | Self::TowerSettleGame { uid, now, .. }
+            | Self::TowerLayerReward { uid, now, .. }
+            | Self::TowerSeasonMissionAward { uid, now, .. }
+            | Self::TowerSweepGame { uid, now, .. }
+            | Self::ShopList { uid, now, .. }
+            | Self::ShopBuyGood { uid, now, .. }
+            | Self::ShopBuyCashGood { uid, now, .. }
+            | Self::ShopBuyFurniGood { uid, now, .. }
+            | Self::ShopBuyFurniGroup { uid, now, .. }
+            | Self::ShopBuySkinGood { uid, now, .. }
+            | Self::ShopBuyGachaSkinGood { uid, now, .. }
+            | Self::ShopBuyGpGood { uid, now, .. }
+            | Self::ShopBuyGpGoodWithTicket { uid, now, .. }
+            | Self::ShopDecomposePotential { uid, now, .. }
+            | Self::ShopUseVoucherSkin { uid, now, .. }
+            | Self::CrisisBattleStart { uid, now, .. }
+            | Self::CrisisChallengeReward { uid, now, .. }
+            | Self::CrisisBuyGoods { uid, now, .. }
+            | Self::CrisisUnlockMapRank { uid, now, .. }
+            | Self::CrisisUnlockRune { uid, now, .. }
+            | Self::CrisisV2BattleStart { uid, now, .. }
+            | Self::CrisisV2BattleFinish { uid, now, .. }
+            | Self::CrisisV2BuyGood { uid, now, .. }
+            | Self::CrisisV2ConfirmMissions { uid, now, .. }
+            | Self::GachaAdvanced { uid, now, .. }
+            | Self::GachaTenAdvanced { uid, now, .. }
+            | Self::GachaChoosePoolUp { uid, now, .. }
+            | Self::GachaFreeChar { uid, now, .. }
+            | Self::RecalRuneBattleStart { uid, now, .. }
+            | Self::RecalRuneBattleFinish { uid, now, .. }
+            | Self::RecalRuneSeasonReward { uid, now, .. }
+            | Self::TemplateShopGetGoodList { uid, now, .. }
+            | Self::TemplateShopBuyGood { uid, now, .. }
+            | Self::PayGetUnconfirmedOrderIdList { uid, now, .. }
+            | Self::PayCreateOrder { uid, now, .. }
+            | Self::PayConfirmOrder { uid, now, .. }
+            | Self::TrainingGroundBattleStart { uid, now, .. }
+            | Self::TrainingGroundBattleFinish { uid, now, .. }
+            | Self::VecBreakChangeBuff { uid, now, .. }
+            | Self::VecBreakSetDefend { uid, now, .. }
+            | Self::VecBreakDefendStart { uid, now, .. }
+            | Self::VecBreakDefendFinish { uid, now, .. }
+            | Self::VecBreakOffenseStart { uid, now, .. }
+            | Self::VecBreakOffenseFinish { uid, now, .. }
+            | Self::Rlv2CreateGame { uid, now, .. }
+            | Self::Rlv2ChooseInitialRelic { uid, now, .. }
+            | Self::Rlv2ChooseInitialRecruitSet { uid, now, .. }
+            | Self::Rlv2GiveUpGame { uid, now, .. }
+            | Self::Rlv2FinishEvent { uid, now, .. }
+            | Self::Rlv2ConfirmPredict { uid, now, .. }
+            | Self::Rlv2MoveAndBattleStart { uid, now, .. }
+            | Self::Rlv2BattleFinish { uid, now, .. }
+            | Self::Rlv2ChooseBattleReward { uid, now, .. }
+            | Self::Rlv2FinishBattleReward { uid, now, .. }
+            | Self::Rlv2MoveTo { uid, now, .. }
+            | Self::Rlv2SelectChoice { uid, now, .. }
+            | Self::Rlv2ActiveRecruitTicket { uid, now, .. }
+            | Self::Rlv2RecruitChar { uid, now, .. }
+            | Self::Rlv2CloseRecruitTicket { uid, now, .. }
+            | Self::Rlv2DiceChoice { uid, now, .. }
+            | Self::Rlv2GameSettle { uid, now, .. }
+            | Self::Rlv2ShopAction { uid, now, .. }
+            | Self::Rlv2RefreshShop { uid, now, .. }
+            | Self::Rlv2BankPut { uid, now, .. }
+            | Self::Rlv2BankWithdraw { uid, now, .. }
+            | Self::Rlv2ConfirmTraderReturn { uid, now, .. }
+            | Self::Rlv2ShopBattleStart { uid, now, .. }
+            | Self::Rlv2ReadEndingChange { uid, now, .. }
+            | Self::Rlv2SetPinned { uid, now, .. }
+            | Self::Rlv2ChooseInitialExploreTool { uid, now, .. }
+            | Self::Rlv2ConfirmZoneReward { uid, now, .. }
+            | Self::Rlv2RerollNode { uid, now, .. } => Some((uid.as_str(), *now)),
+            Self::GalleryCommand { .. }
+            | Self::GalleryThumbnail { .. }
+            | Self::GetThumbnailUrl { .. }
+            | Self::SocialPlayerIds { .. }
+            | Self::SocialRead { .. }
+            | Self::SocialCommand { .. }
+            | Self::SocialProfile { .. }
+            | Self::MessageBoardSnapshot { .. }
+            | Self::LockChar { .. }
+            | Self::SellChar { .. }
+            | Self::QuestCharProfessions { .. }
+            | Self::MedalSetCustomData { .. }
+            | Self::QuestGetBattleReplay { .. }
+            | Self::ArcadeBattleFinish { .. }
+            | Self::FootballBattleFinish { .. }
+            | Self::MailCollectionSnapshot { .. }
+            | Self::DepotVoucherDetail { .. }
+            | Self::DepotCharGachaInfo { .. }
+            | Self::DepotMaterialInfo { .. }
+            | Self::ShopPurchaseState { .. }
+            | Self::ShopCashPurchaseResult { .. }
+            | Self::ShopCheckForbidden { .. }
+            | Self::CrisisGetInfo { .. }
+            | Self::CrisisBattleFinish { .. }
+            | Self::CrisisGetGoodList { .. }
+            | Self::CrisisGetAllItems { .. }
+            | Self::CrisisV2GetInfo { .. }
+            | Self::CrisisV2GetSnapshot { .. }
+            | Self::CrisisV2GetGoodList { .. }
+            | Self::GachaPoolDetail { .. }
+            // 历史归档独立于普通任务、社交和跨日刷新；拒绝请求也不能推进这些状态。
+            | Self::RuneArchiveBattleStart { .. }
+            | Self::RuneArchiveBattleFinish { .. }
+            | Self::Shutdown { .. } => None,
+        }
+    }
 }
 
 /// 会客室/线索的单个操作（一个 WAL op 覆盖 11 个线索端点，payload 里带 op + 参数）。
@@ -2436,9 +2688,122 @@ impl ShardHandle {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 管理面只读控制通道（docs/gui-design.md 约束 3：读 = 分片控制通道）
+//
+// 每条分片除玩家请求通道外，另有一条小深度的有界控制队列。管理线程不持有玩家
+// 状态指针，只把 ControlRequest 投进来，由分片线程在玩家请求的空隙里执行。
+// 控制命令全部只读；失败只影响该条回包，不会改变分片状态或中断分片循环。
+// ---------------------------------------------------------------------------
+
+/// 管理面读命令入口。
+pub enum ControlRequest {
+    /// 分片概要：玩家数、容量、持久化状态与 WAL 字节数。
+    Stats {
+        reply: tokio::sync::oneshot::Sender<ControlResult>,
+    },
+    /// 列出当前驻留内存的玩家 uid；不会为了列表去物化新玩家。
+    ListPlayers {
+        limit: usize,
+        reply: tokio::sync::oneshot::Sender<ControlResult>,
+    },
+    /// 单个玩家的版本号与分区键（Phase 1 允许按需物化）。
+    PlayerMeta {
+        uid: String,
+        reply: tokio::sync::oneshot::Sender<ControlResult>,
+    },
+    /// 读单个分区的完整 JSON 字节（上限 1 MiB）。
+    ReadPartition {
+        uid: String,
+        key: String,
+        reply: tokio::sync::oneshot::Sender<ControlResult>,
+    },
+    /// 健康探针：确认分片线程仍在转。
+    Ping {
+        reply: tokio::sync::oneshot::Sender<ControlResult>,
+    },
+}
+
+/// 管理面读命令的成功回包。
+pub enum ControlReply {
+    Pong,
+    Stats(ControlStats),
+    Players(Vec<ControlPlayer>),
+    PlayerMeta(Option<ControlPlayerMeta>),
+    Partition(Option<Vec<u8>>),
+}
+
+/// 控制命令结果（错误只回给管理面，不影响分片）。
+pub type ControlResult = std::result::Result<ControlReply, ControlError>;
+
+/// 分片概要快照（按控制命令执行时点取值）。
+#[derive(Debug, Clone)]
+pub struct ControlStats {
+    pub players: usize,
+    pub max_players: usize,
+    pub store_ok: bool,
+    pub wal_bytes: u64,
+    pub log_dir: Option<String>,
+}
+
+/// 玩家列表项。
+#[derive(Debug, Clone)]
+pub struct ControlPlayer {
+    pub uid: String,
+}
+
+/// 玩家元信息：状态版本 + 分区键（不含分区内容）。
+#[derive(Debug, Clone)]
+pub struct ControlPlayerMeta {
+    pub uid: String,
+    pub version: u64,
+    pub partitions: Vec<String>,
+}
+
+/// 控制命令错误：管理面据此区分 4xx（参数非法）与 5xx（分片内部失败）。
+#[derive(Debug, Clone)]
+pub struct ControlError {
+    message: String,
+}
+
+impl ControlError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ControlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ControlError {}
+
+/// 单个分片的控制通道句柄（克隆安全，可跨管理面线程持有）。
+#[derive(Clone)]
+pub struct ControlHandle {
+    pub id: usize,
+    tx: std::sync::mpsc::SyncSender<ControlRequest>,
+}
+
+impl ControlHandle {
+    /// 投递一条控制命令。队列深度 32，满时阻塞：调用方（管理面）需自行加超时，
+    /// 不能用无界等待拖住自己的响应线程。
+    pub fn send(&self, req: ControlRequest) -> std::result::Result<(), String> {
+        self.tx
+            .send(req)
+            .map_err(|_| format!("shard {} control channel is gone", self.id))
+    }
+}
+
 /// 分片路由表（uid → 分片）。
 pub struct ShardRouter {
     handles: Vec<ShardHandle>,
+    /// 每条分片的管理面控制通道（与玩家请求通道彼此独立）。
+    controls: Vec<ControlHandle>,
     shards: usize,
     joins: Mutex<Vec<Option<JoinHandle<()>>>>,
 }
@@ -2607,36 +2972,47 @@ impl ShardRouter {
         if training_ground.stage_count() > 0 {
             tracing::info!(
                 stages = training_ground.stage_count(),
-                reward = training_ground.reward().map(|item| item.id.as_str()).unwrap_or(""),
+                reward = training_ground
+                    .reward()
+                    .map(|item| item.id.as_str())
+                    .unwrap_or(""),
                 "trainingGround static tables loaded"
             );
         }
-        let mail_seed = match config_store
-            .as_ref()
-            .and_then(|store| match store.config_get("mail/seed.json") {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    tracing::warn!(error = %err, "read mail seed row failed");
-                    None
-                }
-            }) {
-            Some(bytes) => match dtnext_mail::load_seed_bytes(&bytes) {
-                Ok(seed) => {
-                    tracing::info!(templates = seed.len(), "mail seed templates loaded (config db)");
-                    seed
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "mail seed row invalid; no seed mail");
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
-        };
+        let mail_seed =
+            match config_store
+                .as_ref()
+                .and_then(|store| match store.config_get("mail/seed.json") {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "read mail seed row failed");
+                        None
+                    }
+                }) {
+                Some(bytes) => match dtnext_mail::load_seed_bytes(&bytes) {
+                    Ok(seed) => {
+                        tracing::info!(
+                            templates = seed.len(),
+                            "mail seed templates loaded (config db)"
+                        );
+                        seed
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "mail seed row invalid; no seed mail");
+                        Vec::new()
+                    }
+                },
+                None => Vec::new(),
+            };
         let mail_legacy_path = options.mail_legacy_path.clone();
         let mut handles = Vec::with_capacity(shards);
+        let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
             let (tx, rx) = sync_channel(1024);
+            // 管理面读通道：与玩家请求通道相互独立的小深度有界队列（深度 32）。
+            // 控制命令积压时只阻塞管理面，不给玩家热路径增加等待。
+            let (ctx_tx, ctx_rx) = sync_channel::<ControlRequest>(32);
             let seed = seed.clone();
             let log_dir = options.log_dir.clone();
             let package = options.package.clone();
@@ -2663,6 +3039,7 @@ impl ShardRouter {
                         id,
                         seed,
                         rx,
+                        ctx_rx,
                         log_dir,
                         package,
                         voucher,
@@ -2678,7 +3055,6 @@ impl ShardRouter {
                         recal_rune,
                         shop_free_cash,
                         training_ground,
-
                         max_players,
                         snapshot_interval_ms,
                         specialization_time_zero,
@@ -2686,10 +3062,12 @@ impl ShardRouter {
                 })
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
+            controls.push(ControlHandle { id, tx: ctx_tx });
             joins.push(Some(join));
         }
         Ok(Self {
             handles,
+            controls,
             shards,
             joins: Mutex::new(joins),
         })
@@ -2706,6 +3084,21 @@ impl ShardRouter {
     /// 按 uid 选分片。
     pub fn handle_for(&self, uid: &str) -> &ShardHandle {
         &self.handles[shard_id_for(uid, self.shards)]
+    }
+
+    /// 只读广播查询使用，调用方负责以分片索引遍历。
+    pub fn handle_at(&self, index: usize) -> Option<&ShardHandle> {
+        self.handles.get(index)
+    }
+
+    /// 管理面用：每条分片一个控制句柄（克隆后可跨线程持有）。
+    pub fn control_handles(&self) -> Vec<ControlHandle> {
+        self.controls.clone()
+    }
+
+    /// 按 uid 选分片索引（管理面把玩家详情路由到对应分片用）。
+    pub fn shard_id_for(&self, uid: &str) -> usize {
+        shard_id_for(uid, self.shards)
     }
 
     /// 优雅关停：每片写最终快照并等线程退出。
@@ -2767,6 +3160,7 @@ fn run_shard(
     id: usize,
     seed: PlayerSeed,
     rx: Receiver<ShardRequest>,
+    ctx_rx: Receiver<ControlRequest>,
     log_dir: Option<PathBuf>,
     package: Option<Arc<Package>>,
     voucher: Option<Arc<dtnext_rules::VoucherTable>>,
@@ -2803,7 +3197,6 @@ fn run_shard(
         recal_rune,
         shop_free_cash,
         training_ground,
-
         max_players,
         log_dir.as_deref(),
         id,
@@ -2818,11 +3211,24 @@ fn run_shard(
         let req = match rx.recv_timeout(poll_interval) {
             Ok(req) => req,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                // 空闲轮询档期：先把管理面控制命令处理掉，再落快照。
+                drain_control(&mut worker, &ctx_rx, 8);
                 worker.maybe_snapshot();
                 continue;
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        // 必须早于业务与 delta 编码：部分结算先执行后记业务 WAL，不能在 log_record 中刷新。
+        if let Some((uid, now)) = req.mission_period_context() {
+            if let Err(err) = worker.prepare_social_period(uid, now) {
+                tracing::error!(uid,error=?err,"prepare social period failed");
+                continue;
+            }
+            if let Err(err) = worker.prepare_mission_period(uid, now) {
+                tracing::error!(uid, error = %err, "prepare mission period failed; rejecting request");
+                continue;
+            }
+        }
         match req {
             ShardRequest::SyncData {
                 uid,
@@ -3188,7 +3594,8 @@ fn run_shard(
             } => {
                 let out = worker.workshop_decomposition(&uid, now, &furni_id, times);
                 let _ = reply.send(out);
-            }            ShardRequest::ChangePresetName {
+            }
+            ShardRequest::ChangePresetName {
                 uid,
                 now,
                 slot_id,
@@ -3273,6 +3680,10 @@ fn run_shard(
                     worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
                 let _ = reply.send(out);
             }
+            ShardRequest::SocialPlayerIds { reply } => {
+                let out = worker.social_player_ids();
+                let _ = reply.send(out);
+            }
             ShardRequest::SocialRead { uid, now, reply } => {
                 let out=worker.social_read(&uid,now);
                 let _=reply.send(out);
@@ -3281,8 +3692,14 @@ fn run_shard(
                 let out=worker.social_command(&uid,now,&action,&args,take_delta);
                 let _=reply.send(out);
             }
-            ShardRequest::SocialProfile { uid, require_existing, reply } => {
-                let out = worker.social_profile(&uid, require_existing);
+            ShardRequest::SocialProfile {
+                uid,
+                require_existing,
+                context,
+                sort_keys,
+                reply,
+            } => {
+                let out = worker.social_profile(&uid, require_existing, context.as_ref(), &sort_keys);
                 let _ = reply.send(out);
             }
             ShardRequest::SetPushFlag {
@@ -3338,23 +3755,52 @@ fn run_shard(
                 let out = worker.receive_social_point(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::ChangeSecretary { uid, now, char_inst_id, skin_id, reply } => {
+            ShardRequest::ChangeSecretary {
+                uid,
+                now,
+                char_inst_id,
+                skin_id,
+                reply,
+            } => {
                 let out = worker.change_secretary(&uid, now, char_inst_id, skin_id.as_deref());
                 let _ = reply.send(out);
             }
-            ShardRequest::ChangeAvatar { uid, now, avatar_type, avatar_id, reply } => {
+            ShardRequest::ChangeAvatar {
+                uid,
+                now,
+                avatar_type,
+                avatar_id,
+                reply,
+            } => {
                 let out = worker.change_avatar(&uid, now, &avatar_type, &avatar_id);
                 let _ = reply.send(out);
             }
-            ShardRequest::ChangeResume { uid, now, resume, reply } => {
+            ShardRequest::ChangeResume {
+                uid,
+                now,
+                resume,
+                reply,
+            } => {
                 let out = worker.change_resume(&uid, now, &resume);
                 let _ = reply.send(out);
             }
-            ShardRequest::BindNickName { uid, now, nick_name, reply } => {
+            ShardRequest::BindNickName {
+                uid,
+                now,
+                nick_name,
+                reply,
+            } => {
                 let out = worker.bind_nick_name(&uid, now, &nick_name);
                 let _ = reply.send(out);
             }
-            ShardRequest::UseRenameCard { uid, now, item_id, inst_id, nick_name, reply } => {
+            ShardRequest::UseRenameCard {
+                uid,
+                now,
+                item_id,
+                inst_id,
+                nick_name,
+                reply,
+            } => {
                 let out = worker.use_rename_card(&uid, now, &item_id, inst_id, &nick_name);
                 let _ = reply.send(out);
             }
@@ -3362,31 +3808,67 @@ fn run_shard(
                 let out = worker.buy_ap(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::ExchangeDiamondShard { uid, now, count, reply } => {
+            ShardRequest::ExchangeDiamondShard {
+                uid,
+                now,
+                count,
+                reply,
+            } => {
                 let out = worker.exchange_diamond_shard(&uid, now, count);
                 let _ = reply.send(out);
             }
-            ShardRequest::UseItems { uid, now, items, reply } => {
+            ShardRequest::UseItems {
+                uid,
+                now,
+                items,
+                reply,
+            } => {
                 let out = worker.use_items(&uid, now, &items);
                 let _ = reply.send(out);
             }
-            ShardRequest::ConfirmMission { uid, now, mission_id, reply } => {
+            ShardRequest::ConfirmMission {
+                uid,
+                now,
+                mission_id,
+                reply,
+            } => {
                 let out = worker.confirm_mission(&uid, now, &mission_id);
                 let _ = reply.send(out);
             }
-            ShardRequest::ConfirmMissionList { uid, now, mission_ids, reply } => {
+            ShardRequest::ConfirmMissionList {
+                uid,
+                now,
+                mission_ids,
+                reply,
+            } => {
                 let out = worker.confirm_mission_list(&uid, now, &mission_ids);
                 let _ = reply.send(out);
             }
-            ShardRequest::AutoConfirmMissions { uid, now, mission_type, reply } => {
+            ShardRequest::AutoConfirmMissions {
+                uid,
+                now,
+                mission_type,
+                reply,
+            } => {
                 let out = worker.auto_confirm_missions(&uid, now, &mission_type);
                 let _ = reply.send(out);
             }
-            ShardRequest::ConfirmMissionGroup { uid, now, mission_group_id, reply } => {
+            ShardRequest::ConfirmMissionGroup {
+                uid,
+                now,
+                mission_group_id,
+                reply,
+            } => {
                 let out = worker.confirm_mission_group(&uid, now, &mission_group_id);
                 let _ = reply.send(out);
             }
-            ShardRequest::ConfirmMultiGroupMissionList { uid, now, mission_ids, mission_group_ids, reply } => {
+            ShardRequest::ConfirmMultiGroupMissionList {
+                uid,
+                now,
+                mission_ids,
+                mission_group_ids,
+                reply,
+            } => {
                 let out = worker.confirm_multi_group_mission_list(
                     &uid,
                     now,
@@ -3395,7 +3877,12 @@ fn run_shard(
                 );
                 let _ = reply.send(out);
             }
-            ShardRequest::ExchangeMissionRewards { uid, now, target_rewards_id, reply } => {
+            ShardRequest::ExchangeMissionRewards {
+                uid,
+                now,
+                target_rewards_id,
+                reply,
+            } => {
                 let out = worker.exchange_mission_rewards(&uid, now, &target_rewards_id);
                 let _ = reply.send(out);
             }
@@ -3513,9 +4000,10 @@ fn run_shard(
                 now,
                 char_inst_id,
                 item_id,
+                inst_id,
                 reply,
             } => {
-                let out = worker.evolve_char_use_item(&uid, now, char_inst_id, &item_id);
+                let out = worker.evolve_char_use_item(&uid, now, char_inst_id, &item_id, &inst_id);
                 let _ = reply.send(out);
             }
             ShardRequest::UpgradeCharLevelMaxUseItem {
@@ -3523,9 +4011,10 @@ fn run_shard(
                 now,
                 char_inst_id,
                 item_id,
+                inst_id,
                 reply,
             } => {
-                let out = worker.upgrade_char_level_max_use_item(&uid, now, char_inst_id, &item_id);
+                let out = worker.upgrade_char_level_max_use_item(&uid, now, char_inst_id, &item_id, &inst_id);
                 let _ = reply.send(out);
             }
             ShardRequest::UpgradeSpecializedSkillUseItem {
@@ -3534,9 +4023,17 @@ fn run_shard(
                 char_inst_id,
                 skill_index,
                 item_id,
+                inst_id,
                 reply,
             } => {
-                let out = worker.upgrade_specialized_skill_use_item(&uid, now, char_inst_id, skill_index, &item_id);
+                let out = worker.upgrade_specialized_skill_use_item(
+                    &uid,
+                    now,
+                    char_inst_id,
+                    skill_index,
+                    &item_id,
+                    &inst_id,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::SetEquipment {
@@ -3547,7 +4044,13 @@ fn run_shard(
                 equip_id,
                 reply,
             } => {
-                let out = worker.set_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id);
+                let out = worker.set_equipment(
+                    &uid,
+                    now,
+                    char_inst_id,
+                    template_id.as_deref(),
+                    &equip_id,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::UnlockEquipment {
@@ -3558,7 +4061,13 @@ fn run_shard(
                 equip_id,
                 reply,
             } => {
-                let out = worker.unlock_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id);
+                let out = worker.unlock_equipment(
+                    &uid,
+                    now,
+                    char_inst_id,
+                    template_id.as_deref(),
+                    &equip_id,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::UpgradeEquipment {
@@ -3570,7 +4079,14 @@ fn run_shard(
                 target_level,
                 reply,
             } => {
-                let out = worker.upgrade_equipment(&uid, now, char_inst_id, template_id.as_deref(), &equip_id, target_level);
+                let out = worker.upgrade_equipment(
+                    &uid,
+                    now,
+                    char_inst_id,
+                    template_id.as_deref(),
+                    &equip_id,
+                    target_level,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::SetHomeTheme {
@@ -3636,13 +4152,20 @@ fn run_shard(
                 uid,
                 now,
                 preset_id,
+                flag,
                 data,
                 reply,
             } => {
-                let out = worker.char_rotation_update_preset(&uid, now, &preset_id, &data);
+                let out = worker.char_rotation_update_preset(&uid, now, &preset_id, flag, &data);
                 let _ = reply.send(out);
             }
-            ShardRequest::MailGrantItems { uid, now, items, all, reply } => {
+            ShardRequest::MailGrantItems {
+                uid,
+                now,
+                items,
+                all,
+                reply,
+            } => {
                 let out = worker.mail_grant_items(&uid, now, &items, all);
                 let _ = reply.send(out);
             }
@@ -3661,7 +4184,13 @@ fn run_shard(
                 let out = worker.mail_list(&uid, now, &mail_ids, &sys_mail_ids, &survey_mail_ids);
                 let _ = reply.send(out);
             }
-            ShardRequest::MailReceive { uid, now, mail_id, mail_type, reply } => {
+            ShardRequest::MailReceive {
+                uid,
+                now,
+                mail_id,
+                mail_type,
+                reply,
+            } => {
                 let out = worker.mail_receive(&uid, now, mail_id, mail_type.as_deref());
                 let _ = reply.send(out);
             }
@@ -3803,11 +4332,12 @@ fn run_shard(
             }
             ShardRequest::EditNameCard {
                 uid,
+                now,
                 flag,
                 content,
                 reply,
             } => {
-                let out = worker.edit_name_card(&uid, flag, &content);
+                let out = worker.edit_name_card(&uid, now, flag, &content);
                 let _ = reply.send(out);
             }
             ShardRequest::CheckIn { uid, now, reply } => {
@@ -3972,6 +4502,10 @@ fn run_shard(
                 let out = worker.retro_trail_reward(&uid, now, &retro_id, &reward_id);
                 let _ = reply.send(out);
             }
+            ShardRequest::RetroPassReward { uid, now, retro_id, activity_id, reply } => {
+                let out = worker.retro_pass_reward(&uid, now, &retro_id, &activity_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::CampaignBreakReward {
                 uid,
                 now,
@@ -4009,6 +4543,8 @@ fn run_shard(
                 use_practice_ticket,
                 squad,
                 assist_friend,
+                provider_uid,
+                provider_is_friend,
                 is_replay,
                 reply,
             } => {
@@ -4019,11 +4555,18 @@ fn run_shard(
                     use_practice_ticket,
                     &squad,
                     assist_friend.as_deref(),
+                    provider_uid.as_deref(),
+                    provider_is_friend,
                     is_replay,
                 );
                 let _ = reply.send(out);
             }
-            ShardRequest::CampaignV2BattleFinish { uid, now, data, reply } => {
+            ShardRequest::CampaignV2BattleFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
                 let out = worker.campaign_v2_battle_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
@@ -4034,6 +4577,8 @@ fn run_shard(
                 use_practice_ticket,
                 squad,
                 assist_friend,
+                provider_uid,
+                provider_is_friend,
                 is_replay,
                 reply,
             } => {
@@ -4044,29 +4589,47 @@ fn run_shard(
                     use_practice_ticket,
                     &squad,
                     assist_friend.as_deref(),
+                    provider_uid.as_deref(),
+                    provider_is_friend,
                     is_replay,
                 );
                 let _ = reply.send(out);
             }
-            ShardRequest::QuestBattleFinish { uid, now, data, reply } => {
+            ShardRequest::QuestBattleFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
                 let out = worker.quest_battle_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::CharBuildAddonBattleStart {
                 uid,
                 now,
+                char_id,
                 stage_id,
                 squad,
                 reply,
             } => {
-                let out = worker.char_build_addon_battle_start(&uid, now, stage_id.as_deref(), &squad);
+                let out =
+                    worker.char_build_addon_battle_start(&uid, now, &char_id, stage_id.as_deref(), &squad);
                 let _ = reply.send(out);
             }
-            ShardRequest::CharBuildAddonBattleFinish { uid, now, data, reply } => {
+            ShardRequest::CharBuildAddonBattleFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
                 let out = worker.char_build_addon_battle_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
-            ShardRequest::QuestGetBattleReplay { uid, stage_id, reply } => {
+            ShardRequest::QuestGetBattleReplay {
+                uid,
+                stage_id,
+                reply,
+            } => {
                 let out = worker.quest_get_battle_replay(&uid, &stage_id);
                 let _ = reply.send(out);
             }
@@ -4077,8 +4640,7 @@ fn run_shard(
                 battle_replay,
                 reply,
             } => {
-                let out =
-                    worker.quest_save_battle_replay(&uid, now, &battle_id, &battle_replay);
+                let out = worker.quest_save_battle_replay(&uid, now, &battle_id, &battle_replay);
                 let _ = reply.send(out);
             }
             ShardRequest::ArcadeBattleStart { uid, now, reply } => {
@@ -4127,7 +4689,8 @@ fn run_shard(
                 squad_slots,
                 reply,
             } => {
-                let out = worker.vec_break_set_defend(&uid, now, &activity_id, &stage_id, &squad_slots);
+                let out =
+                    worker.vec_break_set_defend(&uid, now, &activity_id, &stage_id, &squad_slots);
                 let _ = reply.send(out);
             }
             ShardRequest::VecBreakDefendStart {
@@ -4153,7 +4716,13 @@ fn run_shard(
                 squad,
                 reply,
             } => {
-                let out = worker.vec_break_offense_start(&uid, now, activity_id.as_deref(), &stage_id, &squad);
+                let out = worker.vec_break_offense_start(
+                    &uid,
+                    now,
+                    activity_id.as_deref(),
+                    &stage_id,
+                    &squad,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::VecBreakOffenseFinish {
@@ -4164,7 +4733,8 @@ fn run_shard(
             } => {
                 let out = worker.vec_break_offense_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
-            }            ShardRequest::ActivityChainLogInReward {
+            }
+            ShardRequest::ActivityChainLogInReward {
                 uid,
                 now,
                 index,
@@ -4210,8 +4780,8 @@ fn run_shard(
                     worker.invite_process(&uid, now, &invite_type, &invite_id, &from_uid, from_idx);
                 let _ = reply.send(out);
             }
-            ShardRequest::MailCollectionSnapshot { reply } => {
-                let out = worker.mail_collection_snapshot();
+            ShardRequest::MailCollectionSnapshot { uid, reply } => {
+                let out = worker.mail_collection_snapshot(&uid);
                 let _ = reply.send(out);
             }
             ShardRequest::TemplateTrapSetSquad {
@@ -4285,13 +4855,8 @@ fn run_shard(
                 char_id,
                 reply,
             } => {
-                let out = worker.depot_voucher_gacha(
-                    &uid,
-                    now,
-                    &item_id,
-                    inst_id.as_deref(),
-                    &char_id,
-                );
+                let out =
+                    worker.depot_voucher_gacha(&uid, now, &item_id, inst_id.as_deref(), &char_id);
                 let _ = reply.send(out);
             }
             ShardRequest::DepotUseCharVoucher {
@@ -4519,8 +5084,13 @@ fn run_shard(
                 cost_type,
                 reply,
             } => {
-                let out =
-                    worker.shop_buy_furni_good(&uid, now, &good_id, buy_count, cost_type.as_deref());
+                let out = worker.shop_buy_furni_good(
+                    &uid,
+                    now,
+                    &good_id,
+                    buy_count,
+                    cost_type.as_deref(),
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::ShopBuyFurniGroup {
@@ -4605,7 +5175,14 @@ fn run_shard(
                 let out = worker.crisis_get_info(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisBattleStart { uid, now, stage_id, rune, used_assist, reply } => {
+            ShardRequest::CrisisBattleStart {
+                uid,
+                now,
+                stage_id,
+                rune,
+                used_assist,
+                reply,
+            } => {
                 let out = worker.crisis_battle_start(&uid, now, &stage_id, rune, used_assist);
                 let _ = reply.send(out);
             }
@@ -4613,8 +5190,23 @@ fn run_shard(
                 let out = worker.crisis_battle_finish(&uid, now, &data);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisChallengeReward { uid, now, season_id, task_id, point_id, claim_all, reply } => {
-                let out = worker.crisis_challenge_reward(&uid, now, &season_id, task_id.as_deref(), point_id.as_deref(), claim_all);
+            ShardRequest::CrisisChallengeReward {
+                uid,
+                now,
+                season_id,
+                task_id,
+                point_id,
+                claim_all,
+                reply,
+            } => {
+                let out = worker.crisis_challenge_reward(
+                    &uid,
+                    now,
+                    &season_id,
+                    task_id.as_deref(),
+                    point_id.as_deref(),
+                    claim_all,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisGetGoodList { uid, now, reply } => {
@@ -4636,11 +5228,22 @@ fn run_shard(
                 let out = worker.crisis_get_all_items(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisUnlockMapRank { uid, now, map_id, reply } => {
+            ShardRequest::CrisisUnlockMapRank {
+                uid,
+                now,
+                map_id,
+                reply,
+            } => {
                 let out = worker.crisis_unlock_map_rank(&uid, now, &map_id);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisUnlockRune { uid, now, season_id, rune_id, reply } => {
+            ShardRequest::CrisisUnlockRune {
+                uid,
+                now,
+                season_id,
+                rune_id,
+                reply,
+            } => {
                 let out = worker.crisis_unlock_rune(&uid, now, &season_id, &rune_id);
                 let _ = reply.send(out);
             }
@@ -4648,8 +5251,16 @@ fn run_shard(
                 let out = worker.crisis_v2_get_info(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisV2BattleStart { uid, now, map_id, rune_slots, used_assist, reply } => {
-                let out = worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots, used_assist);
+            ShardRequest::CrisisV2BattleStart {
+                uid,
+                now,
+                map_id,
+                rune_slots,
+                used_assist,
+                reply,
+            } => {
+                let out =
+                    worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots, used_assist);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2BattleFinish {
@@ -4659,8 +5270,7 @@ fn run_shard(
                 battle_log,
                 reply,
             } => {
-                let out =
-                    worker.crisis_v2_battle_finish(&uid, now, &battle_data, &battle_log);
+                let out = worker.crisis_v2_battle_finish(&uid, now, &battle_data, &battle_log);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2GetSnapshot { uid, now, reply } => {
@@ -4682,7 +5292,13 @@ fn run_shard(
                 let out = worker.crisis_v2_buy_good(&uid, now, &good_id, count, perm);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisV2ConfirmMissions { uid, now, map_id, missions, reply } => {
+            ShardRequest::CrisisV2ConfirmMissions {
+                uid,
+                now,
+                map_id,
+                missions,
+                reply,
+            } => {
                 let out = worker.crisis_v2_confirm_missions(&uid, now, map_id.as_deref(), missions);
                 let _ = reply.send(out);
             }
@@ -4744,8 +5360,7 @@ fn run_shard(
                 runes,
                 reply,
             } => {
-                let out =
-                    worker.recal_rune_battle_start(&uid, now, &season_id, &stage_id, &runes);
+                let out = worker.recal_rune_battle_start(&uid, now, &season_id, &stage_id, &runes);
                 let _ = reply.send(out);
             }
             ShardRequest::RecalRuneBattleFinish {
@@ -4764,8 +5379,7 @@ fn run_shard(
                 reward_type,
                 reply,
             } => {
-                let out =
-                    worker.recal_rune_gain_season_reward(&uid, now, &season_id, reward_type);
+                let out = worker.recal_rune_gain_season_reward(&uid, now, &season_id, reward_type);
                 let _ = reply.send(out);
             }
             ShardRequest::TemplateShopGetGoodList {
@@ -4869,28 +5483,6 @@ fn run_shard(
                 let out = worker.rlv2_choose_initial_recruit_set(&uid, now, &select);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2ChooseInitialExploreTool {
-                uid,
-                now,
-                select,
-                reply,
-            } => {
-                let out = worker.rlv2_choose_initial_explore_tool(&uid, now, &select);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2SetPinned {
-                uid,
-                now,
-                id,
-                reply,
-            } => {
-                let out = worker.rlv2_set_pinned(&uid, now, &id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2NodeMissionGiveUp { uid, now, reply } => {
-                let out = worker.rlv2_node_mission_give_up(&uid, now);
-                let _ = reply.send(out);
-            }
             ShardRequest::Rlv2GiveUpGame { uid, now, reply } => {
                 let out = worker.rlv2_give_up_game(&uid, now);
                 let _ = reply.send(out);
@@ -4903,11 +5495,21 @@ fn run_shard(
                 let out = worker.rlv2_confirm_predict(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2MoveAndBattleStart { uid, now, to, reply } => {
+            ShardRequest::Rlv2MoveAndBattleStart {
+                uid,
+                now,
+                to,
+                reply,
+            } => {
                 let out = worker.rlv2_move_and_battle_start(&uid, now, &to);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2BattleFinish { uid, now, data, reply } => {
+            ShardRequest::Rlv2BattleFinish {
+                uid,
+                now,
+                data,
+                reply,
+            } => {
                 let out = worker.rlv2_battle_finish(&uid, now, &data);
                 let _ = reply.send(out);
             }
@@ -4925,7 +5527,12 @@ fn run_shard(
                 let out = worker.rlv2_finish_battle_reward(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2MoveTo { uid, now, to, reply } => {
+            ShardRequest::Rlv2MoveTo {
+                uid,
+                now,
+                to,
+                reply,
+            } => {
                 let out = worker.rlv2_move_to(&uid, now, &to);
                 let _ = reply.send(out);
             }
@@ -4979,37 +5586,6 @@ fn run_shard(
                 let out = worker.rlv2_game_settle(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2BuyGoods {
-                uid,
-                now,
-                select,
-                reply,
-            } => {
-                let out = worker.rlv2_buy_goods(&uid, now, &select);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2LeaveShop { uid, now, reply } => {
-                let out = worker.rlv2_leave_shop(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ExpeditionChoice {
-                uid,
-                now,
-                choice,
-                leave,
-                reply,
-            } => {
-                let out = worker.rlv2_expedition_choice(&uid, now, &choice, leave);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ConfirmExpeditionReturn { uid, now, reply } => {
-                let out = worker.rlv2_confirm_expedition_return(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2RefreshShop { uid, now, reply } => {
-                let out = worker.rlv2_refresh_shop(&uid, now);
-                let _ = reply.send(out);
-            }
             ShardRequest::Rlv2ShopAction {
                 uid,
                 now,
@@ -5021,8 +5597,8 @@ fn run_shard(
                 let out = worker.rlv2_shop_action(&uid, now, &buy, &recycle, leave);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2ShopBattleStart { uid, now, reply } => {
-                let out = worker.rlv2_shop_battle_start(&uid, now);
+            ShardRequest::Rlv2RefreshShop { uid, now, reply } => {
+                let out = worker.rlv2_refresh_shop(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Rlv2BankPut { uid, now, reply } => {
@@ -5042,64 +5618,48 @@ fn run_shard(
                 let out = worker.rlv2_confirm_trader_return(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2BattlePassGetReward {
-                uid,
-                now,
-                theme,
-                rewards,
-                reply,
-            } => {
-                let out = worker.rlv2_battle_pass_get_reward(&uid, now, &theme, &rewards);
+            ShardRequest::Rlv2ShopBattleStart { uid, now, reply } => {
+                let out = worker.rlv2_shop_battle_start(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::Rlv2ReadEndingChange { uid, now, reply } => {
                 let out = worker.rlv2_read_ending_change(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2NodeMissionCloseTip { uid, now, reply } => {
-                let out = worker.rlv2_node_mission_close_tip(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2NodeMissionConfirm { uid, now, reply } => {
-                let out = worker.rlv2_node_mission_confirm(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2GetTicketAssistList {
+            ShardRequest::Rlv2SetPinned {
                 uid,
                 now,
-                ticket_index,
-                profession,
+                id,
                 reply,
             } => {
-                let out = worker.rlv2_get_ticket_assist_list(&uid, now, &ticket_index, &profession);
+                let out = worker.rlv2_set_pinned(&uid, now, id.as_deref());
                 let _ = reply.send(out);
             }
-            ShardRequest::Rlv2RecruitAssistChar {
-                uid,
-                now: _,
-                ticket_index,
-                profession,
-                assist_uid,
-                assist_char_id,
-                reply,
-            } => {
-                let out = worker.rlv2_recruit_assist_char(
-                    &uid,
-                    &ticket_index,
-                    &profession,
-                    &assist_uid,
-                    &assist_char_id,
-                );
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2UseTotem {
+            ShardRequest::Rlv2ChooseInitialExploreTool {
                 uid,
                 now,
-                totem_index,
+                select,
+                reply,
+            } => {
+                let out = worker.rlv2_choose_initial_explore_tool(&uid, now, &select);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2ConfirmZoneReward {
+                uid,
+                now,
+                item_type,
+                reply,
+            } => {
+                let out = worker.rlv2_confirm_zone_reward(&uid, now, &item_type);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Rlv2RerollNode {
+                uid,
+                now,
                 node_index,
                 reply,
             } => {
-                let out = worker.rlv2_use_totem(&uid, now, &totem_index, node_index.as_deref());
+                let out = worker.rlv2_reroll_node(&uid, now, &node_index);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
@@ -5111,12 +5671,64 @@ fn run_shard(
         if requested_shutdown {
             break;
         }
+        // 玩家请求处理完再顺带处理少量控制命令：管理面有进展，但玩家热路径优先。
+        drain_control(&mut worker, &ctx_rx, 2);
         worker.maybe_snapshot();
     }
     if !requested_shutdown {
         worker.close();
     }
     tracing::info!(shard = id, "shard runtime stopped");
+}
+
+/// 处理一批管理面控制命令（最多 max 条），返回实际处理条数。
+///
+/// 只在玩家请求的间隙/超时空档调用，绝不放在 recv_timeout 之前：
+/// 玩家请求永远优先，控制命令不能把热路径挤到队尾。
+fn drain_control(worker: &mut ShardWorker, rx: &Receiver<ControlRequest>, max: usize) -> usize {
+    let mut handled = 0;
+    while handled < max {
+        match rx.try_recv() {
+            Ok(req) => {
+                worker.handle_control(req);
+                handled += 1;
+            }
+            // 没有命令，或路由器已销毁（关停中）：立即停手。
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+        }
+    }
+    handled
+}
+
+/// 统计分片目录下 *.log（wal-<seq>.log 与 cold.log）的字节数之和；读目录失败按 0。
+fn store_log_bytes(dir: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// 管理面输入校验：uid / 分区键不能为空，长度上限 64 字符。
+fn validate_control_token(value: &str, what: &str) -> std::result::Result<(), ControlError> {
+    if value.is_empty() {
+        return Err(ControlError::new(format!("{what} must not be empty")));
+    }
+    if value.chars().count() > 64 {
+        return Err(ControlError::new(format!("{what} too long (max 64 chars)")));
+    }
+    Ok(())
 }
 
 /// 一个分片执行线程：玩家 map + 种子 + 内容包 + 持久化。
@@ -5148,6 +5760,7 @@ struct ShardWorker {
     shop_free_cash: bool,
     /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
     manufact_formulas: HashMap<String, ManufactFormula>,
+    /// 制造站单次排产上限（building_data.ManufactInputCapacity）。
     manufact_input_capacity: i64,
     /// 内容包里的加工站配方（B：加工站合成）；缺包时为空表，合成 no-op。
     workshop_formulas: HashMap<String, WorkshopFormula>,
@@ -5202,7 +5815,8 @@ impl ShardWorker {
         mail_seed: Vec<MailTemplate>,
         mail_legacy_path: Option<PathBuf>,
         recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-        shop_free_cash: bool,        training_ground: Arc<dtnext_rules::TrainingGroundTables>,
+        shop_free_cash: bool,
+        training_ground: Arc<dtnext_rules::TrainingGroundTables>,
 
         max_players: usize,
         log_dir: Option<&std::path::Path>,
@@ -5350,9 +5964,6 @@ impl ShardWorker {
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
-        if action == "receive" && !self.players.contains_key(uid) {
-            self.social_profile(uid, true)?;
-        }
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let no_change = match action {
             "flag" => args
@@ -5442,16 +6053,40 @@ impl ShardWorker {
         })
     }
 
-    fn social_read(&mut self, uid: &str, _now: i64) -> ShardResult {
+    fn social_read(&mut self, uid: &str, now: i64) -> ShardResult {
         if !self.players.contains_key(uid) {
-            self.social_profile(uid, true)?;
+            self.social_profile(uid, true, None, &[])?;
         }
         let player = self.players.get_mut(uid).expect("existing player");
+        let context =
+            dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now);
         let outbox = dtnext_rules::ext::ext_get(&mut player.player, &["socialOutbox"])
             .unwrap_or_else(|| serde_json::json!({}));
-        let bytes = serde_json::to_vec(&serde_json::json!({"outbox":outbox}))
-            .map_err(|e| ShardError::internal(e.to_string()))?;
-        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+        let pending = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"]);
+        let last = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "lastBattle"]);
+        let bytes=serde_json::to_vec(&serde_json::json!({"context":context,"outbox":outbox,"pendingBattle":pending,"lastBattle":last})).map_err(|e|ShardError::internal(e.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 周期重置有独立 WAL，确保跨日后的第一个业务事件写入新桶且恢复顺序一致。
+    fn prepare_mission_period(&mut self, uid: &str, now: i64) -> Result<()> {
+        let Some(package) = self.package.clone() else {
+            return Ok(());
+        };
+        let player = self.player_mut(uid)?;
+        if !dtnext_rules::mission::mission_period_due(&mut player.player, now) {
+            return Ok(());
+        }
+        self.log_record(now, uid, persist::OP_MISSION_PERIOD_REFRESH, &[]);
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        dtnext_rules::mission::refresh_mission_period(&mut player.player, &package, now)?;
+        Ok(())
     }
 
     /// 记下本场战斗的勋章结算结果（WAL op=210）：新达成 id + 累计计数增量 + 冻结的目标进度。
@@ -5489,23 +6124,51 @@ impl ShardWorker {
         }
         let rows: Vec<serde_json::Value> = missions
             .iter()
-            .map(|mission| {
-                serde_json::json!([mission.mission_id, mission.value, mission.target])
-            })
+            .map(|mission| serde_json::json!([mission.mission_id, mission.value, mission.target]))
             .collect();
-        let payload = serde_json::to_vec(&serde_json::json!({ "missions": rows }))
-            .unwrap_or_default();
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "missions": rows })).unwrap_or_default();
         self.log_record(ts, uid, OP_EQUIP_MISSION_PROGRESS, &payload);
+    }
+
+    /// 与旧 syncData 记录分离，初始化/跨周只在有实际变化时追加日志。
+    fn refresh_retro(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.package.clone() else { return Ok(()); };
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mut prepared = player.player.fork();
+        let outcome = dtnext_rules::retro_refresh::refresh(&mut prepared, &package, now)
+            .map_err(ShardError::from)?;
+        if !outcome.changed { return Ok(()); }
+        let mut partitions = serde_json::Map::new();
+        for key in prepared.persist_dirty_partitions().into_iter().map(str::to_string).collect::<Vec<_>>() {
+            if let Some(value) = prepared.get(&[&key]) {
+                if Some(&value) != player.player.get(&[&key]).as_ref() {
+                    partitions.insert(key, value);
+                }
+            }
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({"retroVersion": 1, "partitions": partitions}))
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        self.log_record(now, uid, persist::OP_RETRO_REFRESH, &payload);
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = prepared;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(())
     }
 
     fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.refresh_retro(uid, ts)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
         let mut finished_medals: Vec<String> = Vec::new();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         // 凭证区月度轮转**不放在 syncData**：官方存档（2026-11-11 抓取）证明登录/同步不推进
         // `shop.LS.curShopId`（存档仍是 10 月编号 90），轮转发生在列表/购买请求时；
         // 这里只在列表端点与购买端点执行（见 shop_list / buy_store_good）。
@@ -5521,7 +6184,9 @@ impl ShardWorker {
                 // （客户端 PlayerInitResponse.pushMessage 是正式字段；官服只在 rewardMedal 推这类章）。
                 // 重放路径不推，见 apply_record。
                 Ok(refresh) => finished_medals = refresh.medals.finished_ids,
-                Err(err) => tracing::warn!(uid, error = %err, "refresh missions and medals on syncData failed"),
+                Err(err) => {
+                    tracing::warn!(uid, error = %err, "refresh missions and medals on syncData failed")
+                }
             }
             if let Err(err) =
                 dtnext_rules::tower_refresh_period(&mut player.player, Some(package), ts)
@@ -5534,13 +6199,19 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         Ok(player.sync_status_reply(ts))
     }
 
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         Ok(player.sync_push_message_reply(ts))
     }
 
@@ -5798,7 +6469,6 @@ impl ShardWorker {
         room_slot_id: &str,
         room_id: &str,
     ) -> ShardResult {
-        self.prepare_social_period(uid, now)?;
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
@@ -5825,7 +6495,6 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
-        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "version": 2,
             "roomSlotId": room_slot_id,
@@ -5845,7 +6514,6 @@ impl ShardWorker {
 
     /// 模块 #2：/building/completeUpgradeRoom（先写 WAL，再完成结算，响应 202 + delta）。
     fn complete_upgrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str, target_level: i64) -> ShardResult {
-        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::to_vec(&serde_json::json!({"version":2,"roomSlotId":room_slot_id,"targetLevel":target_level})).unwrap_or_default();
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &payload);
@@ -5861,7 +6529,6 @@ impl ShardWorker {
 
     /// 模块 #2：/building/degradeRoom（先写 WAL，再降级，响应带 delta）。
     fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
-        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "roomSlotId": room_slot_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
@@ -6016,7 +6683,7 @@ impl ShardWorker {
         player.delivery_batch_order_response(now, slot_list, &trading)
     }
 
-    /// 模块 #2：/building/accelerateOrder（先写 WAL，再用无人机加速并结算）。
+    /// 模块 #2：/building/accelerateOrder（先写 WAL，再用无人机推进订单生产）。
     fn accelerate_order(
         &mut self,
         uid: &str,
@@ -6079,7 +6746,7 @@ impl ShardWorker {
         player.gain_all_intimacy_response(basic)
     }
 
-    /// 模块 #2：/building/gainAssistIntimacy（只处理助战干员）。
+    /// 模块 #2：/building/gainAssistIntimacy（只领取指定干员的 assist 气泡）。
     fn gain_assist_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::to_vec(&serde_json::json!({"version":3,"maxFavor":self.max_favor,"charInstId":char_inst_id})).unwrap_or_default();
@@ -6271,7 +6938,6 @@ impl ShardWorker {
         room_slot_id: &str,
         solution: &serde_json::Value,
     ) -> ShardResult {
-        self.prepare_social_period(uid, now)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "version": 2, "roomSlotId": room_slot_id, "solution": solution });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
@@ -6407,10 +7073,21 @@ impl ShardWorker {
 
     /// 社交：读好友名片（只读）。
     ///
-    /// 玩家在内存时用实时状态；不在内存时用**种子存档**即时拼一份（不物化玩家，避免
-    /// 好友列表/搜索每次请求都把陌生 uid 拉进分片内存）。已知限制：被 LRU 淘汰或重启后
-    /// 尚未重新登录的玩家，其名片回退为种子基线（不含 WAL 增量）。
-    fn social_profile(&mut self, uid: &str, require_existing: bool) -> ShardResult {
+    /// 详情模式恢复已有账号的状态库/WAL，不伪造陌生玩家资料。兼容列表/搜索模式仍对
+    /// 非驻留账号使用种子投影，避免任意列表批量物化账号；该列表模式尚不保证冷账号实时性。
+    fn social_player_ids(&self) -> ShardResult {
+        let mut ids = std::collections::BTreeSet::new();
+        ids.extend(self.players.keys().cloned());
+        if let Some(store) = self.store.as_ref() {
+            ids.extend(store.pending.keys().cloned());
+            ids.extend(store.db.player_ids().map_err(anyhow_to_shard)?);
+        }
+        let bytes = serde_json::to_vec(&ids)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+    }
+
+    fn social_profile(&mut self, uid: &str, require_existing: bool, context:Option<&dtnext_rules::social_profile::SocialProfileContext>, sort_keys:&[String]) -> ShardResult {
         if require_existing && !self.players.contains_key(uid) {
             // 详情查询不能把任意陌生 uid 伪装成种子账号。已有账号走正常恢复路径，
             // 读出快照和 WAL 的最新状态；不记登录/同步操作，也不写业务 WAL。
@@ -6431,21 +7108,31 @@ impl ShardWorker {
             self.player_mut(uid).map_err(anyhow_to_shard)?;
         }
         let mut profile = match self.players.get_mut(uid) {
-            Some(player) => dtnext_rules::social_profile(&mut player.player, uid),
+            Some(player) => {
+                let mut view=match context {Some(context)=>dtnext_rules::social_profile::social_profile_for(&mut player.player,uid,context),None=>dtnext_rules::social_profile(&mut player.player,uid)};
+                if let Some(package)=self.package.as_ref(){view["activity"]=dtnext_rules::social_sort::social_sort_activity(&mut player.player,package,sort_keys);}
+                view
+            },
             None => {
                 // 非驻留账号统一回退到种子基线（见 profile_baseline 注释）；模板只建一次。
                 if self.profile_baseline.is_none() {
                     let mut state = self.seed.load().map_err(anyhow_to_shard)?;
                     self.profile_baseline = Some(dtnext_rules::social_profile(&mut state, uid));
                 }
-                self.profile_baseline.clone().unwrap_or(serde_json::Value::Null)
+                self.profile_baseline
+                    .clone()
+                    .unwrap_or(serde_json::Value::Null)
             }
         };
         // 名片里的 uid 必须是被查询账号，而不是种子存档里的 status.uid。
         if let Some(object) = profile.as_object_mut() {
-            object.insert("uid".to_string(), serde_json::Value::String(uid.to_string()));
+            object.insert(
+                "uid".to_string(),
+                serde_json::Value::String(uid.to_string()),
+            );
         }
-        let bytes = serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
+        let bytes =
+            serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply {
             bytes: Bytes::from(bytes),
             gzip: false,
@@ -6458,7 +7145,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "key": key, "value": value });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_PUSH_FLAG, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_push_flag_response(key, value)
     }
 
@@ -6505,83 +7195,45 @@ impl ShardWorker {
             .expect("player entry was just ensured");
         player.visit_building_response(now, friend_id, package.as_deref())
     }
-    /// 模块 #4：/mission/confirmMission（先写 WAL，再按存档任务进度发奖）。
+    /// 任务领奖在准备态完成，成功追加 WAL 后发布。
     fn confirm_mission(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "missionId": mission_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CONFIRM_MISSION, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.confirm_mission_response(now, mission_id, package.as_deref())
+        self.commit_mission_medal_request(uid, now, OP_CONFIRM_MISSION,
+            serde_json::json!({ "missionId": mission_id }),
+            |player, package| player.confirm_mission_response(now, mission_id, package))
     }
 
-    /// 模块 #4：/mission/confirmMissionList（先写 WAL，再逐条领取）。
     fn confirm_mission_list(&mut self, uid: &str, now: i64, mission_ids: &[String]) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "missionIds": mission_ids });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CONFIRM_MISSION_LIST, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.confirm_mission_list_response(now, mission_ids, package.as_deref())
+        self.commit_mission_medal_request(uid, now, OP_CONFIRM_MISSION_LIST,
+            serde_json::json!({ "missionIds": mission_ids }),
+            |player, package| player.confirm_mission_list_response(now, mission_ids, package))
     }
 
-    /// 模块 #4：/mission/autoConfirmMissions（先写 WAL，再按类型批量领取）。
     fn auto_confirm_missions(&mut self, uid: &str, now: i64, mission_type: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "type": mission_type });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_AUTO_CONFIRM_MISSIONS, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.auto_confirm_missions_response(now, mission_type, package.as_deref())
+        self.commit_mission_medal_request(uid, now, OP_AUTO_CONFIRM_MISSIONS,
+            serde_json::json!({ "type": mission_type }),
+            |player, package| player.auto_confirm_missions_response(now, mission_type, package))
     }
 
-    /// 模块 #4：/mission/confirmMissionGroup（先写 WAL，再领取任务组奖励）。
     fn confirm_mission_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "missionGroupId": group_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CONFIRM_MISSION_GROUP, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.confirm_mission_group_response(now, group_id, package.as_deref())
+        self.commit_mission_medal_request(uid, now, OP_CONFIRM_MISSION_GROUP,
+            serde_json::json!({ "missionGroupId": group_id }),
+            |player, package| player.confirm_mission_group_response(now, group_id, package))
     }
 
-    /// 模块 #4：/mission/confirmMultiGroupMissionList（先写 WAL，再逐条/逐组领取）。
-    /// 官服客户端传 `missionIds`（参考实现 mission-batch.ts 的抓包注释），兼容
-    /// `missionGroupIds`：先确认任务（items 只取任务奖励，与参考实现一致），再确认任务组。
+    /// 原生字段为 missionIds；保留 missionGroupIds 兼容旧请求。
     fn confirm_multi_group_mission_list(
-        &mut self,
-        uid: &str,
-        now: i64,
-        mission_ids: &[String],
-        group_ids: &[String],
+        &mut self, uid: &str, now: i64, mission_ids: &[String], group_ids: &[String],
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "missionIds": mission_ids, "missionGroupIds": group_ids });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CONFIRM_MULTI_GROUP_MISSION_LIST, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.confirm_multi_group_mission_list_response(
-            now,
-            mission_ids,
-            group_ids,
-            package.as_deref(),
-        )
+        self.commit_mission_medal_request(uid, now, OP_CONFIRM_MULTI_GROUP_MISSION_LIST,
+            serde_json::json!({ "missionIds": mission_ids, "missionGroupIds": group_ids }),
+            |player, package| player.confirm_multi_group_mission_list_response(
+                now, mission_ids, group_ids, package))
     }
 
-    /// 模块 #4：/mission/exchangeMissionRewards（先写 WAL，再兑换周期奖励）。
     fn exchange_mission_rewards(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "targetRewardsId": reward_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EXCHANGE_MISSION_REWARDS, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.exchange_mission_rewards_response(now, reward_id, package.as_deref())
+        self.commit_mission_medal_request(uid, now, OP_EXCHANGE_MISSION_REWARDS,
+            serde_json::json!({ "targetRewardsId": reward_id }),
+            |player, package| player.exchange_mission_rewards_response(now, reward_id, package))
     }
 
     /// 模块 #5：/charBuild/setDefaultSkill（先写 WAL，再写默认技能索引）。
@@ -6599,7 +7251,10 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_DEFAULT_SKILL, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_default_skill_response(char_inst_id, default_skill_index)
     }
 
@@ -6619,7 +7274,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_SKILL, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.upgrade_skill_response(char_inst_id, target_level, package.as_deref())
     }
 
@@ -6636,7 +7294,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_CHAR_SKIN, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_char_skin_response(char_inst_id, skin_id, package.as_deref())
     }
 
@@ -6656,7 +7317,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_CHAR_TEMPLATE, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_char_template_response(char_inst_id, template_id, package.as_deref())
     }
 
@@ -6673,7 +7337,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_SKIN_SP_STATE, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_skin_sp_state_response(skin_id, is_special, package.as_deref())
     }
 
@@ -6695,7 +7362,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BOOST_POTENTIAL, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.boost_potential_response(char_inst_id, item_id, target_rank, package.as_deref())
     }
 
@@ -6711,8 +7381,12 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charList": char_list, "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_CHAR_VOICE_LAN, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.set_char_voice_lan_response(char_list, voice_lan)
+        let package = self.package.clone();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.set_char_voice_lan_response(char_list, voice_lan, package.as_deref())
     }
 
     /// 模块 #5：/charBuild/batchSetCharVoiceLan（先写 WAL，再写全体语音设置）。
@@ -6721,8 +7395,12 @@ impl ShardWorker {
         let payload = serde_json::json!({ "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_SET_CHAR_VOICE_LAN, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.batch_set_char_voice_lan_response(voice_lan)
+        let package = self.package.clone();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.batch_set_char_voice_lan_response(voice_lan, package.as_deref())
     }
 
     /// 模块 #5：/char/changeMarkStar（先写 WAL，再按 charId 写星级标记）。
@@ -6736,7 +7414,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "set": marks });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_MARK_STAR, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.change_mark_star_response(marks)
     }
 
@@ -6757,7 +7438,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_CHAR, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.upgrade_char_response(char_inst_id, exp_mats, package.as_deref())
     }
 
@@ -6777,7 +7461,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EVOLVE_CHAR, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.evolve_char_response(char_inst_id, dest_evolve_phase, package.as_deref())
     }
 
@@ -6788,14 +7475,18 @@ impl ShardWorker {
         now: i64,
         char_inst_id: i64,
         item_id: &str,
+        inst_id: &str,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id });
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id, "instId": inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EVOLVE_CHAR_USE_ITEM, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.evolve_char_use_item_response(char_inst_id, item_id, package.as_deref())
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.evolve_char_use_item_response(char_inst_id, item_id, inst_id, now, package.as_deref())
     }
 
     /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（先写 WAL，再用满级券）。
@@ -6805,14 +7496,18 @@ impl ShardWorker {
         now: i64,
         char_inst_id: i64,
         item_id: &str,
+        inst_id: &str,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id });
+        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id, "instId": inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.upgrade_char_level_max_use_item_response(char_inst_id, item_id, package.as_deref())
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.upgrade_char_level_max_use_item_response(char_inst_id, item_id, inst_id, now, package.as_deref())
     }
 
     /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（先写 WAL，再用专精券）。
@@ -6823,18 +7518,30 @@ impl ShardWorker {
         char_inst_id: i64,
         skill_index: i64,
         item_id: &str,
+        inst_id: &str,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "charInstId": char_inst_id,
             "skillIndex": skill_index,
-            "itemId": item_id
+            "itemId": item_id,
+            "instId": inst_id
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.upgrade_specialized_skill_use_item_response(char_inst_id, skill_index, item_id, package.as_deref())
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.upgrade_specialized_skill_use_item_response(
+            char_inst_id,
+            skill_index,
+            item_id,
+            inst_id,
+            now,
+            package.as_deref(),
+        )
     }
 
     /// 模块 #6：/charBuild/setEquipment（先写 WAL，再装备模组）。
@@ -6857,7 +7564,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_EQUIPMENT, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
     }
 
@@ -6881,7 +7591,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UNLOCK_EQUIPMENT, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.unlock_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
     }
 
@@ -6907,8 +7620,17 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_EQUIPMENT, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.upgrade_equipment_response(char_inst_id, template_id, equip_id, target_level, package.as_deref())
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.upgrade_equipment_response(
+            char_inst_id,
+            template_id,
+            equip_id,
+            target_level,
+            package.as_deref(),
+        )
     }
     /// 模块 #7：/homeTheme/change（先写 WAL，再校验主题白名单）。
     fn set_home_theme(&mut self, uid: &str, now: i64, theme_id: &str) -> ShardResult {
@@ -6917,7 +7639,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_HOME_THEME, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_home_theme_response(theme_id, package.as_deref())
     }
 
@@ -6928,7 +7653,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_BACKGROUND, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_background_response(bg_id, package.as_deref())
     }
 
@@ -6938,7 +7666,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "newValue": new_value });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_LOW_POWER, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.set_low_power_response(new_value)
     }
 
@@ -6955,7 +7686,10 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_NPC_AUDIO_CHANGE_LAN, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.npc_audio_change_lan_response(char_id, voice_lan, package.as_deref())
     }
 
@@ -6965,16 +7699,24 @@ impl ShardWorker {
         let payload = serde_json::json!({ "instId": preset_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHAR_ROTATION_SET_CURRENT, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.char_rotation_set_current_response(preset_id)
+        let package = self.package.clone();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.char_rotation_set_current_response(preset_id, package.as_deref())
     }
 
     /// 模块 #7：/charRotation/createPreset（先写 WAL，再新建默认预设）。
     fn char_rotation_create_preset(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(now, uid, OP_CHAR_ROTATION_CREATE_PRESET, b"{}");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.char_rotation_create_preset_response()
+        let package = self.package.clone();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.char_rotation_create_preset_response(package.as_deref())
     }
 
     /// 模块 #7：/charRotation/deletePreset（先写 WAL，再删预设键）。
@@ -6983,7 +7725,10 @@ impl ShardWorker {
         let payload = serde_json::json!({ "instId": preset_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHAR_ROTATION_DELETE_PRESET, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.char_rotation_delete_preset_response(preset_id)
     }
 
@@ -6993,14 +7738,19 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         preset_id: &str,
+        flag: i64,
         data: &serde_json::Value,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "instId": preset_id, "data": data });
+        let payload = serde_json::json!({ "instId": preset_id, "flag": flag, "data": data });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.char_rotation_update_preset_response(preset_id, data)
+        let package = self.package.clone();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.char_rotation_update_preset_response(preset_id, flag, data, package.as_deref())
     }
 
     // ---------- 邮件（状态库 aux 行 "mail:<uid>"；替代原 reactor 侧 data/mails.json） ----------
@@ -7018,10 +7768,7 @@ impl ShardWorker {
         };
         match serde_json::from_slice::<Vec<MailItem>>(&bytes) {
             Ok(list) => Ok(Some(list)),
-            Err(err) => {
-                tracing::warn!(uid = %uid, error = %err, "mail row is corrupt; treating as empty");
-                Ok(None)
-            }
+            Err(err) => Err(ShardError::internal(format!("邮件存储损坏：{err}"))),
         }
     }
 
@@ -7175,15 +7922,19 @@ impl ShardWorker {
         let mut state = MailState::default();
         state.user.insert(uid.to_string(), list);
         let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
-        let out = serde_json::to_vec(&out)
+        let normal: Vec<_> = out.iter().filter(|mail| !mail.is_survey()).collect();
+        let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
+        let normal = serde_json::to_vec(&normal)
             .map_err(|err| ShardError::internal(format!("encode mail box: {err}")))?;
+        let surveys = serde_json::to_vec(&surveys)
+            .map_err(|err| ShardError::internal(format!("encode survey mail box: {err}")))?;
         Ok(ShardReply {
-            bytes: Bytes::from(response::list_mail_box_body(&out, EMPTY_DELTA)),
+            bytes: Bytes::from(response::list_mail_box_body(&normal, &surveys, EMPTY_DELTA)),
             gzip: false,
         })
     }
 
-    /// /mail/receiveMail：先标记已领并写库，再按附件入账（WAL op=88）；入账失败回滚标记。
+    /// /mail/receiveMail：先在独立状态准备，再原子提交邮箱、奖励和收藏历史。
     fn mail_receive(
         &mut self,
         uid: &str,
@@ -7201,32 +7952,11 @@ impl ShardWorker {
                 gzip: false,
             });
         }
-        if let Some(list) = state.user.get(uid).cloned() {
-            self.mail_save_row(uid, &list)?;
-        }
-        if claim.items.is_empty() {
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::receive_mail_body(0, b"[]", EMPTY_DELTA)),
-                gzip: false,
-            });
-        }
-        let items = Self::mail_grant_items_from_rewards(&claim.items);
-        let out = self.mail_grant_items(uid, now, &items, false);
-        if out.is_err() {
-            let reverted = state.revert_claim(uid, &claim.claims);
-            if reverted > 0 {
-                if let Some(list) = state.user.get(uid).cloned() {
-                    if let Err(err) = self.mail_save_row(uid, &list) {
-                        tracing::warn!(uid = %uid, status = err.status, "revert mail claim write failed");
-                    }
-                }
-            }
-            tracing::warn!(uid = %uid, reverted, "receiveMail grant failed; claim reverted");
-        }
-        out
+        let list = state.user.remove(uid).unwrap_or_default();
+        self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Single)
     }
 
-    /// /mail/receiveAllMail：批量标记后一次性入账（all=true 拼 receiveAllMail 响应）。
+    /// /mail/receiveAllMail：所有邮件和奖励作为同一事务提交。
     fn mail_receive_all(
         &mut self,
         uid: &str,
@@ -7245,32 +7975,11 @@ impl ShardWorker {
                 gzip: false,
             });
         }
-        if let Some(list) = state.user.get(uid).cloned() {
-            self.mail_save_row(uid, &list)?;
-        }
-        if claim.items.is_empty() {
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::receive_all_mail_body(b"[]", EMPTY_DELTA)),
-                gzip: false,
-            });
-        }
-        let items = Self::mail_grant_items_from_rewards(&claim.items);
-        let out = self.mail_grant_items(uid, now, &items, true);
-        if out.is_err() {
-            let reverted = state.revert_claim(uid, &claim.claims);
-            if reverted > 0 {
-                if let Some(list) = state.user.get(uid).cloned() {
-                    if let Err(err) = self.mail_save_row(uid, &list) {
-                        tracing::warn!(uid = %uid, status = err.status, "revert mail claim write failed");
-                    }
-                }
-            }
-            tracing::warn!(uid = %uid, reverted, "receiveAllMail grant failed; claim reverted");
-        }
-        out
+        let list = state.user.remove(uid).unwrap_or_default();
+        self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Batch)
     }
 
-    /// /mail/removeAllReceivedMail：只删命中范围且（已领或无附件）的邮件。
+    /// /mail/removeAllReceivedMail：只删命中范围的已读邮件，保留独立收藏历史。
     fn mail_remove_all(
         &mut self,
         uid: &str,
@@ -7281,16 +7990,159 @@ impl ShardWorker {
     ) -> ShardResult {
         let list = self.mail_ensure_row(uid, now)?;
         let mut state = MailState::default();
-        state.user.insert(uid.to_string(), list);
+        state.user.insert(uid.to_string(), list.clone());
         let removed = state.remove_all_received(uid, mail_ids, sys_mail_ids, survey_mail_ids);
         if removed > 0 {
-            if let Some(list) = state.user.get(uid).cloned() {
-                self.mail_save_row(uid, &list)?;
-            }
+            let remaining = state.user.remove(uid).unwrap_or_default();
+            return self.mail_commit(
+                uid,
+                now,
+                &remaining,
+                &list,
+                &dtnext_mail::MailClaim::default(),
+                MailReplyKind::Remove,
+            );
         }
         tracing::info!(removed, "removeAllReceivedMail");
         Ok(ShardReply {
             bytes: Bytes::from(response::remove_all_received_mail_body(EMPTY_DELTA)),
+            gzip: false,
+        })
+    }
+
+    /// 保守兼容旧邮箱：仅成功读过/领过的普通邮件可回填，绝不从展示目录造历史。
+    fn mail_collection_history(player: &mut PlayerState, list: &[MailItem]) -> BTreeSet<String> {
+        let mut ids: BTreeSet<String> = player
+            .get(&["dnExt", "mailCollection", "collections"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|value| value.as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        ids.extend(
+            list.iter()
+                .filter(|mail| !mail.is_survey() && (mail.receive_at != -1 || mail.state == 1))
+                .map(|mail| mail.collection_id.as_str())
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        );
+        ids
+    }
+
+    /// 邮件与玩家奖励必须落在一个 redb Immediate 事务里，不能靠“标记后回滚”补偿。
+    fn mail_commit(
+        &mut self,
+        uid: &str,
+        now: i64,
+        inbox: &[MailItem],
+        archive_source: &[MailItem],
+        claim: &dtnext_mail::MailClaim,
+        kind: MailReplyKind,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let claimed: HashSet<i64> = claim.claims.iter().map(|(id, _)| *id).collect();
+        let previously_read: Vec<_> = archive_source
+            .iter()
+            .filter(|mail| !claimed.contains(&mail.mail_id))
+            .cloned()
+            .collect();
+        let previous = Self::mail_collection_history(&mut prepared, &previously_read);
+        let history = Self::mail_collection_history(&mut prepared, archive_source);
+        let newly_unlocked: Vec<_> = history
+            .difference(&previous)
+            .cloned()
+            .collect();
+        let rewards: Vec<_> = Self::mail_grant_items_from_rewards(&claim.items)
+            .into_iter()
+            .map(|item| dtnext_rules::RewardBundle::new(item.id, item.count, item.item_type))
+            .collect();
+        let outcome = dtnext_rules::grant::grant_rewards_with_chars(
+            &mut prepared,
+            package
+                .as_deref()
+                .ok_or_else(|| ShardError::unavailable("内容包未加载，无法领取附件"))?,
+            now,
+            &rewards,
+        )
+        .map_err(ShardError::from)?;
+        if !history.is_empty() {
+            prepared
+                .set_value(
+                    &["dnExt", "mailCollection", "collections"],
+                    serde_json::json!(history),
+                )
+                .map_err(anyhow_to_shard)?;
+        }
+        // 普通附件仍按 type+id 聚合；干员保留逐次 charGet，不能把获取明细合并掉。
+        let mut reward_items: Vec<serde_json::Value> = Vec::new();
+        for item in &outcome.reward_items {
+            if item.get("charGet").is_some_and(serde_json::Value::is_null) {
+                if let Some(existing) = reward_items.iter_mut().find(|existing| {
+                    existing.get("type") == item.get("type")
+                        && existing.get("id") == item.get("id")
+                        && existing.get("charGet").is_some_and(serde_json::Value::is_null)
+                }) {
+                    existing["count"] = serde_json::json!(existing["count"]
+                        .as_i64()
+                        .unwrap_or(0)
+                        .saturating_add(item["count"].as_i64().unwrap_or(0)));
+                    continue;
+                }
+            }
+            reward_items.push(item.clone());
+        }
+        let items = serde_json::to_vec(&reward_items)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let mut staged = PlayerWorker::new(prepared, package);
+        let part = staged.take_delta_part();
+        let encoded = match kind {
+            MailReplyKind::Single => response::receive_mail_body(0, &items, part.as_bytes()),
+            MailReplyKind::Batch => response::receive_all_mail_body(&items, part.as_bytes()),
+            MailReplyKind::Remove => response::remove_all_received_mail_body(part.as_bytes()),
+        };
+        let bytes = if newly_unlocked.is_empty() {
+            encoded
+        } else {
+            let mut body: serde_json::Value = serde_json::from_slice(&encoded)
+                .map_err(|err| ShardError::internal(err.to_string()))?;
+            body["pushMessage"] = serde_json::json!(newly_unlocked
+                .iter()
+                .map(|id| serde_json::json!({
+                    "path": "unlockMailCollection", "payload": { "collectionId": id },
+                }))
+                .collect::<Vec<_>>());
+            serde_json::to_vec(&body).map_err(|err| ShardError::internal(err.to_string()))?
+        };
+        let parts = staged.player.take_full_partitions();
+        let row = serde_json::to_vec(inbox)
+            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
+        let store = self
+            .store
+            .as_mut()
+            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
+        // 当前工作区已经包含 seq < next_seq 的所有操作；与邮箱一起提交这个恢复边界。
+        store
+            .db
+            .save_player_and_aux_durable(
+                uid,
+                store.next_seq,
+                &parts,
+                &[],
+                &[(format!("{MAIL_ROW_PREFIX}{uid}"), row)],
+            )
+            .map_err(anyhow_to_shard)?;
+        store.dirty.remove(uid);
+        store.full_save.remove(uid);
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        tracing::info!(uid, claims = claim.claims.len(), items = outcome.items.len(), "mail transaction committed");
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
             gzip: false,
         })
     }
@@ -7320,29 +8172,156 @@ impl ShardWorker {
         let rewards: Vec<dtnext_rules::RewardBundle> = items
             .iter()
             .map(|item| {
-                dtnext_rules::RewardBundle::new(
-                    item.id.clone(),
-                    item.count,
-                    item.item_type.clone(),
-                )
+                dtnext_rules::RewardBundle::new(item.id.clone(), item.count, item.item_type.clone())
             })
             .collect();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.mail_grant_items_response(now, &rewards, all)
     }
 
     /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。
-fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailGrantItem> {
-    items
-        .iter()
-        .filter(|item| item.count > 0 && !item.id.is_empty())
-        .map(|item| MailGrantItem {
-            id: item.id.clone(),
-            count: item.count,
-            item_type: item.ty.clone(),
+    fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailGrantItem> {
+        items
+            .iter()
+            .filter(|item| item.count > 0 && !item.id.is_empty())
+            .map(|item| MailGrantItem {
+                id: item.id.clone(),
+                count: item.count,
+                item_type: item.ty.clone(),
+            })
+            .collect()
+    }
+
+    /// 模块 #8：/quest/squadFormation（准备成功并写 WAL 后覆盖编队槽位；WAL op=89）。
+    fn squad_formation(&mut self, uid: &str, now: i64, squad_id: i64, slots: &serde_json::Value) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_SQUAD_FORMATION, |player, _| {
+            player.squad_formation_response(squad_id, slots)
         })
-        .collect()
-}
+    }
+
+    /// 模块 #8：/quest/changeSquadName（准备成功并写 WAL 后写编队名；WAL op=90）。
+    fn change_squad_name(&mut self, uid: &str, now: i64, squad_id: i64, name: &str) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_CHANGE_SQUAD_NAME, |player, _| {
+            player.change_squad_name_response(squad_id, name)
+        })
+    }
+
+    /// 模块 #8：/quest/unlockHideStage（准备成功并写 WAL 后解锁隐藏关；WAL op=91）。
+    fn unlock_hide_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| { player.unlock_hide_stage_response(stage_id, package) })
+    }
+
+    /// 模块 #8：/quest/finishStoryStage（准备成功并写 WAL 后结算首通奖励；WAL op=92）。
+    fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
+        self.commit_quest_request(uid, now, OP_FINISH_STORY_STAGE, |player, package| { player.finish_story_stage_response(now, stage_id, package) })
+    }
+
+    /// 模块 #9：/reslock/*（准备态通过后才记 WAL 和搬动物品；WAL op=96）。
+    fn reslock(
+        &mut self,
+        uid: &str,
+        now: i64,
+        kind: dtnext_rules::ReslockKind,
+        item_id: &str,
+        inst_id: Option<&str>,
+        count: i64,
+    ) -> ShardResult {
+        let payload = serde_json::json!({
+            "op": kind.wire(),
+            "itemId": item_id,
+            "instId": inst_id,
+            "count": count,
+            "reslockVersion": 2,
+        });
+        self.commit_prepared_request(uid, now, OP_RESLOCK, payload, |player, package| {
+            player.reslock_response(kind, item_id, inst_id, count, now, package)
+        })
+    }
+
+    /// 勋章领奖和布局写入同样按准备、记录、发布顺序提交。
+    fn medal_reward(&mut self, uid: &str, now: i64, medal_id: &str, group: &str) -> ShardResult {
+        self.commit_mission_medal_request(uid, now, OP_MEDAL_REWARD,
+            serde_json::json!({ "medalId": medal_id, "group": group }),
+            |player, package| player.medal_reward_response(now, medal_id, group, package))
+    }
+
+    fn medal_set_custom_data(
+        &mut self, uid: &str, index: Option<&str>, data: &serde_json::Value,
+    ) -> ShardResult {
+        self.commit_mission_medal_request(uid, 0, OP_MEDAL_SET_CUSTOM,
+            serde_json::json!({ "index": index, "data": data }),
+            |player, _| player.medal_set_custom_data_response(index, data))
+    }
+
+    /// 模块 #9：/businessCard/editNameCard（先写 WAL，再写 nameCardStyle；WAL op=99）。
+    fn edit_name_card(
+        &mut self,
+        uid: &str,
+        now: i64,
+        flag: i64,
+        content: &serde_json::Value,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload = serde_json::json!({ "flag": flag, "content": content });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_EDIT_NAME_CARD, &payload);
+        let package = self.package.clone();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.edit_name_card_response(flag, content, package.as_deref())
+    }
+
+    /// 签到和团队领奖使用相同的准备、WAL、提交顺序。
+    fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.commit_user_request(uid, now, OP_CHECK_IN, serde_json::json!({}),
+            |player, package| player.check_in_response(now, package))
+    }
+
+    fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
+        self.commit_user_request(uid, now, OP_TEAM_COLLECTION_REWARD, serde_json::json!({"rewardId": reward_id}),
+            |player, package| player.team_collection_reward_response(now, reward_id, package))
+    }
+
+    /// 低频写操作先在副本完成校验和响应编码，成功后才记录 WAL 并提交。
+    fn commit_user_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        _request: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let package = self.package.clone();
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let reply = action(&mut staged, package.as_deref())?;
+        let keys: Vec<String> = staged.player.persist_dirty_partitions()
+            .into_iter().map(str::to_string).collect();
+        let mut partitions = serde_json::Map::new();
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        for key in keys {
+            let value = staged.player.get(&[&key]);
+            if value != player.player.get(&[&key]) {
+                if let Some(value) = value { partitions.insert(key, value); }
+            }
+        }
+        if !partitions.is_empty() {
+            let payload = serde_json::to_vec(&serde_json::json!({"operation": operation, "partitions": partitions}))
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            self.log_record(now, uid, persist::OP_USER_COMMIT_V2, &payload);
+        }
+        // 响应可能消费了既有待发 delta，即使业务值未变也要提交其发送边界。
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(reply)
+    }
 
     /// 任务域提交结果而非重算奖励：失败或无变化不落 WAL，追加成功才发布候选状态。
     fn commit_quest_request(
@@ -7375,153 +8354,120 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         Ok(reply)
     }
 
-    /// 模块 #8：/quest/squadFormation（准备成功并写 WAL 后覆盖编队槽位；WAL op=89）。
-    fn squad_formation(&mut self, uid: &str, now: i64, squad_id: i64, slots: &serde_json::Value) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_SQUAD_FORMATION, |player, _| {
-            player.squad_formation_response(squad_id, slots)
-        })
-    }
-
-    /// 模块 #8：/quest/changeSquadName（准备成功并写 WAL 后写编队名；WAL op=90）。
-    fn change_squad_name(&mut self, uid: &str, now: i64, squad_id: i64, name: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_CHANGE_SQUAD_NAME, |player, _| {
-            player.change_squad_name_response(squad_id, name)
-        })
-    }
-
-    /// 模块 #8：/quest/unlockHideStage（准备成功并写 WAL 后解锁隐藏关；WAL op=91）。
-    fn unlock_hide_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| { player.unlock_hide_stage_response(stage_id, package) })
-    }
-
-    /// 模块 #8：/quest/finishStoryStage（准备成功并写 WAL 后结算首通奖励；WAL op=92）。
-    fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_FINISH_STORY_STAGE, |player, package| { player.finish_story_stage_response(now, stage_id, package) })
-    }
-
-
-    /// 模块 #9：/reslock/*（先写 WAL，再搬动物品；WAL op=96）。
-    fn reslock(
+    /// 任务与勋章先完成规则和响应编码；日志追加失败时不发布候选状态。
+    fn commit_mission_medal_request(
         &mut self,
         uid: &str,
         now: i64,
-        kind: dtnext_rules::ReslockKind,
-        item_id: &str,
-        inst_id: Option<&str>,
-        count: i64,
+        op: u16,
+        mut payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "op": kind.wire(),
-            "itemId": item_id,
-            "instId": inst_id,
-            "count": count,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_RESLOCK, &payload);
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.reslock_response(kind, item_id, inst_id, count, package.as_deref())
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let reply = action(&mut staged, package.as_deref())?;
+        payload["missionMedalVersion"] = serde_json::json!(2);
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        if let Some(store) = self.store.as_mut() {
+            store.append_checked(now, uid, op, &bytes).map_err(anyhow_to_shard)?;
+        }
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(reply)
     }
 
-    /// 模块 #9：/medal/rewardMedal（先写 WAL，再按勋章进度发奖；WAL op=97）。
-    fn medal_reward(&mut self, uid: &str, now: i64, medal_id: &str, group: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "medalId": medal_id, "group": group });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_MEDAL_REWARD, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.medal_reward_response(now, medal_id, group, package.as_deref())
-    }
-
-    /// 模块 #9：/medal/setCustomData（先写 WAL，再写 medal.custom；WAL op=98）。
-    fn medal_set_custom_data(
+    fn commit_prepared_request(
         &mut self,
         uid: &str,
-        index: Option<&str>,
-        data: &serde_json::Value,
+        now: i64,
+        op: u16,
+        payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "index": index, "data": data });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(0, uid, OP_MEDAL_SET_CUSTOM, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.medal_set_custom_data_response(index, data)
-    }
-
-    /// 模块 #9：/businessCard/editNameCard（先写 WAL，再写 nameCardStyle；WAL op=99）。
-    fn edit_name_card(&mut self, uid: &str, flag: i64, content: &serde_json::Value) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "flag": flag, "content": content });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(0, uid, OP_EDIT_NAME_CARD, &payload);
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.edit_name_card_response(flag, content, package.as_deref())
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let reply = action(&mut staged, package.as_deref())?;
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        self.log_record(now, uid, op, &bytes);
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(reply)
     }
 
-    /// 模块 #9：/user/checkIn（先写 WAL，再结算签到；WAL op=100）。
-    fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({})).unwrap_or_default();
-        self.log_record(now, uid, OP_CHECK_IN, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.check_in_response(now, package.as_deref())
+    /// 寻访随机结果由准备态返回到 WAL；响应编码失败时不提交任何玩家变更。
+    fn commit_gacha_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        action: impl FnOnce(&mut PlayerWorker, &mut Option<serde_json::Value>) -> ShardResult,
+    ) -> ShardResult {
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let mut staged = PlayerWorker::new(prepared, self.package.clone());
+        let mut payload = None;
+        let reply = action(&mut staged, &mut payload)?;
+        if let Some(mut payload) = payload {
+            if payload.get("gachaVersion").is_none() {
+                payload["gachaVersion"] = serde_json::json!(2);
+            }
+            let bytes = serde_json::to_vec(&payload)
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            if let Some(store) = self.store.as_mut() {
+                store.append_checked(now, uid, op, &bytes).map_err(anyhow_to_shard)?;
+            }
+        }
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        Ok(reply)
     }
 
-    /// 模块 #9：/user/receiveTeamCollectionReward（先写 WAL，再按势力信赖发奖；WAL op=101）。
-    fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "rewardId": reward_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_TEAM_COLLECTION_REWARD, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.team_collection_reward_response(now, reward_id, package.as_deref())
+    fn commit_story_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        mut payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        payload["storyReviewVersion"] = serde_json::json!(2);
+        self.commit_prepared_request(uid, now, op, payload, action)
     }
 
-    /// 模块 #10：/storyreview/markStoryAcceKnown（先写 WAL，再写加速标记；WAL op=102）。
+    /// 模块 #10：/storyreview/markStoryAcceKnown（WAL op=102）。
     fn story_review_mark_acce_known(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({})).unwrap_or_default();
-        self.log_record(now, uid, OP_STORY_REVIEW_MARK_ACCE_KNOWN, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_mark_acce_known_response()
+        self.commit_story_request(uid, now, OP_STORY_REVIEW_MARK_ACCE_KNOWN,
+            serde_json::json!({}), |player, _| player.story_review_mark_acce_known_response())
     }
 
     /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc / 事件驱动补建条目；WAL op=103）。
     fn story_review_read(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "storyId": story_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_STORY_REVIEW_READ, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_read_response(now, story_id, package.as_deref())
+        self.commit_story_request(uid, now, OP_STORY_REVIEW_READ,
+            serde_json::json!({ "storyId": story_id }),
+            |player, package| player.story_review_read_response(now, story_id, package))
     }
 
     /// 模块 #10：/storyreview/unlockStoryByCoin（先写 WAL，再扣碎片解锁；WAL op=104）。
     fn story_review_unlock(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "storyId": story_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_STORY_REVIEW_UNLOCK_BY_COIN, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_unlock_response(now, story_id, package.as_deref())
+        self.commit_story_request(uid, now, OP_STORY_REVIEW_UNLOCK_BY_COIN,
+            serde_json::json!({ "storyId": story_id }),
+            |player, package| player.story_review_unlock_response(now, story_id, package))
     }
 
     /// 模块 #10：/storyreview/rewardGroup（先写 WAL，再发组奖励；WAL op=105）。
     fn story_review_reward_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "groupId": group_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_STORY_REVIEW_REWARD_GROUP, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_reward_group_response(now, group_id, package.as_deref())
+        self.commit_story_request(uid, now, OP_STORY_REVIEW_REWARD_GROUP,
+            serde_json::json!({ "groupId": group_id }),
+            |player, package| player.story_review_reward_group_response(now, group_id, package))
     }
 
     /// 模块 #10：/storyreview/trailReward（先写 WAL，再发试玩奖励；WAL op=106）。
@@ -7532,85 +8478,92 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         group_id: &str,
         reward_ids: &[String],
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "groupId": group_id, "rewardIdList": reward_ids });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_STORY_REVIEW_TRAIL_REWARD, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.story_review_trail_reward_response(now, group_id, reward_ids, package.as_deref())
+        self.commit_story_request(uid, now, OP_STORY_REVIEW_TRAIL_REWARD,
+            serde_json::json!({ "groupId": group_id, "rewardIdList": reward_ids }),
+            |player, package| player.story_review_trail_reward_response(now, group_id, reward_ids, package))
     }
 
     /// 模块 #10：/story/finishStory（先写 WAL，再写 status.flags；WAL op=107）。
     fn finish_story(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "storyId": story_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_FINISH_STORY, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.finish_story_response(story_id, package.as_deref())
+        self.commit_story_request(uid, now, OP_FINISH_STORY,
+            serde_json::json!({ "storyId": story_id }),
+            |player, package| player.finish_story_response(now, story_id, package))
     }
 
     /// 模块 #12：/gacha/syncNormalGacha（WAL op=110）。
     fn recruit_sync(&mut self, uid: &str, now: i64) -> ShardResult {
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::sync_normal_gacha(&mut player.player, now).map_err(ShardError::from)?
-        };
-        self.log_record(now, uid, OP_RECRUIT_SYNC, b"{}");
-        tracing::info!(changed, "syncNormalGacha");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::sync_normal_gacha_body(part.as_bytes())),
-            gzip: false,
+        self.commit_gacha_request(uid, now, OP_RECRUIT_SYNC, |staged, wal_payload| {
+            let changed = {
+                let player = &mut *staged;
+                dtnext_rules::sync_normal_gacha(&mut player.player, now)
+                    .map_err(ShardError::from)?
+            };
+            *wal_payload = Some(serde_json::json!({}));
+            tracing::info!(changed, "syncNormalGacha");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::sync_normal_gacha_body(part.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
     /// 模块 #12：/gacha/cancelNormalGacha（WAL op=111）。
     fn recruit_cancel(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
-        let tags = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::cancel_normal_gacha(&mut player.player, &package, slot_id, None)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
-            .unwrap_or_default();
-        self.log_record(now, uid, OP_RECRUIT_CANCEL, &payload);
-        tracing::info!(slot_id, tags = tags.len(), "cancelNormalGacha");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::cancel_normal_gacha_body(0, part.as_bytes())),
-            gzip: false,
+        let package = self.package.clone();
+        self.commit_gacha_request(uid, now, OP_RECRUIT_CANCEL, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let tags = {
+                let player = &mut *staged;
+                dtnext_rules::cancel_normal_gacha(&mut player.player, &package, now, slot_id, None)
+                    .map_err(ShardError::from)?
+            };
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
+                    .unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(slot_id, tags = tags.len(), "cancelNormalGacha");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::cancel_normal_gacha_body(0, part.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
     /// 模块 #12：/gacha/buyRecruitSlot（WAL op=112）。
     fn recruit_buy_slot(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
-        let tags = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::buy_recruit_slot(&mut player.player, &package, slot_id, None)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
-            .unwrap_or_default();
-        self.log_record(now, uid, OP_RECRUIT_BUY_SLOT, &payload);
-        tracing::info!(slot_id, "buyRecruitSlot");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::buy_recruit_slot_body(part.as_bytes())),
-            gzip: false,
+        let package = self.package.clone();
+        self.commit_gacha_request(uid, now, OP_RECRUIT_BUY_SLOT, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let tags = {
+                let player = &mut *staged;
+                dtnext_rules::buy_recruit_slot(&mut player.player, &package, slot_id, None)
+                    .map_err(ShardError::from)?
+            };
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
+                    .unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(slot_id, "buyRecruitSlot");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::buy_recruit_slot_body(part.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
@@ -7623,161 +8576,181 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         tag_list: &[i64],
         duration: i64,
     ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
-        let tags = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::normal_gacha(
-                &mut player.player,
-                &package,
-                now,
-                slot_id,
-                tag_list,
-                duration,
-                None,
-            )
-            .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "slotId": slot_id,
-            "tagList": tag_list,
-            "duration": duration,
-            "tags": tags,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RECRUIT_NORMAL, &payload);
-        tracing::info!(slot_id, duration, tags = tags.len(), "normalGacha");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::normal_gacha_body(part.as_bytes())),
-            gzip: false,
+        let package = self.package.clone();
+        self.commit_gacha_request(uid, now, OP_RECRUIT_NORMAL, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let tags = {
+                let player = &mut *staged;
+                dtnext_rules::normal_gacha(
+                    &mut player.player,
+                    &package,
+                    now,
+                    slot_id,
+                    tag_list,
+                    duration,
+                    None,
+                )
+                .map_err(ShardError::from)?
+            };
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "slotId": slot_id,
+                "tagList": tag_list,
+                "duration": duration,
+                "tags": tags,
+            }))
+            .unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(slot_id, duration, tags = tags.len(), "normalGacha");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::normal_gacha_body(part.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
     /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
     fn recruit_boost(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
-        {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::boost_normal_gacha(&mut player.player, &package, now, slot_id)
-                .map_err(ShardError::from)?;
-        }
-        let payload = serde_json::to_vec(&serde_json::json!({ "slotId": slot_id }))
-            .unwrap_or_default();
-        self.log_record(now, uid, OP_RECRUIT_BOOST, &payload);
-        tracing::info!(slot_id, "boostNormalGacha");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::boost_normal_gacha_body(0, part.as_bytes())),
-            gzip: false,
+        let package = self.package.clone();
+        self.commit_gacha_request(uid, now, OP_RECRUIT_BOOST, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            {
+                let player = &mut *staged;
+                dtnext_rules::boost_normal_gacha(&mut player.player, &package, now, slot_id)
+                    .map_err(ShardError::from)?;
+            }
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "slotId": slot_id })).unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(slot_id, "boostNormalGacha");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::boost_normal_gacha_body(0, part.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
     /// 模块 #12：/gacha/finishNormalGacha（WAL op=115）。
     fn recruit_finish(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::finish_normal_gacha(&mut player.player, &package, now, slot_id, None)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "slotId": slot_id,
-            "charId": outcome.record.char_id,
-            "filterTags": outcome.record.filter_tags,
-            "tags": outcome.record.tags,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RECRUIT_FINISH, &payload);
-        tracing::info!(
-            slot_id,
-            char_id = outcome.char_get.char_id,
-            is_new = outcome.char_get.is_new,
-            "finishNormalGacha"
-        );
-        let items = PlayerWorker::granted_items_json(&outcome.char_get.items)?;
-        let item_get: serde_json::Value =
-            serde_json::from_slice(&items).unwrap_or(serde_json::Value::Null);
-        let mut char_get = serde_json::Map::new();
-        char_get.insert(
-            "charInstId".to_string(),
-            serde_json::json!(outcome.char_get.char_inst_id),
-        );
-        char_get.insert(
-            "charId".to_string(),
-            serde_json::json!(outcome.char_get.char_id),
-        );
-        char_get.insert(
-            "isNew".to_string(),
-            serde_json::json!(outcome.char_get.is_new),
-        );
-        char_get.insert("itemGet".to_string(), item_get);
-        if let Some(potent) = outcome.char_get.potent {
-            char_get.insert(
-                "potent".to_string(),
-                serde_json::json!({ "delta": potent.delta, "now": potent.now }),
+        let package = self.package.clone();
+        self.commit_gacha_request(uid, now, OP_RECRUIT_FINISH, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let outcome = {
+                let player = &mut *staged;
+                dtnext_rules::finish_normal_gacha(&mut player.player, &package, now, slot_id, None)
+                    .map_err(ShardError::from)?
+            };
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "slotId": slot_id,
+                "charId": outcome.record.char_id,
+                "filterTags": outcome.record.filter_tags,
+                "tags": outcome.record.tags,
+            }))
+            .unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
             );
-        }
-        let char_get =
-            serde_json::to_vec(&serde_json::Value::Object(char_get)).unwrap_or_default();
-        // 本次招募首次点亮的累计型勋章（带奖励组才推）：官服在完成事件同一响应里弹 medalFinish，
-        // 这里与 syncData 的 reward-group 口径一致；重放路径不发响应、不推。
-        let push_message = if outcome.finished_medals.is_empty() {
-            b"[]".to_vec()
-        } else {
-            serde_json::to_vec(&serde_json::json!([{
-                "path": "medalFinish",
-                "payload": { "idList": outcome.finished_medals },
-            }]))
-            .unwrap_or_else(|_| b"[]".to_vec())
-        };
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::finish_normal_gacha_body(
-                0,
-                &char_get,
-                &push_message,
-                part.as_bytes(),
-            )),
-            gzip: false,
+            tracing::info!(
+                slot_id,
+                char_id = outcome.char_get.char_id,
+                is_new = outcome.char_get.is_new,
+                "finishNormalGacha"
+            );
+            let items = PlayerWorker::granted_items_json(&outcome.char_get.items)?;
+            let item_get: serde_json::Value =
+                serde_json::from_slice(&items).unwrap_or(serde_json::Value::Null);
+            let mut char_get = serde_json::Map::new();
+            char_get.insert(
+                "charInstId".to_string(),
+                serde_json::json!(outcome.char_get.char_inst_id),
+            );
+            char_get.insert(
+                "charId".to_string(),
+                serde_json::json!(outcome.char_get.char_id),
+            );
+            char_get.insert(
+                "isNew".to_string(),
+                serde_json::json!(outcome.char_get.is_new),
+            );
+            char_get.insert("itemGet".to_string(), item_get);
+            if let Some(potent) = outcome.char_get.potent {
+                char_get.insert(
+                    "potent".to_string(),
+                    serde_json::json!({ "delta": potent.delta, "now": potent.now }),
+                );
+            }
+            let char_get =
+                serde_json::to_vec(&serde_json::Value::Object(char_get)).unwrap_or_default();
+            // 本次招募首次点亮的累计型勋章（带奖励组才推）：官服在完成事件同一响应里弹 medalFinish，
+            // 这里与 syncData 的 reward-group 口径一致；重放路径不发响应、不推。
+            let push_message = if outcome.finished_medals.is_empty() {
+                b"[]".to_vec()
+            } else {
+                serde_json::to_vec(&serde_json::json!([{
+                    "path": "medalFinish",
+                    "payload": { "idList": outcome.finished_medals },
+                }]))
+                .unwrap_or_else(|_| b"[]".to_vec())
+            };
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::finish_normal_gacha_body(
+                    0,
+                    &char_get,
+                    &push_message,
+                    part.as_bytes(),
+                )),
+                gzip: false,
+            })
         })
     }
 
     /// 模块 #12：/gacha/refreshTags（WAL op=116）。
     fn recruit_refresh_tags(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::refresh_normal_tags(&mut player.player, &package, slot_id, None, None)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "slotId": slot_id,
-            "tags": outcome.tags,
-            "stock": outcome.stock,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RECRUIT_REFRESH_TAGS, &payload);
-        tracing::info!(slot_id, consumed = outcome.stock.is_some(), "refreshTags");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::refresh_tags_body(part.as_bytes())),
-            gzip: false,
+        let package = self.package.clone();
+        self.commit_gacha_request(uid, now, OP_RECRUIT_REFRESH_TAGS, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let outcome = {
+                let player = &mut *staged;
+                dtnext_rules::refresh_normal_tags(&mut player.player, &package, slot_id, None, None)
+                    .map_err(ShardError::from)?
+            };
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "slotId": slot_id,
+                "tags": outcome.tags,
+                "stock": outcome.stock,
+            }))
+            .unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(slot_id, consumed = outcome.stock.is_some(), "refreshTags");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::refresh_tags_body(part.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
@@ -7798,7 +8771,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         self.log_record(now, uid, OP_CHAIN_LOGIN_REWARD, &payload);
         tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
         let reward_json = Self::single_item_json(reward.as_ref())?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::activity_get_chain_log_in_reward_body(
@@ -7823,7 +8799,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         self.log_record(now, uid, OP_CHAIN_LOGIN_FINAL_REWARDS, b"{}");
         tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
         let rewards_json = Self::granted_items_json(&rewards)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::activity_get_chain_log_in_final_rewards_body(
@@ -7848,9 +8827,16 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let payload =
             serde_json::to_vec(&serde_json::json!({ "index": index })).unwrap_or_default();
         self.log_record(now, uid, OP_OPEN_SERVER_CHECKIN_REWARD, &payload);
-        tracing::info!(index, claimed = reward.is_some(), "getOpenServerCheckInReward");
+        tracing::info!(
+            index,
+            claimed = reward.is_some(),
+            "getOpenServerCheckInReward"
+        );
         let reward_json = Self::single_item_json(reward.as_ref())?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::activity_get_open_server_check_in_reward_body(
@@ -7881,13 +8867,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     ) -> ShardResult {
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::switch_invite_accept(
-                &mut player.player,
-                invite_type,
-                invite_id,
-                operate,
-            )
-            .map_err(ShardError::from)?
+            dtnext_rules::switch_invite_accept(&mut player.player, invite_type, invite_id, operate)
+                .map_err(ShardError::from)?
         };
         let payload = serde_json::to_vec(&serde_json::json!({
             "inviteType": invite_type,
@@ -7896,8 +8877,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_INVITE_SWITCH_ACCEPT, &payload);
-        tracing::info!(invite_type, invite_id, operate, changed, "switchInviteAccept");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(
+            invite_type,
+            invite_id,
+            operate,
+            changed,
+            "switchInviteAccept"
+        );
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::invite_switch_accept_body(0, part.as_bytes())),
@@ -7934,8 +8924,18 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_INVITE_PROCESS, &payload);
-        tracing::info!(invite_type, invite_id, from_uid, from_idx, removed, "processInvite");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(
+            invite_type,
+            invite_id,
+            from_uid,
+            from_idx,
+            removed,
+            "processInvite"
+        );
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::invite_process_body(part.as_bytes())),
@@ -7953,8 +8953,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     ) -> ShardResult {
         let (applied, changed) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome = dtnext_rules::set_trap_squad(&mut player.player, trap_domain_id, trap_squad)
-                .map_err(ShardError::from)?;
+            let outcome =
+                dtnext_rules::set_trap_squad(&mut player.player, trap_domain_id, trap_squad)
+                    .map_err(ShardError::from)?;
             (outcome.applied, outcome.changed)
         };
         let domain_id = trap_domain_id.unwrap_or_default();
@@ -7968,7 +8969,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             self.log_record(now, uid, OP_TEMPLATE_TRAP_SET_SQUAD, &payload);
         }
         tracing::info!(trap_domain_id = domain_id, applied, changed, "setTrapSquad");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         let mut bytes: Vec<u8> = Vec::new();
         if applied {
@@ -8042,10 +9046,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// 手拼 depot 详情响应：凭证体 + playerDataDelta（详情端点没有可展开的 response layout）。
-    fn depot_merged_body(
-        body: serde_json::Value,
-        part: &str,
-    ) -> Result<Vec<u8>, ShardError> {
+    fn depot_merged_body(body: serde_json::Value, part: &str) -> Result<Vec<u8>, ShardError> {
         let mut body = body;
         let delta: serde_json::Value = serde_json::from_str(&format!("{{{part}}}"))
             .unwrap_or_else(|_| serde_json::json!({ "modified": {}, "deleted": {} }));
@@ -8057,7 +9058,13 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// 模块 #18：/tower/createGame（WAL op=134；未知塔/无层 → 200 result:1）。
-    fn tower_create_game(&mut self, uid: &str, now: i64, tower: &str, is_hard: bool) -> ShardResult {
+    fn tower_create_game(
+        &mut self,
+        uid: &str,
+        now: i64,
+        tower: &str,
+        is_hard: bool,
+    ) -> ShardResult {
         let applied = {
             let package = self.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -8119,12 +9126,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// 模块 #18：/tower/initCard（WAL op=137；空槽位 → 200 result:1）。
-    fn tower_init_card(
-        &mut self,
-        uid: &str,
-        now: i64,
-        slots: &serde_json::Value,
-    ) -> ShardResult {
+    fn tower_init_card(&mut self, uid: &str, now: i64, slots: &serde_json::Value) -> ShardResult {
         let slots = tower_slots(slots);
         let applied = {
             let package = self.package.clone();
@@ -8157,8 +9159,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::battle_start(&mut player.player, stage_id).map_err(ShardError::from)?;
         }
-        let payload = serde_json::to_vec(&serde_json::json!({ "stageId": stage_id }))
-            .unwrap_or_default();
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "stageId": stage_id })).unwrap_or_default();
         self.log_record(now, uid, OP_TOWER_BATTLE_START, &payload);
         tracing::info!(stage_id, "towerBattleStart");
         let part = self.tower_part(uid);
@@ -8174,7 +9176,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             dtnext_rules::login_time_of(&mut player.player)
         };
         let outcome = {
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let player = self
+                .players
+                .get_mut(uid)
+                .expect("player entry was just ensured");
             dtnext_rules::battle_finish(
                 &mut player.player,
                 package.as_deref(),
@@ -8263,16 +9268,24 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// 模块 #18：/tower/chooseSubGodCard（WAL op=141）。
-    fn tower_choose_sub_god_card(&mut self, uid: &str, now: i64, sub_god_card_id: &str) -> ShardResult {
+    fn tower_choose_sub_god_card(
+        &mut self,
+        uid: &str,
+        now: i64,
+        sub_god_card_id: &str,
+    ) -> ShardResult {
         {
             let package = self.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::choose_sub_god_card(&mut player.player, package.as_deref(), sub_god_card_id)
-                .map_err(ShardError::from)?;
+            dtnext_rules::choose_sub_god_card(
+                &mut player.player,
+                package.as_deref(),
+                sub_god_card_id,
+            )
+            .map_err(ShardError::from)?;
         }
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "subGodCardId": sub_god_card_id }))
-                .unwrap_or_default();
+        let payload = serde_json::to_vec(&serde_json::json!({ "subGodCardId": sub_god_card_id }))
+            .unwrap_or_default();
         self.log_record(now, uid, OP_TOWER_CHOOSE_SUB_GOD_CARD, &payload);
         tracing::info!(sub_god_card_id, "towerChooseSubGodCard");
         let part = self.tower_part(uid);
@@ -8310,8 +9323,14 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let items = {
             let package = self.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::layer_reward(&mut player.player, package.as_deref(), tower, Some(layers), now)
-                .map_err(ShardError::from)?
+            dtnext_rules::layer_reward(
+                &mut player.player,
+                package.as_deref(),
+                tower,
+                Some(layers),
+                now,
+            )
+            .map_err(ShardError::from)?
         };
         let part = self.tower_part(uid);
         if !is_empty_part(&part) {
@@ -8322,7 +9341,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .unwrap_or_default();
             self.log_record(now, uid, OP_TOWER_LAYER_REWARD, &payload);
         }
-        tracing::info!(layers = layers.as_array().map(|list| list.len()).unwrap_or(0), items = items.len(), "towerLayerReward");
+        tracing::info!(
+            layers = layers.as_array().map(|list| list.len()).unwrap_or(0),
+            items = items.len(),
+            "towerLayerReward"
+        );
         let js = Self::granted_items_json(&items)?;
         Self::tower_bytes(response::tower_layer_reward_body(&js, part.as_bytes()))
     }
@@ -8347,13 +9370,20 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         };
         let part = self.tower_part(uid);
         if !items.is_empty() {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "missionIds": mission_ids })).unwrap_or_default();
+            let payload = serde_json::to_vec(&serde_json::json!({ "missionIds": mission_ids }))
+                .unwrap_or_default();
             self.log_record(now, uid, OP_TOWER_SEASON_MISSION_AWARD, &payload);
         }
-        tracing::info!(mission_ids = mission_ids.len(), items = items.len(), "towerSeasonMissionAward");
+        tracing::info!(
+            mission_ids = mission_ids.len(),
+            items = items.len(),
+            "towerSeasonMissionAward"
+        );
         let js = Self::granted_items_json(&items)?;
-        Self::tower_bytes(response::tower_season_missons_award_body(&js, part.as_bytes()))
+        Self::tower_bytes(response::tower_season_missons_award_body(
+            &js,
+            part.as_bytes(),
+        ))
     }
 
     /// 模块 #18：/tower/sweepGame（WAL op=145；需 canSweep，itemId 可省略）。
@@ -8408,7 +9438,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
 
     /// 取玩家 delta 内层（无脏分区时空增量）。
     fn tower_part(&mut self, uid: &str) -> String {
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.take_delta_part()
     }
 
@@ -8439,7 +9472,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         char_id_list: Option<Vec<String>>,
     ) -> ShardResult {
         let Some(kind) = dtnext_rules::ShopListKind::from_wire(kind) else {
-            return Err(ShardError::internal(format!("unknown shop list kind: {kind}")));
+            return Err(ShardError::internal(format!(
+                "unknown shop list kind: {kind}"
+            )));
         };
         let package = self.package.clone();
         let tables = self.shop.clone().unwrap_or_default();
@@ -8615,7 +9650,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         count: i64,
     ) -> ShardResult {
         let Some(list_kind) = dtnext_rules::ShopListKind::from_wire(kind) else {
-            return Err(ShardError::internal(format!("unknown shop list kind: {kind}")));
+            return Err(ShardError::internal(format!(
+                "unknown shop list kind: {kind}"
+            )));
         };
         let Some(op) = shop_buy_op(list_kind) else {
             return Err(ShardError::internal(format!(
@@ -9034,7 +10071,6 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         Self::tower_bytes(response::shop_use_voucher_skin_body(part.as_bytes()))
     }
 
-
     // 其它历史模式仍使用此兼容值；危机合约实时开局改为独立战斗号。
     const CRISIS_BATTLE_ID: &'static str = "abcdefgh-1234-5678-a1b2c3d4e5f6";
 
@@ -9276,48 +10312,57 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         use_tkt: i64,
         item_id: Option<&str>,
     ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+        let package = self.package.clone();
         let gacha = self.gacha.clone();
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::advanced_gacha(
-                &mut player.player,
-                &package,
-                gacha.as_deref(),
-                now,
-                pool_id,
-                use_tkt,
-                item_id,
-                None,
-            )
-            .map_err(ShardError::from)?
-        };
-        let char_id = outcome
-            .first()
-            .map(|item| item.char_id.clone())
+        self.commit_gacha_request(uid, now, OP_GACHA_ADVANCED, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+            let gacha = gacha.clone();
+            let outcome = {
+                let player = &mut *staged;
+                dtnext_rules::gacha::advanced_gacha_v3(
+                    &mut player.player,
+                    &package,
+                    gacha.as_deref(),
+                    now,
+                    pool_id,
+                    use_tkt,
+                    item_id,
+                    None,
+                    None,
+                    rand::random::<u64>(),
+                )
+                .map_err(ShardError::from)?
+            };
+            let pity = outcome.pity;
+            let outcome = outcome.chars;
+            let char_id = outcome
+                .first()
+                .map(|item| item.char_id.clone())
+                .unwrap_or_default();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "gachaVersion": 3,
+                "pity": pity,
+                "poolId": pool_id,
+                "useTkt": use_tkt,
+                "itemId": item_id,
+                "charIds": [char_id],
+            }))
             .unwrap_or_default();
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "poolId": pool_id,
-            "useTkt": use_tkt,
-            "itemId": item_id,
-            "charIds": [char_id],
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_GACHA_ADVANCED, &payload);
-        tracing::info!(pool = pool_id, char_id = %char_id, "advancedGacha");
-        let char_get = match outcome.first() {
-            Some(item) => Self::char_get_json(item)?,
-            None => return Err(ShardError::internal("寻访未返回干员")),
-        };
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Self::tower_bytes(response::advanced_gacha_body(0, &char_get, part.as_bytes()))
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(pool = pool_id, char_id = %char_id, "advancedGacha");
+            let char_get = match outcome.first() {
+                Some(item) => Self::char_get_json(item)?,
+                None => return Err(ShardError::internal("寻访未返回干员")),
+            };
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::advanced_gacha_body(0, &char_get, part.as_bytes()))
+        })
     }
 
     /// 模块 #21：/gacha/tenAdvancedGacha（高级寻访十连；WAL op=183）。
@@ -9329,52 +10374,57 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         use_tkt: i64,
         item_list: &serde_json::Value,
     ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+        let package = self.package.clone();
         let gacha = self.gacha.clone();
-        let pairs = gacha_item_pairs(item_list);
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::ten_advanced_gacha(
-                &mut player.player,
-                &package,
-                gacha.as_deref(),
-                now,
-                pool_id,
-                use_tkt,
-                &pairs,
-                None,
-            )
-            .map_err(ShardError::from)?
-        };
-        let char_ids: Vec<String> = outcome.iter().map(|item| item.char_id.clone()).collect();
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "poolId": pool_id,
-            "useTkt": use_tkt,
-            "itemList": item_list,
-            "charIds": char_ids,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_GACHA_TEN_ADVANCED, &payload);
-        tracing::info!(
-            pool = pool_id,
-            count = char_ids.len(),
-            "tenAdvancedGacha"
-        );
-        let mut list = Vec::with_capacity(outcome.len());
-        for item in &outcome {
-            let bytes = Self::char_get_json(item)?;
-            list.push(serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null));
-        }
-        let body = serde_json::to_vec(&serde_json::Value::Array(list)).unwrap_or_default();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Self::tower_bytes(response::ten_advanced_gacha_body(0, &body, part.as_bytes()))
+        self.commit_gacha_request(uid, now, OP_GACHA_TEN_ADVANCED, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+            let gacha = gacha.clone();
+            let pairs = gacha_item_pairs(item_list);
+            let outcome = {
+                let player = &mut *staged;
+                dtnext_rules::gacha::ten_advanced_gacha_v3(
+                    &mut player.player,
+                    &package,
+                    gacha.as_deref(),
+                    now,
+                    pool_id,
+                    use_tkt,
+                    &pairs,
+                    None,
+                    None,
+                    rand::random::<u64>(),
+                )
+                .map_err(ShardError::from)?
+            };
+            let pity = outcome.pity;
+            let outcome = outcome.chars;
+            let char_ids: Vec<String> = outcome.iter().map(|item| item.char_id.clone()).collect();
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "gachaVersion": 3,
+                "pity": pity,
+                "poolId": pool_id,
+                "useTkt": use_tkt,
+                "itemList": item_list,
+                "charIds": char_ids,
+            }))
+            .unwrap_or_default();
+            *wal_payload = Some(
+                serde_json::from_slice(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?,
+            );
+            tracing::info!(pool = pool_id, count = char_ids.len(), "tenAdvancedGacha");
+            let mut list = Vec::with_capacity(outcome.len());
+            for item in &outcome {
+                let bytes = Self::char_get_json(item)?;
+                list.push(serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null));
+            }
+            let body = serde_json::to_vec(&serde_json::Value::Array(list)).unwrap_or_default();
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::ten_advanced_gacha_body(0, &body, part.as_bytes()))
+        })
     }
 
     /// 模块 #21：/gacha/getPoolDetail（卡池详情；只读，不写 WAL）。
@@ -9384,16 +10434,25 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         pool_id: &str,
         group_type: Option<i64>,
     ) -> ShardResult {
+        if !matches!(group_type.unwrap_or(0), 0..=4) {
+            return Err(ShardError::from(dtnext_rules::RuleError::bad_request(
+                "未知卡池详情分组",
+            )));
+        }
         let gacha = self.gacha.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let detail = dtnext_rules::pool_detail(gacha.as_deref(), &mut player.player, pool_id)
             .map_err(ShardError::from)?;
+        let has_rate_up = dtnext_rules::gacha::pool_has_rate_up(
+            gacha.as_deref(), &mut player.player, pool_id,
+        ).map_err(ShardError::from)?;
         let part = player.take_delta_part();
         let body =
             serde_json::to_vec(&detail).map_err(|err| ShardError::internal(err.to_string()))?;
         Self::tower_bytes(response::get_pool_detail_body(
             &body,
             group_type.unwrap_or(0),
+            has_rate_up,
             part.as_bytes(),
         ))
     }
@@ -9406,81 +10465,95 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         pool_id: &str,
         choose_char: &serde_json::Value,
     ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+        let package = self.package.clone();
         let gacha = self.gacha.clone();
-        let applied = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::choose_pool_up(
-                gacha.as_deref(),
-                &package,
-                &mut player.player,
-                pool_id,
-                choose_char,
-            )
-            .map_err(ShardError::from)?
-        };
-        if applied {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "poolId": pool_id,
-                "chooseChar": choose_char,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_GACHA_CHOOSE_POOL_UP, &payload);
-        }
-        tracing::info!(pool = pool_id, applied, "choosePoolUp");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Self::tower_bytes(response::choose_pool_up_body(
-            if applied { 0 } else { 1 },
-            part.as_bytes(),
-        ))
+        self.commit_gacha_request(uid, now, OP_GACHA_CHOOSE_POOL_UP, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+            let gacha = gacha.clone();
+            let applied = {
+                let player = &mut *staged;
+                dtnext_rules::choose_pool_up(
+                    gacha.as_deref(),
+                    &package,
+                    &mut player.player,
+                    pool_id,
+                    choose_char,
+                )
+                .map_err(ShardError::from)?
+            };
+            if applied {
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "poolId": pool_id,
+                    "chooseChar": choose_char,
+                }))
+                .unwrap_or_default();
+                *wal_payload = Some(
+                    serde_json::from_slice(&payload)
+                        .map_err(|error| ShardError::internal(error.to_string()))?,
+                );
+            }
+            tracing::info!(pool = pool_id, applied, "choosePoolUp");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::choose_pool_up_body(
+                if applied { 0 } else { 1 },
+                part.as_bytes(),
+            ))
+        })
     }
 
     /// 模块 #21：/gacha/getFreeChar（限定池 300 抽赠送；WAL op=185）。
     fn gacha_free_char(&mut self, uid: &str, now: i64, pool_id: &str) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+        let package = self.package.clone();
         let gacha = self.gacha.clone();
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::claim_free_char(
-                &mut player.player,
-                &package,
-                gacha.as_deref(),
-                now,
-                pool_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        let result = if outcome.is_some() { 0 } else { 1 };
-        let items = match &outcome {
-            Some(get) => PlayerWorker::granted_items_json(&get.items)?,
-            None => b"[]".to_vec(),
-        };
-        if outcome.is_some() {
-            let payload = serde_json::to_vec(&serde_json::json!({ "poolId": pool_id }))
-                .unwrap_or_default();
-            self.log_record(now, uid, OP_GACHA_FREE_CHAR, &payload);
-        }
-        tracing::info!(pool = pool_id, claimed = outcome.is_some(), "getFreeChar");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Self::tower_bytes(response::get_free_char_body(
-            result,
-            &items,
-            part.as_bytes(),
-        ))
+        self.commit_gacha_request(uid, now, OP_GACHA_FREE_CHAR, |staged, wal_payload| {
+            let package = package
+                .clone()
+                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+            let gacha = gacha.clone();
+            let outcome = {
+                let player = &mut *staged;
+                dtnext_rules::gacha::claim_free_char_v3(
+                    &mut player.player,
+                    &package,
+                    gacha.as_deref(),
+                    now,
+                    pool_id,
+                )
+                .map_err(ShardError::from)?
+            };
+            let result = if outcome.is_some() { 0 } else { 1 };
+            let items = match &outcome {
+                Some(get) => {
+                    let char_get: serde_json::Value =
+                        serde_json::from_slice(&Self::char_get_json(get)?)
+                            .map_err(|error| ShardError::internal(error.to_string()))?;
+                    serde_json::to_vec(&serde_json::json!([{
+                        "type": "CHAR", "id": get.char_id, "count": 1, "charGet": char_get,
+                    }]))
+                    .map_err(|error| ShardError::internal(error.to_string()))?
+                }
+                None => b"[]".to_vec(),
+            };
+            if outcome.is_some() {
+                let payload = serde_json::to_vec(&serde_json::json!({ "poolId": pool_id, "gachaVersion": 3 }))
+                    .unwrap_or_default();
+                *wal_payload = Some(
+                    serde_json::from_slice(&payload)
+                        .map_err(|error| ShardError::internal(error.to_string()))?,
+                );
+            }
+            tracing::info!(pool = pool_id, claimed = outcome.is_some(), "getFreeChar");
+            let player = &mut *staged;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::get_free_char_body(
+                result,
+                &items,
+                part.as_bytes(),
+            ))
+        })
     }
 
     /// 模板商店列表只读；op189 只保留给历史补币日志恢复。
@@ -9592,7 +10665,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let Some(store) = self.store.as_ref() else {
             return Err(ShardError::unavailable("支付订单存储需要分片持久化"));
         };
-        store.aux_set(PAY_ORDERS_KEY, &bytes).map_err(anyhow_to_shard)
+        store
+            .aux_set(PAY_ORDERS_KEY, &bytes)
+            .map_err(anyhow_to_shard)
     }
 
     /// 把旧订单文件（data/pay/orders.json）一次性导入状态库；置标记后不再探测。
@@ -9681,7 +10756,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         };
         let part = self.tower_part(uid);
         let list = serde_json::to_vec(&ids).unwrap_or_default();
-        tracing::info!(uid = uid_num, count = ids.len(), "pay getUnconfirmedOrderIdList");
+        tracing::info!(
+            uid = uid_num,
+            count = ids.len(),
+            "pay getUnconfirmedOrderIdList"
+        );
         Self::tower_bytes(response::pay_get_unconfirmed_order_id_list_body(
             &list,
             part.as_bytes(),
@@ -9738,12 +10817,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             b"\"\"".to_vec()
         };
         let extension = if outcome.accepted {
-            serde_json::to_vec(outcome.extension.as_deref().unwrap_or_default())
-                .unwrap_or_default()
+            serde_json::to_vec(outcome.extension.as_deref().unwrap_or_default()).unwrap_or_default()
         } else {
             b"\"\"".to_vec()
         };
-        tracing::info!(uid = uid_num, store_id, good_id, accepted = outcome.accepted, "pay createOrder");
+        tracing::info!(
+            uid = uid_num,
+            store_id,
+            good_id,
+            accepted = outcome.accepted,
+            "pay createOrder"
+        );
         Self::tower_bytes(response::pay_create_order_body(
             result,
             &order_id,
@@ -9834,14 +10918,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         use_practice_ticket: bool,
         squad: &serde_json::Value,
         assist_friend: Option<&str>,
+        provider_uid: Option<&str>,
+        provider_is_friend: bool,
         is_replay: bool,
     ) -> ShardResult {
         let package = self.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let outcome = {
+        let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::standard_battle_start(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let outcome = dtnext_rules::battle::campaign_battle_start(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 stage_id.unwrap_or(""),
@@ -9853,9 +10940,19 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 squad,
                 &battle_id,
             )
-            .map_err(ShardError::from)?
+            .map_err(ShardError::from)?;
+            if outcome.result == 0 {
+                if let Some(provider) = provider_uid.filter(|value| !value.is_empty() && *value != uid) {
+                    dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", "providerUid"], serde_json::json!(provider))
+                        .map_err(ShardError::from)?;
+                    dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", "providerIsFriend"], serde_json::json!(provider_is_friend))
+                        .map_err(ShardError::from)?;
+                }
+            }
+            (outcome, prepared)
         };
         if outcome.result == 0 {
+            let campaign_kind = prepared.get_i64(&["dnExt", "battle", "pendingBattle", "campaignKind"]);
             let payload = serde_json::to_vec(&serde_json::json!({
                 "stageId": &outcome.stage_id,
                 "battleId": &outcome.battle_id,
@@ -9866,10 +10963,20 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 "loginTime": outcome.login_time,
                 "squad": squad,
                 "assistFriend": assist_friend,
+                "providerUid": provider_uid,
+                "providerIsFriend": provider_is_friend,
                 "isReplay": is_replay,
+                "campaignKind": campaign_kind,
             }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_CAMPAIGN_V2_BATTLE_START, &payload);
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                .append_checked(now, uid, OP_CAMPAIGN_V2_BATTLE_START, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared battle player");
+            player.player = prepared;
+            player.cache = None;
+            player.building_cache = None;
         }
         let part = self.tower_part(uid);
         tracing::info!(
@@ -9900,17 +11007,43 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             return self.campaign_v2_battle_finish_shell(uid, 1);
         };
         let package = self.package.clone();
-        let (outcome, part) = {
+        let (outcome, social_patch, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome = dtnext_rules::standard_battle_finish(
-                &mut player.player,
+            let mut prepared = player.player.fork();
+            let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
+            let outcome = dtnext_rules::battle::campaign_battle_finish(
+                &mut prepared,
                 package.as_deref(),
                 now,
                 data,
             )
             .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
+            let mut social_patch = serde_json::Map::new();
+            if outcome.applied && outcome.complete_state >= 2 && outcome.assist_friend
+                && !outcome.is_practice && !outcome.is_replay
+            {
+                if let (Some(package), Some(battle_id)) = (package.as_deref(), pending.as_ref()
+                    .and_then(|value| value.get("battleId"))
+                    .and_then(serde_json::Value::as_str).filter(|value| !value.is_empty()))
+                {
+                    let provider = pending.as_ref().filter(|value|
+                        value.get("providerIsFriend").and_then(serde_json::Value::as_bool) == Some(true))
+                        .and_then(|value| value.get("providerUid"))
+                        .and_then(serde_json::Value::as_str).filter(|value| !value.is_empty() && *value != uid);
+                    dtnext_rules::social_events::apply(&mut prepared, package, uid, now, "assist",
+                        &serde_json::json!({"event": battle_id, "target": provider}))
+                        .map_err(ShardError::from)?;
+                    let paths: [(&str, &[&str]); 3] = [
+                        ("credit", &["dnExt", "socialCredit"]),
+                        ("outbox", &["dnExt", "socialOutbox"]),
+                        ("yesterdayReward", &["social", "yesterdayReward"]),
+                    ];
+                    for (key, path) in paths {
+                        if let Some(value) = prepared.get(path) { social_patch.insert(key.to_string(), value); }
+                    }
+                }
+            }
+            (outcome, serde_json::Value::Object(social_patch), prepared)
         };
         if outcome.applied {
             let first_rewards: Vec<serde_json::Value> = outcome
@@ -9923,6 +11056,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 "completeState": outcome.complete_state,
                 "isPractice": outcome.is_practice,
                 "campaign": outcome.campaign,
+                "campaignKind": outcome.campaign_kind,
                 "apFailReturn": outcome.ap_fail_return,
                 "expGain": outcome.exp_gain,
                 "goldGain": outcome.gold_gain,
@@ -9943,9 +11077,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 "assistFriend": outcome.assist_friend,
                 "isReplay": outcome.is_replay,
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
+                "socialPatch": social_patch,
             }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_CAMPAIGN_V2_BATTLE_FINISH, &payload);
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                .append_checked(now, uid, OP_CAMPAIGN_V2_BATTLE_FINISH, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared battle player");
+            player.player = prepared;
+            player.cache = None;
+            player.building_cache = None;
             self.log_battle_medals(
                 now,
                 uid,
@@ -9955,14 +11097,21 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             );
             self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
+        let part = self.tower_part(uid);
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
         let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
         let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
         let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+        let unlock_stages =
+            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        let diamonds = if outcome.campaign_gained > 0 {
+            serde_json::to_vec(&serde_json::json!([{
+                "id": "4003", "count": outcome.campaign_gained, "type": "DIAMOND_SHD"
+            }])).unwrap_or_default()
+        } else { b"[]".to_vec() };
         tracing::info!(
             stage_id = outcome.stage_id.as_deref().unwrap_or(""),
             applied = outcome.applied,
@@ -9984,6 +11133,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             b"[]",
             false,
             b"[]",
+            b"[]",
+            b"[]",
+            &diamonds,
+            outcome.campaign_fee_before,
+            outcome.campaign_fee_after,
             part.as_bytes(),
         ))
     }
@@ -10005,6 +11159,11 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             b"[]",
             false,
             b"[]",
+            b"[]",
+            b"[]",
+            b"[]",
+            0,
+            0,
             part.as_bytes(),
         ))
     }
@@ -10018,14 +11177,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         use_practice_ticket: bool,
         squad: &serde_json::Value,
         assist_friend: Option<&str>,
+        provider_uid: Option<&str>,
+        provider_is_friend: bool,
         is_replay: bool,
     ) -> ShardResult {
         let package = self.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let outcome = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let mut prepared = player.player.fork();
             let outcome = dtnext_rules::standard_battle_start(
-                &mut player.player,
+                &mut prepared,
                 package.as_deref(),
                 now,
                 stage_id.unwrap_or(""),
@@ -10039,10 +11201,16 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             )
             .map_err(ShardError::from)?;
             if outcome.result == 0 {
-                dtnext_rules::ext::ext_set(&mut player.player, &["battle", "pendingBattle", "entry"], serde_json::json!("quest"))
+                dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", "entry"], serde_json::json!("quest"))
                     .map_err(ShardError::from)?;
+                if let Some(provider) = provider_uid.filter(|value| !value.is_empty() && *value != uid) {
+                    dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", "providerUid"], serde_json::json!(provider))
+                        .map_err(ShardError::from)?;
+                    dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", "providerIsFriend"], serde_json::json!(provider_is_friend))
+                        .map_err(ShardError::from)?;
+                }
             }
-            outcome
+            (outcome, prepared)
         };
         if outcome.result == 0 {
             let payload = serde_json::to_vec(&serde_json::json!({
@@ -10055,10 +11223,19 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 "loginTime": outcome.login_time,
                 "squad": squad,
                 "assistFriend": assist_friend,
+                "providerUid": provider_uid,
+                "providerIsFriend": provider_is_friend,
                 "isReplay": is_replay,
             }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_QUEST_BATTLE_START, &payload);
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                .append_checked(now, uid, OP_QUEST_BATTLE_START, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared battle player");
+            player.player = prepared;
+            player.cache = None;
+            player.building_cache = None;
         }
         let part = self.tower_part(uid);
         tracing::info!(
@@ -10097,13 +11274,43 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             return self.quest_battle_finish_shell(uid, 1);
         }
         let package = self.package.clone();
-        let (outcome, part) = {
+        let (outcome, social_patch, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome =
-                dtnext_rules::standard_battle_finish(&mut player.player, package.as_deref(), now, data)
-                    .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
+            let mut prepared = player.player.fork();
+            let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
+            let outcome = dtnext_rules::standard_battle_finish(
+                &mut prepared,
+                package.as_deref(),
+                now,
+                data,
+            )
+            .map_err(ShardError::from)?;
+            let mut social_patch = serde_json::Map::new();
+            if outcome.applied && outcome.complete_state >= 2 && outcome.assist_friend
+                && !outcome.is_practice && !outcome.is_replay
+            {
+                if let (Some(package), Some(battle_id)) = (package.as_deref(), pending.as_ref()
+                    .and_then(|value| value.get("battleId"))
+                    .and_then(serde_json::Value::as_str).filter(|value| !value.is_empty()))
+                {
+                    let provider = pending.as_ref().filter(|value|
+                        value.get("providerIsFriend").and_then(serde_json::Value::as_bool) == Some(true))
+                        .and_then(|value| value.get("providerUid"))
+                        .and_then(serde_json::Value::as_str).filter(|value| !value.is_empty() && *value != uid);
+                    dtnext_rules::social_events::apply(&mut prepared, package, uid, now, "assist",
+                        &serde_json::json!({"event": battle_id, "target": provider}))
+                        .map_err(ShardError::from)?;
+                    let paths: [(&str, &[&str]); 3] = [
+                        ("credit", &["dnExt", "socialCredit"]),
+                        ("outbox", &["dnExt", "socialOutbox"]),
+                        ("yesterdayReward", &["social", "yesterdayReward"]),
+                    ];
+                    for (key, path) in paths {
+                        if let Some(value) = prepared.get(path) { social_patch.insert(key.to_string(), value); }
+                    }
+                }
+            }
+            (outcome, serde_json::Value::Object(social_patch), prepared)
         };
         if outcome.applied {
             let first_rewards: Vec<serde_json::Value> = outcome
@@ -10136,9 +11343,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 "assistFriend": outcome.assist_friend,
                 "isReplay": outcome.is_replay,
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
+                "socialPatch": social_patch,
             }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_QUEST_BATTLE_FINISH, &payload);
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+            self.store.as_mut()
+                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                .append_checked(now, uid, OP_QUEST_BATTLE_FINISH, &payload)
+                .map_err(anyhow_to_shard)?;
+            let player = self.players.get_mut(uid).expect("prepared battle player");
+            player.player = prepared;
+            player.cache = None;
+            player.building_cache = None;
             self.log_battle_medals(
                 now,
                 uid,
@@ -10148,12 +11363,14 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             );
             self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
+        let part = self.tower_part(uid);
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
         let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
         let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
         let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+        let unlock_stages =
+            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -10207,6 +11424,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         &mut self,
         uid: &str,
         now: i64,
+        char_id: &str,
         stage_id: Option<&str>,
         squad: &serde_json::Value,
     ) -> ShardResult {
@@ -10214,12 +11432,12 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let battle_id = training_battle_id(now, uid);
         let mini = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::mini_battle_start(
+            dtnext_rules::battle::paradox_battle_start(
                 &mut player.player,
                 package.as_deref(),
                 now,
+                char_id,
                 stage_id,
-                &dtnext_rules::BattleStartOptions::default(),
                 squad,
                 &battle_id,
             )
@@ -10260,22 +11478,34 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// /charBuild/addonStage/battleFinish（WAL op=209；悖论模拟进度条目同帧记录）。
-    fn char_build_addon_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+    fn char_build_addon_battle_finish(
+        &mut self,
+        uid: &str,
+        now: i64,
+        data: Option<&str>,
+    ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.char_build_addon_battle_finish_shell(uid, 1);
         };
         let package = self.package.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome =
-                dtnext_rules::standard_battle_finish(&mut player.player, package.as_deref(), now, data)
-                    .map_err(ShardError::from)?;
+            let outcome = dtnext_rules::battle::paradox_battle_finish(
+                &mut player.player,
+                package.as_deref(),
+                now,
+                data,
+            )
+            .map_err(ShardError::from)?;
             let part = player.take_delta_part();
             (outcome, part)
         };
         if outcome.applied {
-            let first_rewards: Vec<serde_json::Value> =
-                outcome.first_rewards.iter().map(|item| item.to_json()).collect();
+            let first_rewards: Vec<serde_json::Value> = outcome
+                .first_rewards
+                .iter()
+                .map(|item| item.to_json())
+                .collect();
             let addon = outcome.addon.as_ref().map(|addon| {
                 serde_json::json!({
                     "charId": &addon.char_id,
@@ -10326,7 +11556,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
         let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
         let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+        let unlock_stages =
+            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -10570,7 +11801,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     /// 活动小游戏：/activity/arcade/battleFinish（只回增量，不写档）。
     fn arcade_battle_finish(&mut self, uid: &str) -> ShardResult {
         let part = self.tower_part(uid);
-        Self::tower_bytes(response::activity_arcade_battle_finish_body(part.as_bytes()))
+        Self::tower_bytes(response::activity_arcade_battle_finish_body(
+            part.as_bytes(),
+        ))
     }
 
     /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档）。
@@ -10750,12 +11983,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let package = self.package.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome = dtnext_rules::vec_break_defend_finish(
-                &mut player.player,
-                package.as_deref(),
-                now,
-            )
-            .map_err(ShardError::from)?;
+            let outcome =
+                dtnext_rules::vec_break_defend_finish(&mut player.player, package.as_deref(), now)
+                    .map_err(ShardError::from)?;
             let part = player.take_delta_part();
             (outcome, part)
         };
@@ -10855,11 +12085,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let package = self.package.clone();
         let (outcome, milestone, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let context = dtnext_rules::vec_break_offense_context(
-                &mut player.player,
-                package.as_deref(),
-            )
-            .map_err(ShardError::from)?;
+            let context =
+                dtnext_rules::vec_break_offense_context(&mut player.player, package.as_deref())
+                    .map_err(ShardError::from)?;
             let outcome = dtnext_rules::standard_battle_finish(
                 &mut player.player,
                 package.as_deref(),
@@ -10949,7 +12177,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
         let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
         let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+        let unlock_stages =
+            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
         let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
         tracing::info!(
@@ -11147,386 +12376,167 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         ))
     }
 
-    /// 模块 #17：/depot/getVoucherDetail（只读；voucher.json 优先，其次材料凭证反查）。
+    /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
     fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let voucher = self.voucher.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::voucher_info(package.as_deref(), voucher.as_deref(), item_id);
-        tracing::info!(item_id, known = info.is_some(), "getVoucherDetail");
-        let body = match info {
-            Some(info) => dtnext_rules::detail_json(&info),
-            None => serde_json::json!({}),
-        };
-        let part = player.take_delta_part();
-        let bytes = Self::depot_merged_body(body, &part)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let body = dtnext_rules::voucher_info(self.package.as_deref(), self.voucher.as_deref(), item_id)
+            .map(|info| dtnext_rules::detail_json(&info))
+            .unwrap_or_else(|| serde_json::json!({}));
+        Self::depot_plain_body(body)
     }
 
-    /// 模块 #17：/depot/getCharGachaVoucherDetail（只读；info 缺失时回 null）。
     fn depot_char_gacha_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let voucher = self.voucher.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::char_info_json(package.as_deref(), voucher.as_deref(), item_id)
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let info = dtnext_rules::char_info_json(self.package.as_deref(), self.voucher.as_deref(), item_id)
             .unwrap_or(serde_json::Value::Null);
-        let known = !info.is_null();
-        tracing::info!(item_id, known, "getCharGachaVoucherDetail");
-        let part = player.take_delta_part();
-        let bytes = Self::depot_merged_body(serde_json::json!({ "info": info }), &part)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Self::depot_plain_body(serde_json::json!({ "info": info }))
     }
 
-    /// 模块 #17：/depot/getMaterialVoucherDetail（只读；材料/芯片凭证池）。
     fn depot_material_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::material_info_json(package.as_deref(), item_id);
-        let pool = info
-            .get("pool")
-            .and_then(|pool| pool.as_array())
-            .map(|pool| pool.len())
-            .unwrap_or(0);
-        tracing::info!(item_id, pool, "getMaterialVoucherDetail");
-        let part = player.take_delta_part();
-        let bytes = Self::depot_merged_body(serde_json::json!({ "info": info }), &part)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let info = dtnext_rules::depot::material_info_json_with_table(self.package.as_deref(), self.voucher.as_deref(), item_id).unwrap_or(serde_json::Value::Null);
+        Self::depot_plain_body(serde_json::json!({ "info": info }))
     }
 
-    /// 模块 #17：/depot/voucherGacha（先写 WAL，再从凭证池取指定条目；WAL op=129）。
-    fn depot_voucher_gacha(
+    fn depot_plain_body(body: serde_json::Value) -> ShardResult {
+        let bytes = serde_json::to_vec(&body)
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+    }
+
+    /// 在独立状态上完成规则和响应编码；成功发生变更后才记 WAL、提交。
+    fn commit_depot_request(
         &mut self,
         uid: &str,
         now: i64,
-        item_id: &str,
-        inst_id: Option<&str>,
-        char_id: &str,
+        op: u16,
+        action: impl FnOnce(&mut dtnext_state::PlayerState, Option<&Package>)
+            -> Result<(serde_json::Value, serde_json::Value), ShardError>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "itemId": item_id,
-            "instId": inst_id,
-            "charId": char_id,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_DEPOT_VOUCHER_GACHA, &payload);
+        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let version = prepared.version();
         let package = self.package.clone();
-        let voucher = self.voucher.clone();
-        let items = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::voucher_gacha(
-                &mut player.player,
-                package.as_deref(),
-                voucher.as_deref(),
-                now,
-                item_id,
-                inst_id,
-                char_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        let items = items.unwrap_or_default();
-        let js = Self::granted_items_json(&items)?;
-        tracing::info!(item_id, char_id, items = items.len(), "voucherGacha");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::voucher_gacha_body(&js, part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 模块 #17：/depot/useCharGachaVoucher（随机池抽，抽中结果写 WAL；WAL op=130）。
-    fn depot_use_char_voucher(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_id: &str,
-        inst_id: Option<&str>,
-    ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let Some(package) = self.package.clone() else {
-            // 无内容包：不抽不扣，保持客户端可重试。
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
-            let part = player.take_delta_part();
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::use_char_gacha_voucher_body(part.as_bytes())),
-                gzip: false,
-            });
-        };
-        let voucher = self.voucher.clone();
-        let seq = match self.store.as_ref() {
-            Some(store) => store.next_seq,
-            None => {
-                self.synthesis_seq += 1;
-                self.synthesis_seq
+        let mut staged = PlayerWorker::new(prepared, package.clone());
+        let (body, mut payload) = action(&mut staged.player, package.as_deref())?;
+        let changed = staged.player.version() != version;
+        let part = staged.take_delta_part();
+        let bytes = Self::depot_merged_body(body, &part)?;
+        if changed {
+            payload["depotVersion"] = serde_json::json!(2);
+            let payload = serde_json::to_vec(&payload)
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            self.log_record(now, uid, op, &payload);
+            if self.store.is_none() {
+                self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
             }
-        };
-        let mut rng = dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(
-            uid, seq, now, item_id, 1,
-        ));
-        let picked = dtnext_rules::plan_char_voucher(
-            Some(&package),
-            voucher.as_deref(),
-            item_id,
-            &mut rng,
-        )
-        .map_err(ShardError::from)?;
-        if let Some(picked) = &picked {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "itemId": item_id,
-                "instId": inst_id,
-                "charId": picked.id,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_DEPOT_USE_CHAR_VOUCHER, &payload);
-            let applied = {
-                let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-                dtnext_rules::apply_char_voucher(
-                    &mut player.player,
-                    &package,
-                    now,
-                    item_id,
-                    inst_id,
-                    picked,
-                )
-                .map_err(ShardError::from)?
-            };
-            tracing::info!(
-                item_id,
-                char_id = %picked.id,
-                applied = applied.is_some(),
-                "useCharGachaVoucher"
-            );
-        } else {
-            tracing::info!(item_id, "useCharGachaVoucher: 池为空或未登记，跳过消耗");
+            let player = self.players.get_mut(uid).expect("player was prepared");
+            player.player = staged.player;
+            player.cache = None;
+            player.building_cache = None;
         }
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_char_gacha_voucher_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
     }
 
-    /// 模块 #17：/depot/useMaterialVoucher（随机材料抽，抽中结果写 WAL；WAL op=131）。
-    fn depot_use_material_voucher(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_id: &str,
-        inst_id: Option<&str>,
-        count: Option<i64>,
+    fn depot_voucher_gacha(
+        &mut self, uid: &str, now: i64, item_id: &str,
+        inst_id: Option<&str>, char_id: &str,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let Some(package) = self.package.clone() else {
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
-            let part = player.take_delta_part();
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::use_material_voucher_body(b"[]", part.as_bytes())),
-                gzip: false,
-            });
-        };
-        let use_count = count.unwrap_or(1);
-        let seq = match self.store.as_ref() {
-            Some(store) => store.next_seq,
-            None => {
-                self.synthesis_seq += 1;
-                self.synthesis_seq
-            }
-        };
-        let mut rng = dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(
-            uid,
-            seq,
-            now,
-            item_id,
-            use_count,
-        ));
-        let picks = dtnext_rules::plan_material_voucher(
-            Some(&package),
-            item_id,
-            use_count,
-            &mut rng,
-        )
-        .map_err(ShardError::from)?;
-        let items = match &picks {
-            None => Vec::new(),
-            Some(picks) => {
-                let picked: Vec<String> =
-                    picks.iter().map(|pick| pick.id.clone()).collect();
-                let payload = serde_json::to_vec(&serde_json::json!({
-                    "itemId": item_id,
-                    "instId": inst_id,
-                    "count": use_count,
-                    "picks": picked,
-                }))
-                .unwrap_or_default();
-                self.log_record(now, uid, OP_DEPOT_USE_MATERIAL_VOUCHER, &payload);
-                let granted = {
-                    let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-                    dtnext_rules::apply_material_voucher(
-                        &mut player.player,
-                        &package,
-                        now,
-                        item_id,
-                        inst_id,
-                        picks,
-                    )
-                    .map_err(ShardError::from)?
-                };
-                let granted = granted.unwrap_or_default();
-                tracing::info!(
-                    item_id,
-                    count = use_count,
-                    granted = granted.len(),
-                    "useMaterialVoucher"
-                );
-                granted
-            }
-        };
-        let js = Self::granted_items_json(&items)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_material_voucher_body(&js, part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 模块 #17：/depot/useFullPotentialItem（WAL op=132；目标干员潜能提到上限）。
-    fn depot_use_full_potential(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_id: &str,
-        char_inst_id: Option<i64>,
-    ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "itemId": item_id,
-            "charInstId": char_inst_id,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_DEPOT_USE_FULL_POTENTIAL, &payload);
-        let package = self.package.clone();
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::use_full_potential(
-                &mut player.player,
-                package.as_deref(),
-                item_id,
-                char_inst_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        tracing::info!(item_id, ?char_inst_id, changed, "useFullPotentialItem");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_full_potential_item_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 模块 #17：/depot/useOptionVoucher（校验链通过才扣证；WAL op=133）。
-    fn depot_use_option_voucher(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_id: &str,
-        inst_id: Option<&str>,
-        voucher_count: Option<i64>,
-        choices: &serde_json::Value,
-    ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        // 先按 rules 的校验链预判（不写 WAL 的拒绝路径与参考实现同口径：200 空回执）。
-        let Some(package) = self.package.clone() else {
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
-            let part = player.take_delta_part();
-            return Ok(ShardReply {
-                bytes: Bytes::from(response::use_option_voucher_body(b"[]", part.as_bytes())),
-                gzip: false,
-            });
-        };
         let voucher = self.voucher.clone();
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "itemId": item_id,
-            "instId": inst_id,
-            "voucherCount": voucher_count,
-            "choices": choices,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_DEPOT_USE_OPTION_VOUCHER, &payload);
-        let echo = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::use_option_voucher(
-                &mut player.player,
-                Some(&package),
-                voucher.as_deref(),
-                now,
-                item_id,
-                inst_id,
-                voucher_count,
-                choices,
-            )
-            .map_err(ShardError::from)?
-        };
-        let echo = echo.unwrap_or_default();
-        let item_get: Vec<serde_json::Value> = echo
-            .iter()
-            .map(|(id, count)| serde_json::json!({ "id": id, "count": count }))
-            .collect();
-        let js = serde_json::to_vec(&item_get)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        tracing::info!(item_id, picks = echo.len(), "useOptionVoucher");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_option_voucher_body(&js, part.as_bytes())),
-            gzip: false,
+        self.commit_depot_request(uid, now, OP_DEPOT_VOUCHER_GACHA, |state, package| {
+            let outcome = dtnext_rules::depot::voucher_gacha_with_items(
+                state, package, voucher.as_deref(), now, item_id, inst_id, char_id,
+            ).map_err(ShardError::from)?.unwrap_or_default();
+            Ok((serde_json::json!({ "items": outcome.reward_items }),
+                serde_json::json!({ "itemId": item_id, "instId": inst_id, "charId": char_id })))
         })
     }
 
-    /// 模块 #15：/mailCollection/getList（只读；返回内容包里的邮件收藏 id 列表）。
-    fn mail_collection_snapshot(&self) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法读取邮件收藏"))?;
-        let mut collections: Vec<serde_json::Value> = Vec::new();
-        if let Some(root) =
-            package.root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
-        {
-            if let Some(archive) = root.table("MailArchiveData") {
-                if let Some(list) = archive.list("MailArchiveInfoDict") {
-                    for index in 0..list.len() {
-                        let Some(entry) = list.table(index) else {
-                            continue;
-                        };
-                        let Some(key) = entry.str("Key") else {
-                            continue;
-                        };
-                        if !key.is_empty() {
-                            collections.push(serde_json::Value::String(key.to_string()));
-                        }
-                    }
+    fn depot_use_char_voucher(
+        &mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<&str>,
+    ) -> ShardResult {
+        let voucher = self.voucher.clone();
+        let seq = self.store.as_ref().map(|store| store.next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
+        self.commit_depot_request(uid, now, OP_DEPOT_USE_CHAR_VOUCHER, |state, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
+            let mut rng = dtnext_rules::VoucherRng::new(
+                dtnext_rules::voucher_seed(uid, seq, now, item_id, 1));
+            let picked = dtnext_rules::plan_char_voucher(Some(package), voucher.as_deref(), item_id, &mut rng)
+                .map_err(ShardError::from)?;
+            let mut char_get = Vec::<serde_json::Value>::new();
+            if let Some(picked) = &picked {
+                if let Some(outcome) = dtnext_rules::depot::apply_char_voucher_with_table(
+                    state, package, voucher.as_deref(), now, item_id, inst_id, picked,
+                ).map_err(ShardError::from)? {
+                    char_get.push(serde_json::from_slice(&Self::char_get_json(&outcome)?)
+                        .map_err(|error| ShardError::internal(error.to_string()))?);
                 }
             }
-        }
+            Ok((serde_json::json!({ "charGet": char_get }), serde_json::json!({
+                "itemId": item_id, "instId": inst_id, "charId": picked.map(|item| item.id),
+            })))
+        })
+    }
+
+    fn depot_use_material_voucher(
+        &mut self, uid: &str, now: i64, item_id: &str,
+        inst_id: Option<&str>, count: Option<i64>,
+    ) -> ShardResult {
+        let voucher = self.voucher.clone();
+        let seq = self.store.as_ref().map(|store| store.next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
+        self.commit_depot_request(uid, now, OP_DEPOT_USE_MATERIAL_VOUCHER, |state, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
+            let use_count = count.unwrap_or(1);
+            let mut rng = dtnext_rules::VoucherRng::new(
+                dtnext_rules::voucher_seed(uid, seq, now, item_id, use_count));
+            let picks = dtnext_rules::depot::prepare_material_voucher_with_table(
+                state, Some(package), voucher.as_deref(), now, item_id, inst_id, use_count, &mut rng,
+            ).map_err(ShardError::from)?.unwrap_or_default();
+            let outcome = dtnext_rules::depot::apply_material_voucher_with_table(
+                state, package, voucher.as_deref(), now, item_id, inst_id, &picks,
+            ).map_err(ShardError::from)?.unwrap_or_default();
+            Ok((serde_json::json!({ "itemGet": outcome.reward_items }), serde_json::json!({
+                "itemId": item_id, "instId": inst_id, "count": use_count,
+                "picks": picks.iter().map(|item| serde_json::json!({
+                    "id": item.id, "count": item.count, "type": item.ty,
+                })).collect::<Vec<_>>(),
+            })))
+        })
+    }
+
+    fn depot_use_full_potential(
+        &mut self, uid: &str, now: i64, item_id: &str, char_inst_id: Option<i64>,
+    ) -> ShardResult {
+        self.commit_depot_request(uid, now, OP_DEPOT_USE_FULL_POTENTIAL, |state, package| {
+            dtnext_rules::use_full_potential(state, package, item_id, char_inst_id)
+                .map_err(ShardError::from)?;
+            Ok((serde_json::json!({}), serde_json::json!({
+                "itemId": item_id, "charInstId": char_inst_id,
+            })))
+        })
+    }
+
+    fn depot_use_option_voucher(
+        &mut self, uid: &str, now: i64, item_id: &str,
+        inst_id: Option<&str>, voucher_count: Option<i64>, choices: &serde_json::Value,
+    ) -> ShardResult {
+        let voucher = self.voucher.clone();
+        self.commit_depot_request(uid, now, OP_DEPOT_USE_OPTION_VOUCHER, |state, package| {
+            let outcome = dtnext_rules::depot::use_option_voucher_with_items(
+                state, package, voucher.as_deref(), now, item_id, inst_id, voucher_count, choices,
+            ).map_err(ShardError::from)?.unwrap_or_default();
+            Ok((serde_json::json!({ "itemGet": outcome.reward_items }), serde_json::json!({
+                "itemId": item_id, "instId": inst_id, "voucherCount": voucher_count, "choices": choices,
+            })))
+        })
+    }
+
+    /// /mailCollection/getList：按玩家的独立历史读取；旧已读邮件仅作保守回填来源。
+    fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {
+        let inbox = self.mail_row(uid)?.unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let history = Self::mail_collection_history(&mut player.player, &inbox);
+        // 客户端可能比服务端内容包新；已拥有的记录不能再被旧展示目录过滤掉。
+        let collections: Vec<_> = history.into_iter().collect();
         tracing::info!(count = collections.len(), "getMailCollectionList");
         let body = serde_json::to_vec(&serde_json::json!({
             "collections": collections,
@@ -11548,35 +12558,35 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     fn finish_reward_json(items: &[dtnext_rules::GrantedItem]) -> Vec<serde_json::Value> {
         items.iter().map(|item| item.to_json()).collect()
     }
-    fn retro_unlock_block(&mut self, uid: &str, now: i64, retro_id: &str) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::unlock_retro_block(&mut player.player, &package, retro_id)
-                .map_err(ShardError::from)?
-        };
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "retroId": retro_id })).unwrap_or_default();
-        self.log_record(now, uid, OP_RETRO_UNLOCK_BLOCK, &payload);
-        tracing::info!(
-            retro_id,
-            unlocked = outcome.unlocked,
-            coin = outcome.coin,
-            "unlockRetroBlock"
-        );
-        let result = if outcome.unlocked { 0 } else { 1 };
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::retro_unlock_block_body(result, part.as_bytes())),
-            gzip: false,
+    fn retro_pass_reward(&mut self, uid: &str, now: i64, retro_id: &str, activity_id: &str) -> ShardResult {
+        self.commit_user_request(uid, now, persist::OP_RETRO_PASS_REWARD,
+            serde_json::json!({"retroId": retro_id, "activityId": activity_id}), |player, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯补领"))?;
+            let items = dtnext_rules::retro_pass_reward(&mut player.player, package, now, retro_id, activity_id)
+                .map_err(ShardError::from)?;
+            let items = PlayerWorker::granted_items_json(&items)?;
+            let part = player.take_delta_part();
+            Ok(ShardReply { bytes: Bytes::from(response::retro_pass_reward_body(&items, part.as_bytes())), gzip: false })
         })
     }
 
-    /// 模块 #13：/retro/getRetroTrailReward（先写 WAL，再发轨迹奖励；WAL op=118）。
+    fn retro_unlock_block(&mut self, uid: &str, now: i64, retro_id: &str) -> ShardResult {
+        self.commit_prepared_request(uid, now, OP_RETRO_UNLOCK_BLOCK,
+            serde_json::json!({ "retroId": retro_id, "retroVersion": 2 }), |player, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
+            let outcome = dtnext_rules::unlock_retro_block(&mut player.player, package, now, retro_id)
+                .map_err(ShardError::from)?;
+            tracing::info!(retro_id, unlocked = outcome.unlocked, coin = outcome.coin, "unlockRetroBlock");
+            let result = if outcome.unlocked { 0 } else { 1 };
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::retro_unlock_block_body(result, part.as_bytes())),
+                gzip: false,
+            })
+        })
+    }
+
+    /// 模块 #13：/retro/getRetroTrailReward（准备态校验、版本化 WAL 与原子发奖；WAL op=118）。
     fn retro_trail_reward(
         &mut self,
         uid: &str,
@@ -11584,28 +12594,18 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         retro_id: &str,
         reward_id: &str,
     ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
-        let items = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::retro_trail_reward(&mut player.player, &package, now, retro_id, reward_id)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "retroId": retro_id,
-            "rewardId": reward_id,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RETRO_TRAIL_REWARD, &payload);
-        tracing::info!(retro_id, reward_id, items = items.len(), "getRetroTrailReward");
-        let js = Self::granted_items_json(&items)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::retro_trail_reward_body(&js, part.as_bytes())),
-            gzip: false,
+        self.commit_prepared_request(uid, now, OP_RETRO_TRAIL_REWARD,
+            serde_json::json!({ "retroId": retro_id, "rewardId": reward_id, "retroVersion": 2 }), |player, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
+            let items = dtnext_rules::retro_trail_reward(&mut player.player, package, now, retro_id, reward_id)
+                .map_err(ShardError::from)?;
+            tracing::info!(retro_id, reward_id, items = items.len(), "getRetroTrailReward");
+            let js = Self::granted_items_json(&items)?;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::retro_trail_reward_body(&js, part.as_bytes())),
+                gzip: false,
+            })
         })
     }
     /// 模块 #14：/campaignV2/getBreakReward（先写 WAL，再按档位发放突破奖励；WAL op=119）。
@@ -11628,6 +12628,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let payload = serde_json::to_vec(&serde_json::json!({
             "stageId": stage_id,
             "indexList": index_list,
+            "campaignVersion": 2,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_CAMPAIGN_BREAK_REWARD, &payload);
@@ -11639,7 +12640,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "getBreakReward"
         );
         let items = Self::granted_items_json(&outcome.items)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::get_break_reward_body(
@@ -11663,13 +12667,19 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 .map_err(ShardError::from)?
         };
         let payload =
-            serde_json::to_vec(&serde_json::json!({ "missionId": mission_id })).unwrap_or_default();
+            serde_json::to_vec(&serde_json::json!({ "missionId": mission_id, "campaignVersion": 2 })).unwrap_or_default();
         self.log_record(now, uid, OP_CAMPAIGN_EX_MISSION_REWARD, &payload);
         tracing::info!(mission_id, fee_add, "getExMissionReward");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::get_ex_mission_reward_body(fee_add, part.as_bytes())),
+            bytes: Bytes::from(response::get_ex_mission_reward_body(
+                fee_add,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -11703,9 +12713,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "stageId": stage_id,
             "itemId": item_id,
             "instId": inst_id,
+            "campaignVersion": 2,
         }))
         .unwrap_or_default();
-        self.log_record(now, uid, OP_CAMPAIGN_BATTLE_SWEEP, &payload);
+        if outcome.result == 0 { self.log_record(now, uid, OP_CAMPAIGN_BATTLE_SWEEP, &payload); }
         tracing::info!(
             stage_id,
             item_id,
@@ -11715,13 +12726,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "battleSweep"
         );
         let diamonds = Self::granted_items_json(&outcome.diamond_rewards)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::battle_sweep_body(
                 outcome.result,
-                0,
-                b"[]",
+                outcome.ap_return,
+                &rewards,
                 b"[]",
                 b"[]",
                 b"[]",
@@ -11729,6 +12744,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 &diamonds,
                 outcome.current_fee_before,
                 outcome.current_fee_after,
+                b"[]",
+                b"[]",
+                b"[]",
                 part.as_bytes(),
             )),
             gzip: false,
@@ -11748,7 +12766,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SP_CHAR_MISSION_REWARD, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.sp_char_mission_reward_response(now, char_id, mission_id, package.as_deref())
     }
 
@@ -11765,7 +12786,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ADDON_STORY_UNLOCK, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.addon_story_unlock_response(now, char_id, story_id, package.as_deref())
     }
 
@@ -11811,18 +12835,24 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.lock_char_response(char_inst_ids)
     }
 
     /// 模块 #5：/charBuild/sellChar（校验空操作，不写 WAL）。
     fn sell_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.sell_char_response(char_inst_ids)
     }
 
-    /// 社交：/social/setAssistCharList（先写 WAL，再整段覆盖 social.assistCharList）。
+    /// 社交：/social/setAssistCharList（校验成功才记录 v2 WAL）。
     fn set_assist_char_list(
         &mut self,
         uid: &str,
@@ -11832,12 +12862,16 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "assistCharList": assist_char_list });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_ASSIST_CHAR_LIST, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.set_assist_char_list_response(assist_char_list)
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        let response = player.set_assist_char_list_response(assist_char_list)?;
+        self.log_record(now, uid, persist::OP_SET_ASSIST_CHAR_LIST_V2, &payload);
+        Ok(response)
     }
 
-    /// 社交：/social/setCardShowMedal（先写 WAL，再按内容包模板表展开并写 medalBoard）。
+    /// 社交：/social/setCardShowMedal（校验成功才记录 v2 WAL）。
     fn set_card_show_medal(
         &mut self,
         uid: &str,
@@ -11853,140 +12887,82 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "templateGroup": template_group,
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_CARD_SHOW_MEDAL, &payload);
         let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.set_card_show_medal_response(
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        let response = player.set_card_show_medal_response(
             board_type,
             custom_index,
             template_group,
             package.as_deref(),
-        )
+        )?;
+        self.log_record(now, uid, persist::OP_SET_CARD_SHOW_MEDAL_V2, &payload);
+        Ok(response)
     }
 
-    /// 社交：/social/receiveSocialPoint（先写 WAL，再领取昨日信用）。
+    /// 社交：/social/receiveSocialPoint（成功领取后记录 v2 WAL）。
     fn receive_social_point(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_RECEIVE_SOCIAL_POINT, b"");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.receive_social_point_response()
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        let response = player.receive_social_point_response()?;
+        self.log_record(now, uid, persist::OP_RECEIVE_SOCIAL_POINT_V2, b"");
+        Ok(response)
     }
 
-    /// 模块 #3：/user/changeSecretary（先写 WAL，再换秘书）。
-    fn change_secretary(
-        &mut self,
-        uid: &str,
-        now: i64,
-        char_inst_id: i64,
-        skin_id: Option<&str>,
-    ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "skinId": skin_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_SECRETARY, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.change_secretary_response(char_inst_id, skin_id)
+    /// /user 写操作先完成规则和编码，再写 WAL 并整体提交。
+    fn change_secretary(&mut self, uid: &str, now: i64, char_inst_id: i64, skin_id: Option<&str>) -> ShardResult {
+        self.commit_user_request(uid, now, OP_CHANGE_SECRETARY,
+            serde_json::json!({"charInstId": char_inst_id, "skinId": skin_id}),
+            |player, _| player.change_secretary_response(char_inst_id, skin_id))
     }
 
-    /// 模块 #3：/user/changeAvatar（先写 WAL，再校验头像表并写 status.avatar）。
     fn change_avatar(&mut self, uid: &str, now: i64, avatar_type: &str, avatar_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "type": avatar_type, "id": avatar_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_AVATAR, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.change_avatar_response(avatar_type, avatar_id, package.as_deref())
+        self.commit_user_request(uid, now, OP_CHANGE_AVATAR,
+            serde_json::json!({"type": avatar_type, "id": avatar_id}),
+            |player, package| player.change_avatar_response(avatar_type, avatar_id, package))
     }
 
-    /// 模块 #3：/user/changeResume（先写 WAL，再写 status.resume）。
     fn change_resume(&mut self, uid: &str, now: i64, resume: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "resume": resume });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_RESUME, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.change_resume_response(resume)
+        self.commit_user_request(uid, now, OP_CHANGE_RESUME, serde_json::json!({"resume": resume}),
+            |player, _| player.change_resume_response(resume))
     }
 
-    /// 模块 #3：/user/bindNickName（先写 WAL，再按 evaluateNickName 决定是否落盘）。
     fn bind_nick_name(&mut self, uid: &str, now: i64, nick_name: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "nickName": nick_name });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BIND_NICK_NAME, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.bind_nick_name_response(nick_name)
+        self.commit_user_request(uid, now, OP_BIND_NICK_NAME, serde_json::json!({"nickName": nick_name}),
+            |player, _| player.bind_nick_name_response(nick_name))
     }
 
-    /// 模块 #3：/user/useRenameCard（先写 WAL，再消耗改名卡并写昵称）。
-    fn use_rename_card(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_id: &str,
-        inst_id: Option<i64>,
-        nick_name: &str,
-    ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
+    fn use_rename_card(&mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<i64>, nick_name: &str) -> ShardResult {
         let inst = inst_id.map(|value| value.to_string());
-        let payload = serde_json::json!({ "itemId": item_id, "instId": inst, "nickName": nick_name });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_USE_RENAME_CARD, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.use_rename_card_response(now, item_id, inst.as_deref(), nick_name, package.as_deref())
+        self.commit_user_request(uid, now, OP_USE_RENAME_CARD,
+            serde_json::json!({"itemId": item_id, "instId": inst, "nickName": nick_name}),
+            |player, package| player.use_rename_card_response(now, item_id, inst.as_deref(), nick_name, package))
     }
 
-    /// 模块 #3：/user/buyAp（先写 WAL，再扣源石换理智）。
     fn buy_ap(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_BUY_AP, b"");
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.buy_ap_response(now, package.as_deref())
+        self.commit_user_request(uid, now, OP_BUY_AP, serde_json::json!({}),
+            |player, package| player.buy_ap_response(now, package))
     }
 
-    /// 模块 #3：/user/exchangeDiamondShard（先写 WAL，再按汇率兑换碎片）。
     fn exchange_diamond_shard(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "count": count });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EXCHANGE_DIAMOND_SHARD, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.exchange_diamond_shard_response(count, package.as_deref())
+        self.commit_user_request(uid, now, OP_EXCHANGE_DIAMOND_SHARD, serde_json::json!({"count": count}),
+            |player, package| player.exchange_diamond_shard_response(count, package))
     }
 
-    /// 模块 #3：/user/useItems（先写 WAL，再整体校验后逐项使用）。
     fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "items": items });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_USE_ITEMS, &payload);
-        let package = self.package.clone();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.use_items_response(items, now, package.as_deref())
+        self.commit_user_request(uid, now, OP_USE_ITEMS, serde_json::json!({"items": items}),
+            |player, package| player.use_items_response(items, now, package))
     }
 
-    fn use_item(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_id: &str,
-        inst_id: Option<&str>,
-        count: i64,
-    ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "itemId": item_id,
-            "instId": inst_id,
-            "count": count,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_USE_ITEM, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        player.use_item_response(now, item_id, inst_id, count)
+    fn use_item(&mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<&str>, count: i64) -> ShardResult {
+        self.commit_user_request(uid, now, OP_USE_ITEM,
+            serde_json::json!({"itemId": item_id, "instId": inst_id, "count": count}),
+            |player, _| player.use_item_response(now, item_id, inst_id, count))
     }
 
     /// 模块 #2：/building/workshopSynthesis（先算计划 → 写 WAL → 执行，响应带 results + delta）。
@@ -12004,7 +12980,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let Some(package) = self.package.clone() else {
             // 没有内容包就没有配方表，按 no-op 返回（保持客户端交互不报错）。
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let player = self
+                .players
+                .get_mut(uid)
+                .expect("player entry was just ensured");
             return Ok(player.workshop_synthesis_reply(None));
         };
         let seq = match self.store.as_ref() {
@@ -12019,7 +12998,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             let bonus = &self.workshop_bonus;
             let items = &self.item_catalog;
             let names = &self.char_names;
-            let player = self.players.get_mut(uid).expect("player entry was just ensured");
+            let player = self
+                .players
+                .get_mut(uid)
+                .expect("player entry was just ensured");
             let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
             let mut rng = dtnext_rules::SeededRng::new(seed);
             dtnext_rules::plan_workshop_synthesis(
@@ -12041,7 +13023,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_WORKSHOP_SYNTHESIS, &payload);
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let outcome = match &plan {
             Some(plan) => dtnext_rules::apply_workshop_synthesis(&mut player.player, plan)
                 .map_err(ShardError::from)?,
@@ -12062,12 +13047,109 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             if !plan.bonus.is_empty() {
                 let _ = dtnext_rules::mission_on_workshop_ex_bonus(&mut player.player, &package);
             }
+            if plan.applied > 0 {
+                // 当前配方勋章均无奖励组；同响应更新进度/达成及集齐章，无额外完成推送。
+                dtnext_rules::medal_progress::settle_event_counter_medals(
+                    &mut player.player,
+                    &package,
+                    now,
+                    "BuildingWorkshopSynthesisGroupByID",
+                )
+                .map_err(ShardError::from)?;
+            }
         }
         Ok(player.workshop_synthesis_reply(
-            outcome.item_id.as_deref().map(|item_id| (item_id, outcome.applied)),
+            outcome
+                .item_id
+                .as_deref()
+                .map(|item_id| (item_id, outcome.applied)),
         ))
     }
 
+    /// 执行一条管理面控制命令（只读；失败只回错误，不改变分片状态）。
+    fn handle_control(&mut self, req: ControlRequest) {
+        match req {
+            ControlRequest::Ping { reply } => {
+                let _ = reply.send(Ok(ControlReply::Pong));
+            }
+            ControlRequest::Stats { reply } => {
+                let _ = reply.send(Ok(ControlReply::Stats(self.control_stats())));
+            }
+            ControlRequest::ListPlayers { limit, reply } => {
+                let _ = reply.send(Ok(ControlReply::Players(self.control_list_players(limit))));
+            }
+            ControlRequest::PlayerMeta { uid, reply } => {
+                let _ = reply.send(self.control_player_meta(&uid));
+            }
+            ControlRequest::ReadPartition { uid, key, reply } => {
+                let _ = reply.send(self.control_read_partition(&uid, &key));
+            }
+        }
+    }
+
+    /// 分片概要：只做计数/元数据读取，不动玩家状态。
+    fn control_stats(&self) -> ControlStats {
+        let (store_ok, wal_bytes, log_dir) = match self.store.as_ref() {
+            // 读目录失败时 wal_bytes 记 0；store_ok 与 log_dir 仍如实给出，降级可见。
+            Some(store) => (
+                !store.wal_failed,
+                store_log_bytes(&store.dir),
+                Some(store.dir.to_string_lossy().into_owned()),
+            ),
+            None => (false, 0, None),
+        };
+        ControlStats {
+            players: self.players.len(),
+            max_players: self.max_players,
+            store_ok,
+            wal_bytes,
+            log_dir,
+        }
+    }
+
+    /// 列出当前驻留内存的玩家 uid；limit 夹到 1..=10000，不物化新玩家。
+    fn control_list_players(&self, limit: usize) -> Vec<ControlPlayer> {
+        let limit = limit.clamp(1, 10_000);
+        self.players
+            .keys()
+            .take(limit)
+            .map(|uid| ControlPlayer { uid: uid.clone() })
+            .collect()
+    }
+
+    /// 玩家元信息：Phase 1 允许按需物化（管理面查单个玩家详情时容忍一次
+    /// 快照/WAL 加载与重放）；Phase 2 若要做全量巡检，应换成不改 LRU 的只读枚举。
+    fn control_player_meta(&mut self, uid: &str) -> ControlResult {
+        validate_control_token(uid, "uid")?;
+        let player = self
+            .player_mut(uid)
+            .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+        let version = player.player.version();
+        let partitions = player.player.partition_keys().map(str::to_owned).collect();
+        Ok(ControlReply::PlayerMeta(Some(ControlPlayerMeta {
+            uid: uid.to_owned(),
+            version,
+            partitions,
+        })))
+    }
+
+    /// 读单个分区的完整 JSON 字节；分区不存在回 None，超过 1 MiB 回错误。
+    fn control_read_partition(&mut self, uid: &str, key: &str) -> ControlResult {
+        validate_control_token(uid, "uid")?;
+        validate_control_token(key, "partition key")?;
+        let player = self
+            .player_mut(uid)
+            .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+        let mut out = Vec::new();
+        if !player.player.append_partition_json(key, &mut out) {
+            return Ok(ControlReply::Partition(None));
+        }
+        // 单分区上限 1 MiB：正常分区（如 dungeon 约 263KB）不会触发，超限视为存档异常。
+        if out.len() > 1024 * 1024 {
+            return Err(ControlError::new("partition too large"));
+        }
+        Ok(ControlReply::Partition(Some(out)))
+    }
 
     /// 取玩家；不存在则先从持久化状态物化（快照/cold/种子 + 尾部 WAL 重放）。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
@@ -12098,20 +13180,29 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
-                None => self
-                    .seed
-                    .load()
-                    .with_context(|| format!("load player state for uid {uid}"))?,
+                None => {
+                    let mut state = self.seed.load()
+                        .with_context(|| format!("load player state for uid {uid}"))?;
+                    if matches!(self.seed, PlayerSeed::Minimal) {
+                        dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
+                    }
+                    state
+                },
             };
             if self.store.is_none() {
                 let repair = dtnext_rules::save_repair::prepare(&mut state, self.package.as_deref(), uid)?;
                 repair.apply(&mut state)?;
                 state.clear_dirty();
             }
-            self.players
-                .insert(uid.to_owned(), PlayerWorker::new(state, self.package.clone()));
+            self.players.insert(
+                uid.to_owned(),
+                PlayerWorker::new(state, self.package.clone()),
+            );
         }
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         player.last_used = seq;
         Ok(player)
     }
@@ -12288,7 +13379,9 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         }
         if let Some(store) = self.store.as_mut() {
             match store.db.compact() {
-                Ok(compacted) => tracing::info!(shard = store.shard_id, compacted, "state store compacted"),
+                Ok(compacted) => {
+                    tracing::info!(shard = store.shard_id, compacted, "state store compacted")
+                }
                 Err(err) => tracing::warn!(error = %err, "state store compaction failed"),
             }
         }
@@ -12338,12 +13431,18 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_CREATE_GAME, &payload);
         tracing::info!(theme, mode, mode_grade, "rlv2 createGame");
-        let push_bytes = serde_json::to_vec(&pushes)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let push_bytes =
+            serde_json::to_vec(&pushes).map_err(|err| ShardError::internal(err.to_string()))?;
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_create_game_body(&push_bytes, part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_create_game_body(
+                &push_bytes,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -12359,10 +13458,14 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             dtnext_rules::rlv2::choose_initial_relic(&mut player.player, &package, now, select)
                 .map_err(ShardError::from)?;
         }
-        let payload = serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_RELIC, &payload);
         tracing::info!(select, "rlv2 chooseInitialRelic");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_choose_initial_relic_body(part.as_bytes())),
@@ -12383,81 +13486,27 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::choose_initial_recruit_set(&mut player.player, &package, now, select)
-                .map_err(ShardError::from)?;
+            dtnext_rules::rlv2::choose_initial_recruit_set(
+                &mut player.player,
+                &package,
+                now,
+                select,
+            )
+            .map_err(ShardError::from)?;
         }
-        let payload = serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET, &payload);
         tracing::info!(select, "rlv2 chooseInitialRecruitSet");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_choose_initial_recruit_set_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 198：/rlv2/chooseInitialExploreTool（消费 GAME_INIT_EXPLORE_TOOL pending）。
-    fn rlv2_choose_initial_explore_tool(&mut self, uid: &str, now: i64, select: &str) -> ShardResult {
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::choose_initial_explore_tool(&mut player.player, now, select)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, &payload);
-        }
-        tracing::info!(select, changed, "rlv2 chooseInitialExploreTool");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_choose_initial_explore_tool_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 198：/rlv2/setPinned（写顶层 rlv2.pinned；无 current 依赖）。
-    fn rlv2_set_pinned(&mut self, uid: &str, now: i64, id: &str) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::set_pinned(&mut player.player, &package, id)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_SET_PINNED, &payload);
-        }
-        tracing::info!(id, changed, "rlv2 setPinned");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_set_pinned_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 198：/rlv2/nodeMission/giveUp（nodeMission.state=3 + WAIT_MOVE）。
-    fn rlv2_node_mission_give_up(&mut self, uid: &str, now: i64) -> ShardResult {
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::give_up_node_mission(&mut player.player)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_NODE_MISSION_GIVE_UP, &[]);
-        }
-        tracing::info!(changed, "rlv2 nodeMission giveUp");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_node_mission_give_up_body(part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_choose_initial_recruit_set_body(
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -12487,10 +13536,16 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             }
         };
         let result_bytes = serde_json::to_vec(&result).unwrap_or_default();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_give_up_game_body(&result_bytes, part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_give_up_game_body(
+                &result_bytes,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -12508,7 +13563,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         }
         self.log_record(now, uid, OP_RLV2_FINISH_EVENT, &[]);
         tracing::info!("rlv2 finishEvent");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_finish_event_body(part.as_bytes())),
@@ -12539,7 +13597,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_MOVE_AND_BATTLE_START, &payload);
         tracing::info!(battle_id = %battle_id, "rlv2 moveAndBattleStart");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         let battle_id_bytes = serde_json::to_vec(&battle_id).unwrap_or_default();
         Ok(ShardReply {
@@ -12568,7 +13629,6 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "killCnt": report.kill_cnt,
             "interrupt": report.interrupt,
             "giveUp": report.give_up,
-            "leftHp": report.left_hp,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
@@ -12578,7 +13638,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             final_battle = finish.final_battle,
             "rlv2 battleFinish"
         );
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_battle_finish_body(part.as_bytes())),
@@ -12609,7 +13672,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             self.log_record(now, uid, OP_RLV2_CHOOSE_BATTLE_REWARD, &payload);
         }
         tracing::info!(index, sub, "rlv2 chooseBattleReward");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_choose_battle_reward_body(part.as_bytes())),
@@ -12617,7 +13683,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD；层终点推进下一层并生成入口事件）。
+    /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
     fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
             .package
@@ -12630,7 +13696,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         }
         self.log_record(now, uid, OP_RLV2_FINISH_BATTLE_REWARD, &[]);
         tracing::info!("rlv2 finishBattleReward");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_finish_battle_reward_body(part.as_bytes())),
@@ -12639,12 +13708,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
     }
 
     /// 模块 #181：/rlv2/moveTo（普通移动；官方响应只有 playerDataDelta）。
-    fn rlv2_move_to(
-        &mut self,
-        uid: &str,
-        now: i64,
-        to: &serde_json::Value,
-    ) -> ShardResult {
+    fn rlv2_move_to(&mut self, uid: &str, now: i64, to: &serde_json::Value) -> ShardResult {
         let package = self
             .package
             .clone()
@@ -12657,7 +13721,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         let payload = serde_json::to_vec(&serde_json::json!({ "to": to })).unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_MOVE_TO, &payload);
         tracing::info!(?to, "rlv2 moveTo");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_move_to_body(part.as_bytes())),
@@ -12676,11 +13743,15 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             dtnext_rules::rlv2::select_choice(&mut player.player, &package, now, choice)
                 .map_err(ShardError::from)?
         };
-        let payload = serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
+        let payload =
+            serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_SELECT_CHOICE, &payload);
         tracing::info!(choice, items = outcome.items.len(), "rlv2 selectChoice");
         let items = serde_json::to_vec(&outcome.items).unwrap_or_else(|_| b"[]".to_vec());
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_select_choice_body(&items, part.as_bytes())),
@@ -12695,7 +13766,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         }
         self.log_record(now, uid, OP_RLV2_CONFIRM_PREDICT, &[]);
         tracing::info!("rlv2 confirmPredict");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_confirm_predict_body(part.as_bytes())),
@@ -12715,12 +13789,14 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 .map_err(ShardError::from)?
         };
         if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
+            let payload = serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
             self.log_record(now, uid, OP_RLV2_ACTIVE_RECRUIT_TICKET, &payload);
         }
         tracing::info!(id, changed, "rlv2 activeRecruitTicket");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_active_recruit_ticket_body(part.as_bytes())),
@@ -12756,7 +13832,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             "rlv2 recruitChar"
         );
         let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_recruit_char_body(&chars, part.as_bytes())),
@@ -12772,12 +13851,14 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 .map_err(ShardError::from)?
         };
         if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
+            let payload = serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
             self.log_record(now, uid, OP_RLV2_CLOSE_RECRUIT_TICKET, &payload);
         }
         tracing::info!(id, changed, "rlv2 closeRecruitTicket");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_close_recruit_ticket_body(part.as_bytes())),
@@ -12802,7 +13883,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             self.log_record(now, uid, OP_RLV2_DICE_CHOICE, &payload);
         }
         tracing::info!(choice, changed, "rlv2 diceChoice");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_dice_choice_body(part.as_bytes())),
@@ -12826,9 +13910,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
                 .as_ref()
                 .and_then(|theme| player.player.get(&["rlv2", "outer", theme.as_str()]))
                 .unwrap_or_else(|| serde_json::json!({}));
-            let outcome =
-                dtnext_rules::rlv2_settle::game_settle(&mut player.player, &package, now)
-                    .map_err(ShardError::from)?;
+            let outcome = dtnext_rules::rlv2_settle::game_settle(&mut player.player, &package, now)
+                .map_err(ShardError::from)?;
             (outcome, outer_before)
         };
         let outer = dtnext_rules::rlv2_settle::build_settle_outer(&outer_before, &outcome.outer);
@@ -12841,7 +13924,10 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             &["rlv2", "current"],
             &["rlv2", "outer", outcome.theme.as_str()],
         ];
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part_with_forced(&forced);
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_game_settle_body(
@@ -12853,171 +13939,14 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 切片 195：/rlv2/battlePass/getReward（{theme,rewards}；逐条处理、逐条跳过，有实际发放才写 WAL）。
-    fn rlv2_battle_pass_get_reward(
-        &mut self,
-        uid: &str,
-        now: i64,
-        theme: &str,
-        rewards: &[String],
-    ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_bp::get_battle_pass_reward(
-                &mut player.player,
-                &package,
-                now,
-                theme,
-                rewards,
-            )
-            .map_err(ShardError::from)?
-        };
-        // 全部跳过（空 rewards / 已领 / 非法）是合法 no-op：不改档、不写 WAL。
-        if outcome.changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "theme": theme, "rewards": rewards }))
-                    .unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_BP_GET_REWARD, &payload);
-        }
-        tracing::info!(theme, count = rewards.len(), "rlv2 battlePass getReward");
-        let items: Vec<serde_json::Value> =
-            outcome.items.iter().map(|item| item.to_json()).collect();
-        let items = serde_json::to_vec(&items).map_err(|err| ShardError::internal(err.to_string()))?;
-        // 官方 delta 带 bp 全量 map（已领 id 全量下发），故强制下发 outer.<theme>。
-        let forced: [&[&str]; 1] = [&["rlv2", "outer", theme]];
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part_with_forced(&forced);
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_battle_pass_get_reward_body(
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
-    }
-
-    /// 切片 188：/rlv2/buyGoods（{select:["N"],leave:0}；校验-扣费-发货，400 时零变更）。
-    fn rlv2_buy_goods(&mut self, uid: &str, now: i64, select: &[String]) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::buy_goods(&mut player.player, &package, now, select)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_BUY_GOODS, &payload);
-        }
-        tracing::info!(select = ?select, changed, "rlv2 buyGoods");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_buy_goods_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 188：/rlv2/leaveShop（清 BATTLE_SHOP；层末进下一层并生成入口事件）。
-    fn rlv2_leave_shop(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::leave_shop(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_LEAVE_SHOP, &[]);
-        }
-        tracing::info!(changed, "rlv2 leaveShop");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_leave_shop_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 196：/rlv2/useTotem（密文板宣告；400 时零变更，成功 delta 恒带 record）。
-    fn rlv2_use_totem(
-        &mut self,
-        uid: &str,
-        now: i64,
-        totem_index: &[String],
-        node_index: Option<&[String]>,
-    ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let request = dtnext_rules::rlv2_totem::UseTotemRequest {
-            totem_index: totem_index.to_vec(),
-            node_index: node_index.map(<[String]>::to_vec),
-        };
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_totem::use_totem(&mut player.player, &package, now, &request)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "totemIndex": request.totem_index,
-            "nodeIndex": request.node_index,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_USE_TOTEM, &payload);
-        let node_bytes = serde_json::to_vec(&outcome.node_index).unwrap_or_default();
-        tracing::info!(totem = ?request.totem_index, nodes = ?outcome.node_index, "rlv2 useTotem");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        // 官方响应 delta 恒带 current.record（抓包 7/7），即使本端点未改它。
-        let forced: [&[&str]; 1] = [&["rlv2", "current", "record"]];
-        let part = player.take_delta_part_with_forced(&forced);
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_use_totem_body(&node_bytes, part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 191：/rlv2/refreshShop（r2 扣骰+推 DICE；其它主题直接换货）。
-    fn rlv2_refresh_shop(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::refresh_shop(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_REFRESH_SHOP, &[]);
-        }
-        tracing::info!(changed, "rlv2 refreshShop");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_refresh_shop_body(part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 切片 191：/rlv2/shopAction（buy/recycle/leave 三选一，复用 buyGoods/leaveShop）。
+    /// 商店统一动作：2.7.71 shopAction 与 2.7.91 buyGoods/leaveShop 共用。
     fn rlv2_shop_action(
         &mut self,
         uid: &str,
         now: i64,
         buy: &[String],
         recycle: &[String],
-        leave: i64,
+        leave: bool,
     ) -> ShardResult {
         let package = self
             .package
@@ -13025,15 +13954,8 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::shop_action(
-                &mut player.player,
-                &package,
-                now,
-                buy,
-                recycle,
-                leave,
-            )
-            .map_err(ShardError::from)?
+            dtnext_rules::rlv2::shop_action(&mut player.player, &package, now, buy, recycle, leave)
+                .map_err(ShardError::from)?
         };
         if changed {
             let payload = serde_json::to_vec(&serde_json::json!({
@@ -13044,8 +13966,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .unwrap_or_default();
             self.log_record(now, uid, OP_RLV2_SHOP_ACTION, &payload);
         }
-        tracing::info!(changed, "rlv2 shopAction");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(
+            buy = buy.len(),
+            recycle = recycle.len(),
+            leave,
+            changed,
+            "rlv2 shopAction"
+        );
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_shop_action_body(part.as_bytes())),
@@ -13053,30 +13984,33 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 切片 191：/rlv2/shopBattleStart（前插 BATTLE + 货架 addExcludeList）。
-    fn rlv2_shop_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
+    /// 商店刷新：direct 立即换货；r2 dice 模式先生成 DICE，待 LEAVE 换货。
+    fn rlv2_refresh_shop(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::shop_battle_start(&mut player.player, &package, now)
+            dtnext_rules::rlv2::refresh_shop(&mut player.player, &package, now)
                 .map_err(ShardError::from)?
         };
         if changed {
-            self.log_record(now, uid, OP_RLV2_SHOP_BATTLE_START, &[]);
+            self.log_record(now, uid, OP_RLV2_REFRESH_SHOP, &[]);
         }
-        tracing::info!(changed, "rlv2 shopBattleStart");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(changed, "rlv2 refreshShop");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_shop_battle_start_body(part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_refresh_shop_body(part.as_bytes())),
             gzip: false,
         })
     }
 
-    /// 切片 191：/rlv2/bankPut（投入 1 gold，按 bankRewards 解锁档位）。
+    /// /rlv2/bankPut：投入 1 源石锭并结算 BankRewards。
     fn rlv2_bank_put(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
             .package
@@ -13084,14 +14018,17 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::bank_put(&mut player.player, &package, now)
+            dtnext_rules::rlv2::bank_put(&mut player.player, &package, now)
                 .map_err(ShardError::from)?
         };
         if changed {
             self.log_record(now, uid, OP_RLV2_BANK_PUT, &[]);
         }
         tracing::info!(changed, "rlv2 bankPut");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_bank_put_body(part.as_bytes())),
@@ -13099,7 +14036,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 切片 191：/rlv2/bankWithdraw（r2 exchange 1:1；其它主题阶梯费率）。
+    /// /rlv2/bankWithdraw：fee_add/exchange 两套取款语义。
     fn rlv2_bank_withdraw(&mut self, uid: &str, now: i64, count: Option<i64>) -> ShardResult {
         let package = self
             .package
@@ -13107,16 +14044,19 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::bank_withdraw(&mut player.player, &package, now, count)
+            dtnext_rules::rlv2::bank_withdraw(&mut player.player, &package, count)
                 .map_err(ShardError::from)?
         };
         if changed {
-            let payload = serde_json::to_vec(&serde_json::json!({ "count": count }))
-                .unwrap_or_default();
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "count": count })).unwrap_or_default();
             self.log_record(now, uid, OP_RLV2_BANK_WITHDRAW, &payload);
         }
-        tracing::info!(changed, "rlv2 bankWithdraw");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(changed, count, "rlv2 bankWithdraw");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_bank_withdraw_body(part.as_bytes())),
@@ -13124,7 +14064,7 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
         })
     }
 
-    /// 切片 191：/rlv2/confirmTraderReturn（消费 status.traderReturn 并发货）。
+    /// /rlv2/confirmTraderReturn：发放商人返回礼物并清 status。
     fn rlv2_confirm_trader_return(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
             .package
@@ -13132,210 +14072,181 @@ fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailG
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_shop::confirm_trader_return(&mut player.player, &package, now)
+            dtnext_rules::rlv2::confirm_trader_return(&mut player.player, &package, now)
                 .map_err(ShardError::from)?
         };
         if changed {
             self.log_record(now, uid, OP_RLV2_CONFIRM_TRADER_RETURN, &[]);
         }
         tracing::info!(changed, "rlv2 confirmTraderReturn");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::rlv2_confirm_trader_return_body(part.as_bytes())),
             gzip: false,
         })
     }
-    /// 切片 194：/rlv2/expeditionChoice（{choice,leave}；EXPEDITION pending 换成结果 SCENE，响应带 result=1）。
-    fn rlv2_expedition_choice(&mut self, uid: &str, now: i64, choice: &str, leave: bool) -> ShardResult {
+
+    /// /rlv2/confirmZoneReward：消费区域奖励展示 key，响应恒带完整 current.player。
+    fn rlv2_confirm_zone_reward(&mut self, uid: &str, now: i64, item_type: &str) -> ShardResult {
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::confirm_zone_reward(&mut player.player, item_type)
+                .map_err(ShardError::from)?
+        };
+        if changed {
+            let payload = serde_json::to_vec(&serde_json::json!({ "itemType": item_type }))
+                .unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_CONFIRM_ZONE_REWARD, &payload);
+        }
+        tracing::info!(changed, item_type, "rlv2 confirmZoneReward");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        let part = if changed {
+            player.take_delta_part_with_forced(&[&["rlv2", "current", "player"]])
+        } else {
+            player.take_delta_part()
+        };
+        Ok(ShardReply {
+            bytes: Bytes::from(response::rlv2_confirm_zone_reward_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// /rlv2/rerollNode：rogue_4 节点变化，成功时下发改动节点/构想。
+    fn rlv2_reroll_node(&mut self, uid: &str, now: i64, node_index: &str) -> ShardResult {
         let package = self
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_expedition::expedition_choice(
-                &mut player.player,
-                &package,
-                choice,
-                leave,
-            )
-            .map_err(ShardError::from)?
+            dtnext_rules::rlv2::reroll_node(&mut player.player, &package, now, node_index)
+                .map_err(ShardError::from)?
         };
         if changed {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "choice": choice,
-                "leave": leave,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_EXPEDITION_CHOICE, &payload);
+            let payload = serde_json::to_vec(&serde_json::json!({ "nodeIndex": node_index }))
+                .unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_REROLL_NODE, &payload);
         }
-        tracing::info!(choice, leave, changed, "rlv2 expeditionChoice");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(changed, node_index, "rlv2 rerollNode");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_reroll_node_body(part.as_bytes())),
             gzip: false,
         })
     }
 
-    /// 切片 194：/rlv2/game/confirmExpeditonReturn（结算归来；响应 pushMessage + delta）。
-    fn rlv2_confirm_expedition_return(&mut self, uid: &str, now: i64) -> ShardResult {
+    /// /rlv2/shopBattleStart：排队 BATTLE 并把商店转为战后零价拾取状态。
+    fn rlv2_shop_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
+        let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_expedition::confirm_expedition_return(
-                &mut player.player,
-                &package,
-                now,
-            )
-            .map_err(ShardError::from)?
+            dtnext_rules::rlv2::shop_battle_start(&mut player.player, &package, now)
+                .map_err(ShardError::from)?
         };
-        if outcome.changed {
-            self.log_record(now, uid, OP_RLV2_CONFIRM_EXPEDITION_RETURN, &[]);
+        if changed {
+            self.log_record(now, uid, OP_RLV2_SHOP_BATTLE_START, &[]);
         }
-        tracing::info!(changed = outcome.changed, "rlv2 confirmExpeditonReturn");
-        let push = serde_json::to_vec(&serde_json::json!([{
-            "path": "rlv2LoseCharBuff",
-            "payload": { "charList": outcome.char_list },
-        }]))
-        .unwrap_or_default();
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(changed, "rlv2 shopBattleStart");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_confirm_expedition_return_body(
-                &push,
-                part.as_bytes(),
-            )),
+            bytes: Bytes::from(response::rlv2_shop_battle_start_body(part.as_bytes())),
             gzip: false,
         })
     }
 
-
-    /// 切片 193：/rlv2/readEndingChange（只清 chgEnding；WAL op=239）。
-    ///
-    /// 契约合并前用 encode::body 临时拼 PlayerDeltaResponse 信封；合并生成
-    /// response::rlv2_read_ending_change_body 后替换。
+    /// /rlv2/readEndingChange：确认结局变化提示。
     fn rlv2_read_ending_change(&mut self, uid: &str, now: i64) -> ShardResult {
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_node::read_ending_change(&mut player.player)
-                .map_err(ShardError::from)?
+            dtnext_rules::rlv2::read_ending_change(&mut player.player).map_err(ShardError::from)?
         };
         if changed {
             self.log_record(now, uid, OP_RLV2_READ_ENDING_CHANGE, &[]);
         }
         tracing::info!(changed, "rlv2 readEndingChange");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            bytes: Bytes::from(response::rlv2_read_ending_change_body(part.as_bytes())),
             gzip: false,
         })
     }
 
-    /// 切片 193：/rlv2/nodeMission/closeTip（只置 tip=true；WAL op=240）。
-    fn rlv2_node_mission_close_tip(&mut self, uid: &str, now: i64) -> ShardResult {
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_node::close_node_mission_tip(&mut player.player)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_NODE_MISSION_CLOSE_TIP, &[]);
-        }
-        tracing::info!(changed, "rlv2 nodeMission closeTip");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
-            gzip: false,
-        })
-    }
-
-    /// 切片 193：/rlv2/nodeMission/confirm（state 1→2 + 前插任务奖励 SCENE；WAL op=241）。
-    fn rlv2_node_mission_confirm(&mut self, uid: &str, now: i64) -> ShardResult {
+    /// /rlv2/setPinned：设置/取消全局置顶主题。
+    fn rlv2_set_pinned(&mut self, uid: &str, now: i64, id: Option<&str>) -> ShardResult {
         let package = self
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_node::confirm_node_mission(&mut player.player, &package, now)
+            dtnext_rules::rlv2::set_pinned(&mut player.player, &package, id)
                 .map_err(ShardError::from)?
         };
         if changed {
-            self.log_record(now, uid, OP_RLV2_NODE_MISSION_CONFIRM, &[]);
+            let payload = serde_json::to_vec(&serde_json::json!({ "id": id })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_SET_PINNED, &payload);
         }
-        tracing::info!(changed, "rlv2 nodeMission confirm");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(changed, id = ?id, "rlv2 setPinned");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            bytes: Bytes::from(response::rlv2_set_pinned_body(part.as_bytes())),
             gzip: false,
         })
     }
 
-    /// 切片 193：/rlv2/getTicketAssistList（追加空 assistList；WAL op=242）。
-    fn rlv2_get_ticket_assist_list(
+    /// /rlv2/chooseInitialExploreTool：消费开局探索工具 pending。
+    fn rlv2_choose_initial_explore_tool(
         &mut self,
         uid: &str,
         now: i64,
-        ticket_index: &str,
-        profession: &str,
+        select: &str,
     ) -> ShardResult {
         let changed = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2_node::get_ticket_assist_list(
-                &mut player.player,
-                ticket_index,
-                profession,
-            )
-            .map_err(ShardError::from)?
+            dtnext_rules::rlv2::choose_initial_explore_tool(&mut player.player, now, select)
+                .map_err(ShardError::from)?
         };
         if changed {
-            let payload = serde_json::json!({
-                "ticketIndex": ticket_index,
-                "profession": profession,
-            });
-            let payload = serde_json::to_vec(&payload).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_GET_TICKET_ASSIST_LIST, &payload);
+            let payload =
+                serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
+            self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, &payload);
         }
-        tracing::info!(changed, %ticket_index, %profession, "rlv2 getTicketAssistList");
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
+        tracing::info!(changed, select, "rlv2 chooseInitialExploreTool");
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
-            gzip: false,
-        })
-    }
-
-    /// 切片 193：/rlv2/recruitAssistChar（社交数据未接入 → 400 fail-closed，不写档）。
-    fn rlv2_recruit_assist_char(
-        &mut self,
-        uid: &str,
-        ticket_index: &str,
-        profession: &str,
-        assist_uid: &str,
-        assist_char_id: &str,
-    ) -> ShardResult {
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        dtnext_rules::rlv2_node::recruit_assist_char(
-            &mut player.player,
-            ticket_index,
-            profession,
-            assist_uid,
-            assist_char_id,
-        )
-        .map_err(ShardError::from)?;
-        // 当前不可达（规则层恒 Err）；保留统一回包以便社交数据接入后改为成功路径。
-        let player = self.players.get_mut(uid).expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(body(&[("playerDataDelta", Part::Delta(part.as_bytes()))])),
+            bytes: Bytes::from(response::rlv2_choose_initial_explore_tool_body(
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -13481,11 +14392,17 @@ impl ShardStore {
             None => {
                 // 种子里没有基线：标记首次落库写全量，否则只写脏分区会丢其余分区。
                 self.full_save.insert(uid.to_string());
-                (
-                    0u64,
-                    seed.load()
-                        .with_context(|| format!("load seed state for uid {uid}"))?,
-                )
+                let mut state = seed.load()
+                    .with_context(|| format!("load seed state for uid {uid}"))?;
+                if matches!(seed, PlayerSeed::Minimal)
+                    && self.pending.get(uid).is_none_or(|records| records.is_empty())
+                {
+                    dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
+                    // 独立来源日志先于其它玩家操作；即使首次寻访前崩溃，也不会丢失新建证明。
+                    self.append_checked(0, uid, persist::OP_GACHA_FRESH_ORIGIN,
+                        b"{\"version\":3,\"source\":\"minimal\"}")?;
+                }
+                (0u64, state)
             }
         };
         // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
@@ -13524,7 +14441,7 @@ impl ShardStore {
                         gacha,
                         &self.db,
                         &mut state,
-                        &record,
+                        record,
                     );
                 }
             }
@@ -13543,6 +14460,11 @@ impl ShardStore {
         // 重放/加载产生的 delta 脏位不应跨进程（syncData 总是给全量）；
         // 持久化脏位保留：重放出来的分区仍需要落库。
         state.clear_dirty();
+        // 只读请求也可能首次物化并重放日志。快照按分片 dirty 集合枚举玩家，
+        // 仅保留分区脏位不足以保存重放结果，随后回收 WAL 会丢失这些修改。
+        if self.full_save.contains(uid) || !state.persist_dirty_partitions().is_empty() {
+            self.dirty.insert(uid.to_string());
+        }
         Ok(state)
     }
 }
@@ -13632,7 +14554,9 @@ fn replay_equipment(
         .get("charInstId")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(-1);
-    let template_id = payload.get("templateId").and_then(serde_json::Value::as_str);
+    let template_id = payload
+        .get("templateId")
+        .and_then(serde_json::Value::as_str);
     let Some(equip_id) = payload.get("equipId").and_then(serde_json::Value::as_str) else {
         return;
     };
@@ -13640,13 +14564,7 @@ fn replay_equipment(
         return;
     };
     let result = if unlock {
-        dtnext_rules::unlock_equipment(
-            state,
-            Some(&**package),
-            char_inst_id,
-            template_id,
-            equip_id,
-        )
+        dtnext_rules::unlock_equipment(state, Some(&**package), char_inst_id, template_id, equip_id)
     } else if upgrade {
         let target_level = payload
             .get("targetLevel")
@@ -13661,13 +14579,7 @@ fn replay_equipment(
             target_level,
         )
     } else {
-        dtnext_rules::set_equipment(
-            state,
-            Some(&**package),
-            char_inst_id,
-            template_id,
-            equip_id,
-        )
+        dtnext_rules::set_equipment(state, Some(&**package), char_inst_id, template_id, equip_id)
     };
     if let Err(err) = result {
         tracing::warn!(
@@ -13703,6 +14615,241 @@ fn gacha_item_pairs(value: &serde_json::Value) -> Vec<(String, i64)> {
     }
     out
 }
+/// 随机干员与刷新标签从 WAL 读取；新旧业务语义分别重放，失败不提交半个操作。
+fn replay_gacha_record(
+    package: Option<&Arc<Package>>,
+    gacha: Option<&dtnext_rules::GachaTables>,
+    state: &mut PlayerState,
+    record: &Record,
+) {
+    let Some(payload) = record_payload(record) else {
+        return;
+    };
+    let Some(package) = package else {
+        return;
+    };
+    let version = payload.get("gachaVersion").and_then(serde_json::Value::as_i64).unwrap_or(1);
+    if !matches!(version, 1..=3) {
+        tracing::warn!(seq = record.seq, version, "unsupported gacha WAL version; state unchanged");
+        return;
+    }
+    let v2 = version >= 2;
+    let slot = payload
+        .get("slotId")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or_default();
+    let pool = payload
+        .get("poolId")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let integers = |key: &str| -> Vec<i64> {
+        payload
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map(|items| items.iter().filter_map(serde_json::Value::as_i64).collect())
+            .unwrap_or_default()
+    };
+    let strings = |key: &str| -> Vec<String> {
+        payload
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let tags = integers("tags");
+    let mut prepared = state.fork();
+    let result = match record.op {
+        OP_RECRUIT_SYNC => dtnext_rules::sync_normal_gacha(&mut prepared, record.ts).map(|_| ()),
+        OP_RECRUIT_CANCEL => if v2 {
+            dtnext_rules::cancel_normal_gacha(&mut prepared, package, record.ts, slot, Some(&tags))
+        } else {
+            dtnext_rules::recruit::cancel_normal_gacha_legacy(
+                &mut prepared,
+                package,
+                slot,
+                Some(&tags),
+            )
+        }
+        .map(|_| ()),
+        OP_RECRUIT_BUY_SLOT => {
+            let apply = if v2 {
+                dtnext_rules::buy_recruit_slot
+            } else {
+                dtnext_rules::recruit::buy_recruit_slot_legacy
+            };
+            apply(&mut prepared, package, slot, Some(&tags)).map(|_| ())
+        }
+        OP_RECRUIT_NORMAL => {
+            let apply = if v2 {
+                dtnext_rules::normal_gacha
+            } else {
+                dtnext_rules::recruit::normal_gacha_legacy
+            };
+            apply(
+                &mut prepared,
+                package,
+                record.ts,
+                slot,
+                &integers("tagList"),
+                payload
+                    .get("duration")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or_default(),
+                Some(&tags),
+            )
+            .map(|_| ())
+        }
+        OP_RECRUIT_BOOST => {
+            let apply = if v2 {
+                dtnext_rules::boost_normal_gacha
+            } else {
+                dtnext_rules::recruit::boost_normal_gacha_legacy
+            };
+            apply(&mut prepared, package, record.ts, slot).map(|_| ())
+        }
+        OP_RECRUIT_FINISH => {
+            let apply = if v2 {
+                dtnext_rules::finish_normal_gacha
+            } else {
+                dtnext_rules::recruit::finish_normal_gacha_legacy
+            };
+            let outcome = dtnext_rules::FinishRecord {
+                char_id: payload
+                    .get("charId")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                filter_tags: integers("filterTags"),
+                tags,
+            };
+            apply(&mut prepared, package, record.ts, slot, Some(&outcome)).map(|_| ())
+        }
+        OP_RECRUIT_REFRESH_TAGS => {
+            let apply = if v2 {
+                dtnext_rules::refresh_normal_tags
+            } else {
+                dtnext_rules::recruit::refresh_normal_tags_legacy
+            };
+            apply(
+                &mut prepared,
+                package,
+                slot,
+                Some(&tags),
+                Some(payload.get("stock").and_then(serde_json::Value::as_i64)),
+            )
+            .map(|_| ())
+        }
+        OP_GACHA_ADVANCED => {
+            if version == 3 {
+                let pity = payload.get("pity").cloned()
+                    .and_then(|value| serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok());
+                match pity {
+                    Some(pity) => dtnext_rules::gacha::advanced_gacha_v3(
+                        &mut prepared, package, gacha, record.ts, pool,
+                        payload.get("useTkt").and_then(serde_json::Value::as_i64).unwrap_or_default(),
+                        payload.get("itemId").and_then(serde_json::Value::as_str), Some(&strings("charIds")), Some(&pity), 0,
+                    ).map(|_| ()),
+                    None => Err(dtnext_rules::RuleError::bad_request("v3 寻访日志缺少保底来源记录")),
+                }
+            } else {
+            let apply = if v2 {
+                dtnext_rules::advanced_gacha
+            } else {
+                dtnext_rules::gacha::advanced_gacha_legacy
+            };
+            apply(
+                &mut prepared,
+                package,
+                gacha,
+                record.ts,
+                pool,
+                payload
+                    .get("useTkt")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or_default(),
+                payload.get("itemId").and_then(serde_json::Value::as_str),
+                Some(&strings("charIds")),
+            )
+            .map(|_| ())
+            }
+        }
+        OP_GACHA_TEN_ADVANCED => {
+            if version == 3 {
+                let pity = payload.get("pity").cloned()
+                    .and_then(|value| serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok());
+                match pity {
+                    Some(pity) => dtnext_rules::gacha::ten_advanced_gacha_v3(
+                        &mut prepared, package, gacha, record.ts, pool,
+                        payload.get("useTkt").and_then(serde_json::Value::as_i64).unwrap_or_default(),
+                        &gacha_item_pairs(payload.get("itemList").unwrap_or(&serde_json::Value::Null)), Some(&strings("charIds")), Some(&pity), 0,
+                    ).map(|_| ()),
+                    None => Err(dtnext_rules::RuleError::bad_request("v3 寻访日志缺少保底来源记录")),
+                }
+            } else {
+            let apply = if v2 {
+                dtnext_rules::ten_advanced_gacha
+            } else {
+                dtnext_rules::gacha::ten_advanced_gacha_legacy
+            };
+            apply(
+                &mut prepared,
+                package,
+                gacha,
+                record.ts,
+                pool,
+                payload
+                    .get("useTkt")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or_default(),
+                &gacha_item_pairs(payload.get("itemList").unwrap_or(&serde_json::Value::Null)),
+                Some(&strings("charIds")),
+            )
+            .map(|_| ())
+            }
+        }
+        OP_GACHA_CHOOSE_POOL_UP => {
+            let apply = if v2 {
+                dtnext_rules::choose_pool_up
+            } else {
+                dtnext_rules::gacha::choose_pool_up_legacy
+            };
+            apply(
+                gacha,
+                package,
+                &mut prepared,
+                pool,
+                payload
+                    .get("chooseChar")
+                    .unwrap_or(&serde_json::Value::Null),
+            )
+            .map(|_| ())
+        }
+        OP_GACHA_FREE_CHAR => {
+            let apply = if version == 3 {
+                dtnext_rules::gacha::claim_free_char_v3
+            } else if v2 {
+                dtnext_rules::claim_free_char
+            } else {
+                dtnext_rules::gacha::claim_free_char_legacy
+            };
+            apply(&mut prepared, package, gacha, record.ts, pool).map(|_| ())
+        }
+        _ => unreachable!(),
+    };
+    match result {
+        Ok(()) => *state = prepared,
+        Err(error) => {
+            tracing::warn!(seq = record.seq, uid = %record.uid, op = record.op, v2, %error, "replay gacha failed; state unchanged")
+        }
+    }
+}
+
 /// 重放一条 WAL 记录到玩家状态。
 ///
 /// 注意：WAL 是 write-ahead（先记录后执行），极端情况下会记录一条执行失败的操作；
@@ -13790,18 +14937,124 @@ fn apply_record(
             return;
         }
     }
+    if matches!(record.op,
+        OP_CONFIRM_MISSION | OP_CONFIRM_MISSION_LIST | OP_AUTO_CONFIRM_MISSIONS |
+        OP_CONFIRM_MISSION_GROUP | OP_CONFIRM_MULTI_GROUP_MISSION_LIST |
+        OP_EXCHANGE_MISSION_REWARDS | OP_MEDAL_REWARD | OP_MEDAL_SET_CUSTOM)
+    {
+        if let Some(payload) = record_payload(record).filter(|payload|
+            payload.get("missionMedalVersion").and_then(serde_json::Value::as_i64) == Some(2))
+        {
+            let mut staged = PlayerWorker::new(state.fork(), package.cloned());
+            let package = package.map(Arc::as_ref);
+            let text = |key: &str| payload.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
+            let ids = |key: &str| payload.get(key).and_then(serde_json::Value::as_array)
+                .map(|values| values.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect::<Vec<_>>())
+                .unwrap_or_default();
+            let result = match record.op {
+                OP_CONFIRM_MISSION => staged.confirm_mission_response(record.ts, text("missionId"), package),
+                OP_CONFIRM_MISSION_LIST => staged.confirm_mission_list_response(record.ts, &ids("missionIds"), package),
+                OP_AUTO_CONFIRM_MISSIONS => staged.auto_confirm_missions_response(record.ts, text("type"), package),
+                OP_CONFIRM_MISSION_GROUP => staged.confirm_mission_group_response(record.ts, text("missionGroupId"), package),
+                OP_CONFIRM_MULTI_GROUP_MISSION_LIST => staged.confirm_multi_group_mission_list_response(
+                    record.ts, &ids("missionIds"), &ids("missionGroupIds"), package),
+                OP_EXCHANGE_MISSION_REWARDS => staged.exchange_mission_rewards_response(record.ts, text("targetRewardsId"), package),
+                OP_MEDAL_REWARD => staged.medal_reward_response(record.ts, text("medalId"), text("group"), package),
+                OP_MEDAL_SET_CUSTOM => staged.medal_set_custom_data_response(
+                    payload.get("index").and_then(serde_json::Value::as_str),
+                    payload.get("data").unwrap_or(&serde_json::Value::Null)),
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(_) => *state = staged.player,
+                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, ?error,
+                    "replay mission/medal v2 failed; state unchanged"),
+            }
+            return;
+        }
+    }
+    if record.op == persist::OP_GACHA_FRESH_ORIGIN {
+        let mut prepared = state.fork();
+        let valid = record_payload(record).is_some_and(|payload|
+            payload.get("version").and_then(serde_json::Value::as_i64) == Some(3)
+                && payload.get("source").and_then(serde_json::Value::as_str) == Some("minimal"));
+        if valid {
+            match dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut prepared) {
+                Ok(()) => *state = prepared,
+                Err(error) => tracing::warn!(seq = record.seq, %error, "replay fresh gacha origin failed; state unchanged"),
+            }
+        } else {
+            tracing::warn!(seq = record.seq, "invalid fresh gacha origin record; state unchanged");
+        }
+        return;
+    }
+    if matches!(record.op,
+        OP_RECRUIT_SYNC | OP_RECRUIT_CANCEL | OP_RECRUIT_BUY_SLOT | OP_RECRUIT_NORMAL |
+        OP_RECRUIT_BOOST | OP_RECRUIT_FINISH | OP_RECRUIT_REFRESH_TAGS |
+        OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED | OP_GACHA_CHOOSE_POOL_UP | OP_GACHA_FREE_CHAR)
+    {
+        replay_gacha_record(package, gacha, state, record);
+        return;
+    }
+    if matches!(record.op,
+        OP_STORY_REVIEW_MARK_ACCE_KNOWN | OP_STORY_REVIEW_READ |
+        OP_STORY_REVIEW_UNLOCK_BY_COIN | OP_STORY_REVIEW_REWARD_GROUP |
+        OP_STORY_REVIEW_TRAIL_REWARD | OP_FINISH_STORY)
+    {
+        if let Some(payload) = record_payload(record).filter(|payload|
+            payload.get("storyReviewVersion").and_then(serde_json::Value::as_i64) == Some(2))
+        {
+            let mut prepared = state.fork();
+            let package = package.map(|package| package.as_ref());
+            let story_id = payload.get("storyId").and_then(serde_json::Value::as_str).unwrap_or_default();
+            let group_id = payload.get("groupId").and_then(serde_json::Value::as_str).unwrap_or_default();
+            let result = match record.op {
+                OP_STORY_REVIEW_MARK_ACCE_KNOWN => dtnext_rules::mark_story_acce_known(&mut prepared).map(|_| ()),
+                OP_STORY_REVIEW_READ => dtnext_rules::read_story(&mut prepared, package, record.ts, story_id).map(|_| ()),
+                OP_STORY_REVIEW_UNLOCK_BY_COIN => dtnext_rules::unlock_story_by_coin(&mut prepared, package, record.ts, story_id).map(|_| ()),
+                OP_STORY_REVIEW_REWARD_GROUP => dtnext_rules::reward_group(&mut prepared, package, record.ts, group_id).map(|_| ()),
+                OP_STORY_REVIEW_TRAIL_REWARD => {
+                    let ids = payload.get("rewardIdList").and_then(serde_json::Value::as_array)
+                        .map(|ids| ids.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    dtnext_rules::trail_reward(&mut prepared, package, record.ts, group_id, &ids).map(|_| ())
+                }
+                OP_FINISH_STORY => dtnext_rules::finish_story(&mut prepared, package, record.ts, story_id).map(|_| ()),
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(()) => *state = prepared,
+                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay story v2 failed; state unchanged"),
+            }
+            return;
+        }
+    }
     match record.op {
-        persist::OP_SOCIAL_COMMIT => {
+        persist::OP_MISSION_PERIOD_REFRESH => {
+            if let Some(package) = package {
+                if let Err(err) =
+                    dtnext_rules::mission::refresh_mission_period(state, package, record.ts)
+                {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay mission period refresh failed");
+                }
+            }
+        }
+        persist::OP_USER_COMMIT_V2 | persist::OP_RETRO_REFRESH | persist::OP_SOCIAL_COMMIT => {
             let Some(payload) = record_payload(record) else { return; };
-            if payload.get("version").and_then(serde_json::Value::as_i64) != Some(1) {
-                tracing::error!(seq = record.seq, "unsupported social commit version");
+            if record.op == persist::OP_SOCIAL_COMMIT && payload.get("version").and_then(serde_json::Value::as_i64)!=Some(1){
+                tracing::error!(seq=record.seq,"unsupported social commit version");return;
+            }
+            if record.op == persist::OP_RETRO_REFRESH
+                && payload.get("retroVersion").and_then(serde_json::Value::as_i64) != Some(1)
+            {
+                tracing::error!(seq = record.seq, "unsupported retro refresh WAL version");
                 return;
             }
             let Some(parts) = payload.get("partitions").and_then(serde_json::Value::as_object) else { return; };
             let mut prepared = state.fork();
             for (key, value) in parts {
                 if let Err(error) = prepared.set_value(&[key], value.clone()) {
-                    tracing::error!(seq = record.seq, op = record.op, %error, "replay social partition commit failed");
+                    tracing::error!(seq = record.seq, op = record.op, %error, "replay partition commit failed");
                     return;
                 }
             }
@@ -13983,55 +15236,6 @@ fn apply_record(
                 );
             }
         }
-        OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let select = payload
-                .get("select")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::choose_initial_explore_tool(state, record.ts, select)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 chooseInitialExploreTool failed"
-                );
-            }
-        }
-        OP_RLV2_SET_PINNED => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let id = payload
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::set_pinned(state, package, id) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 setPinned failed"
-                );
-            }
-        }
-        OP_RLV2_NODE_MISSION_GIVE_UP => {
-            if let Err(err) = dtnext_rules::rlv2::give_up_node_mission(state) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 nodeMission giveUp failed"
-                );
-            }
-        }
         OP_RLV2_GIVE_UP_GAME => {
             let Some(package) = package else {
                 return;
@@ -14114,12 +15318,8 @@ fn apply_record(
                     .get("giveUp")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
-                left_hp: payload
-                    .get("leftHp")
-                    .and_then(serde_json::Value::as_i64),
             };
-            if let Err(err) =
-                dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
+            if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -14244,9 +15444,7 @@ fn apply_record(
                 .get("optionId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::recruit_char(state, ticket_index, option_id)
-            {
+            if let Err(err) = dtnext_rules::rlv2::recruit_char(state, ticket_index, option_id) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14284,9 +15482,7 @@ fn apply_record(
                 .get("choice")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::dice_choice(state, package, record.ts, choice)
-            {
+            if let Err(err) = dtnext_rules::rlv2::dice_choice(state, package, record.ts, choice) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14308,142 +15504,6 @@ fn apply_record(
                 );
             }
         }
-        OP_RLV2_BUY_GOODS => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let select = payload
-                .get("select")
-                .and_then(serde_json::Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<String>>()
-                })
-                .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2_shop::buy_goods(state, package, record.ts, &select)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 buyGoods failed"
-                );
-            }
-        }
-        OP_RLV2_LEAVE_SHOP => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2_shop::leave_shop(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 leaveShop failed"
-                );
-            }
-        }
-
-        OP_RLV2_EXPEDITION_CHOICE => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let choice = payload
-                .get("choice")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let leave = payload
-                .get("leave")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            if let Err(err) = dtnext_rules::rlv2_expedition::expedition_choice(
-                state, package, choice, leave,
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 expeditionChoice failed"
-                );
-            }
-        }
-        OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) =
-                dtnext_rules::rlv2_expedition::confirm_expedition_return(state, package, record.ts)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 confirmExpeditonReturn failed"
-                );
-            }
-        }
-
-        OP_RLV2_BP_GET_REWARD => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let theme = payload
-                .get("theme")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let rewards = payload
-                .get("rewards")
-                .and_then(serde_json::Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<String>>()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2_bp::get_battle_pass_reward(
-                state,
-                package,
-                record.ts,
-                theme,
-                &rewards,
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 battlePass getReward failed"
-                );
-            }
-        }
-
-        OP_RLV2_REFRESH_SHOP => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2_shop::refresh_shop(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 refreshShop failed"
-                );
-            }
-        }
         OP_RLV2_SHOP_ACTION => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -14451,7 +15511,7 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            let string_list = |key: &str| {
+            let strings = |key: &str| {
                 payload
                     .get(key)
                     .and_then(serde_json::Value::as_array)
@@ -14460,19 +15520,19 @@ fn apply_record(
                             .iter()
                             .filter_map(serde_json::Value::as_str)
                             .map(str::to_string)
-                            .collect::<Vec<String>>()
+                            .collect::<Vec<_>>()
                     })
                     .unwrap_or_default()
             };
-            let buy = string_list("buy");
-            let recycle = string_list("recycle");
+            let buy = strings("buy");
+            let recycle = strings("recycle");
             let leave = payload
                 .get("leave")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0);
-            if let Err(err) = dtnext_rules::rlv2_shop::shop_action(
-                state, package, record.ts, &buy, &recycle, leave,
-            ) {
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if let Err(err) =
+                dtnext_rules::rlv2::shop_action(state, package, record.ts, &buy, &recycle, leave)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14481,18 +15541,16 @@ fn apply_record(
                 );
             }
         }
-        OP_RLV2_SHOP_BATTLE_START => {
+        OP_RLV2_REFRESH_SHOP => {
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::rlv2_shop::shop_battle_start(state, package, record.ts)
-            {
+            if let Err(err) = dtnext_rules::rlv2::refresh_shop(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
-                    "replay rlv2 shopBattleStart failed"
+                    "replay rlv2 refreshShop failed"
                 );
             }
         }
@@ -14500,7 +15558,7 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) = dtnext_rules::rlv2_shop::bank_put(state, package, record.ts) {
+            if let Err(err) = dtnext_rules::rlv2::bank_put(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14510,18 +15568,12 @@ fn apply_record(
             }
         }
         OP_RLV2_BANK_WITHDRAW => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
             let Some(package) = package else {
                 return;
             };
-            let count = payload
-                .get("count")
-                .and_then(serde_json::Value::as_i64);
-            if let Err(err) =
-                dtnext_rules::rlv2_shop::bank_withdraw(state, package, record.ts, count)
-            {
+            let count = record_payload(record)
+                .and_then(|payload| payload.get("count").and_then(serde_json::Value::as_i64));
+            if let Err(err) = dtnext_rules::rlv2::bank_withdraw(state, package, count) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14534,9 +15586,7 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::rlv2_shop::confirm_trader_return(state, package, record.ts)
-            {
+            if let Err(err) = dtnext_rules::rlv2::confirm_trader_return(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14545,8 +15595,21 @@ fn apply_record(
                 );
             }
         }
+        OP_RLV2_SHOP_BATTLE_START => {
+            let Some(package) = package else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2::shop_battle_start(state, package, record.ts) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 shopBattleStart failed"
+                );
+            }
+        }
         OP_RLV2_READ_ENDING_CHANGE => {
-            if let Err(err) = dtnext_rules::rlv2_node::read_ending_change(state) {
+            if let Err(err) = dtnext_rules::rlv2::read_ending_change(state) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -14555,95 +15618,83 @@ fn apply_record(
                 );
             }
         }
-        OP_RLV2_NODE_MISSION_CLOSE_TIP => {
-            if let Err(err) = dtnext_rules::rlv2_node::close_node_mission_tip(state) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 nodeMission closeTip failed"
-                );
-            }
-        }
-        OP_RLV2_NODE_MISSION_CONFIRM => {
+        OP_RLV2_SET_PINNED => {
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::rlv2_node::confirm_node_mission(state, package, record.ts)
-            {
+            let id = record_payload(record).and_then(|payload| {
+                payload
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            });
+            if let Err(err) = dtnext_rules::rlv2::set_pinned(state, package, id.as_deref()) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
-                    "replay rlv2 nodeMission confirm failed"
+                    "replay rlv2 setPinned failed"
                 );
             }
         }
-        OP_RLV2_GET_TICKET_ASSIST_LIST => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let ticket_index = payload
-                .get("ticketIndex")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let profession = payload
-                .get("profession")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2_node::get_ticket_assist_list(
-                state,
-                ticket_index,
-                profession,
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 getTicketAssistList failed"
-                );
-            }
-        }
-        OP_RLV2_USE_TOTEM => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let totem_index = payload
-                .get("totemIndex")
-                .and_then(serde_json::Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
+        OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL => {
+            let select = record_payload(record)
+                .and_then(|payload| {
+                    payload
+                        .get("select")
+                        .and_then(serde_json::Value::as_str)
                         .map(str::to_string)
-                        .collect::<Vec<String>>()
                 })
                 .unwrap_or_default();
-            let node_index = payload
-                .get("nodeIndex")
-                .and_then(serde_json::Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<String>>()
-                });
-            let request = dtnext_rules::rlv2_totem::UseTotemRequest {
-                totem_index,
-                node_index,
-            };
-            if let Err(err) = dtnext_rules::rlv2_totem::use_totem(state, package, record.ts, &request)
+            if let Err(err) =
+                dtnext_rules::rlv2::choose_initial_explore_tool(state, record.ts, &select)
             {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
-                    "replay rlv2 useTotem failed"
+                    "replay rlv2 chooseInitialExploreTool failed"
+                );
+            }
+        }
+        OP_RLV2_CONFIRM_ZONE_REWARD => {
+            let item_type = record_payload(record)
+                .and_then(|payload| {
+                    payload
+                        .get("itemType")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::confirm_zone_reward(state, &item_type) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 confirmZoneReward failed"
+                );
+            }
+        }
+        OP_RLV2_REROLL_NODE => {
+            let Some(package) = package else {
+                return;
+            };
+            let node_index = record_payload(record)
+                .and_then(|payload| {
+                    payload
+                        .get("nodeIndex")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::reroll_node(state, package, record.ts, &node_index)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 rerollNode failed"
                 );
             }
         }
@@ -14974,7 +16025,19 @@ fn apply_record(
         }
         OP_CRISIS_BATTLE_FINISH => {
             if let Some(tables) = crisis {
+                let season_id = tables.v1_season_id();
+                let before = crisis_assist_count(state, "CrisisUseAssist", &season_id);
                 let _ = dtnext_rules::v1_battle_finish(state, tables, record.ts);
+                if let Err(err) = settle_crisis_assist_event(
+                    state,
+                    package.map(|p| p.as_ref()),
+                    record.ts,
+                    "CrisisUseAssist",
+                    &season_id,
+                    before,
+                ) {
+                    tracing::warn!(error = %err, "replay crisis assist medals failed");
+                }
             }
         }
         OP_CRISIS_CHALLENGE_REWARD_TASK
@@ -15108,14 +16171,27 @@ fn apply_record(
         }
         OP_CRISIS_V2_BATTLE_FINISH => {
             if let Some(tables) = crisis {
+                let season_id = tables.v2_season_id();
+                let before = crisis_assist_count(state, "CrisisV2UseAssist", &season_id);
                 // 新 WAL payload 带 cleared（live 的战报判定）；旧记录缺该字段 → None →
                 // 规则层按旧行为计分（兼容，见 crisis.rs v2_battle_finish_replay）。
-                let cleared = record_payload(record)
-                    .and_then(|payload| payload.get("cleared").and_then(serde_json::Value::as_bool));
+                let cleared = record_payload(record).and_then(|payload| {
+                    payload.get("cleared").and_then(serde_json::Value::as_bool)
+                });
                 if let Err(err) =
                     dtnext_rules::v2_battle_finish_replay(state, tables, record.ts, cleared)
                 {
                     tracing::warn!(error = %err, "replay crisisV2 battleFinish failed");
+                }
+                if let Err(err) = settle_crisis_assist_event(
+                    state,
+                    package.map(|p| p.as_ref()),
+                    record.ts,
+                    "CrisisV2UseAssist",
+                    &season_id,
+                    before,
+                ) {
+                    tracing::warn!(error = %err, "replay crisisV2 assist medals failed");
                 }
             }
         }
@@ -15126,15 +16202,18 @@ fn apply_record(
             let Some(tables) = crisis else {
                 return;
             };
-            let map_id = payload
-                .get("mapId")
-                .and_then(serde_json::Value::as_str);
+            let map_id = payload.get("mapId").and_then(serde_json::Value::as_str);
             let missions = payload
                 .get("missions")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
             if let Err(err) = dtnext_rules::crisis::v2_confirm_missions_legacy(
-                state, package.map(|value| &**value), tables, record.ts, map_id, &missions,
+                state,
+                package.map(|value| &**value),
+                tables,
+                record.ts,
+                map_id,
+                &missions,
             ) {
                 tracing::warn!(error = %err, "replay crisisV2 confirmMissions failed");
             }
@@ -15143,137 +16222,6 @@ fn apply_record(
         | OP_CRISIS_GET_ALL_ITEMS
         | OP_CRISIS_V2_GET_SNAPSHOT
         | OP_CRISIS_V2_GET_GOOD_LIST => {}
-        OP_GACHA_ADVANCED => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(tables) = gacha else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let pool_id = payload
-                .get("poolId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let use_tkt = payload
-                .get("useTkt")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0);
-            let item_id = payload.get("itemId").and_then(serde_json::Value::as_str);
-            let ids: Vec<String> = payload
-                .get("charIds")
-                .and_then(serde_json::Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|value| value.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::advanced_gacha(
-                state,
-                package,
-                Some(tables),
-                record.ts,
-                pool_id,
-                use_tkt,
-                item_id,
-                Some(&ids),
-            ) {
-                tracing::warn!(error = %err, "replay advancedGacha failed");
-            }
-        }
-        OP_GACHA_TEN_ADVANCED => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(tables) = gacha else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let pool_id = payload
-                .get("poolId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let use_tkt = payload
-                .get("useTkt")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0);
-            let pairs = gacha_item_pairs(
-                &payload
-                    .get("itemList")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null),
-            );
-            let ids: Vec<String> = payload
-                .get("charIds")
-                .and_then(serde_json::Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|value| value.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::ten_advanced_gacha(
-                state,
-                package,
-                Some(tables),
-                record.ts,
-                pool_id,
-                use_tkt,
-                &pairs,
-                Some(&ids),
-            ) {
-                tracing::warn!(error = %err, "replay tenAdvancedGacha failed");
-            }
-        }
-        OP_GACHA_CHOOSE_POOL_UP => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(tables) = gacha else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let pool_id = payload
-                .get("poolId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let choose_char = payload
-                .get("chooseChar")
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            if let Err(err) =
-                dtnext_rules::choose_pool_up(Some(tables), package, state, pool_id, &choose_char)
-            {
-                tracing::warn!(error = %err, "replay choosePoolUp failed");
-            }
-        }
-        OP_GACHA_FREE_CHAR => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(tables) = gacha else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let pool_id = payload
-                .get("poolId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::claim_free_char(state, package, Some(tables), record.ts, pool_id)
-            {
-                tracing::warn!(error = %err, "replay getFreeChar failed");
-            }
-        }
         OP_RECAL_RUNE_BATTLE_START => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -15296,9 +16244,9 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::recal_rune_battle_start_replay(state, record.ts, season_id, stage_id, &runes)
-            {
+            if let Err(err) = dtnext_rules::recal_rune_battle_start_replay(
+                state, record.ts, season_id, stage_id, &runes,
+            ) {
                 tracing::warn!(error = %err, "replay recalRune battleStart failed");
             }
         }
@@ -15382,11 +16330,7 @@ fn apply_record(
                 })
                 .unwrap_or_default();
             if let Err(err) = dtnext_rules::recal_rune_gain_season_reward_replay(
-                state,
-                record.ts,
-                season_id,
-                senior,
-                &items,
+                state, record.ts, season_id, senior, &items,
             ) {
                 tracing::warn!(error = %err, "replay recalRune gainSeasonReward failed");
             }
@@ -15458,8 +16402,9 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            let progress_ref =
-                progress.as_ref().map(|(id, order, extra)| (id.as_str(), *order, *extra));
+            let progress_ref = progress
+                .as_ref()
+                .map(|(id, order, extra)| (id.as_str(), *order, *extra));
             if let Err(err) = dtnext_rules::TemplateShopTables::buy_good_replay(
                 state,
                 package.map(|value| &**value),
@@ -15502,14 +16447,15 @@ fn apply_record(
                 return;
             };
             let mut orders = match db.aux_get(PAY_ORDERS_KEY) {
-                Ok(Some(bytes)) => match serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes)
-                {
-                    Ok(orders) => orders,
-                    Err(err) => {
-                        tracing::warn!(error = %err, "replay pay orders decode failed");
-                        return;
+                Ok(Some(bytes)) => {
+                    match serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes) {
+                        Ok(orders) => orders,
+                        Err(err) => {
+                            tracing::warn!(error = %err, "replay pay orders decode failed");
+                            return;
+                        }
                     }
-                },
+                }
                 Ok(None) => Vec::new(),
                 Err(err) => {
                     tracing::warn!(error = %err, "replay pay orders load failed");
@@ -15570,10 +16516,7 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             if let Err(err) = dtnext_rules::training_ground_battle_start_replay(
-                state,
-                record.ts,
-                stage_id,
-                battle_id,
+                state, record.ts, stage_id, battle_id,
                 payload.get("loginTime").and_then(serde_json::Value::as_i64),
             ) {
                 tracing::warn!(error = %err, "replay trainingGround battleStart failed");
@@ -15607,17 +16550,16 @@ fn apply_record(
                 })
                 .unwrap_or_default();
             if let Err(err) = dtnext_rules::training_ground_battle_finish_replay(
-                state,
-                record.ts,
-                stage_id,
-                first,
-                &items,
+                state, record.ts, stage_id, first, &items,
             ) {
                 tracing::warn!(error = %err, "replay trainingGround battleFinish failed");
             }
         }
-        OP_CAMPAIGN_V2_BATTLE_START | OP_QUEST_BATTLE_START
-        | OP_FOOTBALL_BATTLE_START | OP_RUNE_BATTLE_START | OP_CHAR_BUILD_ADDON_START => {
+        OP_CAMPAIGN_V2_BATTLE_START
+        | OP_QUEST_BATTLE_START
+        | OP_FOOTBALL_BATTLE_START
+        | OP_RUNE_BATTLE_START
+        | OP_CHAR_BUILD_ADDON_START => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -15662,6 +16604,13 @@ fn apply_record(
                 .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
                 .unwrap_or(false);
             let package = package.map(|value| &**value);
+            if payload.get("campaignKind").and_then(serde_json::Value::as_i64).is_some() {
+                if let Some(package) = package {
+                    if let Err(err) = dtnext_rules::campaign::refresh(state, package, record.ts) {
+                        tracing::warn!(error = %err, "replay campaign refresh failed");
+                    }
+                }
+            }
             if let Err(err) = dtnext_rules::standard_battle_start_replay(
                 state,
                 package,
@@ -15683,12 +16632,34 @@ fn apply_record(
                     error = %err,
                     "replay campaignV2 battleStart failed; skipping"
                 );
+            } else if let Some(provider) = payload.get("providerUid")
+                .and_then(serde_json::Value::as_str).filter(|value| !value.is_empty())
+            {
+                if let Err(err) = dtnext_rules::ext::ext_set(
+                    state, &["battle", "pendingBattle", "providerUid"], serde_json::json!(provider),
+                ) {
+                    tracing::warn!(error = %err, "replay assist provider failed");
+                }
+                if let Some(is_friend) = payload.get("providerIsFriend").and_then(serde_json::Value::as_bool) {
+                    if let Err(err) = dtnext_rules::ext::ext_set(
+                        state, &["battle", "pendingBattle", "providerIsFriend"], serde_json::json!(is_friend),
+                    ) {
+                        tracing::warn!(error = %err, "replay assist provider relation failed");
+                    }
+                }
             }
             if record.op == OP_QUEST_BATTLE_START {
                 if let Err(err) = dtnext_rules::ext::ext_set(
                     state, &["battle", "pendingBattle", "entry"], serde_json::json!("quest"),
                 ) {
                     tracing::warn!(error = %err, "replay quest entry failed");
+                }
+            }
+            if let Some(kind) = payload.get("campaignKind").and_then(serde_json::Value::as_i64) {
+                if let Err(err) = dtnext_rules::ext::ext_set(
+                    state, &["battle", "pendingBattle", "campaignKind"], serde_json::json!(kind),
+                ) {
+                    tracing::warn!(error = %err, "replay campaign kind failed");
                 }
             }
         }
@@ -15739,9 +16710,7 @@ fn apply_record(
                 .get("completeTimesDelta")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
-            let no_cost_cnt = payload
-                .get("noCostCnt")
-                .and_then(serde_json::Value::as_i64);
+            let no_cost_cnt = payload.get("noCostCnt").and_then(serde_json::Value::as_i64);
             let favor_gain = payload
                 .get("favorGain")
                 .and_then(serde_json::Value::as_i64)
@@ -15776,7 +16745,10 @@ fn apply_record(
             let addon = payload.get("addon").and_then(|value| {
                 let char_id = value.get("charId").and_then(serde_json::Value::as_str)?;
                 let stage_id = value.get("stageId").and_then(serde_json::Value::as_str)?;
-                let entry = value.get("value").cloned().unwrap_or(serde_json::Value::Null);
+                let entry = value
+                    .get("value")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 Some(dtnext_rules::ParadoxAddon {
                     char_id: char_id.to_string(),
                     stage_id: stage_id.to_string(),
@@ -15793,6 +16765,7 @@ fn apply_record(
                     complete_state,
                     is_practice,
                     campaign,
+                    campaign_kind: payload.get("campaignKind").and_then(serde_json::Value::as_i64),
                     ap_fail_return,
                     exp_gain,
                     gold_gain,
@@ -15831,6 +16804,23 @@ fn apply_record(
                     error = %err,
                     "replay campaignV2 battleFinish failed; skipping"
                 );
+            } else if let Some(patch) = payload.get("socialPatch").and_then(serde_json::Value::as_object) {
+                // 新 finish 的社交事实与战斗同一条 WAL；旧记录缺字段时完全沿用旧语义。
+                let paths: [(&str, &[&str]); 3] = [
+                    ("credit", &["dnExt", "socialCredit"]),
+                    ("outbox", &["dnExt", "socialOutbox"]),
+                    ("yesterdayReward", &["social", "yesterdayReward"]),
+                ];
+                let mut prepared = state.fork();
+                for (key, path) in paths {
+                    if let Some(value) = patch.get(key) {
+                        if let Err(error) = prepared.set_value(path, value.clone()) {
+                            tracing::error!(seq = record.seq, %error, "replay battle social patch failed");
+                            return;
+                        }
+                    }
+                }
+                *state = prepared;
             }
         }
         OP_MEDAL_BATTLE_ACHIEVE => {
@@ -15877,6 +16867,9 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
+            if let Some(pkg) = package.map(|value| &**value) {
+                dtnext_rules::medal_progress::prepare_battle_medal_replay(state, pkg);
+            }
             dtnext_rules::apply_battle_counters(state, &counters);
             // 先补 fts 再补 val：累计型的 val 一旦先落地（progress>=target），entry_done
             // 就会把勋章判成已达成的达成态，导致 fts 不再被补写。
@@ -15948,7 +16941,8 @@ fn apply_record(
                 .get("battleReplay")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::quest_save_battle_replay_replay(state, stage_id, replay) {
+            if let Err(err) = dtnext_rules::quest_save_battle_replay_replay(state, stage_id, replay)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -16093,11 +17087,7 @@ fn apply_record(
             } else {
                 "offense"
             };
-            let marker_squad = if kind == "defend" {
-                Some(&squad)
-            } else {
-                None
-            };
+            let marker_squad = if kind == "defend" { Some(&squad) } else { None };
             if let Err(err) = dtnext_rules::vec_break_start_marker_replay(
                 state,
                 activity_id,
@@ -16204,9 +17194,7 @@ fn apply_record(
                     .get("completeTimesDelta")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
-                let no_cost_cnt = payload
-                    .get("noCostCnt")
-                    .and_then(serde_json::Value::as_i64);
+                let no_cost_cnt = payload.get("noCostCnt").and_then(serde_json::Value::as_i64);
                 let first_rewards = payload_reward_list(payload.get("firstRewards"));
                 let drop_rewards = payload_reward_list(payload.get("dropRewards"));
                 let unusual_rewards = payload_reward_list(payload.get("unusualRewards"));
@@ -16243,6 +17231,7 @@ fn apply_record(
                     complete_state,
                     is_practice,
                     campaign,
+                    campaign_kind: payload.get("campaignKind").and_then(serde_json::Value::as_i64),
                     ap_fail_return,
                     exp_gain,
                     gold_gain,
@@ -16364,12 +17353,12 @@ fn apply_record(
                 );
                 return;
             };
-            let request = dtnext_rules::UseItemRequest {
+            let request = dtnext_rules::item::legacy::UseItemRequest {
                 item_id,
                 inst_id,
                 count,
             };
-            match dtnext_rules::use_item(package, state, record.ts, &request) {
+            match dtnext_rules::item::legacy::use_item(package, state, record.ts, &request) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!(
                     seq = record.seq,
@@ -16520,6 +17509,7 @@ fn apply_record(
                 item_catalog,
                 char_names,
                 package.as_ref(),
+                record.ts,
                 formula_id,
                 times,
                 &mut rng,
@@ -17750,7 +18740,9 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(raw_ids) = payload.get("missionIds").and_then(serde_json::Value::as_array)
+            let Some(raw_ids) = payload
+                .get("missionIds")
+                .and_then(serde_json::Value::as_array)
             else {
                 tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMissionList has no missionIds; skipping");
                 return;
@@ -17762,8 +18754,7 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::confirm_mission_list(state, &**package, record.ts, &ids)
+            if let Err(err) = dtnext_rules::confirm_mission_list(state, &**package, record.ts, &ids)
             {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMissionList failed; skipping");
             }
@@ -17957,12 +18948,9 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) = dtnext_rules::change_skin_sp_state(
-                state,
-                Some(&**package),
-                skin_id,
-                is_special,
-            ) {
+            if let Err(err) =
+                dtnext_rules::change_skin_sp_state(state, Some(&**package), skin_id, is_special)
+            {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeSkinSpState failed; skipping");
             }
         }
@@ -18001,22 +18989,13 @@ fn apply_record(
             let char_list: Vec<i64> = payload
                 .get("charList")
                 .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
+                .map(|items| items.iter().filter_map(serde_json::Value::as_i64).collect())
                 .unwrap_or_default();
-            let Some(voice_lan) = payload
-                .get("voiceLan")
-                .and_then(serde_json::Value::as_str)
+            let Some(voice_lan) = payload.get("voiceLan").and_then(serde_json::Value::as_str)
             else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::set_char_voice_lan(state, &char_list, voice_lan)
-            {
+            if let Err(err) = dtnext_rules::set_char_voice_lan(state, package.map(AsRef::as_ref), &char_list, voice_lan) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay setCharVoiceLan failed; skipping");
             }
         }
@@ -18024,13 +19003,11 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(voice_lan) = payload
-                .get("voiceLan")
-                .and_then(serde_json::Value::as_str)
+            let Some(voice_lan) = payload.get("voiceLan").and_then(serde_json::Value::as_str)
             else {
                 return;
             };
-            if let Err(err) = dtnext_rules::batch_set_char_voice_lan(state, voice_lan) {
+            if let Err(err) = dtnext_rules::batch_set_char_voice_lan(state, package.map(AsRef::as_ref), voice_lan) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay batchSetCharVoiceLan failed; skipping");
             }
         }
@@ -18116,15 +19093,17 @@ fn apply_record(
             let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
                 return;
             };
+            let inst_id = match payload.get("instId") {
+                None => None, // 旧 WAL 只从 inventory 扣券。
+                Some(serde_json::Value::String(id)) => Some(id.as_str()),
+                Some(_) => return,
+            };
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) = dtnext_rules::evolve_char_use_item(
-                state,
-                Some(&**package),
-                char_inst_id,
-                item_id,
-            ) {
+            if let Err(err) =
+                dtnext_rules::evolve_char_use_item(state, Some(&**package), char_inst_id, item_id, inst_id, record.ts)
+            {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay evolveCharUseItem failed; skipping");
             }
         }
@@ -18139,6 +19118,11 @@ fn apply_record(
             let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
                 return;
             };
+            let inst_id = match payload.get("instId") {
+                None => None,
+                Some(serde_json::Value::String(id)) => Some(id.as_str()),
+                Some(_) => return,
+            };
             let Some(package) = package else {
                 return;
             };
@@ -18147,6 +19131,8 @@ fn apply_record(
                 Some(&**package),
                 char_inst_id,
                 item_id,
+                inst_id,
+                record.ts,
             ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeCharLevelMaxUseItem failed; skipping");
             }
@@ -18166,6 +19152,11 @@ fn apply_record(
             let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str) else {
                 return;
             };
+            let inst_id = match payload.get("instId") {
+                None => None,
+                Some(serde_json::Value::String(id)) => Some(id.as_str()),
+                Some(_) => return,
+            };
             let Some(package) = package else {
                 return;
             };
@@ -18175,6 +19166,8 @@ fn apply_record(
                 char_inst_id,
                 skill_index,
                 item_id,
+                inst_id,
+                record.ts,
             ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeSpecializedSkillUseItem failed; skipping");
             }
@@ -18257,12 +19250,12 @@ fn apply_record(
                 tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationSetCurrent has no instId; skipping");
                 return;
             };
-            if let Err(err) = dtnext_rules::set_current(state, inst_id) {
+            if let Err(err) = dtnext_rules::set_current(state, package.map(|value| &**value), inst_id) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationSetCurrent failed; skipping");
             }
         }
         OP_CHAR_ROTATION_CREATE_PRESET => {
-            if let Err(err) = dtnext_rules::create_preset(state) {
+            if let Err(err) = dtnext_rules::create_preset(state, package.map(|value| &**value)) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationCreatePreset failed; skipping");
             }
         }
@@ -18290,7 +19283,42 @@ fn apply_record(
                 .get("data")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(err) = dtnext_rules::update_preset(state, inst_id, &data) {
+            // Historical records predate flag persistence. Reconstruct only the fields
+            // the old rule actually consumed; profileSp alone was previously ignored.
+            let flag = payload
+                .get("flag")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_else(|| {
+                    let mut inferred = 0;
+                    for (name, bit) in [("name", 1), ("background", 2), ("homeTheme", 4)] {
+                        if data.get(name).is_some_and(serde_json::Value::is_string) {
+                            inferred |= bit;
+                        }
+                    }
+                    if ["profile", "secretarySkinId"].iter().any(|key| {
+                        data.get(*key).is_some_and(serde_json::Value::is_string)
+                    }) || ["profileInst", "secretaryCharInstId"].iter().any(|key| {
+                        data.get(*key).is_some_and(|value| {
+                            value.is_i64()
+                                || value
+                                    .as_str()
+                                    .is_some_and(|text| text.parse::<i64>().is_ok())
+                        })
+                    }) {
+                        inferred |= 8;
+                    }
+                    if data.get("slots").is_some_and(serde_json::Value::is_array) {
+                        inferred |= 16;
+                    }
+                    inferred
+                });
+            if let Err(err) = dtnext_rules::update_preset(
+                state,
+                package.map(|value| &**value),
+                inst_id,
+                flag,
+                &data,
+            ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationUpdatePreset failed; skipping");
             }
         }
@@ -18315,21 +19343,28 @@ fn apply_record(
                     Some(dtnext_rules::RewardBundle::new(id, count, ty))
                 })
                 .collect();
-            if let Err(err) = dtnext_rules::grant_rewards(state, package.map(|value| &**value), record.ts, &rewards) {
+            let mut prepared = state.fork();
+            if let Err(err) = dtnext_rules::grant_rewards(
+                &mut prepared,
+                package.map(|value| &**value),
+                record.ts,
+                &rewards,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay mailGrantItems failed; skipping"
                 );
+            } else {
+                *state = prepared;
             }
         }
         OP_SQUAD_FORMATION => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64)
-            else {
+            let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64) else {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18337,7 +19372,10 @@ fn apply_record(
                 );
                 return;
             };
-            let slots = payload.get("slots").cloned().unwrap_or(serde_json::Value::Null);
+            let slots = payload
+                .get("slots")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             if let Err(err) = dtnext_rules::quest::legacy::squad_formation(
                 state,
                 package.map(|value| &**value),
@@ -18356,8 +19394,7 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64)
-            else {
+            let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64) else {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18387,8 +19424,7 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
-            else {
+            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str) else {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18411,8 +19447,7 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
-            else {
+            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str) else {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18435,11 +19470,9 @@ fn apply_record(
             }
         }
         OP_GET_MAINLINE_CACHE => {
-            if let Err(err) = dtnext_rules::quest::legacy::mainline_cache(
-                state,
-                package.map(|value| &**value),
-                record.ts,
-            ) {
+            if let Err(err) =
+                dtnext_rules::quest::legacy::mainline_cache(state, package.map(|value| &**value), record.ts)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18452,8 +19485,7 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
-            else {
+            let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str) else {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18525,14 +19557,14 @@ fn apply_record(
                 .get("count")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
-            if let Err(err) = dtnext_rules::apply_reslock(
-                state,
-                package.map(|value| &**value),
-                kind,
-                item_id,
-                inst_id,
-                count,
-            ) {
+            let result = if payload.get("reslockVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                let mut prepared = state.fork();
+                dtnext_rules::apply_reslock(&mut prepared, package.map(|value| &**value), kind, item_id, inst_id, count, record.ts)
+                    .map(|moved| { *state = prepared; moved })
+            } else {
+                dtnext_rules::reslock::legacy::apply_reslock(state, package.map(|value| &**value), kind, item_id, inst_id, count)
+            };
+            if let Err(err) = result {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18556,8 +19588,7 @@ fn apply_record(
             let Some(package) = package.map(|value| &**value) else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::reward_medal(state, package, record.ts, medal_id, group)
+            if let Err(err) = dtnext_rules::reward_medal(state, package, record.ts, medal_id, group)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -18572,7 +19603,10 @@ fn apply_record(
                 return;
             };
             let index = payload.get("index").and_then(serde_json::Value::as_str);
-            let data = payload.get("data").cloned().unwrap_or(serde_json::Value::Null);
+            let data = payload
+                .get("data")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             if let Err(err) = dtnext_rules::set_custom_data(state, index, &data) {
                 tracing::warn!(
                     seq = record.seq,
@@ -18590,7 +19624,10 @@ fn apply_record(
                 .get("flag")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0);
-            let content = payload.get("content").cloned().unwrap_or(serde_json::Value::Null);
+            let content = payload
+                .get("content")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             if let Err(err) =
                 dtnext_rules::edit_name_card(state, package.map(|value| &**value), flag, &content)
             {
@@ -18606,11 +19643,19 @@ fn apply_record(
             let Some(package) = package.map(|value| &**value) else {
                 return;
             };
-            match dtnext_rules::check_in(state, package, record.ts) {
+            match dtnext_rules::checkin::legacy::check_in(state, package, record.ts) {
                 Ok(outcome) => {
                     // 与 HTTP 路径同口径：只有真正发出发签到奖励才计入勋章累计。
                     if !outcome.sign_in.is_empty() {
                         dtnext_rules::record_checkin(state);
+                        if let Err(err) = dtnext_rules::medal_progress::settle_event_counter_medals(
+                            state,
+                            package,
+                            record.ts,
+                            "TotalCheckinCount",
+                        ) {
+                            tracing::warn!(error = %err, "replay check-in medals failed");
+                        }
                     }
                 }
                 Err(err) => {
@@ -18634,7 +19679,8 @@ fn apply_record(
             let Some(package) = package.map(|value| &**value) else {
                 return;
             };
-            if let Err(err) = dtnext_rules::team_collection_reward(state, package, record.ts, reward_id)
+            if let Err(err) =
+                dtnext_rules::checkin::legacy::team_collection_reward(state, package, record.ts, reward_id)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -18662,7 +19708,7 @@ fn apply_record(
                 .get("storyId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::read_story(
+            if let Err(err) = dtnext_rules::story_review::legacy::read_story(
                 state,
                 package.map(|pkg| pkg.as_ref()),
                 record.ts,
@@ -18684,9 +19730,12 @@ fn apply_record(
                 .get("storyId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::unlock_story_by_coin(state, package.map(|pkg| pkg.as_ref()), record.ts, story_id)
-            {
+            if let Err(err) = dtnext_rules::story_review::legacy::unlock_story_by_coin(
+                state,
+                package.map(|pkg| pkg.as_ref()),
+                record.ts,
+                story_id,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18703,9 +19752,12 @@ fn apply_record(
                 .get("groupId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::reward_group(state, package.map(|value| &**value), record.ts, group_id)
-            {
+            if let Err(err) = dtnext_rules::story_review::legacy::reward_group(
+                state,
+                package.map(|value| &**value),
+                record.ts,
+                group_id,
+            ) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -18733,7 +19785,7 @@ fn apply_record(
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::trail_reward(
+            if let Err(err) = dtnext_rules::story_review::legacy::trail_reward(
                 state,
                 package.map(|value| &**value),
                 record.ts,
@@ -18757,260 +19809,13 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             if let Err(err) =
-                dtnext_rules::finish_story(state, package.map(|value| &**value), story_id)
+                dtnext_rules::story_review::legacy::finish_story(state, package.map(|value| &**value), story_id)
             {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
                     error = %err,
                     "replay finishStory failed; skipping (original request did not apply)"
-                );
-            }
-        }
-        OP_RECRUIT_SYNC => {
-            if let Err(err) = dtnext_rules::sync_normal_gacha(state, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay syncNormalGacha failed; skipping"
-                );
-            }
-        }
-        OP_RECRUIT_CANCEL => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let slot_id = payload
-                .get("slotId")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            let tags: Vec<i64> = payload
-                .get("tags")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::cancel_normal_gacha(
-                state,
-                package,
-                slot_id,
-                Some(&tags),
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay cancelNormalGacha failed; skipping"
-                );
-            }
-        }
-        OP_RECRUIT_BUY_SLOT => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let slot_id = payload
-                .get("slotId")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            let tags: Vec<i64> = payload
-                .get("tags")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::buy_recruit_slot(
-                state,
-                package,
-                slot_id,
-                Some(&tags),
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay buyRecruitSlot failed; skipping"
-                );
-            }
-        }
-        OP_RECRUIT_NORMAL => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let slot_id = payload
-                .get("slotId")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            let duration = payload
-                .get("duration")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            let tag_list: Vec<i64> = payload
-                .get("tagList")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let tags: Vec<i64> = payload
-                .get("tags")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::normal_gacha(
-                state,
-                package,
-                record.ts,
-                slot_id,
-                &tag_list,
-                duration,
-                Some(&tags),
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay normalGacha failed; skipping"
-                );
-            }
-        }
-        OP_RECRUIT_BOOST => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let slot_id = payload
-                .get("slotId")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::boost_normal_gacha(state, package, record.ts, slot_id)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay boostNormalGacha failed; skipping"
-                );
-            }
-        }
-        OP_RECRUIT_FINISH => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let slot_id = payload
-                .get("slotId")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            let char_id = payload
-                .get("charId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let filter_tags: Vec<i64> = payload
-                .get("filterTags")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let tags: Vec<i64> = payload
-                .get("tags")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let record_data = dtnext_rules::FinishRecord {
-                char_id,
-                filter_tags,
-                tags,
-            };
-            if let Err(err) = dtnext_rules::finish_normal_gacha(
-                state,
-                package,
-                record.ts,
-                slot_id,
-                Some(&record_data),
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay finishNormalGacha failed; skipping"
-                );
-            }
-        }
-        OP_RECRUIT_REFRESH_TAGS => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            let slot_id = payload
-                .get("slotId")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            let tags: Vec<i64> = payload
-                .get("tags")
-                .and_then(serde_json::Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(serde_json::Value::as_i64)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let stock = Some(payload.get("stock").and_then(serde_json::Value::as_i64));
-            if let Err(err) = dtnext_rules::refresh_normal_tags(
-                state,
-                package,
-                slot_id,
-                Some(&tags),
-                stock,
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay refreshTags failed; skipping"
                 );
             }
         }
@@ -19025,7 +19830,15 @@ fn apply_record(
                 .get("retroId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::unlock_retro_block(state, &**package, retro_id) {
+            let result = if payload.get("retroVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                let mut prepared = state.fork();
+                dtnext_rules::unlock_retro_block(&mut prepared, package, record.ts, retro_id)
+                    .map(|_| { *state = prepared; })
+            } else {
+                dtnext_rules::retro::legacy::unlock_retro_block(state, package, retro_id)
+                    .map(|_| ())
+            };
+            if let Err(err) = result {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19049,9 +19862,14 @@ fn apply_record(
                 .get("rewardId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::retro_trail_reward(state, &**package, record.ts, retro_id, reward_id)
-            {
+            let result = if payload.get("retroVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                let mut prepared = state.fork();
+                dtnext_rules::retro_trail_reward(&mut prepared, package, record.ts, retro_id, reward_id)
+                    .map(|items| { *state = prepared; items })
+            } else {
+                dtnext_rules::retro::legacy::retro_trail_reward(state, package, record.ts, retro_id, reward_id)
+            };
+            if let Err(err) = result {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19076,9 +19894,12 @@ fn apply_record(
                 .and_then(serde_json::Value::as_array)
                 .map(|list| list.iter().filter_map(serde_json::Value::as_i64).collect())
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::break_reward(state, &**package, record.ts, stage_id, &index_list)
-            {
+            let result = if payload.get("campaignVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::break_reward(state, &**package, record.ts, stage_id, &index_list).map(|_| ())
+            } else {
+                dtnext_rules::campaign::legacy::break_reward(state, &**package, record.ts, stage_id, &index_list).map(|_| ())
+            };
+            if let Err(err) = result {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19098,9 +19919,12 @@ fn apply_record(
                 .get("missionId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
+            let result = if payload.get("campaignVersion").and_then(serde_json::Value::as_i64) == Some(2) {
                 dtnext_rules::ex_mission_reward(state, &**package, record.ts, mission_id)
-            {
+            } else {
+                dtnext_rules::campaign::legacy::ex_mission_reward(state, &**package, record.ts, mission_id)
+            };
+            if let Err(err) = result {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19125,9 +19949,12 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             let inst_id = payload.get("instId").and_then(serde_json::Value::as_i64);
-            if let Err(err) = dtnext_rules::battle_sweep(
-                state, &**package, record.ts, stage_id, item_id, inst_id,
-            ) {
+            let result = if payload.get("campaignVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::battle_sweep(state, &**package, record.ts, stage_id, item_id, inst_id).map(|_| ())
+            } else {
+                dtnext_rules::campaign::legacy::battle_sweep(state, &**package, record.ts, stage_id, item_id, inst_id).map(|_| ())
+            };
+            if let Err(err) = result {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19147,8 +19974,7 @@ fn apply_record(
                 .get("index")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(-1);
-            if let Err(err) =
-                dtnext_rules::chain_login_reward(state, &**package, record.ts, index)
+            if let Err(err) = dtnext_rules::chain_login_reward(state, &**package, record.ts, index)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -19162,8 +19988,7 @@ fn apply_record(
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) =
-                dtnext_rules::chain_login_final_rewards(state, &**package, record.ts)
+            if let Err(err) = dtnext_rules::chain_login_final_rewards(state, &**package, record.ts)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -19242,9 +20067,9 @@ fn apply_record(
                 .get("fromIdx")
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(-1);
-            if let Err(err) = dtnext_rules::process_invite(
-                state, invite_type, invite_id, from_uid, from_idx,
-            ) {
+            if let Err(err) =
+                dtnext_rules::process_invite(state, invite_type, invite_id, from_uid, from_idx)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19288,11 +20113,9 @@ fn apply_record(
                 .get("godCardId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::init_god_card(
-                state,
-                package.map(|value| &**value),
-                god_card_id,
-            ) {
+            if let Err(err) =
+                dtnext_rules::init_god_card(state, package.map(|value| &**value), god_card_id)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19313,12 +20136,9 @@ fn apply_record(
                 .get("tactical")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
-            if let Err(err) = dtnext_rules::init_game(
-                state,
-                package.map(|value| &**value),
-                strategy,
-                &tactical,
-            ) {
+            if let Err(err) =
+                dtnext_rules::init_game(state, package.map(|value| &**value), strategy, &tactical)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19332,11 +20152,8 @@ fn apply_record(
                 return;
             };
             let slots = tower_slots(&payload["slots"]);
-            if let Err(err) = dtnext_rules::init_card(
-                state,
-                package.map(|value| &**value),
-                &slots,
-            ) {
+            if let Err(err) = dtnext_rules::init_card(state, package.map(|value| &**value), &slots)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19458,11 +20275,9 @@ fn apply_record(
             }
         }
         OP_TOWER_SETTLE_GAME => {
-            if let Err(err) = dtnext_rules::settle_game(
-                state,
-                package.map(|value| &**value),
-                record.ts,
-            ) {
+            if let Err(err) =
+                dtnext_rules::settle_game(state, package.map(|value| &**value), record.ts)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19475,9 +20290,7 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let tower = payload
-                .get("tower")
-                .and_then(serde_json::Value::as_str);
+            let tower = payload.get("tower").and_then(serde_json::Value::as_str);
             let layers = payload
                 .get("layers")
                 .cloned()
@@ -19529,15 +20342,9 @@ fn apply_record(
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            let tower = payload
-                .get("tower")
-                .and_then(serde_json::Value::as_str);
-            let is_hard = payload
-                .get("isHard")
-                .and_then(serde_json::Value::as_bool);
-            let item_id = payload
-                .get("itemId")
-                .and_then(serde_json::Value::as_str);
+            let tower = payload.get("tower").and_then(serde_json::Value::as_str);
+            let is_hard = payload.get("isHard").and_then(serde_json::Value::as_bool);
+            let item_id = payload.get("itemId").and_then(serde_json::Value::as_str);
             if let Err(err) = dtnext_rules::sweep_game(
                 state,
                 package.map(|value| &**value),
@@ -19564,9 +20371,7 @@ fn apply_record(
             let squad: Option<Vec<String>> = payload
                 .get("trapSquad")
                 .and_then(|value| serde_json::from_value(value.clone()).ok());
-            if let Err(err) =
-                dtnext_rules::set_trap_squad(state, domain_id, squad.as_deref())
-            {
+            if let Err(err) = dtnext_rules::set_trap_squad(state, domain_id, squad.as_deref()) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19605,7 +20410,12 @@ fn apply_record(
                 .get("charId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::voucher_gacha(
+            let apply = if payload.get("depotVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::voucher_gacha
+            } else {
+                dtnext_rules::depot::legacy::voucher_gacha
+            };
+            if let Err(err) = apply(
                 state,
                 package.map(|value| &**value),
                 voucher,
@@ -19642,14 +20452,16 @@ fn apply_record(
                 count: 1,
                 ty: "CHAR".to_string(),
             };
-            if let Err(err) = dtnext_rules::apply_char_voucher(
-                state,
-                package,
-                record.ts,
-                item_id,
-                inst_id,
-                &picked,
-            ) {
+            let applied = if payload.get("depotVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::depot::replay_char_voucher(
+                    state, package, record.ts, item_id, inst_id, &picked,
+                )
+            } else {
+                dtnext_rules::depot::legacy::apply_char_voucher(
+                    state, package, record.ts, item_id, inst_id, &picked,
+                )
+            };
+            if let Err(err) = applied {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19670,28 +20482,32 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
-            let picks: Vec<dtnext_rules::VoucherItem> = payload
-                .get("picks")
-                .and_then(serde_json::Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(|id| dtnext_rules::VoucherItem {
-                            id: id.to_string(),
-                            count: 1,
-                            ty: String::new(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::apply_material_voucher(
-                state,
-                package,
-                record.ts,
-                item_id,
-                inst_id,
-                &picks,
-            ) {
+            let current = payload.get("depotVersion").and_then(serde_json::Value::as_i64) == Some(2);
+            let picks: Option<Vec<dtnext_rules::VoucherItem>> = payload.get("picks")
+                .and_then(serde_json::Value::as_array).and_then(|list| {
+                    list.iter().map(|raw| {
+                        if current {
+                            Some(dtnext_rules::VoucherItem {
+                                id: raw.get("id")?.as_str()?.to_string(),
+                                count: raw.get("count")?.as_i64()?,
+                                ty: raw.get("type")?.as_str()?.to_string(),
+                            })
+                        } else {
+                            Some(dtnext_rules::VoucherItem { id: raw.as_str()?.to_string(), count: 1, ty: String::new() })
+                        }
+                    }).collect()
+                });
+            let Some(picks) = picks else { return; };
+            let applied = if current {
+                dtnext_rules::depot::replay_material_voucher(
+                    state, package, record.ts, item_id, inst_id, &picks,
+                ).map(|_| ())
+            } else {
+                dtnext_rules::depot::legacy::apply_material_voucher(
+                    state, package, record.ts, item_id, inst_id, &picks,
+                ).map(|_| ())
+            };
+            if let Err(err) = applied {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19708,8 +20524,15 @@ fn apply_record(
                 .get("itemId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            let char_inst_id = payload.get("charInstId").and_then(serde_json::Value::as_i64);
-            if let Err(err) = dtnext_rules::use_full_potential(
+            let char_inst_id = payload
+                .get("charInstId")
+                .and_then(serde_json::Value::as_i64);
+            let apply = if payload.get("depotVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::use_full_potential
+            } else {
+                dtnext_rules::depot::legacy::use_full_potential
+            };
+            if let Err(err) = apply(
                 state,
                 package.map(|value| &**value),
                 item_id,
@@ -19739,7 +20562,12 @@ fn apply_record(
                 .get("choices")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(err) = dtnext_rules::use_option_voucher(
+            let apply = if payload.get("depotVersion").and_then(serde_json::Value::as_i64) == Some(2) {
+                dtnext_rules::use_option_voucher
+            } else {
+                dtnext_rules::depot::legacy::use_option_voucher
+            };
+            if let Err(err) = apply(
                 state,
                 package.map(|value| &**value),
                 voucher,
@@ -19773,11 +20601,7 @@ fn apply_record(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
             if let Err(err) = dtnext_rules::get_sp_char_mission_reward(
-                state,
-                package,
-                record.ts,
-                char_id,
-                mission_id,
+                state, package, record.ts, char_id, mission_id,
             ) {
                 tracing::warn!(
                     seq = record.seq,
@@ -19802,13 +20626,9 @@ fn apply_record(
                 .get("storyId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::addon_story_unlock(
-                state,
-                package,
-                record.ts,
-                char_id,
-                story_id,
-            ) {
+            if let Err(err) =
+                dtnext_rules::addon_story_unlock(state, package, record.ts, char_id, story_id)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19824,7 +20644,10 @@ fn apply_record(
             let Some(key) = payload.get("key").and_then(serde_json::Value::as_str) else {
                 return;
             };
-            let value = payload.get("value").and_then(serde_json::Value::as_i64).unwrap_or(0);
+            let value = payload
+                .get("value")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
             if let Err(err) = state.set_i64(&["pushFlags", key], value) {
                 tracing::warn!(
                     seq = record.seq,
@@ -19861,7 +20684,7 @@ fn apply_record(
                 );
             }
         }
-        OP_SET_ASSIST_CHAR_LIST => {
+        OP_SET_ASSIST_CHAR_LIST | persist::OP_SET_ASSIST_CHAR_LIST_V2 => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -19870,11 +20693,12 @@ fn apply_record(
                 .and_then(serde_json::Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::set_assist_char_list(
-                state,
-                package.map(|value| &**value),
-                &entries,
-            ) {
+            let apply = if record.op == OP_SET_ASSIST_CHAR_LIST {
+                dtnext_rules::social_ops::legacy::set_assist_char_list
+            } else {
+                dtnext_rules::set_assist_char_list
+            };
+            if let Err(err) = apply(state, package.map(|value| &**value), &entries) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19883,7 +20707,7 @@ fn apply_record(
                 );
             }
         }
-        OP_SET_CARD_SHOW_MEDAL => {
+        OP_SET_CARD_SHOW_MEDAL | persist::OP_SET_CARD_SHOW_MEDAL_V2 => {
             let Some(payload) = record_payload(record) else {
                 return;
             };
@@ -19899,7 +20723,12 @@ fn apply_record(
                 .get("templateGroup")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::set_card_show_medal(
+            let apply = if record.op == OP_SET_CARD_SHOW_MEDAL {
+                dtnext_rules::social_ops::legacy::set_card_show_medal
+            } else {
+                dtnext_rules::set_card_show_medal
+            };
+            if let Err(err) = apply(
                 state,
                 package.map(|value| &**value),
                 board_type,
@@ -19914,10 +20743,13 @@ fn apply_record(
                 );
             }
         }
-        OP_RECEIVE_SOCIAL_POINT => {
-            if let Err(err) =
-                dtnext_rules::receive_social_point(state, package.map(|value| &**value))
-            {
+        OP_RECEIVE_SOCIAL_POINT | persist::OP_RECEIVE_SOCIAL_POINT_V2 => {
+            let apply = if record.op == OP_RECEIVE_SOCIAL_POINT {
+                dtnext_rules::social_ops::legacy::receive_social_point
+            } else {
+                dtnext_rules::receive_social_point
+            };
+            if let Err(err) = apply(state, package.map(|value| &**value)) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19937,7 +20769,7 @@ fn apply_record(
                 .get("skinId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::change_secretary(state, char_inst_id, skin_id) {
+            if let Err(err) = dtnext_rules::user_profile::legacy::change_secretary(state, char_inst_id, skin_id) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19957,7 +20789,7 @@ fn apply_record(
                 .get("id")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::change_avatar(
+            if let Err(err) = dtnext_rules::user_profile::legacy::change_avatar(
                 state,
                 package.map(|value| &**value),
                 avatar_type,
@@ -19978,7 +20810,7 @@ fn apply_record(
                 .get("resume")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::change_resume(state, resume) {
+            if let Err(err) = dtnext_rules::user_profile::legacy::change_resume(state, resume) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -19994,7 +20826,7 @@ fn apply_record(
                 .get("nickName")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::bind_nick_name(state, nick_name) {
+            if let Err(err) = dtnext_rules::user_profile::legacy::bind_nick_name(state, nick_name) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -20020,7 +20852,7 @@ fn apply_record(
                 .unwrap_or_default();
             match package {
                 Some(package) => {
-                    if let Err(err) = dtnext_rules::use_rename_card(
+                    if let Err(err) = dtnext_rules::user_profile::legacy::use_rename_card(
                         package,
                         state,
                         record.ts,
@@ -20043,7 +20875,8 @@ fn apply_record(
             }
         }
         OP_BUY_AP => {
-            if let Err(err) = dtnext_rules::buy_ap(package.map(|value| &**value), state, record.ts) {
+            if let Err(err) = dtnext_rules::user_profile::legacy::buy_ap(package.map(|value| &**value), state, record.ts)
+            {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -20060,7 +20893,7 @@ fn apply_record(
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or_default();
             if let Err(err) =
-                dtnext_rules::exchange_diamond_shard(package.map(|value| &**value), state, count)
+                dtnext_rules::user_profile::legacy::exchange_diamond_shard(package.map(|value| &**value), state, count)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -20073,11 +20906,13 @@ fn apply_record(
         OP_USE_ITEMS => {
             let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
                 .unwrap_or(serde_json::Value::Null);
-            let items = payload.get("items").cloned().unwrap_or(serde_json::Value::Null);
-            match (dtnext_rules::parse_use_item_commands(&items), package) {
+            let items = payload
+                .get("items")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            match (dtnext_rules::user_profile::legacy::parse_use_item_commands(&items), package) {
                 (Some(commands), Some(package)) => {
-                    if let Err(err) =
-                        dtnext_rules::use_items(package, state, record.ts, &commands)
+                    if let Err(err) = dtnext_rules::user_profile::legacy::use_items(package, state, record.ts, &commands)
                     {
                         tracing::warn!(
                             seq = record.seq,
@@ -20372,10 +21207,7 @@ struct BodyCache {
 }
 
 impl PlayerWorker {
-    fn new(
-        player: PlayerState,
-        package: Option<Arc<Package>>,
-    ) -> Self {
+    fn new(player: PlayerState, package: Option<Arc<Package>>) -> Self {
         Self {
             player,
             package,
@@ -20616,7 +21448,6 @@ impl PlayerWorker {
     }
 
     fn sync_status_reply(&mut self, ts: i64) -> ShardReply {
-
         let part = self.take_delta_part();
         ShardReply {
             bytes: Bytes::from(response::sync_status_body(ts, b"{}", part.as_bytes())),
@@ -20625,10 +21456,13 @@ impl PlayerWorker {
     }
 
     fn sync_push_message_reply(&mut self, ts: i64) -> ShardReply {
-
         let part = self.take_delta_part();
         ShardReply {
-            bytes: Bytes::from(response::sync_push_message_body(ts, ts + 60, part.as_bytes())),
+            bytes: Bytes::from(response::sync_push_message_body(
+                ts,
+                ts + 60,
+                part.as_bytes(),
+            )),
             gzip: false,
         }
     }
@@ -20922,8 +21756,6 @@ impl PlayerWorker {
         })
     }
 
-    
-    
     /// 模块 #2：/building/buyLabor —— 费用不足/手数非法时按参考实现返回空 delta（200）。
     fn buy_labor_response(
         &mut self,
@@ -21220,15 +22052,16 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：会客室/线索 11 个端点（响应形状由契约生成；200 端点带 box/rewards 字段）。
-    /// 模块 #4：/mission/confirmMission 响应（items 为任务奖励，delta 为状态变化）。
+    /// /mission/confirmMission：C# ConfirmMissionResponse 只声明增量信封。
     fn confirm_mission_response(
         &mut self,
         now: i64,
         mission_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::confirm_mission(&mut self.player, package, now, mission_id)
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
+        let outcome = dtnext_rules::mission::confirm_mission_v2(&mut self.player, package, now, mission_id)
             .map_err(ShardError::from)?;
         tracing::info!(
             mission = %mission_id,
@@ -21236,10 +22069,9 @@ impl PlayerWorker {
             changed = outcome.changed,
             "confirmMission"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_mission_body(&items, part.as_bytes())),
+            bytes: Bytes::from(response::confirm_mission_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -21251,9 +22083,10 @@ impl PlayerWorker {
         mission_ids: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
         let outcome =
-            dtnext_rules::confirm_mission_list(&mut self.player, package, now, mission_ids)
+            dtnext_rules::mission::confirm_mission_list_atomic(&mut self.player, package, now, mission_ids)
                 .map_err(ShardError::from)?;
         tracing::info!(
             count = mission_ids.len(),
@@ -21276,9 +22109,10 @@ impl PlayerWorker {
         mission_type: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
         let outcome =
-            dtnext_rules::auto_confirm_missions(&mut self.player, package, now, mission_type)
+            dtnext_rules::mission::auto_confirm_missions_v2(&mut self.player, package, now, mission_type)
                 .map_err(ShardError::from)?;
         tracing::info!(
             mission_type = %mission_type,
@@ -21289,20 +22123,24 @@ impl PlayerWorker {
         let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::auto_confirm_missions_body(&items, part.as_bytes())),
+            bytes: Bytes::from(response::auto_confirm_missions_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
 
-    /// 模块 #4：/mission/confirmMissionGroup 响应（只回增量）。
+    /// /mission/confirmMissionGroup：items 对应 C# MissionGroupRewards（含 charGet）。
     fn confirm_mission_group_response(
         &mut self,
         now: i64,
         group_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
-        let outcome = dtnext_rules::confirm_mission_group(&mut self.player, package, now, group_id)
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
+        let outcome = dtnext_rules::mission::confirm_mission_group_v2(&mut self.player, package, now, group_id)
             .map_err(ShardError::from)?;
         tracing::info!(
             group = %group_id,
@@ -21310,9 +22148,14 @@ impl PlayerWorker {
             changed = outcome.changed,
             "confirmMissionGroup"
         );
+        let items = serde_json::to_vec(&outcome.group_rewards)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::confirm_mission_group_body(part.as_bytes())),
+            bytes: Bytes::from(response::confirm_mission_group_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -21325,8 +22168,9 @@ impl PlayerWorker {
         group_ids: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
-        let outcome = dtnext_rules::confirm_multi_group_missions(
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
+        let outcome = dtnext_rules::mission::confirm_multi_group_missions_atomic(
             &mut self.player,
             package,
             now,
@@ -21341,7 +22185,8 @@ impl PlayerWorker {
             changed = outcome.changed,
             "confirmMultiGroupMissionList"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
+        let items = serde_json::to_vec(&outcome.reward_items)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::confirm_multi_group_mission_list_body(
@@ -21352,16 +22197,17 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #4：/mission/exchangeMissionRewards 响应（只回增量）。
+    /// /mission/exchangeMissionRewards：C# ExchangeMissionRewardsResponse 只声明增量信封。
     fn exchange_mission_rewards_response(
         &mut self,
         now: i64,
         reward_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法兑换任务奖励"))?;
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法兑换任务奖励"))?;
         let outcome =
-            dtnext_rules::exchange_mission_rewards(&mut self.player, package, now, reward_id)
+            dtnext_rules::mission::exchange_mission_rewards_v2(&mut self.player, package, now, reward_id)
                 .map_err(ShardError::from)?;
         tracing::info!(
             reward = %reward_id,
@@ -21369,13 +22215,9 @@ impl PlayerWorker {
             changed = outcome.changed,
             "exchangeMissionRewards"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::exchange_mission_rewards_body(
-                &items,
-                part.as_bytes(),
-            )),
+            bytes: Bytes::from(response::exchange_mission_rewards_body(part.as_bytes())),
             gzip: false,
         })
     }
@@ -21409,13 +22251,9 @@ impl PlayerWorker {
         target_level: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::upgrade_skill(
-            &mut self.player,
-            package,
-            char_inst_id,
-            target_level,
-        )
-        .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::upgrade_skill(&mut self.player, package, char_inst_id, target_level)
+                .map_err(ShardError::from)?;
         tracing::info!(
             char_inst_id,
             target_level,
@@ -21486,13 +22324,9 @@ impl PlayerWorker {
         is_special: bool,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::change_skin_sp_state(
-            &mut self.player,
-            package,
-            skin_id,
-            is_special,
-        )
-        .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::change_skin_sp_state(&mut self.player, package, skin_id, is_special)
+                .map_err(ShardError::from)?;
         tracing::info!(
             skin = %skin_id,
             is_special,
@@ -21539,10 +22373,9 @@ impl PlayerWorker {
     }
 
     /// 模块 #5：/charBuild/setCharVoiceLan 的规则处理。
-    fn set_char_voice_lan_response(&mut self, char_list: &[i64], voice_lan: &str) -> ShardResult {
-        let outcome =
-            dtnext_rules::set_char_voice_lan(&mut self.player, char_list, voice_lan)
-                .map_err(ShardError::from)?;
+    fn set_char_voice_lan_response(&mut self, char_list: &[i64], voice_lan: &str, package: Option<&Package>) -> ShardResult {
+        let outcome = dtnext_rules::set_char_voice_lan(&mut self.player, package, char_list, voice_lan)
+            .map_err(ShardError::from)?;
         tracing::info!(
             count = char_list.len(),
             voice_lan = %voice_lan,
@@ -21557,8 +22390,8 @@ impl PlayerWorker {
     }
 
     /// 模块 #5：/charBuild/batchSetCharVoiceLan 的规则处理。
-    fn batch_set_char_voice_lan_response(&mut self, voice_lan: &str) -> ShardResult {
-        let outcome = dtnext_rules::batch_set_char_voice_lan(&mut self.player, voice_lan)
+    fn batch_set_char_voice_lan_response(&mut self, voice_lan: &str, package: Option<&Package>) -> ShardResult {
+        let outcome = dtnext_rules::batch_set_char_voice_lan(&mut self.player, package, voice_lan)
             .map_err(ShardError::from)?;
         tracing::info!(voice_lan = %voice_lan, changed = outcome.changed, "batchSetCharVoiceLan");
         let part = self.take_delta_part();
@@ -21573,8 +22406,8 @@ impl PlayerWorker {
         &mut self,
         marks: &serde_json::Map<String, serde_json::Value>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::change_mark_star(&mut self.player, marks)
-            .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::change_mark_star(&mut self.player, marks).map_err(ShardError::from)?;
         tracing::info!(
             count = marks.len(),
             changed = outcome.changed,
@@ -21616,8 +22449,9 @@ impl PlayerWorker {
         dest_evolve_phase: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::evolve_char(&mut self.player, package, char_inst_id, dest_evolve_phase)
-            .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::evolve_char(&mut self.player, package, char_inst_id, dest_evolve_phase)
+                .map_err(ShardError::from)?;
         tracing::info!(
             char_inst_id,
             dest_evolve_phase,
@@ -21636,10 +22470,13 @@ impl PlayerWorker {
         &mut self,
         char_inst_id: i64,
         item_id: &str,
+        inst_id: &str,
+        now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::evolve_char_use_item(&mut self.player, package, char_inst_id, item_id)
-            .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::evolve_char_use_item(&mut self.player, package, char_inst_id, item_id, Some(inst_id), now)
+                .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "evolveCharUseItem");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -21653,6 +22490,8 @@ impl PlayerWorker {
         &mut self,
         char_inst_id: i64,
         item_id: &str,
+        inst_id: &str,
+        now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome = dtnext_rules::upgrade_char_level_max_use_item(
@@ -21660,12 +22499,16 @@ impl PlayerWorker {
             package,
             char_inst_id,
             item_id,
+            Some(inst_id),
+            now,
         )
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "upgradeCharLevelMaxUseItem");
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_char_level_max_use_item_body(part.as_bytes())),
+            bytes: Bytes::from(response::upgrade_char_level_max_use_item_body(
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -21676,6 +22519,8 @@ impl PlayerWorker {
         char_inst_id: i64,
         skill_index: i64,
         item_id: &str,
+        inst_id: &str,
+        now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome = dtnext_rules::upgrade_specialized_skill_use_item(
@@ -21684,6 +22529,8 @@ impl PlayerWorker {
             char_inst_id,
             skill_index,
             item_id,
+            Some(inst_id),
+            now,
         )
         .map_err(ShardError::from)?;
         tracing::info!(
@@ -21695,7 +22542,9 @@ impl PlayerWorker {
         );
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_specialized_skill_use_item_body(part.as_bytes())),
+            bytes: Bytes::from(response::upgrade_specialized_skill_use_item_body(
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -21743,7 +22592,10 @@ impl PlayerWorker {
         tracing::info!(char_inst_id, equip = %equip_id, changed = outcome.changed, "unlockEquipment");
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::unlock_equipment_body(outcome.result, part.as_bytes())),
+            bytes: Bytes::from(response::unlock_equipment_body(
+                outcome.result,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -21769,7 +22621,10 @@ impl PlayerWorker {
         tracing::info!(char_inst_id, equip = %equip_id, target_level, changed = outcome.changed, "upgradeEquipment");
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_equipment_body(outcome.result, part.as_bytes())),
+            bytes: Bytes::from(response::upgrade_equipment_body(
+                outcome.result,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -21803,8 +22658,8 @@ impl PlayerWorker {
 
     /// 模块 #7：/setting/perf/setLowPower 的规则处理。
     fn set_low_power_response(&mut self, new_value: i64) -> ShardResult {
-        let changed = dtnext_rules::set_low_power(&mut self.player, new_value)
-            .map_err(ShardError::from)?;
+        let changed =
+            dtnext_rules::set_low_power(&mut self.player, new_value).map_err(ShardError::from)?;
         tracing::info!(new_value, changed, "setLowPower");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -21835,9 +22690,13 @@ impl PlayerWorker {
     }
 
     /// 模块 #7：/charRotation/setCurrent 的规则处理。
-    fn char_rotation_set_current_response(&mut self, preset_id: &str) -> ShardResult {
-        let changed = dtnext_rules::set_current(&mut self.player, preset_id)
-            .map_err(ShardError::from)?;
+    fn char_rotation_set_current_response(
+        &mut self,
+        preset_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let changed =
+            dtnext_rules::set_current(&mut self.player, package, preset_id).map_err(ShardError::from)?;
         tracing::info!(inst_id = %preset_id, changed, "charRotationSetCurrent");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -21847,8 +22706,9 @@ impl PlayerWorker {
     }
 
     /// 模块 #7：/charRotation/createPreset 的规则处理（回新 instId）。
-    fn char_rotation_create_preset_response(&mut self) -> ShardResult {
-        let inst_id = dtnext_rules::create_preset(&mut self.player).map_err(ShardError::from)?;
+    fn char_rotation_create_preset_response(&mut self, package: Option<&Package>) -> ShardResult {
+        let inst_id =
+            dtnext_rules::create_preset(&mut self.player, package).map_err(ShardError::from)?;
         tracing::info!(inst_id = %inst_id, "charRotationCreatePreset");
         let part = self.take_delta_part();
         let inst_bytes = serde_json::to_vec(&inst_id).unwrap_or_default();
@@ -21863,8 +22723,8 @@ impl PlayerWorker {
 
     /// 模块 #7：/charRotation/deletePreset 的规则处理。
     fn char_rotation_delete_preset_response(&mut self, preset_id: &str) -> ShardResult {
-        let changed = dtnext_rules::delete_preset(&mut self.player, preset_id)
-            .map_err(ShardError::from)?;
+        let changed =
+            dtnext_rules::delete_preset(&mut self.player, preset_id).map_err(ShardError::from)?;
         tracing::info!(inst_id = %preset_id, changed, "charRotationDeletePreset");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -21877,14 +22737,20 @@ impl PlayerWorker {
     fn char_rotation_update_preset_response(
         &mut self,
         preset_id: &str,
+        flag: i64,
         data: &serde_json::Value,
+        package: Option<&Package>,
     ) -> ShardResult {
-        let changed = dtnext_rules::update_preset(&mut self.player, preset_id, data)
-            .map_err(ShardError::from)?;
-        tracing::info!(inst_id = %preset_id, changed, "charRotationUpdatePreset");
+        let outcome =
+            dtnext_rules::update_preset(&mut self.player, package, preset_id, flag, data)
+                .map_err(ShardError::from)?;
+        tracing::info!(inst_id = %preset_id, changed = outcome.changed, result = outcome.result, "charRotationUpdatePreset");
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::char_rotation_update_preset_body(part.as_bytes())),
+            bytes: Bytes::from(response::char_rotation_update_preset_body(
+                outcome.result,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -21896,17 +22762,23 @@ impl PlayerWorker {
         items: &[dtnext_rules::RewardBundle],
         all: bool,
     ) -> ShardResult {
+        let mut prepared = self.player.fork();
         let granted =
-            dtnext_rules::grant_rewards(&mut self.player, self.package.as_deref(), now, items).map_err(ShardError::from)?;
+            dtnext_rules::grant_rewards(&mut prepared, self.package.as_deref(), now, items)
+                .map_err(ShardError::from)?;
         tracing::info!(items = granted.len(), all, "mailGrantItems");
         let items = Self::granted_items_json(&granted)?;
+        self.player = prepared;
         let part = self.take_delta_part();
         let bytes = if all {
             response::receive_all_mail_body(&items, part.as_bytes())
         } else {
             response::receive_mail_body(0, &items, part.as_bytes())
         };
-        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
     }
 
     /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
@@ -21931,7 +22803,6 @@ impl PlayerWorker {
         })
     }
 
-
     /// 模块 #9：/reslock/* 的规则处理（四方向共用一个响应形状：仅 delta）。
     fn reslock_response(
         &mut self,
@@ -21939,17 +22810,12 @@ impl PlayerWorker {
         item_id: &str,
         inst_id: Option<&str>,
         count: i64,
+        now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let moved = dtnext_rules::apply_reslock(
-            &mut self.player,
-            package,
-            kind,
-            item_id,
-            inst_id,
-            count,
-        )
-        .map_err(ShardError::from)?;
+        let moved =
+            dtnext_rules::apply_reslock(&mut self.player, package, kind, item_id, inst_id, count, now)
+                .map_err(ShardError::from)?;
         tracing::info!(op = kind.wire(), item_id, count = moved, "reslock");
         let part = self.take_delta_part();
         let bytes = match kind {
@@ -21981,7 +22847,7 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验勋章"))?;
-        let outcome = dtnext_rules::reward_medal(&mut self.player, package, now, medal_id, group)
+        let outcome = dtnext_rules::medal::reward_medal_v2(&mut self.player, package, now, medal_id, group)
             .map_err(ShardError::from)?;
         tracing::info!(
             medal_id,
@@ -22002,7 +22868,11 @@ impl PlayerWorker {
         };
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::medal_reward_medal_body(&items, &push, part.as_bytes())),
+            bytes: Bytes::from(response::medal_reward_medal_body(
+                &items,
+                &push,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -22013,7 +22883,7 @@ impl PlayerWorker {
         index: Option<&str>,
         data: &serde_json::Value,
     ) -> ShardResult {
-        let changed = dtnext_rules::set_custom_data(&mut self.player, index, data)
+        let changed = dtnext_rules::medal::set_custom_data_v2(&mut self.player, index, data)
             .map_err(ShardError::from)?;
         tracing::info!(changed, "setMedalCustomData");
         let part = self.take_delta_part();
@@ -22043,8 +22913,8 @@ impl PlayerWorker {
     /// 模块 #9：/user/checkIn 的规则处理（签到奖励 + 订阅奖励 + delta）。
     fn check_in_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法结算签到"))?;
-        let outcome = dtnext_rules::check_in(&mut self.player, package, now)
-            .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::check_in(&mut self.player, package, now).map_err(ShardError::from)?;
         tracing::info!(
             sign_in = outcome.sign_in.len(),
             subscription = outcome.subscription.len(),
@@ -22055,6 +22925,13 @@ impl PlayerWorker {
         // 与 WAL 重放同口径，保证重启后计数不漂移。
         if !outcome.sign_in.is_empty() {
             dtnext_rules::record_checkin(&mut self.player);
+            dtnext_rules::medal_progress::settle_event_counter_medals(
+                &mut self.player,
+                package,
+                now,
+                "TotalCheckinCount",
+            )
+            .map_err(ShardError::from)?;
         }
         let sign_in = Self::granted_items_json(&outcome.sign_in)?;
         let subscription = Self::granted_items_json(&outcome.subscription)?;
@@ -22080,7 +22957,11 @@ impl PlayerWorker {
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验团队收集奖励"))?;
         let items = dtnext_rules::team_collection_reward(&mut self.player, package, now, reward_id)
             .map_err(ShardError::from)?;
-        tracing::info!(reward_id, items = items.len(), "receiveTeamCollectionReward");
+        tracing::info!(
+            reward_id,
+            items = items.len(),
+            "receiveTeamCollectionReward"
+        );
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -22094,8 +22975,8 @@ impl PlayerWorker {
 
     /// 模块 #10：/storyreview/markStoryAcceKnown 的规则处理（只回增量）。
     fn story_review_mark_acce_known_response(&mut self) -> ShardResult {
-        let changed = dtnext_rules::mark_story_acce_known(&mut self.player)
-            .map_err(ShardError::from)?;
+        let changed =
+            dtnext_rules::mark_story_acce_known(&mut self.player).map_err(ShardError::from)?;
         tracing::info!(changed, "markStoryAcceKnown");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -22131,8 +23012,9 @@ impl PlayerWorker {
         story_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let unlock_ts = dtnext_rules::unlock_story_by_coin(&mut self.player, package, now, story_id)
-            .map_err(ShardError::from)?;
+        let unlock_ts =
+            dtnext_rules::unlock_story_by_coin(&mut self.player, package, now, story_id)
+                .map_err(ShardError::from)?;
         tracing::info!(story_id, unlock_ts, "unlockStoryByCoin");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -22157,7 +23039,10 @@ impl PlayerWorker {
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_reward_group_body(&items, part.as_bytes())),
+            bytes: Bytes::from(response::storyreview_reward_group_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -22177,21 +23062,20 @@ impl PlayerWorker {
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::storyreview_trail_reward_body(&items, part.as_bytes())),
+            bytes: Bytes::from(response::storyreview_trail_reward_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
 
-    /// 模块 #10：/story/finishStory 的规则处理（items 恒空 + delta）。
-    fn finish_story_response(
-        &mut self,
-        story_id: &str,
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let changed = dtnext_rules::finish_story(&mut self.player, package, story_id)
+    /// 模块 #10：/story/finishStory 的内容包奖励、引导进度与 delta。
+    fn finish_story_response(&mut self, now: i64, story_id: &str, package: Option<&Package>) -> ShardResult {
+        let items = dtnext_rules::finish_story(&mut self.player, package, now, story_id)
             .map_err(ShardError::from)?;
-        tracing::info!(story_id, changed, "finishStory");
-        let items = Self::granted_items_json(&[])?;
+        tracing::info!(story_id, items = items.len(), "finishStory");
+        let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::story_finish_story_body(&items, part.as_bytes())),
@@ -22207,8 +23091,8 @@ impl PlayerWorker {
         mission_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取异格干员任务奖励"))?;
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法领取异格干员任务奖励"))?;
         let outcome = dtnext_rules::get_sp_char_mission_reward(
             &mut self.player,
             package,
@@ -22244,21 +23128,17 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法解锁密录"))?;
-        let medal = dtnext_rules::addon_story_unlock(
-            &mut self.player,
-            package,
-            now,
-            char_id,
-            story_id,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(char_id, story_id, medal = ?medal, "addonStoryUnlock");
-        let push = match medal {
-            Some(medal_id) => serde_json::to_vec(
-                &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": [medal_id] } }]),
+        let medals =
+            dtnext_rules::addon_story_unlock(&mut self.player, package, now, char_id, story_id)
+                .map_err(ShardError::from)?;
+        tracing::info!(char_id, story_id, medals = ?medals, "addonStoryUnlock");
+        let push = if medals.is_empty() {
+            b"[]".to_vec()
+        } else {
+            serde_json::to_vec(
+                &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": medals } }]),
             )
-            .unwrap_or_else(|_| b"[]".to_vec()),
-            None => b"[]".to_vec(),
+            .unwrap_or_else(|_| b"[]".to_vec())
         };
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -22272,7 +23152,11 @@ impl PlayerWorker {
     }
 
     /// 模块 #8：/quest/squadFormation 的规则处理（编队槽位覆盖）。
-    fn squad_formation_response(&mut self, squad_id: i64, slots: &serde_json::Value) -> ShardResult {
+    fn squad_formation_response(
+        &mut self,
+        squad_id: i64,
+        slots: &serde_json::Value,
+    ) -> ShardResult {
         let package = self.package.clone();
         let changed =
             dtnext_rules::squad_formation(&mut self.player, package.as_deref(), squad_id, slots)
@@ -22332,14 +23216,10 @@ impl PlayerWorker {
             "finishStoryStage"
         );
         let rewards = Self::granted_items_json(&outcome.rewards)?;
-        let unlock = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::quest_finish_story_stage_body(
-                outcome.result,
-                b"[]",
                 &rewards,
-                &unlock,
                 part.as_bytes(),
             )),
             gzip: false,
@@ -22354,7 +23234,10 @@ impl PlayerWorker {
         let items = Self::granted_items_json(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::quest_get_mainline_cache_body(&items, part.as_bytes())),
+            bytes: Bytes::from(response::quest_get_mainline_cache_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
@@ -22380,18 +23263,19 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #8：/quest/getMainlineRecordRewards 的规则处理（按节点解锁条件发奖）。
+    /// 模块 #8：/quest/getMainlineRecordRewards，按绑定关卡发奖并保留实际 ItemGet.charGet。
     fn get_mainline_record_rewards_response(
         &mut self,
         now: i64,
         stage_ids: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
-        let items =
+        let outcome =
             dtnext_rules::mainline_record_rewards(&mut self.player, package, now, stage_ids)
                 .map_err(ShardError::from)?;
-        tracing::info!(items = items.len(), "getMainlineRecordRewards");
-        let items = Self::granted_items_json(&items)?;
+        tracing::info!(items = outcome.items.len(), "getMainlineRecordRewards");
+        let items = serde_json::to_vec(&outcome.reward_items)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::quest_get_mainline_record_rewards_body(
@@ -22802,7 +23686,6 @@ impl PlayerWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
-
         let package = self
             .package
             .clone()
@@ -23324,9 +24207,12 @@ impl PlayerWorker {
         assist_char_list: &[serde_json::Value],
     ) -> ShardResult {
         let package = self.package.clone();
-        let outcome =
-            dtnext_rules::set_assist_char_list(&mut self.player, package.as_deref(), assist_char_list)
-                .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::set_assist_char_list(
+            &mut self.player,
+            package.as_deref(),
+            assist_char_list,
+        )
+        .map_err(ShardError::from)?;
         tracing::info!(count = outcome.count, "setAssistCharList");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -23363,15 +24249,21 @@ impl PlayerWorker {
         })
     }
 
-    /// 社交：领取昨日信用并回传 delta 信封（receiveSocialPoint；reward 与参考实现一致留空数组）。
+    /// 社交：领取昨日信用并返回原生 RewardItemModel 列表。
     fn receive_social_point_response(&mut self) -> ShardResult {
         let package = self.package.clone();
         let outcome = dtnext_rules::receive_social_point(&mut self.player, package.as_deref())
             .map_err(ShardError::from)?;
         tracing::info!(point = outcome.point, "receiveSocialPoint");
+        let reward = if outcome.point > 0 {
+            serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":outcome.point}])
+        } else {
+            serde_json::json!([])
+        };
+        let reward = serde_json::to_vec(&reward).map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::receive_social_point_body(b"[]", part.as_bytes())),
+            bytes: Bytes::from(response::receive_social_point_body(&reward, part.as_bytes())),
             gzip: false,
         })
     }
@@ -23384,11 +24276,16 @@ impl PlayerWorker {
     ) -> ShardResult {
         let applied = dtnext_rules::change_secretary(
             &mut self.player,
+            self.package.as_deref(),
             char_inst_id,
             skin_id.unwrap_or_default(),
         )
         .map_err(ShardError::from)?;
-        tracing::info!(applied = applied, char_inst_id = char_inst_id, "changeSecretary");
+        tracing::info!(
+            applied = applied,
+            char_inst_id = char_inst_id,
+            "changeSecretary"
+        );
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::change_secretary_body(part.as_bytes())),
@@ -23405,7 +24302,11 @@ impl PlayerWorker {
     ) -> ShardResult {
         dtnext_rules::change_avatar(&mut self.player, package, avatar_type, avatar_id)
             .map_err(ShardError::from)?;
-        tracing::info!(avatar_type = avatar_type, avatar_id = avatar_id, "changeAvatar");
+        tracing::info!(
+            avatar_type = avatar_type,
+            avatar_id = avatar_id,
+            "changeAvatar"
+        );
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::change_avatar_body(part.as_bytes())),
@@ -23426,8 +24327,8 @@ impl PlayerWorker {
 
     /// 模块 #3：/user/bindNickName 响应（result = evaluateNickName，非 0 不写）。
     fn bind_nick_name_response(&mut self, nick_name: &str) -> ShardResult {
-        let result = dtnext_rules::bind_nick_name(&mut self.player, nick_name)
-            .map_err(ShardError::from)?;
+        let result =
+            dtnext_rules::bind_nick_name(&mut self.player, nick_name).map_err(ShardError::from)?;
         tracing::info!(result = result, nick_name = nick_name, "bindNickName");
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -23445,7 +24346,8 @@ impl PlayerWorker {
         nick_name: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用改名卡"))?;
+        let package =
+            package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用改名卡"))?;
         let outcome = dtnext_rules::use_rename_card(
             package,
             &mut self.player,
@@ -23458,15 +24360,18 @@ impl PlayerWorker {
         tracing::info!(item_id = item_id, nick_name = nick_name, "useRenameCard");
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::use_rename_card_body(outcome.result, part.as_bytes())),
+            bytes: Bytes::from(response::use_rename_card_body(
+                outcome.result,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
 
     /// 模块 #3：/user/buyAp 响应（额度耗尽回 result:1 + 空增量）。
     fn buy_ap_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
-        let outcome = dtnext_rules::buy_ap(package, &mut self.player, now)
-            .map_err(ShardError::from)?;
+        let outcome =
+            dtnext_rules::buy_ap(package, &mut self.player, now).map_err(ShardError::from)?;
         let result = if outcome.allowed { 0 } else { 1 };
         tracing::info!(allowed = outcome.allowed, ap = outcome.ap, "buyAp");
         let part = self.take_delta_part();
@@ -23522,9 +24427,10 @@ impl PlayerWorker {
         let outcome = dtnext_rules::use_items(package, &mut self.player, now, &commands)
             .map_err(ShardError::from)?;
         tracing::info!(count = outcome.items.len(), "useItems");
-        let granted: Vec<serde_json::Value> = outcome.items.iter().map(|item| item.to_json()).collect();
-        let granted = serde_json::to_vec(&granted)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let granted: Vec<serde_json::Value> =
+            outcome.items.iter().map(|item| item.to_json()).collect();
+        let granted =
+            serde_json::to_vec(&granted).map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::use_items_body(&granted, part.as_bytes())),
@@ -23540,7 +24446,6 @@ impl PlayerWorker {
     /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
     /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
     fn take_delta_part(&mut self) -> String {
-
         match self.player.take_delta_json() {
             Some(json) => delta_part(&json).unwrap_or_else(|| {
                 tracing::warn!("unexpected delta shape; falling back to empty delta");
@@ -23562,7 +24467,6 @@ impl PlayerWorker {
         }
     }
 }
-
 
 /// 副手报告（/building/getAssistReport）的 dnExt 日聚合状态。
 ///
@@ -23712,10 +24616,7 @@ fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, order
     let _ = dtnext_rules::ext_set(state, &path, value);
 }
 
-/// 规则调用前统计某批贸易站库存订单数（deliveryBatchOrder 完成后库存被清空，需先读）。
-
-
-/// 贸易结算 gains 里的龙门币（4001/GOLD）总量。
+/// 三种订单交付入口与 WAL 重放使用同一任务事件投影，每单只计一次。
 fn advance_delivery_missions(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -23734,6 +24635,7 @@ fn advance_delivery_missions(
     Ok(())
 }
 
+/// 贸易结算 gains 里的龙门币（4001/GOLD）总量。
 fn assist_report_gold(gains: &[dtnext_rules::Bundle]) -> i64 {
     gains
         .iter()
@@ -23913,9 +24815,7 @@ fn tower_slots(value: &serde_json::Value) -> Vec<dtnext_rules::TowerSlot> {
                 .filter_map(|slot| {
                     Some(dtnext_rules::TowerSlot {
                         char_inst_id: slot.get("charInstId")?.as_i64()?,
-                        skill_index: slot
-                            .get("skillIndex")
-                            .and_then(serde_json::Value::as_i64),
+                        skill_index: slot.get("skillIndex").and_then(serde_json::Value::as_i64),
                         current_equip: slot
                             .get("currentEquip")
                             .and_then(serde_json::Value::as_str)
@@ -23925,7 +24825,8 @@ fn tower_slots(value: &serde_json::Value) -> Vec<dtnext_rules::TowerSlot> {
                 .collect()
         })
         .unwrap_or_default()
-}/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
+}
+/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
 fn delta_part(json: &str) -> Option<String> {
     const PREFIX: &str = "{\"playerDataDelta\":{";
     json.strip_prefix(PREFIX)?
@@ -24066,7 +24967,7 @@ fn replay_clue(
     Ok(())
 }
 
-/// 读取危机合约当前模板与赛季的助战计数快照。
+/// 仅真正记录了本场助战事件时结算对应赛季，失败/重复 finish 不触发历史补发。
 fn crisis_assist_count(state: &mut PlayerState, template: &str, season_id: &str) -> i64 {
     let key = format!("{template}|{season_id}");
     state
@@ -24074,7 +24975,6 @@ fn crisis_assist_count(state: &mut PlayerState, template: &str, season_id: &str)
         .unwrap_or(0)
 }
 
-/// 仅在危机业务确实新增助战计数后结算该赛季勋章。
 fn settle_crisis_assist_event(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -24101,20 +25001,13 @@ fn replay_workshop_synthesis(
     items: &dtnext_rules::ItemCatalog,
     char_names: &dtnext_rules::CharNameIndex,
     package: &Package,
+    now: i64,
     formula_id: &str,
     times: i64,
     rng: &mut impl dtnext_rules::WorkshopRng,
 ) -> std::result::Result<(), anyhow::Error> {
     match dtnext_rules::plan_workshop_synthesis(
-        state,
-        formulas,
-        bonus,
-        items,
-        char_names,
-        package,
-        formula_id,
-        times,
-        rng,
+        state, formulas, bonus, items, char_names, package, formula_id, times, rng,
     )? {
         Some(plan) => {
             dtnext_rules::apply_workshop_synthesis(state, &plan)?;
@@ -24130,6 +25023,14 @@ fn replay_workshop_synthesis(
             }
             if !plan.bonus.is_empty() {
                 let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
+            }
+            if plan.applied > 0 {
+                dtnext_rules::medal_progress::settle_event_counter_medals(
+                    state,
+                    package,
+                    now,
+                    "BuildingWorkshopSynthesisGroupByID",
+                )?;
             }
         }
         None => {}

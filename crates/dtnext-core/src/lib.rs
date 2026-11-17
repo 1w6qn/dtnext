@@ -8,5 +8,5 @@ pub mod error;
 pub mod respond;
 
 pub use clock::Clock;
-pub use config::Config;
+pub use config::{Config, ManageConfig};
 pub use error::{Error, Result};

@@ -70,7 +70,10 @@ impl SocialStore {
         self.store
             .aux_set_durable(SOCIAL_ROW, &bytes)
             .map_err(|err| std::io::Error::other(err.to_string()))?;
-        let mut guard = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = state;
         tracing::info!(path = %legacy.display(), "legacy social state imported");
         Ok(true)
@@ -78,18 +81,25 @@ impl SocialStore {
 
     /// 只读访问（不要在闭包里 await）。
     pub fn read<R>(&self, f: impl FnOnce(&SocialState) -> R) -> R {
-        let guard = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         f(&guard)
     }
 
-    /// 读写访问：闭包返回后立刻落库（失败只记日志，内存变更保留）。
-    pub fn update<R>(&self, f: impl FnOnce(&mut SocialState) -> R) -> R {
-        let mut guard = self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let out = f(&mut guard);
-        if let Err(err) = persist(&self.store, &guard) {
-            tracing::warn!(error = %err, "persist social state failed");
-        }
-        out
+    /// 在候选副本上执行变更，立即落库成功后才发布到内存；失败保留原状态。
+    /// 闭包的业务返回值原样放在外层 IO 结果中，调用方仍须检查业务拒绝。
+    pub fn update<R>(&self, f: impl FnOnce(&mut SocialState) -> R) -> std::io::Result<R> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut candidate = guard.clone();
+        let out = f(&mut candidate);
+        persist(&self.store, &candidate)?;
+        *guard = candidate;
+        Ok(out)
     }
 }
 

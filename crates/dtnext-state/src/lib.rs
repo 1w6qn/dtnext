@@ -25,18 +25,42 @@ use serde_json::Value;
 use slots::{encode_key_json, split_top_object, DeltaNode, Obj, SplitData, Val};
 
 /// 分区未修改时的数据来源。
+#[derive(Clone)]
 enum Raw {
     /// 与种子/快照缓冲共享的区间（零拷贝）。
     Shared(Arc<Vec<u8>>, Range<usize>),
     /// 自有字节（导入时规范化出来的分区）。
-    Owned(Vec<u8>),
+    Owned(Arc<Vec<u8>>),
+    /// fork 时冻结的槽树；只在访问该分区时执行原来的编码/解析转换。
+    Snapshot(Arc<Obj>, usize),
 }
 
 impl Raw {
-    fn bytes(&self) -> &[u8] {
+    fn size_hint(&self) -> usize {
         match self {
-            Raw::Shared(buffer, range) => &buffer[range.clone()],
-            Raw::Owned(bytes) => bytes,
+            Raw::Shared(_, range) => range.len(),
+            Raw::Owned(bytes) => bytes.len(),
+            Raw::Snapshot(_, size_hint) => *size_hint,
+        }
+    }
+
+    fn write_into(&self, out: &mut Vec<u8>) {
+        match self {
+            Raw::Shared(buffer, range) => out.extend_from_slice(&buffer[range.clone()]),
+            Raw::Owned(bytes) => out.extend_from_slice(bytes),
+            Raw::Snapshot(tree, _) => tree.encode(out),
+        }
+    }
+
+    fn parse_object(&self) -> Result<Obj> {
+        match self {
+            Raw::Shared(buffer, range) => Obj::parse_object(&buffer[range.clone()]),
+            Raw::Owned(bytes) => Obj::parse_object(bytes),
+            Raw::Snapshot(tree, size_hint) => {
+                let mut bytes = Vec::with_capacity(*size_hint);
+                tree.encode(&mut bytes);
+                Obj::parse_object(&bytes)
+            }
         }
     }
 }
@@ -50,10 +74,12 @@ struct Partition {
     key: String,
     /// 带引号、已转义的 JSON 键（避免每次拼接重新转义）。
     key_json: Vec<u8>,
-    /// 未修改时的紧凑 JSON 字节；解析成槽树后丢弃。
+    /// 未修改时的 JSON 字节或不可变快照；解析成槽树后丢弃。
     raw: Option<Raw>,
     /// 类型化槽树（被修改或深读取过）。
-    tree: Option<Obj>,
+    tree: Option<Arc<Obj>>,
+    /// 最近一次原始表示的长度，仅用于编码缓冲区预分配。
+    size_hint: usize,
     dirty: bool,
     /// 整个分区都变了（无法按路径投影），delta 里下发完整分区。
     whole: bool,
@@ -68,6 +94,7 @@ impl Partition {
         Self {
             key_json: encode_key_json(&key),
             key,
+            size_hint: raw.as_ref().map_or(2, Raw::size_hint),
             raw,
             tree: None,
             dirty: false,
@@ -82,30 +109,36 @@ impl Partition {
         if let Some(tree) = &self.tree {
             tree.encode(out);
         } else if let Some(raw) = &self.raw {
-            out.extend_from_slice(raw.bytes());
+            raw.write_into(out);
         } else {
             out.extend_from_slice(b"{}");
         }
     }
 
     fn encoded(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.size_hint);
         self.write_into(&mut out);
         out
     }
 
     /// 取槽树（首次访问时从原始字节解析，解析成功后 raw 失效）。
-    fn tree_mut(&mut self) -> Result<&mut Obj> {
+    fn tree_ref(&mut self) -> Result<&Obj> {
         if self.tree.is_none() {
             let tree = match self.raw.as_ref() {
-                Some(raw) => Obj::parse_object(raw.bytes())?,
+                Some(raw) => raw.parse_object()?,
                 None => Obj::empty(),
             };
             // 解析失败仍须保留原字节：加载期修复需要原值，读取失败不能变成清空分区。
             self.raw = None;
-            self.tree = Some(tree);
+            self.tree = Some(Arc::new(tree));
         }
-        Ok(self.tree.as_mut().expect("tree is present"))
+        Ok(self.tree.as_deref().expect("tree is present"))
+    }
+
+    /// 快照共享期间只在写入所属分区时复制槽树。
+    fn tree_mut(&mut self) -> Result<&mut Obj> {
+        self.tree_ref()?;
+        Ok(Arc::make_mut(self.tree.as_mut().expect("tree is present")))
     }
 }
 
@@ -123,10 +156,10 @@ pub struct PlayerState {
 impl PlayerState {
     /// 从旧存档 JSON（user 全量对象）导入；先经 serde 规范化再拆分区。
     pub fn from_save_json(bytes: &[u8]) -> Result<Self> {
-        let value: Value = serde_json::from_slice(bytes)
-            .map_err(|err| anyhow!("parse save json: {err}"))?;
-        let compact = serde_json::to_vec(&value)
-            .map_err(|err| anyhow!("normalize save json: {err}"))?;
+        let value: Value =
+            serde_json::from_slice(bytes).map_err(|err| anyhow!("parse save json: {err}"))?;
+        let compact =
+            serde_json::to_vec(&value).map_err(|err| anyhow!("normalize save json: {err}"))?;
         Self::from_save_shared(Arc::new(compact))
     }
 
@@ -142,7 +175,7 @@ impl PlayerState {
         for part in split {
             let raw = match part.data {
                 SplitData::Slice(range) => Raw::Shared(Arc::clone(&bytes), range),
-                SplitData::Owned(data) => Raw::Owned(data),
+                SplitData::Owned(data) => Raw::Owned(Arc::new(data)),
             };
             index.insert(part.key.clone(), parts.len());
             parts.push(Partition::new(part.key, Some(raw)));
@@ -162,7 +195,7 @@ impl PlayerState {
         let mut index = HashMap::with_capacity(parts.len());
         for (key, bytes) in parts {
             index.insert(key.clone(), list.len());
-            list.push(Partition::new(key, Some(Raw::Owned(bytes))));
+            list.push(Partition::new(key, Some(Raw::Owned(Arc::new(bytes)))));
         }
         Ok(Self {
             parts: list,
@@ -192,6 +225,7 @@ impl PlayerState {
 
     /// 准备一次可回滚的业务操作；保留版本、delta 和持久化脏位，写入互不影响。
     /// 调用方必须先完成校验/持久化，再用准备好的状态替换原状态。
+    /// 分区内容共享不可变快照，编码/解析推迟到副本实际访问该分区时。
     pub fn fork(&self) -> Self {
         Self {
             parts: self
@@ -200,8 +234,12 @@ impl PlayerState {
                 .map(|part| Partition {
                     key: part.key.clone(),
                     key_json: part.key_json.clone(),
-                    raw: Some(Raw::Owned(part.encoded())),
+                    raw: match &part.tree {
+                        Some(tree) => Some(Raw::Snapshot(Arc::clone(tree), part.size_hint)),
+                        None => part.raw.clone(),
+                    },
                     tree: None,
+                    size_hint: part.size_hint,
                     dirty: part.dirty,
                     whole: part.whole,
                     paths: part.paths.clone(),
@@ -218,13 +256,13 @@ impl PlayerState {
     /// 全量 user 对象字节（拼接一次，之后复用缓存）。
     pub fn user_bytes(&mut self) -> &[u8] {
         if self.full.is_none() {
-            let mut cap = 2 + self.parts.len() * 8;
-            for part in &self.parts {
-                cap += part.key_json.len() + 1;
-                if let Some(raw) = &part.raw {
-                    cap += raw.bytes().len();
-                }
-            }
+            let cap = 2
+                + self
+                    .parts
+                    .iter()
+                    .filter(|part| part.key != EXT_PARTITION)
+                    .map(|part| part.key_json.len() + 2 + part.size_hint)
+                    .sum::<usize>();
             let mut out = Vec::with_capacity(cap);
             out.push(b'{');
             let mut first = true;
@@ -287,7 +325,7 @@ impl PlayerState {
             }
             let key = part.key.clone();
             let paths = std::mem::take(&mut part.paths);
-            let Ok(tree) = part.tree_mut() else {
+            let Ok(tree) = part.tree_ref() else {
                 continue;
             };
             for segments in &paths {
@@ -317,7 +355,7 @@ impl PlayerState {
                 continue;
             }
             let rest_owned: Vec<String> = rest.iter().map(|seg| (*seg).to_string()).collect();
-            let Ok(tree) = part.tree_mut() else {
+            let Ok(tree) = part.tree_ref() else {
                 continue;
             };
             let Some(bytes) = tree.value_bytes(&rest_owned) else {
@@ -486,7 +524,7 @@ impl PlayerState {
     pub fn get(&mut self, path: &[&str]) -> Option<Value> {
         let (head, rest) = path.split_first()?;
         let idx = *self.index.get(*head)?;
-        let tree = self.parts[idx].tree_mut().ok()?;
+        let tree = self.parts[idx].tree_ref().ok()?;
         if rest.is_empty() {
             return Some(tree.to_value());
         }
@@ -499,7 +537,7 @@ impl PlayerState {
         if rest.is_empty() {
             return None;
         }
-        let tree = self.parts[idx].tree_mut().ok()?;
+        let tree = self.parts[idx].tree_ref().ok()?;
         tree.i64_at(rest)
     }
 
@@ -512,13 +550,13 @@ impl PlayerState {
     pub fn object_keys(&mut self, path: &[&str]) -> Option<Vec<String>> {
         let (head, rest) = path.split_first()?;
         let idx = *self.index.get(*head)?;
-        let tree = self.parts[idx].tree_mut().ok()?;
+        let tree = self.parts[idx].tree_ref().ok()?;
         let obj = if rest.is_empty() {
             tree
         } else {
             let mut cur = tree;
             for seg in rest {
-                cur = match cur.get_mut(seg)? {
+                cur = match cur.get(seg)? {
                     Val::Obj(obj) => obj,
                     _ => return None,
                 };
@@ -564,7 +602,7 @@ impl PlayerState {
             }
             let key = part.key.clone();
             let paths = std::mem::take(&mut part.paths);
-            let tree = part.tree_mut().ok()?;
+            let tree = part.tree_ref().ok()?;
             for segments in &paths {
                 let Some(bytes) = tree.value_bytes(segments) else {
                     continue;
@@ -604,7 +642,7 @@ impl PlayerState {
         if rest.is_empty() {
             return true;
         }
-        let Ok(tree) = self.parts[idx].tree_mut() else {
+        let Ok(tree) = self.parts[idx].tree_ref() else {
             return false;
         };
         tree.contains_at(rest)
@@ -617,7 +655,7 @@ impl PlayerState {
         if rest.is_empty() {
             return None;
         }
-        self.parts[idx].tree_mut().ok()?.array_len_at(rest)
+        self.parts[idx].tree_ref().ok()?.array_len_at(rest)
     }
 
     /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
@@ -629,7 +667,7 @@ impl PlayerState {
         if rest.is_empty() {
             return None;
         }
-        self.parts[idx].tree_mut().ok()?.f64_at(rest)
+        self.parts[idx].tree_ref().ok()?.f64_at(rest)
     }
 
     /// 基建 AP 结算快通道（语义见 dtnext_rules::accrue::accrue_char_ap）。
@@ -786,7 +824,8 @@ impl PlayerState {
                 false
             } else {
                 part.tree = None;
-                part.raw = Some(Raw::Owned(bytes));
+                part.size_hint = bytes.len();
+                part.raw = Some(Raw::Owned(Arc::new(bytes)));
                 true
             }
         } else {
@@ -822,7 +861,7 @@ impl PlayerState {
         let idx = self.parts.len();
         self.index.insert(key.to_string(), idx);
         let mut part = Partition::new(key.to_string(), None);
-        part.tree = Some(Obj::empty());
+        part.tree = Some(Arc::new(Obj::empty()));
         self.parts.push(part);
         self.full = None;
         Ok(idx)

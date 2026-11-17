@@ -65,7 +65,10 @@ pub fn start_story(
     if id.is_empty() {
         return Err(RuleError::bad_request("未知演出剧情：(空)"));
     }
-    if !performance_story_ids(package).iter().any(|known| known == id) {
+    if !performance_story_ids(package)
+        .iter()
+        .any(|known| known == id)
+    {
         return Err(RuleError::bad_request(format!("未知演出剧情：{id}")));
     }
     if state

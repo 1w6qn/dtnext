@@ -25,8 +25,8 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::grant::{grant_rewards, RewardBundle};
 use crate::ext::{ext_get, ext_set};
+use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 /// open_server_table 根类（FlatBuffers 根记录）。
@@ -47,13 +47,6 @@ pub const CHAIN_DAYS: usize = 7;
 pub const CHECKIN_DAYS: usize = 14;
 /// 连签终奖下标。
 pub const CHAIN_FINAL_INDEX: usize = 6;
-
-fn enum_type(package: &Package, ty: i64) -> String {
-    package
-        .enum_name(ITEM_TYPE_ENUM, ty)
-        .unwrap_or("MATERIAL")
-        .to_string()
-}
 
 /// 当前时间对应的 day key（04:00 UTC+8 边界）。
 pub fn day_key(now: i64) -> i64 {
@@ -106,7 +99,7 @@ fn reward_at(
     Some(GrantedItem {
         id,
         count,
-        ty: enum_type(package, item.i64("ItemType").unwrap_or(0)),
+        ty: item_type_name(package, item.i64("ItemType").unwrap_or(0)),
     })
 }
 
@@ -298,13 +291,8 @@ pub fn chain_login_reward(
     if index < 0 {
         return Ok(None);
     }
-    let (mut map, _active, reward) = prepare(
-        state,
-        package,
-        now,
-        CHAIN_LOGIN_CONTAINER,
-        index as usize,
-    );
+    let (mut map, _active, reward) =
+        prepare(state, package, now, CHAIN_LOGIN_CONTAINER, index as usize);
     let Some(reward) = reward else {
         write_partition(state, &map)?;
         return Ok(None);
@@ -356,7 +344,8 @@ pub fn open_server_checkin_reward(
     if index < 0 {
         return Ok(None);
     }
-    let (mut map, _active, reward) = prepare(state, package, now, CHECKIN_CONTAINER, index as usize);
+    let (mut map, _active, reward) =
+        prepare(state, package, now, CHECKIN_CONTAINER, index as usize);
     let Some(reward) = reward else {
         write_partition(state, &map)?;
         return Ok(None);
@@ -369,8 +358,8 @@ pub fn open_server_checkin_reward(
     {
         let check_in = object_mut(&mut map, "checkIn");
         let history = history_mut(check_in, "history");
-        let exhausted = history.len() >= CHECKIN_DAYS
-            && history.iter().all(|slot| slot.as_i64() == Some(0));
+        let exhausted =
+            history.len() >= CHECKIN_DAYS && history.iter().all(|slot| slot.as_i64() == Some(0));
         if exhausted {
             let check_in = object_mut(&mut map, "checkIn");
             check_in.insert("isAvailable".to_string(), Value::Bool(false));

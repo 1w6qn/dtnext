@@ -122,7 +122,10 @@ pub fn buy_labor(
             ..BuyLaborOutcome::default()
         });
     };
-    let current = labor.get("value").and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let current = labor
+        .get("value")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
     let max_value = labor
         .get("maxValue")
         .and_then(serde_json::Value::as_i64)

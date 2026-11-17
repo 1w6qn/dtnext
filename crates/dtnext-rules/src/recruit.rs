@@ -1,9 +1,10 @@
 //! 公开招募（/gacha/normal* 7 端点）+ 可招募数据与标签生成。
 //!
-//! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/gacha/recruit.ts：
+//! 协议对照客户端 PlayerRecruit / RecruitBuildConfigStateBean，数值读取官方内容包；
+//! D:/develop/DoctorateTs/app/game/modules/gacha/recruit.ts 只提供历史实现线索。
 //! - 槽位状态 recruit.normal.slots[slotId]：1 空闲 / 2 招募中 / 3 已完成（可领取）；
 //! - normalGacha 开招：写 state=2、selectTags、startTs/maxFinishTs/realFinishTs/durationInSec、
-//!   刷新 tags，并消耗 1 张招聘许可 7001（TKT_RECRUIT）；
+//!   刷新 tags，并消耗 1 张招聘许可 7001（TKT_RECRUIT）及数据表对应费用；
 //! - boostNormalGacha：仅当 state=2 时把 realFinishTs 置 now、state=3，并消耗 1 张加急许可 7002；
 //! - syncNormalGacha：把已完成（realFinishTs<=now）的 state=2 槽位推到 3；
 //! - finishNormalGacha：校验 started / 已完成，生成干员与划词结果，按划词结果校正 selectTags.pick，
@@ -22,7 +23,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
-use crate::item::{check_use_item, use_item, UseItemRequest};
+use crate::item::deduct;
 use crate::RuleError;
 
 /// gacha_table 根类。
@@ -40,6 +41,9 @@ const RECRUIT_LICENSE_ID: &str = "7001";
 const INSTANT_TICKET_ID: &str = "7002";
 /// 单槽刷新标签数。
 const TAG_COUNT: usize = 5;
+/// 客户端 RecruitBuildConfigStateBean.MIN_BUILD_TIME / MAX_TAG_SELECT_NUM。
+const MIN_RECRUIT_SECONDS: i64 = 3_600;
+const MAX_SELECTED_TAGS: usize = 3;
 
 /// 可招募干员的数据（进程内只加载一次）。
 struct RecruitChar {
@@ -185,7 +189,9 @@ fn load(package: &Package) -> RecruitData {
 
     let mut chars = Vec::new();
     let mut by_rarity: Vec<Vec<usize>> = vec![Vec::new(); 6];
-    let mut keys = package.keys(CHARACTER_TABLE, CHARACTERS).unwrap_or_default();
+    let mut keys = package
+        .keys(CHARACTER_TABLE, CHARACTERS)
+        .unwrap_or_default();
     keys.sort();
     for char_id in keys {
         let Some(record) = package.record(CHARACTER_TABLE, CHARACTERS, &char_id) else {
@@ -271,25 +277,17 @@ impl Rng {
         }
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E3779B97F4A7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-        z ^ (z >> 31)
-    }
-
     fn bounded(&mut self, bound: usize) -> usize {
         if bound == 0 {
             return 0;
         }
-        (self.next_u64() % bound as u64) as usize
+        (crate::random::next_u64(&mut self.state) % bound as u64) as usize
     }
 
     /// 按权重抽一个 key（有放回）。
     fn weighted(&mut self, weights: &[(i64, f64)]) -> i64 {
         let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
-        let mut point = (self.next_u64() as f64 / u64::MAX as f64) * total;
+        let mut point = (crate::random::next_u64(&mut self.state) as f64 / u64::MAX as f64) * total;
         for (key, weight) in weights {
             if point < *weight {
                 return *key;
@@ -371,7 +369,10 @@ fn generate_valid_tags(
     rng: &mut Rng,
     duration: i64,
     tag_list: &[i64],
-) -> (String, Vec<i64>) {
+) -> Result<(String, Vec<i64>), RuleError> {
+    if data.chars.is_empty() {
+        return Err(RuleError::bad_request("内容包缺少可公开招募的干员"));
+    }
     let pick_count = rng.bounded(4);
     let selected = rng.sample(tag_list, pick_count);
     let minutes = ((duration as f64) / 60.0).round() as i64;
@@ -394,19 +395,19 @@ fn generate_valid_tags(
     }
     matched.sort_by(|left, right| right.1.cmp(&left.1));
     let char_index = if matched.is_empty() {
-        let weights = [5.0, 15.0, 77.0, 2.0, 1.0];
-        let low = start.clamp(0, 4) as usize;
-        let high = (end + 1).clamp(0, 4) as usize;
-        let slice: Vec<(i64, f64)> = (low..=high.max(low))
-            .map(|index| (index as i64, weights[index.min(weights.len() - 1)]))
+        let weights = [5.0, 15.0, 77.0, 2.0, 1.0, 1.0];
+        let low = start.clamp(0, 5) as usize;
+        let high = end.clamp(0, 5) as usize;
+        let slice: Vec<(i64, f64)> = (low..=high)
+            .filter(|index| !data.by_rarity[*index].is_empty())
+            .map(|index| (index as i64, weights[index]))
             .collect();
+        if slice.is_empty() {
+            return Err(RuleError::bad_request("内容包缺少该时长可招募的干员"));
+        }
         let rarity = rng.weighted(&slice).clamp(0, 5) as usize;
         let pool = &data.by_rarity[rarity];
-        if pool.is_empty() {
-            0
-        } else {
-            pool[rng.bounded(pool.len())]
-        }
+        pool[rng.bounded(pool.len())]
     } else {
         matched[rng.bounded(matched.len())].0
     };
@@ -416,7 +417,7 @@ fn generate_valid_tags(
         .copied()
         .filter(|tag| !picked.tags.contains(tag))
         .collect();
-    (picked.char_id.clone(), filter)
+    Ok((picked.char_id.clone(), filter))
 }
 
 fn slot_field(slot_id: i64, field: &str) -> (String, String) {
@@ -536,6 +537,22 @@ pub fn sync_normal_gacha(state: &mut PlayerState, now: i64) -> Result<bool, Rule
 pub fn cancel_normal_gacha(
     state: &mut PlayerState,
     package: &Package,
+    now: i64,
+    slot_id: i64,
+    tags: Option<&[i64]>,
+) -> Result<Vec<i64>, RuleError> {
+    check_slot_state(state, slot_id, &[2])?;
+    let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
+    if finish_at != -1 && finish_at <= now {
+        return Err(RuleError::bad_request("招募已经完成，无法取消"));
+    }
+    cancel_normal_gacha_legacy(state, package, slot_id, tags)
+}
+
+/// 旧 WAL op=111：保留历史上任意槽位重置语义，不用于实时请求。
+pub fn cancel_normal_gacha_legacy(
+    state: &mut PlayerState,
+    package: &Package,
     slot_id: i64,
     tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
@@ -571,9 +588,26 @@ fn hire_room_level(state: &mut PlayerState) -> i64 {
 ///
 /// 解锁条件来自内容包 `gamedata_const.normalRecruitLockedString`（4 条，与 4 个招募位一一对应）：
 /// 前两个招募位要求通关 0-2（`dungeon.stages[main_00-02].state >= 2`），第 3 / 第 4 个分别要求
-/// 人力办公室 2 / 3 级。`tags` 为 `Some` 表示 WAL 重放（记录值），此时跳过校验直接套用，
-/// 避免重放时建筑等级/关卡状态与记录时刻不一致导致重放失败。
+/// 人力办公室 2 / 3 级。禁止重置招募中/可领取的槽位；旧 WAL 使用 legacy 入口。
 pub fn buy_recruit_slot(
+    state: &mut PlayerState,
+    package: &Package,
+    slot_id: i64,
+    tags: Option<&[i64]>,
+) -> Result<Vec<i64>, RuleError> {
+    if slot_exists(state, slot_id) {
+        check_slot_state(state, slot_id, &[0, 1])?;
+        // 已购买的空闲槽幂等返回；不重新检查解锁条件，也不生成或套用新标签。
+        if read_slot_i64(state, slot_id, "state") == Some(1) {
+            return Ok(read_slot_tags(state, slot_id));
+        }
+    }
+    check_recruit_slot_unlock(state, slot_id)?;
+    buy_recruit_slot_legacy(state, package, slot_id, tags)
+}
+
+/// 旧 WAL op=112：保留已有槽位直接置为空闲的历史行为。
+pub fn buy_recruit_slot_legacy(
     state: &mut PlayerState,
     package: &Package,
     slot_id: i64,
@@ -601,7 +635,7 @@ pub fn buy_recruit_slot(
 
 /// 校验招募位是否已解锁（内容包规则：0/1 通关 0-2；2/3 办公室 2/3 级）。
 fn check_recruit_slot_unlock(state: &mut PlayerState, slot_id: i64) -> Result<(), RuleError> {
-    if slot_id >= MAX_RECRUIT_SLOTS {
+    if !(0..MAX_RECRUIT_SLOTS).contains(&slot_id) {
         return Err(RuleError::bad_request(format!("招募位已达上限: {slot_id}")));
     }
     if slot_id < 2 {
@@ -610,7 +644,9 @@ fn check_recruit_slot_unlock(state: &mut PlayerState, slot_id: i64) -> Result<()
             .unwrap_or(0)
             >= 2;
         if !cleared {
-            return Err(RuleError::bad_request(format!("通关 0-2 后解锁招募位: {slot_id}")));
+            return Err(RuleError::bad_request(format!(
+                "通关 0-2 后解锁招募位: {slot_id}"
+            )));
         }
         return Ok(());
     }
@@ -623,8 +659,105 @@ fn check_recruit_slot_unlock(state: &mut PlayerState, slot_id: i64) -> Result<()
     }
     Ok(())
 }
+
+fn check_slot_state(
+    state: &mut PlayerState,
+    slot_id: i64,
+    allowed: &[i64],
+) -> Result<(), RuleError> {
+    if !(0..MAX_RECRUIT_SLOTS).contains(&slot_id) || !slot_exists(state, slot_id) {
+        return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
+    }
+    if !read_slot_i64(state, slot_id, "state").is_some_and(|value| allowed.contains(&value)) {
+        return Err(RuleError::bad_request("招募槽位当前状态不允许此操作"));
+    }
+    Ok(())
+}
+
+fn check_recruit_balance(
+    state: &mut PlayerState,
+    field: &str,
+    count: i64,
+    name: &str,
+) -> Result<(), RuleError> {
+    if state.get_i64(&["status", field]).unwrap_or(0) < count {
+        return Err(RuleError::bad_request(format!("物品不足：{name}")));
+    }
+    Ok(())
+}
+
+/// 与客户端 CalcCommonRecruitBuildCost 一样，时间档位价格 + 所选标签数价格。
+/// FBO 会省略值为 0 的标量；本内容包的两个价格表均为 0，不能把缺失字段当作缺配置。
+fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> Result<i64, RuleError> {
+    let pool = package
+        .root_record(GACHA_TABLE, GACHA_CLASS)
+        .and_then(|root| root.table("RecruitPool"))
+        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募配置"))?;
+    let constants = pool
+        .table("RecruitConstants")
+        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募常量"))?;
+    let max_minutes = constants.i64("MaxRecruitTime").unwrap_or(0);
+    if duration < MIN_RECRUIT_SECONDS || duration % 60 != 0 || duration / 60 > max_minutes {
+        return Err(RuleError::bad_request("公开招募时长不在允许范围内"));
+    }
+    let times = pool
+        .list("RecruitTimeTable")
+        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募时间档位"))?;
+    let time_price = (0..times.len())
+        .filter_map(|index| times.table(index))
+        .find(|entry| entry.i64("TimeLength") == Some(duration / 60))
+        .map(|entry| entry.i64("RecruitPrice").unwrap_or(0))
+        .ok_or_else(|| RuleError::bad_request("公开招募时长不在允许档位内"))?;
+    let prices = constants
+        .list("TagPriceList")
+        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募标签价格"))?;
+    let tag_price = (0..prices.len())
+        .filter_map(|index| prices.table(index))
+        .find(|entry| entry.i64("Key").unwrap_or(0) == tag_count as i64)
+        .map(|entry| entry.i64("Value").unwrap_or(0))
+        .ok_or_else(|| RuleError::bad_request("内容包缺少该标签数的招募价格"))?;
+    if time_price < 0 || tag_price < 0 {
+        return Err(RuleError::bad_request("公开招募价格配置无效"));
+    }
+    time_price
+        .checked_add(tag_price)
+        .ok_or_else(|| RuleError::bad_request("公开招募价格溢出"))
+}
+
 /// 开始招募：写槽位状态并消耗 1 张招聘许可，返回刷新出的 tags。
 pub fn normal_gacha(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    slot_id: i64,
+    tag_list: &[i64],
+    duration: i64,
+    tags: Option<&[i64]>,
+) -> Result<Vec<i64>, RuleError> {
+    check_slot_state(state, slot_id, &[1])?;
+    if tag_list.len() > MAX_SELECTED_TAGS
+        || tag_list.iter().copied().collect::<BTreeSet<_>>().len() != tag_list.len()
+    {
+        return Err(RuleError::bad_request("公开招募最多选择三个不重复标签"));
+    }
+    let available = read_slot_tags(state, slot_id);
+    if tag_list.iter().any(|tag| !available.contains(tag)) {
+        return Err(RuleError::bad_request("所选标签不属于当前招募槽位"));
+    }
+    let gold = normal_recruit_price(package, duration, tag_list.len())?;
+    if now < 0 || now.checked_add(duration).is_none() {
+        return Err(RuleError::bad_request("公开招募时间无效"));
+    }
+    check_recruit_balance(state, "recruitLicense", 1, "招聘许可")?;
+    check_recruit_balance(state, "gold", gold, "龙门币")?;
+    if gold > 0 {
+        deduct(state, "GOLD", "龙门币", "4001", None, gold)?;
+    }
+    normal_gacha_legacy(state, package, now, slot_id, tag_list, duration, tags)
+}
+
+/// 旧 WAL op=113：只扣许可，不补扣本轮新增的数据表费用，也不追加实时请求校验。
+pub fn normal_gacha_legacy(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
@@ -645,18 +778,46 @@ pub fn normal_gacha(
     write_slot_i64(state, slot_id, "durationInSec", duration)?;
     write_slot_value(state, slot_id, "selectTags", Value::Array(select))?;
     write_slot_value(state, slot_id, "tags", json!(tags))?;
-    let request = UseItemRequest::new(RECRUIT_LICENSE_ID, None, 1);
-    check_use_item(package, state, &request)?;
-    use_item(package, state, now, &request)?;
+    // 招募许可由专用规则扣减，不属于 /user/useItem 允许直接使用的物品。
+    deduct(
+        state,
+        "TKT_RECRUIT",
+        "招聘许可",
+        RECRUIT_LICENSE_ID,
+        None,
+        1,
+    )?;
     // 任务事件：公开招募开始（NormalGacha / BoostNormalGacha）。
     crate::mission::on_recruit_start(state, package)?;
     Ok(tags)
 }
 
-/// 加急完成招募：仅 state=2 的槽位生效，消耗 1 张加急许可。
+/// 加急完成招募：尚未到期时消耗 1 张加急许可，到期或已加急则不重复消费。
 pub fn boost_normal_gacha(
     state: &mut PlayerState,
     package: &Package,
+    now: i64,
+    slot_id: i64,
+) -> Result<(), RuleError> {
+    check_slot_state(state, slot_id, &[2, 3])?;
+    let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
+    if finish_at < 0 || now < 0 {
+        return Err(RuleError::bad_request("招募槽位为空或招募未开始"));
+    }
+    // 不要求客户端先调用 sync；已经自然完成或已加急的招募不能重复扣许可。
+    if finish_at <= now {
+        write_slot_i64(state, slot_id, "state", 3)?;
+        return Ok(());
+    }
+    check_slot_state(state, slot_id, &[2])?;
+    check_recruit_balance(state, "instantFinishTicket", 1, "加急许可")?;
+    boost_normal_gacha_legacy(state, package, now, slot_id)
+}
+
+/// 旧 WAL op=114：保留历史 state=2 时无条件扣一张许可的语义。
+pub fn boost_normal_gacha_legacy(
+    state: &mut PlayerState,
+    _package: &Package,
     now: i64,
     slot_id: i64,
 ) -> Result<(), RuleError> {
@@ -665,9 +826,14 @@ pub fn boost_normal_gacha(
     }
     write_slot_i64(state, slot_id, "realFinishTs", now)?;
     write_slot_i64(state, slot_id, "state", 3)?;
-    let request = UseItemRequest::new(INSTANT_TICKET_ID, None, 1);
-    check_use_item(package, state, &request)?;
-    use_item(package, state, now, &request)?;
+    deduct(
+        state,
+        "TKT_INST_FIN",
+        "加急许可",
+        INSTANT_TICKET_ID,
+        None,
+        1,
+    )?;
     Ok(())
 }
 
@@ -696,6 +862,18 @@ pub fn finish_normal_gacha(
     slot_id: i64,
     recorded: Option<&FinishRecord>,
 ) -> Result<FinishOutcome, RuleError> {
+    check_slot_state(state, slot_id, &[2, 3])?;
+    finish_normal_gacha_legacy(state, package, now, slot_id, recorded)
+}
+
+/// 旧 WAL op=115：记录的干员、划词和新标签照原记录结算，不补充状态限制。
+pub fn finish_normal_gacha_legacy(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    slot_id: i64,
+    recorded: Option<&FinishRecord>,
+) -> Result<FinishOutcome, RuleError> {
     if !slot_exists(state, slot_id) {
         return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
     }
@@ -716,7 +894,8 @@ pub fn finish_normal_gacha(
         Some(record) => record.clone(),
         None => {
             let mut rng = Rng::new();
-            let (char_id, filter_tags) = generate_valid_tags(data(package), &mut rng, duration, &tag_list);
+            let (char_id, filter_tags) =
+                generate_valid_tags(data(package), &mut rng, duration, &tag_list)?;
             let tags = refresh_tags(data(package), &mut rng);
             FinishRecord {
                 char_id,
@@ -738,12 +917,8 @@ pub fn finish_normal_gacha(
     crate::medal_progress::record_recruit(state);
     // 事件侧定向结算：本次招募若正好让某枚 RecruitCount 章达标，就在同一个响应里推送
     // medalFinish（Phase 1，只对有奖励组的章），重放时 fts 已 > 0 自动跳过。
-    let finished_medals = crate::medal_progress::settle_event_counter_medals(
-        state,
-        package,
-        now,
-        "RecruitCount",
-    )?;
+    let finished_medals =
+        crate::medal_progress::settle_event_counter_medals(state, package, now, "RecruitCount")?;
     Ok(FinishOutcome {
         char_get,
         record,
@@ -768,6 +943,29 @@ pub fn refresh_normal_tags(
     tags: Option<&[i64]>,
     stock: Option<Option<i64>>,
 ) -> Result<RefreshOutcome, RuleError> {
+    check_slot_state(state, slot_id, &[1])?;
+    refresh_normal_tags_impl(state, package, slot_id, tags, stock, false)
+}
+
+/// 旧 WAL op=116：保留历史未限制槽位状态、按数组长度判断进驻的语义。
+pub fn refresh_normal_tags_legacy(
+    state: &mut PlayerState,
+    package: &Package,
+    slot_id: i64,
+    tags: Option<&[i64]>,
+    stock: Option<Option<i64>>,
+) -> Result<RefreshOutcome, RuleError> {
+    refresh_normal_tags_impl(state, package, slot_id, tags, stock, true)
+}
+
+fn refresh_normal_tags_impl(
+    state: &mut PlayerState,
+    package: &Package,
+    slot_id: i64,
+    tags: Option<&[i64]>,
+    stock: Option<Option<i64>>,
+    legacy: bool,
+) -> Result<RefreshOutcome, RuleError> {
     if !slot_exists(state, slot_id) {
         return Ok(RefreshOutcome {
             changed: false,
@@ -787,7 +985,16 @@ pub fn refresh_normal_tags(
         let occupants = state
             .get(&["building", "roomSlots", room.as_str(), "charInstIds"])
             .and_then(|value| value.as_array().cloned())
-            .map(|items| items.len())
+            .map(|items| {
+                if legacy {
+                    items.len()
+                } else {
+                    items
+                        .iter()
+                        .filter(|item| item.as_i64().is_some_and(|id| id > 0))
+                        .count()
+                }
+            })
             .unwrap_or(0);
         if occupants > 0 {
             hire_room = Some(room);

@@ -1,0 +1,1183 @@
+//! 管理面 HTTP：路由、鉴权、信封、错误码与内置控制台。
+//!
+//! 契约（docs/gui-design.md §5/§6）：
+//! - 成功 \`{"ok":true,"requestId":"<16hex>","data":...}\`
+//! - 失败 \`{"ok":false,"requestId":...,"error":{"code":"ADMIN_*","msg":"中文简述"}}\`
+//! - Bearer token = operator（全部端点）；浏览器走 ticket → 会话 Cookie，写端点另需 CSRF。
+//!
+//! 本模块不直接触碰分片状态：所有读都经 \`Backend\`（由 dtnext-bin 注入的控制通道）。
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+use crate::auth;
+use crate::backend::{Backend, BackendError, CaptureEntry, CaptureIngest, CaptureQuery, ShardStat};
+use crate::session::{rand_hex, Role, Session};
+use crate::ManageContext;
+
+/// 一次性 ticket 有效期。
+const TICKET_TTL: Duration = Duration::from_secs(60);
+/// 后端（分片控制通道）单次读超时。
+const BACKEND_TIMEOUT: Duration = Duration::from_secs(2);
+/// 分区内容直接返回的上限，超过走 413。
+const PARTITION_LIMIT: usize = 256 * 1024;
+/// 非 JSON 分区的文本预览长度（字符）。
+const PREVIEW_CHARS: usize = 2_000;
+const DEFAULT_PLAYER_LIMIT: usize = 50;
+const MAX_PLAYER_LIMIT: usize = 200;
+/// 本地过滤需要比返回页更大的样本（多取 4 倍）。
+const LIST_FANOUT: usize = 4;
+/// 会话 Cookie 名。
+const COOKIE_NAME: &str = "dn_admin";
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+                   connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/// 管理面运行态：上下文 + 内存票据表（不落盘）。
+struct State<B: Backend> {
+    ctx: ManageContext<B>,
+    tickets: Mutex<HashMap<String, Instant>>,
+}
+
+/// 启动管理面：绑定地址并 serve 直到 shutdown 触发。
+pub async fn serve<B: Backend + 'static>(
+    addr: String,
+    ctx: ManageContext<B>,
+    shutdown: tokio::sync::oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+    let listener = TcpListener::bind(&addr).await?;
+    tracing::info!(addr = %addr, readonly = ctx.readonly, "admin plane listening");
+    let state = Arc::new(State {
+        ctx,
+        tickets: Mutex::new(HashMap::new()),
+    });
+    // Backend trait 的 async fn 未加 Send 限定（保持骨架签名不变），所以连接任务用
+    // LocalSet::spawn_local 在管理面线程内运行。管理面是低流量控制面，单线程足够。
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async move {
+            tokio::select! {
+                res = accept_loop(listener, state) => res,
+                _ = shutdown => {
+                    tracing::info!("admin plane shutting down");
+                    Ok(())
+                }
+            }
+        })
+        .await
+}
+
+async fn accept_loop<B: Backend + 'static>(
+    listener: TcpListener,
+    state: Arc<State<B>>,
+) -> std::io::Result<()> {
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let io = TokioIo::new(stream);
+        let state = Arc::clone(&state);
+        tokio::task::spawn_local(async move {
+            let service = service_fn(move |req| {
+                let state = Arc::clone(&state);
+                async move { dispatch(req, state).await }
+            });
+            if let Err(err) = hyper::server::conn::http1::Builder::new()
+                .keep_alive(true)
+                .serve_connection(io, service)
+                .await
+            {
+                tracing::debug!(%peer, error = %err, "admin connection closed");
+            }
+        });
+    }
+}
+
+async fn dispatch<B: Backend>(
+    req: Request<Incoming>,
+    state: Arc<State<B>>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let started = Instant::now();
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    // requestId：16 hex，贯穿信封与日志（不含 token）。
+    let rid = rand_hex(8);
+    let resp = match route(req, &state, &rid).await {
+        Ok(resp) => resp,
+        Err(err) => err.into_response(&rid),
+    };
+    // 静态资源允许短缓存，API 一律 no-store（管理面数据不可缓存）。
+    let cache = if path.starts_with("/console/static/") {
+        "public, max-age=60"
+    } else {
+        "no-store"
+    };
+    let resp = with_security(resp, cache);
+    tracing::debug!(
+        method = %method,
+        path = %path,
+        status = resp.status().as_u16(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "admin request"
+    );
+    Ok(resp)
+}
+
+async fn route<B: Backend>(
+    req: Request<Incoming>,
+    state: &State<B>,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    // 带 Origin 的请求必须先过来源校验（跨站写/读一律拒绝）。
+    if !auth::origin_allowed(req.headers(), &state.ctx.cfg.allowed_origins) {
+        return Err(ApiError::forbidden_origin());
+    }
+
+    let (parts, incoming) = req.into_parts();
+    let method = parts.method.clone();
+    let path = parts.uri.path().to_string();
+    let query = parts.uri.query().unwrap_or("").to_string();
+    let headers = parts.headers;
+
+    // 内置控制台：静态资源本身不鉴权（脚本自行处理 401）。
+    if path == "/console" || path.starts_with("/console/") {
+        return console(&state.ctx, &method, &path);
+    }
+
+    let Some(rest) = path.strip_prefix("/admin/v1") else {
+        return Err(ApiError::not_found("接口不存在"));
+    };
+    let segs: Vec<String> = rest
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(pct_decode)
+        .collect();
+    let is_read = method == Method::GET || method == Method::HEAD;
+
+    // 只有可能带体的方法才读取，且先看 content-length 再限量读取。
+    let body = if is_read {
+        Bytes::new()
+    } else {
+        check_declared_len(&headers, state.ctx.cfg.max_body_bytes)?;
+        read_body(incoming, state.ctx.cfg.max_body_bytes).await?
+    };
+
+    match segs.as_slice() {
+        [one] => match one.as_str() {
+            "health" => {
+                only_get(&method)?;
+                health(state, &headers, rid).await
+            }
+            "overview" => {
+                only_get(&method)?;
+                overview(state, &headers, rid).await
+            }
+            "shards" => {
+                only_get(&method)?;
+                shards(state, &headers, rid).await
+            }
+            "players" => {
+                only_get(&method)?;
+                players(state, &headers, &query, rid).await
+            }
+            "metrics" => {
+                only_get(&method)?;
+                metrics(state, &headers, rid).await
+            }
+            "config" => {
+                only_get(&method)?;
+                config(state, &headers, rid).await
+            }
+            "capture" => {
+                only_get(&method)?;
+                capture_list(state, &headers, &query, rid).await
+            }
+            _ => Err(ApiError::not_found("接口不存在")),
+        },
+        [a, b] => match (a.as_str(), b.as_str()) {
+            ("shards", id) => {
+                only_get(&method)?;
+                shard_detail(state, &headers, id, rid).await
+            }
+            ("players", uid) => {
+                only_get(&method)?;
+                player_detail(state, &headers, uid, rid).await
+            }
+            ("session", "ticket") => {
+                only_post(&method)?;
+                session_ticket(state, &headers, &body, rid).await
+            }
+            ("session", "login") => {
+                only_post(&method)?;
+                session_login(state, &body, rid).await
+            }
+            ("session", "logout") => {
+                only_post(&method)?;
+                session_logout(state, &headers, rid).await
+            }
+            ("capture", "clear") => {
+                only_post(&method)?;
+                capture_clear(state, &headers, rid).await
+            }
+            ("capture", "export") => {
+                only_get(&method)?;
+                capture_export(state, &headers, rid).await
+            }
+            ("capture", "ingest") => {
+                only_post(&method)?;
+                capture_ingest(state, &headers, &body, rid).await
+            }
+            ("capture", seq) => {
+                only_get(&method)?;
+                capture_detail(state, &headers, seq, rid).await
+            }
+            _ => Err(ApiError::not_found("接口不存在")),
+        },
+        [a, b, c, d] => match (a.as_str(), b.as_str(), c.as_str()) {
+            ("players", uid, "partitions") => {
+                only_get(&method)?;
+                partition(state, &headers, uid, d, rid).await
+            }
+            _ => Err(ApiError::not_found("接口不存在")),
+        },
+        _ => Err(ApiError::not_found("接口不存在")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 端点
+// ---------------------------------------------------------------------------
+
+async fn health<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    // health_public 时免鉴权（供启动器/探活使用）。
+    if !state.ctx.cfg.health_public && authenticate(state, headers).is_none() {
+        return Err(ApiError::unauthorized());
+    }
+    let shards = timed(state.ctx.backend.shard_count()).await?;
+    Ok(json_ok(
+        rid,
+        json!({
+            "status": "ok",
+            "version": state.ctx.version,
+            "uptimeSec": state.ctx.uptime_secs(),
+            "shards": shards,
+            "readonly": state.ctx.readonly,
+        }),
+    ))
+}
+
+async fn overview<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let stats = shard_stats(state).await?;
+    let players: usize = stats.iter().map(|s| s.players).sum();
+    let degraded = stats.iter().any(|s| !s.store_ok);
+    Ok(json_ok(
+        rid,
+        json!({
+            "version": state.ctx.version,
+            "uptimeSec": state.ctx.uptime_secs(),
+            "shardCount": stats.len(),
+            "players": players,
+            "storeDegraded": degraded,
+            "readonly": state.ctx.readonly,
+            "sessions": state.ctx.sessions.len(),
+            "shards": stats.iter().map(shard_json).collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+async fn shards<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let stats = shard_stats(state).await?;
+    Ok(json_ok(
+        rid,
+        json!({ "shards": stats.iter().map(shard_json).collect::<Vec<_>>() }),
+    ))
+}
+
+async fn shard_detail<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    id: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let Ok(id) = id.parse::<usize>() else {
+        return Err(ApiError::invalid_param("分片 id 必须是数字"));
+    };
+    let stats = shard_stats(state).await?;
+    let Some(stat) = stats.iter().find(|s| s.id == id) else {
+        return Err(ApiError::not_found("分片不存在"));
+    };
+    Ok(json_ok(rid, shard_json(stat)))
+}
+
+async fn players<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    query: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let limit = player_limit(query)?;
+    let q = query_param(query, "q").unwrap_or_default();
+    // 后端只给有界样本；本地再做前缀过滤（精确 uid 也是前缀）。
+    let source = timed(state.ctx.backend.list_players(limit * LIST_FANOUT)).await?;
+    let source_capped = source.len() >= limit * LIST_FANOUT;
+    let mut matched: Vec<_> = if q.is_empty() {
+        source
+    } else {
+        source
+            .into_iter()
+            .filter(|p| p.uid.starts_with(&q))
+            .collect()
+    };
+    let total = matched.len();
+    let truncated = source_capped || total > limit;
+    matched.truncate(limit);
+    let items: Vec<Value> = matched
+        .into_iter()
+        .map(|p| json!({ "uid": p.uid, "shard": p.shard }))
+        .collect();
+    Ok(json_ok(
+        rid,
+        json!({ "items": items, "truncated": truncated, "total": total }),
+    ))
+}
+
+async fn player_detail<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    uid: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let meta = backend_call(state.ctx.backend.player_meta(uid)).await?;
+    let Some(meta) = meta else {
+        return Err(ApiError::not_found("玩家不存在"));
+    };
+    Ok(json_ok(
+        rid,
+        json!({
+            "uid": meta.uid,
+            "shard": meta.shard,
+            "version": meta.version,
+            "partitions": meta.partitions,
+        }),
+    ))
+}
+
+async fn partition<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    uid: &str,
+    key: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let bytes = backend_call(state.ctx.backend.read_partition(uid, key)).await?;
+    let Some(bytes) = bytes else {
+        return Err(ApiError::not_found("分区不存在"));
+    };
+    let raw_len = bytes.len();
+    if raw_len > PARTITION_LIMIT {
+        return Err(ApiError::too_large(
+            "分区内容超过 256 KiB，请用导出工具查看",
+        ));
+    }
+    let data = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(value) => json!({
+            "uid": uid,
+            "key": key,
+            "json": value,
+            "rawLen": raw_len,
+        }),
+        Err(_) => {
+            // 非 JSON：给限长文本预览，避免把存档字节直接塞进页面。
+            let text = String::from_utf8_lossy(&bytes);
+            let preview: String = text.chars().take(PREVIEW_CHARS).collect();
+            json!({
+                "uid": uid,
+                "key": key,
+                "json": null,
+                "textPreview": preview,
+                "rawLen": raw_len,
+            })
+        }
+    };
+    Ok(json_ok(rid, data))
+}
+
+async fn metrics<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let stats = shard_stats(state).await?;
+    let players: usize = stats.iter().map(|s| s.players).sum();
+    // Phase 1 没有请求计数器，这里不伪造指标。
+    Ok(json_ok(
+        rid,
+        json!({
+            "uptimeSec": state.ctx.uptime_secs(),
+            "shardCount": stats.len(),
+            "players": players,
+            "shards": stats.iter().map(shard_json).collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+async fn config<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    // 脱敏：token 与任何路径都不出现。
+    Ok(json_ok(
+        rid,
+        json!({
+            "readonly": state.ctx.readonly,
+            "enableConsole": state.ctx.console,
+            "sessionTtlSec": state.ctx.cfg.session_ttl_sec,
+            "listen": state.ctx.cfg.listen,
+            "healthPublic": state.ctx.cfg.health_public,
+        }),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// 服务端抓包（控制台「抓包」页）
+// ---------------------------------------------------------------------------
+
+const DEFAULT_CAPTURE_LIMIT: usize = 100;
+const MAX_CAPTURE_LIMIT: usize = 200;
+/// 单次外部上报的条数上限（一次 POST 最多写这么多条进环）。
+const MAX_INGEST_ITEMS: usize = 200;
+
+fn capture_query(query: &str) -> Result<CaptureQuery, ApiError> {
+    let limit = match query_param(query, "limit") {
+        Some(raw) if !raw.trim().is_empty() => raw
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| ApiError::invalid_param("limit 必须是正整数"))?
+            .clamp(1, MAX_CAPTURE_LIMIT),
+        _ => DEFAULT_CAPTURE_LIMIT,
+    };
+    let offset = match query_param(query, "offset") {
+        Some(raw) if !raw.trim().is_empty() => raw
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))?,
+        _ => 0,
+    };
+    let method = query_param(query, "method").filter(|value| !value.trim().is_empty());
+    let text = query_param(query, "text").filter(|value| !value.trim().is_empty());
+    let status_class = match query_param(query, "status") {
+        Some(raw) if !raw.trim().is_empty() => {
+            let raw = raw.trim();
+            let digit = raw.strip_suffix("xx").unwrap_or(raw);
+            let class: u16 = digit
+                .parse()
+                .map_err(|_| ApiError::invalid_param("status 必须是 2xx/4xx/5xx 或 2/4/5"))?;
+            if !(1..=5).contains(&class) {
+                return Err(ApiError::invalid_param("status 类别必须在 1..=5"));
+            }
+            Some(class)
+        }
+        _ => None,
+    };
+    let since_seq = match query_param(query, "since") {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            raw.trim()
+                .parse::<u64>()
+                .map_err(|_| ApiError::invalid_param("since 必须是正整数序号"))?,
+        ),
+        _ => None,
+    };
+    Ok(CaptureQuery {
+        limit,
+        offset,
+        method,
+        text,
+        status_class,
+        since_seq,
+        source: query_param(query, "source").filter(|value| !value.trim().is_empty()),
+    })
+}
+
+/// 列表项：不带 body（避免一次拖走整环的正文）。
+fn capture_json(entry: &CaptureEntry) -> Value {
+    json!({
+        "seq": entry.seq,
+        "source": entry.source,
+        "atMs": entry.at_ms,
+        "method": entry.method,
+        "path": entry.path,
+        "query": entry.query,
+        "status": entry.status,
+        "durationMs": entry.duration_ms,
+        "uid": entry.uid,
+        "userAgent": entry.user_agent,
+        "reqBytes": entry.req_bytes,
+        "respBytes": entry.resp_bytes,
+        "reqTruncated": entry.req_truncated,
+        "respTruncated": entry.resp_truncated,
+        "note": entry.note,
+    })
+}
+
+fn capture_detail_json(entry: &CaptureEntry) -> Value {
+    let mut value = capture_json(entry);
+    if let Value::Object(map) = &mut value {
+        map.insert("reqBody".to_string(), json!(entry.req_body));
+        map.insert("respBody".to_string(), json!(entry.resp_body));
+    }
+    value
+}
+
+async fn capture_list<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    query: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let filter = capture_query(query)?;
+    let (items, stats) = timed(state.ctx.backend.capture_list(filter)).await?;
+    Ok(json_ok(
+        rid,
+        json!({
+            "items": items.iter().map(capture_json).collect::<Vec<_>>(),
+            "stats": {
+                "capacity": stats.capacity,
+                "stored": stats.stored,
+                "dropped": stats.dropped,
+                "lastSeq": stats.last_seq,
+            },
+        }),
+    ))
+}
+
+async fn capture_detail<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    seq: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let seq: u64 = seq
+        .parse()
+        .map_err(|_| ApiError::invalid_param("序号必须是正整数"))?;
+    match timed(state.ctx.backend.capture_get(seq)).await? {
+        Some(entry) => Ok(json_ok(rid, json!({ "item": capture_detail_json(&entry) }))),
+        None => Err(ApiError::not_found("该序号已不在抓包环中")),
+    }
+}
+
+async fn capture_export<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    // 导出走同一环：最多 MAX_CAPTURE_LIMIT 条，含未脱敏之外的 body（body 已脱敏）。
+    let query = CaptureQuery {
+        limit: MAX_CAPTURE_LIMIT,
+        ..Default::default()
+    };
+    let (items, stats) = timed(state.ctx.backend.capture_list(query)).await?;
+    Ok(json_ok(
+        rid,
+        json!({
+            "exportedAtMs": now_ms(),
+            "stats": {
+                "capacity": stats.capacity,
+                "stored": stats.stored,
+                "dropped": stats.dropped,
+                "lastSeq": stats.last_seq,
+            },
+            "items": items.iter().map(capture_detail_json).collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+async fn capture_clear<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    // 抓包环是内存调试缓冲，不是游戏状态：只读模式下也允许清空（与 logout 同理）。
+    let caller = require_read(state, headers)?;
+    verify_csrf(&caller, headers)?;
+    let cleared = timed(state.ctx.backend.capture_clear()).await?;
+    Ok(json_ok(rid, json!({ "cleared": cleared })))
+}
+
+/// 外部抓包上报（官方客户端进程内的代理把解密后的 HTTP 投递到这里）。
+///
+/// 与 `capture/clear` 同类：抓包环是内存调试缓冲，只读模式下也允许写入；
+/// Bearer 客户端免 CSRF，浏览器会话仍需 `X-CSRF-Token`。
+async fn capture_ingest<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    body: &Bytes,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let caller = require_read(state, headers)?;
+    verify_csrf(&caller, headers)?;
+    let batch: CaptureIngest = serde_json::from_slice(body)
+        .map_err(|_| ApiError::invalid_param("抓包上报体不是合法 JSON"))?;
+    if batch.items.is_empty() {
+        return Err(ApiError::invalid_param("items 不能为空"));
+    }
+    if batch.items.len() > MAX_INGEST_ITEMS {
+        return Err(ApiError::invalid_param(format!(
+            "单次上报最多 {MAX_INGEST_ITEMS} 条"
+        )));
+    }
+    let accepted = timed(state.ctx.backend.capture_ingest(batch)).await?;
+    Ok(json_ok(rid, json!({ "accepted": accepted })))
+}
+
+// ---------------------------------------------------------------------------
+// 会话（ticket → Cookie）
+// ---------------------------------------------------------------------------
+
+async fn session_ticket<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    body: &Bytes,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let token = auth::bearer(headers).or_else(|| json_field(body, "token"));
+    let Some(token) = token else {
+        return Err(ApiError::invalid_param("缺少 token 字段"));
+    };
+    if !state.ctx.token.verify(&token) {
+        tracing::warn!(
+            fingerprint = %state.ctx.token.fingerprint(),
+            "admin auth failed: ticket token mismatch"
+        );
+        return Err(ApiError::unauthorized());
+    }
+    let ticket = rand_hex(24);
+    {
+        let now = Instant::now();
+        let mut tickets = state.tickets.lock().expect("ticket table poisoned");
+        tickets.retain(|_, created| now.duration_since(*created) <= TICKET_TTL);
+        tickets.insert(ticket.clone(), now);
+    }
+    Ok(json_ok(
+        rid,
+        json!({ "ticket": ticket, "expiresIn": TICKET_TTL.as_secs() }),
+    ))
+}
+
+async fn session_login<B: Backend>(
+    state: &State<B>,
+    body: &Bytes,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let Some(ticket) = json_field(body, "ticket") else {
+        return Err(ApiError::invalid_param("缺少 ticket 字段"));
+    };
+    // 一次性：取出即作废，即使已过期也不回填。
+    let valid = {
+        let now = Instant::now();
+        let mut tickets = state.tickets.lock().expect("ticket table poisoned");
+        match tickets.remove(&ticket) {
+            Some(created) => now.duration_since(created) <= TICKET_TTL,
+            None => false,
+        }
+    };
+    if !valid {
+        tracing::warn!(
+            fingerprint = %state.ctx.token.fingerprint(),
+            "admin login failed: invalid ticket"
+        );
+        return Err(ApiError::unauthorized());
+    }
+    let ttl = session_ttl(&state.ctx.cfg);
+    let (sid, csrf) = state.ctx.sessions.insert(Role::Operator, ttl);
+    let mut resp = json_ok(
+        rid,
+        json!({
+            "csrf": csrf,
+            "role": "operator",
+            "expiresIn": ttl.as_secs(),
+        }),
+    );
+    resp.headers_mut()
+        .append(SET_COOKIE, cookie_header(&sid, ttl.as_secs()));
+    Ok(resp)
+}
+
+async fn session_logout<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    // 登出属于鉴权流程：readonly 模式下依然允许（否则默认只读时控制台无法退出）。
+    let caller = require_read(state, headers)?;
+    verify_csrf(&caller, headers)?;
+    if let Some(sid) = &caller.sid {
+        state.ctx.sessions.remove(sid);
+    }
+    let mut resp = json_ok(rid, json!({ "loggedOut": true }));
+    resp.headers_mut().append(SET_COOKIE, clear_cookie_header());
+    Ok(resp)
+}
+
+// ---------------------------------------------------------------------------
+// 鉴权
+// ---------------------------------------------------------------------------
+
+/// 已认证调用者：Bearer 或会话 Cookie。
+struct Caller {
+    bearer: bool,
+    session: Option<Session>,
+    sid: Option<String>,
+}
+
+fn authenticate<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Option<Caller> {
+    if let Some(token) = auth::bearer(headers) {
+        if state.ctx.token.verify(&token) {
+            return Some(Caller {
+                bearer: true,
+                session: None,
+                sid: None,
+            });
+        }
+        tracing::warn!(
+            fingerprint = %state.ctx.token.fingerprint(),
+            "admin auth failed: bearer token mismatch"
+        );
+    }
+    let sid = auth::cookie(headers, COOKIE_NAME)?;
+    let session = state.ctx.sessions.get(&sid, session_ttl(&state.ctx.cfg))?;
+    Some(Caller {
+        bearer: false,
+        session: Some(session),
+        sid: Some(sid),
+    })
+}
+
+fn require_read<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Result<Caller, ApiError> {
+    authenticate(state, headers).ok_or_else(ApiError::unauthorized)
+}
+
+/// 会话写入必须带 \`X-CSRF-Token\`；Bearer 视为受信客户端（无浏览器 CSRF 面）。
+fn verify_csrf(caller: &Caller, headers: &HeaderMap) -> Result<(), ApiError> {
+    if caller.bearer {
+        return Ok(());
+    }
+    let Some(session) = caller.session.as_ref() else {
+        return Err(ApiError::unauthorized());
+    };
+    let given = headers
+        .get("x-csrf-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if given == session.csrf {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "ADMIN_FORBIDDEN_CSRF",
+            "CSRF 校验失败",
+        ))
+    }
+}
+
+/// 写端点守卫（Phase 2 写命令沿用）：readonly 一律 403（即使 Bearer）；
+/// 否则 Bearer 放行，Cookie 会话需 CSRF。
+#[allow(dead_code)]
+fn require_write<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Result<Caller, ApiError> {
+    if state.ctx.readonly {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "ADMIN_FORBIDDEN_READONLY",
+            "管理面处于只读模式",
+        ));
+    }
+    let caller = require_read(state, headers)?;
+    verify_csrf(&caller, headers)?;
+    Ok(caller)
+}
+
+// ---------------------------------------------------------------------------
+// 后端调用（统一 2s 超时）
+// ---------------------------------------------------------------------------
+
+async fn timed<F, T>(fut: F) -> Result<T, ApiError>
+where
+    F: Future<Output = T>,
+{
+    match tokio::time::timeout(BACKEND_TIMEOUT, fut).await {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            tracing::warn!("admin backend call timed out");
+            Err(ApiError::timeout())
+        }
+    }
+}
+
+async fn backend_call<F, T>(fut: F) -> Result<T, ApiError>
+where
+    F: Future<Output = Result<T, BackendError>>,
+{
+    match tokio::time::timeout(BACKEND_TIMEOUT, fut).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "admin backend error");
+            Err(ApiError::shard_unavailable())
+        }
+        Err(_) => {
+            tracing::warn!("admin backend call timed out");
+            Err(ApiError::timeout())
+        }
+    }
+}
+
+async fn shard_stats<B: Backend>(state: &State<B>) -> Result<Vec<ShardStat>, ApiError> {
+    timed(state.ctx.backend.shard_stats()).await
+}
+
+fn shard_json(stat: &ShardStat) -> Value {
+    json!({
+        "id": stat.id,
+        "players": stat.players,
+        "storeOk": stat.store_ok,
+        "walBytes": stat.wal_bytes,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 控制台静态资源（编译期内嵌）
+// ---------------------------------------------------------------------------
+
+fn console<B: Backend>(
+    ctx: &ManageContext<B>,
+    method: &Method,
+    path: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    if !ctx.console {
+        return Err(ApiError::not_found("控制台未启用"));
+    }
+    only_get(method)?;
+    let (body, content_type): (&'static str, &'static str) = match path {
+        "/console" | "/console/" => (
+            include_str!("../templates/console.html"),
+            "text/html; charset=utf-8",
+        ),
+        "/console/static/console.css" => (
+            include_str!("../static/console.css"),
+            "text/css; charset=utf-8",
+        ),
+        "/console/static/console.js" => (
+            include_str!("../static/console.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        _ => return Err(ApiError::not_found("页面不存在")),
+    };
+    let resp = Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, content_type)
+        .body(Full::new(Bytes::from_static(body.as_bytes())))
+        .expect("static console response");
+    Ok(resp)
+}
+
+// ---------------------------------------------------------------------------
+// 请求体 / 响应辅助
+// ---------------------------------------------------------------------------
+
+fn only_get(method: &Method) -> Result<(), ApiError> {
+    if method == Method::GET || method == Method::HEAD {
+        Ok(())
+    } else {
+        Err(ApiError::method_not_allowed())
+    }
+}
+
+fn only_post(method: &Method) -> Result<(), ApiError> {
+    if method == Method::POST {
+        Ok(())
+    } else {
+        Err(ApiError::method_not_allowed())
+    }
+}
+
+fn check_declared_len(headers: &HeaderMap, max: usize) -> Result<(), ApiError> {
+    if let Some(len) = headers
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        if len > max as u64 {
+            return Err(ApiError::too_large(format!("请求体超过上限 {} 字节", max)));
+        }
+    }
+    Ok(())
+}
+
+/// 限量读取请求体：先按 content-length 拒绝，再按实际字节数兜底（防 chunked 绕过）。
+async fn read_body(mut body: Incoming, max: usize) -> Result<Bytes, ApiError> {
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let frame = match body.frame().await {
+            Some(Ok(frame)) => frame,
+            Some(Err(err)) => {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "ADMIN_INVALID_PARAM",
+                    format!("读取请求体失败: {err}"),
+                ));
+            }
+            None => break,
+        };
+        if let Some(data) = frame.data_ref() {
+            if out.len() + data.len() > max {
+                return Err(ApiError::too_large(format!("请求体超过上限 {} 字节", max)));
+            }
+            out.extend_from_slice(data);
+        }
+    }
+    Ok(Bytes::from(out))
+}
+
+fn json_field(body: &Bytes, name: &str) -> Option<String> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    value
+        .get(name)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+fn json_response(status: StatusCode, body: Value) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Full::new(Bytes::from(body.to_string())))
+        .expect("admin json response")
+}
+
+fn json_ok(rid: &str, data: Value) -> Response<Full<Bytes>> {
+    json_response(
+        StatusCode::OK,
+        json!({ "ok": true, "requestId": rid, "data": data }),
+    )
+}
+
+fn with_security(mut resp: Response<Full<Bytes>>, cache: &'static str) -> Response<Full<Bytes>> {
+    let headers = resp.headers_mut();
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    headers.insert("cache-control", HeaderValue::from_static(cache));
+    headers.insert("content-security-policy", HeaderValue::from_static(CSP));
+    resp
+}
+
+fn session_ttl(cfg: &dtnext_core::ManageConfig) -> Duration {
+    // 下限 60s，避免配置成 0 导致会话立刻过期。
+    Duration::from_secs(cfg.session_ttl_sec.max(60))
+}
+
+fn cookie_header(sid: &str, max_age: u64) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{COOKIE_NAME}={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
+    ))
+    .expect("valid session cookie")
+}
+
+fn clear_cookie_header() -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+    ))
+    .expect("valid clear cookie")
+}
+
+// ---------------------------------------------------------------------------
+// 参数解析
+// ---------------------------------------------------------------------------
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn player_limit(query: &str) -> Result<usize, ApiError> {
+    let Some(raw) = query_param(query, "limit") else {
+        return Ok(DEFAULT_PLAYER_LIMIT);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(DEFAULT_PLAYER_LIMIT);
+    }
+    let value: usize = raw
+        .parse()
+        .map_err(|_| ApiError::invalid_param("limit 必须是正整数"))?;
+    Ok(value.clamp(1, MAX_PLAYER_LIMIT))
+}
+
+fn query_param(query: &str, name: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = match pair.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (pair, ""),
+        };
+        if pct_decode(key) == name {
+            return Some(pct_decode(value));
+        }
+    }
+    None
+}
+
+/// 百分号解码 + \`+\` → 空格；非法转义按字面保留。
+fn pct_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                match (hi, lo) {
+                    (Some(hi), Some(lo)) => {
+                        out.push((hi * 16 + lo) as u8);
+                        i += 3;
+                    }
+                    _ => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+// ---------------------------------------------------------------------------
+// 错误信封
+// ---------------------------------------------------------------------------
+
+struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    msg: String,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, code: &'static str, msg: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            msg: msg.into(),
+        }
+    }
+
+    fn unauthorized() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "ADMIN_UNAUTHORIZED",
+            "缺少或无效的管理凭据",
+        )
+    }
+
+    fn forbidden_origin() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "ADMIN_FORBIDDEN_ORIGIN",
+            "请求来源不在允许列表",
+        )
+    }
+
+    fn not_found(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, "ADMIN_NOT_FOUND", msg)
+    }
+
+    fn invalid_param(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "ADMIN_INVALID_PARAM", msg)
+    }
+
+    fn too_large(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, "ADMIN_TOO_LARGE", msg)
+    }
+
+    fn timeout() -> Self {
+        Self::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "ADMIN_TIMEOUT",
+            "分片读请求超时",
+        )
+    }
+
+    fn shard_unavailable() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ADMIN_SHARD_UNAVAILABLE",
+            "分片不可用",
+        )
+    }
+
+    fn method_not_allowed() -> Self {
+        Self::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "ADMIN_METHOD_NOT_ALLOWED",
+            "方法不允许",
+        )
+    }
+
+    fn into_response(self, rid: &str) -> Response<Full<Bytes>> {
+        json_response(
+            self.status,
+            json!({
+                "ok": false,
+                "requestId": rid,
+                "error": { "code": self.code, "msg": self.msg },
+            }),
+        )
+    }
+}

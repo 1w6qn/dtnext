@@ -3,13 +3,19 @@
 use dtnext_data::Package;
 
 fn main() -> anyhow::Result<()> {
-    let pkg = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793".to_string());
+    let pkg = std::env::args().nth(1).unwrap_or_else(|| {
+        "data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793".to_string()
+    });
     let t0 = std::time::Instant::now();
     let p = Package::open(&pkg)?;
     let (classes, enums) = p.schema_stats();
-    println!("open: {} tables, schema {} classes / {} enums, {:?}", p.table_count(), classes, enums, t0.elapsed());
+    println!(
+        "open: {} tables, schema {} classes / {} enums, {:?}",
+        p.table_count(),
+        classes,
+        enums,
+        t0.elapsed()
+    );
 
     for (id, _want) in [("30011", "源石"), ("30012", "?"), ("2001", "?")] {
         match p.record("item_table", "Items", id) {
@@ -33,7 +39,9 @@ fn main() -> anyhow::Result<()> {
 
     // 礼包：遍历几个常见礼包 id，打印内容物
     for id in ["3001", "3002", "3003", "6001", "7001", "9001"] {
-        let Some(pack) = p.record("item_table", "ItemPackInfos", id) else { continue };
+        let Some(pack) = p.record("item_table", "ItemPackInfos", id) else {
+            continue;
+        };
         let mut items = Vec::new();
         if let Some(list) = pack.list("Content") {
             for i in 0..list.len() {
@@ -52,10 +60,20 @@ fn main() -> anyhow::Result<()> {
     }
 
     if let Some(c) = p.record("character_table", "Characters", "char_002_amiya") {
-        println!("char amiya: name={:?} rarity={:?} appellation={:?}", c.str("Name"), c.str("Rarity"), c.str("Appellation"));
+        println!(
+            "char amiya: name={:?} rarity={:?} appellation={:?}",
+            c.str("Name"),
+            c.str("Rarity"),
+            c.str("Appellation")
+        );
     }
     if let Some(s) = p.record("stage_table", "Stages", "main_01-07") {
-        println!("stage main_01-07: code={:?} name={:?} apCost={:?}", s.str("Code"), s.str("Name"), s.i64("ApCost"));
+        println!(
+            "stage main_01-07: code={:?} name={:?} apCost={:?}",
+            s.str("Code"),
+            s.str("Name"),
+            s.i64("ApCost")
+        );
     }
 
     // 顶层标量（FBO 根表）：基建常数 + 房间相位表
@@ -72,7 +90,11 @@ fn main() -> anyhow::Result<()> {
         );
         if let Some(md) = bd.table("MeetingData") {
             let phases = md.list("Phases");
-            println!("  meeting: basicSpeedBuff={:?} phases={:?}", md.f32("BasicSpeedBuff"), phases.map(|l| l.len()));
+            println!(
+                "  meeting: basicSpeedBuff={:?} phases={:?}",
+                md.f32("BasicSpeedBuff"),
+                phases.map(|l| l.len())
+            );
             if let Some(l) = phases {
                 for i in 0..l.len() {
                     if let Some(ph) = l.table(i) {

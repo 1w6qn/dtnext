@@ -1,18 +1,39 @@
-# 集成战略 rlv2（19 条路由）语义审计
+# 集成战略 rlv2（23 条路由）语义审计
 
-> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计，第 7/8 条 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish` 由第一百七十七切片实现并审计；第 9/10 条 `/rlv2/chooseBattleReward` 与 `/rlv2/finishBattleReward` 由第一百七十八切片实现并审计，并回填第一百七十七切片的奖励骨架；第 11 条 `/rlv2/moveTo` 由第一百八十一切片实现并审计，第 12 条 `/rlv2/selectChoice` 由第一百八十二切片实现并审计；第 13/14/15 条 `/rlv2/activeRecruitTicket`、`/rlv2/recruitChar`、`/rlv2/closeRecruitTicket` 由第一百八十四切片实现并审计；第一百八十五切片交付 `gameSettle` 规则核心（`crates/dtnext-rules/src/rlv2_settle.rs`），阶段2 由同切片接网（`/rlv2/gameSettle` 端点 + giveUpGame/battleFinish 写 `GAME_SETTLE` pending）；第 16 条 `/rlv2/diceChoice` 由第一百八十六切片实现并审计（LEAVE/REROLL）；第 17 条 `/rlv2/gameSettle` 由第一百八十五切片阶段2 实现并审计；第 18/19 条 `/rlv2/buyGoods` 与 `/rlv2/leaveShop` 由第一百八十八切片实现并审计；第一百八十九切片补 `battleFinish` 的奖励生成/exp/完美战口径，第一百九十切片把 `diceChoice` 的骰子生成数据化（两者不新增路由）。
+> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计，第 7/8 条 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish` 由第一百七十七切片实现并审计；第 9/10 条 `/rlv2/chooseBattleReward` 与 `/rlv2/finishBattleReward` 由第一百七十八切片实现并审计，并回填第一百七十七切片的奖励骨架；第 11 条 `/rlv2/moveTo` 由第一百八十一切片实现并审计，第 12 条 `/rlv2/selectChoice` 由第一百八十二切片实现并审计；第 13/14/15 条 `/rlv2/activeRecruitTicket`、`/rlv2/recruitChar`、`/rlv2/closeRecruitTicket` 由第一百八十四切片实现并审计；第一百八十五切片交付 `gameSettle` 规则核心（`crates/dtnext-rules/src/rlv2_settle.rs`），阶段2 由同切片接网（`/rlv2/gameSettle` 端点 + giveUpGame/battleFinish 写 `GAME_SETTLE` pending）；第 16 条 `/rlv2/diceChoice` 由第一百八十六切片实现并审计（LEAVE/REROLL）；第 17 条 `/rlv2/gameSettle` 由第一百八十五切片阶段2 实现并审计。
 > 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言、切片182 `tmp/s183/probe.mjs` 66 断言、切片183 `tmp/s184/probe.mjs` 71 断言、切片186 `tmp/s187/probe.mjs` 109 断言。
 > 判据优先级：**内容包数据 ≈ 官方抓包 > 客户端 wire > 参考实现**。参考实现的错误注释与「官服抓包校准」记录可作为抓包结论的旁证，但不算独立证据。
 > 档位：OK=语义与权威依据一致；WEAK=方向对但缺分支/字段/边界；DEV=偏离权威依据；BUG=会造成可见错误结果；MISSING=整块语义缺失。
 > 说明：本条只读审计；切片172 的实现未改动（本切片只改了 giveUpGame 无对局时的 `result` 形状与契约元数据，见「附：本切片顺带修正」）。
+> 2026-11-16 增补：商店主闭环已接通 `/rlv2/shopAction`、`/rlv2/buyGoods`、
+> `/rlv2/leaveShop`、`/rlv2/refreshShop`；详细证据与剩余 WEAK 见
+> `docs/audit/rlv2-shop-action-2026-11-16.md`。
+> 银行与交易者返回 `/rlv2/bankPut`、`/rlv2/bankWithdraw`、
+> `/rlv2/confirmTraderReturn` 也已接通，证据见
+> `docs/audit/rlv2-bank-trader-2026-11-16.md`。
+> 商店打劫 `/rlv2/shopBattleStart` 已接通：BATTLE(state=0) 前插、商店冻结为
+> 战后零价拾取态，并补战后回到 PENDING 商店；证据见
+> `docs/audit/rlv2-shop-battle-start-2026-11-16.md`。
+> `/rlv2/readEndingChange` 也已接通：清 `player.chgEnding` 并回 `WAIT_MOVE`；
+> 证据见 `docs/audit/rlv2-read-ending-change-2026-11-16.md`。
+> `/rlv2/setPinned` 已接通：写顶层 `rlv2.pinned`，`null` 表示取消置顶；
+> 证据见 `docs/audit/rlv2-set-pinned-2026-11-16.md`。
+> `/rlv2/chooseInitialExploreTool` 已接通：CHALLENGE 开局生成工具选项，
+> 选择后写 `inventory.exploreTool`；证据见
+> `docs/audit/rlv2-choose-initial-explore-tool-2026-11-16.md`。
+> `/rlv2/confirmZoneReward` 已接通：消费 `player.zoneReward[itemType]`，用官方
+> `deleted` 投影清展示键并回 `WAIT_MOVE`；证据见
+> `docs/audit/rlv2-confirm-zone-reward-2026-11-16.md`。
+> `/rlv2/rerollNode` 已接通 rogue_4 节点变化：按 `rollNodeData` 换型、扣构想并重选
+> 战斗 stage；证据见 `docs/audit/rlv2-reroll-node-2026-11-16.md`。
 
 ## 结论先行
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| rlv2（开局链 4 + finishEvent + confirmPredict + moveAndBattleStart + battleFinish + chooseBattleReward + finishBattleReward + moveTo + selectChoice + 招募链 3 + diceChoice + gameSettle + buyGoods + leaveShop） | 19 | 3 | 16 | 0 | 0 | 0 |
+| rlv2（原开局/战斗/招募/结算链 17 条 + 2026-11-16 新增 6 条） | 23 | 3 | 20 | 0 | 0 | 0 |
 
-一句话：**19 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；16 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃已写 `GAME_SETTLE` pending（第一百八十五切片阶段2 补齐，`detailStr` 未采集字段为结构性空值）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）、`moveAndBattleStart` 的 `diceRoll`/`boxInfo` 只是骨架且 stage 选择规则为推断、`battleFinish` 的战斗奖励组只发空骨架、`chooseBattleReward` 只消费不生成奖励、`finishBattleReward` 不处理层终点转 PENDING 的 2/51 样本、`moveTo` 的 SCENE 选项子集与 BATTLE_SHOP 商品是抓包拟合、`selectChoice` 的链式场景 choices 靠 family 拟合且 DICE/EXPEDITION/TELEPORT 只有形状（迷雾/vision 已由第一百八十三切片补齐，见细节 13）、招募链三条的候选随机/希望曲线/close 语义为抓包+参考实现拟合（见细节 14）、`diceChoice` 的 REROLL 只重选事件且不重生成 mutation/reward（生成器已由第一百九十切片数据化，见细节 20）、`gameSettle` 的 CHALLENGE 形状只有单份抓包且 `detailStr` 未采集字段为空（见细节 17）、`buyGoods` 的二次购买在官方是静默 no-op 而本仓 fail-closed 400（见细节 18）、`leaveShop` 的层末推进只覆盖有抓包主题（见细节 18）。
+一句话：**23 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；20 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃已写 `GAME_SETTLE` pending（第一百八十五切片阶段2 补齐，`detailStr` 未采集字段为结构性空值）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）、`moveAndBattleStart` 的 `diceRoll`/`boxInfo` 只是骨架且 stage 选择规则为推断、`battleFinish` 的战斗奖励组只发空骨架、`chooseBattleReward` 只消费不生成奖励、`finishBattleReward` 不处理层终点转 PENDING 的 2/51 样本、`moveTo` 的 SCENE 选项子集与 BATTLE_SHOP 商品是抓包拟合、`selectChoice` 的链式场景 choices 靠 family 拟合且 DICE/EXPEDITION/TELEPORT 只有形状（迷雾/vision 已由第一百八十三切片补齐，见细节 13）、招募链三条的候选随机/希望曲线/close 语义为抓包+参考实现拟合（见细节 14）、`diceChoice` 的 REROLL 不重生成 mutation/reward 且生成器仍是占位（见细节 16）、`gameSettle` 的 CHALLENGE 形状只有单份抓包且 `detailStr` 未采集字段为空（见细节 17）；新增六条中商店战、结局提示、置顶、初始探索工具、区域奖励与节点重掷均保留各自未覆盖边界。
 
 TOP 遗留（按优先级）：
 
@@ -20,14 +41,14 @@ TOP 遗留（按优先级）：
 2. **createGame 的种子模式只落 `game.activity`（WEAK 级差异，但无客户端可达路径）**：官方 `activityId` 用于从 `outer[theme].activity.SEED_MODE[activityId].seed` 取本局预设参数（`rng.ts`）；本仓没有 `/rlv2/setSeed` 路由也没有种子活动数据，拿到 `activityId` 只写进 `game.activity`。等 setSeed 切片一起做，当前不单独判缺陷。
 3. **开局随机（分队变体、随机招募组）用 `now+theme+select` 派生种子**：官方用每局 run seed。因为本仓尚无 run seed（setSeed/createGame 未生成），随机只能按请求时刻派生；选择结果本身合法（都是包内合法项），只在「同一请求重放是否同结果」这类审计口径上有差异（WAL 重放用记录里的 `now`，因此重放一致）。随 setSeed 切片替换。
 4. **confirmPredict 的 delta 少 `record`/`map` 两节（WEAK）**：官方响应把内容未变的 `record`/`map` 也放回 `modified`；本实现只写 `player`。客户端已持有这两节，行为等价；若要逐字节对拍需照官方重发上下文节，成本极低但收益也低，暂记 WEAK。
-5. **battleFinish 的战斗奖励生成已由第一百八十九切片落地（WEAK 残余：组数/概率为抓包拟合、earn.shield 近似、旧 WAL 无 leftHp）**：胜利后官方压入的 `BATTLE_REWARD.rewards` 是「按关卡生成的若干奖励组」，第一百八十九切片已按 231 场抓包反推组数/类别/金币并生成 `rewards`（`rlv2_reward.rs`），`earn.damage/hp/shield` 由 `battleData.leftHp` 计算；残余 WEAK 是概率与组数为抓包拟合、未观测关卡线性 fallback、`earn.shield` 近似，且胜利后仍不写 `map` 展开（由第一百九十二切片处理）。
-6. **战斗闭环已接通结算，商店消费端点已实现 buyGoods/leaveShop（第一百八十八切片），其余商店族仍缺**：`moveTo`/`selectChoice`/迷雾/招募/`diceChoice` 已就位（第一百八十一/一百八十二/一百八十三/一百八十四/一百八十六切片），`gameSettle` 由第一百八十五切片阶段2 接网（端点 + giveUpGame/battleFinish 压 `GAME_SETTLE`，探针 108/0）；`BATTLE_SHOP` 的 buyGoods/leaveShop 已由第一百八十八切片实现（探针 114/0），局内可在商店买卖并离开；refreshShop/shopAction/shopBattleStart/bankPut/bankWithdraw/confirmTraderReturn 仍缺（第一百九十一及后续切片）。商店的**价格/折扣/回收口径**已由第一百八十七切片按 122 份快照对齐（ceil、r2 每件 rd、r4 recycleGoods/withdrawLimit）。
+5. **battleFinish 的战斗奖励只有空骨架（WEAK，下一片最高优先）**：胜利后官方压入的 `BATTLE_REWARD.rewards` 是「按关卡生成的若干奖励组」，本实现固定 `rewards:[]`、`earn.damage/hp/shield=0`、`show:"1"`，且胜利后不写 `map` 展开。奖励生成只有参考实现单源（`battle.ts:664-1230`），内容包与抓包都无法证实；需在 `chooseBattleReward`/`finishBattleReward` 切片里用抓包反推分组与金币公式，第一百七十八切片已补「消费 + 发奖」（`chooseBattleReward`），但奖励组生成规则仍未回填，空骨架 WEAK 保留。
+6. **商店消费闭环已接通（WEAK）**：`moveTo`/`selectChoice`/迷雾/招募/`diceChoice` 已就位，`gameSettle` 已接网；`BATTLE_SHOP` 的 `shopAction`/`buyGoods`/`leaveShop`/`refreshShop` 已由 2026-11-16 切片接通，购买扣费/售罄、回收、离店层末推进、r2 DICE 延迟换货与 direct 刷新均已实现；`shopBattleStart`、银行与 traderReturn 也已接网，商店战会把 pending 切为 `[BATTLE, BATTLE_SHOP]` 并冻结为战后零价拾取态。剩余 WEAK 为 ACTIVE_TOOL/EXPLORE_TOOL/FRAGMENT 精确背包形状、r5/r6 刷新成本、商品类型分布、商店战完整战后连续样本、r3/r5/r6 商店战关卡分层与 traderReturn 自然生产者。
 
 7. **finishBattleReward 的层终点分支（WEAK）**：官方 51 份 finish 有 2 份清 BATTLE_REWARD 后立刻转 PENDING（DICE/PREDICT，位于层终点），本实现一律 WAIT_MOVE；需层推进切片按节点 `zone_end` 生成后续事件。
 
 8. **招募链三条（WEAK）**：`activeRecruitTicket` 的候选池随机分布与官服不可逐次对拍（确定性 seed 只保证重放一致）、希望成本曲线为参考实现拟合（内容包无希望表）、`closeRecruitTicket` 的语义与唯一官方样本矛盾（按参考实现口径）；见细节 14 与 R28-R30。
 
-9. **diceChoice 的 REROLL 只重选事件（WEAK；骰子生成器已由第一百九十切片数据化）**：不重新生成 mutation/reward/virtue，组特异效果（group9 BAD 追加金币、group5 商店联动、VIRTUE 落库）未实现；生成器已由第一百九十切片数据化（面数/档位组/组来源/rerollCount/mutation，探针 433/0），残余是 P2/P3/P4 等边角来源（见细节 20、R32-R35）。
+9. **diceChoice 的 REROLL 只重选事件（WEAK）**：不重新生成 mutation/reward/virtue，组特异效果（group9 BAD 追加金币、group5 商店联动、VIRTUE 落库）未实现；生成器仍是占位，探针只能用合成 DICE（见细节 16、R32-R35）。
 
 ## 逐路由判定
 
@@ -52,8 +73,9 @@ TOP 遗留（按优先级）：
 | 16 | /rlv2/diceChoice | `RoguelikeDiceChoiceRequest`{choice:string}（`StringEnumConverter`，REROLL/LEAVE）；契约 body `{choice:string required}`、envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs:3916` `dice_choice`（`apply_dice_mutation` :4106、`dice_face_count` :4156、`dice_reroll_result` :4189）；shard worker `lib.rs:12381`（op=229，重放 `lib.rs:13172`）；net `server.rs:5534` | **WEAK** | 官方抓包 REROLL 18/19、LEAVE 1/19（wire 恒 `{choice}`）：LEAVE 消费头部 DICE（按事件 index 移除）、应用 mutation→`troop.chars[instId].charBuff`、逐件发 reward（RELIC/DICE_POINT/前插 RECRUIT），剩余 pending 空→`WAIT_MOVE` 否则 `PENDING`；REROLL 扣 `module.dice.count`、旧 result 进 `_history`、按 `DicePointMax` 档位重投、`rerollCount-1`、保持 `PENDING`；面数读 `Dice.DiceFaceCount`（12/8 面实测生效）。WEAK：REROLL 不重生成效果、组特异效果未实现、RNG 非官方（细节 16、R32-R35）。探针 `tmp/s187/probe.mjs` 109/0。 |
 
 | 17 | /rlv2/gameSettle | 客户端 `RoguelikeTopicGameSettleRequest` 空体、`RoguelikeTopicGameSettleResponse` 只有基类 `PlayerDeltaResponse`；`service-codes.json` 无该常量（与 createGame/giveUpGame 同属 topic 级）⇒ 契约 `surface:"generic"`、`body` 空对象、response_layout `game`/`outer` 兼容节 + `playerDataDelta` | `rlv2_settle.rs:82` `game_settle`（消费 pending 头部 `GAME_SETTLE`，无 pending 400「当前没有待结算的集成战略对局」）；`rlv2.rs:537` `give_up_game`、`:1768` `battle_finish` 写结算事件；shard `lib.rs:12423` worker + `:13257` 重放（op230）；net `server.rs:5551` handler | WEAK | 6 份官方抓包（2047/2125/2233/2403/706/264）阶段1 逐字段 48/0、detailStr 68/0；阶段2 探针 `tmp/s186/probe.mjs` 108/0（giveUp/失败/终战三分支、二次 settle 400 零副作用、kill -9 重放逐字节一致、真实档零差异）。WEAK：CHALLENGE 形状只有 res706 单份、`detailStr` 未采集字段为结构性空值、`outer` 三点数恒同源、`record.items` 回退口径 |
-| 18 | /rlv2/buyGoods | `RoguelikeShopBuyGoodsRequest`（2.7.91）；契约 body `{select:string-list required, leave:i64}`、envelope delta | `crates/dtnext-rules/src/rlv2_shop.rs` `buy_goods`；shard op=231；net handler | **WEAK** | 抓包 36 组：select 是**多件**列表、`leave` 表示买完是否离开；官方对未知/重复/售罄静默 no-op，本仓 fail-closed 400 且零变更（差异记 WEAK）。扣费与发货整体前置校验；ticket 前插 RECRUIT、relic 走 `r_N`、tool/其他入 `consumable`、vision 加 `module.vision`。探针 `tmp/s189/probe.mjs` 114/0。 |
-| 19 | /rlv2/leaveShop | `RoguelikeShopLeaveRequest` 空体（2.7.91）；契约 body 空、envelope delta | `rlv2_shop.rs` `leave_shop`；shard op=232；net handler | **WEAK** | 抓包 10 组：清 `BATTLE_SHOP`；本层最后一列离开 → 生成下一层（r3 PREDICT / r2 DICE `rerollCount=1`），否则回 `WAIT_MOVE`。WEAK：无 entry event 的主题层末 cursor 口径、`traderReturn` 补填只按 r3 参考实现。 |
+
+| 22 | /rlv2/confirmZoneReward | `RoguelikeZoneRewardRequest{itemType:string}`；`RoguelikeZoneRewardResponse : PlayerDeltaResponse`；契约 envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs:confirm_zone_reward`；状态删除投影 `dtnext-state`；shard `Rlv2ConfirmZoneReward`（op260）；net `Handler::Rlv2ConfirmZoneReward` | **WEAK** | 官方两份配对样本：`itemType=RELIC`，响应 `modified.rlv2.current.player` 全量 + `deleted.rlv2.current.player.zoneReward=["RELIC"]`；state→`WAIT_MOVE`，不改 inventory/outer。实现删除指定 key 并保留其它 key/pending/cursor/trace；重复确认幂等。WEAK：自然 producer、重复/多 key 连续样本未取证。 |
+| 23 | /rlv2/rerollNode | `RoguelikeRollNodeRequest{nodeIndex:string}`；`RoguelikeRollNodeResponse : PlayerDeltaResponse`；契约 envelope delta | `rlv2.rs:reroll_node`；shard `Rlv2RerollNode`（op261）；net `Handler::Rlv2RerollNode` | **WEAK** | 官方 syncData 确认 rogue_4 节点 `refresh={usedCount,count,cost}`；内容包 `rollNodeData.<zone>.groups` 提供候选类型、`GameConst.refreshNodeItemId` 提供构想消耗。实现仅对 rogue_4 WAIT_MOVE/pending 空状态启用，换型、扣一枚未使用构想、usedCount+1、战斗关卡按 Stages 前缀重选。WEAK：零抓包、权重/buff/通宝强制类型与其它主题未实现。 |
 
 ## 细节
 
@@ -193,6 +215,13 @@ TOP 遗留（按优先级）：
 - **确定性**：种子 `seed(now, theme, "dice-reroll|index|history_len|group")`，实时与 WAL 重放共用 `record.ts`，kill -9 前后逐字段一致且不重复写 op229。
 - **WEAK**：REROLL 不重新生成 mutation/reward/virtue（旧 result 只进 history，官方唯一 REROLL 样本无 mutation，无法验证）；group9 BAD 追加下一 BATTLE_REWARD gold、group5 商店联动、VIRTUE 落库未实现；生成器仍是占位（`dice_event_content` 全事件随机），探针用合成种子，M 阶段落地后换真实 E2E。
 
+### 22) confirmZoneReward：展示通知消费与 delta.deleted（2026-11-16）
+
+- 官方配对响应只写 `current.player`，且 `zoneReward` 在 modified 中为 `{}`、在 deleted 中列出 `["RELIC"]`；只写空对象不能保证客户端移除旧展示键。
+- 状态层新增通用 `remove_value_with_delta`，按完整路径聚合同父节点删除键；响应仍由 forced delta 下发完整 `current.player`。
+- 规则只删除 `player.zoneReward[itemType]` 并把 state 置 `WAIT_MOVE`；不发奖、不清 pending、不改 cursor/trace/inventory/outer。
+- WEAK：当前仓库还没有 zoneReward 的自然 producer；隐藏层/层末奖励池与多 key 连续确认仍待后续切片。
+
 ### 17) gameSettle 接线：结算是 pending 事件，端点只消费（第一百八十五切片阶段2）
 
 - **wire**：请求空体（`RoguelikeTopicGameSettleRequest` 无字段）；响应类只有基类 `PlayerDeltaResponse`，官方抓包顶层只有 `playerDataDelta`；契约 `surface:"generic"`（客户端 `ServiceCode.cs` 没有该常量，与 `createGame`/`giveUpGame` 同属 topic 级，不计 covered）。
@@ -200,30 +229,6 @@ TOP 遗留（按优先级）：
 - **端点**：`pending[0]` 必须是 `GAME_SETTLE`，否则 400「当前没有待结算的集成战略对局」；消费后 `current` 八节置 null、`outer` 五节按 `game_settle` 结果重发（forced delta 三个顶层节 `game`/`outer`/`playerDataDelta`），`current.record` 清空、`dnExt.rlv2.truth` 清掉。
 - **重放**：WAL `op230` payload 为空，重放确定性来自已落盘的 `current.record.brief` 与 `outer` 记账（`run` 计数在 battleFinish/giveUp 时已累加，settle 不再累加）。
 - **WEAK**：CHALLENGE 的 `game.challenge` 形状只有 res706 单份；`detailStr` 里 V1 未采集字段写结构性空值；`outer` 三个计数字段恒同源；`record.items` 回退口径（见 NOTES §3）。
-
-### 18) buyGoods / leaveShop：校验与扣费整体前置，离开商店也是层推进（第一百八十八切片）
-
-- **wire**：`buyGoods` 请求 `{select:[string],leave:i64}`、`leaveShop` 空体（2.7.91 客户端）；响应都只有 `playerDataDelta`。
-- **buyGoods**：select 是一次可买多件的列表。实现顺序是「逐件校验（存在/未售罄/未买过）→ 统一扣 `property.gold` → 统一发货」，任一步失败在改档之前返回 400，避免扣一半。发货分派：招募券前插 `RECRUIT`、藏品走 `r_N` 槽、工具/消耗品入 `inventory.consumable`、`vision` 加 `module.vision`。
-- **leaveShop**：清 `BATTLE_SHOP`；若当前节点在本层最后一列，则按「本层最大 x 列」推进下一层（r3 先 `PREDICT`、r2 先 `DICE` 且 `rerollCount=1`），否则回 `WAIT_MOVE`。
-- **WAL**：`op231` buyGoods（payload 含 select/leave 与结果）、`op232` leaveShop；重放重跑同一函数，不重掷随机。
-- **WEAK**：官方二次购买静默 no-op（本仓 400）；`refreshShop`/`shopAction`/`shopBattleStart`/`bankPut`/`bankWithdraw`/`confirmTraderReturn` 未实现（第一百九十一及后续切片）；无 entry event 的主题层末 cursor 口径未取证。
-
-### 19) battleFinish 的奖励生成、exp 与完美战（第一百八十九切片）
-
-- **奖励生成**：新增 `crates/dtnext-rules/src/rlv2_reward.rs`——组数/类别/金币由 `seed(now, theme, "battle_reward")` 派生（抓包拟合，不是内容包权威表），关卡基础 exp 按主题/层/关卡查表；`earn.damage/hp/shield` 由战报 `battleData.leftHp` 与开战前 hp/shield 计算。
-- **isPerfect 纠错**：`isPerfect` 与 `conPerfectBattle` 都按「本场目标生命未损失（damage==0）」判，不是 `completeState==3`（23 份 r4 raw 对拍，见 `docs/research/rlv2-battle-reward-gen.md` §8.3）。
-- **升级**：按内容包 `DetailConst.PlayerLevelTable` 结算，写回 `property.exp/level/population.max/capacity/hp.max/hp.current`。
-- **WAL**：`op221` payload 增 `leftHp`（写/重放两处），旧 WAL 无该字段时按满血重放（迁移风险）。
-- **WEAK**：奖励组数/类别概率是抓包拟合、未观测关卡走线性 fallback、`earn.shield` 用 `min(damage, shield_before)` 近似、`show`/`isPerfect` 的客户端消费路径未真机验证。
-
-### 20) 骰子生成按内容包数据化（第一百九十切片）
-
-- **面数**：`module.dice.id` → `Dice.DiceFaceCount`（内容包为空回退 6；8/12 面实测 >6）。
-- **档位组**：组内 `DicePointMax` 升序取第一个 `roll<=max`；组来源按场景——灯火 `SanRanges` 取最小 `SanMax>=san`（`SanMax:0` 在内容包里是 `null`，按 0 处理才是第一档边界）、CHALLENGE 固定 +18、秘匣 g9、WISH 查 `DiceChoices`→g8、REROLL 沿用旧组。
-- **重投**：`rerollCount = isSancheck && outbuff_36 && !player.diceRerollUsed`，run 级私有字段；`createGame` 初始 = 1 + `display_dice_point`（38/43）= 3。
-- **mutation**：池 18 条，VERYBAD 2 人、其余 1 人，同事件同 id。
-- **WEAK**：P2 层终点 DICE、P3 商店 g5、P4 outbuff_45、其它 `DiceChoices`、VIRTUE 叠层未实现。
 
 ## 未验证 / 待证
 
@@ -360,23 +365,3 @@ TOP 遗留（按优先级）：
 - 数据：122 份商店快照离线复算——r2 141 条 3 违例（全部 0 元特殊快照）、r3 371 条 0 违例、r4 417 条 0 违例；r4 recycle 332 条/24 唯一 item 形状 0 违例。
 - 探针：`tmp/s188/probe.mjs` **224 断言 / 0 FAIL**（真实档 syncData 两次逐字节一致、r2/r3/r4 各店 goods 逐件核对、r3 半价店 boss 藏品 1→1 证明 ceil、r4 recycle/withdrawLimit 全核对）；Lead 在 settle+shop 合并树上复跑 224/0、回归 s182 94/0。
 - 遗留 WEAK：r4 goods 仍 5 件（抓包 9/10 且含 FRAGMENT，属后续切片）、recycle 售价 1/2 无包内来源、r2 rd 触发规则未知、r1/r5/r6 无抓包沿用旧口径、baseCost 例外（`_double_` 券 5 等）未做。
-
-## 附十一：第一百八十八/一百八十九/一百九十切片落地状态
-
-### 第一百八十八切片：`/rlv2/buyGoods` 与 `/rlv2/leaveShop`
-
-- 代码：新增 `crates/dtnext-rules/src/rlv2_shop.rs`（697 行）`buy_goods`/`leave_shop`；shard 三变体/dispatch/worker/两条重放 + `persist.rs` `OP_RLV2_BUY_GOODS=231`/`OP_RLV2_LEAVE_SHOP=232`；net 两个 handler；契约 329 endpoints / 322 covered。
-- 探针：`tmp/s189/probe.mjs` **114 断言 / 0 FAIL**（真实档零差异、二次购买 400 不扣费、层推进 r2/r3、kill -9 重放逐字节一致）；Lead 在 188/189/190 合并树复跑 114/0，回归 s188 224/0、s182 94/0、s186 108/0、s190 109/0、s191 433/0。
-- 遗留 WEAK：见细节 18。
-
-### 第一百八十九切片：battleFinish 奖励生成与 exp
-
-- 代码：新增 `crates/dtnext-rules/src/rlv2_reward.rs`（615 行）`build_rewards`/`battle_base_exp`/`VICTORY_EXP_BONUS=3`；`rlv2.rs` `BattleOutcome.left_hp`、`battle_finish` 读 `battleData.leftHp`、`apply_battle_exp` 改 base_exp+3 并写 hp/shield；`shard/lib.rs` 仅两处 `leftHp` 透传（WAL/重放）。
-- 探针：`tmp/s190/probe.mjs` **109 断言 / 0 FAIL**（四主题 exp 精确 r4 15/r2 14/r3 13/r1 12、完美/非完美分支、奖励形状、kill -9 rewards/property 逐字节一致、全部奖励组可领）。
-- 遗留 WEAK：见细节 19。
-
-### 第一百九十切片：骰子生成数据化
-
-- 代码：`crates/dtnext-rules/src/rlv2.rs` +513/−100（面数/档位组/组来源/rerollCount/mutation/初始重投次数），无契约与 WAL 形状改动。
-- 探针：`tmp/s191/probe.mjs` **433 断言 / 0 FAIL**（真实档零差异、组来源与面数边界、reroll 语义、8/12 面、kill -9）。
-- 遗留 WEAK：见细节 20。

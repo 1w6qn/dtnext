@@ -2,9 +2,10 @@
 //!
 //! 关系数据是跨玩家的，不能放进单个玩家存档，因此单独持有：
 //! reactor 侧 SocialStore 负责加载/落盘，本模块只做内存状态与规则校验。
-//! 语义对齐参考实现（DoctorateTs social-service / friend-repo）：
-//! - 好友关系双向登记，但删除/接受由调用方决定写哪两个方向；
+//! 客户端契约与内容包约束：
+//! - 接受申请与删除好友均由本状态机双向维护；
 //! - 好友申请是「收件箱」语义（to 收到 from 的申请）；
+//! - 处理申请只接受 FriendDealEnum 的 REFUSE=0 / ACCEPT=1；
 //! - 「对同一好友重复申请」有冷却（官方 gamedata_const.requestSameFriendCd = 14400s）；
 //! - 星标好友最多 5 个，非好友 id 静默剔除、重复 id 去重。
 
@@ -87,6 +88,10 @@ pub enum SocialReject {
     FriendLimit,
     /// 今日添加的好友账号数已达上限。
     DailyAddLimit,
+    /// 处理申请的 action 不属于客户端 FriendDealEnum。
+    InvalidAction,
+    /// 收件箱中没有这条待处理申请。
+    RequestNotFound,
 }
 
 impl SocialReject {
@@ -102,6 +107,8 @@ impl SocialReject {
             }
             SocialReject::FriendLimit => "好友数量已达上限".to_string(),
             SocialReject::DailyAddLimit => "今日添加好友数量已达上限".to_string(),
+            SocialReject::InvalidAction => "无效的好友请求处理操作".to_string(),
+            SocialReject::RequestNotFound => "好友请求不存在或已处理".to_string(),
         }
     }
 }
@@ -151,7 +158,10 @@ impl SocialState {
 
     /// 好友 uid 列表（顺序同 friends）。
     pub fn friend_ids(&self, uid: &str) -> Vec<String> {
-        self.friends(uid).into_iter().map(|friend| friend.uid).collect()
+        self.friends(uid)
+            .into_iter()
+            .map(|friend| friend.uid)
+            .collect()
     }
 
     /// 是否已是好友。
@@ -247,9 +257,7 @@ impl SocialState {
                 left_secs: REQUEST_SAME_FRIEND_CD - (now - last),
             });
         }
-        if self.today_added_uids(from, now) >= FRIEND_ADD_UID_LIMIT
-            && last < daily_start(now)
-        {
+        if self.today_added_uids(from, now) >= FRIEND_ADD_UID_LIMIT && last < daily_start(now) {
             return Err(SocialReject::DailyAddLimit);
         }
         let player = self.player_mut(to);
@@ -266,10 +274,11 @@ impl SocialState {
         Ok(())
     }
 
-    /// 处理收到的申请：先删除收件箱里的该条申请；action == 1 时双向成为好友。
+    /// 处理收到的申请：action=0 拒绝，action=1 双向成为好友。
     ///
+    /// 只允许处理收件箱中真实存在的申请；所有校验通过后才修改双方关系与申请。
     /// 任一方好友数量达到 baseMaxFriendNum 时拒绝接受（申请保留，删好友后可再接受）；
-    /// 返回处理后的好友数量（响应里的 friendNum）。
+    /// 返回处理后的好友数量，供调用方内部使用；原生响应字段为 result。
     pub fn process_request(
         &mut self,
         uid: &str,
@@ -277,17 +286,25 @@ impl SocialState {
         action: i64,
         now: i64,
     ) -> Result<usize, SocialReject> {
+        if !matches!(action, 0 | 1) {
+            return Err(SocialReject::InvalidAction);
+        }
+        if uid == friend_uid {
+            return Err(SocialReject::SelfRequest);
+        }
+        if !self.has_request(uid, friend_uid) {
+            return Err(SocialReject::RequestNotFound);
+        }
         if action == 1
-            && uid != friend_uid
-            && !self.has_friend(uid, friend_uid)
-            && (self.friend_count(uid) >= BASE_MAX_FRIENDS
-                || self.friend_count(friend_uid) >= BASE_MAX_FRIENDS)
+            && ((!self.has_friend(uid, friend_uid) && self.friend_count(uid) >= BASE_MAX_FRIENDS)
+                || (!self.has_friend(friend_uid, uid)
+                    && self.friend_count(friend_uid) >= BASE_MAX_FRIENDS))
         {
             return Err(SocialReject::FriendLimit);
         }
         let player = self.player_mut(uid);
         player.requests.retain(|request| request.from != friend_uid);
-        if action == 1 && uid != friend_uid {
+        if action == 1 {
             add_friend_row(player, friend_uid, now);
             let other = self.player_mut(friend_uid);
             add_friend_row(other, uid, now);
@@ -305,7 +322,9 @@ impl SocialState {
             removed |= player.friends.len() != before;
         }
         if let Some(player) = self.players.get_mut(friend_uid) {
+            let before = player.friends.len();
             player.friends.retain(|friend| friend.uid != uid);
+            removed |= player.friends.len() != before;
         }
         removed
     }

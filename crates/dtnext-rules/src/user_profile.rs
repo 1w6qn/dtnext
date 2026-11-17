@@ -1,12 +1,10 @@
 //! /user 个人资料与经济规则（changeSecretary / changeAvatar / changeResume / bindNickName /
 //! useRenameCard / buyAp / exchangeDiamondShard / useItems）。
 //!
-//! 语义对齐参考实现（D:/develop/DoctorateTs/app/game/modules/user/）：
-//! - changeSecretary：charInstId 必须存在于 troop.chars，否则静默 no-op（仍 200，不 500）；
-//!   存在时写 status.secretary = 该干员的 charId、status.secretarySkinId = 请求 skinId；
-//! - changeAvatar：id 必须命中 display_meta_table.playerAvatarData.avatarList[].avatarId，
-//!   否则 400「未知头像」；通过后整体写 status.avatar = {type,id}（type 不校验，与参考实现一致）；
-//! - changeResume：非字符串归一化为空串后写 status.resume（不再有 @ 开头后门）；
+//! PC 契约、内容包与玩家拥有记录共同校验，历史行为仅用于 legacy WAL 重放：
+//! - changeSecretary：实例不存在时 no-op；存在时复用轮换预设的皮肤归属与解锁校验；
+//! - changeAvatar：校验原生类型、内容表分组，非助理头像必须已在 avatar.avatar_icon 中解锁；
+//! - changeResume：请求层保证字符串后写 status.resume；官方内容审查能力不在本地模拟；
 //! - bindNickName：evaluateNickName 的结果码 0 才落库，1/2/3 直接回给客户端；
 //! - useRenameCard：先按昵称规则校验，通过后消耗改名卡（RENAMING_CARD/_2）并写 status.nickName；
 //!   昵称被拒时只回 result 码，卡片与昵称都不动（与 bindNickName 判定同源）；
@@ -15,7 +13,7 @@
 //!   OneDiamondAp 点理智（AP_GAMEPLAY，可超过 maxAp，与参考实现同口径）；
 //! - exchangeDiamondShard：余额不足回业务 result（不写存档），否则扣源石并按
 //!   gamedata_const.DiamondToShdRate 发碎片；
-//! - useItems：批量使用物品（先整体校验再逐项执行，任一非法即整批拒绝，不部分生效）。
+//! - useItems：在同一隔离副本顺序执行，累计校验重复物品和发奖，任一失败整批不提交。
 //!
 //! 本模块只做规则与状态写入，不碰网络/时间；响应增量由分片层编码。
 
@@ -23,8 +21,10 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::item::{check_use_item, grant_ap, use_item, GrantedItem, UseItemRequest};
+use crate::item::{grant_ap, GrantedItem, UseItemRequest};
 use crate::RuleError;
+
+pub mod legacy;
 
 /// 昵称可用（evaluateNickName 的结果码 0）。
 pub const NICKNAME_ACCEPTED: i64 = 0;
@@ -59,7 +59,10 @@ pub fn evaluate_nick_name(nick_name: &str) -> i64 {
     if nick_name.chars().count() > 16 {
         result = 1;
     }
-    if nick_name.chars().any(|ch| NICKNAME_SPECIAL_CHARS.contains(ch)) {
+    if nick_name
+        .chars()
+        .any(|ch| NICKNAME_SPECIAL_CHARS.contains(ch))
+    {
         result = 2;
     }
     let lower = nick_name.to_lowercase();
@@ -72,15 +75,21 @@ pub fn evaluate_nick_name(nick_name: &str) -> i64 {
 /// 更换秘书干员：实例不存在时静默 no-op（返回 false）。
 pub fn change_secretary(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_inst_id: i64,
     skin_id: &str,
 ) -> Result<bool, RuleError> {
     let key = char_inst_id.to_string();
-    let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+    let Some(_) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
         return Ok(false);
     };
+    let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验秘书皮肤"))?;
+    let char_id = crate::char_rotation::secretary_profile(state, package, char_inst_id, skin_id)?;
     state.set_value(&["status", "secretary"], Value::String(char_id))?;
-    state.set_value(&["status", "secretarySkinId"], Value::String(skin_id.to_string()))?;
+    state.set_value(
+        &["status", "secretarySkinId"],
+        Value::String(skin_id.to_string()),
+    )?;
     Ok(true)
 }
 
@@ -92,8 +101,17 @@ pub fn change_avatar(
     avatar_id: &str,
 ) -> Result<(), RuleError> {
     let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验头像"))?;
-    if !avatar_known(package, avatar_id) {
+    if !matches!(avatar_type, "NONE" | "ASSISTANT" | "ICON" | "DEFAULT") {
+        return Err(RuleError::bad_request("未知头像类型"));
+    }
+    let Some(assistant) = avatar_assistant(package, avatar_id) else {
         return Err(RuleError::bad_request(format!("未知头像: {avatar_id}")));
+    };
+    if (avatar_type == "ASSISTANT") != assistant {
+        return Err(RuleError::bad_request("头像类型与头像不匹配"));
+    }
+    if !assistant && state.get(&["avatar", "avatar_icon", avatar_id]).is_none() {
+        return Err(RuleError::bad_request("头像尚未解锁"));
     }
     state.set_value(
         &["status", "avatar"],
@@ -104,23 +122,27 @@ pub fn change_avatar(
 
 /// 头像 id 是否在 display_meta_table.playerAvatarData.avatarList 里。
 pub fn avatar_known(package: &Package, avatar_id: &str) -> bool {
-    let Some(root) = package.root_record("display_meta_table", "clz_Torappu_DisplayMetaData") else {
-        return false;
+    avatar_assistant(package, avatar_id).is_some()
+}
+
+fn avatar_assistant(package: &Package, avatar_id: &str) -> Option<bool> {
+    let Some(root) = package.root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+    else {
+        return None;
     };
     let Some(data) = root.table("PlayerAvatarData") else {
-        return false;
+        return None;
     };
     let Some(list) = data.list("AvatarList") else {
-        return false;
+        return None;
     };
-    (0..list.len()).any(|index| {
-        list.table(index)
-            .and_then(|record| record.str("AvatarId"))
-            .is_some_and(|id| id == avatar_id)
+    (0..list.len()).find_map(|index| {
+        let record = list.table(index)?;
+        (record.str("AvatarId") == Some(avatar_id)).then(|| record.i64("AvatarType") == Some(1))
     })
 }
 
-/// 更换简介（非字符串由调用方归一化为空串）。
+/// 更换简介（请求层已校验字符串；本地不声称执行官方内容审核）。
 pub fn change_resume(state: &mut PlayerState, resume: &str) -> Result<(), RuleError> {
     state.set_value(&["status", "resume"], Value::String(resume.to_string()))?;
     Ok(())
@@ -130,7 +152,10 @@ pub fn change_resume(state: &mut PlayerState, resume: &str) -> Result<(), RuleEr
 pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, RuleError> {
     let result = evaluate_nick_name(nick_name);
     if result == NICKNAME_ACCEPTED {
-        state.set_value(&["status", "nickName"], Value::String(nick_name.to_string()))?;
+        state.set_value(
+            &["status", "nickName"],
+            Value::String(nick_name.to_string()),
+        )?;
     }
     Ok(result)
 }
@@ -156,7 +181,9 @@ pub fn use_rename_card(
     // 只接受改名卡本体（参考实现 RENAME_CARD 白名单）：拿别的物品来改名直接拒绝。
     let (item_type, _) = crate::item::item_meta(package, item_id)?;
     if item_type != "RENAMING_CARD" && item_type != "RENAMING_CARD_2" {
-        return Err(RuleError::bad_request(format!("该物品不是改名卡：{item_id}")));
+        return Err(RuleError::bad_request(format!(
+            "该物品不是改名卡：{item_id}"
+        )));
     }
     let result = evaluate_nick_name(nick_name);
     if result != NICKNAME_ACCEPTED {
@@ -167,8 +194,12 @@ pub fn use_rename_card(
         inst_id: inst_id.map(str::to_string),
         count: 1,
     };
-    use_item(package, state, now, &request)?;
-    state.set_value(&["status", "nickName"], Value::String(nick_name.to_string()))?;
+    crate::item::check_consumable_expiry(state, item_id, request.inst_id.as_deref(), now)?;
+    crate::item::deduct(state, &item_type, item_id, item_id, request.inst_id.as_deref(), 1)?;
+    state.set_value(
+        &["status", "nickName"],
+        Value::String(nick_name.to_string()),
+    )?;
     Ok(RenameOutcome {
         result: NICKNAME_ACCEPTED,
     })
@@ -181,6 +212,17 @@ pub struct BuyApOutcome {
     pub allowed: bool,
     /// 购买后的理智值（未购买时为当前值）。
     pub ap: i64,
+}
+
+/// 旧内容包有每日购买上限；共享刷新锚推进前同步重置，避免购买入口再读到新锚而漏重置。
+pub(crate) fn reset_buy_ap_daily_limit(
+    package: &Package,
+    state: &mut PlayerState,
+) -> Result<bool, RuleError> {
+    if flag(Some(package), "BuyApTimeNoLimitFlag").unwrap_or(true) {
+        return Ok(false);
+    }
+    Ok(state.set_i64(&["status", "buyApRemainTimes"], BUY_AP_DAILY_LIMIT)?)
 }
 
 /// 购买理智：官方语义 = 次数不限（BuyApTimeNoLimitFlag）+ 理智不得溢出上限阈值
@@ -198,7 +240,7 @@ pub fn buy_ap(
     let threshold = constant(package, "ApBuyThreshold")
         .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
         .max(1);
-    let current_ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    let current_ap = crate::item::current_ap(state, now);
     if current_ap.saturating_add(one_diamond_ap) > threshold {
         return Ok(BuyApOutcome {
             allowed: false,
@@ -211,25 +253,26 @@ pub fn buy_ap(
     let mut remain = 0;
     if !unlimited {
         // 跨天惰性重置：参考实现的 dailyRefresh 在每次刷新时把额度置回 10；
-        // 本项目没有全局日刷新钩子，因此在购买时按 lastRefreshTs 的日界判定一次。
+        // 新请求已在分发前重置额度；直接调用/旧日志仍按同一 04:00 游戏日惰性重置。
         let last_refresh = state.get_i64(&["status", "lastRefreshTs"]).unwrap_or(0);
         remain = state
             .get_i64(&["status", "buyApRemainTimes"])
             .unwrap_or(BUY_AP_DAILY_LIMIT);
-        if last_refresh > 0 && now.div_euclid(86_400) != last_refresh.div_euclid(86_400) {
+        if last_refresh > 0
+            && (now + 4 * 3600).div_euclid(86_400) > (last_refresh + 4 * 3600).div_euclid(86_400)
+        {
             remain = BUY_AP_DAILY_LIMIT;
             state.set_i64(&["status", "buyApRemainTimes"], remain)?;
             state.set_i64(&["status", "lastRefreshTs"], now)?;
         }
         if remain <= 0 {
             let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
-            return Ok(BuyApOutcome {
-                allowed: false,
-                ap,
-            });
+            return Ok(BuyApOutcome { allowed: false, ap });
         }
     }
-    let cost = constant(package, "ApBuyCost").unwrap_or(DEFAULT_AP_BUY_COST).max(1);
+    let cost = constant(package, "ApBuyCost")
+        .unwrap_or(DEFAULT_AP_BUY_COST)
+        .max(1);
     let diamond = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
     if diamond < cost {
         return Err(RuleError::bad_request("至纯源石不足"));
@@ -268,7 +311,8 @@ pub fn exchange_diamond_shard(
         .unwrap_or(DEFAULT_DIAMOND_TO_SHD)
         .max(1);
     let shard = state.get_i64(&["status", "diamondShard"]).unwrap_or(0);
-    let added = shard.saturating_add(count.saturating_mul(rate));
+    let added = count.checked_mul(rate).and_then(|amount| shard.checked_add(amount))
+        .ok_or_else(|| RuleError::bad_request("兑换数量超出上限"))?;
     state.set_i64(&["status", "androidDiamond"], diamond - count)?;
     state.set_i64(&["status", "diamondShard"], added)?;
     Ok(DiamondShardOutcome::Ok { shard: added })
@@ -289,13 +333,13 @@ pub fn parse_use_item_commands(items: &Value) -> Option<Vec<UseItemCommand>> {
     for entry in array {
         let item_id = entry.get("itemId")?.as_str()?.to_string();
         let count = entry.get("cnt")?.as_i64()?;
-        if count <= 0 {
+        if count <= 0 || count > i64::from(i32::MAX) {
             return None;
         }
         let inst_id = match entry.get("instId") {
             None | Some(Value::Null) => None,
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(Value::Number(number)) => Some(number.to_string()),
+            Some(Value::String(text)) => Some(text.parse::<i32>().ok()?.to_string()),
+            Some(Value::Number(number)) => Some(i32::try_from(number.as_i64()?).ok()?.to_string()),
             _ => return None,
         };
         out.push(UseItemCommand {
@@ -320,21 +364,18 @@ pub fn use_items(
     now: i64,
     commands: &[UseItemCommand],
 ) -> Result<UseItemsOutcome, RuleError> {
-    let mut requests = Vec::with_capacity(commands.len());
+    let mut prepared = state.fork();
+    let mut outcome = UseItemsOutcome::default();
     for command in commands {
         let request = UseItemRequest {
             item_id: command.item_id.clone(),
             inst_id: command.inst_id.clone(),
             count: command.count,
         };
-        check_use_item(package, state, &request)?;
-        requests.push(request);
-    }
-    let mut outcome = UseItemsOutcome::default();
-    for request in &requests {
-        let used = use_item(package, state, now, request)?;
+        let used = crate::item::apply_use_item(package, &mut prepared, now, &request)?;
         outcome.items.extend(used.items);
     }
+    *state = prepared;
     Ok(outcome)
 }
 
@@ -353,4 +394,3 @@ fn flag(package: Option<&Package>, field: &str) -> Option<bool> {
         .root_record("gamedata_const", "clz_Torappu_GameDataConsts")?
         .bool(field)
 }
-

@@ -26,7 +26,10 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Parser)]
-#[command(name = "type-map-gen", about = "DoctorateNext client type-map extractor")]
+#[command(
+    name = "type-map-gen",
+    about = "DoctorateNext client type-map extractor"
+)]
 struct Args {
     /// Root of the decompiled client tree (e.g. reference/arknights-2.7.71-csharp).
     #[arg(long)]
@@ -200,7 +203,10 @@ fn main() -> Result<()> {
     let scan = scan_tree(&args.reference)?;
     let overrides = load_overrides(&args.overrides)?;
     if overrides.version > 0 {
-        println!("type-map-gen: overrides manifest version {}", overrides.version);
+        println!(
+            "type-map-gen: overrides manifest version {}",
+            overrides.version
+        );
     }
     let rendered = render(&manifest, &scan, &overrides)?;
 
@@ -251,8 +257,7 @@ fn load_overrides(path: &Path) -> Result<OverrideFile> {
             overrides: Vec::new(),
         });
     }
-    let parsed: OverrideFile =
-        serde_json::from_str(&text).context("parse type overrides json")?;
+    let parsed: OverrideFile = serde_json::from_str(&text).context("parse type overrides json")?;
     Ok(parsed)
 }
 
@@ -263,8 +268,8 @@ fn scan_tree(root: &Path) -> Result<Scan> {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .with_context(|| format!("read dir {}", dir.display()))?;
+        let entries =
+            std::fs::read_dir(&dir).with_context(|| format!("read dir {}", dir.display()))?;
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
@@ -288,8 +293,10 @@ fn scan_tree(root: &Path) -> Result<Scan> {
         scan.files += 1;
         scan_file(&source, &relative, is_root_protocol(&relative), &mut scan);
     }
-    scan.binds.sort_by(|a, b| a.path.cmp(&b.path).then(a.response.cmp(&b.response)));
-    scan.binds.dedup_by(|a, b| a.path == b.path && a.response == b.response);
+    scan.binds
+        .sort_by(|a, b| a.path.cmp(&b.path).then(a.response.cmp(&b.response)));
+    scan.binds
+        .dedup_by(|a, b| a.path == b.path && a.response == b.response);
     Ok(scan)
 }
 
@@ -328,10 +335,18 @@ fn scan_file(source: &str, relative: &str, root_protocol: bool, scan: &mut Scan)
         if !root_protocol {
             continue;
         }
-        let Some(class_name) = current.as_ref() else { continue };
-        let Some(field) = parse_field(line) else { continue };
+        let Some(class_name) = current.as_ref() else {
+            continue;
+        };
+        let Some(field) = parse_field(line) else {
+            continue;
+        };
         if let Some(info) = scan.classes.get_mut(class_name) {
-            if !info.fields.iter().any(|existing| existing.name == field.name) {
+            if !info
+                .fields
+                .iter()
+                .any(|existing| existing.name == field.name)
+            {
                 info.fields.push(field);
             }
         }
@@ -386,7 +401,10 @@ fn parse_field(line: &str) -> Option<FieldInfo> {
         return None;
     }
     // 修饰符不是字段：public static int foo; 之类不能在根协议类里当数据字段。
-    if ty.split_whitespace().any(|word| matches!(word, "static" | "const" | "readonly")) {
+    if ty
+        .split_whitespace()
+        .any(|word| matches!(word, "static" | "const" | "readonly"))
+    {
         return None;
     }
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -411,9 +429,13 @@ fn parse_binds(source: &str, relative: &str) -> Vec<Bind> {
         let Some(gt) = rest.find('>') else { continue };
         let class = rest[..gt].trim();
         let tail = rest[gt + 1..].trim_start();
-        let Some(tail) = tail.strip_prefix('(') else { continue };
+        let Some(tail) = tail.strip_prefix('(') else {
+            continue;
+        };
         let tail = tail.trim_start();
-        let Some(tail) = tail.strip_prefix('"') else { continue };
+        let Some(tail) = tail.strip_prefix('"') else {
+            continue;
+        };
         let Some(end) = tail.find('"') else { continue };
         out.push(Bind {
             path: normalize_path(&tail[..end]),
@@ -440,20 +462,34 @@ fn split_words(input: &str) -> Vec<String> {
     for i in 1..chars.len() {
         let prev = chars[i - 1];
         let cur = chars[i];
-        let next_lower = chars.get(i + 1).map(|c| c.is_ascii_lowercase()).unwrap_or(false);
-        let boundary = (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && cur.is_ascii_uppercase()
+        let next_lower = chars
+            .get(i + 1)
+            .map(|c| c.is_ascii_lowercase())
+            .unwrap_or(false);
+        let boundary = (prev.is_ascii_lowercase() || prev.is_ascii_digit())
+            && cur.is_ascii_uppercase()
             || (prev.is_ascii_uppercase() && cur.is_ascii_uppercase() && next_lower)
             || (prev.is_ascii_alphabetic() && cur.is_ascii_digit())
             || (prev.is_ascii_digit() && cur.is_ascii_alphabetic());
         if boundary {
             if start < i {
-                words.push(chars[start..i].iter().collect::<String>().to_ascii_lowercase());
+                words.push(
+                    chars[start..i]
+                        .iter()
+                        .collect::<String>()
+                        .to_ascii_lowercase(),
+                );
             }
             start = i;
         }
     }
     if start < chars.len() {
-        words.push(chars[start..].iter().collect::<String>().to_ascii_lowercase());
+        words.push(
+            chars[start..]
+                .iter()
+                .collect::<String>()
+                .to_ascii_lowercase(),
+        );
     }
     words
 }
@@ -478,16 +514,29 @@ fn token_matches(left: &str, right: &str, allow_prefix: bool) -> bool {
 fn tier_for(candidate: &[String], path: &[String], allow_prefix: bool) -> Option<Tier> {
     let same = |left: &str, right: &str| token_matches(left, right, allow_prefix);
     if candidate.len() == path.len() && candidate.iter().zip(path).all(|(c, p)| same(c, p)) {
-        return Some(if allow_prefix { Tier::PrefixExact } else { Tier::Exact });
+        return Some(if allow_prefix {
+            Tier::PrefixExact
+        } else {
+            Tier::Exact
+        });
     }
     let stripped = &path[1.min(path.len())..];
-    if candidate.len() == stripped.len() && candidate.iter().zip(stripped).all(|(c, p)| same(c, p)) {
-        return Some(if allow_prefix { Tier::PrefixStripped } else { Tier::DomainStripped });
+    if candidate.len() == stripped.len() && candidate.iter().zip(stripped).all(|(c, p)| same(c, p))
+    {
+        return Some(if allow_prefix {
+            Tier::PrefixStripped
+        } else {
+            Tier::DomainStripped
+        });
     }
     if path.len() >= 3 && !stripped.is_empty() && stripped.len() <= candidate.len() {
         let tail = &candidate[candidate.len() - stripped.len()..];
         if tail.iter().zip(stripped).all(|(c, p)| same(c, p)) {
-            return Some(if allow_prefix { Tier::PrefixSuffix } else { Tier::Suffix });
+            return Some(if allow_prefix {
+                Tier::PrefixSuffix
+            } else {
+                Tier::Suffix
+            });
         }
     }
     None
@@ -508,7 +557,9 @@ fn best_match(
             continue;
         }
         class_words.pop();
-        if let Some(tier) = tier_for(&class_words, words, false).or_else(|| tier_for(&class_words, words, true)) {
+        if let Some(tier) =
+            tier_for(&class_words, words, false).or_else(|| tier_for(&class_words, words, true))
+        {
             candidates.push((tier, info.root_protocol, class_words.len(), name.as_str()));
         }
     }
@@ -542,7 +593,9 @@ fn resolved_fields(class: &str, classes: &BTreeMap<String, ClassInfo>) -> Vec<Fi
     let mut cursor = Some(class.to_string());
     for _ in 0..6 {
         let Some(name) = cursor else { break };
-        let Some(info) = classes.get(&name) else { break };
+        let Some(info) = classes.get(&name) else {
+            break;
+        };
         chain.push(info.fields.clone());
         cursor = info.base.clone();
     }
@@ -662,8 +715,16 @@ fn apply_overrides(
 }
 
 fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile) -> Result<String> {
-    let request_classes = scan.classes.keys().filter(|name| name.ends_with("Request")).count();
-    let response_classes = scan.classes.keys().filter(|name| name.ends_with("Response")).count();
+    let request_classes = scan
+        .classes
+        .keys()
+        .filter(|name| name.ends_with("Request"))
+        .count();
+    let response_classes = scan
+        .classes
+        .keys()
+        .filter(|name| name.ends_with("Response"))
+        .count();
     let mut mappings: Vec<Mapping> = Vec::new();
     for row in &manifest.codes {
         let path = normalize_path(&row.path);

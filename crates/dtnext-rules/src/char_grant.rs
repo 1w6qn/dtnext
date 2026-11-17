@@ -65,7 +65,12 @@ fn push_grant(
     if count <= 0 {
         return Ok(());
     }
-    let granted = grant_rewards(state, Some(package), now, &[RewardBundle::new(id, count, item_type)])?;
+    let granted = grant_rewards(
+        state,
+        Some(package),
+        now,
+        &[RewardBundle::new(id, count, item_type)],
+    )?;
     crate::grant::merge_items(items, granted);
     Ok(())
 }
@@ -115,7 +120,10 @@ fn create_char(
     // 模组占位：E0 全部 hide=1 / locked=1 / level=1（与官服存档同形，精二后由 reconcile 打开）。
     let mut equip = serde_json::Map::new();
     for info in char_equips(package, char_id) {
-        equip.insert(info.uid.clone(), json!({ "hide": 1, "locked": 1, "level": 1 }));
+        equip.insert(
+            info.uid.clone(),
+            json!({ "hide": 1, "locked": 1, "level": 1 }),
+        );
     }
     changed |= set_char_value(state, char_inst_id, "equip", Value::Object(equip))?;
     changed |= set_char_value(state, char_inst_id, "currentEquip", Value::Null)?;
@@ -206,7 +214,15 @@ pub fn grant_char(
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            push_grant(state, package, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
+            push_grant(
+                state,
+                package,
+                now,
+                &mut items,
+                HGG_VOUCHER_ID,
+                1,
+                HGG_VOUCHER_TYPE,
+            )?;
         }
         inst_id
     } else {
@@ -281,9 +297,33 @@ pub fn grant_char(
                     (5.0 * mul).ceil() as i64,
                     HGG_VOUCHER_TYPE,
                 )?,
-                3 => push_grant(state, package, now, &mut items, LGG_VOUCHER_ID, 30, LGG_VOUCHER_TYPE)?,
-                2 => push_grant(state, package, now, &mut items, LGG_VOUCHER_ID, 5, LGG_VOUCHER_TYPE)?,
-                _ => push_grant(state, package, now, &mut items, LGG_VOUCHER_ID, 1, LGG_VOUCHER_TYPE)?,
+                3 => push_grant(
+                    state,
+                    package,
+                    now,
+                    &mut items,
+                    LGG_VOUCHER_ID,
+                    30,
+                    LGG_VOUCHER_TYPE,
+                )?,
+                2 => push_grant(
+                    state,
+                    package,
+                    now,
+                    &mut items,
+                    LGG_VOUCHER_ID,
+                    5,
+                    LGG_VOUCHER_TYPE,
+                )?,
+                _ => push_grant(
+                    state,
+                    package,
+                    now,
+                    &mut items,
+                    LGG_VOUCHER_ID,
+                    1,
+                    LGG_VOUCHER_TYPE,
+                )?,
             }
         }
         inst_id

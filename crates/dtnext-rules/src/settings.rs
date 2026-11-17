@@ -42,7 +42,9 @@ pub fn music_known(package: &Package, music_id: &str) -> bool {
         return false;
     };
     for i in 0..datas.len() {
-        let Some(entry) = datas.table(i) else { continue };
+        let Some(entry) = datas.table(i) else {
+            continue;
+        };
         if entry.str("Key") == Some(music_id) && entry.table("Value").is_some() {
             return true;
         }
@@ -170,4 +172,3 @@ pub fn set_building_assist(
         reject: None,
     })
 }
-

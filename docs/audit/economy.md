@@ -8,9 +8,7 @@
 - 2026-11-17 `/shop` 续核：34 条路由的计价、限购、实例扣减、明确失败和新旧 WAL 已完成本轮验证，详见 [商店闭环报告](shop-2026-11-17.md)。下方逐行判定保留历史阶段；尤其 `useVoucherSkin` 把 `currencyUnit` 当券 ID、末档复购及空成功等问题，以续报为准。支付、盲盒和缺少可信 live-ops 数据的边界没有据此变成可售。
 
 - 结论：**OK 37 / WEAK 28 / DEV 0 / BUG 0 / MISSING 1**（合计 66；第一百七十切片把支付订单迁入玩家所属分片状态库 aux（`pay:orders`，`aux_set_durable`，旧 `data/pay/orders.json` 仅一次性导入）⇒ `/pay/getUnconfirmedOrderIdList` 的「全局文件无锁、跨分片可能丢单」风险消除、WEAK→OK ⇒ OK 36→37、WEAK 29→28；第一百六十四切片把 High/Classic/Low/EPGS/Rep 五条列表端点换成 2026-11-12 官服真实响应载荷并透传窗口/分组/progressGoodList（DEV→WEAK，缺的只是随 live-ops 刷新数据）、`/shop/getSocialGoodList` 对照官服抓包后由 OK 降 WEAK（日命名/形状一致，但商品池与累计信用仍是夹具推导）⇒ DEV 5→0、WEAK 23→29、OK 37→36；第一百六十一切片实现 `/shop/getGPGoodList` 官方载荷数据化（MISSING→OK，36 件礼包 + 组/商品窗口 + 等级门 + 目录校验 + 月卡禁售），第一百六十切片实现 `/gacha/tenAdvancedGacha` 限定十连券（DEV→OK）、第一百六十轮把 `/templateShop/buyGood` 复核为 WEAK（营业窗口/分组解锁/限购/PROGRESS 均已在位，仅夹具数值不可信）⇒ OK 35→36、WEAK 22→23、DEV 7→5；第一百五十九切片复核 B3（`doubleCount` 首充口径 + `/pay/confirmOrder` 共用发货）、第一百六十轮复核 B2（`/templateShop/getGoodList` 已只读）后把三条过期 BUG 行改判 OK；第一百零三/一百零四切片修 D1/D2、第一百三十九切片修 D6、第一百四十切片修 D4/D5、第一百四十一切片修 D3、第一百五十切片修 B1 的 LS/HS/CLASSIC/ES 四区、第一百五十二切片按官服存档修正 B1 的首同步误清与重置范围后按表逐行重算）。
-- 一句话：抽卡概率与 6★ 保底、公招、仓库凭证、界面配置基本正确；**商店族是重灾区**
-  （静态夹具代替内容包、限购永不重置、限定/信用商店不按官方周期轮换），其次是
-  抽卡里的**池型专属语义整块缺失**（联动 120 井、ATTAIN 计数、限定十连券）与**井参数硬编码**。
+- 2026-11-17 寻访续核：共享保底、SINGLE／ATTAIN／联动保证、真实券实例、动态提示及原生网络／模型验收已完成，详见 [续报](gacha-2026-11-17.md)。旧历史缺失、缺专属详情和未证路径按报告明确处理；下方 TOP 10 保留历史问题及其阶段说明，不代表这些寻访问题仍然存在。
 
 TOP 10 需要修的问题（按严重度）：
 1. ~~\`/shop/buyLowGood\` 等 7 个 buy 端点：限购/购买记录永不重置~~（**第一百五十切片已修 LS/HS/CLASSIC/ES 四区**：按 PRTS 原文做惰性月度轮转，见细节 B1；REP 与 ES 信物批次官方无固定周期、内容包无批次表，保持不重置并记 WEAK）。
@@ -35,20 +33,22 @@ TOP 10 需要修的问题（按严重度）：
 判定依据列：内容包/官方数据优先；\`未验证\` 表示只有参考实现/推断。
 
 ### gacha（12）
+
+2026-11-17 当前实现、原生网络／玩家模型及恢复复核见 [gacha 续报](gacha-2026-11-17.md)，前轮 HTTP 与契约细节见 [2026-11-16 专题](gacha-2026-11-16.md)。下表反映当前代码，不沿用历史行号。
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /gacha/advancedGacha | 官方概率公示（2019-04-30）；内容包 LinkageParam/Guarantee5* | gacha.rs:723-745,1076;:860-1050,1388-1441 | WEAK | 非联动池概率/保底正确；第一百四十切片补老式/循环式 120 井与 ATTAIN 计数（D5 主语义已修），\`next5/next5Char/must6Level\` 只保留字段不推进 |
-| /gacha/tenAdvancedGacha | gacha_table.LimitTenGachaItem 26 条 | gacha.rs:265,456-469,1292-1336 | OK | 第一百六十切片：按池 `LMTGSID` 后缀 + `EndTime` 识别限定券（26/26 券与池一一对应），`useTkt=9/4` 逐项白名单 + 整单 ≥10 抽校验；无券回退普通券 |
-| /gacha/getPoolDetail | 外置详情表 data/gacha/gacha_detail_table.json | gacha.rs:1157-1219 | WEAK | 详情表缺该池直接 500（无回退）；\`gachaObjGroups\` 恒 null、井参数不下发 |
-| /gacha/choosePoolUp | 参考实现 + 存档 upChar 结构 | gacha.rs:1240-1268 | WEAK | 只校验干员"存在"，不校验"该池可选"；越界自选在抽卡时被过滤（:764-771）但响应仍成功 |
-| /gacha/getFreeChar | 内容包 LimitParam{hasFreeChar,freeCount,limitedCharId} | gacha.rs:54,1726+ | OK | 第一百四十切片复核：42802c2 起已按 \`freeCount/limitedCharId/hasFreeChar\` 数据化（原判 DEV 是陈旧结论）；阈值/freeCount=0 老池/重复领取均有探针锁定 |
-| /gacha/normalGacha | 存档 recruit 结构 + 7001 | recruit.rs:571-597 | OK | 开招写 state=2/时长/selectTags，扣 1 招聘许可 |
-| /gacha/finishNormalGacha | 参考实现 RecruitRarityTable/SpecialTagRarityTable | recruit.rs | OK | 划词结果校正 selectTags.pick 后发干员（随机结果进 WAL，可重放） |
-| /gacha/cancelNormalGacha | 参考实现 | recruit.rs:536-545 | OK | 清空槽位、重刷 tags；不返还许可（与官服一致，未验证） |
-| /gacha/syncNormalGacha | 参考实现 | recruit.rs:517-533 | OK | state=2 且 realFinishTs<=now → state=3 |
-| /gacha/boostNormalGacha | 官方：消耗 1 个加急许可立即完成 | recruit.rs:599+ | OK | state=2 时置 realFinishTs=now、state=3 并扣 7002 |
-| /gacha/buyRecruitSlot | `gamedata_const.normalRecruitLockedString` 4 条解锁文案 | recruit.rs:548+ | OK | 4 槽上限；前两槽要求通关 0-2、后两槽要求办公室 2/3 级（第一百三十九切片，修前只校验 `slotId<=existing` 可无限扩建） |
-| /gacha/refreshTags | prts 公开招募：办公室联络次数（12h/次，上限 3） | recruit.rs:11,506-514 | OK | 仅 HIRE 房间有干员进驻且剩余次数>0 才刷新 |
+| /gacha/advancedGacha | 官方池／详情原文、原生类型与真实实例样本 | gacha.rs；gacha_guarantee.rs；分片 op182 v3 | OK | 标准／中坚分组共享、独立池隔离及有来源迁移；SINGLE／ATTAIN／联动保证已核验；94单券按真实实例扣减，原生网络／模型通过；未知旧史边界见续报 |
+| /gacha/tenAdvancedGacha | 原始 FBO、官方详情、GachaType／ConsumableInfo | gacha.rs；分片 op183 v3 | OK | 与单抽共用共享保底及保证；组合余额与扣减共用有效实例计划；定向／限定自动选券、分摊及失败回滚实测，v1／v2恢复兼容 |
+| /gacha/getPoolDetail | 原生 GetDetailGachaResponse／6★提示文案；官方详情 | gacha.rs；分片 pool_has_rate_up | OK | hasRateUp按实际软保底概率计算，49／50及原生提示值已核对；0..4组枚举，缺本池详情明确失败，不借池 |
+| /gacha/choosePoolUp | 原始 DynMeta.rarityPickCharDict／SpecialGachaPercentDict | gacha.rs | OK | 候选、档位、人数、重复和一次确认校验；FESCLASSIC/SPECIAL/BACKFLOW 按官方权重，合法确认后实际寻访通过 |
+| /gacha/getFreeChar | 原始 LimitParam；RewardItemModel；官方商店档期 | gacha.rs；分片 op185 v3 | OK | 目标与门槛数据化；CHAR＋charGet及原生领取标志通过；附加币数字实例／精确期限修复，旧版本恢复不变；附加1币业务仍属继承语义，证据边界见续报 |
+| /gacha/normalGacha | 官方 RecruitPool/RecruitConstants；原生配置类 | recruit.rs；分片 op113 v2 | OK | 空闲槽、1–9h/10min 档、标签归属/最多3个/去重、余额前置；专用扣减许可；specialTagId 非 0/-1 明确拒绝 |
+| /gacha/finishNormalGacha | 官方 RecruitRarityTable/SpecialTagRarityTable；GachaResult | recruit.rs；分片 op115 v2 | OK | 时间与状态校验、抽卡结果/划词/新词写 WAL；修复随机兜底越过官方稀有度上限；旧概率细则保留报告边界 |
+| /gacha/cancelNormalGacha | 原生 slotId；招募状态机 | recruit.rs；分片 op111 v2 | OK | 必填槽号，仅运行中且未自然到期可取消；不返许可，不可空槽免费刷新 |
+| /gacha/syncNormalGacha | 原生空对象请求；玩家招募时钟 | recruit.rs；分片 op110 v2 | OK | 严格对象体；到期 2→3，重复同步不重复发奖 |
+| /gacha/boostNormalGacha | 原生 buy/slotId；7002 类型 | recruit.rs；分片 op114 v2 | OK | 专用扣加急许可；缺票失败不改状态，自然完成不重复扣费；非零 buy 未证而明确拒绝 |
+| /gacha/buyRecruitSlot | 官方槽位解锁文本／办公室等级 | recruit.rs；分片 op112 v2 | OK | 连续槽/上限/解锁门槛；已有空闲槽幂等，禁止覆盖运行/待领取槽 |
+| /gacha/refreshTags | 原生 RefreshTagsGachaRequest/Response；办公室状态 | recruit.rs；分片 op116 v2 | OK | 只刷新空闲槽；真实正实例进驻及人脉余额；刷新结果/余额记录 WAL，回放不重新随机 |
 
 ### shop（34）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
@@ -107,22 +107,25 @@ TOP 10 需要修的问题（按严重度）：
 ### charRotation（4）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /charRotation/createPreset | 参考实现 char-rotation-manager.ts + CS 契约 | char_rotation.rs:1-16 | OK | 取最大 id+1、写默认预设、不动 current（无内容包可对照，推断） |
-| /charRotation/deletePreset | 同上 | char_rotation.rs | OK | 删键幂等 |
-| /charRotation/setCurrent | 同上 | char_rotation.rs | OK | 同步 current/background.selected/homeTheme.selected/secretary* |
-| /charRotation/updatePreset | 同上 | char_rotation.rs | OK | 预设不存在→400；字段逐个覆盖并同步旧名 |
+| /charRotation/createPreset | 原生契约 + gamedata_const 默认配置和上限 + 实机 | char_rotation.rs:create_preset | OK | 2026-11-16 已完成：修复未解析 JSON、无容量上限；默认配置读内容包，不切 current，见 [报告](charRotation-2026-11-16.md) |
+| /charRotation/deletePreset | 原生删除按钮／回调保护 + 实机 | char_rotation.rs:delete_preset | OK | 2026-11-16 已完成：禁止删除当前预设，未知／重复删除空 delta |
+| /charRotation/setCurrent | 原生字段 + 内容表／拥有记录 + 实机 | char_rotation.rs:set_current | OK | 2026-11-16 已完成：完整预验证后同步显示与动态开关；商业皮肤按 skin_table.CharId 推导干员；重启恢复通过 |
+| /charRotation/updatePreset | 原生 UpdateFlag / ExaminResponse / 解锁记录 + 实机 | char_rotation.rs:update_preset | OK | 2026-11-16 已完成：flag 隔离、非当前不污染全局、拥有权与 slots 上限、profileSp/skinSp、UTF16 名称长度和原子性；WAL 保存 flag |
 
 ### depot（8）
+
+2026-11-16 已纠正此前“材料关系可作随机池”等判断，详见[本轮实现与验证](depot-2026-11-16.md)。以下是当前状态；随机概率／保底缺官方数据时不开放消耗。
+
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /depot/getCharGachaVoucherDetail | item_table.CharVoucherItems 45 条 | depot.rs:270-291 | OK | 干员兑换券池（voucher.json 可选 + 材料反查） |
-| /depot/getMaterialVoucherDetail | item_table.Items[].VoucherRelateList | depot.rs:227-291 | OK | 按 VoucherId 反查、SortId 升序 |
-| /depot/getVoucherDetail | 同上 | depot.rs:270-294 | OK | 凭证信息/描述/起止时间 |
-| /depot/useCharGachaVoucher | 参考实现 + CS 契约 | depot.rs:472-508 | OK | 先校验后扣，随机结果由 (uid,seq,ts,itemId,count) 种子复演 |
-| /depot/useFullPotentialItem | item_table.FullPotentialCharacters 38 条 | depot.rs:595-640 | OK | 目标干员潜能提到上限；消耗 1 件满潜能凭证 |
-| /depot/useMaterialVoucher | 同上 | depot.rs:421-471 | OK | fail-closed，重放不重随机 |
-| /depot/useOptionVoucher | 参考实现 | depot.rs:509-594 | OK | 选项校验后发放 |
-| /depot/voucherGacha | 参考实现 | depot.rs:391-420 | WEAK | 随机池/概率未与官方核对（待证） |
+| /depot/getCharGachaVoucherDetail | 原生 CharGachaVoucherData | depot.rs:char_info_json | WEAK | 独立 charGacha 运营配置，缺池回 null；不再冒充自选池 |
+| /depot/getMaterialVoucherDetail | 原生 ItemVoucherData + 官服捕获 | depot.rs:material_info_json_with_table | WEAK | 独立 materialGacha 展示配置，历史捕获不含概率 |
+| /depot/getVoucherDetail | 原生契约 + 官方 VoucherRelateList | depot.rs:voucher_info/detail_json | OK | plain；奖励真实类型，官方白名单优先，非随机详情 |
+| /depot/useCharGachaVoucher | 原生契约 + 显式运营权重 | depot.rs:apply_char_voucher_with_table | WEAK | 已实现 charGet、库存／时效与实际结果 WAL；仅单抽无保底配置，官服概率未证 |
+| /depot/useFullPotentialItem | 官方 FullPotentialCharacters/MaxPotentialLevel | depot.rs:use_full_potential | OK | 绑定干员提至真实上限；错误目标／已满不消耗 |
+| /depot/useMaterialVoucher | 原生契约 + 显式运营权重 | depot.rs:prepare_material_voucher_with_table | WEAK | 抽样前查库存／上限，记录实际数量；缺权重不扣不发 |
+| /depot/useOptionVoucher | 官服批量样本 + 官方关系／包内容 | depot.rs:use_option_voucher_with_items | OK | 聚合校验选择次数，芯片包展开，失败原子 |
+| /depot/voucherGacha | 原生请求响应 + 辅助自选池 | depot.rs:voucher_gacha_with_items | OK | 指定干员自选，不是随机抽取；完整 ItemGet/charGet |
 
 ## 细节（DEV/BUG/MISSING 的复现与修法）
 

@@ -84,6 +84,19 @@ impl Store {
         Ok(Self { db })
     }
 
+    /// 只读枚举已有玩家的元数据 key，按 uid 字典序返回；不加载玩家分区。
+    pub fn player_ids(&self) -> Result<Vec<String>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(PLAYER_META)?;
+        let mut ids = Vec::new();
+        for item in table.iter()? {
+            let (key, _) = item?;
+            ids.push(key.value().to_string());
+        }
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
     /// 读一个玩家的全部分区行；返回 (base_seq, [(分区名, 分区字节)])。
     /// 该玩家不在库中时返回 None（调用方回退到种子）。
     pub fn load_player(&self, uid: &str) -> Result<Option<(u64, Vec<(String, Vec<u8>)>)>> {
@@ -122,7 +135,7 @@ impl Store {
         parts: &[(String, Vec<u8>)],
         removed: &[String],
     ) -> Result<()> {
-        self.save_player_with(uid, base_seq, parts, removed, Durability::None)
+        self.save_player_with(uid, base_seq, parts, removed, &[], Durability::None)
     }
 
     /// 同 [`Self::save_player`]，但提交后立即 fsync（淘汰玩家时用，避免 WAL 回收后丢状态）。
@@ -133,7 +146,20 @@ impl Store {
         parts: &[(String, Vec<u8>)],
         removed: &[String],
     ) -> Result<()> {
-        self.save_player_with(uid, base_seq, parts, removed, Durability::Immediate)
+        self.save_player_with(uid, base_seq, parts, removed, &[], Durability::Immediate)
+    }
+
+    /// 同一立即落盘事务提交玩家分区与关联 aux 行（如邮件领取标记）。
+    /// 不允许调用方把两次独立提交误当作一次原子操作。
+    pub fn save_player_and_aux_durable(
+        &self,
+        uid: &str,
+        base_seq: u64,
+        parts: &[(String, Vec<u8>)],
+        removed: &[String],
+        aux: &[(String, Vec<u8>)],
+    ) -> Result<()> {
+        self.save_player_with(uid, base_seq, parts, removed, aux, Durability::Immediate)
     }
 
     fn save_player_with(
@@ -142,9 +168,10 @@ impl Store {
         base_seq: u64,
         parts: &[(String, Vec<u8>)],
         removed: &[String],
+        aux: &[(String, Vec<u8>)],
         durability: Durability,
     ) -> Result<()> {
-        if parts.is_empty() && removed.is_empty() {
+        if parts.is_empty() && removed.is_empty() && aux.is_empty() {
             return Ok(());
         }
         let mut txn = self.db.begin_write()?;
@@ -158,9 +185,15 @@ impl Store {
                 table.remove(part_key(uid, name).as_str())?;
             }
         }
-        {
+        if !parts.is_empty() || !removed.is_empty() {
             let mut meta = txn.open_table(PLAYER_META)?;
             meta.insert(uid, seq_bytes(base_seq).as_slice())?;
+        }
+        {
+            let mut table = txn.open_table(AUX)?;
+            for (key, value) in aux {
+                table.insert(key.as_str(), value.as_slice())?;
+            }
         }
         txn.commit()?;
         Ok(())
@@ -375,8 +408,9 @@ impl Store {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(err) => {
-                return Err(anyhow::Error::new(err)
-                    .context(format!("read config dir {}", dir.display())))
+                return Err(
+                    anyhow::Error::new(err).context(format!("read config dir {}", dir.display()))
+                )
             }
         };
         let mut imported = 0usize;
@@ -415,8 +449,10 @@ impl Store {
                 Ok(true)
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(err) => Err(anyhow::Error::new(err)
-                .context(format!("read config file {}", source.display()))),
+            Err(err) => {
+                Err(anyhow::Error::new(err)
+                    .context(format!("read config file {}", source.display())))
+            }
         }
     }
 }

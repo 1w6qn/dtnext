@@ -3,10 +3,12 @@
 //! 设计见 docs/design.md §3-§4：reactor 负责 accept/解析/路由/写出；
 //! 每请求投递到 uid 所属分片，重响应在分片线程完成。
 
+pub mod capture;
 mod gallery;
 pub mod server;
 pub mod social;
 pub mod state;
 
+pub use capture::Capture;
 pub use social::SocialStore;
 pub use state::{AuthMode, ServerState};

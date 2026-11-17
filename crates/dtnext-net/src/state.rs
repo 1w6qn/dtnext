@@ -2,8 +2,11 @@
 //!
 //! 玩家状态与重响应编码在 dtnext-shard；reactor 只做鉴权、路由与写回。
 
+use std::sync::Arc;
+
 use dtnext_shard::{ShardHandle, ShardRouter};
 
+use crate::capture::Capture;
 use crate::social::SocialStore;
 
 /// 鉴权模式。
@@ -33,6 +36,7 @@ pub struct ServerState {
     auth_mode: AuthMode,
     router: ShardRouter,
     social: SocialStore,
+    capture: Arc<Capture>,
 }
 
 impl ServerState {
@@ -43,6 +47,7 @@ impl ServerState {
         auth_mode: AuthMode,
         router: ShardRouter,
         social: SocialStore,
+        capture: Arc<Capture>,
     ) -> Self {
         Self {
             uid,
@@ -51,7 +56,13 @@ impl ServerState {
             auth_mode,
             router,
             social,
+            capture,
         }
+    }
+
+    /// 服务端 HTTP 抓包环（管理控制台「抓包」页的数据源）。
+    pub fn capture(&self) -> &Arc<Capture> {
+        &self.capture
     }
 
     pub fn auth_mode(&self) -> AuthMode {
@@ -131,6 +142,10 @@ impl ServerState {
 
     pub fn shard_count(&self) -> usize {
         self.router.len()
+    }
+
+    pub fn shard_handle_at(&self, index: usize) -> Option<&dtnext_shard::ShardHandle> {
+        self.router.handle_at(index)
     }
 
     /// 优雅关停：让每个分片写最终快照、关闭 WAL 后退出（阻塞直到完成）。

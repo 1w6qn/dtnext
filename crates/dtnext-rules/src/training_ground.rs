@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use dtnext_data::{Package, Record};
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -66,7 +66,7 @@ impl TrainingGroundTables {
         if let Some(consts) = camp.table(CONSTS) {
             tables.unlock_stage_id = consts.str("UnlockStageId").unwrap_or("").to_string();
             if let Some(bundle) = consts.table(REWARD_ITEM) {
-                let reward = reward_bundle(package, bundle);
+                let reward = RewardBundle::from_record(package, bundle);
                 if !reward.id.is_empty() && reward.count > 0 {
                     tables.reward = Some(reward);
                 }
@@ -74,8 +74,12 @@ impl TrainingGroundTables {
         }
         if let Some(list) = camp.list(STAGE_DATA) {
             for index in 0..list.len() {
-                let Some(entry) = list.table(index) else { continue };
-                let Some(value) = entry.table("Value") else { continue };
+                let Some(entry) = list.table(index) else {
+                    continue;
+                };
+                let Some(value) = entry.table("Value") else {
+                    continue;
+                };
                 let stage_id = value
                     .str("StageId")
                     .or_else(|| entry.str("Key"))
@@ -152,21 +156,6 @@ impl Default for TrainingGroundFinish {
             first: false,
             items: Vec::new(),
         }
-    }
-}
-
-fn enum_type(package: &Package, ty: i64) -> String {
-    package
-        .enum_name(ITEM_TYPE_ENUM, ty)
-        .unwrap_or("MATERIAL")
-        .to_string()
-}
-
-fn reward_bundle(package: &Package, bundle: Record<'_>) -> RewardBundle {
-    RewardBundle {
-        id: bundle.str("Id").unwrap_or("").to_string(),
-        count: bundle.i64("Count").unwrap_or(0),
-        item_type: enum_type(package, bundle.i64("Type").unwrap_or(0)),
     }
 }
 
@@ -385,4 +374,3 @@ pub fn battle_finish_replay(
     *state = draft;
     Ok(())
 }
-

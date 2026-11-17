@@ -1,12 +1,12 @@
 //! 模组（uniequip）三个端点：解锁 / 升级 / 装备。
 //!
-//! 语义按参考实现 `D:/develop/DoctorateTs/app/game/modules/character/char.ts`：
+//! 配置与形态归属以客户端 C# `UniEquipData` 和官方内容表为准：
 //! - 解锁：`UnlockEvolvePhase` / `UnlockLevel` / `UnlockFavors[1]` 门槛 + 任务完成度 + `ItemCost[1]` 材料；
 //! - 升级：目标等级高于当前、不超过 `ItemCost` 的最大档位、按目标档校验 `UnlockFavors`，并累计
 //!   `ItemCost[old+1..=target]` 的材料；
 //! - 装备：模组已解锁才可写入 `currentEquip`；
-//! - 目标对象按请求的 `templateId` 选择基础形态或异格模板（模板条目缺失时按基础形态复制，
-//!   与 `char_ops::change_char_template` 同口径）。
+//! - 模组同时绑定 `CharId` 本体和 `TmplId` 形态；基础形态的空 `TmplId` 归一为本体 ID。
+//!   只操作已可用的合法模板，不在装备操作中创建模板；保留存档已有的 `tmpl.<baseCharId>` 布局。
 //!
 //! 模组解锁任务的战斗进度推进（参考实现的 `EquipmentMissionManager.onBattleWin`）不在本模块：
 //! 这里只按存档已有 `equipment.missions[missionId].value/target` 判断任务是否完成，未完成一律拒绝。
@@ -19,13 +19,14 @@ use serde_json::{json, Map, Value};
 
 use crate::char_ops::{
     char_i64, char_id_of, char_key, char_object, costs_affordable, pay_costs, set_char_value,
-    CharCostItem,
+    template_unlocked, CharCostItem,
 };
 use crate::RuleError;
 
 const UNIEQUIP_TABLE: &str = "uniequip_table";
 const EQUIP_DICT_CONTAINER: &str = "EquipDict";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
+const CHAR_PATCH_TABLE: &str = "char_patch_table";
 
 /// 模组端点结果（与 `char_ops::CharOutcome` 同形：changed 决定是否写 delta，result 回包字段）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +61,7 @@ struct EquipDef {
     #[allow(dead_code)]
     equip_id: String,
     char_id: String,
+    template_id: Option<String>,
     unlock_phase: i64,
     unlock_level: i64,
     missions: Vec<String>,
@@ -126,7 +128,10 @@ fn load_equip(package: &Package, equip_id: &str) -> Option<EquipDef> {
                 if count <= 0 {
                     continue;
                 }
-                match merged.iter_mut().find(|cost| cost.id == id && cost.ty == ty) {
+                match merged
+                    .iter_mut()
+                    .find(|cost| cost.id == id && cost.ty == ty)
+                {
                     Some(cost) => cost.count += count,
                     None => merged.push(CharCostItem { id, ty, count }),
                 }
@@ -138,6 +143,10 @@ fn load_equip(package: &Package, equip_id: &str) -> Option<EquipDef> {
     Some(EquipDef {
         equip_id: equip_id.to_string(),
         char_id,
+        template_id: record
+            .str("TmplId")
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
         unlock_phase: record.i64("UnlockEvolvePhase").unwrap_or(0),
         unlock_level: record.i64("UnlockLevel").unwrap_or(0),
         missions,
@@ -147,26 +156,22 @@ fn load_equip(package: &Package, equip_id: &str) -> Option<EquipDef> {
     })
 }
 
-/// 模组归属：请求带 `templateId` 时归属模板（异格），否则归属干员本体。
-fn owned_by(def: &EquipDef, char: &Map<String, Value>, template_id: Option<&str>) -> bool {
-    let char_id = char_id_of(char).unwrap_or_default();
-    let Some(template) = template_id.filter(|value| !value.is_empty()) else {
-        return def.char_id == char_id;
-    };
-    def.char_id == template || def.char_id == char_id
-}
-
 /// 解锁 / 升级条件：精英化阶段、等级、以及该档位要求的信赖点（`UnlockFavors` 缺省 = 不要求）。
 fn condition_ok(def: &EquipDef, char: &Map<String, Value>, level: i64) -> bool {
     let phase = char_i64(char, "evolvePhase").unwrap_or(0);
     let char_level = char_i64(char, "level").unwrap_or(0);
-    let favor = char_i64(char, "favorPoint").unwrap_or(0);
+    // 被动信赖按小数点数累计；读取为整数会把合法的非整数信赖误判为 0。
+    let favor = char
+        .get("favorPoint")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
     if phase < def.unlock_phase || char_level < def.unlock_level {
         return false;
     }
     def.favors
         .get(&level)
-        .map(|need| favor >= *need)
+        .map(|need| favor >= *need as f64)
         .unwrap_or(true)
 }
 
@@ -186,41 +191,62 @@ fn missions_completed(state: &mut PlayerState, missions: &[String]) -> bool {
     true
 }
 
-/// 操作目标：基础形态 = 干员对象本体；异格模板 = `tmpl[templateId]`（缺失时按基础形态复制）。
+/// 操作目标：保留基础形态所在的本体或 `tmpl[charId]`；其他形态必须是已有模板。
 struct Target {
     /// 目标对象的可变拷贝（基础形态是整份干员对象，模板是模板条目）。
     node: Map<String, Value>,
     template_id: Option<String>,
 }
 
-fn resolve_target(char: &Map<String, Value>, template_id: Option<&str>) -> Target {
-    let Some(template) = template_id.filter(|value| !value.is_empty()) else {
-        return Target {
-            node: char.clone(),
-            template_id: None,
-        };
-    };
-    let mut tmpls = char
+fn resolve_target(
+    state: &mut PlayerState,
+    package: &Package,
+    def: &EquipDef,
+    char: &Map<String, Value>,
+    template_id: Option<&str>,
+) -> Option<Target> {
+    let char_id = char_id_of(char)?;
+    if def.char_id != char_id {
+        return None;
+    }
+    // 请求未指定形态时仍表示基础形态，不隐式切到 currentTmpl。
+    let template = template_id
+        .filter(|id| !id.is_empty())
+        .unwrap_or(char_id.as_str());
+    let equip_template = def.template_id.as_deref().unwrap_or(def.char_id.as_str());
+    if template != equip_template {
+        return None;
+    }
+    let stored_template = char
         .get("tmpl")
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let node = tmpls
-        .entry(template.to_string())
-        .or_insert_with(|| {
-            json!({
-                "skinId": char.get("skin").cloned().unwrap_or(Value::Null),
-                "defaultSkillIndex": char.get("defaultSkillIndex").cloned().unwrap_or_else(|| Value::from(-1)),
-                "skills": char.get("skills").cloned().unwrap_or_else(|| Value::Array(Vec::new())),
-                "currentEquip": char.get("currentEquip").cloned().unwrap_or(Value::Null),
-                "equip": char.get("equip").cloned().unwrap_or_else(|| Value::Object(Map::new())),
-            })
-        })
-        .clone();
-    Target {
-        node: node.as_object().cloned().unwrap_or_default(),
-        template_id: Some(template.to_string()),
+        .and_then(|templates| templates.get(template))
+        .and_then(Value::as_object);
+    if template == char_id {
+        // 官方模板干员的基础职业也可能存在 tmpl[charId]，不能另写一份本体 equip。
+        return Some(match stored_template {
+            Some(node) => Target {
+                node: node.clone(),
+                template_id: Some(template.to_string()),
+            },
+            None => Target {
+                node: char.clone(),
+                template_id: None,
+            },
+        });
     }
+    let patch = package.record(CHAR_PATCH_TABLE, "Infos", &char_id)?;
+    let legal = patch
+        .list("TmplIds")
+        .map(|templates| (0..templates.len()).any(|index| templates.str(index) == Some(template)))
+        .unwrap_or(false);
+    if !legal || !template_unlocked(state, package, template) {
+        return None;
+    }
+    Some(Target {
+        node: stored_template?.clone(),
+        template_id: Some(template.to_string()),
+    })
 }
 
 /// 把目标对象写回状态；返回是否真的产生写入。基础形态只写 equip / currentEquip 两个字段。
@@ -264,7 +290,11 @@ fn write_target(
             state,
             char_inst_id,
             "currentEquip",
-            target.node.get("currentEquip").cloned().unwrap_or(Value::Null),
+            target
+                .node
+                .get("currentEquip")
+                .cloned()
+                .unwrap_or(Value::Null),
         )?;
     }
     Ok(changed)
@@ -337,10 +367,12 @@ pub fn unlock_equipment(
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if !owned_by(&def, &char, template_id) || !condition_ok(&def, &char, 1) {
+    let Some(target) = resolve_target(state, package, &def, &char, template_id) else {
+        return Ok(EquipOutcome::empty(char_inst_id));
+    };
+    if !condition_ok(&def, &char, 1) {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
-    let target = resolve_target(&char, template_id);
     let mut node = target.node.clone();
     let mut entry = equip_entry(&node, equip_id);
     if entry.get("locked").and_then(Value::as_i64).unwrap_or(1) == 0 {
@@ -383,10 +415,9 @@ pub fn upgrade_equipment(
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if !owned_by(&def, &char, template_id) {
+    let Some(target) = resolve_target(state, package, &def, &char, template_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
-    }
-    let target = resolve_target(&char, template_id);
+    };
     let mut node = target.node.clone();
     let mut entry = equip_entry(&node, equip_id);
     if entry.get("locked").and_then(Value::as_i64).unwrap_or(1) != 0 {
@@ -432,10 +463,9 @@ pub fn set_equipment(
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if !owned_by(&def, &char, template_id) {
+    let Some(target) = resolve_target(state, package, &def, &char, template_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
-    }
-    let target = resolve_target(&char, template_id);
+    };
     let mut node = target.node.clone();
     let entry = equip_entry(&node, equip_id);
     if entry.get("locked").and_then(Value::as_i64).unwrap_or(1) != 0 {
@@ -444,7 +474,10 @@ pub fn set_equipment(
     if node.get("currentEquip").and_then(Value::as_str) == Some(equip_id) {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
-    node.insert("currentEquip".to_string(), Value::String(equip_id.to_string()));
+    node.insert(
+        "currentEquip".to_string(),
+        Value::String(equip_id.to_string()),
+    );
     let target = Target { node, ..target };
     write_target(state, char_inst_id, &target)?;
     Ok(EquipOutcome::done(char_inst_id))

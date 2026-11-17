@@ -9,14 +9,14 @@
 //! mailId/type/uid/items[{type,id,count}]/from/subject/content/createAt/expireAt/receiveAt/state/style/collectionId。
 //! 线上枚举形状按参考实现与客户端字段标注：MailItem.type（MailFromInfo）与 MailStyle.route
 //! （MailRoute）是整数序号（客户端这两个字段没有 StringEnumConverter），只有 MailReward /
-//! MailGet 的 type（ItemType）是字符串枚举名。元信息时间字段与邮件本体一样用 createAt。
+//! MailGet 的 type（ItemType）是字符串枚举名。元信息时间用 createTime，邮件本体用 createAt。
 //!
 //! 领取语义（对齐参考实现 DoctorateTs modules/mail/mail-manager.ts）：
 //! - 过期判定只对「有限正数且 <= now」的 expireAt 生效；0/负数视为永久；
 //! - 已领取（receiveAt != -1）的邮件不再重复发奖；
-//! - 删除只针对请求命中的邮件，且「未领取但仍有附件」的邮件保留（否则附件永久丢失）；
-//! - 领取分两阶段：先标记（receiveAt/state），reactor 拿到附件后调 shard 发放，
-//!   发放失败时用 MailState::revert_claim 把标记复位，避免附件丢失。
+//! - 三个 id 列表分别匹配个人、系统及问卷邮件，问卷不走普通领取接口；
+//! - 删除只针对请求命中的已读/已领邮件，未领附件与未读空信均保留；
+//! - 本模块返回内存中的领取计划，分片负责原子提交邮件标记、奖励和收藏。
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,7 +42,11 @@ pub struct MailReward {
 
 impl MailReward {
     pub fn new(id: impl Into<String>, count: i64, item_type: impl Into<String>) -> Self {
-        Self { ty: item_type.into(), id: id.into(), count }
+        Self {
+            ty: item_type.into(),
+            id: id.into(),
+            count,
+        }
     }
 }
 
@@ -66,7 +70,10 @@ fn default_route() -> String {
 
 impl Default for MailStyle {
     fn default() -> Self {
-        Self { route: default_route(), banner: String::new() }
+        Self {
+            route: default_route(),
+            banner: String::new(),
+        }
     }
 }
 
@@ -98,7 +105,11 @@ fn mail_route_ordinal(raw: &str) -> i64 {
 }
 
 fn mail_route_name(code: i64) -> &'static str {
-    if code == 1 { "TO_MONTHLYSUB" } else { "NORMAL" }
+    if code == 1 {
+        "TO_MONTHLYSUB"
+    } else {
+        "NORMAL"
+    }
 }
 
 /// 线上枚举可能是序号也可能是名字（种子/旧档用名字），两种都必须能读。
@@ -142,6 +153,11 @@ fn de_mail_route<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::E
 #[serde(rename_all = "camelCase")]
 pub struct MailItem {
     pub mail_id: i64,
+    /// 问卷使用独立字符串 id；旧数据缺键时读取端兼容数字 mailId。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub survey_mail_id: String,
+    #[serde(default)]
+    pub platform: i64,
     #[serde(
         rename = "type",
         alias = "mailType",
@@ -176,6 +192,37 @@ fn unreceived() -> i64 {
 }
 
 impl MailItem {
+    pub fn is_survey(&self) -> bool {
+        normalize_type(&self.ty) == TYPE_SURVEY
+    }
+
+    /// 保留真实问卷 id，仅为没有该字段的旧邮件提供数值字符串兼容。
+    pub fn survey_id(&self) -> String {
+        if self.survey_mail_id.is_empty() {
+            self.mail_id.to_string()
+        } else {
+            self.survey_mail_id.clone()
+        }
+    }
+
+    /// 原生 ListMailBoxResponse.SurveyItem 投影，不能放进普通 mailList。
+    pub fn as_survey_item(&self) -> Option<SurveyItem> {
+        self.is_survey().then(|| SurveyItem {
+            survey_mail_id: self.survey_id(),
+            uid: self.uid.clone(),
+            from: self.from.clone(),
+            content: self.content.clone(),
+            subject: self.subject.clone(),
+            create_at: self.create_at,
+            expire_at: self.expire_at,
+            receive_at: self.receive_at,
+            state: self.state,
+            ty: self.ty.clone(),
+            style: self.style.clone(),
+            platform: self.platform,
+        })
+    }
+
     /// 是否仍有未领取的附件（决定「删除已读邮件」时能否删）。
     pub fn has_attachment(&self) -> bool {
         self.items.iter().any(|item| item.count > 0) && self.receive_at == -1
@@ -197,6 +244,8 @@ impl MailItem {
         };
         Self {
             mail_id,
+            survey_mail_id: template.survey_mail_id.clone(),
+            platform: template.platform,
             ty: normalize_type(&template.mail_type),
             uid: uid.to_string(),
             items: template.items.clone(),
@@ -213,6 +262,25 @@ impl MailItem {
     }
 }
 
+/// 原生问卷邮件视图；没有普通邮件的 mailId/items/collectionId。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurveyItem {
+    pub survey_mail_id: String,
+    pub uid: String,
+    pub from: String,
+    pub content: String,
+    pub subject: String,
+    pub create_at: i64,
+    pub expire_at: i64,
+    pub receive_at: i64,
+    pub state: i64,
+    #[serde(rename = "type", serialize_with = "ser_mail_type")]
+    pub ty: String,
+    pub style: MailStyle,
+    pub platform: i64,
+}
+
 /// 邮件元信息（客户端 Torappu.MailMetaInfo）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,7 +290,7 @@ pub struct MailMetaInfo {
     pub survey_mail_id: String,
     #[serde(default)]
     pub state: i64,
-    #[serde(rename = "createAt", alias = "createTime", default)]
+    #[serde(rename = "createTime", alias = "createAt", default)]
     pub create_time: i64,
     #[serde(default)]
     pub has_item: i64,
@@ -241,6 +309,10 @@ pub struct MailMetaInfo {
 pub struct MailTemplate {
     #[serde(rename = "type", alias = "mailType")]
     pub mail_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub survey_mail_id: String,
+    #[serde(default)]
+    pub platform: i64,
     #[serde(default)]
     pub from: String,
     #[serde(default)]
@@ -328,7 +400,11 @@ impl MailState {
                 list.iter()
                     .map(|mail| MailMetaInfo {
                         mail_id: mail.mail_id,
-                        survey_mail_id: String::new(),
+                        survey_mail_id: if mail.is_survey() {
+                            mail.survey_id()
+                        } else {
+                            String::new()
+                        },
                         state: mail.state,
                         create_time: mail.create_at,
                         has_item: i64::from(mail.has_attachment()),
@@ -339,7 +415,7 @@ impl MailState {
             .unwrap_or_default()
     }
 
-    /// 邮件列表：请求的三个 id 列表里命中任意一个即返回（三列表都为空 → 空列表）。
+    /// 邮件列表：仅按该邮件类型对应的 id 列表匹配（三列表都为空 → 空列表）。
     pub fn mailbox(
         &self,
         uid: &str,
@@ -369,10 +445,9 @@ impl MailState {
         let Some(list) = self.user.get_mut(uid) else {
             return MailClaim::default();
         };
-        let Some(mail) = list
-            .iter_mut()
-            .find(|mail| mail.mail_id == mail_id && type_matches(&mail.ty, request_type))
-        else {
+        let Some(mail) = list.iter_mut().find(|mail| {
+            !mail.is_survey() && mail.mail_id == mail_id && type_matches(&mail.ty, request_type)
+        }) else {
             return MailClaim::default();
         };
         if mail.receive_at != -1 || mail.expired(now) {
@@ -380,7 +455,10 @@ impl MailState {
         }
         mail.receive_at = now;
         mail.state = 1;
-        MailClaim { claims: vec![(mail.mail_id, now)], items: mail.items.clone() }
+        MailClaim {
+            claims: vec![(mail.mail_id, now)],
+            items: mail.items.clone(),
+        }
     }
 
     /// 一键领取：按三个 id 列表过滤后批量标记。
@@ -397,7 +475,7 @@ impl MailState {
         };
         let mut claim = MailClaim::default();
         for mail in list.iter_mut() {
-            if !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
+            if mail.is_survey() || !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
                 continue;
             }
             if mail.receive_at != -1 || mail.expired(now) {
@@ -430,7 +508,7 @@ impl MailState {
         reverted
     }
 
-    /// 一键删除已读邮件；未领取且仍有附件的邮件保留（参考实现同口径）。
+    /// 一键删除已读/已领邮件；保留未读空信及未领取附件。
     pub fn remove_all_received(
         &mut self,
         uid: &str,
@@ -446,7 +524,8 @@ impl MailState {
             if !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
                 return true;
             }
-            mail.has_attachment()
+            let received = mail.receive_at != -1 || mail.state == 1;
+            !received || mail.has_attachment()
         });
         before - list.len()
     }
@@ -480,9 +559,12 @@ fn matches_filters(
     sys_mail_ids: &[i64],
     survey_mail_ids: &[String],
 ) -> bool {
-    mail_ids.contains(&mail.mail_id)
-        || sys_mail_ids.contains(&mail.mail_id)
-        || survey_mail_ids.iter().any(|id| id == &mail.mail_id.to_string())
+    match normalize_type(&mail.ty).as_str() {
+        TYPE_FROM_PERSON => mail_ids.contains(&mail.mail_id),
+        TYPE_FROM_SYSTEM => sys_mail_ids.contains(&mail.mail_id),
+        TYPE_SURVEY => survey_mail_ids.iter().any(|id| id == &mail.survey_id()),
+        _ => false,
+    }
 }
 
 /// 解析种子字节（`{"mails": [...]}` 或裸数组）；配置库/文件同一条解析路径。

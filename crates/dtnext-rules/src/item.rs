@@ -1,10 +1,13 @@
 //! /user/useItem —— 使用物品（M0 模块 #1）。
 //!
-//! 语义对齐旧实现（D:\develop\DoctorateTs\app\game\kernel\inventory.ts）：
+//! 直接使用仅允许理智补给与礼包；改名卡、凭证等由专用规则入口消费。
 //! - 余额来源按 ItemType 三选一：status 字段 / inventory[itemId] / consumable[itemId][instId].count；
-//!   未登记的类型不校验（旧实现 canConsume 返回 null 即不拦截）；
-//! - 礼包（item_table.ItemPackInfos.content 非空）按「份数 × content.count」发放内容物；
-//! - AP_SUPPLY 按 item_table.ApSupplies[itemId].ap 折算成 AP_GAMEPLAY（配置缺失则 fail-closed）。
+//! - 礼包按 ItemPackInfos.Content 发放，缺失/不支持的配置拒绝使用并保留本体；
+//! - AP_SUPPLY 按 ApSupplies.Ap 折算理智，先计自然恢复，再校验 ApBuyThreshold；
+//! - 公开入口成功后才提交隔离状态，失败不留下扣物品或部分发奖。
+
+/// 旧版本 WAL 的物品规则，保留当时的扣减与发放行为。
+pub mod legacy;
 
 use std::collections::HashMap;
 
@@ -128,31 +131,39 @@ fn insufficient(name: &str) -> RuleError {
     RuleError::bad_request(format!("物品不足：{name}"))
 }
 
-/// 使用物品：校验余额 → 扣本体 → 发放产出（礼包 / 理智）。
+/// 使用物品：在隔离状态中校验、扣减与发奖，成功后一次提交。
 pub fn use_item(
     pkg: &Package,
     state: &mut PlayerState,
     now: i64,
     req: &UseItemRequest,
 ) -> Result<UseItemOutcome, RuleError> {
-    if req.count <= 0 {
-        return Err(RuleError::bad_request("数量必须为正整数"));
-    }
+    let mut next = state.fork();
+    let outcome = apply_use_item(pkg, &mut next, now, req)?;
+    *state = next;
+    Ok(outcome)
+}
 
-    let (item_type, item_name) = item_meta(pkg, &req.item_id)?;
-
-    // 产出先全部算出来（配置缺失在扣减之前 fail-closed，不吞物品）
-    let pack = pack_content(pkg, &req.item_id);
-    let mut ap_grant = 0i64;
-    if item_type == "AP_SUPPLY" {
-        match ap_supply_value(pkg, &req.item_id) {
-            Some(ap) if ap > 0 => ap_grant = ap.saturating_mul(req.count),
-            _ => {
-                return Err(RuleError::bad_request(format!(
-                    "该物品无法使用（缺少理智配置）：{}",
-                    req.item_id
-                )))
-            }
+/// 在调用方已隔离的状态上执行；批量使用顺序调用，整批成功后再提交，避免逐项 fork。
+pub(crate) fn apply_use_item(
+    pkg: &Package,
+    state: &mut PlayerState,
+    now: i64,
+    req: &UseItemRequest,
+) -> Result<UseItemOutcome, RuleError> {
+    let (item_type, item_name, pack, ap_grant) = use_item_plan(pkg, req)?;
+    check_consumable_expiry(state, &req.item_id, req.inst_id.as_deref(), now)?;
+    if ap_grant > 0 {
+        let threshold = pkg
+            .root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+            .and_then(|record| record.i64("ApBuyThreshold"))
+            .filter(|threshold| *threshold > 0)
+            .ok_or_else(|| RuleError::bad_request("该物品无法使用（缺少理智上限配置）"))?;
+        let next = current_ap(state, now)
+            .checked_add(ap_grant)
+            .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
+        if next > threshold {
+            return Err(RuleError::bad_request("使用后理智将超过上限"));
         }
     }
 
@@ -166,20 +177,11 @@ pub fn use_item(
     )?;
 
     let mut out = UseItemOutcome::default();
-    if !pack.is_empty() {
-        for bundle in &pack {
-            let qty = bundle.count.saturating_mul(req.count);
-            if qty == 0 {
-                continue;
-            }
-            grant(state, now, &bundle.id, &bundle.ty, qty)?;
-            out.items.push(GrantedItem {
-                id: bundle.id.clone(),
-                count: qty,
-                ty: bundle.ty.clone(),
-            });
-        }
-    } else if ap_grant > 0 {
+    for bundle in pack {
+        grant(state, now, &bundle.id, &bundle.ty, bundle.count)?;
+        out.items.push(bundle);
+    }
+    if ap_grant > 0 {
         // 理智恢复只写 status.ap：参考实现（DoctorateTs inventory.resolveUseItemRewards）
         // 的 items 只含礼包产出，理智条目不进回执，否则客户端会拿到 id 为空的物品条目。
         grant(state, now, "", "AP_GAMEPLAY", ap_grant)?;
@@ -187,25 +189,16 @@ pub fn use_item(
     Ok(out)
 }
 
-/// 只读校验一批使用命令是否可执行（第一次使用 useItems 时整体预检，避免部分生效）。
+/// 只读校验单条命令的类型、配置、数量与余额。
 ///
-/// 与 [`use_item`] 的执行前校验同口径：数量为正、物品存在、AP 补给配置齐备、余额足够。
-pub fn check_use_item(pkg: &Package, state: &mut PlayerState, req: &UseItemRequest) -> Result<(), RuleError> {
-    if req.count <= 0 {
-        return Err(RuleError::bad_request("数量必须为正整数"));
-    }
-    let (item_type, item_name) = item_meta(pkg, &req.item_id)?;
-    if item_type == "AP_SUPPLY" {
-        match ap_supply_value(pkg, &req.item_id) {
-            Some(ap) if ap > 0 => {}
-            _ => {
-                return Err(RuleError::bad_request(format!(
-                    "该物品无法使用（缺少理智配置）：{}",
-                    req.item_id
-                )))
-            }
-        }
-    }
+/// 无业务时间参数，不校验过期或自然恢复后的理智；完整校验由 [`use_item`] 执行。
+/// 批量命令必须在同一个隔离状态上顺序执行，不能用逐条余额预检替代累计校验。
+pub fn check_use_item(
+    pkg: &Package,
+    state: &mut PlayerState,
+    req: &UseItemRequest,
+) -> Result<(), RuleError> {
+    let (item_type, item_name, _, _) = use_item_plan(pkg, req)?;
     check_balance(
         state,
         &item_type,
@@ -214,6 +207,51 @@ pub fn check_use_item(pkg: &Package, state: &mut PlayerState, req: &UseItemReque
         req.inst_id.as_deref(),
         req.count,
     )
+}
+
+fn use_item_plan(
+    pkg: &Package,
+    req: &UseItemRequest,
+) -> Result<(String, String, Vec<GrantedItem>, i64), RuleError> {
+    if req.count <= 0 {
+        return Err(RuleError::bad_request("数量必须为正整数"));
+    }
+    let (item_type, item_name) = item_meta(pkg, &req.item_id)?;
+    let (pack, ap_grant) = match item_type.as_str() {
+        "ITEM_PACK" => (pack_content(pkg, &req.item_id, req.count)?, 0),
+        "AP_SUPPLY" => {
+            let ap = ap_supply_value(pkg, &req.item_id)
+                .filter(|ap| *ap > 0)
+                .ok_or_else(|| {
+                    RuleError::bad_request(format!(
+                        "该物品无法使用（缺少理智配置）：{}",
+                        req.item_id
+                    ))
+                })?;
+            let ap = ap
+                .checked_mul(req.count)
+                .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
+            (Vec::new(), ap)
+        }
+        _ => return Err(RuleError::bad_request("该物品不能直接使用")),
+    };
+    Ok((item_type, item_name, pack, ap_grant))
+}
+
+/// 正的 ts 是消耗品实例的有效期；缺失/非正值保留永久条目语义，边界 ts==now 仍有效。
+pub(crate) fn check_consumable_expiry(
+    state: &mut PlayerState,
+    item_id: &str,
+    inst_id: Option<&str>,
+    now: i64,
+) -> Result<(), RuleError> {
+    let expiry = state
+        .get_i64(&["consumable", item_id, inst_id.unwrap_or(""), "ts"])
+        .unwrap_or(0);
+    if expiry > 0 && expiry < now {
+        return Err(RuleError::bad_request("物品已过期"));
+    }
+    Ok(())
 }
 
 /// 物品类型名 + 显示名（item_table.Items 缺失 → 400）。
@@ -271,6 +309,9 @@ pub(crate) fn deduct(
     inst_id: Option<&str>,
     count: i64,
 ) -> Result<(), RuleError> {
+    if count <= 0 {
+        return Err(RuleError::bad_request("数量必须为正整数"));
+    }
     check_balance(state, item_type, item_name, item_id, inst_id, count)?;
     if let Some(field) = status_field(item_type) {
         let cur = state.get_i64(&["status", field]).unwrap_or(0);
@@ -293,17 +334,24 @@ pub(crate) fn deduct(
 /// 发放理智（AP_GAMEPLAY，与参考实现同口径）：
 /// 先按 lastApAddTime 补自然恢复（上限 maxAp），再叠加数额（购买/补给可超过上限）。
 pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, RuleError> {
+    let next = current_ap(state, now)
+        .checked_add(qty)
+        .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
+    state.set_i64(&["status", "ap"], next)?;
+    state.set_i64(&["status", "lastApAddTime"], now)?;
+    Ok(next)
+}
+
+/// 只读计算自然恢复后的理智，购买/补给须按此值做同口径上限校验。
+pub(crate) fn current_ap(state: &mut PlayerState, now: i64) -> i64 {
     let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
     let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
     let last = state.get_i64(&["status", "lastApAddTime"]).unwrap_or(now);
     if max > 0 && cur < max {
-        let natural = (now - last).div_euclid(360).max(0);
+        let natural = now.saturating_sub(last).div_euclid(360).max(0);
         cur = cur.saturating_add(natural).min(max);
     }
-    let next = cur.saturating_add(qty);
-    state.set_i64(&["status", "ap"], next)?;
-    state.set_i64(&["status", "lastApAddTime"], now)?;
-    Ok(next)
+    cur
 }
 
 /// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
@@ -316,7 +364,10 @@ pub(crate) fn grant(
 ) -> Result<(), RuleError> {
     if let Some(field) = status_field(item_type) {
         let cur = state.get_i64(&["status", field]).unwrap_or(0);
-        state.set_i64(&["status", field], cur + qty)?;
+        let next = cur
+            .checked_add(qty)
+            .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
+        state.set_i64(&["status", field], next)?;
         return Ok(());
     }
     match item_type {
@@ -324,42 +375,78 @@ pub(crate) fn grant(
             grant_ap(state, now, qty)?;
             Ok(())
         }
+        "PLAYER_AVATAR" => {
+            state.set_value(
+                &["avatar", "avatar_icon", item_id],
+                serde_json::json!({ "ts": now, "src": "other" }),
+            )?;
+            Ok(())
+        }
         _ if is_consumable_type(item_type) => {
             let path = ["consumable", item_id, "", "count"];
             let cur = state.get_i64(&path).unwrap_or(0);
-            state.set_i64(&path, cur + qty)?;
+            let next = cur
+                .checked_add(qty)
+                .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
+            state.set_i64(&path, next)?;
             Ok(())
         }
         _ => {
+            state
+                .inventory_count(item_id)
+                .checked_add(qty)
+                .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
             state.inventory_add(item_id, qty)?;
             Ok(())
         }
     }
 }
 
-/// 礼包内容（item_table.ItemPackInfos[itemId].Content）。
-fn pack_content(pkg: &Package, item_id: &str) -> Vec<GrantedItem> {
-    let Some(pack) = pkg.record("item_table", "ItemPackInfos", item_id) else {
-        return Vec::new();
-    };
-    let Some(list) = pack.list("Content") else {
-        return Vec::new();
-    };
+/// 礼包内容（item_table.ItemPackInfos[itemId].Content），份数已倍乘。
+fn pack_content(
+    pkg: &Package,
+    item_id: &str,
+    uses: i64,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let invalid = || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
+    if uses <= 0 {
+        return Err(RuleError::bad_request("数量必须为正整数"));
+    }
+    let list = pkg
+        .record("item_table", "ItemPackInfos", item_id)
+        .and_then(|pack| pack.list("Content"))
+        .filter(|list| !list.is_empty())
+        .ok_or_else(invalid)?;
     let mut out = Vec::with_capacity(list.len());
     for i in 0..list.len() {
-        let Some(bundle) = list.table(i) else { continue };
-        let ty_num = bundle.i64("Type").unwrap_or(0);
+        let bundle = list.table(i).ok_or_else(invalid)?;
+        let ty_num = bundle.i64("Type").ok_or_else(invalid)?;
         let ty = pkg
             .enum_name(ITEM_TYPE_ENUM, ty_num)
-            .unwrap_or("NONE")
-            .to_string();
+            .ok_or_else(invalid)?;
+        if status_field(ty).is_none()
+            && !is_inventory_type(ty)
+            && !is_consumable_type(ty)
+            && ty != "PLAYER_AVATAR"
+        {
+            return Err(RuleError::bad_request(format!(
+                "该礼包包含尚不支持的奖励类型：{ty}"
+            )));
+        }
+        let id = bundle.str("Id").filter(|id| !id.is_empty()).ok_or_else(invalid)?;
+        let count = bundle
+            .i64("Count")
+            .filter(|count| *count > 0)
+            .ok_or_else(invalid)?
+            .checked_mul(uses)
+            .ok_or_else(|| RuleError::bad_request("礼包产出数量溢出"))?;
         out.push(GrantedItem {
-            id: bundle.str("Id").unwrap_or("").to_string(),
-            count: bundle.i64("Count").unwrap_or(1),
-            ty,
+            id: id.to_string(),
+            count,
+            ty: ty.to_string(),
         });
     }
-    out
+    Ok(out)
 }
 
 /// AP_SUPPLY 对应理智数额（item_table.ApSupplies[itemId].ap）。
@@ -376,13 +463,7 @@ pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
 
 /// 修正后的礼包内容（份数倍乘后），供响应/测试断言。
 pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem> {
-    pack_content(pkg, item_id)
-        .into_iter()
-        .map(|mut it| {
-            it.count = it.count.saturating_mul(uses);
-            it
-        })
-        .collect()
+    pack_content(pkg, item_id, uses).unwrap_or_default()
 }
 
 #[allow(dead_code)]

@@ -3,7 +3,7 @@
 //! 语义对照参考实现 D:/develop/DoctorateTs/app/game/modules/character/char.ts：
 //! - upgradeChar：经验卡按 item_table.ExpItems 的 GainExp 折算经验；升级阈值与金币来自
 //!   gamedata_const 的 CharacterExpMap / CharacterUpgradeCostMap（按精英阶段取行），阶段等级上限
-//!   取 character_table.Phases[phase].MaxLevel；经验卡即使已满级也会被消耗（溢出经验清零）；
+//!   取 character_table.Phases[phase].MaxLevel；金币按本次实际获得经验分段计费，满级拒绝喂卡；
 //! - evolveChar：目标阶段必须高于当前、当前阶段满级、EvolveCost 材料与 EvolveGoldCost[星级][目标-1]
 //!   金币足额；成功后写 evolvePhase / level=1 / exp=0，精二换默认皮 #2，并校正技能解锁与模组占位；
 //! - evolveCharUseItem：VOUCHER_ELITE_II_* 直升券（尾号 - 1 必须等于干员星级索引）直接精二；
@@ -17,7 +17,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::char_ops::{
-    char_id_of, char_i64, char_object, costs_affordable, pay_costs, set_char_value, CharCostItem,
+    char_i64, char_id_of, char_object, costs_affordable, pay_costs, set_char_value, CharCostItem,
     CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
 };
 use crate::RuleError;
@@ -101,7 +101,10 @@ fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> 
     }
     let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
     let phases = record.list("Phases")?;
-    phases.table(phase as usize)?.i64("MaxLevel").filter(|value| *value > 0)
+    phases
+        .table(phase as usize)?
+        .i64("MaxLevel")
+        .filter(|value| *value > 0)
 }
 
 /// 某阶段精英化所需金币（EvolveGoldCost[星级][目标阶段 - 1]；-1 表示该星级无此阶段）。
@@ -136,9 +139,7 @@ fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
 fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
     let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
     let value = record.i64("ItemType").unwrap_or(0);
-    package
-        .enum_name(ITEM_TYPE_ENUM, value)
-        .map(str::to_string)
+    package.enum_name(ITEM_TYPE_ENUM, value).map(str::to_string)
 }
 
 /// 直升券校验：ItemType 必须是 family 前缀，且尾号 - 1 等于干员星级索引。
@@ -245,7 +246,12 @@ pub(crate) fn reconcile_skills(
         ordered.push(entry);
     }
     ordered.extend(kept);
-    let new_skills = Value::Array(ordered.iter().map(|item| Value::Object(item.clone())).collect());
+    let new_skills = Value::Array(
+        ordered
+            .iter()
+            .map(|item| Value::Object(item.clone()))
+            .collect(),
+    );
     let old_skills = char.get("skills").cloned().unwrap_or(Value::Null);
     let mut changed = false;
     if new_skills != old_skills {
@@ -271,7 +277,12 @@ pub(crate) fn reconcile_skills(
                 == Some(1)
     });
     if !valid_default {
-        changed |= set_char_value(state, char_inst_id, "defaultSkillIndex", json!(first_unlocked))?;
+        changed |= set_char_value(
+            state,
+            char_inst_id,
+            "defaultSkillIndex",
+            json!(first_unlocked),
+        )?;
     }
     Ok(changed)
 }
@@ -363,7 +374,10 @@ pub(crate) fn reconcile_equips(
             .find(|(_, value)| value.get("locked").and_then(Value::as_i64) == Some(0))
             .map(|(uid, _)| uid.clone());
         if let Some(uid) = unlocked {
-            let current = char.get("currentEquip").and_then(Value::as_str).map(str::to_string);
+            let current = char
+                .get("currentEquip")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let current_ok = current.as_deref().is_some_and(|value| {
                 equip
                     .get(value)
@@ -407,45 +421,69 @@ pub fn upgrade_char(
     let mut exp_total = 0i64;
     for (item_id, count) in exp_mats {
         if *count <= 0 {
-            continue;
+            return Ok(GrowthOutcome::empty(char_inst_id));
         }
-        if let Some(gain) = exp_item_gain(package, item_id) {
-            exp_total += gain * count;
-        }
+        let Some(gain) = exp_item_gain(package, item_id) else {
+            return Ok(GrowthOutcome::empty(char_inst_id));
+        };
+        let Some(added) = gain.checked_mul(*count) else {
+            return Ok(GrowthOutcome::empty(char_inst_id));
+        };
+        let Some(total) = exp_total.checked_add(added) else {
+            return Ok(GrowthOutcome::empty(char_inst_id));
+        };
+        exp_total = total;
         match cards.iter_mut().find(|(id, _)| id == item_id) {
-            Some((_, total)) => *total += count,
+            Some((_, total)) => {
+                let Some(merged) = total.checked_add(*count) else {
+                    return Ok(GrowthOutcome::empty(char_inst_id));
+                };
+                *total = merged;
+            }
             None => cards.push((item_id.clone(), *count)),
         }
+    }
+    if exp_total == 0 {
+        return Ok(GrowthOutcome::empty(char_inst_id));
     }
     let mut level = char_i64(&char, "level").unwrap_or(1).max(1);
     if level > max_level {
         level = max_level;
     }
-    let mut exp = char_i64(&char, "exp").unwrap_or(0).max(0) + exp_total;
-    let mut gold = 0i64;
+    let mut exp = char_i64(&char, "exp").unwrap_or(0).max(0);
+    let mut remaining = exp_total;
+    let mut gold_cost = 0.0_f64;
     if level >= max_level {
-        // 已满级：经验卡照常消耗，溢出经验清零，不产生金币。
-        exp = 0;
-    } else {
-        while level < max_level {
-            let Some(need) = level_exp(&maps, phase, level) else {
-                break;
-            };
-            if exp < need {
-                break;
-            }
-            let Some(cost) = level_gold(&maps, phase, level) else {
-                break;
-            };
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    while remaining > 0 && level < max_level {
+        let Some(need) = level_exp(&maps, phase, level).filter(|need| *need > 0) else {
+            return Ok(GrowthOutcome::empty(char_inst_id));
+        };
+        let Some(cost) = level_gold(&maps, phase, level) else {
+            return Ok(GrowthOutcome::empty(char_inst_id));
+        };
+        if exp >= need {
             exp -= need;
-            gold += cost;
+            level += 1;
+            continue;
+        }
+        let used = remaining.min(need - exp);
+        // 原生 CharacterLvlupViewModel 按各等级的经验单价累计，最后统一 RoundToLong。
+        // 既有经验已在之前支付，未跨级的新增经验也必须计费。
+        gold_cost += used as f64 * cost as f64 / need as f64;
+        exp += used;
+        remaining -= used;
+        if exp == need {
+            exp = 0;
             level += 1;
         }
-        if level >= max_level {
-            level = max_level;
-            exp = 0;
-        }
     }
+    if level >= max_level {
+        level = max_level;
+        exp = 0;
+    }
+    let gold = gold_cost.round() as i64;
     // 先校验经验卡与金币足额，再一次性扣费，避免半途失败。
     for (item_id, count) in &cards {
         if state.inventory_count(item_id) < *count {
@@ -572,24 +610,74 @@ pub fn evolve_char(
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
-/// 直升券的公共准备：实例、星级、道具家族与稀有度匹配、库存至少 1 件。
+/// 新请求必须指定 consumable 实例；None 仅供旧 WAL 重放既有 inventory 记录。
+enum VoucherBalance {
+    LegacyInventory,
+    Consumable { inst_id: String, count: i64 },
+}
+
+impl VoucherBalance {
+    fn consume(self, state: &mut PlayerState, item_id: &str) -> Result<(), RuleError> {
+        match self {
+            Self::LegacyInventory => {
+                state.inventory_add(item_id, -1)?;
+            }
+            Self::Consumable { inst_id, count } => {
+                state.set_i64(&["consumable", item_id, &inst_id, "count"], count - 1)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 直升券的公共准备：实例、星级、道具家族、有效期和对应库存全部通过后才返回扣费计划。
 fn prepare_voucher(
     state: &mut PlayerState,
     package: &Package,
     char_inst_id: i64,
     item_id: &str,
     family: &str,
-) -> Option<(Map<String, Value>, String)> {
+    item_inst_id: Option<&str>,
+    now: i64,
+) -> Option<(Map<String, Value>, String, VoucherBalance)> {
     let char = char_object(state, char_inst_id)?;
     let char_id = char_id_of(&char)?;
     let rarity = rarity_index(package, &char_id)?;
     if !voucher_matches(package, item_id, family, rarity) {
         return None;
     }
-    if state.inventory_count(item_id) < 1 {
-        return None;
-    }
-    Some((char, char_id))
+    let balance = match item_inst_id {
+        None => {
+            // 旧版本只从 inventory 扣券。旧日志不能在升级后改为消耗后来发放的 consumable。
+            if state.inventory_count(item_id) < 1 {
+                return None;
+            }
+            VoucherBalance::LegacyInventory
+        }
+        Some(raw) => {
+            let mut inst_id = if raw.is_empty() {
+                String::new()
+            } else {
+                if !raw.bytes().all(|ch| ch.is_ascii_digit()) {
+                    return None;
+                }
+                raw.parse::<i64>().ok()?.to_string()
+            };
+            // 发奖器的永久券使用空键；原生请求的缺省 int 实例为 0。
+            if inst_id == "0" && !state.contains(&["consumable", item_id, "0"]) {
+                inst_id.clear();
+            }
+            let count = state.get_i64(&["consumable", item_id, &inst_id, "count"])?;
+            let expire_at = state
+                .get_i64(&["consumable", item_id, &inst_id, "ts"])
+                .unwrap_or(-1);
+            if count < 1 || (expire_at > 0 && expire_at <= now) {
+                return None;
+            }
+            VoucherBalance::Consumable { inst_id, count }
+        }
+    };
+    Some((char, char_id, balance))
 }
 
 /// /charBuild/evolveCharUseItem：精二直升券（VOUCHER_ELITE_II_*）。
@@ -598,12 +686,21 @@ pub fn evolve_char_use_item(
     package: Option<&Package>,
     char_inst_id: i64,
     item_id: &str,
+    item_inst_id: Option<&str>,
+    now: i64,
 ) -> Result<GrowthOutcome, RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验证书"));
     };
-    let Some((char, char_id)) =
-        prepare_voucher(state, package, char_inst_id, item_id, VOUCHER_ELITE_II)
+    let Some((char, char_id, balance)) = prepare_voucher(
+        state,
+        package,
+        char_inst_id,
+        item_id,
+        VOUCHER_ELITE_II,
+        item_inst_id,
+        now,
+    )
     else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
@@ -611,7 +708,7 @@ pub fn evolve_char_use_item(
     if phase >= 2 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    state.inventory_add(item_id, -1)?;
+    balance.consume(state, item_id)?;
     set_char_value(state, char_inst_id, "evolvePhase", json!(2))?;
     set_char_value(state, char_inst_id, "level", json!(1))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
@@ -627,12 +724,21 @@ pub fn upgrade_char_level_max_use_item(
     package: Option<&Package>,
     char_inst_id: i64,
     item_id: &str,
+    item_inst_id: Option<&str>,
+    now: i64,
 ) -> Result<GrowthOutcome, RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验证书"));
     };
-    let Some((char, char_id)) =
-        prepare_voucher(state, package, char_inst_id, item_id, VOUCHER_LEVELMAX)
+    let Some((char, char_id, balance)) = prepare_voucher(
+        state,
+        package,
+        char_inst_id,
+        item_id,
+        VOUCHER_LEVELMAX,
+        item_inst_id,
+        now,
+    )
     else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
@@ -644,7 +750,7 @@ pub fn upgrade_char_level_max_use_item(
     if char_i64(&char, "level").unwrap_or(1) >= max_level {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    state.inventory_add(item_id, -1)?;
+    balance.consume(state, item_id)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
     Ok(GrowthOutcome::done(char_inst_id))
@@ -657,16 +763,27 @@ pub fn upgrade_specialized_skill_use_item(
     char_inst_id: i64,
     skill_index: i64,
     item_id: &str,
+    item_inst_id: Option<&str>,
+    now: i64,
 ) -> Result<GrowthOutcome, RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验证书"));
     };
-    let Some((char, _char_id)) =
-        prepare_voucher(state, package, char_inst_id, item_id, VOUCHER_SPECIALLEVELMAX)
-    else {
+    let Some((char, _char_id, balance)) = prepare_voucher(
+        state,
+        package,
+        char_inst_id,
+        item_id,
+        VOUCHER_SPECIALLEVELMAX,
+        item_inst_id,
+        now,
+    ) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    let mut skills = char
+    let Some((_, template, profile)) = crate::char_ops::active_profile(&char) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let mut skills = profile
         .get("skills")
         .and_then(Value::as_array)
         .cloned()
@@ -680,16 +797,28 @@ pub fn upgrade_specialized_skill_use_item(
     if skill.get("unlock").and_then(Value::as_i64).unwrap_or(0) != 1 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    if skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0) >= 3 {
+    if skill.get("state").and_then(Value::as_i64).unwrap_or(0) != 0
+        || skill.get("completeUpgradeTime").and_then(Value::as_i64).unwrap_or(-1) > 0
+    {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
+    if skill
+        .get("specializeLevel")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        >= 3
+    {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
     skill.insert("specializeLevel".to_string(), json!(3));
     skill.insert("state".to_string(), json!(0));
     skill.insert("completeUpgradeTime".to_string(), json!(-1));
-    state.inventory_add(item_id, -1)?;
-    set_char_value(
+    balance.consume(state, item_id)?;
+    crate::char_ops::set_profile_value(
         state,
         char_inst_id,
+        &char,
+        template.as_deref(),
         "skills",
         Value::Array(skills.into_iter().collect()),
     )?;

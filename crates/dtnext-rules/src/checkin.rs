@@ -1,21 +1,19 @@
 //! 每日签到（/user/checkIn）与团队收集奖励（/user/receiveTeamCollectionReward）。
 //!
-//! 签到语义对齐参考实现 checkin.ts：每日刷新（官方 04:00，服务端按 day key 判定）把
-//! canCheckIn 置 1 并让 checkInRewardIndex 前进；领取时按 checkInGroupId 的 Items 取
-//! 当前档位奖励、写 checkInHistory，月卡生效期内追加订阅奖励。参考实现依赖事件总线
-//! 的 refresh:daily/monthly；本实现改为**请求时惰性刷新**：存档里新增
-//! `checkInRefreshDay`（day key）作为刷新标记（客户端对未知字段是忽略语义）。
-//!
-//! 团队收集奖励对齐 user/status.ts receiveTeamCollectionReward：奖励来自
-//! handbook_info_table.TeamMissionList[rewardId]（PowerId/FavorPoint/Item），
-//! 门槛是该势力已收集干员的信赖点数合计 ≥ FavorPoint，领取后写
-//! collectionReward.team[rewardId]=1（幂等）。
+//! 签到按官方内容包的生效组及 04:00（UTC+8）游戏日惰性刷新；独立刷新锚放在
+//! 隐藏分区 dnExt.checkIn，旧 checkInRefreshDay 在首次成功请求时迁移。
+//! 团队收集门槛使用 favor_table 换算后的信赖百分比，与 PC 客户端
+//! HandBookV2MissionTrackPoint._RefreshFavorSumMap 的 FavorData.Percent 累加口径一致。
 
-use dtnext_data::{Package, Record};
+/// 旧 WAL 使用原规则重放，避免升级后用新规则重新解释已提交的签到与团队奖励。
+pub mod legacy;
+
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
@@ -30,31 +28,6 @@ pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 
 /// 每日刷新边界：官方 04:00（UTC+8）→ epoch UTC 20:00，即 now + 4h 的 UTC 日界。
 pub const DAILY_REFRESH_OFFSET_SECS: i64 = 4 * 3600;
-
-fn enum_type(package: &Package, ty: i64) -> String {
-    package
-        .enum_name(ITEM_TYPE_ENUM, ty)
-        .unwrap_or("MATERIAL")
-        .to_string()
-}
-
-fn bundle_of(package: &Package, bundle: Record<'_>) -> RewardBundle {
-    RewardBundle {
-        id: bundle.str("Id").unwrap_or("").to_string(),
-        count: bundle.i64("Count").unwrap_or(0),
-        item_type: enum_type(package, bundle.i64("Type").unwrap_or(0)),
-    }
-}
-
-fn bundles_of(package: &Package, list: dtnext_data::List<'_>) -> Vec<RewardBundle> {
-    let mut out = Vec::with_capacity(list.len());
-    for index in 0..list.len() {
-        if let Some(bundle) = list.table(index) {
-            out.push(bundle_of(package, bundle));
-        }
-    }
-    out
-}
 
 /// 当前生效的签到组（SignStartTime <= now <= SignEndTime），返回 (groupId, 奖励列表)。
 fn current_group(package: &Package, now: i64) -> Option<(String, Vec<RewardBundle>)> {
@@ -77,7 +50,7 @@ fn current_group(package: &Package, now: i64) -> Option<(String, Vec<RewardBundl
                         out.push(RewardBundle {
                             id: item.str("ItemId").unwrap_or("").to_string(),
                             count: item.i64("Count").unwrap_or(0),
-                            item_type: enum_type(package, item.i64("ItemType").unwrap_or(0)),
+                            item_type: item_type_name(package, item.i64("ItemType").unwrap_or(0)),
                         });
                     }
                     out
@@ -102,19 +75,21 @@ fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> Result<
 }
 
 fn int_of(map: &Map<String, Value>, key: &str) -> i64 {
-    map.get(key).and_then(Value::as_i64).unwrap_or(0)
+    map.get(key)
+        .and_then(|value| value.as_i64().or_else(|| value.as_bool().map(i64::from)))
+        .unwrap_or(0)
 }
 
 fn set_int(map: &mut Map<String, Value>, key: &str, value: i64) {
     map.insert(key.to_string(), Value::from(value));
 }
 
-/// 月卡订阅奖励（status.monthlySubscriptionStartTime/EndTime 覆盖 now 时追加）。
+/// 月卡订阅奖励；状态有效期和内容档位有效期必须同时覆盖 now。
 fn subscription_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Vec<RewardBundle> {
+) -> Result<Vec<RewardBundle>, RuleError> {
     let start = state
         .get_i64(&["status", "monthlySubscriptionStartTime"])
         .unwrap_or(0);
@@ -122,39 +97,41 @@ fn subscription_rewards(
         .get_i64(&["status", "monthlySubscriptionEndTime"])
         .unwrap_or(0);
     if start <= 0 || end <= 0 || now < start || now > end {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let Some(root) = package.root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS) else {
-        return Vec::new();
-    };
-    let Some(current_id) = root.str("CurrentMonthlySubId") else {
-        return Vec::new();
-    };
-    // MonthlySubItem 是 dict<string, list<MonthlyDailyBonusGroup>>：索引指向值向量起点，
-    // 用 record_list 读；每个档位有 StartTime/EndTime，取覆盖 now 的档（老数据分两档，
-    // 都不覆盖时回退最后一档，避免 2020 年档位永不生效）。
-    let Some(groups) = package.record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id) else {
-        return Vec::new();
-    };
-    let mut pick = groups.len().saturating_sub(1);
-    for idx in 0..groups.len() {
-        let Some(group) = groups.table(idx) else {
+    let root = package
+        .root_record(CHECKIN_TABLE, CHECKIN_ROOT_CLASS)
+        .ok_or_else(|| RuleError::internal("签到内容缺少月卡配置"))?;
+    let current_id = root
+        .str("CurrentMonthlySubId")
+        .ok_or_else(|| RuleError::internal("签到内容缺少当前月卡档位"))?;
+    // MonthlySubItem 是 dict<string, list<MonthlyDailyBonusGroup>>，不允许在时间窗外
+    // 回退最后一档，否则过期内容包仍可能发出错误的月卡奖励。
+    let groups = package
+        .record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
+        .ok_or_else(|| RuleError::internal("签到内容缺少月卡奖励列表"))?;
+    for index in 0..groups.len() {
+        let Some(group) = groups.table(index) else {
             continue;
         };
         let start = group.i64("StartTime").unwrap_or(0);
         let end = group.i64("EndTime").unwrap_or(0);
         if start <= now && now <= end {
-            pick = idx;
-            break;
+            let rewards = group
+                .list("Items")
+                .map(|items| RewardBundle::from_list(package, items))
+                .unwrap_or_default();
+            if rewards.is_empty()
+                || rewards
+                    .iter()
+                    .any(|reward| reward.id.is_empty() || reward.count <= 0)
+            {
+                return Err(RuleError::internal("当前月卡奖励配置无效"));
+            }
+            return Ok(rewards);
         }
     }
-    let Some(group) = groups.table(pick) else {
-        return Vec::new();
-    };
-    group
-        .list("Items")
-        .map(|items| bundles_of(package, items))
-        .unwrap_or_default()
+    Err(RuleError::internal("签到内容未覆盖当前月卡奖励时间窗"))
 }
 
 /// 签到结果（响应里 signInRewards / subscriptionRewards 两个数组）。
@@ -171,80 +148,88 @@ pub fn check_in(
     package: &Package,
     now: i64,
 ) -> Result<CheckInOutcome, RuleError> {
+    let (group_id, rewards) = current_group(package, now)
+        .ok_or_else(|| RuleError::internal("签到内容未覆盖当前时间，请更新内容包"))?;
     let mut map = read_partition(state);
-    let mut changed = false;
-
-    // 月签到组切换（官方 refresh:monthly）：当前时间匹配到新组时重置进度。
-    if let Some((group_id, _rewards)) = current_group(package, now) {
-        let stored = map.get("checkInGroupId").and_then(Value::as_str).unwrap_or("");
-        if stored != group_id {
-            map.insert("checkInGroupId".to_string(), Value::String(group_id));
-            map.insert("checkInHistory".to_string(), Value::Array(Vec::new()));
-            set_int(&mut map, "checkInRewardIndex", -1);
-            changed = true;
-        }
+    let legacy_marker = map.remove("checkInRefreshDay");
+    let legacy_day = legacy_marker.as_ref().and_then(Value::as_i64);
+    let stored_day = ext_get_i64(state, &["checkIn", "refreshDay"]).or(legacy_day);
+    let day = now.saturating_add(DAILY_REFRESH_OFFSET_SECS).div_euclid(86400);
+    if stored_day.is_some_and(|stored| stored > day) {
+        return Err(RuleError::bad_request("签到时间早于已记录的游戏日"));
     }
-
-    // 每日重置（官方 refresh:daily）：首次见到该字段只记日期，不推进进度。
-    let day = (now + DAILY_REFRESH_OFFSET_SECS).div_euclid(86400);
-    let stored_day = map.get("checkInRefreshDay").and_then(Value::as_i64);
-    if stored_day != Some(day) {
-        if stored_day.is_some() && int_of(&map, "canCheckIn") != 1 {
-            set_int(&mut map, "canCheckIn", 1);
-            let next = int_of(&map, "checkInRewardIndex") + 1;
-            set_int(&mut map, "checkInRewardIndex", next);
+    let mut changed = legacy_marker.is_some() || stored_day != Some(day);
+    let stored_group = map
+        .get("checkInGroupId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if stored_group != group_id {
+        // 旧档可能尚无本服刷新锚；也不能让未来签到组在时钟回拨后重新领取旧月。
+        if package
+            .record(CHECKIN_TABLE, CHECKIN_GROUPS, stored_group)
+            .and_then(|record| record.i64("SignStartTime"))
+            .is_some_and(|start| start > now)
+        {
+            return Err(RuleError::bad_request("签到时间早于存档中的签到组"));
         }
-        set_int(&mut map, "checkInRefreshDay", day);
+        map.insert("checkInGroupId".to_string(), Value::String(group_id));
+        map.insert("checkInHistory".to_string(), Value::Array(Vec::new()));
+        set_int(&mut map, "checkInRewardIndex", 0);
+        set_int(&mut map, "canCheckIn", 1);
+        changed = true;
+    } else if stored_day.is_some_and(|stored| stored < day) && int_of(&map, "canCheckIn") != 1 {
+        // 未领取的档位保留；跨越多个游戏日也只推进下一档，不补签漏掉的日子。
+        set_int(&mut map, "canCheckIn", 1);
+        let next = int_of(&map, "checkInRewardIndex").saturating_add(1).max(0);
+        set_int(&mut map, "checkInRewardIndex", next);
         changed = true;
     }
 
     if int_of(&map, "canCheckIn") != 1 {
         if changed {
-            write_partition(state, &map)?;
+            let mut prepared = state.fork();
+            write_partition(&mut prepared, &map)?;
+            ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
+            *state = prepared;
         }
-        return Ok(CheckInOutcome::default());
+        return Ok(CheckInOutcome {
+            changed,
+            ..CheckInOutcome::default()
+        });
     }
 
-    // 领取：按当前组与档位发奖，追加一条签到历史。
-    let Some((group_id, rewards)) = current_group(package, now) else {
-        if changed {
-            write_partition(state, &map)?;
-        }
-        return Ok(CheckInOutcome::default());
-    };
-    map.insert("checkInGroupId".to_string(), Value::String(group_id));
+    // 修复旧版月切遗留的 -1，但不把越界进度钳到最后一档重复发奖。
+    let index = int_of(&map, "checkInRewardIndex").max(0);
+    let reward = usize::try_from(index)
+        .ok()
+        .and_then(|index| rewards.get(index))
+        .filter(|reward| !reward.id.is_empty() && reward.count > 0)
+        .ok_or_else(|| RuleError::internal("签到奖励档位无效"))?;
+    let subscription = subscription_rewards(state, package, now)?;
+    set_int(&mut map, "checkInRewardIndex", index);
     set_int(&mut map, "canCheckIn", 0);
-    let mut index = int_of(&map, "checkInRewardIndex");
-    if index < 0 {
-        index = 0;
-    }
-    let idx = if rewards.is_empty() {
-        usize::MAX
-    } else {
-        (index as usize).min(rewards.len() - 1)
-    };
-    let mut granted: Vec<GrantedItem> = Vec::new();
-    if idx != usize::MAX {
-        let reward = rewards[idx].clone();
-        if reward.count > 0 && !reward.id.is_empty() {
-            granted = grant_rewards(state, Some(package), now, &[reward])?;
-        }
-        match map.get_mut("checkInHistory").and_then(Value::as_array_mut) {
-            Some(history) => history.push(Value::from(0)),
-            None => {
-                map.insert("checkInHistory".to_string(), Value::Array(vec![Value::from(0)]));
-            }
+    match map.get_mut("checkInHistory").and_then(Value::as_array_mut) {
+        Some(history) => history.push(Value::from(0)),
+        None => {
+            map.insert("checkInHistory".to_string(), Value::Array(vec![Value::from(0)]));
         }
     }
-    let subscription = subscription_rewards(state, package, now);
-    let subscription_items = if subscription.is_empty() {
-        Vec::new()
-    } else {
-        grant_rewards(state, Some(package), now, &subscription)?
-    };
-    write_partition(state, &map)?;
+
+    // 奖励、领取记录和刷新锚在同一准备态提交；直接调用规则时也不留下部分发奖。
+    let mut prepared = state.fork();
+    let sign_in = grant_rewards(&mut prepared, Some(package), now, std::slice::from_ref(reward))?;
+    if sign_in.is_empty() {
+        return Err(RuleError::internal("签到奖励未实际发放"));
+    }
+    let subscription_items = grant_rewards(&mut prepared, Some(package), now, &subscription)?;
+    // 只在本次真正完成签到时领取本周事相结晶，与签到奖励和记录一起原子提交。
+    // 旧 op100 仍走 checkin::legacy；新提交的实际分区由分片 WAL 冻结。
+    crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
+    write_partition(&mut prepared, &map)?;
+    ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
+    *state = prepared;
     Ok(CheckInOutcome {
-        sign_in: granted,
+        sign_in,
         subscription: subscription_items,
         changed: true,
     })
@@ -257,7 +242,8 @@ pub fn team_collection_reward(
     now: i64,
     reward_id: &str,
 ) -> Result<Vec<GrantedItem>, RuleError> {
-    let Some(mission) = package.record(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, reward_id) else {
+    let Some(mission) = package.record(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, reward_id)
+    else {
         return Ok(Vec::new());
     };
     let Some(need) = mission.i64("FavorPoint") else {
@@ -270,7 +256,7 @@ pub fn team_collection_reward(
     let Some(item) = mission.table("Item") else {
         return Ok(Vec::new());
     };
-    let reward = bundle_of(package, item);
+    let reward = RewardBundle::from_record(package, item);
     if reward.id.is_empty() || reward.count <= 0 {
         return Ok(Vec::new());
     }
@@ -295,24 +281,50 @@ pub fn team_collection_reward(
         return Ok(Vec::new());
     }
 
+    let mut prepared = state.fork();
+    let items = grant_rewards(&mut prepared, Some(package), now, &[reward])?;
+    if items.is_empty() {
+        return Err(RuleError::internal("团队收集奖励未实际发放"));
+    }
     team.insert(reward_id.to_string(), Value::from(1));
-    state.set_value(&["collectionReward"], Value::Object(collection))?;
-    grant_rewards(state, Some(package), now, &[reward])
+    prepared.set_value(&["collectionReward"], Value::Object(collection))?;
+    *state = prepared;
+    Ok(items)
 }
 
-/// 某势力已收集干员的信赖点数合计（charId 去重取最大值，与参考实现同口径）。
+/// 某势力已收集干员的显示信赖合计，同一 charId 的重复实例只取最高信赖。
+/// PC 原生 _RefreshFavorSumMap 从 FavorDB.GetFavorData(raw).percent 累加，不能累加 raw。
+/// 原生 TraverseCharForceId 会排除 HandbookDict.IsLimited 模板；其它不同 charId 的
+/// 异格仍逐个计数，不能按 SpCharGroups 全部合并。
 fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i64 {
     let Some(char_keys) = state.object_keys(&["troop", "chars"]) else {
         return 0;
     };
-    let mut best: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let Some(favor) = package.root_record("favor_table", "clz_Torappu_FavorTable") else {
+        return 0;
+    };
+    let Some(frames) = favor.list("FavorFrames") else {
+        return 0;
+    };
+    let mut thresholds = Vec::with_capacity(frames.len());
+    for index in 0..frames.len() {
+        let Some(data) = frames.table(index).and_then(|frame| frame.table("Data")) else {
+            continue;
+        };
+        if let (Some(point), Some(percent)) = (data.i64("FavorPoint"), data.i64("Percent")) {
+            thresholds.push((point, percent));
+        }
+    }
+    let mut best: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for inst in char_keys {
         let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
             continue;
         };
         let favor = state
-            .get_i64(&["troop", "chars", inst.as_str(), "favorPoint"])
-            .unwrap_or(0);
+            .get_f64(&["troop", "chars", inst.as_str(), "favorPoint"])
+            .unwrap_or(0.0)
+            .max(0.0)
+            .floor() as i64;
         best.entry(char_id)
             .and_modify(|value| *value = (*value).max(favor))
             .or_insert(favor);
@@ -320,13 +332,25 @@ fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i6
     let mut total = 0;
     for (char_id, favor) in best {
         if belongs_to_power(package, &char_id, power_id) {
-            total += favor;
+            let percent = thresholds
+                .iter()
+                .filter(|(point, _)| *point <= favor)
+                .map(|(_, percent)| *percent)
+                .max()
+                .unwrap_or(0);
+            total += percent;
         }
     }
     total
 }
 
 fn belongs_to_power(package: &Package, char_id: &str, power_id: &str) -> bool {
+    let Some(handbook) = package.record(HANDBOOK_INFO_TABLE, "HandbookDict", char_id) else {
+        return false;
+    };
+    if handbook.bool("IsLimited").unwrap_or(false) {
+        return false;
+    }
     let Some(record) = package.record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id) else {
         return false;
     };

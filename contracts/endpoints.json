@@ -2581,13 +2581,13 @@
       "path": "/social/getFriendRequestList",
       "method": "POST",
       "request": "GetFriendRequestListRequest",
-      "response": "GetFriendRequestListResponse",
+      "response": "GetFriendRequestResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -2629,14 +2629,14 @@
       "service": "social/sendFriendRequest",
       "path": "/social/sendFriendRequest",
       "method": "POST",
-      "request": "SocialSendFriendRequestRequest",
-      "response": "SendFriendRequestResponse",
+      "request": "SendFriendRequest",
+      "response": "SendFriendResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -2656,6 +2656,11 @@
       "response_layout": {
         "fields": [
           {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -2666,14 +2671,14 @@
       "service": "social/processFriendRequest",
       "path": "/social/processFriendRequest",
       "method": "POST",
-      "request": "SocialProcessFriendRequestRequest",
-      "response": "ProcessFriendRequestResponse",
+      "request": "ProcessFriendRequest",
+      "response": "ProcessFriendResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -2683,7 +2688,7 @@
               "friendId"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -2692,7 +2697,7 @@
               "action"
             ],
             "ty": "i64",
-            "required": false,
+            "required": true,
             "source": "client"
           }
         ]
@@ -2702,10 +2707,9 @@
       "response_layout": {
         "fields": [
           {
-            "name": "friend_num",
+            "name": "result",
             "kind": "i64",
-            "wire": "friendNum",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -2756,13 +2760,13 @@
       "path": "/social/setFriendAlias",
       "method": "POST",
       "request": "SetFriendAliasRequest",
-      "response": "SetFriendAliasResponse",
+      "response": "SetAssistAliasResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -2790,6 +2794,11 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "result",
+            "kind": "json",
+            "source": "client"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -2828,7 +2837,7 @@
         "fields": [
           {
             "name": "result",
-            "kind": "i64",
+            "kind": "json",
             "source": "compat"
           },
           {
@@ -3487,7 +3496,7 @@
               "customIndex"
             ],
             "ty": "string",
-            "required": true,
+            "required": false,
             "source": "client"
           },
           {
@@ -3496,7 +3505,7 @@
               "templateGroup"
             ],
             "ty": "string",
-            "required": true,
+            "required": false,
             "source": "client"
           }
         ]
@@ -3524,7 +3533,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "char_inst_id",
@@ -3541,7 +3550,7 @@
               "skinId"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
           }
         ]
@@ -3569,7 +3578,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "avatar_type",
@@ -3614,7 +3623,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "resume",
@@ -3655,7 +3664,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "nick_name",
@@ -3696,7 +3705,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "item_id",
@@ -3754,6 +3763,10 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
       "handler": "buy-ap",
       "auth": true,
       "response_layout": {
@@ -3781,7 +3794,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "count",
@@ -3817,7 +3830,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "items",
@@ -3874,11 +3887,6 @@
       "auth": true,
       "response_layout": {
         "fields": [
-          {
-            "name": "items",
-            "kind": "json",
-            "source": "compat"
-          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -3956,6 +3964,10 @@
       "response_layout": {
         "fields": [
           {
+            "name": "items",
+            "kind": "json"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -3991,11 +4003,6 @@
       "auth": true,
       "response_layout": {
         "fields": [
-          {
-            "name": "items",
-            "kind": "json",
-            "source": "compat"
-          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -4049,14 +4056,14 @@
       "service": "mission/confirmMultiGroupMissionList",
       "path": "/mission/confirmMultiGroupMissionList",
       "method": "POST",
-      "request": "ConfirmMultiGroupMissionListRequest",
-      "response": "ConfirmMultiGroupMissionListResponse",
+      "request": "TemplateActivityConfirmMissionRequest",
+      "response": "TemplateActivityConfirmMissionResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -4086,8 +4093,7 @@
         "fields": [
           {
             "name": "items",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "playerDataDelta",
@@ -4711,9 +4717,9 @@
             "wire": [
               "instId"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
-            "source": "compat"
+            "source": "client"
           }
         ]
       },
@@ -4746,6 +4752,7 @@
           {
             "name": "char_inst_id",
             "wire": [
+              "charInsId",
               "charInstId"
             ],
             "ty": "i64",
@@ -4764,11 +4771,12 @@
           {
             "name": "inst_id",
             "wire": [
+              "itemInsId",
               "instId"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
-            "source": "compat"
+            "source": "client"
           }
         ]
       },
@@ -4801,6 +4809,7 @@
           {
             "name": "char_inst_id",
             "wire": [
+              "charInsId",
               "charInstId"
             ],
             "ty": "i64",
@@ -4828,11 +4837,12 @@
           {
             "name": "inst_id",
             "wire": [
+              "itemInsId",
               "instId"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
-            "source": "compat"
+            "source": "client"
           }
         ]
       },
@@ -5350,6 +5360,10 @@
       "response_layout": {
         "fields": [
           {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -5467,6 +5481,12 @@
             "kind": "json",
             "wire": "mailList",
             "source": "compat"
+          },
+          {
+            "name": "survey_mail_list",
+            "kind": "json",
+            "wire": "surveyMailList",
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -5902,14 +5922,14 @@
       "service": "quest/finishStoryStage",
       "path": "/quest/finishStoryStage",
       "method": "POST",
-      "request": "FinishStoryStageRequest",
-      "response": "FinishStoryStageResponse",
+      "request": "SpecialStoryStageRewardRequest",
+      "response": "SpecialStoryStageRewardResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -5929,22 +5949,8 @@
       "response_layout": {
         "fields": [
           {
-            "name": "result",
-            "kind": "i64"
-          },
-          {
-            "name": "alert",
-            "kind": "json"
-          },
-          {
             "name": "rewards",
             "kind": "json"
-          },
-          {
-            "name": "unlock_stages",
-            "kind": "json",
-            "wire": "unlockStages",
-            "source": "compat"
           },
           {
             "name": "playerDataDelta",
@@ -6028,7 +6034,7 @@
           {
             "name": "items",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -6102,7 +6108,11 @@
             ],
             "ty": "i64",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 2147483647
+            }
           }
         ]
       },
@@ -6148,7 +6158,11 @@
             ],
             "ty": "i64",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 2147483647
+            }
           }
         ]
       },
@@ -6203,7 +6217,11 @@
             ],
             "ty": "i64",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 2147483647
+            }
           }
         ]
       },
@@ -6258,7 +6276,11 @@
             ],
             "ty": "i64",
             "required": true,
-            "source": "client"
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 2147483647
+            }
           }
         ]
       },
@@ -6278,12 +6300,12 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "auth": true,
       "service": "medal/rewardMedal",
       "path": "/medal/rewardMedal",
-      "request": "RewardMedalRequest",
-      "response": "RewardMedalResponse",
+      "request": "GetRewardMedalRequest",
+      "response": "GetRewardMedalResponse",
       "handler": "medal-reward-medal",
       "body": {
         "mode": "optional-object",
@@ -6312,14 +6334,12 @@
         "fields": [
           {
             "name": "items",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "push_message",
             "wire": "pushMessage",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "playerDataDelta",
@@ -6518,7 +6538,7 @@
       "response": "ReceiveTeamCollectionRewardResponse",
       "handler": "user-receive-team-collection-reward",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "reward_id",
@@ -6625,8 +6645,8 @@
       "auth": true,
       "service": "storyreview/unlockStoryByCoin",
       "path": "/storyreview/unlockStoryByCoin",
-      "request": "UnlockStoryByCoinRequest",
-      "response": "UnlockStoryByCoinResponse",
+      "request": "UnlockReviewByCoinRequest",
+      "response": "UnlockReviewByCoinResponse",
       "handler": "storyreview-unlock-story-by-coin",
       "body": {
         "mode": "optional-object",
@@ -6663,7 +6683,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "auth": true,
       "service": "storyreview/rewardGroup",
       "path": "/storyreview/rewardGroup",
@@ -6688,8 +6708,7 @@
         "fields": [
           {
             "name": "items",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "playerDataDelta",
@@ -6798,7 +6817,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "auth": true,
       "service": "charBuild/getSpCharMissionReward",
       "path": "/charBuild/getSpCharMissionReward",
@@ -6832,8 +6851,7 @@
         "fields": [
           {
             "name": "items",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "playerDataDelta",
@@ -6849,12 +6867,12 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "auth": true,
       "service": "charBuild/addonStory/unlock",
       "path": "/charBuild/addonStory/unlock",
-      "request": "AddonStoryUnlockRequest",
-      "response": "AddonStoryUnlockResponse",
+      "request": "HandBookUnlockStoryCharBuildRequest",
+      "response": "HandBookUnlockStoryCharBuildResponse",
       "handler": "char-build-addon-story-unlock",
       "body": {
         "mode": "optional-object",
@@ -6883,14 +6901,12 @@
         "fields": [
           {
             "name": "rewards",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "push_message",
             "wire": "pushMessage",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "playerDataDelta",
@@ -7002,7 +7018,11 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": []
+      }
     },
     {
       "service": "gacha/finishNormalGacha",
@@ -7016,7 +7036,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "slot_id",
@@ -7041,7 +7061,7 @@
             "name": "char_get",
             "kind": "json",
             "wire": "charGet",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "push_message",
@@ -7055,7 +7075,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/normalGacha",
@@ -7069,7 +7089,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "slot_id",
@@ -7077,7 +7097,7 @@
               "slotId"
             ],
             "ty": "i64",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -7086,7 +7106,7 @@
               "tagList"
             ],
             "ty": "i64-list",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -7104,7 +7124,7 @@
               "duration"
             ],
             "ty": "i64",
-            "required": false,
+            "required": true,
             "source": "client"
           }
         ]
@@ -7119,7 +7139,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/boostNormalGacha",
@@ -7133,7 +7153,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "slot_id",
@@ -7169,7 +7189,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/cancelNormalGacha",
@@ -7183,7 +7203,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "slot_id",
@@ -7191,7 +7211,7 @@
               "slotId"
             ],
             "ty": "i64",
-            "required": false,
+            "required": true,
             "source": "client"
           }
         ]
@@ -7210,7 +7230,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/buyRecruitSlot",
@@ -7224,7 +7244,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "slot_id",
@@ -7247,7 +7267,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/refreshTags",
@@ -7261,7 +7281,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "slot_id",
@@ -7284,7 +7304,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "retro/unlockRetroBlock",
@@ -7389,7 +7409,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "retro_id",
@@ -7432,7 +7452,7 @@
       "path": "/campaignV2/battleSweep",
       "method": "POST",
       "request": "CampaignSweepRequest",
-      "response": "CampaignSweepResponse",
+      "response": "CampaignFinishBattleResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
@@ -7525,12 +7545,30 @@
             "wire": "currentFeeAfter"
           },
           {
+            "name": "item_return",
+            "kind": "json",
+            "wire": "itemReturn",
+            "source": "client"
+          },
+          {
+            "name": "override_rewards",
+            "kind": "json",
+            "wire": "overrideRewards",
+            "source": "client"
+          },
+          {
+            "name": "alert",
+            "kind": "json",
+            "wire": "alert",
+            "source": "client"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "campaignV2/getBreakReward",
@@ -7586,7 +7624,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "campaignV2/getExMissionReward",
@@ -7620,7 +7658,8 @@
           {
             "name": "fee_add",
             "kind": "i64",
-            "wire": "feeAdd"
+            "wire": "feeAdd",
+            "source": "compat"
           },
           {
             "name": "playerDataDelta",
@@ -7628,7 +7667,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "mailCollection/getList",
@@ -8100,8 +8139,16 @@
               "surveyId"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "url",
+            "kind": "json"
           }
         ]
       },
@@ -8190,12 +8237,12 @@
       "method": "POST",
       "request": "GetVoucherDetailRequest",
       "response": "GetVoucherDetailResponse",
-      "envelope": "delta",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8233,7 +8280,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8288,12 +8335,12 @@
       "method": "POST",
       "request": "VoucherCharDetailRequest",
       "response": "VoucherCharDetailResponse",
-      "envelope": "delta",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8317,12 +8364,12 @@
       "method": "POST",
       "request": "VoucherItemDetailRequest",
       "response": "VoucherItemDetailResponse",
-      "envelope": "delta",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8351,7 +8398,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8380,6 +8427,11 @@
       "response_layout": {
         "fields": [
           {
+            "name": "char_get",
+            "kind": "json",
+            "wire": "charGet"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -8397,7 +8449,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8457,7 +8509,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -8477,7 +8529,7 @@
             ],
             "ty": "i64",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "target_rank",
@@ -8486,7 +8538,7 @@
             ],
             "ty": "i64",
             "required": false,
-            "source": "client"
+            "source": "compat"
           }
         ]
       },
@@ -8512,7 +8564,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -11292,7 +11344,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "pool_id",
@@ -11335,7 +11387,7 @@
             "name": "char_get",
             "kind": "json",
             "wire": "charGet",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -11343,7 +11395,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/tenAdvancedGacha",
@@ -11357,7 +11409,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "pool_id",
@@ -11400,7 +11452,7 @@
             "name": "gacha_result_list",
             "kind": "json",
             "wire": "gachaResultList",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -11408,21 +11460,21 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/getPoolDetail",
       "path": "/gacha/getPoolDetail",
       "method": "POST",
-      "request": "GetPoolDetailRequest",
-      "response": "GetPoolDetailResponse",
+      "request": "GetDetailGachaRequest",
+      "response": "GetDetailGachaResponse",
       "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "pool_id",
@@ -11452,13 +11504,19 @@
             "name": "detail_info",
             "kind": "json",
             "wire": "detailInfo",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "gacha_obj_group_type",
             "kind": "i64",
             "wire": "gachaObjGroupType",
-            "source": "compat"
+            "source": "client"
+          },
+          {
+            "name": "has_rate_up",
+            "wire": "hasRateUp",
+            "kind": "bool",
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -11467,7 +11525,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/choosePoolUp",
@@ -11481,7 +11539,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "pool_id",
@@ -11517,7 +11575,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "gacha/getFreeChar",
@@ -11531,7 +11589,7 @@
       "state": "implemented",
       "source": "client-observed",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "pool_id",
@@ -11550,12 +11608,13 @@
         "fields": [
           {
             "name": "result",
-            "kind": "i64"
+            "kind": "i64",
+            "source": "compat"
           },
           {
             "name": "items",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -11563,7 +11622,7 @@
           }
         ]
       },
-      "type_source": "internal"
+      "type_source": "client"
     },
     {
       "service": "recalRune/battleStart",
@@ -12170,7 +12229,7 @@
       "source": "client-observed",
       "type_source": "internal",
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12201,7 +12260,7 @@
       "handler": "user-authenticate-identity",
       "auth": false,
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12229,7 +12288,7 @@
             "wire": [
               "captcha"
             ],
-            "ty": "json"
+            "ty": "string"
           }
         ]
       }
@@ -12247,7 +12306,7 @@
       "source": "client-observed",
       "type_source": "internal",
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12288,7 +12347,7 @@
       "source": "client-observed",
       "type_source": "internal",
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12338,7 +12397,7 @@
       "handler": "user-change-phone-check",
       "auth": false,
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12365,7 +12424,7 @@
       "handler": "user-check-id-card",
       "auth": false,
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12397,7 +12456,7 @@
       "source": "client-observed",
       "type_source": "internal",
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "account",
@@ -12432,7 +12491,7 @@
             "wire": [
               "captcha"
             ],
-            "ty": "json"
+            "ty": "string"
           }
         ]
       },
@@ -12452,7 +12511,7 @@
       "source": "client-observed",
       "type_source": "internal",
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "account",
@@ -12487,7 +12546,7 @@
             "wire": [
               "captcha"
             ],
-            "ty": "json"
+            "ty": "string"
           }
         ]
       },
@@ -12507,7 +12566,7 @@
       "source": "client-observed",
       "type_source": "internal",
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "account",
@@ -12549,7 +12608,7 @@
             "wire": [
               "captcha"
             ],
-            "ty": "json"
+            "ty": "string"
           }
         ]
       },
@@ -12571,7 +12630,7 @@
       "handler": "user-send-sms-code",
       "auth": false,
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "account",
@@ -12592,7 +12651,7 @@
             "wire": [
               "captcha"
             ],
-            "ty": "json"
+            "ty": "string"
           }
         ]
       }
@@ -12612,7 +12671,7 @@
       "handler": "user-update-agreement",
       "auth": false,
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "token",
@@ -12639,7 +12698,7 @@
       "handler": "user-guest-login",
       "auth": false,
       "body": {
-        "mode": "lenient",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "device_id",
@@ -12653,7 +12712,7 @@
             "wire": [
               "captcha"
             ],
-            "ty": "json"
+            "ty": "string"
           }
         ]
       }
@@ -12816,7 +12875,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -12861,7 +12920,7 @@
             "wire": [
               "isReplay"
             ],
-            "ty": "i64",
+            "ty": "bool",
             "required": false,
             "source": "client"
           },
@@ -12933,7 +12992,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-decompiled",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -12962,7 +13021,7 @@
             ],
             "ty": "i64",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "is_cheat",
@@ -12971,7 +13030,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           }
         ]
       },
@@ -12988,7 +13047,7 @@
             "name": "ap_fail_return",
             "wire": "apFailReturn",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "exp_scale",
@@ -13011,7 +13070,7 @@
             "name": "first_rewards",
             "wire": "firstRewards",
             "kind": "json",
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "unlock_stages",
@@ -13023,24 +13082,24 @@
             "name": "unusual_rewards",
             "wire": "unusualRewards",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "additional_rewards",
             "wire": "additionalRewards",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "furniture_rewards",
             "wire": "furnitureRewards",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "alert",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "suggest_friend",
@@ -13053,6 +13112,36 @@
             "wire": "pryResult",
             "kind": "json",
             "source": "compat"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "current_fee_before",
+            "wire": "currentFeeBefore",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "current_fee_after",
+            "wire": "currentFeeAfter",
+            "kind": "i64",
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -14988,6 +15077,72 @@
       "surface": "generic"
     },
     {
+      "service": "rlv2/readEndingChange",
+      "path": "/rlv2/readEndingChange",
+      "method": "POST",
+      "request": "RoguelikeReadEndingChangeRequest",
+      "response": "RoguelikeReadEndingChangeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "rlv2-read-ending-change",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/setPinned",
+      "path": "/rlv2/setPinned",
+      "method": "POST",
+      "request": "RoguelikePinTopicRequest",
+      "response": "RoguelikePinTopicResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string-or-null",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-set-pinned",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
       "service": "rlv2/chooseInitialRelic",
       "path": "/rlv2/chooseInitialRelic",
       "method": "POST",
@@ -15023,6 +15178,44 @@
           }
         ]
       }
+    },
+    {
+      "service": "rlv2/chooseInitialExploreTool",
+      "path": "/rlv2/chooseInitialExploreTool",
+      "method": "POST",
+      "request": "RoguelikeSelectInitialExploreToolRequest",
+      "response": "RoguelikeSelectInitialExploreToolResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "select",
+            "wire": [
+              "select"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "rlv2-choose-initial-explore-tool",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
     },
     {
       "service": "rlv2/chooseInitialRecruitSet",
@@ -15635,30 +15828,6 @@
       "surface": "generic"
     },
     {
-      "service": "rlv2/refreshShop",
-      "path": "/rlv2/refreshShop",
-      "method": "POST",
-      "request": null,
-      "response": "RoguelikeShopRefreshResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "handler": "rlv2-refresh-shop",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
       "service": "rlv2/shopAction",
       "path": "/rlv2/shopAction",
       "method": "POST",
@@ -15715,17 +15884,45 @@
       "surface": "generic"
     },
     {
-      "service": "rlv2/shopBattleStart",
-      "path": "/rlv2/shopBattleStart",
+      "service": "rlv2/refreshShop",
+      "path": "/rlv2/refreshShop",
       "method": "POST",
       "request": null,
-      "response": "RoguelikeShopBattleStartResponse",
+      "response": "RoguelikeShopRefreshResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
       "type_source": "internal",
+      "handler": "rlv2-refresh-shop",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
+      "service": "rlv2/shopBattleStart",
+      "path": "/rlv2/shopBattleStart",
+      "method": "POST",
+      "request": "RoguelikeShopBattleRequest",
+      "response": "RoguelikeShopBattleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
       "handler": "rlv2-shop-battle-start",
       "auth": true,
       "response_layout": {
@@ -15743,7 +15940,7 @@
       "path": "/rlv2/bankPut",
       "method": "POST",
       "request": null,
-      "response": "RoguelikeBankPutResponse",
+      "response": "RoguelikeBankInvestResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
@@ -15810,7 +16007,7 @@
       "priority": 1,
       "status": 200,
       "state": "implemented",
-      "source": "reference",
+      "source": "client-observed",
       "type_source": "internal",
       "handler": "rlv2-confirm-trader-return",
       "auth": true,
@@ -15825,11 +16022,11 @@
       "surface": "generic"
     },
     {
-      "service": "rlv2/expeditionChoice",
-      "path": "/rlv2/expeditionChoice",
+      "service": "rlv2/confirmZoneReward",
+      "path": "/rlv2/confirmZoneReward",
       "method": "POST",
-      "request": "RoguelikeExpeditionChoiceRequest",
-      "response": "RoguelikeExpeditionChoiceResponse",
+      "request": "RoguelikeZoneRewardRequest",
+      "response": "RoguelikeZoneRewardResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
@@ -15840,33 +16037,20 @@
         "mode": "optional-object",
         "fields": [
           {
-            "name": "choice",
+            "name": "item_type",
             "wire": [
-              "choice"
+              "itemType"
             ],
             "ty": "string",
-            "required": false,
-            "source": "client"
-          },
-          {
-            "name": "leave",
-            "wire": [
-              "leave"
-            ],
-            "ty": "i64",
-            "required": false,
+            "required": true,
             "source": "client"
           }
         ]
       },
-      "handler": "rlv2-expedition-choice",
+      "handler": "rlv2-confirm-zone-reward",
       "auth": true,
       "response_layout": {
         "fields": [
-          {
-            "name": "result",
-            "kind": "i64"
-          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -15876,44 +16060,11 @@
       "surface": "generic"
     },
     {
-      "service": "rlv2/game/confirmExpeditonReturn",
-      "path": "/rlv2/game/confirmExpeditonReturn",
+      "service": "rlv2/rerollNode",
+      "path": "/rlv2/rerollNode",
       "method": "POST",
-      "request": "RoguelikeExpeditionReturnRequest",
-      "response": "RoguelikeExpeditionReturnResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "rlv2-confirm-expedition-return",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "push_message",
-            "wire": "pushMessage",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/battlePass/getReward",
-      "path": "/rlv2/battlePass/getReward",
-      "method": "POST",
-      "request": "RoguelikeBattlePassGetRewardRequest",
-      "response": "RoguelikeBattlePassGetRewardResponse",
+      "request": "RoguelikeRollNodeRequest",
+      "response": "RoguelikeRollNodeResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
@@ -15923,276 +16074,21 @@
       "body": {
         "mode": "optional-object",
         "fields": [
-          {
-            "name": "theme",
-            "wire": [
-              "theme"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "rewards",
-            "wire": [
-              "rewards"
-            ],
-            "ty": "string-list",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "rlv2-battle-pass-get-reward",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "items",
-            "kind": "json",
-            "source": "compat"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/readEndingChange",
-      "path": "/rlv2/readEndingChange",
-      "method": "POST",
-      "request": null,
-      "response": "RoguelikeReadEndingChangeResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "handler": "rlv2-read-ending-change",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/nodeMission/closeTip",
-      "path": "/rlv2/nodeMission/closeTip",
-      "method": "POST",
-      "request": null,
-      "response": "RoguelikeReadMissionTipResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "handler": "rlv2-node-mission-close-tip",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/nodeMission/confirm",
-      "path": "/rlv2/nodeMission/confirm",
-      "method": "POST",
-      "request": null,
-      "response": "RoguelikeConfirmNodeMissionResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "handler": "rlv2-node-mission-confirm",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/getTicketAssistList",
-      "path": "/rlv2/getTicketAssistList",
-      "method": "POST",
-      "request": "RoguelikeGetTicketAssistListRequest",
-      "response": "RoguelikeGetTicketAssistListResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "ticket_index",
-            "wire": [
-              "ticketIndex"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "profession",
-            "wire": [
-              "profession"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "rlv2-get-ticket-assist-list",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/recruitAssistChar",
-      "path": "/rlv2/recruitAssistChar",
-      "method": "POST",
-      "request": "RoguelikeRecruitAssistCharRequest",
-      "response": "RoguelikeRecruitAssistCharResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "ticket_index",
-            "wire": [
-              "ticketIndex"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "profession",
-            "wire": [
-              "profession"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "assist_uid",
-            "wire": [
-              "assistUid"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          },
-          {
-            "name": "assist_char_id",
-            "wire": [
-              "assistCharId"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "rlv2-recruit-assist-char",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "chars",
-            "kind": "json"
-          },
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      },
-      "surface": "generic"
-    },
-    {
-      "service": "rlv2/useTotem",
-      "path": "/rlv2/useTotem",
-      "method": "POST",
-      "request": "RoguelikeUseTotemRequest",
-      "response": "RoguelikeUseTotemResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "client-observed",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "totem_index",
-            "wire": [
-              "totemIndex"
-            ],
-            "ty": "string-list",
-            "required": true,
-            "source": "client"
-          },
           {
             "name": "node_index",
             "wire": [
               "nodeIndex"
             ],
-            "ty": "string-list",
-            "required": false,
+            "ty": "string",
+            "required": true,
             "source": "client"
           }
         ]
       },
-      "handler": "rlv2-use-totem",
+      "handler": "rlv2-reroll-node",
       "auth": true,
       "response_layout": {
         "fields": [
-          {
-            "name": "node_index",
-            "wire": "nodeIndex",
-            "kind": "json",
-            "source": "compat"
-          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -16200,107 +16096,6 @@
         ]
       },
       "surface": "generic"
-    },
-    {
-      "service": "rlv2/chooseInitialExploreTool",
-      "path": "/rlv2/chooseInitialExploreTool",
-      "method": "POST",
-      "request": "RoguelikeSelectInitialExploreToolRequest",
-      "response": "RoguelikeSelectInitialExploreToolResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "reference",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "select",
-            "wire": [
-              "select"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "rlv2-choose-initial-explore-tool",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
-    },
-    {
-      "service": "rlv2/setPinned",
-      "path": "/rlv2/setPinned",
-      "method": "POST",
-      "request": "RoguelikePinTopicRequest",
-      "response": "RoguelikePinTopicResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "reference",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": [
-          {
-            "name": "id",
-            "wire": [
-              "id"
-            ],
-            "ty": "string",
-            "required": true,
-            "source": "client"
-          }
-        ]
-      },
-      "handler": "rlv2-set-pinned",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
-    },
-    {
-      "service": "rlv2/nodeMission/giveUp",
-      "path": "/rlv2/nodeMission/giveUp",
-      "method": "POST",
-      "request": "RoguelikeGiveUpNodeMissionRequest",
-      "response": "RoguelikeGiveUpNodeMissionResponse",
-      "envelope": "delta",
-      "priority": 1,
-      "status": 200,
-      "state": "implemented",
-      "source": "reference",
-      "type_source": "internal",
-      "body": {
-        "mode": "optional-object",
-        "fields": []
-      },
-      "handler": "rlv2-node-mission-give-up",
-      "auth": true,
-      "response_layout": {
-        "fields": [
-          {
-            "name": "playerDataDelta",
-            "kind": "delta"
-          }
-        ]
-      }
     },
     {
       "service": "gallery/getFirstRewards",

@@ -13,6 +13,7 @@ members = [
     "crates/dtnext-rules",
     "crates/dtnext-social",
     "crates/dtnext-mail",
+    "crates/dtnext-manage",
     "tools/apk-build",
     "tools/contract-gen",
     "tools/data-package",
@@ -57,6 +58,7 @@ x509-cert = { version = "0.2", features = ["builder"] }
 signature = "2"
 base64 = "0.22"
 hex = "0.4"
+rand = "0.8"
 
 [profile.release]
 lto = "thin"

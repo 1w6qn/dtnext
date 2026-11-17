@@ -173,7 +173,7 @@ pub fn get_sp_char_mission_reward(
         let Some(character) = find_char(state, char_id) else {
             return Err(RuleError::bad_request(format!("干员不存在: {char_id}")));
         };
-        if character.evolve_phase < phase_req || character.level < level_req {
+        if (character.evolve_phase, character.level) < (phase_req, level_req) {
             return Err(RuleError::bad_request(format!(
                 "未满足异格干员任务条件（需精{phase_req} 级{level_req}）: {mission_id}"
             )));
@@ -239,7 +239,7 @@ fn check_unlock_params(
                     .str("UnlockParam2")
                     .and_then(|text| text.trim().parse::<i64>().ok())
                     .unwrap_or(0);
-                if character.evolve_phase < phase || character.level < level {
+                if (character.evolve_phase, character.level) < (phase, level) {
                     return Err(RuleError::bad_request(format!(
                         "密录 {story_id} 需精英化{phase} Lv{level}（当前精{} Lv{}）",
                         character.evolve_phase, character.level
@@ -318,44 +318,66 @@ fn story_unlock_medal(package: &Package, char_id: &str, story_id: &str) -> Optio
     None
 }
 
-/// /charBuild/addonStory/unlock：返回本次发放的勋章 id（无勋章配置 = None）。
+/// /charBuild/addonStory/unlock：返回本次新达成的勋章（含其集齐章）。
 pub fn addon_story_unlock(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     char_id: &str,
     story_id: &str,
-) -> Result<Option<String>, RuleError> {
+) -> Result<Vec<String>, RuleError> {
     let Some(group) = handbook_avg_group(package, char_id, story_id) else {
         return Err(RuleError::bad_request(format!(
             "干员 {char_id} 不存在密录 {story_id}"
         )));
     };
-    let Some(character) = find_char(state, char_id) else {
-        return Err(RuleError::bad_request(format!(
-            "未持有干员 {char_id}，无法解锁密录 {story_id}"
-        )));
-    };
-    check_unlock_params(package, &group, &character, story_id)?;
-    state.set_value(
-        &["troop", "addon", char_id, "story", story_id],
-        json!({ "fts": now, "rts": now }),
-    )?;
+    let original = state.get(&["troop", "addon", char_id, "story", story_id]);
+    let unlocked_at = original
+        .as_ref()
+        .and_then(|entry| entry.get("fts"))
+        .and_then(serde_json::Value::as_i64)
+        .filter(|ts| *ts > 0);
+    if unlocked_at.is_none() {
+        if group.i64("StoryGetTime").is_some_and(|start| start > now) {
+            return Err(RuleError::bad_request(format!("密录尚未开放: {story_id}")));
+        }
+        let Some(character) = find_char(state, char_id) else {
+            return Err(RuleError::bad_request(format!(
+                "未持有干员 {char_id}，无法解锁密录 {story_id}"
+            )));
+        };
+        check_unlock_params(package, &group, &character, story_id)?;
+        state.set_value(
+            &["troop", "addon", char_id, "story", story_id],
+            json!({ "fts": now, "rts": now }),
+        )?;
+    }
     let Some(medal_id) = story_unlock_medal(package, char_id, story_id) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let already = state
         .get_i64(&["medal", "medals", medal_id.as_str(), "fts"])
         .unwrap_or(-1)
         > 0;
-    state.set_value(
-        &["medal", "medals", medal_id.as_str()],
-        json!({ "id": medal_id, "val": [], "fts": now, "rts": -1 }),
-    )?;
-    // 干员密录勋章是「事件直写 fts」的路径之一：落 pending，下一轮 syncData 的
-    // refresh_medals 才能把它当作集齐章前置章的达成事件结算（QA4 §4 M1）。
-    if !already {
-        crate::medal_progress::mark_pending_finished(state, std::slice::from_ref(&medal_id));
+    if already {
+        return Ok(Vec::new());
     }
-    Ok(Some(medal_id))
+    // 只补本次缺失的勋章字段；重试不能覆盖原 fts、镀层进度或已领奖的 rts/reward。
+    if state.get(&["medal", "medals", &medal_id]).is_none() {
+        state.set_value(
+            &["medal", "medals", &medal_id],
+            json!({ "id": medal_id, "val": [], "fts": unlocked_at.unwrap_or(now), "rts": -1 }),
+        )?;
+    } else {
+        state.set_i64(
+            &["medal", "medals", &medal_id, "fts"],
+            unlocked_at.unwrap_or(now),
+        )?;
+    }
+    let mut finished = vec![medal_id];
+    let collections =
+        crate::medal_progress::settle_collection_medals(state, package, now, &finished)?;
+    finished.extend(collections);
+    crate::medal_progress::mark_pending_finished(state, &finished);
+    Ok(finished)
 }

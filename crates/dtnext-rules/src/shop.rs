@@ -328,12 +328,7 @@ impl ShopTables {
     /// 不下发：目录外 goodId（月卡 goodId 由内容包根字段 `ShopMonthlySubGoodId` 单独放行）、
     /// 已过期组/商品、未达 `playerLevel` 的等级包。周期组对象始终补齐（客户端
     /// `PeriodicityGroup` 不能为 null）；自选/条件组官方恒空。
-    pub fn gp_list(
-        &self,
-        package: Option<&Package>,
-        state: &mut PlayerState,
-        now: i64,
-    ) -> Value {
+    pub fn gp_list(&self, package: Option<&Package>, state: &mut PlayerState, now: i64) -> Value {
         let mut out = self.gp.clone();
         if !out.is_object() {
             out = json!({});
@@ -540,8 +535,12 @@ fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
     };
     match serde_json::from_slice(&bytes) {
         Ok(value @ Value::Object(_)) => Ok(value),
-        Ok(_) => Err(RuleError::internal(format!("商店静态表不是 JSON 对象：{name}"))),
-        Err(err) => Err(RuleError::internal(format!("商店静态表解析失败 {name}：{err}"))),
+        Ok(_) => Err(RuleError::internal(format!(
+            "商店静态表不是 JSON 对象：{name}"
+        ))),
+        Err(err) => Err(RuleError::internal(format!(
+            "商店静态表解析失败 {name}：{err}"
+        ))),
     }
 }
 
@@ -767,7 +766,9 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
         return;
     };
     for good in goods {
-        let Some(map) = good.as_object_mut() else { continue };
+        let Some(map) = good.as_object_mut() else {
+            continue;
+        };
         let Some(id) = map.get("goodId").and_then(Value::as_str) else {
             continue;
         };
@@ -850,7 +851,9 @@ fn add_furni_image_lists(value: &mut Value) {
 
 /// 社交商店：静态基座 + 存档 `charPurchase` / `costSocialPoint` 合并（玩家优先）。
 fn merge_social_state(value: &mut Value, state: &mut PlayerState) {
-    let Some(map) = value.as_object_mut() else { return };
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
     if !map.get("charPurchase").is_some_and(Value::is_object) {
         map.insert("charPurchase".to_string(), json!({}));
     }
@@ -877,7 +880,9 @@ fn purchased_ids(state: &mut PlayerState, store: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let Some(map) = node.as_object() else { return out };
+    let Some(map) = node.as_object() else {
+        return out;
+    };
     if let Some(info) = map.get("info").and_then(Value::as_array) {
         for item in info {
             if let Some(id) = item.get("id").and_then(Value::as_str) {
@@ -904,7 +909,9 @@ pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) 
     let Some(node) = state.get(&["shop", store]) else {
         return 0;
     };
-    let Some(map) = node.as_object() else { return 0 };
+    let Some(map) = node.as_object() else {
+        return 0;
+    };
     let mut best = 0;
     let mut entries: Vec<&Value> = Vec::new();
     if let Some(info) = map.get("info").and_then(Value::as_array) {

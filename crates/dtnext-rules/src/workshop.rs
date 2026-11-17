@@ -115,7 +115,11 @@ fn first_percent(text: &str) -> Option<f64> {
         let raw = &body[..number_end];
         if raw.trim().ends_with('%') {
             let value = parse_number(raw)?;
-            return Some(if negative { -value / 100.0 } else { value / 100.0 });
+            return Some(if negative {
+                -value / 100.0
+            } else {
+                value / 100.0
+            });
         }
         from = start + tag_end + number_end;
     }
@@ -151,21 +155,29 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff) {
     }
     // 心情恢复（每 N 次加工没有产出副产品，恢复一次心情）。
     if description.contains("次加工没有产出副产品") {
-        if let Some(pace) = tag_number_before(description, "次加工没有产出副产品", "<@cc.vup>") {
-            out["recovery"] = json!({"type": first_type, "pace": pace.round() as i64, "recover": 0});
+        if let Some(pace) = tag_number_before(description, "次加工没有产出副产品", "<@cc.vup>")
+        {
+            out["recovery"] =
+                json!({"type": first_type, "pace": pace.round() as i64, "recover": 0});
         }
         return;
     }
     // 心情消耗恒定为 X。
     if description.contains("心情消耗恒定为") {
-        if let Some(cost) = first_tag_number(&description[description.find("心情消耗恒定为").unwrap_or(0)..], "<@cc.vup>") {
+        if let Some(cost) = first_tag_number(
+            &description[description.find("心情消耗恒定为").unwrap_or(0)..],
+            "<@cc.vup>",
+        ) {
             out["costForce"] = json!({"type": first_type, "cost": json_number(cost)});
         }
         return;
     }
     // 以上配方全部除以 X（先于 ±change 判断）。
     if description.contains("全部除以") {
-        let denominator = first_tag_number(&description[description.find("全部除以").unwrap_or(0)..], "<@cc.vup>");
+        let denominator = first_tag_number(
+            &description[description.find("全部除以").unwrap_or(0)..],
+            "<@cc.vup>",
+        );
         let limit = tag_number_before(description, "以上", "<@cc.kw>");
         if let (Some(denominator), Some(limit)) = (denominator, limit) {
             out["costDevide"] = json!({
@@ -213,7 +225,10 @@ pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i6
 }
 
 /// 重算所有加工站槽位的 `rooms.WORKSHOP[slotId].buff`；返回发生写入的槽位数。
-pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> Result<usize, RuleError> {
+pub fn apply_workshop_projection(
+    state: &mut PlayerState,
+    package: &Package,
+) -> Result<usize, RuleError> {
     let Some(slot_keys) = state.object_keys(&["building", "rooms", WORKSHOP_ROOM]) else {
         return Ok(0);
     };
@@ -222,16 +237,13 @@ pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> 
         let stationed = state
             .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
             .and_then(|value| value.as_array().cloned())
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| id.as_i64())
-                    .find(|id| *id > 0)
-            })
+            .map(|ids| ids.iter().filter_map(|id| id.as_i64()).find(|id| *id > 0))
             .flatten();
         let projection = match stationed {
             Some(inst) => {
                 let key = inst.to_string();
-                let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
+                let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"])
+                else {
                     continue;
                 };
                 let level = state
