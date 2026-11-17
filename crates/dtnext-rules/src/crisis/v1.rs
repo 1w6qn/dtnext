@@ -1,8 +1,9 @@
 //! V1 实时校验入口。旧实现留在父模块中，仅用于解释历史 WAL。
 //!
 //! `data/crisis` 的场景目录可证明地图、选约、互斥组和风险分；其中的 playerDataDelta
-//! 是参考账号快照，不能作为新玩家的解锁、货币或最高分种子。现存 cc0..cc12 没有商品、
-//! 任务/积分奖励或可证的行动协议消耗定义，相关写入口必须拒绝，不能吞奖或免费解锁。
+//! 是参考账号快照，不能作为新玩家的解锁、货币或最高分种子。原始场景文件 cc0..cc12 没有商品、
+//! 任务/积分奖励或可证的行动协议消耗定义；商店另由 shop 模块的 PRTS 目录恢复。
+//! 未建立原生键映射的领奖与解锁入口仍拒绝，不能吞奖或免费解锁。
 
 use super::*;
 
@@ -287,20 +288,6 @@ fn settle(
         after,
         cleared,
     })
-}
-
-/// 没有商品定义，拒绝交易且不写购买计数、货币或库存。
-pub fn v1_buy_goods_live(
-    _state: &mut PlayerState,
-    good_id: &str,
-    count: i64,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    if good_id.trim().is_empty() || count <= 0 {
-        return Err(RuleError::bad_request("危机合约V1商品或数量非法"));
-    }
-    Err(RuleError::bad_request(
-        "危机合约V1官方商品目录缺失，无法购买",
-    ))
 }
 
 /// 缺少任务奖励定义时不能只写领取时间戳吞掉应发奖励。

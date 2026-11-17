@@ -3858,8 +3858,7 @@ async fn handle(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisBuyGoods => {
-            let Some(req) =
-                dtnext_contract::request::CrisisV1BuyGoodsRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::CrisisV1BuyGoodsRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
@@ -3870,6 +3869,7 @@ async fn handle(
                 now,
                 good_id: req.good_id,
                 count: req.count,
+                perm: req.perm,
                 reply,
             })
             .await;
@@ -4037,6 +4037,7 @@ async fn handle(
                 now,
                 good_id: req.good_id,
                 count: req.count,
+                perm: req.perm,
                 reply,
             })
             .await;

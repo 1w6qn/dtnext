@@ -2,7 +2,7 @@
 //!
 //! 场景数据从启动期外置目录加载；客户端 DTO、内容包与有来源的场景数据是依据，
 //! 第三方服务只作线索。实时入口校验选约和加密战报，凭证保存在隐藏分区 dnExt。
-//! 商品和 V1 奖励缺少可信定义时明确拒绝，不伪造购买或消费领取资格。
+//! 商店采用固定修订 PRTS 归档数值和本服商品 id；V1 奖励缺少 wire 映射时仍拒绝消费资格。
 //! V2 领奖先在候选态完整发货，再提交领取状态；新 WAL 保存结果收据。
 //! 父模块中仍被旧命令 WAL 调用的宽松函数仅保留用于历史解释，不能重新接回网络。
 //! getSnapshot 尚缺已核实的非空快照键语义，保留客户端可解析的空字典。
@@ -40,7 +40,8 @@ const ONE_DAY_SECONDS: i64 = 86400;
 
 mod battle;
 mod rewards;
-pub use battle::{v2_battle_start_live, v2_buy_good_live};
+pub mod shop;
+pub use battle::v2_battle_start_live;
 pub use rewards::v2_confirm_missions;
 
 /// 旧 START 没有可绑定战报的独立战斗号。危机开局没有资源扣费，允许在成功新开局的
@@ -78,6 +79,8 @@ pub struct CrisisTables {
     pub v2: Option<Value>,
     pub v1_season: String,
     pub v2_season: String,
+    /// PRTS fixed-revision historical catalog; values are not official goodIds.
+    pub shop: shop::Catalog,
 }
 
 impl CrisisTables {
@@ -103,6 +106,10 @@ impl CrisisTables {
             v2: read_season(v2_src, v2_season),
             v1_season: v1_season.to_string(),
             v2_season: v2_season.to_string(),
+            shop: shop::Catalog::load().unwrap_or_else(|error| {
+                tracing::error!(%error, "invalid PRTS crisis shop catalog");
+                shop::Catalog::default()
+            }),
         }
     }
 
@@ -457,16 +464,7 @@ pub fn v1_battle_finish(
     }
 }
 
-/// /crisis/getGoodList：客户端 CrisisCommonGetShopDataResponse 形状的空商店。
-///
-/// 取舍：没有商品定义表（内容包 / 参考仓库都没有），故 permanent/season/progressGoodList
-/// 恒空，购买记录只经 getGoodList 之外的存档暴露；与参考实现的 goodList/shop 形状不同
-/// （参考实现与客户端类不合约），此处按客户端类给字段。
-pub fn v1_get_good_list(_state: &mut PlayerState) -> Value {
-    json!({ "permanent": [], "season": [], "progressGoodList": {} })
-}
-
-/// 历史 WAL 专用：恢复旧版只记购买计数的结果；实时调用 `v1_buy_goods_live` 明确拒绝缺目录交易。
+/// 历史 WAL 专用：恢复旧版只记购买计数的结果；实时调用 `shop::buy`。
 pub fn v1_buy_goods(
     state: &mut PlayerState,
     good_id: &str,
@@ -1278,12 +1276,7 @@ pub fn v2_get_snapshot() -> Value {
     json!({ "simple": {}, "detail": {} })
 }
 
-/// /crisisV2/getGoodList：与 V1 同形的空壳（客户端类已不在协议里，无商品定义表）。
-pub fn v2_get_good_list() -> Value {
-    json!({ "permanent": [], "season": [], "progressGoodList": {} })
-}
-
-/// 历史命令 WAL 专用：保留旧购买计数；实时请求使用拒绝缺目录交易的 v2_buy_good_live。
+/// 历史命令 WAL 专用：保留旧购买计数；实时请求使用 `shop::buy`。
 pub fn v2_buy_good(
     state: &mut PlayerState,
     good_id: &str,
