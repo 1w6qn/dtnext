@@ -6,7 +6,7 @@
 
 ## 一、结论先行
 
-统计：**OK 42 / WEAK 26 / DEV 0 / BUG 0 / MISSING 8**（表见 §二，按逐行判定重算；第一百六十二切片取证把 `/rune/battleFinish` DEV→MISSING（数据源不存在：内容包 63 表无 `rune_table`、`stage_table.RuneStageGroups` 空、真实档/官服档无 `rune` 分区、客户端 `PlayerData` 无 Rune 字段，`/rune` 为退役模式）；第一百六十轮对账把 `/recalRune/battleFinish` DEV→OK（坏 data 已 400、`completeState==3` 才计分、hp 落盘、重放同口径）、`/crisisV2/battleFinish` DEV→WEAK（战报通关校验与计分已在位，残留 `commentNew/Old` 恒空与 battleLog 不参与）；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币；第一百五十三切片实现战斗掉落并把 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；`/quest/saveBattleReplay` BUG-1 复核为已修（判定陈旧））。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
+统计：**OK 43 / WEAK 25 / DEV 0 / BUG 0 / MISSING 8**（表见 §二，按逐行判定重算；2026-11-17 `/rune/battleStart` WEAK→OK（退役入口明确拒绝），`battleFinish` 保留 MISSING（历史计分无内容依据），见[本轮报告](rune-2026-11-17.md)；第一百六十二切片取证把 `/rune/battleFinish` DEV→MISSING（数据源不存在：内容包 63 表无 `rune_table`、`stage_table.RuneStageGroups` 空、真实档/官服档无 `rune` 分区、客户端 `PlayerData` 无 Rune 字段，`/rune` 为退役模式）；第一百六十轮对账把 `/recalRune/battleFinish` DEV→OK（坏 data 已 400、`completeState==3` 才计分、hp 落盘、重放同口径）、`/crisisV2/battleFinish` DEV→WEAK（战报通关校验与计分已在位，残留 `commentNew/Old` 恒空与 battleLog 不参与）；第一百零六切片修 tower DEV #7/#8，第一百零七切片修 battleStart 开局条件/理智保护期/战力提示并把 unlockStageFog 关为「协议边界」：OK 35→37、WEAK 28→27、MISSING 8→7；第一百三十六切片修 changeBuffList 校验对象：OK 37→38、WEAK 27→26；第一百四十六切片为危机 V1 兑奖/商店取证（维持 MISSING）并修复 V2 confirmMissions 重复发币；第一百五十三切片实现战斗掉落并把 `/quest/battleFinish` WEAK→OK、`/campaignV2/battleFinish` DEV→OK；`/quest/saveBattleReplay` BUG-1 复核为已修（判定陈旧））。真正影响官服语义的是结算内核与"奖励/进度/事件"三层，逐层结论如下：
 
 1. **战斗结算内核基本正确，但只结算"金币+经验+首通"**。AP 开战即扣、失败返还（上限 apCharged）、演习不扣 AP、exp/gold 星级系数（3 星 1.2 / 2 星 1.0）、干员信赖、剿灭合成玉、悖论模拟 addon、任务进度均已实现（RULES/battle.rs:603-992）。**缺整块：概率掉落 dropReward、区域掉落、家具掉落、assist 助战结算**——响应 rewards/additionalRewards/unusualRewards/furnitureRewards 恒空（NET 传 `b"[]"`，SHARD:8542-8556）。这是本族最大 DEV（经济/养成偏差）。
 2. **解锁链**（第九十二切片已修）：battleStart 原先把 `CompleteState` 枚举原值当 state 下限（数值上恰好正确，但缺注释与 FAIL 处理），battleFinish 的 unlockStages 恒空。现已按 `PlayerBattleRank` 枚举（PASS=2/COMPLETE=3）校验 + 锚点式解锁链扫描并回传 unlockStages（quest/campaignV2/rune/charBuild/vecBreak 五条标准结算）。**参考实现 `requiredStateOf`（PASS→1/COMPLETE→2）是错的**：PRTS 1-2 写「2星通关 1-1」= PASS(2)，且其「满配存档零违约」验证无区分度。第一百零七切片补齐 `stageStartConds`（8-16/14-19 需精英二阿米娅，按 `IsNotPass` 只在未通关时校验）、`apProtectZoneInfo`（新主线开放期理智保护，回 `isApProtect/inApProtectPeriod`）与 `notifyPowerScoreNotEnoughIfFailed`；仍未实现：`unlockStagesObject`、无条件关卡播种（有意不做）。
@@ -101,8 +101,8 @@
 | /recalRune/gainSeasonReward | RecalRuneData 奖励 | RULES/recal_rune.rs:498-573 | OK | 奖章门槛 + 幂等 + grant_rewards |
 
 ### rune（2，符文活动）
-| /rune/battleStart | stage_table；契约开战字段 | SHARD:8947-8992 | WEAK | 走通用 battle_start（关卡命中才写档） |
-| /rune/battleFinish | 契约 score/from/to | SHARD:9354-9445 | MISSING | 数据源不存在（第一百六十二切片取证）：2.7.71 内容包 63 表无 `rune_table`，`stage_table.RuneStageGroups` 无索引且 2.7.91 excel dump 为 `{}`；真实档/官服档均无顶层 `rune`，客户端 `PlayerData` 无 Rune 字段；`/rune` 是退役旧模式。实现走 `standard_battle_finish` 且把 score/from/to 置 0；net `server.rs:4470-4487` 亦丢弃 `req.rune` |
+| /rune/battleStart | 当前关卡／活动表为空；原生 Rune DTO | NET：RuneBattleStart | OK | 退役边界已完成：结构校验后明确 400，不再借普通关卡扣费或覆盖凭证；见[报告](rune-2026-11-17.md) |
+| /rune/battleFinish | 原生 score/from/to；当前无可执行内容 | NET：RuneBattleFinish | MISSING | 历史玩法仍无数据依据；退役入口边界已完成，明确 400，不再消费普通战斗凭证或发奖；op201 仅保留历史重放；见[报告](rune-2026-11-17.md) |
 
 ### trainingGround（2）
 | /trainingGround/battleStart | story_review_meta_table.TrainingCampData.StageData | RULES/training_ground.rs:207 | OK | ch_1..ch_7 收录校验；奖励 4003×200 已探针确认 |
@@ -191,8 +191,9 @@
 
 验证：首同步 tower 分区与官服逐字节一致（period 三字段 + 无 squad），跨期清空 items、扫荡累计封顶、满额零发放、二次同步幂等——`tmp/s152/verify-tower.mjs` 18 断言；官服档全 60 分区 diff 55→4（tower 4→0）。残留：本仓旧档若带旧「剩余额度」形状的 items（60/24）会被读成已入库满额（至多等到下一奖励周期）。
 
-### DEV-9 rune battleFinish 无计分
-证据：SHARD:9079-9098 score/from/to 传 0。修法：从解密 battleData 读符文分（或 activity 表契约字段），写 activity 分数并映射响应 score/from/to。
+### /rune：退役边界完成，历史计分仍无内容依据
+
+2026-11-17 已核实当前关卡组、活动类型数据均为空；两条入口明确拒绝，移除实时普通战斗旁路。客户端仍有 `PlayerActivity.act5D1ActivityList` 历史存档 schema，不能用“无顶层 rune”推导其完全不存在。此前从 battleData 或 activity 表猜分并写分数的建议撤销。历史计分保留 MISSING，退役边界及 op200/201 恢复已验证，详见[专题报告](rune-2026-11-17.md)。
 
 ### MISSING-3 football 小游戏结算
 证据：SHARD:9001-9024 固定 0 分；探针 activity_table.Activity 无 TypeActFootballData（只有 TypeActArcadeData: act1museum/act1arcade、TypeActVecBreakV2Data: act3break/act2break/act1break）。修法：先确认足球活动数据表名（可能为 TypeActFootballData 的变体或活动外置 JSON），再从 battleData 读 selfScore/enemyScore，按 milestone 表发奖励并写 activity 存档；无数据时保持空壳但返回 result=0 并注释。

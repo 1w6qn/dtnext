@@ -14,7 +14,7 @@
     "unmatched": 144,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 34
+    "manual_overrides": 36
   },
   "ground_truth": [
     {
@@ -4718,14 +4718,19 @@
     {
       "path": "/rune/battleFinish",
       "request": {
-        "class": "HandBookAddonStageBattleFinishRequest",
-        "confidence": "suffix",
+        "class": "RuneFinishBattleRequest",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleRequest",
-        "fields": []
+        "fields": [
+          {
+            "name": "battleLog",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
-        "class": "HandBookAddonStageBattleFinishResponse",
-        "confidence": "suffix",
+        "class": "RuneFinishBattleResponse",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleResponse",
         "fields": [
           {
@@ -4733,41 +4738,42 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "firstRewards",
-            "ty": "List<RewardModel>"
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "from",
+            "ty": "int"
+          },
+          {
+            "name": "to",
+            "ty": "int"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu/RuneFinishBattleRequest.cs 与 RuneFinishBattleResponse.cs；2.7.91 PC 原生元数据交叉核验。Rune 的词序为 StartBattle/FinishBattle，不能按路径 battleStart/battleFinish 后缀匹配 HandBookAddonStage。start 请求继承 CommonStartBattleRequest，另有 rune:List<string>、isPractice:bool；finish 请求继承 CommonFinishBattleRequest，另有 battleLog:string；finish 响应继承 CommonFinishBattleResponse，另有 score/from/to:int。"
     },
     {
       "path": "/rune/battleStart",
       "request": {
-        "class": "HandBookAddonStageBattleStartRequest",
-        "confidence": "suffix",
-        "base": null,
+        "class": "RuneStartBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleRequest",
         "fields": [
           {
-            "name": "charId",
-            "ty": "string"
+            "name": "rune",
+            "ty": "List<string>"
           },
           {
-            "name": "stageId",
-            "ty": "string"
-          },
-          {
-            "name": "squad",
-            "ty": "CommonStartBattleRequest.SquadModel"
-          },
-          {
-            "name": "stageType",
-            "ty": "StageType"
+            "name": "isPractice",
+            "ty": "bool"
           }
         ]
       },
       "response": {
-        "class": "HandBookAddonStageBattleStartResponse",
-        "confidence": "suffix",
+        "class": "RuneStartBattleResponse",
+        "confidence": "manual-override",
         "base": "CommonStartBattleResponse",
         "fields": [
           {
@@ -4784,7 +4790,8 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu/RuneStartBattleRequest.cs 与 RuneStartBattleResponse.cs；2.7.91 PC 原生元数据交叉核验。Rune 的词序为 StartBattle/FinishBattle，不能按路径 battleStart/battleFinish 后缀匹配 HandBookAddonStage。start 请求继承 CommonStartBattleRequest，另有 rune:List<string>、isPractice:bool；finish 请求继承 CommonFinishBattleRequest，另有 battleLog:string；finish 响应继承 CommonFinishBattleResponse，另有 score/from/to:int。"
     },
     {
       "path": "/setting/perf/setLowPower",

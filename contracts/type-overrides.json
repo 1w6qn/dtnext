@@ -667,6 +667,18 @@
       "request": "StoryReviewGetTrialRewardRequest",
       "response": "StoryReviewGetTrialRewardResponse",
       "evidence": "客户端 Torappu/StoryReviewGetTrialRewardRequest.cs（groupId/rewardIdList）与 StoryReviewGetTrialRewardResponse.cs（items + 基类 PlayerDeltaResponse）。官方类名把 Trail 写成 Trial；原启发式按 trailReward 后缀误配到 retro 的 RetroTrailReward*（storyreview.md R5 记录），此处纠正。"
+    },
+    {
+      "path": "/rune/battleStart",
+      "request": "RuneStartBattleRequest",
+      "response": "RuneStartBattleResponse",
+      "evidence": "2.7.71 Torappu/RuneStartBattleRequest.cs 与 RuneStartBattleResponse.cs；2.7.91 PC 原生元数据交叉核验。Rune 的词序为 StartBattle/FinishBattle，不能按路径 battleStart/battleFinish 后缀匹配 HandBookAddonStage。start 请求继承 CommonStartBattleRequest，另有 rune:List<string>、isPractice:bool；finish 请求继承 CommonFinishBattleRequest，另有 battleLog:string；finish 响应继承 CommonFinishBattleResponse，另有 score/from/to:int。"
+    },
+    {
+      "path": "/rune/battleFinish",
+      "request": "RuneFinishBattleRequest",
+      "response": "RuneFinishBattleResponse",
+      "evidence": "2.7.71 Torappu/RuneFinishBattleRequest.cs 与 RuneFinishBattleResponse.cs；2.7.91 PC 原生元数据交叉核验。Rune 的词序为 StartBattle/FinishBattle，不能按路径 battleStart/battleFinish 后缀匹配 HandBookAddonStage。start 请求继承 CommonStartBattleRequest，另有 rune:List<string>、isPractice:bool；finish 请求继承 CommonFinishBattleRequest，另有 battleLog:string；finish 响应继承 CommonFinishBattleResponse，另有 score/from/to:int。"
     }
   ]
 }
