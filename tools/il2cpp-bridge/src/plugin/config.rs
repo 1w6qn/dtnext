@@ -25,7 +25,8 @@ pub fn defaults() -> Value {
         "battle-training":{"enabled":false,"zeroCost":false,"zeroDeployCount":false,"deployAnywhere":false,
             "zeroCooldown":false,"infiniteCost":false,"noSp":false,"infiniteAmmo":false,"devourEnemies":false,
             "globalRange":false,"airTargeting":false,"trueAoe":false,"unlockCards":false,
-            "cloneSupport":false,"allowDuplicates":false,"formationSourceSlot":1},
+            "cloneSupport":false,"allowDuplicates":false,"formationSourceSlot":1,
+            "autoSkill":false,"godMode":false,"atkPercent":100,"attackSpeedPercent":100},
         "postprocess":{"enabled":false,"intensity":5,"thresholdTenths":6},
         "network-monitor":{"enabled":false,"captureBodies":false,"captureTcp":true,"captureHgsdk":true,
             "captureTcpPayloads":false,"capacity":200,"bodyLimitKb":16},
@@ -70,8 +71,10 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
             "battle-training",
             "zeroCost" | "zeroDeployCount" | "deployAnywhere" | "zeroCooldown" | "infiniteCost"
             | "noSp" | "infiniteAmmo" | "devourEnemies" | "globalRange" | "airTargeting"
-            | "trueAoe" | "unlockCards" | "cloneSupport" | "allowDuplicates",
+            | "trueAoe" | "unlockCards" | "cloneSupport" | "allowDuplicates" | "autoSkill"
+            | "godMode",
         ) => value.is_boolean(),
+        ("battle-training", "atkPercent" | "attackSpeedPercent") => number(100, 1000, 50),
         ("network-monitor", "capacity") => number(20, 500, 20),
         ("battle-rng", "rngStream") => matches!(value.as_str(), Some("important" | "trivial")),
         ("battle-rng", "rngMode") => {

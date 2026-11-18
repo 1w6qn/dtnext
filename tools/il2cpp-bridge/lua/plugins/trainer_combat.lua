@@ -1,7 +1,9 @@
 -- Per-character training changes. Never patch a shared enemy/ally getter.
 local B=DTNEXT_BATTLE
-local A={units={},counters={},ranges={},airOptions={},errors={},counts={}}
+local A={units={},counters={},ranges={},airOptions={},errors={},counts={},attributes={}}
 local groups={'noSp','infiniteAmmo','globalRange','airTargeting','trueAoe'}
+local attrGroups={'godMode','atkPercent','attackSpeedPercent'}
+local attrNames={godMode='MAX_HP',atkPercent='ATK',attackSpeedPercent='BASE_ATTACK_TIME'}
 local function get(o,k,fallback) return B.get(o,k,fallback) end
 local function number(v) return B.number(v) end
 local function each(list,limit,fn)
@@ -56,10 +58,11 @@ function A:clear(T)
   for _,group in ipairs(groups) do
     if group~='globalRange' and group~='airTargeting' then T:restore(group) end
   end
+  local attrOk,attrError=pcall(restoreAttributes,T,nil)
   local airOk,airError=pcall(restoreAir,T)
   local rangeOk,rangeError=pcall(restoreRanges,T)
-  if not airOk or not rangeOk then error(tostring(airError or rangeError),0) end
-  A.units={}; A.counters={}; A.errors={}; A.counts={}; A.controller=nil; A.devourCursor=0
+  if not attrOk or not airOk or not rangeOk then error(tostring(attrError or airError or rangeError),0) end
+  A.units={}; A.counters={}; A.errors={}; A.counts={}; A.controller=nil; A.devourCursor=0; A.autoTick=0
 end
 local function selectors(unit,fn)
   local seen={}
@@ -138,6 +141,94 @@ local function run(key,fn)
   local ok,err=pcall(fn); if not ok then A.errors[key]=tostring(err) end
   return ok
 end
+local attrEnums={}
+local function attributeType(name)
+  local value=attrEnums[name]
+  if value==nil then
+    local ok,result=pcall(function() return CS.Torappu.AttributeType[name] end)
+    if not ok or result==nil then error('当前客户端缺少属性枚举 '..name,0) end
+    attrEnums[name]=result; value=result
+  end
+  return value
+end
+local function rawAttribute(unit,name)
+  local attributes=get(unit,'attributes')
+  if not attributes then error('当前单位缺少原生属性表',0) end
+  local value=B.number(attributes:GetRawValue(attributeType(name)))
+  if value==nil then error('无法读取原生属性 '..name,0) end
+  return attributes,value
+end
+local function writeAttribute(T,attributes,name,value)
+  attributes:OverwriteRawData(attributeType(name),T:fp(value),true)
+end
+local function attributeRecord(unit,key)
+  local row=A.attributes[unit]
+  if not row then row={}; A.attributes[unit]=row end
+  local record=row[key]
+  if not record then record={}; row[key]=record end
+  return record
+end
+local function applyAttribute(T,unit,key,desired)
+  local name=attrNames[key]
+  local attributes,current=rawAttribute(unit,name)
+  local record=attributeRecord(unit,key)
+  if record.before==nil then record.before=current end
+  local target=desired(record.before)
+  if target==nil then return false end
+  record.applied=target
+  if math.abs(current-target)>1e-6 then
+    writeAttribute(T,attributes,name,target)
+    local _,check=rawAttribute(unit,name)
+    if math.abs(check-target)>0.05 then error('原生属性未接受修改：'..name,0) end
+  end
+  return true
+end
+local function applyGodMode(T,unit)
+  local attributes,current=rawAttribute(unit,'MAX_HP')
+  local record=attributeRecord(unit,'godMode')
+  if record.before==nil then record.before=current; record.hp=B.number(get(unit,'hp')) or 0 end
+  local target=math.max(record.before,1)*1000
+  record.applied=target
+  if math.abs(current-target)>1e-6 then
+    writeAttribute(T,attributes,'MAX_HP',target)
+    local _,check=rawAttribute(unit,'MAX_HP')
+    if math.abs(check-target)>0.05 then error('原生属性未接受修改：MAX_HP',0) end
+  end
+  unit:SetHpDirectly(unit.maxHp)
+end
+local function restoreAttribute(T,unit,key)
+  local row=A.attributes[unit]
+  local record=row and row[key]
+  if not record then return end
+  local name=attrNames[key]
+  if B.alive(unit) then
+    local attributes,current=rawAttribute(unit,name)
+    if record.before~=nil and record.applied~=nil and math.abs(current-record.applied)<=0.05 then
+      writeAttribute(T,attributes,name,record.before)
+      local _,check=rawAttribute(unit,name)
+      if math.abs(check-record.before)>0.05 then error('原生属性尚未还原：'..name,0) end
+    end
+    if key=='godMode' and record.hp~=nil then
+      local maxHp=B.number(get(unit,'maxHp')) or record.hp
+      unit:SetHpDirectly(T:fp(math.max(0,math.min(record.hp,maxHp))))
+    end
+  end
+  row[key]=nil
+  if not next(row) then A.attributes[unit]=nil end
+end
+local function restoreAttributes(T,onlyKey)
+  local failures={}
+  for unit,row in pairs(A.attributes) do
+    for key in pairs(row) do
+      if onlyKey==nil or key==onlyKey then
+        local ok,err=pcall(restoreAttribute,T,unit,key)
+        if not ok then failures[#failures+1]=tostring(err) end
+      end
+    end
+    if not next(row) then A.attributes[unit]=nil end
+  end
+  if #failures>0 then error(table.concat(failures,'; '),0) end
+end
 local function devour(T,c)
   local list=get(get(c,'unitManager'),'enemies')
   local count=number(get(list,'count',get(list,'Count',0))) or 0
@@ -183,11 +274,42 @@ function A:sync(T,c,options)
   end
   A.units={}; A.counters={}; A.counts.noSp=0; A.counts.infiniteAmmo=0
   A.counts.globalRange=0; A.counts.airTargeting=0; A.counts.trueAoe=0
+  A.counts.godMode=0; A.counts.atkPercent=0; A.counts.attackSpeedPercent=0; A.counts.autoSkill=0
   local seen={}
   T:allies(c,function(unit)
     if #A.units<512 and not seen[unit] and live(unit) then seen[unit]=true; A.units[#A.units+1]=unit end
   end)
   for _,key in ipairs(groups) do if options[key] then A.errors[key]=nil end end
+  for _,key in ipairs(attrGroups) do
+    local active=options[key] and (key=='godMode' or (options[key] or 100)>100)
+    if active then A.errors[key]=nil
+    else
+      A.errors[key]=nil
+      local ok,err=pcall(restoreAttributes,T,key)
+      if not ok then A.errors[key]=tostring(err) end
+    end
+  end
+  local liveSet={}
+  for _,unit in ipairs(A.units) do liveSet[unit]=true end
+  for unit in pairs(A.attributes) do
+    if not B.alive(unit) or not liveSet[unit] then A.attributes[unit]=nil end
+  end
+  for _,unit in ipairs(A.units) do
+    if options.godMode then run('godMode',function()
+      applyGodMode(T,unit); A.counts.godMode=A.counts.godMode+1
+    end) end
+    if (options.atkPercent or 100)>100 then run('atkPercent',function()
+      if applyAttribute(T,unit,'atkPercent',function(before) return before*options.atkPercent/100 end) then
+        A.counts.atkPercent=A.counts.atkPercent+1
+      end
+    end) end
+    if (options.attackSpeedPercent or 100)>100 then run('attackSpeedPercent',function()
+      if not applyAttribute(T,unit,'attackSpeedPercent',function(before) return before>0 and before*100/options.attackSpeedPercent or nil end) then
+        error('当前单位攻击间隔不可用',0)
+      end
+      A.counts.attackSpeedPercent=A.counts.attackSpeedPercent+1
+    end) end
+  end
   for _,unit in ipairs(A.units) do
     local skill=get(unit,'skill')
     if options.noSp and skill then run('noSp',function()
@@ -220,6 +342,28 @@ function A:sync(T,c,options)
 end
 function A:frame(T,c,options)
   if c~=A.controller or get(c,'isFinished',false) then return end
+  if options.autoSkill then
+    A.autoTick=(A.autoTick or 0)+1
+    if A.autoTick%6==0 then
+      local _,battleUi=B.context()
+      if get(c,'isPlaying')==true and not (battleUi and get(battleUi,'isPaused')==true) then
+        A.errors.autoSkill=nil
+        for _,unit in ipairs(A.units) do
+          if live(unit) and get(unit,'hasSkill')==true then
+            if type(get(unit,'TriggerAutoSkill'))~='function' then
+              A.errors.autoSkill='当前客户端缺少 TriggerAutoSkill'
+            else
+              local ok,triggered=pcall(function() return unit:TriggerAutoSkill() end)
+              if not ok then A.errors.autoSkill=tostring(triggered)
+              elseif triggered==true then A.counts.autoSkill=(A.counts.autoSkill or 0)+1 end
+            end
+          end
+        end
+      end
+    end
+  else
+    A.errors.autoSkill=nil; A.counts.autoSkill=0; A.autoTick=0
+  end
   if options.noSp then
     for _,unit in ipairs(A.units) do if live(unit) and get(unit,'skill') then
       local max=number(get(unit,'maxSp')) or 0
