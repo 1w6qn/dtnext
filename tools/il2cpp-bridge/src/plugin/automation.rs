@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 pub const COMMANDS: &[&str] = &[
     "capabilities",
+    "player_state",
     "game_state",
     "plugin_list",
     "plugin_set_enabled",
@@ -33,6 +34,7 @@ pub const COMMANDS: &[&str] = &[
     "story_state",
     "mission_claim",
     "mail_action",
+    "checkin_claim",
     "ui_texts",
     "ui_find",
     "ui_find_text",

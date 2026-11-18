@@ -35,6 +35,8 @@
 | 公开招募计算 | MAA、AAH | `recruit_calculate` 已有 | 不重复 |
 | 公开招募执行 | MAA、AAH、ArkLights | 仅显示建议 | 新增 `recruit_auto`，默认 dry-run |
 | 领取邮件/任务 | MAA、AAH、ArkLights | 未实现 | 新增 `mail_action`（须邮件界面打开）与 `mission_claim`（原生自动确认请求） |
+| 每日签到 | MAA、AAH | 未实现 | 新增 `checkin_claim`（须签到界面打开；调用私有入口，版本敏感） |
+| 账户/仓库摘要 | 本项目（PlayerData） | 未实现 | 新增 `player_state` 与 F8「账户总览」；只读 |
 | 信用商店/访问好友 | MAA、ArkLights | 未实现 | 未做：需要跨界面导航与商店/好友状态模型 |
 | 基建换班 | MAA、ArkLights、AAH | 未实现 | 未做：房间/技能/排班组合复杂，且缺少客户端状态证据 |
 | 肉鸽/生息演算 | MAA、ArkLights | 未实现（现有卫戍协议辅助） | 未做：属于大型状态机，不能以 UI 文本猜测 |
@@ -83,6 +85,16 @@
 
 两者都只提交客户端原生请求，奖励结算/邮件删除仍以服务端响应和客户端刷新为准。
 
+### 4.5 账户与签到
+
+`Torappu.PlayerData : Singleton<PlayerData>` 的 `instance.data` 公开暴露 `PlayerDataModel`；
+`player_state` 只读 `status / inventory / troop / recruit / building / skin / dungeon / checkIn`，
+供首页仪表盘和「账户总览」使用，不发送请求。
+
+签到入口 `HomeCheckInState._SendCheckInRequest()` 是私有方法；`checkin_claim` 只在签到界面
+已打开时通过 `privateAccess` 调用它，不反射构造请求体。这是本轮唯一依赖私有方法的入口，
+因此单独标注版本敏感和实机验收要求。
+
 ## 五、边界与未验证
 
 1. 本轮没有启动真实客户端或进入真实战斗。反编译证据来自 2.7.71；桥的既有真机证据来自 2.7.91 README 与专题文档。新增路径需要在实际客户端上做一次 dry-run、普通战斗和各子功能开关/还原验收。
@@ -101,4 +113,4 @@
 - 配置校验：`tools/il2cpp-bridge/src/plugin/config.rs`
 - MCP 工具：`tools/il2cpp-bridge/src/mcp/catalog.rs`
 
-相关专题：[战斗训练扩展](../../tools/il2cpp-bridge/docs/battle-training-expansion-2026-11-18.md)、[自动公招](../../tools/il2cpp-bridge/docs/recruit-auto-2026-11-18.md)、[日常原生命令](../../tools/il2cpp-bridge/docs/daily-native-actions-2026-11-18.md)。
+相关专题：[战斗训练扩展](../../tools/il2cpp-bridge/docs/battle-training-expansion-2026-11-18.md)、[自动公招](../../tools/il2cpp-bridge/docs/recruit-auto-2026-11-18.md)、[日常原生命令](../../tools/il2cpp-bridge/docs/daily-native-actions-2026-11-18.md)、[账户总览](../../tools/il2cpp-bridge/docs/player-overview-2026-11-18.md)、[F8 面板 UX](../../tools/il2cpp-bridge/docs/overlay-ux-2026-11-18.md)。
