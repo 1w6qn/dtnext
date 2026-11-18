@@ -381,3 +381,17 @@ pub fn addon_story_unlock(
     crate::medal_progress::mark_pending_finished(state, &finished);
     Ok(finished)
 }
+
+/// 特殊干员置顶（`/troop/pinSpecialOperator`）：把实例对应的 charId 写入
+/// `mission.pinnedSpecialOperator`。实例不存在时保持原值，不抛错。
+pub fn pin_special_operator(state: &mut PlayerState, inst_id: &str) -> Result<bool, RuleError> {
+    let inst_id = inst_id.trim();
+    if inst_id.is_empty() {
+        return Err(RuleError::bad_request("缺少干员实例 id"));
+    }
+    let Some(char_id) = state.get_str(&["troop", "chars", inst_id, "charId"]) else {
+        return Ok(false);
+    };
+    state.set_value(&["mission", "pinnedSpecialOperator"], json!(char_id))?;
+    Ok(true)
+}

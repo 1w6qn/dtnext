@@ -1324,3 +1324,7 @@ pub const OP_EDIT_SIX_STAR_TAG: u16 = 275;
 pub const OP_CONFIRM_SIX_STAR_REWARD: u16 = 276;
 /// /cg/addCgCollection 与 /cg/removeCgCollection；收藏列表变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_CG_COLLECTION: u16 = 277;
+/// /mainlineClue/*（解锁、阅读、领奖）；变更由 OP_USER_COMMIT_V2 冻结实际分区。
+pub const OP_MAINLINE_CLUE: u16 = 278;
+/// /troop/pinSpecialOperator；置顶 charId 变更由 OP_USER_COMMIT_V2 冻结实际分区。
+pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;

@@ -1220,6 +1220,27 @@
    "refs": 0
   },
   {
+   "code": "GET_REWARDS",
+   "path": "/mainlineClue/getRewards",
+   "raw_path": "/mainlineClue/getRewards",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "READ_CLUE",
+   "path": "/mainlineClue/readClue",
+   "raw_path": "/mainlineClue/readClue",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "UNLOCK_CLUE",
+   "path": "/mainlineClue/unlockClue",
+   "raw_path": "/mainlineClue/unlockClue",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "MEDAL_REWARD_REQUEST",
    "path": "/medal/rewardMedal",
    "raw_path": "/medal/rewardMedal",
@@ -2311,6 +2332,13 @@
    "raw_path": "/trainingGround/battleStart",
    "match": "exact",
    "refs": 1
+  },
+  {
+   "code": "CHANGE_PINNED_SPECIAL_OPERATOR",
+   "path": "/troop/pinSpecialOperator",
+   "raw_path": "/troop/pinSpecialOperator",
+   "match": "exact",
+   "refs": 0
   },
   {
    "code": "SDK_AUTH",

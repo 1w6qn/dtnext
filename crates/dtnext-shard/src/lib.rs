@@ -105,9 +105,10 @@ use persist::{
     OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR, OP_GACHA_TEN_ADVANCED,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_GET_COW_LEVEL_REWARD,
     OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS, OP_GRANT_MAIL_ITEMS, OP_INVITE_PROCESS,
-    OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD,
+    OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD, OP_MAINLINE_CLUE, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD,
     OP_MEDAL_SET_CUSTOM,
     OP_NPC_AUDIO_CHANGE_LAN, OP_OPEN_SERVER_CHECKIN_REWARD, OP_PERFORMANCE_STORY_START,
+    OP_PIN_SPECIAL_OPERATOR,
     OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
     OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
     OP_RECEIVE_SOCIAL_POINT, OP_RECRUIT_BOOST, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_CANCEL,
@@ -1220,6 +1221,34 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         cg_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mainlineClue/unlockClue（WAL op=278）。
+    MainlineClueUnlock {
+        uid: String,
+        now: i64,
+        clue_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mainlineClue/readClue（WAL op=278）。
+    MainlineClueRead {
+        uid: String,
+        now: i64,
+        clue_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /mainlineClue/getRewards（WAL op=278）。
+    MainlineClueRewards {
+        uid: String,
+        now: i64,
+        ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /troop/pinSpecialOperator（WAL op=279）。
+    PinSpecialOperator {
+        uid: String,
+        now: i64,
+        inst_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #9：/user/receiveTeamCollectionReward（WAL op=101）。
@@ -2435,6 +2464,10 @@ impl ShardRequest {
             | Self::UserRecvLongTermCheckInReward { uid, now, .. }
             | Self::CgAddCollection { uid, now, .. }
             | Self::CgRemoveCollection { uid, now, .. }
+            | Self::MainlineClueUnlock { uid, now, .. }
+            | Self::MainlineClueRead { uid, now, .. }
+            | Self::MainlineClueRewards { uid, now, .. }
+            | Self::PinSpecialOperator { uid, now, .. }
             | Self::TeamCollectionReward { uid, now, .. }
             | Self::StoryReviewMarkAcceKnown { uid, now, .. }
             | Self::StoryReviewRead { uid, now, .. }
@@ -4444,6 +4477,42 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.cg_remove_collection(&uid, now, &cg_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MainlineClueUnlock {
+                uid,
+                now,
+                clue_id,
+                reply,
+            } => {
+                let out = worker.mainline_clue_mark(&uid, now, &clue_id, false);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MainlineClueRead {
+                uid,
+                now,
+                clue_id,
+                reply,
+            } => {
+                let out = worker.mainline_clue_mark(&uid, now, &clue_id, true);
+                let _ = reply.send(out);
+            }
+            ShardRequest::MainlineClueRewards {
+                uid,
+                now,
+                ids,
+                reply,
+            } => {
+                let out = worker.mainline_clue_rewards(&uid, now, &ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::PinSpecialOperator {
+                uid,
+                now,
+                inst_id,
+                reply,
+            } => {
+                let out = worker.pin_special_operator(&uid, now, &inst_id);
                 let _ = reply.send(out);
             }
             ShardRequest::TeamCollectionReward {
@@ -8461,6 +8530,70 @@ impl ShardWorker {
                 let part = player.take_delta_part();
                 Ok(ShardReply {
                     bytes: Bytes::from(response::cg_remove_collection_body(&cg_list, part.as_bytes())),
+                    gzip: false,
+                })
+            })
+    }
+
+    fn mainline_clue_mark(
+        &mut self,
+        uid: &str,
+        now: i64,
+        clue_id: &str,
+        read: bool,
+    ) -> ShardResult {
+        self.commit_user_request(uid, now, OP_MAINLINE_CLUE,
+            serde_json::json!({ "id": clue_id, "read": read }),
+            move |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法校验主线线索"))?;
+                dtnext_rules::mark_mainline_clue_read(&mut player.player, package, clue_id)
+                    .map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                let body = if read {
+                    response::mainline_clue_read_body(part.as_bytes())
+                } else {
+                    response::mainline_clue_unlock_body(part.as_bytes())
+                };
+                Ok(ShardReply {
+                    bytes: Bytes::from(body),
+                    gzip: false,
+                })
+            })
+    }
+
+    fn mainline_clue_rewards(&mut self, uid: &str, now: i64, ids: &[String]) -> ShardResult {
+        self.commit_user_request(uid, now, OP_MAINLINE_CLUE,
+            serde_json::json!({ "ids": ids }),
+            |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法结算主线线索奖励"))?;
+                let items = dtnext_rules::claim_mainline_clue_rewards(
+                    &mut player.player,
+                    package,
+                    now,
+                    ids,
+                )
+                .map_err(ShardError::from)?;
+                let items = PlayerWorker::granted_items_json(&items)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::mainline_clue_rewards_body(&items, part.as_bytes())),
+                    gzip: false,
+                })
+            })
+    }
+
+    fn pin_special_operator(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
+        self.commit_user_request(uid, now, OP_PIN_SPECIAL_OPERATOR,
+            serde_json::json!({ "instId": inst_id }),
+            |player, _package| {
+                let changed = dtnext_rules::pin_special_operator(&mut player.player, inst_id)
+                    .map_err(ShardError::from)?;
+                tracing::info!(inst_id, changed, "pinSpecialOperator");
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::troop_pin_special_operator_body(part.as_bytes())),
                     gzip: false,
                 })
             })

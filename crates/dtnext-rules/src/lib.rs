@@ -37,6 +37,7 @@ pub mod invite;
 pub mod item;
 pub mod labor;
 pub mod limited_shop;
+pub mod mainline_clue;
 pub mod manufacture;
 pub mod medal;
 pub mod medal_progress;
@@ -196,6 +197,9 @@ pub use manufacture::{
     AccelerateSolutionOutcome, ChangeSolutionOutcome, ManufactCost, ManufactFormula,
     ManufactureAccrual, SettleOutcome, DEFAULT_MANUFACT_REDUCE_TIME_UNIT, MANUFACT_INPUT_CAPACITY,
 };
+pub use mainline_clue::{
+    claim_mainline_clue_rewards, mark_mainline_clue_read, unlocked_clue_count,
+};
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data, MedalRewardOutcome};
 pub use medal_progress::{
     apply_battle_counters, apply_battle_medal_vals, apply_battle_medals, record_battle_stats,
@@ -311,7 +315,9 @@ pub use social_profile::social_profile;
 pub use six_star::{
     accrue_six_star_point, confirm_six_star_reward, edit_stage_six_star_tag,
 };
-pub use sp_char::{addon_story_unlock, get_sp_char_mission_reward, SpCharMissionOutcome};
+pub use sp_char::{
+    addon_story_unlock, get_sp_char_mission_reward, pin_special_operator, SpCharMissionOutcome,
+};
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,
     SpecCond, SpecCostItem, SpecReject, SpecUpgradeOutcome, UpgradeRequest,

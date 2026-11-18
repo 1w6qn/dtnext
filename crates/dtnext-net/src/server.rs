@@ -3064,6 +3064,76 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::MainlineClueUnlock => {
+            let Some(req) =
+                dtnext_contract::request::Anniv7thUnlockClueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MainlineClueUnlock {
+                uid: uid_for_shard,
+                now,
+                clue_id: req.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::MainlineClueRead => {
+            let Some(req) = dtnext_contract::request::Anniv7thReadClueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MainlineClueRead {
+                uid: uid_for_shard,
+                now,
+                clue_id: req.id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::MainlineClueRewards => {
+            let Some(req) =
+                dtnext_contract::request::Anniv7thGetRewardsRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MainlineClueRewards {
+                uid: uid_for_shard,
+                now,
+                ids: req.ids,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::TroopPinSpecialOperator => {
+            let Some(req) =
+                dtnext_contract::request::ChangePinnedSpecialOperatorRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let Some(inst_id) = req.inst_id else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PinSpecialOperator {
+                uid: uid_for_shard,
+                now,
+                inst_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::UserReceiveTeamCollectionReward => {
             let Some(req) =
                 dtnext_contract::request::ReceiveTeamCollectionRewardRequest::parse(&body).ok()
