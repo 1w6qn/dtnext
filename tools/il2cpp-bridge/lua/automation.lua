@@ -735,6 +735,98 @@ handlers.blackstream_map=function(p)
       terminals=template.terminals,terminalType=template.terminalType,fixed=template.fixed,approximate=approximate} or nil,
     grid=array(grid),legend=legend,nodes=array(rows),nodeCount=#nodes,edgeCount=#edges,text=text}
 end
+local function listCount(value)
+  if not value then return 0 end
+  local n=tonumber(get(value,'Count',get(value,'Length',0)))
+  return n or 0
+end
+handlers.run_state=function(p)
+  fields(p,{})
+  local root,reason=playerRoot()
+  if not root then return {available=false,reason=reason} end
+  local rlv2=get(root,'rlv2')
+  local current=rlv2 and get(rlv2,'current')
+  if not current then return {available=false,reason='当前没有进行中的集成战略'} end
+  local game=get(current,'game') or {}
+  local player=get(current,'player') or {}
+  local property=get(player,'property') or {}
+  local hp=get(property,'hp') or {}
+  local population=get(property,'population') or {}
+  local cursor=get(player,'cursor') or {}
+  local cursorPos=get(cursor,'position') or {}
+  local cx=tonumber(get(cursorPos,'x')); local cy=tonumber(get(cursorPos,'y'))
+  local cursorZone=tonumber(get(cursor,'zone'))
+  local map=get(current,'map')
+  local zones={}
+  dictPairs(map and get(map,'zones'),32,function(key,value)
+    local n=tonumber(key); if n then zones[n]=value end
+  end)
+  local zoneCount=0; for _ in pairs(zones) do zoneCount=zoneCount+1 end
+  local zone,zoneKey
+  local candidates={cursorZone,cursorZone and cursorZone+999,cursorZone and cursorZone+1000,
+    cursorZone and cursorZone-999,cursorZone and cursorZone-1000}
+  for _,key in ipairs(candidates) do if key and zones[key] then zone=zones[key]; zoneKey=key; break end end
+  if not zone then for key,value in pairs(zones) do if not zoneKey or key>zoneKey then zone=value; zoneKey=key end end end
+  local inventory=get(current,'inventory') or {}
+  local troop=get(current,'troop') or {}
+  local module=get(current,'module') or {}
+  local gridZone=get(module,'gridZone') or {}
+  local scrap=get(module,'scrap') or {}
+  local vehicle=get(scrap,'activeVehicle') or {}
+  local weather=get(module,'weather') or {}
+  local theme=tostring(get(game,'theme') or '')
+  local template=nil
+  local nodeCount=zone and countDict(get(zone,'nodes')) or 0
+  local edgeCount=0
+  if theme=='rogue_6' then
+    local mapState=handlers.blackstream_map({})
+    if mapState and mapState.available then
+      nodeCount=mapState.nodeCount or nodeCount; edgeCount=mapState.edgeCount or 0
+      template=mapState.template
+    end
+  end
+  local stateNumber=enumNumber(get(player,'state'))
+  local stateNames={[0]='NONE',[1]='INIT',[2]='PENDING',[3]='WAIT_MOVE'}
+  local result={available=true,theme=theme,mode=tostring(get(game,'mode') or ''),
+    modeGrade=tonumber(get(game,'modeGrade')),difficult=tonumber(get(game,'difficult')),
+    start=tonumber(get(game,'start')),state=stateNumber,stateName=stateNames[stateNumber] or tostring(stateNumber),
+    hp={current=tonumber(get(hp,'current')),max=tonumber(get(hp,'max'))},
+    shield=tonumber(get(property,'shield')),gold=tonumber(get(property,'gold')),
+    capacity=tonumber(get(property,'capacity')),
+    population={cost=tonumber(get(population,'cost')),max=tonumber(get(population,'max'))},
+    level=tonumber(get(property,'level')),exp=tonumber(get(property,'exp')),
+    cursor={x=cx,y=cy,zone=cursorZone},
+    zone={key=zoneKey,id=zone and get(zone,'id') or nil},
+    trace=listCount(get(player,'trace')),pending=listCount(get(player,'pending')),
+    map={zones=zoneCount,nodes=nodeCount,edges=edgeCount},
+    inventory={relics=countDict(get(inventory,'relic')),recruitTickets=countDict(get(inventory,'recruit')),
+      consumables=countDict(get(inventory,'consumable')),exploreTools=countDict(get(inventory,'exploreTool'))},
+    troop={chars=countDict(get(troop,'chars')),expedition=listCount(get(troop,'expedition'))},
+    module={stepRemain=tonumber(get(gridZone,'stepRemain')),
+      needConfirmStepZero=get(gridZone,'needConfirmStepZero')==true,
+      scrapLimit=tonumber(get(scrap,'limit')),scrapItems=countDict(get(scrap,'inventory')),
+      vehicleId=get(vehicle,'instId'),vehicleWalk=get(vehicle,'isWalk')==true,
+      weatherMain=get(weather,'currentMain'),weatherSub=get(weather,'currentSub'),
+      weatherStep=tonumber(get(weather,'weatherStep'))},
+    template=template and {id=template.id,source=template.source,layer=template.layer,approximate=template.approximate} or nil}
+  local hpCurrent,hpMax=result.hp.current,result.hp.max
+  local lines={
+    theme..' · '..result.mode..' · 难度 '..tostring(result.modeGrade or '—')..' · '..result.stateName,
+    string.format('HP %s/%s · 护盾 %s · 金币 %s',tostring(hpCurrent or '—'),tostring(hpMax or '—'),
+      tostring(result.shield or '—'),tostring(result.gold or '—')),
+    string.format('等级 %s · 经验 %s · 人口 %s/%s',tostring(result.level or '—'),tostring(result.exp or '—'),
+      tostring(result.population.cost or '—'),tostring(result.population.max or '—')),
+    string.format('层 %s · 位置 (%s,%s) · 节点 %s/%s',tostring(zoneKey or '—'),tostring(cx or '—'),tostring(cy or '—'),
+      tostring(nodeCount),tostring(edgeCount)),
+    string.format('藏品 %s · 招募券 %s · 消耗品 %s',tostring(result.inventory.relics),
+      tostring(result.inventory.recruitTickets),tostring(result.inventory.consumables)),
+    string.format('步数 %s · 天气 %s/%s',tostring(result.module.stepRemain or '—'),
+      tostring(result.module.weatherMain or '—'),tostring(result.module.weatherSub or '—')),
+  }
+  if template then lines[#lines+1]='构造 '..template.id..(template.approximate and '（近似）' or '') end
+  result.text=table.concat(lines,string.char(10))
+  return result
+end
 handlers.player_state=function(p)
   fields(p,{limit=true})
   local limit=integer(p.limit,0,24,'limit',8)

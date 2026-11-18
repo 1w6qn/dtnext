@@ -147,6 +147,7 @@ pub(super) fn specs() -> Vec<Tool> {
     ));
     let auto: Vec<(&str,&str,Vec<(&str,Value)>,Vec<&str>,bool,bool,bool)> = vec![
         ("blackstream_map","Read the current Blackstream (rogue_6) map layer, recognize its construction template, and return a marked grid, node distances and route summary. Read-only.",vec![],vec![],true,false,true),
+        ("run_state","Read the current roguelike run: theme/mode, HP, shield, gold, population, level, zone/cursor, map counts, inventory/troop counts, grid-zone step, weather, vehicle and construction template. Read-only.",vec![],vec![],true,false,true),
         ("player_state","Read the local player's status, inventory summary, roster, recruitment slots and check-in availability. Read-only.",vec![("limit",integer(0,24))],vec![],true,false,true),
         ("alert_state","Read actionable account alerts: sanity full, check-in available, and recruitment slot counts. Read-only.",vec![],vec![],true,false,true),
         ("game_state","Read structured scene, battle, manager and UI state without screenshots.",vec![],vec![],true,false,true),
