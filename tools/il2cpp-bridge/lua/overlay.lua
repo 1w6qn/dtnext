@@ -15,7 +15,7 @@ local M={VERSION='3.1',maxLines=100,lines={},dirty=true,visible=false,alpha=0,op
   networkMode='records',nextNetwork=0,rngView=false,nextRng=0,maaView=false,nextMaa=0,touchEnabled=TOUCH,
   category='home',feedback=nil,feedbackKind='status',feedbackUntil=0,nextHome=0,storyQuick=false,
   homeButtons={},categoryButtons={},accountButtons={},blackstreamButtons={},runButtons={},pendingRecruit=nil,recruitPreview=nil,
-  nextAccount=0,nextBlackstream=0,runHistory={},runCurrent=nil,runFingerprint=nil,runReason=nil,nextRunRecord=0,runText=''}
+  nextAccount=0,nextBlackstream=0,runLog={},runCurrent=nil,runFingerprint=nil,runReason=nil,nextRunRecord=0,runText=''}
 local function hotkeyAPI(action,payload)
   if TOUCH then
     if action=='editing' then return {active=payload and payload.active==true} end
@@ -443,7 +443,7 @@ function M:Build()
       M.dirty=true; M.nextRefresh=0
     end,{size=14})
     M.runButtons[2]=button('RunClear',X+180,532,140,38,'清空记录',function()
-      M.runHistory={}; M.runFingerprint=nil; M.runText=''; M:Notify('局内记录已清空','status'); M.dirty=true; M.nextRefresh=0
+      M.runLog={}; M.runFingerprint=nil; M.runText=''; M:Notify('局内记录已清空','status'); M.dirty=true; M.nextRefresh=0
     end,{size=14})
     M.runButtons[3]=button('RunCopy',X+332,532,200,38,'复制局内记录',function()
       M:CopyRunJournal()
@@ -799,8 +799,8 @@ function M:SampleRun(force)
       tostring(state.theme or '—'),tostring(state.hp and state.hp.current or '—'),
       tostring(state.hp and state.hp.max or '—'),tostring(state.gold or '—'),tostring(zone),
       tostring(state.map and state.map.nodes or '—'),tostring(state.inventory and state.inventory.relics or '—'))
-    M.runHistory[#M.runHistory+1]={at=os.date('%H:%M:%S'),summary=summary,text=state.text or ''}
-    while #M.runHistory>100 do table.remove(M.runHistory,1) end
+    M.runLog[#M.runLog+1]={at=os.date('%H:%M:%S'),summary=summary,text=state.text or ''}
+    while #M.runLog>100 do table.remove(M.runLog,1) end
     if M.selected=='runjournal' then M.dirty=true; M.nextRefresh=0 end
   end
   return result
@@ -813,8 +813,8 @@ function M:RefreshRunJournal()
     text(M.runSummary,M.runReason or '进入集成战略后，这里会记录局内状态。')
   end
   local lines={}
-  for i=#M.runHistory,math.max(1,#M.runHistory-5),-1 do
-    local entry=M.runHistory[i]
+  for i=#M.runLog,math.max(1,#M.runLog-5),-1 do
+    local entry=M.runLog[i]
     lines[#lines+1]=entry.at..'  '..entry.summary
   end
   if #lines==0 then lines[1]='暂无记录；每 10 秒采样一次，状态变化时追加一条。' end
@@ -823,9 +823,9 @@ end
 function M:CopyRunJournal()
   local lines={}
   if M.runCurrent and M.runCurrent.text then lines[#lines+1]=(M.runStale and '（上次记录）' or '')..M.runCurrent.text end
-  if #M.runHistory>0 then
+  if #M.runLog>0 then
     lines[#lines+1]='--- 历史 ---'
-    for _,entry in ipairs(M.runHistory) do lines[#lines+1]=entry.at..'  '..entry.summary end
+    for _,entry in ipairs(M.runLog) do lines[#lines+1]=entry.at..'  '..entry.summary end
   end
   if #lines==0 then M:Notify('局内记录尚未就绪','warn'); return end
   local value=table.concat(lines,string.char(10))
@@ -1749,7 +1749,11 @@ function M:Pulse()
       M:Refresh(); M.nextStatus=stamp+1; M.nextRefresh=stamp+((mgr and mgr.config.ui.refreshIntervalMs or 250)/1000)
     end
   end)
-  if not ok then discard(); M.error=tostring(err) end
+  if not ok then
+    M.error=tostring(err)
+    -- 数据刷新出错时保留已建好的面板；只有控件本身不可用才整页重建。
+    if not built() then discard() end
+  end
 end
 local ok,err=pcall(M.Build,M)
 if not ok then M.error=tostring(err) end
