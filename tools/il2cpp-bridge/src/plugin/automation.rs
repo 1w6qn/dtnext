@@ -30,6 +30,7 @@ pub const COMMANDS: &[&str] = &[
     "recruit_calculate",
     "recruit_auto",
     "story_skip",
+    "story_state",
     "mission_claim",
     "mail_action",
     "ui_texts",

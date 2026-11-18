@@ -9,10 +9,12 @@ if old and old.root then
 end
 local TOUCH=DTNEXT_PLATFORM=='android'
 local NAV_ROWS,OPTION_ROWS,LOG_ROWS,NETWORK_ROWS=7,5,15,5
-local M={VERSION='3.0',maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
+local M={VERSION='3.1',maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
   panelWidth=1000,panelHeight=620,panelX=24,panelY=-160,fed=0,tick=0,textWrites=0,
-  selected='friend-login-time',logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
-  networkMode='records',nextNetwork=0,rngView=false,nextRng=0,maaView=false,nextMaa=0,touchEnabled=TOUCH}
+  selected='home',logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
+  networkMode='records',nextNetwork=0,rngView=false,nextRng=0,maaView=false,nextMaa=0,touchEnabled=TOUCH,
+  category='home',feedback=nil,feedbackKind='status',feedbackUntil=0,nextHome=0,storyQuick=false,
+  homeButtons={},categoryButtons={},pendingRecruit=nil,recruitPreview=nil}
 local function hotkeyAPI(action,payload)
   if TOUCH then
     if action=='editing' then return {active=payload and payload.active==true} end
@@ -48,12 +50,19 @@ local UI_FIELDS = { "root", "canvas", "scaler", "panel", "panelRect", "group",
   "networkSummaryText", "networkDetailText", "networkDetailBox", "logBox", "statusBox", "statusMark",
   "rngSummaryText", "rngStateText", "rngLeftText", "rngRightText", "rngDetailBox",
   "strongholdBox", "strongholdLeft", "strongholdRight",
+  "homeBox", "homeFeedback", "homeLeft", "homeRight", "homeTip",
   "maaSummaryText", "maaTitleText", "maaLeftText", "maaRightText", "maaNotesText", "maaDetailBox", "maaModeRect" }
 
 local function built()
   for _, key in ipairs(UI_FIELDS) do
     if not alive(M[key]) then return false end
   end
+  if #(M.categoryButtons or {})<5 then return false end
+  for _, b in ipairs(M.categoryButtons) do if not alive(b.go) then return false end end
+  if #(M.nav or {})<NAV_ROWS then return false end
+  for _, nav in ipairs(M.nav) do if not alive(nav.go) or not alive(nav.dot) then return false end end
+  if #(M.homeButtons or {})<8 then return false end
+  for _, b in ipairs(M.homeButtons) do if not alive(b.go) then return false end end
   if M.editor and (not alive(M.editor.root) or not alive(M.editor.field) or not alive(M.editor.text)) then return false end
   if TOUCH and (not alive(M.launcher) or not alive(M.launcherRect)) then return false end
   return alive(M.font) and alive(M.displayFont) and alive(M.numberFont)
@@ -65,6 +74,8 @@ local function discard(root)
   M.editor=nil
   root = root or M.root
   for _, key in ipairs(UI_FIELDS) do M[key] = nil end
+  M.homeButtons={}; M.categoryButtons={}
+  M.descriptionColor=nil; M.homeFeedbackColor=nil; M.homeRightColor=nil
   M.drag = nil
   M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
   M.alpha = 0
@@ -204,6 +215,37 @@ local function button(name,x,y,w,h,caption,callback,opts)
   M.controls[#M.controls+1]=result; return result
 end
 local function manager() return DTNEXT_MANAGER end
+local CATEGORY_IDS={home={'home','battle','recruit-helper','network-monitor','stronghold-helper','local-service','friend-login-time'},
+  daily={'recruit-helper','local-service'},combat={'battle','stronghold-helper'},
+  tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate'},system={'ui','hotkeys','logs'}}
+local CATEGORY_OF={}
+for category,ids in pairs(CATEGORY_IDS) do
+  if category~='home' then for _,id in ipairs(ids) do CATEGORY_OF[id]=category end end
+end
+CATEGORY_OF.home='home'
+local function catalogEntries()
+  local mgr=manager(); local entries={}
+  for _,def in ipairs(mgr and mgr.catalog or {{id='friend-login-time',name='好友登录时间'},
+    {id='enemy-hp',name='敌方血量'},{id='unity-log',name='游戏日志'}}) do entries[#entries+1]=def end
+  if not TOUCH then entries[#entries+1]={id='hotkeys',name='快捷键设置'} end
+  entries[#entries+1]={id='ui',name='界面设置'}; entries[#entries+1]={id='logs',name='日志记录'}
+  entries[#entries+1]={id='home',name='总览首页'}
+  return entries
+end
+local function entriesFor(category)
+  local map={}; for _,entry in ipairs(catalogEntries()) do map[entry.id]=entry end
+  local out={}
+  for _,id in ipairs(CATEGORY_IDS[category] or {}) do if map[id] then out[#out+1]=map[id] end end
+  return out
+end
+local function categoryOf(id) return CATEGORY_OF[id] or 'system' end
+local function automation(command,params)
+  local api=DTNEXT_AUTOMATION
+  if not api or type(api.dispatch)~='function' then return nil,'自动化模块尚未就绪' end
+  local ok,result=pcall(api.dispatch,command,params or {})
+  if not ok then return nil,tostring(result) end
+  return result
+end
 function M:ApplyOpacity(settings)
   local mgr=manager()
   settings=settings or (mgr and mgr.config and mgr.config.ui)
@@ -248,26 +290,34 @@ function M:Build()
     box('Header',0,0,W,72,'header'); box('HeaderMark',0,0,6,72,'yellow')
     local _,titleRect=box('DragArea',0,0,W-140,72,'clear'); M.titleRect=titleRect
     M.titleText=label('Title',26,8,400,36,26,'white',A.MiddleLeft)
-    text(M.titleText,'插件终端')
-    text(label('Subtitle',27,44,560,18,12,'muted',A.MiddleLeft,M.displayFont),'RHODES ISLAND  ·  PRTS PLUGIN TERMINAL  ·  V'..M.VERSION)
+    text(M.titleText,'DTNEXT 终端')
+    text(label('Subtitle',27,44,560,18,12,'muted',A.MiddleLeft,M.displayFont),'DOCTORATE NEXT  ·  CLIENT TOOLKIT  ·  V'..M.VERSION)
     text(label('Stripes',W-280,18,130,36,24,'yellow',A.MiddleRight,M.displayFont),'//////')
     local hide=button('Hide',W-136,18,112,36,TOUCH and '收起' or '收起  F8',function() M:Toggle() end); M.hintText,M.hintRect=hide.label,hide.rect
     M.hintText.resizeTextForBestFit=true; M.hintText.resizeTextMinSize=9; M.hintText.resizeTextMaxSize=16
     box('HeaderRule',0,72,W,1,'line'); box('HeaderAccent',0,71,240,2,'yellow')
     -- 左侧模块栏：选中项反白，左缘黄标。
     box('Sidebar',0,73,240,H-109,'sidebar'); box('SidebarRule',240,73,1,H-109,'line')
-    text(label('SidebarCaption',20,86,200,20,13,'muted',A.MiddleLeft,M.displayFont),'MODULES')
+    text(label('SidebarCaption',20,82,200,18,12,'muted',A.MiddleLeft,M.displayFont),'MODULES')
+    M.categoryButtons={}
+    local categories={{'home','首页'},{'daily','日常'},{'combat','战斗'},{'tools','工具'},{'system','设置'}}
+    for i,spec in ipairs(categories) do
+      local category=spec[1]
+      local b=button('Category'..i,12+(i-1)*44,100,40,28,spec[2],function() M:SetCategory(category) end,{size=12,pad=0})
+      b.category=category; M.categoryButtons[i]=b
+    end
     for i=1,NAV_ROWS do
-      local nav=button('Nav'..i,12,114+(i-1)*52,216,46,'',function() if M.nav[i].id then M:Select(M.nav[i].id) end end,
-        {style='tab',align=A.MiddleLeft,pad=54,size=17})
-      nav.index=make_text('Nav'..i..'Index',nav.go.transform,0,1,16,0,34,46,15,tint('dim'),A.MiddleLeft,M.numberFont)
-      nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,0,4,46,tint('yellow'))
+      local nav=button('Nav'..i,12,138+(i-1)*50,216,44,'',function() if M.nav[i].id then M:Select(M.nav[i].id) end end,
+        {style='tab',align=A.MiddleLeft,pad=54,size=16})
+      nav.index=make_text('Nav'..i..'Index',nav.go.transform,0,1,16,0,34,44,14,tint('dim'),A.MiddleLeft,M.numberFont)
+      nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,0,4,44,tint('yellow'))
+      nav.dot=make_image('Nav'..i..'Dot',nav.go.transform,0,1,204,18,8,8,tint('dim'))
       active(nav.marker.gameObject,false); M.nav[i]=nav
     end
-    M.prevNav=button('PreviousPlugins',12,484,104,32,'‹  上一页',function() M.navPage=math.max(0,M.navPage-1); M.dirty=true; M.nextRefresh=0 end,{size=14})
-    M.nextNav=button('NextPlugins',124,484,104,32,'下一页  ›',function() M.navPage=math.min((M.navPages or 1)-1,M.navPage+1); M.dirty=true; M.nextRefresh=0 end,{size=14})
-    M.navPageText=label('PluginPage',20,524,200,20,12,'dim',A.MiddleLeft,M.displayFont)
-    text(label('SidebarNote',20,548,210,24,12,'dim',A.MiddleLeft),'配置即时生效并自动保存')
+    M.prevNav=button('PreviousPlugins',12,492,104,30,'‹  上一页',function() M.navPage=math.max(0,M.navPage-1); M.dirty=true; M.nextRefresh=0 end,{size=14})
+    M.nextNav=button('NextPlugins',124,492,104,30,'下一页  ›',function() M.navPage=math.min((M.navPages or 1)-1,M.navPage+1); M.dirty=true; M.nextRefresh=0 end,{size=14})
+    M.navPageText=label('PluginPage',20,528,200,18,12,'dim',A.MiddleLeft,M.displayFont)
+    text(label('SidebarNote',20,550,210,20,11,'dim',A.MiddleLeft),'配置即时生效并自动保存')
     -- 详情区：大号英文水印、黄色分区标题、状态条。
     local X,CW=264,W-288
     M.watermark=label('Watermark',X,76,CW,84,72,'watermark',A.MiddleRight,M.displayFont)
@@ -275,6 +325,7 @@ function M:Build()
     M.sectionText=label('Section',X+14,89,420,20,13,'yellow',A.MiddleLeft,M.displayFont)
     M.detailTitle=label('DetailTitle',X,110,380,42,30,'white',A.MiddleLeft)
     M.detailDescription=label('Description',X,158,CW,44,15,'muted')
+    M.detailDescription.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
     M.statusBox=box('StatusBox',X,208,CW,34,'surface')
     M.statusMark=box('StatusMark',X+14,221,8,8,'dim')
     M.detailStatus=label('PluginStatus',X+34,208,CW-48,34,14,'text',A.MiddleLeft)
@@ -316,6 +367,30 @@ function M:Build()
     make_image('LogBoxMark',M.logBox.gameObject.transform,0,1,0,0,CW,2,tint('yellow'))
     M.bodyText=make_text('Logs',M.logBox.gameObject.transform,0,1,16,-12,CW-32,290,14,tint('text'))
     M.bodyText.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+    -- 首页：先给结论与速办入口，再让用户进入具体模块。
+    M.homeBox=box('HomeBox',X,208,CW,190,'terminal')
+    make_image('HomeBoxMark',M.homeBox.gameObject.transform,0,1,0,0,CW,2,tint('yellow'))
+    M.homeFeedback=label('HomeFeedback',X+16,214,CW-32,34,13,'muted',A.MiddleLeft)
+    M.homeFeedback.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+    M.homeLeft=label('HomeStatus',X+16,252,(CW-48)/2,136,13,'text',A.UpperLeft)
+    M.homeRight=label('HomeSummary',X+CW/2+8,252,(CW-48)/2,136,13,'text',A.UpperLeft)
+    for _,target in ipairs({M.homeLeft,M.homeRight}) do
+      target.supportRichText=false; target.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+    end
+    M.homeTip=label('HomeTip',X,504,CW,24,12,'dim',A.MiddleLeft)
+    M.homeButtons={}
+    local homeSpecs={
+      {'领取任务奖励','missionAll','normal'},{'领取全部邮件','mail','normal'},
+      {'公招预演','recruitPreview','primary'},{'执行公招','recruitApply','warn'},
+      {'剧情快速播放','story','normal'},{'战斗辅助','openBattle','normal'},
+      {'网络记录','openNetwork','normal'},{'刷新状态','refresh','light'},
+    }
+    for i,spec in ipairs(homeSpecs) do
+      local col=(i-1)%4; local row=math.floor((i-1)/4); local action=spec[2]
+      local b=button('HomeAction'..i,X+col*181,410+row*48,169,38,spec[1],
+        function() M:RunHome(action) end,{size=14,style=spec[3]})
+      b.action=action; M.homeButtons[i]=b
+    end
     M.networkToggle=button('NetworkMode',W-352,112,160,40,'网络设置',function()
       M.networkMode=M.networkMode=='settings' and 'records' or 'settings'; M.nextNetwork=0; M.dirty=true; M.nextRefresh=0
     end,{size=16})
@@ -403,7 +478,9 @@ function M:Build()
 end
 function M:Select(id)
   M:CancelHotkey(); M:CloseMaaImport()
-  M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0
+  M.category=categoryOf(id)
+  M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0
+  M.pendingRecruit=nil
   M.networkMode='records'; M.networkDetailSeq=nil; M.networkDetail=nil; M.nextNetwork=0
   M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0
   M.maaView=false; M.maaCache=nil; M.maaError=nil; M.maaFeedback=nil; M.nextMaa=0
@@ -416,6 +493,142 @@ local function compact(value,limit)
     value=value:sub(1,stop)..'…'
   end
   return value
+end
+function M:SetCategory(category)
+  if category~='home' and not CATEGORY_IDS[category] then return end
+  if category=='home' then M:Select('home'); return end
+  M.category=category; M.navPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0
+  if categoryOf(M.selected)~=category then
+    local entries=entriesFor(category)
+    if #entries>0 then M:Select(entries[1].id) end
+  end
+end
+function M:Notify(message,kind)
+  M.feedback=tostring(message or ''):gsub('<','‹'):gsub('>','›'); M.feedbackKind=kind or 'status'
+  M.feedbackUntil=clock()+8; M.dirty=true; M.nextRefresh=0
+end
+function M:RefreshHome()
+  if not M.visible or M.selected~='home' then return end
+  local now=clock(); if now<(M.nextHome or 0) then return end
+  M.nextHome=now+1
+  local game=automation('game_state',{})
+  local recruit=automation('recruit_state',{summary=true})
+  local story=automation('story_state',{})
+  if story then M.storyQuick=story.running==true and story.mode=='QUICK_PLAY' end
+  local snapshot=manager() and manager():Snapshot()
+  local battle=(game and game.battle) or {}
+  local service=game and game.localService
+  local scene=game and game.scene
+  local phases={preparing='准备中',['local-identity']='本地身份',['logging-in']='登录中',syncing='同步中',
+    synced='已同步',ready='就绪',['waiting-for-network']='等待网络',['waiting-for-routing']='等待路由',error='异常'}
+  local serviceText='未启用'
+  if service then
+    if service.phase=='disabled' then serviceText='未启用'
+    elseif service.phase then serviceText=phases[service.phase] or service.phase
+    elseif service.enabled then serviceText='已启用' end
+  end
+  local enabled,errors=0,0
+  for _,p in ipairs(snapshot and snapshot.plugins or {}) do
+    if p.enabled then enabled=enabled+1 end
+    if p.error then errors=errors+1 end
+  end
+  local battleText='未进入'
+  if battle.inBattle then
+    if battle.finished then battleText='已结束'
+    elseif battle.paused then battleText='已暂停'
+    elseif battle.playing then battleText='进行中'
+    else battleText='准备中' end
+  end
+  local left={
+    '场景  '..compact(scene and scene.name or '读取中',60),
+    '战斗  '..battleText,
+    '公招  '..(recruit and recruit.available and ('界面打开 · 已选 '..#(recruit.selectedTagIds or {})..' / 时长 '..tostring(recruit.durationSeconds or '—')..' 秒') or '未打开'),
+    '服务  '..compact(serviceText,30),
+  }
+  local right={
+    '插件  '..string.format('%d 启用 · %d 异常',enabled,errors),
+    '剧情  '..(M.storyQuick and '快速播放已开启' or '正常播放'),
+    '公招  待确认  '..(M.pendingRecruit and '是' or '否'),
+    '提示  '..compact(recruit and recruit.reason or '打开邮箱/公招界面后可直接速办',60),
+  }
+  text(M.homeLeft,table.concat(left,string.char(10)))
+  text(M.homeRight,table.concat(right,string.char(10)))
+  local rightColor=errors>0 and 'red' or 'text'
+  if M.homeRightColor~=rightColor then M.homeRight.color=tint(rightColor); M.homeRightColor=rightColor end
+  text(M.homeTip,'任务/邮件/公招/剧情都通过游戏原生入口执行；邮件需先打开邮箱，公招需打开招募配置。')
+  local feedback=M.feedback
+  if not feedback or now>(M.feedbackUntil or 0) then feedback=nil end
+  text(M.homeFeedback,feedback or '今日速办 · 常用操作与运行状态')
+  local feedbackColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
+  if M.homeFeedbackColor~=feedbackColor then M.homeFeedback.color=tint(feedbackColor); M.homeFeedbackColor=feedbackColor end
+  local available=recruit and recruit.available==true
+  for _,b in ipairs(M.homeButtons) do
+    if b.action=='recruitApply' then
+      local pending=M.pendingRecruit and now<M.pendingRecruit.expiresAt
+      text(b.label,pending and '确认公招' or '执行公招')
+      restyle(b,available and (pending and 'warn' or 'normal') or 'off')
+    elseif b.action=='story' then
+      text(b.label,M.storyQuick and '关闭剧情快进' or '剧情快速播放')
+      restyle(b,M.storyQuick and 'primary' or 'normal')
+    elseif b.action=='recruitPreview' then
+      restyle(b,available and 'primary' or 'off')
+    end
+  end
+  if not M.pendingRecruit or now>=M.pendingRecruit.expiresAt then M.pendingRecruit=nil end
+end
+function M:RunHome(action)
+  if action=='refresh' then
+    M.nextHome=0; M.nextRefresh=0; M.dirty=true; M:Notify('正在刷新运行状态','status'); return
+  end
+  if action=='openBattle' then M:Select('battle'); return end
+  if action=='openNetwork' then M:Select('network-monitor'); return end
+  if action=='missionAll' then
+    local results={}; local failed=false
+    for _,kind in ipairs({'daily','weekly','main'}) do
+      local result,err=automation('mission_claim',{kind=kind})
+      if not result then failed=true end
+      results[#results+1]=result and (kind..' 已提交') or (kind..' 失败：'..tostring(err))
+    end
+    M:Notify(table.concat(results,'；'),failed and 'warn' or 'status')
+  elseif action=='mail' then
+    local result,err=automation('mail_action',{action='receive_all'})
+    M:Notify(result and '邮件全部领取已提交；请在邮箱确认' or ('邮件领取失败：'..tostring(err)),result and 'status' or 'error')
+  elseif action=='recruitPreview' then
+    local result,err=automation('recruit_auto',{dryRun=true,durationSeconds=32400,minRarity=4})
+    if result then
+      local tags=result.targetTagNames or {}
+      local special=result.offeredSpecialTagIds or {}
+      local label=#tags>0 and table.concat(tags,' + ') or '不带标签'
+      local note=#special>0 and (' · '..tostring(#special)..' 个特殊标签需手动') or ''
+      M.recruitPreview=result; M.pendingRecruit=nil
+      M:Notify(string.format('公招预演：%s · 最低 %s 星 · 候选 %s%s',label,
+        tostring(result.minRarity or '—'),tostring(result.candidateCount or 0),note),#special>0 and 'warn' or 'status')
+    else M:Notify('公招预演失败：'..tostring(err),'error') end
+  elseif action=='recruitApply' then
+    local now=clock()
+    if M.pendingRecruit and now<M.pendingRecruit.expiresAt then
+      M.pendingRecruit=nil
+      local result,err=automation('recruit_auto',{dryRun=false,durationSeconds=32400,minRarity=4})
+      if result then
+        M.recruitPreview=result
+        M:Notify(result.started and '公招请求已提交；请回到游戏确认槽位' or '公招未提交，请检查提示','status')
+      else M:Notify('执行公招失败：'..tostring(err),'error') end
+    else
+      local result,err=automation('recruit_auto',{dryRun=true,durationSeconds=32400,minRarity=4})
+      if result then
+        M.recruitPreview=result; M.pendingRecruit={expiresAt=now+6}
+        M:Notify('预演完成；6 秒内再次点击“确认公招”才会消耗招聘许可','warn')
+      else M:Notify('无法预演公招：'..tostring(err),'error') end
+    end
+  elseif action=='story' then
+    local enabled=not M.storyQuick
+    local result,err=automation('story_skip',{enabled=enabled})
+    if result then
+      M.storyQuick=result.enabled==true
+      M:Notify(enabled and '剧情快速播放已开启' or '已恢复剧情播放模式','status')
+    else M:Notify('剧情模式切换失败：'..tostring(err),'error') end
+  else M:Notify('未知操作','error') end
+  M.nextHome=0; M.nextRefresh=0; M.dirty=true
 end
 function M:NetworkCommand(action,payload)
   local plugin=(DTNEXT_PLUGINS or {})['network-monitor']
@@ -875,6 +1088,7 @@ end
 function M:Refresh(force)
   if not M.root or (not M.visible and not force) then return end
   local mgr=manager(); local snapshot=mgr and mgr:Snapshot()
+  local homePage=M.selected=='home'
   local logPage,uiPage,keyPage=M.selected=='logs',M.selected=='ui',M.selected=='hotkeys'; local plugin
   local networkRecords=M.selected=='network-monitor' and M.networkMode~='settings'
   local rngRecords=M.selected=='battle' and M.rngView
@@ -882,10 +1096,8 @@ function M:Refresh(force)
   local strongholdPage=M.selected=='stronghold-helper'
   local strongholdRecords=strongholdPage and not M.strongholdSettings
   for _,p in ipairs(snapshot and snapshot.plugins or {}) do if p.id==M.selected then plugin=p end end
-  local entries={}
-  for _,def in ipairs(mgr and mgr.catalog or {{id='friend-login-time',name='好友登录时间'},{id='enemy-hp',name='敌方血量'},{id='unity-log',name='游戏日志'}}) do entries[#entries+1]=def end
-  if not TOUCH then entries[#entries+1]={id='hotkeys',name='快捷键设置'} end
-  entries[#entries+1]={id='logs',name='日志记录'}; entries[#entries+1]={id='ui',name='界面设置'}
+  local entries=entriesFor(M.category)
+  if #entries==0 then entries=entriesFor('home'); M.category='home'; M.selected='home'; homePage=true end
   M.navPages=math.max(1,math.ceil(#entries/NAV_ROWS)); M.navPage=math.min(M.navPage,M.navPages-1)
   for i,nav in ipairs(M.nav) do
     local at=M.navPage*NAV_ROWS+i; local entry=entries[at]; nav.id=entry and entry.id
@@ -896,18 +1108,38 @@ function M:Refresh(force)
       restyle(nav,selected and 'tabOn' or 'tab'); nav.index.color=tint(selected and 'black' or 'dim')
       active(nav.marker.gameObject,selected); nav.selected=selected
     end
+    local dotState='dim'
+    if entry then
+      if entry.id=='home' then dotState='yellow'
+      else
+        local item
+        for _,p in ipairs(snapshot and snapshot.plugins or {}) do if p.id==entry.id then item=p end end
+        if item then dotState=item.error and 'red' or (item.enabled and 'blue' or 'dim') end
+      end
+    end
+    if nav.dotState~=dotState then nav.dot.color=tint(dotState); nav.dotState=dotState end
+  end
+  for _,b in ipairs(M.categoryButtons) do
+    local selected=b.category==M.category
+    if b.selected~=selected then restyle(b,selected and 'tabOn' or 'tab'); b.selected=selected end
   end
   active(M.prevNav.go,M.navPages>1); active(M.nextNav.go,M.navPages>1)
   text(M.navPageText,string.format('PAGE  %02d / %02d',M.navPage+1,M.navPages))
-  local section=SECTIONS[M.selected] or {'PLUGIN','MODULE  ·  插件'}
+  local section=homePage and {'HOME','DASHBOARD  ·  今日'} or (SECTIONS[M.selected] or {'PLUGIN','MODULE  ·  插件'})
   text(M.watermark,section[1]); text(M.sectionText,section[2])
-  text(M.detailTitle,keyPage and '快捷键设置' or (logPage and '日志记录' or (uiPage and '界面设置' or (plugin and plugin.name or '插件管理'))))
-  if keyPage then text(M.detailDescription,'点击中间键位录制新组合；左侧“禁用”、右侧“默认”。支持 Ctrl / Alt / Shift，Esc 取消；冲突时保留原绑定。')
+  text(M.detailTitle,homePage and '今日速办' or (keyPage and '快捷键设置' or (logPage and '日志记录' or (uiPage and '界面设置' or (plugin and plugin.name or '插件管理')))))
+  if homePage then text(M.detailDescription,'常用操作与运行状态；任务、邮件、公招和剧情都走游戏原生入口。')
+  elseif keyPage then text(M.detailDescription,'点击中间键位录制新组合；左侧“禁用”、右侧“默认”。支持 Ctrl / Alt / Shift，Esc 取消；冲突时保留原绑定。')
   else text(M.detailDescription,maaRecords and '点击自动选关开刷后，按设置改写指定队伍并连续执行，不补理智。支持子弹时间、移动镜头；关卡不符停止。导入不会自行开战。' or (rngRecords and '假定后续使用同一流、同一方法；PRD 与具体技能不适用。恢复只回退 RNG，不回退战场；修改需暂停并允许修改。' or (logPage and '默认收集警告与错误。完整日志可在「游戏日志」配置中临时开启。' or (uiPage and '交互与文本刷新分开调度。隐藏面板会停止界面渲染，插件按各自间隔运行。' or (plugin and plugin.description or '等待插件管理器加载…'))))) end
+  local feedback=M.feedback
+  if feedback and clock()>(M.feedbackUntil or 0) then feedback=nil end
+  if feedback and not homePage then text(M.detailDescription,feedback) end
+  local descriptionColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
+  if M.descriptionColor~=descriptionColor then M.detailDescription.color=tint(descriptionColor); M.descriptionColor=descriptionColor end
   text(M.hintText,TOUCH and '收起' or ('收起  '..bindingLabel('overlayToggle')))
-  active(M.enableButton.go,plugin~=nil)
-  for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not logPage) end
-  if not networkRecords and not rngRecords and not maaRecords and not keyPage then text(M.detailStatus,plugin and (plugin.status..string.format('  ·  最近扫描 %.2f ms',plugin.costMs)) or (uiPage and '设置即时生效' or '')) end
+  active(M.enableButton.go,plugin~=nil and not homePage)
+  for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not logPage and not homePage) end
+  if not networkRecords and not rngRecords and not maaRecords and not keyPage and not homePage then text(M.detailStatus,plugin and (plugin.status..string.format('  ·  最近扫描 %.2f ms',plugin.costMs)) or (uiPage and '设置即时生效' or '')) end
   if keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用') end
   local state=plugin and (plugin.error and 'red' or (plugin.enabled and 'blue' or 'dim')) or 'yellow'
   if M.paintedStatus~=state then M.statusMark.color=tint(state); M.paintedStatus=state end
@@ -924,7 +1156,7 @@ function M:Refresh(force)
   text(M.optionPageText,string.format('SETTINGS  %02d / %02d',M.optionPage+1,M.optionPages))
   for i,row in ipairs(M.rows) do
     local at=M.optionPage*OPTION_ROWS+i
-    local setting=not logPage and not networkRecords and not rngRecords and not maaRecords and settings[at] or nil; row.setting=setting
+    local setting=not logPage and not homePage and not networkRecords and not rngRecords and not maaRecords and settings[at] or nil; row.setting=setting
     active(row.strip.gameObject,setting~=nil); active(row.value.go,setting~=nil)
     active(row.minus.go,setting~=nil and (setting.type=='int' or setting.type=='hotkey')); active(row.plus.go,setting~=nil and (setting.type=='int' or setting.type=='hotkey'))
     text(row.minus.label,setting and setting.type=='hotkey' and '禁用' or '−')
@@ -943,8 +1175,12 @@ function M:Refresh(force)
       text(row.value.label,value)
     end
   end
-  active(M.resetButton.go,not logPage and not networkRecords and not rngRecords and not maaRecords and (plugin~=nil or uiPage or keyPage))
+  active(M.resetButton.go,not logPage and not homePage and not networkRecords and not rngRecords and not maaRecords and (plugin~=nil or uiPage or keyPage))
   if strongholdPage then active(M.resetButton.go,M.strongholdSettings==true) end
+  for _,b in ipairs(M.homeButtons) do active(b.go,homePage) end
+  for _,target in ipairs({M.homeBox.gameObject,M.homeFeedback.gameObject,M.homeLeft.gameObject,
+    M.homeRight.gameObject,M.homeTip.gameObject}) do active(target,homePage) end
+  if homePage then M:RefreshHome() end
   active(M.strongholdBox.gameObject,strongholdRecords)
   active(M.strongholdLeft.gameObject,strongholdRecords); active(M.strongholdRight.gameObject,strongholdRecords)
   for i,b in ipairs(M.strongholdButtons) do active(b.go,strongholdRecords or (strongholdPage and i==3)) end
@@ -1009,8 +1245,13 @@ function M:Recent(n)
 end
 function M:CancelPointer(down) M.drag=nil; M.pointerDown=down~=false end
 function M:SetVisible(value)
-  if not value then M:CancelHotkey(); M:CloseMaaImport() end
-  M.visible=value; M.drag=nil; M.dirty=true; M.nextRefresh=0; M.nextNetwork=0; M.nextRng=0; M.nextMaa=0
+  if not value then M:CancelHotkey(); M:CloseMaaImport(); M.pendingRecruit=nil end
+  local opening=value and not M.visible
+  M.visible=value; M.drag=nil; M.dirty=true; M.nextRefresh=0; M.nextNetwork=0; M.nextRng=0; M.nextMaa=0; M.nextHome=0
+  if opening then
+    local mgr=manager()
+    if not mgr or not mgr.config or not mgr.config.ui or mgr.config.ui.openHome~=false then M:Select('home') end
+  end
   if M.root then pcall(function()
     active(M.root,M.visible or TOUCH)
     if TOUCH then active(M.panel,M.visible); active(M.launcher,not M.visible) end
