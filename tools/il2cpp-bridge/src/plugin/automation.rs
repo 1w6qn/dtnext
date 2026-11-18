@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 pub const COMMANDS: &[&str] = &[
     "capabilities",
+    "blackstream_map",
     "player_state",
     "alert_state",
     "game_state",

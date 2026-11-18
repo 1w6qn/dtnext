@@ -14,7 +14,8 @@ local M={VERSION='3.1',maxLines=100,lines={},dirty=true,visible=false,alpha=0,op
   selected='home',logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
   networkMode='records',nextNetwork=0,rngView=false,nextRng=0,maaView=false,nextMaa=0,touchEnabled=TOUCH,
   category='home',feedback=nil,feedbackKind='status',feedbackUntil=0,nextHome=0,storyQuick=false,
-  homeButtons={},categoryButtons={},accountButtons={},pendingRecruit=nil,recruitPreview=nil,nextAccount=0}
+  homeButtons={},categoryButtons={},accountButtons={},blackstreamButtons={},pendingRecruit=nil,recruitPreview=nil,
+  nextAccount=0,nextBlackstream=0}
 local function hotkeyAPI(action,payload)
   if TOUCH then
     if action=='editing' then return {active=payload and payload.active==true} end
@@ -52,6 +53,7 @@ local UI_FIELDS = { "root", "canvas", "scaler", "panel", "panelRect", "group",
   "strongholdBox", "strongholdLeft", "strongholdRight",
   "homeBox", "homeFeedback", "homeLeft", "homeRight", "homeTip",
   "accountBox", "accountLeft", "accountRight",
+  "blackstreamBox", "blackstreamGrid", "blackstreamInfo",
   "maaSummaryText", "maaTitleText", "maaLeftText", "maaRightText", "maaNotesText", "maaDetailBox", "maaModeRect" }
 
 local function built()
@@ -66,6 +68,8 @@ local function built()
   for _, b in ipairs(M.homeButtons) do if not alive(b.go) then return false end end
   if #(M.accountButtons or {})<2 then return false end
   for _, b in ipairs(M.accountButtons) do if not alive(b.go) then return false end end
+  if #(M.blackstreamButtons or {})<2 then return false end
+  for _, b in ipairs(M.blackstreamButtons) do if not alive(b.go) then return false end end
   if M.editor and (not alive(M.editor.root) or not alive(M.editor.field) or not alive(M.editor.text)) then return false end
   if TOUCH and (not alive(M.launcher) or not alive(M.launcherRect)) then return false end
   return alive(M.font) and alive(M.displayFont) and alive(M.numberFont)
@@ -77,7 +81,7 @@ local function discard(root)
   M.editor=nil
   root = root or M.root
   for _, key in ipairs(UI_FIELDS) do M[key] = nil end
-  M.homeButtons={}; M.categoryButtons={}; M.accountButtons={}
+  M.homeButtons={}; M.categoryButtons={}; M.accountButtons={}; M.blackstreamButtons={}
   M.descriptionColor=nil; M.homeFeedbackColor=nil; M.homeRightColor=nil
   M.drag = nil
   M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
@@ -219,7 +223,7 @@ local function button(name,x,y,w,h,caption,callback,opts)
 end
 local function manager() return DTNEXT_MANAGER end
 local CATEGORY_IDS={home={'home','player','battle','recruit-helper','network-monitor','stronghold-helper','local-service'},
-  daily={'recruit-helper','local-service'},combat={'battle','stronghold-helper'},
+  daily={'recruit-helper','local-service'},combat={'battle','stronghold-helper','blackstream'},
   tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate'},system={'ui','hotkeys','logs'}}
 local CATEGORY_OF={}
 for category,ids in pairs(CATEGORY_IDS) do
@@ -232,7 +236,7 @@ local function catalogEntries()
     {id='enemy-hp',name='敌方血量'},{id='unity-log',name='游戏日志'}}) do entries[#entries+1]=def end
   if not TOUCH then entries[#entries+1]={id='hotkeys',name='快捷键设置'} end
   entries[#entries+1]={id='ui',name='界面设置'}; entries[#entries+1]={id='logs',name='日志记录'}
-  entries[#entries+1]={id='player',name='账户总览'}; entries[#entries+1]={id='home',name='总览首页'}
+  entries[#entries+1]={id='blackstream',name='黑流树海'}; entries[#entries+1]={id='player',name='账户总览'}; entries[#entries+1]={id='home',name='总览首页'}
   return entries
 end
 local function entriesFor(category)
@@ -408,6 +412,19 @@ function M:Build()
     M.accountButtons[2]=button('AccountCopy',X+180,532,200,38,'复制账户摘要',function()
       M:CopyAccount()
     end,{size=14,style='light'})
+    M.blackstreamBox=box('BlackstreamBox',X,208,CW,312,'terminal')
+    make_image('BlackstreamBoxMark',M.blackstreamBox.gameObject.transform,0,1,0,0,CW,2,tint('yellow'))
+    M.blackstreamGrid=make_text('BlackstreamGrid',M.blackstreamBox.gameObject.transform,0,1,16,-12,400,288,14,tint('text'),A.UpperLeft,M.numberFont)
+    M.blackstreamGrid.supportRichText=false; M.blackstreamGrid.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+    M.blackstreamInfo=make_text('BlackstreamInfo',M.blackstreamBox.gameObject.transform,0,1,430,-12,CW-446,288,12,tint('text'),A.UpperLeft)
+    M.blackstreamInfo.supportRichText=false; M.blackstreamInfo.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+    M.blackstreamButtons={}
+    M.blackstreamButtons[1]=button('BlackstreamRefresh',X,532,168,38,'刷新地图',function()
+      M.nextBlackstream=0; M:Notify('正在刷新黑流树海地图','status'); M.dirty=true; M.nextRefresh=0
+    end,{size=14})
+    M.blackstreamButtons[2]=button('BlackstreamCopy',X+180,532,200,38,'复制地图标记',function()
+      M:CopyBlackstream()
+    end,{size=14,style='light'})
     M.networkToggle=button('NetworkMode',W-352,112,160,40,'网络设置',function()
       M.networkMode=M.networkMode=='settings' and 'records' or 'settings'; M.nextNetwork=0; M.dirty=true; M.nextRefresh=0
     end,{size=16})
@@ -496,7 +513,7 @@ end
 function M:Select(id)
   M:CancelHotkey(); M:CloseMaaImport()
   M.category=categoryOf(id)
-  M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0
+  M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0; M.nextBlackstream=0
   M.pendingRecruit=nil
   M.networkMode='records'; M.networkDetailSeq=nil; M.networkDetail=nil; M.nextNetwork=0
   M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0
@@ -667,6 +684,55 @@ function M:CopyAccount()
   if not M.accountText or M.accountText=='' then M:Notify('账户摘要尚未就绪','warn'); return end
   local ok=pcall(function() CS.UnityEngine.GUIUtility.systemCopyBuffer=M.accountText end)
   M:Notify(ok and '账户摘要已复制到剪贴板' or '复制失败：剪贴板不可用',ok and 'status' or 'error')
+end
+function M:RefreshBlackstream()
+  if not M.visible or M.selected~='blackstream' then return end
+  local now=clock(); if now<(M.nextBlackstream or 0) then return end
+  M.nextBlackstream=now+1
+  local result,err=automation('blackstream_map',{})
+  if not result then
+    text(M.blackstreamGrid,'地图读取失败'..string.char(10)..tostring(err))
+    text(M.blackstreamInfo,'进入黑流树海并打开地图后重试。')
+    M.blackstreamText=''
+    return
+  end
+  if not result.available then
+    text(M.blackstreamGrid,tostring(result.reason or '当前不在黑流树海'))
+    text(M.blackstreamInfo,'进入黑流树海并打开当前层地图后，这里会识别构造模板并标记节点。')
+    M.blackstreamText=''
+    return
+  end
+  text(M.blackstreamGrid,table.concat(result.grid or {},string.char(10)))
+  local info={}; local template=result.template
+  info[#info+1]='构造  '..(template and (template.id..' / '..tostring(template.source or '')..
+    (template.approximate and ' （几何近似）' or '')) or '未匹配官方模板')
+  if template then
+    info[#info+1]=string.format('层 %d  ·  终点类型 %s',(template.layer or 0)+1,tostring(template.terminalType or '—'))
+    local terminals=template.terminals or {}; local parts={}
+    for _,t in ipairs(terminals) do parts[#parts+1]='('..t[1]..','..t[2]..')' end
+    info[#info+1]='终点  '..(#parts>0 and table.concat(parts,' ') or '—')
+  end
+  info[#info+1]='区域  '..tostring(result.zone and result.zone.key or '—')..
+    '  ·  节点 '..tostring(result.nodeCount or 0)..'  ·  边 '..tostring(result.edgeCount or 0)
+  if result.cursor and result.cursor.x then
+    info[#info+1]='当前  ('..tostring(result.cursor.x)..','..tostring(result.cursor.y)..')'
+  end
+  info[#info+1]='S起点 @当前 F终点 B作战 E紧急 $商店 ?事件'
+  info[#info+1]='小写=已访问 · d=距起点步数'
+  info[#info+1]=''
+  local rows=result.nodes or {}
+  for i=1,math.min(#rows,12) do
+    local row=rows[i]
+    info[#info+1]=string.format('%s (%d,%d) %s%s%s',row.symbol or '?',row.x,row.y,row.typeName or '—',
+      row.distance and ('  d'..tostring(row.distance)) or '',row.current and '  ←当前' or '')
+  end
+  text(M.blackstreamInfo,table.concat(info,string.char(10)))
+  M.blackstreamText=result.text or ''
+end
+function M:CopyBlackstream()
+  if not M.blackstreamText or M.blackstreamText=='' then M:Notify('地图标记尚未就绪','warn'); return end
+  local ok=pcall(function() CS.UnityEngine.GUIUtility.systemCopyBuffer=M.blackstreamText end)
+  M:Notify(ok and '地图标记已复制到剪贴板' or '复制失败：剪贴板不可用',ok and 'status' or 'error')
 end
 function M:RunHome(action)
   if action=='refresh' then
@@ -1174,7 +1240,8 @@ function M:Adjust(index,direction,control)
   mgr:SetOption(M.selected,setting.key,value); M.dirty=true
 end
 local SECTIONS={logs={'LOG','SYSTEM LOG  ·  日志'},ui={'SYSTEM','INTERFACE  ·  界面'},hotkeys={'KEYS','KEYBOARD  ·  快捷键'},
-  player={'ACCOUNT','OVERVIEW  ·  账户'},['network-monitor']={'NETWORK','MODULE  ·  网络'},battle={'COMBAT','MODULE  ·  作战'}}
+  player={'ACCOUNT','OVERVIEW  ·  账户'},blackstream={'ROGUE','BLACKSTREAM  ·  黑流树海'},
+  ['network-monitor']={'NETWORK','MODULE  ·  网络'},battle={'COMBAT','MODULE  ·  作战'}}
 local function value_style(setting,value)
   if setting.type=='action' then return 'warn' end
   if setting.type=='bool' then return value and 'light' or 'off' end
@@ -1185,6 +1252,7 @@ function M:Refresh(force)
   local mgr=manager(); local snapshot=mgr and mgr:Snapshot()
   local homePage=M.selected=='home'
   local accountPage=M.selected=='player'
+  local blackstreamPage=M.selected=='blackstream'
   local logPage,uiPage,keyPage=M.selected=='logs',M.selected=='ui',M.selected=='hotkeys'; local plugin
   local networkRecords=M.selected=='network-monitor' and M.networkMode~='settings'
   local rngRecords=M.selected=='battle' and M.rngView
@@ -1223,9 +1291,10 @@ function M:Refresh(force)
   text(M.navPageText,string.format('PAGE  %02d / %02d',M.navPage+1,M.navPages))
   local section=homePage and {'HOME','DASHBOARD  ·  今日'} or (SECTIONS[M.selected] or {'PLUGIN','MODULE  ·  插件'})
   text(M.watermark,section[1]); text(M.sectionText,section[2])
-  text(M.detailTitle,homePage and '今日速办' or (accountPage and '账户总览' or (keyPage and '快捷键设置' or (logPage and '日志记录' or (uiPage and '界面设置' or (plugin and plugin.name or '插件管理'))))))
+  text(M.detailTitle,homePage and '今日速办' or (accountPage and '账户总览' or (blackstreamPage and '黑流树海' or (keyPage and '快捷键设置' or (logPage and '日志记录' or (uiPage and '界面设置' or (plugin and plugin.name or '插件管理')))))))
   if homePage then text(M.detailDescription,'常用操作与运行状态；任务、邮件、公招和剧情都走游戏原生入口。')
   elseif accountPage then text(M.detailDescription,'只读账户仪表盘：博士状态、仓库摘要、干员/编队、公招槽位与签到状态；每 2 秒刷新。')
+  elseif blackstreamPage then text(M.detailDescription,'只读地图助手：识别当前层构造模板，标记节点类型、当前坐标与距起点步数；不自动移动或开局。')
   elseif keyPage then text(M.detailDescription,'点击中间键位录制新组合；左侧“禁用”、右侧“默认”。支持 Ctrl / Alt / Shift，Esc 取消；冲突时保留原绑定。')
   else text(M.detailDescription,maaRecords and '点击自动选关开刷后，按设置改写指定队伍并连续执行，不补理智。支持子弹时间、移动镜头；关卡不符停止。导入不会自行开战。' or (rngRecords and '假定后续使用同一流、同一方法；PRD 与具体技能不适用。恢复只回退 RNG，不回退战场；修改需暂停并允许修改。' or (logPage and '默认收集警告与错误。完整日志可在「游戏日志」配置中临时开启。' or (uiPage and '交互与文本刷新分开调度。隐藏面板会停止界面渲染，插件按各自间隔运行。' or (plugin and plugin.description or '等待插件管理器加载…'))))) end
   local feedback=M.feedback
@@ -1234,9 +1303,9 @@ function M:Refresh(force)
   local descriptionColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
   if M.descriptionColor~=descriptionColor then M.detailDescription.color=tint(descriptionColor); M.descriptionColor=descriptionColor end
   text(M.hintText,TOUCH and '收起' or ('收起  '..bindingLabel('overlayToggle')))
-  active(M.enableButton.go,plugin~=nil and not homePage and not accountPage)
-  for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not logPage and not homePage and not accountPage) end
-  if not networkRecords and not rngRecords and not maaRecords and not keyPage and not homePage and not accountPage then text(M.detailStatus,plugin and (plugin.status..string.format('  ·  最近扫描 %.2f ms',plugin.costMs)) or (uiPage and '设置即时生效' or '')) end
+  active(M.enableButton.go,plugin~=nil and not homePage and not accountPage and not blackstreamPage)
+  for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not logPage and not homePage and not accountPage and not blackstreamPage) end
+  if not networkRecords and not rngRecords and not maaRecords and not keyPage and not homePage and not accountPage and not blackstreamPage then text(M.detailStatus,plugin and (plugin.status..string.format('  ·  最近扫描 %.2f ms',plugin.costMs)) or (uiPage and '设置即时生效' or '')) end
   if keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用') end
   local state=plugin and (plugin.error and 'red' or (plugin.enabled and 'blue' or 'dim')) or 'yellow'
   if M.paintedStatus~=state then M.statusMark.color=tint(state); M.paintedStatus=state end
@@ -1248,12 +1317,12 @@ function M:Refresh(force)
   if strongholdRecords then settings={} end
   local cfg=keyPage and (snapshot and snapshot.hotkeys or {}) or (uiPage and (snapshot and snapshot.ui or {}) or (plugin and plugin.config or {}))
   M.optionPages=math.max(1,math.ceil(#settings/OPTION_ROWS)); M.optionPage=math.min(M.optionPage,M.optionPages-1)
-  local paged=not logPage and not homePage and not accountPage and not networkRecords and not rngRecords and not maaRecords and M.optionPages>1
+  local paged=not logPage and not homePage and not accountPage and not blackstreamPage and not networkRecords and not rngRecords and not maaRecords and M.optionPages>1
   active(M.optionPageText.gameObject,paged); active(M.prevOption.go,paged); active(M.nextOption.go,paged)
   text(M.optionPageText,string.format('SETTINGS  %02d / %02d',M.optionPage+1,M.optionPages))
   for i,row in ipairs(M.rows) do
     local at=M.optionPage*OPTION_ROWS+i
-    local setting=not logPage and not homePage and not accountPage and not networkRecords and not rngRecords and not maaRecords and settings[at] or nil; row.setting=setting
+    local setting=not logPage and not homePage and not accountPage and not blackstreamPage and not networkRecords and not rngRecords and not maaRecords and settings[at] or nil; row.setting=setting
     active(row.strip.gameObject,setting~=nil); active(row.value.go,setting~=nil)
     active(row.minus.go,setting~=nil and (setting.type=='int' or setting.type=='hotkey')); active(row.plus.go,setting~=nil and (setting.type=='int' or setting.type=='hotkey'))
     text(row.minus.label,setting and setting.type=='hotkey' and '禁用' or '−')
@@ -1272,7 +1341,7 @@ function M:Refresh(force)
       text(row.value.label,value)
     end
   end
-  active(M.resetButton.go,not logPage and not homePage and not accountPage and not networkRecords and not rngRecords and not maaRecords and (plugin~=nil or uiPage or keyPage))
+  active(M.resetButton.go,not logPage and not homePage and not accountPage and not blackstreamPage and not networkRecords and not rngRecords and not maaRecords and (plugin~=nil or uiPage or keyPage))
   if strongholdPage then active(M.resetButton.go,M.strongholdSettings==true) end
   for _,b in ipairs(M.homeButtons) do active(b.go,homePage) end
   for _,target in ipairs({M.homeBox.gameObject,M.homeFeedback.gameObject,M.homeLeft.gameObject,
@@ -1283,6 +1352,11 @@ function M:Refresh(force)
     active(target,accountPage)
   end
   if accountPage then M:RefreshAccount() end
+  for _,b in ipairs(M.blackstreamButtons) do active(b.go,blackstreamPage) end
+  for _,target in ipairs({M.blackstreamBox.gameObject,M.blackstreamGrid.gameObject,M.blackstreamInfo.gameObject}) do
+    active(target,blackstreamPage)
+  end
+  if blackstreamPage then M:RefreshBlackstream() end
   active(M.strongholdBox.gameObject,strongholdRecords)
   active(M.strongholdLeft.gameObject,strongholdRecords); active(M.strongholdRight.gameObject,strongholdRecords)
   for i,b in ipairs(M.strongholdButtons) do active(b.go,strongholdRecords or (strongholdPage and i==3)) end
@@ -1349,7 +1423,7 @@ function M:CancelPointer(down) M.drag=nil; M.pointerDown=down~=false end
 function M:SetVisible(value)
   if not value then M:CancelHotkey(); M:CloseMaaImport(); M.pendingRecruit=nil end
   local opening=value and not M.visible
-  M.visible=value; M.drag=nil; M.dirty=true; M.nextRefresh=0; M.nextNetwork=0; M.nextRng=0; M.nextMaa=0; M.nextHome=0
+  M.visible=value; M.drag=nil; M.dirty=true; M.nextRefresh=0; M.nextNetwork=0; M.nextRng=0; M.nextMaa=0; M.nextHome=0; M.nextBlackstream=0
   if opening then
     local mgr=manager()
     if not mgr or not mgr.config or not mgr.config.ui or mgr.config.ui.openHome~=false then M:Select('home') end

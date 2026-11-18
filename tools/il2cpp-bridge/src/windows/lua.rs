@@ -1266,6 +1266,10 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
         "recruit-source",
         include_str!("../../lua/recruit_source.lua"),
     ),
+    (
+        "blackstream-data",
+        include_str!("../../lua/blackstream_data.lua"),
+    ),
     ("manager", include_str!("../../lua/manager.lua")),
     (
         "local-service",
