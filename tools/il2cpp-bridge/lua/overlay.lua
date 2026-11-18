@@ -711,6 +711,9 @@ function M:RefreshBlackstream()
     local terminals=template.terminals or {}; local parts={}
     for _,t in ipairs(terminals) do parts[#parts+1]='('..t[1]..','..t[2]..')' end
     info[#info+1]='终点  '..(#parts>0 and table.concat(parts,' ') or '—')
+    local fixed=template.fixed or {}; local fixedParts={}
+    for _,f in ipairs(fixed) do fixedParts[#fixedParts+1]='('..f[1]..','..f[2]..')'..tostring(f[3]) end
+    if #fixedParts>0 then info[#info+1]='固定  '..table.concat(fixedParts,' ') end
   end
   info[#info+1]='区域  '..tostring(result.zone and result.zone.key or '—')..
     '  ·  节点 '..tostring(result.nodeCount or 0)..'  ·  边 '..tostring(result.edgeCount or 0)
