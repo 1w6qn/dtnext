@@ -6122,6 +6122,56 @@
       }
     },
     {
+      "service": "quest/confirmSixStarReward",
+      "path": "/quest/confirmSixStarReward",
+      "method": "POST",
+      "request": "ConfirmSixStarRewardRequest",
+      "response": "ConfirmSixStarRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "group_id",
+            "wire": [
+              "groupId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "reward_ids",
+            "wire": [
+              "rewardIds"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-confirm-six-star-reward",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "method": "POST",
       "envelope": "delta",
       "priority": 1,
@@ -13330,6 +13380,15 @@
               "isRetro"
             ],
             "ty": "bool",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "extra",
+            "wire": [
+              "extra"
+            ],
+            "ty": "json",
             "required": false,
             "source": "client"
           }

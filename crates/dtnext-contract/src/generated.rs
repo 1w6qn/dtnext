@@ -456,6 +456,8 @@ pub enum Handler {
     QuestBattleStart,
     /// `quest-change-squad-name`
     QuestChangeSquadName,
+    /// `quest-confirm-six-star-reward`
+    QuestConfirmSixStarReward,
     /// `quest-edit-stage-six-star-tag`
     QuestEditStageSixStarTag,
     /// `quest-finish-story-stage`
@@ -780,7 +782,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 362;
+pub const ENDPOINT_COUNT: usize = 363;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -995,6 +997,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("DefaultFinishBattleRequest"), response: "DefaultFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("DefaultStartBattleRequest"), response: "DefaultStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("SquadRenameRequest"), response: "SquadRenameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/quest/confirmSixStarReward", path: "/quest/confirmSixStarReward", method: Method::Post, request: Some("ConfirmSixStarRewardRequest"), response: "ConfirmSixStarRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestConfirmSixStarReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/editStageSixStarTag", path: "/quest/editStageSixStarTag", method: Method::Post, request: Some("EditStageSixStarTagRequest"), response: "EditStageSixStarTagResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestEditStageSixStarTag), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/finishStoryStage", path: "/quest/finishStoryStage", method: Method::Post, request: Some("SpecialStoryStageRewardRequest"), response: "SpecialStoryStageRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestFinishStoryStage), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/getAssistList", path: "/quest/getAssistList", method: Method::Post, request: Some("GetFriendAssistCharListRequest"), response: "GetFriendAssistCharListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetAssistList), auth: true, client_surface: true, client_types: true },
@@ -1197,7 +1200,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 350;
+    pub const CODE_COUNT: usize = 351;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1391,6 +1394,7 @@ pub mod surface {
         ServiceCode { code: "DEFAULT_BATTLE_FINISH", path: "/quest/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "DEFAULT_BATTLE_START", path: "/quest/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SQUAD_RENAME", path: "/quest/changeSquadName", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CONFIRM_SIX_STAR_REWARD", path: "/quest/confirmSixStarReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "EDIT_STAGE_SIX_STAR_TAG", path: "/quest/editStageSixStarTag", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "FINISH_STORY_STAGE", path: "/quest/finishStoryStage", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SQUAD_GET_ASSIST_LIST", path: "/quest/getAssistList", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -5698,6 +5702,7 @@ pub mod request {
         pub pry: Option<i64>,
         pub battle_type: Option<i64>,
         pub is_retro: Option<bool>,
+        pub extra: serde_json::Value,
     }
 
     impl DefaultStartBattleRequest {
@@ -5715,6 +5720,7 @@ pub mod request {
                 pry: body.i64(&["pry"])?,
                 battle_type: body.i64(&["battleType"])?,
                 is_retro: body.bool(&["isRetro"])?,
+                extra: body.json(&["extra"])?,
             })
         }
     }
@@ -5734,6 +5740,25 @@ pub mod request {
             Ok(Self {
                 squad_id: body.string_or_number(&["squadId"])?,
                 name: crate::body::require_string("name", body.required_string(&["name"])?, true, Some(32usize))?,
+            })
+        }
+    }
+
+    /// /quest/confirmSixStarReward 的请求体（ConfirmSixStarRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ConfirmSixStarRewardRequest {
+        pub group_id: String,
+        pub reward_ids: Vec<String>,
+    }
+
+    impl ConfirmSixStarRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                group_id: body.required_string(&["groupId"])?,
+                reward_ids: body.required_string_list(&["rewardIds"])?,
             })
         }
     }
@@ -10132,6 +10157,14 @@ pub mod response {
         ])
     }
 
+    /// /quest/confirmSixStarReward 的响应体（成功状态 200）。
+    pub fn quest_confirm_six_star_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/editStageSixStarTag 的响应体（成功状态 200）。
     pub fn quest_edit_stage_six_star_tag_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11070,5 +11103,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 311;
+    pub const RESPONSE_COUNT: usize = 312;
 }

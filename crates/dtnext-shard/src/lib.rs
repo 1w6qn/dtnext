@@ -90,7 +90,7 @@ use persist::{
     OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET, OP_CHAR_ROTATION_SET_CURRENT,
     OP_CHAR_ROTATION_UPDATE_PRESET, OP_CHECK_IN, OP_CLUE, OP_COMPLETE_UPGRADE_SPECIALIZATION,
     OP_CONFIRM_MISSION, OP_CONFIRM_MISSION_GROUP, OP_CONFIRM_MISSION_LIST,
-    OP_CONFIRM_MULTI_GROUP_MISSION_LIST, OP_CONFIRM_PRIVATE_DORM_INTIMACY, OP_CRISIS_BATTLE_FINISH,
+    OP_CONFIRM_MULTI_GROUP_MISSION_LIST, OP_CONFIRM_SIX_STAR_REWARD, OP_CONFIRM_PRIVATE_DORM_INTIMACY, OP_CRISIS_BATTLE_FINISH,
     OP_CRISIS_BATTLE_START, OP_CRISIS_BUY_GOODS, OP_CRISIS_CHALLENGE_REWARD_ALL,
     OP_CRISIS_CHALLENGE_REWARD_POINT, OP_CRISIS_CHALLENGE_REWARD_TASK, OP_CRISIS_GET_ALL_ITEMS,
     OP_CRISIS_GET_GOOD_LIST, OP_CRISIS_GET_INFO, OP_CRISIS_UNLOCK_MAP_RANK, OP_CRISIS_UNLOCK_RUNE,
@@ -1116,6 +1116,14 @@ pub enum ShardRequest {
         selected: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #8：/quest/confirmSixStarReward（六星里程碑领奖，WAL op=276）。
+    ConfirmSixStarReward {
+        uid: String,
+        now: i64,
+        group_id: String,
+        reward_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #8：/quest/finishStoryStage（WAL op=92）。
     FinishStoryStage {
         uid: String,
@@ -1388,6 +1396,7 @@ pub enum ShardRequest {
         provider_uid: Option<String>,
         provider_is_friend: bool,
         is_replay: bool,
+        six_star_tags: Option<Vec<String>>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 通用战斗内核：/quest/battleFinish（WAL op=197）。
@@ -2396,6 +2405,7 @@ impl ShardRequest {
             | Self::ChangeSquadName { uid, now, .. }
             | Self::UnlockHideStage { uid, now, .. }
             | Self::EditStageSixStarTag { uid, now, .. }
+            | Self::ConfirmSixStarReward { uid, now, .. }
             | Self::FinishStoryStage { uid, now, .. }
             | Self::GetMainlineCache { uid, now, .. }
             | Self::GetCowLevelReward { uid, now, .. }
@@ -4292,6 +4302,16 @@ fn run_shard(
                 let out = worker.edit_stage_six_star_tag(&uid, now, &stage_id, &selected);
                 let _ = reply.send(out);
             }
+            ShardRequest::ConfirmSixStarReward {
+                uid,
+                now,
+                group_id,
+                reward_ids,
+                reply,
+            } => {
+                let out = worker.confirm_six_star_reward(&uid, now, &group_id, &reward_ids);
+                let _ = reply.send(out);
+            }
             ShardRequest::FinishStoryStage {
                 uid,
                 now,
@@ -4618,6 +4638,7 @@ fn run_shard(
                 provider_uid,
                 provider_is_friend,
                 is_replay,
+                six_star_tags,
                 reply,
             } => {
                 let out = worker.quest_battle_start(
@@ -4630,6 +4651,7 @@ fn run_shard(
                     provider_uid.as_deref(),
                     provider_is_friend,
                     is_replay,
+                    six_star_tags.as_deref(),
                 );
                 let _ = reply.send(out);
             }
@@ -8265,6 +8287,19 @@ impl ShardWorker {
             |player, package| player.edit_stage_six_star_tag_response(stage_id, selected, package))
     }
 
+    /// 模块 #8：/quest/confirmSixStarReward（里程碑领奖；WAL op=276）。
+    fn confirm_six_star_reward(
+        &mut self,
+        uid: &str,
+        now: i64,
+        group_id: &str,
+        reward_ids: &[String],
+    ) -> ShardResult {
+        self.commit_user_request(uid, now, OP_CONFIRM_SIX_STAR_REWARD,
+            serde_json::json!({ "groupId": group_id, "rewardIds": reward_ids }),
+            |player, package| player.confirm_six_star_reward_response(now, group_id, reward_ids, package))
+    }
+
     /// 模块 #8：/quest/finishStoryStage（准备成功并写 WAL 后结算首通奖励；WAL op=92）。
     fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
         self.commit_quest_request(uid, now, OP_FINISH_STORY_STAGE, |player, package| { player.finish_story_stage_response(now, stage_id, package) })
@@ -11237,6 +11272,7 @@ impl ShardWorker {
         provider_uid: Option<&str>,
         provider_is_friend: bool,
         is_replay: bool,
+        six_star_tags: Option<&[String]>,
     ) -> ShardResult {
         let package = self.package.clone();
         let battle_id = training_battle_id(now, uid);
@@ -11266,6 +11302,14 @@ impl ShardWorker {
                     dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", "providerIsFriend"], serde_json::json!(provider_is_friend))
                         .map_err(ShardError::from)?;
                 }
+                if let Some(tags) = six_star_tags {
+                    dtnext_rules::ext::ext_set(
+                        &mut prepared,
+                        &["battle", "pendingBattle", "sixStarTags"],
+                        serde_json::json!(tags),
+                    )
+                    .map_err(ShardError::from)?;
+                }
             }
             (outcome, prepared)
         };
@@ -11283,6 +11327,7 @@ impl ShardWorker {
                 "providerUid": provider_uid,
                 "providerIsFriend": provider_is_friend,
                 "isReplay": is_replay,
+                "sixStarTags": six_star_tags,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store.as_mut()
@@ -16703,6 +16748,13 @@ fn apply_record(
                     ) {
                         tracing::warn!(error = %err, "replay assist provider relation failed");
                     }
+                }
+            }
+            if let Some(tags) = payload.get("sixStarTags").filter(|value| value.is_array()) {
+                if let Err(err) = dtnext_rules::ext::ext_set(
+                    state, &["battle", "pendingBattle", "sixStarTags"], tags.clone(),
+                ) {
+                    tracing::warn!(error = %err, "replay six star tags failed");
                 }
             }
             if record.op == OP_QUEST_BATTLE_START {
@@ -23295,6 +23347,36 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::quest_edit_stage_six_star_tag_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/confirmSixStarReward 的规则处理（里程碑发奖 + 解锁关卡）。
+    fn confirm_six_star_reward_response(
+        &mut self,
+        now: i64,
+        group_id: &str,
+        reward_ids: &[String],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理六星里程碑"))?;
+        let items = dtnext_rules::confirm_six_star_reward(
+            &mut self.player,
+            package,
+            now,
+            group_id,
+            reward_ids,
+        )
+        .map_err(ShardError::from)?;
+        tracing::info!(group_id, rewards = items.len(), "confirmSixStarReward");
+        let items = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_confirm_six_star_reward_body(
+                &items,
+                part.as_bytes(),
+            )),
             gzip: false,
         })
     }
