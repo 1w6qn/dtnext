@@ -1347,6 +1347,13 @@
    "refs": 0
   },
   {
+   "code": "CONFIRM_SIX_STAR_REWARD",
+   "path": "/quest/confirmSixStarReward",
+   "raw_path": "/quest/confirmSixStarReward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "EDIT_STAGE_SIX_STAR_TAG",
    "path": "/quest/editStageSixStarTag",
    "raw_path": "/quest/editStageSixStarTag",

@@ -306,7 +306,9 @@ pub use social_ops::{
     SocialPointOutcome,
 };
 pub use social_profile::social_profile;
-pub use six_star::edit_stage_six_star_tag;
+pub use six_star::{
+    accrue_six_star_point, confirm_six_star_reward, edit_stage_six_star_tag,
+};
 pub use sp_char::{addon_story_unlock, get_sp_char_mission_reward, SpCharMissionOutcome};
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,

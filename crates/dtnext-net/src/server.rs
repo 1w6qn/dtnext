@@ -2805,6 +2805,24 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::QuestConfirmSixStarReward => {
+            let Some(req) =
+                dtnext_contract::request::ConfirmSixStarRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ConfirmSixStarReward {
+                uid: uid_for_shard,
+                now,
+                group_id: req.group_id,
+                reward_ids: req.reward_ids,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ReslockLockInventory => {
             let Some(req) =
                 dtnext_contract::request::ReslockLockInventoryRequest::parse(&body).ok()
@@ -4434,6 +4452,17 @@ async fn handle_inner(
                         .map(str::to_string)
                 });
             let is_replay = req.is_replay.unwrap_or(false);
+            let six_star_tags = req
+                .extra
+                .get("sixStar")
+                .and_then(|value| value.get("tags"))
+                .and_then(serde_json::Value::as_array)
+                .map(|tags| {
+                    tags.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                });
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleStart {
                 uid: uid_for_shard,
                 now,
@@ -4444,6 +4473,7 @@ async fn handle_inner(
                 provider_uid,
                 provider_is_friend,
                 is_replay,
+                six_star_tags,
                 reply,
             })
             .await;

@@ -249,6 +249,8 @@ pub struct StandardBattleFinishOutcome {
     pub equip_missions: Vec<crate::equipment_mission::EquipMissionAdvance>,
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
+    /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
+    pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
     pub assist_friend: bool,
     /// 本场是否代理作战（任务事件用；来自 battleStart 凭证）。
@@ -471,6 +473,32 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// 本次行动使用的六星词条：优先读开战凭证（客户端 `extra.sixStar.tags`），
+/// 旧日志没有该字段时回退到存档 `tagSelected`。
+fn six_star_selected_tags(state: &mut PlayerState, pending: &Value, stage_id: &str) -> Vec<String> {
+    if let Some(value) = pending.get("sixStarTags") {
+        return value
+            .as_array()
+            .map(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    state
+        .get(&[DUNGEON, "sixStar", "stages", stage_id, "tagSelected"])
+        .and_then(|value| value.as_array().cloned())
+        .map(|tags| {
+            tags.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// 普通战斗沿用客户端 SquadModel/RequestSquadSlot 形状；预设编队关卡允许省略编队。
@@ -1965,6 +1993,19 @@ fn battle_finish_checked(
         }
         write_stage_entry(state, &stage.stage_id, &entry)?;
     }
+    // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
+    // 章节（里程碑组）之间互不继承。剿灭入口不参与。
+    if !campaign_entry {
+        let selected = six_star_selected_tags(state, &pending, &stage.stage_id);
+        outcome.six_star_gain = crate::six_star::accrue_six_star_point(
+            state,
+            package,
+            &stage.stage_id,
+            complete_state,
+            is_practice,
+            &selected,
+        )?;
+    }
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
@@ -2170,6 +2211,18 @@ pub fn battle_finish_replay(
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
             scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
+        }
+        if !replay.campaign {
+            let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
+            let selected = six_star_selected_tags(state, &pending, replay.stage_id);
+            crate::six_star::accrue_six_star_point(
+                state,
+                package,
+                replay.stage_id,
+                replay.complete_state,
+                replay.is_practice,
+                &selected,
+            )?;
         }
     }
     if replay.write_dex && !replay.enemies.is_empty() {

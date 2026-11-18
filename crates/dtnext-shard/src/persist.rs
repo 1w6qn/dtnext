@@ -1320,3 +1320,5 @@ pub const OP_APRIL_FOOL_COMMIT: u16 = 273;
 pub const OP_LONG_TERM_CHECK_IN_REWARD: u16 = 274;
 /// /quest/editStageSixStarTag（六星关卡词条保存）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_EDIT_SIX_STAR_TAG: u16 = 275;
+/// /quest/confirmSixStarReward（六星里程碑领奖）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
+pub const OP_CONFIRM_SIX_STAR_REWARD: u16 = 276;

@@ -1,19 +1,24 @@
-//! 六星关卡词条（`/quest/editStageSixStarTag`）。
+//! 六星关卡词条与推演计分。
 //!
 //! 词条来自关卡自身 `AdvancedRuneIdList1/2`：两级各可选一个，保存为
 //! `dungeon.sixStar.stages.<stageId>.tagSelected`；首次写入补 `tagFinish=0`。
+//! 推演计分按官方口径：行动完成时每个词条等级给 1 分，重复作战只补尚未给出的
+//! 等级；`tagFinish` 是累计等级（1/2），章节（里程碑组）之间互不继承。
 //! 关卡与词条均以内容包为准，未知或跨关卡的词条整笔拒绝，不落部分状态。
 
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::battle::{STAGE_TABLE, STAGES_CONTAINER};
-use crate::RuleError;
+use crate::grant::{grant_rewards, RewardBundle};
+use crate::{GrantedItem, RuleError};
 
 pub const DIFFICULTY_ENUM: &str = "enum__Torappu_LevelData_Difficulty";
+pub const MILESTONE_CONTAINER: &str = "SixStarMilestoneInfo";
+const REWARD_ENUM: &str = "enum__Torappu_SixStarMilestoneRewardType";
 
 fn rune_ids(record: dtnext_data::Record<'_>, field: &str) -> BTreeSet<String> {
     record
@@ -26,6 +31,42 @@ fn rune_ids(record: dtnext_data::Record<'_>, field: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// 找到关卡所属的里程碑组，返回 (groupId, 组记录)。
+fn milestone_group<'a>(
+    package: &'a Package,
+    stage_id: &str,
+) -> Option<(String, dtnext_data::Record<'a>)> {
+    for key in package.keys(STAGE_TABLE, MILESTONE_CONTAINER)? {
+        let Some(record) = package.record(STAGE_TABLE, MILESTONE_CONTAINER, &key) else {
+            continue;
+        };
+        let Some(stages) = record.list("StageIdList") else {
+            continue;
+        };
+        if (0..stages.len()).any(|index| stages.str(index) == Some(stage_id)) {
+            return Some((key, record));
+        }
+    }
+    None
+}
+
+/// 本次行动选择的词条对应到累计等级：任一二级词条 = 2，否则一级 = 1。
+fn selected_level(record: dtnext_data::Record<'_>, selected: &[String]) -> i64 {
+    let level1 = rune_ids(record, "AdvancedRuneIdList1");
+    let level2 = rune_ids(record, "AdvancedRuneIdList2");
+    let mut level = 0;
+    for rune in selected {
+        if level2.contains(rune) {
+            return 2;
+        }
+        if level1.contains(rune) {
+            level = 1;
+        }
+    }
+    level
+}
+
+/// 保存六星关卡词条（`/quest/editStageSixStarTag`）。
 pub fn edit_stage_six_star_tag(
     state: &mut PlayerState,
     package: &Package,
@@ -79,4 +120,167 @@ pub fn edit_stage_six_star_tag(
     )?;
     *state = prepared;
     Ok(())
+}
+
+/// 行动完成后的推演计分；返回本次新给出的分数。
+///
+/// `selected` 是本次行动使用的词条（优先取开战凭证，缺失时回退存档
+/// `tagSelected`）。只有非演习、三星完成（completeState >= 3）才计分；
+/// 重复作战按 `tagFinish` 累计等级只补差额。
+pub fn accrue_six_star_point(
+    state: &mut PlayerState,
+    package: &Package,
+    stage_id: &str,
+    complete_state: i64,
+    is_practice: bool,
+    selected: &[String],
+) -> Result<i64, RuleError> {
+    if is_practice || complete_state < 3 {
+        return Ok(0);
+    }
+    let Some((group_id, group)) = milestone_group(package, stage_id) else {
+        return Ok(0);
+    };
+    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
+        return Ok(0);
+    };
+    let target = selected_level(record, selected);
+    let old = state
+        .get_i64(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
+        .unwrap_or(0)
+        .clamp(0, 2);
+    let gain = target.saturating_sub(old);
+    if gain <= 0 {
+        return Ok(0);
+    }
+    let mut prepared = state.fork();
+    prepared.set_i64(
+        &["dungeon", "sixStar", "stages", stage_id, "tagFinish"],
+        target,
+    )?;
+    let point_path = ["dungeon", "sixStar", "groups", group_id.as_str(), "point"];
+    let point = prepared.get_i64(&point_path).unwrap_or(0).saturating_add(gain);
+    prepared.set_i64(&point_path, point)?;
+    if let Some(milestones) = group.list("MilestoneDataList") {
+        for index in 0..milestones.len() {
+            let Some(milestone) = milestones.table(index) else {
+                continue;
+            };
+            let Some(id) = milestone.str("Id").filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if milestone.i64("NodePoint").unwrap_or(0) > point {
+                continue;
+            }
+            let state_path = [
+                "dungeon",
+                "sixStar",
+                "groups",
+                group_id.as_str(),
+                "rewards",
+                id,
+                "state",
+            ];
+            if prepared.get_i64(&state_path).unwrap_or(0) < 1 {
+                prepared.set_i64(&state_path, 1)?;
+            }
+        }
+    }
+    *state = prepared;
+    Ok(gain)
+}
+
+/// 里程碑领奖（`/quest/confirmSixStarReward`）。
+///
+/// 点数达到 `NodePoint` 且尚未确认的档位置为 CONFIRMED：REWARD 档按
+/// `RewardList` 发奖，UNLOCK_STAGE 档把 `UnlockStageId` 写入已解锁关卡。
+/// 未知/未达标的 id 跳过；任一发奖失败整笔不落状态。
+pub fn confirm_six_star_reward(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    group_id: &str,
+    reward_ids: &[String],
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let group_id = group_id.trim();
+    if group_id.is_empty() {
+        return Err(RuleError::bad_request("缺少六星里程碑组"));
+    }
+    let Some(group) = package.record(STAGE_TABLE, MILESTONE_CONTAINER, group_id) else {
+        return Ok(Vec::new());
+    };
+    let Some(milestones) = group.list("MilestoneDataList") else {
+        return Ok(Vec::new());
+    };
+    let point = state
+        .get_i64(&["dungeon", "sixStar", "groups", group_id, "point"])
+        .unwrap_or(0);
+    let mut prepared = state.fork();
+    let mut items = Vec::new();
+    let mut changed = false;
+    let mut seen = BTreeSet::new();
+    for reward_id in reward_ids {
+        if reward_id.is_empty() || !seen.insert(reward_id.as_str()) {
+            continue;
+        }
+        let mut found = None;
+        for index in 0..milestones.len() {
+            let Some(milestone) = milestones.table(index) else {
+                continue;
+            };
+            if milestone.str("Id") == Some(reward_id.as_str()) {
+                found = Some(milestone);
+                break;
+            }
+        }
+        let Some(milestone) = found else {
+            continue;
+        };
+        if point < milestone.i64("NodePoint").unwrap_or(0) {
+            continue;
+        }
+        let state_path = [
+            "dungeon",
+            "sixStar",
+            "groups",
+            group_id,
+            "rewards",
+            reward_id.as_str(),
+            "state",
+        ];
+        if prepared.get_i64(&state_path).unwrap_or(0) >= 2 {
+            continue;
+        }
+        prepared.set_i64(&state_path, 2)?;
+        changed = true;
+        let reward_type = milestone.i64("RewardType").unwrap_or(0);
+        if package.enum_name(REWARD_ENUM, reward_type) == Some("REWARD") || reward_type == 1 {
+            if let Some(list) = milestone.list("RewardList") {
+                let rewards = RewardBundle::from_list(package, list);
+                if !rewards.is_empty() {
+                    let granted = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
+                    items.extend(granted);
+                }
+            }
+        } else if let Some(stage_id) = milestone.str("UnlockStageId").filter(|id| !id.is_empty()) {
+            if prepared.get(&["dungeon", "stages", stage_id]).is_none() {
+                prepared.set_value(
+                    &["dungeon", "stages", stage_id],
+                    json!({
+                        "stageId": stage_id,
+                        "practiceTimes": 0,
+                        "completeTimes": 0,
+                        "startTimes": 0,
+                        "state": 0,
+                        "hasBattleReplay": 0,
+                        "noCostCnt": 0,
+                    }),
+                )?;
+            }
+        }
+    }
+    if changed {
+        *state = prepared;
+    }
+    Ok(items)
 }
