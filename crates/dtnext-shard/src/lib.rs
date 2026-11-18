@@ -99,12 +99,14 @@ use persist::{
     OP_CRISIS_V2_GET_SNAPSHOT, OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER,
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_EDIT_LOCK_QUEUE, OP_EDIT_NAME_CARD,
+    OP_EDIT_SIX_STAR_TAG,
     OP_EQUIP_MISSION_PROGRESS, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM, OP_EXCHANGE_DIAMOND_SHARD,
     OP_EXCHANGE_MISSION_REWARDS, OP_FINISH_STORY, OP_FINISH_STORY_STAGE, OP_FOOTBALL_BATTLE_START,
     OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR, OP_GACHA_TEN_ADVANCED,
     OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY, OP_GET_COW_LEVEL_REWARD,
     OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS, OP_GRANT_MAIL_ITEMS, OP_INVITE_PROCESS,
-    OP_INVITE_SWITCH_ACCEPT, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM,
+    OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD,
+    OP_MEDAL_SET_CUSTOM,
     OP_NPC_AUDIO_CHANGE_LAN, OP_OPEN_SERVER_CHECKIN_REWARD, OP_PERFORMANCE_STORY_START,
     OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
     OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
@@ -1106,6 +1108,14 @@ pub enum ShardRequest {
         stage_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 模块 #8：/quest/editStageSixStarTag（六星词条保存，WAL op=275）。
+    EditStageSixStarTag {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        selected: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #8：/quest/finishStoryStage（WAL op=92）。
     FinishStoryStage {
         uid: String,
@@ -1176,6 +1186,13 @@ pub enum ShardRequest {
     CheckIn {
         uid: String,
         now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 模块 #9：/user/recvLongTermCheckInReward（WAL op=274）。
+    UserRecvLongTermCheckInReward {
+        uid: String,
+        now: i64,
+        group_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #9：/user/receiveTeamCollectionReward（WAL op=101）。
@@ -2378,6 +2395,7 @@ impl ShardRequest {
             | Self::SquadFormation { uid, now, .. }
             | Self::ChangeSquadName { uid, now, .. }
             | Self::UnlockHideStage { uid, now, .. }
+            | Self::EditStageSixStarTag { uid, now, .. }
             | Self::FinishStoryStage { uid, now, .. }
             | Self::GetMainlineCache { uid, now, .. }
             | Self::GetCowLevelReward { uid, now, .. }
@@ -2385,6 +2403,7 @@ impl ShardRequest {
             | Self::Reslock { uid, now, .. }
             | Self::MedalReward { uid, now, .. }
             | Self::CheckIn { uid, now, .. }
+            | Self::UserRecvLongTermCheckInReward { uid, now, .. }
             | Self::TeamCollectionReward { uid, now, .. }
             | Self::StoryReviewMarkAcceKnown { uid, now, .. }
             | Self::StoryReviewRead { uid, now, .. }
@@ -4263,6 +4282,16 @@ fn run_shard(
                 let out = worker.unlock_hide_stage(&uid, now, &stage_id);
                 let _ = reply.send(out);
             }
+            ShardRequest::EditStageSixStarTag {
+                uid,
+                now,
+                stage_id,
+                selected,
+                reply,
+            } => {
+                let out = worker.edit_stage_six_star_tag(&uid, now, &stage_id, &selected);
+                let _ = reply.send(out);
+            }
             ShardRequest::FinishStoryStage {
                 uid,
                 now,
@@ -4342,6 +4371,15 @@ fn run_shard(
             }
             ShardRequest::CheckIn { uid, now, reply } => {
                 let out = worker.check_in(&uid, now);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UserRecvLongTermCheckInReward {
+                uid,
+                now,
+                group_id,
+                reply,
+            } => {
+                let out = worker.long_term_check_in_reward(&uid, now, &group_id);
                 let _ = reply.send(out);
             }
             ShardRequest::TeamCollectionReward {
@@ -8214,6 +8252,19 @@ impl ShardWorker {
         self.commit_quest_request(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| { player.unlock_hide_stage_response(stage_id, package) })
     }
 
+    /// 模块 #8：/quest/editStageSixStarTag（词条保存；WAL op=275）。
+    fn edit_stage_six_star_tag(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+        selected: &[String],
+    ) -> ShardResult {
+        self.commit_user_request(uid, now, OP_EDIT_SIX_STAR_TAG,
+            serde_json::json!({ "stageId": stage_id, "selected": selected }),
+            |player, package| player.edit_stage_six_star_tag_response(stage_id, selected, package))
+    }
+
     /// 模块 #8：/quest/finishStoryStage（准备成功并写 WAL 后结算首通奖励；WAL op=92）。
     fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
         self.commit_quest_request(uid, now, OP_FINISH_STORY_STAGE, |player, package| { player.finish_story_stage_response(now, stage_id, package) })
@@ -8280,6 +8331,12 @@ impl ShardWorker {
     fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_user_request(uid, now, OP_CHECK_IN, serde_json::json!({}),
             |player, package| player.check_in_response(now, package))
+    }
+
+    fn long_term_check_in_reward(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
+        self.commit_user_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD,
+            serde_json::json!({ "groupId": group_id }),
+            |player, package| player.long_term_check_in_reward_response(now, group_id, package))
     }
 
     fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
@@ -22946,6 +23003,30 @@ impl PlayerWorker {
         })
     }
 
+    /// 模块 #9：/user/recvLongTermCheckInReward 的规则处理（一次性奖励 + 领取记录）。
+    fn long_term_check_in_reward_response(
+        &mut self,
+        now: i64,
+        group_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理累计签到领奖"))?;
+        let items =
+            dtnext_rules::long_term_check_in_reward(&mut self.player, package, now, group_id)
+                .map_err(ShardError::from)?;
+        tracing::info!(group_id, rewards = items.len(), "recvLongTermCheckInReward");
+        let rewards = Self::granted_items_json(&items)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::user_recv_long_term_check_in_reward_body(
+                &rewards,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
     /// 模块 #9：/user/receiveTeamCollectionReward 的规则处理（items + delta）。
     fn team_collection_reward_response(
         &mut self,
@@ -23195,6 +23276,25 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::quest_unlock_hide_stage_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #8：/quest/editStageSixStarTag 的规则处理（六星词条保存）。
+    fn edit_stage_six_star_tag_response(
+        &mut self,
+        stage_id: &str,
+        selected: &[String],
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法校验六星关卡"))?;
+        dtnext_rules::edit_stage_six_star_tag(&mut self.player, package, stage_id, selected)
+            .map_err(ShardError::from)?;
+        tracing::info!(stage_id, runes = selected.len(), "editStageSixStarTag");
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::quest_edit_stage_six_star_tag_body(part.as_bytes())),
             gzip: false,
         })
     }

@@ -6076,6 +6076,52 @@
       }
     },
     {
+      "service": "quest/editStageSixStarTag",
+      "path": "/quest/editStageSixStarTag",
+      "method": "POST",
+      "request": "EditStageSixStarTagRequest",
+      "response": "EditStageSixStarTagResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "selected",
+            "wire": [
+              "selected"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "quest-edit-stage-six-star-tag",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "method": "POST",
       "envelope": "delta",
       "priority": 1,
@@ -6515,6 +6561,47 @@
             "kind": "json",
             "wire": "subscriptionRewards",
             "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "user/recvLongTermCheckInReward",
+      "path": "/user/recvLongTermCheckInReward",
+      "method": "POST",
+      "request": "ReceiveLongTermCheckInRewardRequest",
+      "response": "ReceiveLongTermCheckInRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "group_id",
+            "wire": [
+              "groupId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "user-recv-long-term-check-in-reward",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
           },
           {
             "name": "playerDataDelta",

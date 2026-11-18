@@ -2787,6 +2787,24 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::QuestEditStageSixStarTag => {
+            let Some(req) =
+                dtnext_contract::request::EditStageSixStarTagRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditStageSixStarTag {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                selected: req.selected,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::ReslockLockInventory => {
             let Some(req) =
                 dtnext_contract::request::ReslockLockInventoryRequest::parse(&body).ok()
@@ -2959,6 +2977,25 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::UserRecvLongTermCheckInReward => {
+            let Some(req) =
+                dtnext_contract::request::ReceiveLongTermCheckInRewardRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| {
+                ShardRequest::UserRecvLongTermCheckInReward {
+                    uid: uid_for_shard,
+                    now,
+                    group_id: req.group_id,
+                    reply,
+                }
             })
             .await;
             Ok(shard_reply(out, endpoint.status))

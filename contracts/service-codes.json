@@ -1347,6 +1347,13 @@
    "refs": 0
   },
   {
+   "code": "EDIT_STAGE_SIX_STAR_TAG",
+   "path": "/quest/editStageSixStarTag",
+   "raw_path": "/quest/editStageSixStarTag",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "FINISH_STORY_STAGE",
    "path": "/quest/finishStoryStage",
    "raw_path": "/quest/finishStoryStage",
@@ -2387,6 +2394,13 @@
    "code": "RECEIVE_TEAMCOLLECTION_REWARD",
    "path": "/user/receiveTeamCollectionReward",
    "raw_path": "/user/receiveTeamCollectionReward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "RECEIVE_LONG_TERM_CHECK_IN_REWARD",
+   "path": "/user/recvLongTermCheckInReward",
+   "raw_path": "/user/recvLongTermCheckInReward",
    "match": "exact",
    "refs": 0
   },

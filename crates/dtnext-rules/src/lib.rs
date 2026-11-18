@@ -67,6 +67,7 @@ pub mod settings;
 pub mod shop;
 pub mod shop_buy;
 mod shop_items;
+pub mod six_star;
 pub mod social_ops;
 pub mod social_profile;
 pub mod social_credit;
@@ -122,7 +123,7 @@ pub use char_rotation::{
     create_preset, delete_preset, set_current, update_preset, DEFAULT_BACKGROUND,
     DEFAULT_PRESET_NAME, DEFAULT_PROFILE, DEFAULT_PROFILE_INST, DEFAULT_THEME,
 };
-pub use checkin::{check_in, team_collection_reward, CheckInOutcome};
+pub use checkin::{check_in, long_term_check_in_reward, team_collection_reward, CheckInOutcome};
 pub use clue::{
     accrue_meeting, delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue,
     get_meetingroom_reward, load_clue_constants, meeting_speed, put_clue_to_the_board,
@@ -305,6 +306,7 @@ pub use social_ops::{
     SocialPointOutcome,
 };
 pub use social_profile::social_profile;
+pub use six_star::edit_stage_six_star_tag;
 pub use sp_char::{addon_story_unlock, get_sp_char_mission_reward, SpCharMissionOutcome};
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,

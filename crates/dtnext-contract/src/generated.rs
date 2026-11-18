@@ -456,6 +456,8 @@ pub enum Handler {
     QuestBattleStart,
     /// `quest-change-squad-name`
     QuestChangeSquadName,
+    /// `quest-edit-stage-six-star-tag`
+    QuestEditStageSixStarTag,
     /// `quest-finish-story-stage`
     QuestFinishStoryStage,
     /// `quest-get-assist-list`
@@ -736,6 +738,8 @@ pub enum Handler {
     UserLoginBySmsCode,
     /// `user-receive-team-collection-reward`
     UserReceiveTeamCollectionReward,
+    /// `user-recv-long-term-check-in-reward`
+    UserRecvLongTermCheckInReward,
     /// `user-register`
     UserRegister,
     /// `user-send-sms-code`
@@ -776,7 +780,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 360;
+pub const ENDPOINT_COUNT: usize = 362;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -991,6 +995,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("DefaultFinishBattleRequest"), response: "DefaultFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("DefaultStartBattleRequest"), response: "DefaultStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("SquadRenameRequest"), response: "SquadRenameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/quest/editStageSixStarTag", path: "/quest/editStageSixStarTag", method: Method::Post, request: Some("EditStageSixStarTagRequest"), response: "EditStageSixStarTagResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestEditStageSixStarTag), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/quest/finishStoryStage", path: "/quest/finishStoryStage", method: Method::Post, request: Some("SpecialStoryStageRewardRequest"), response: "SpecialStoryStageRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestFinishStoryStage), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/getAssistList", path: "/quest/getAssistList", method: Method::Post, request: Some("GetFriendAssistCharListRequest"), response: "GetFriendAssistCharListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestGetAssistList), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/getBattleReplay", path: "/quest/getBattleReplay", method: Method::Post, request: Some("LoadBattleReplayRequest"), response: "LoadBattleReplayReponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestGetBattleReplay), auth: true, client_surface: true, client_types: true },
@@ -1131,6 +1136,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/user/login", path: "/user/login", method: Method::Post, request: Some("UserLoginRequest"), response: "UserLoginResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserLogin), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/loginBySmsCode", path: "/user/loginBySmsCode", method: Method::Post, request: Some("UserLoginBySmsRequest"), response: "UserLoginBySmsResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserLoginBySmsCode), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/receiveTeamCollectionReward", path: "/user/receiveTeamCollectionReward", method: Method::Post, request: Some("ReceiveTeamCollectionRewardRequest"), response: "ReceiveTeamCollectionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserReceiveTeamCollectionReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/user/recvLongTermCheckInReward", path: "/user/recvLongTermCheckInReward", method: Method::Post, request: Some("ReceiveLongTermCheckInRewardRequest"), response: "ReceiveLongTermCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserRecvLongTermCheckInReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/register", path: "/user/register", method: Method::Post, request: Some("UserRegisterRequest"), response: "UserRegisterResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserRegister), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/sendSmsCode", path: "/user/sendSmsCode", method: Method::Post, request: Some("UserSendSmsCodeRequest"), response: "UserSendSmsCodeResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserSendSmsCode), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/updateAgreement", path: "/user/updateAgreement", method: Method::Post, request: Some("UserUpdateAgreementRequest"), response: "UserUpdateAgreementResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserUpdateAgreement), auth: false, client_surface: true, client_types: false },
@@ -1191,7 +1197,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 348;
+    pub const CODE_COUNT: usize = 350;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1385,6 +1391,7 @@ pub mod surface {
         ServiceCode { code: "DEFAULT_BATTLE_FINISH", path: "/quest/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "DEFAULT_BATTLE_START", path: "/quest/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SQUAD_RENAME", path: "/quest/changeSquadName", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "EDIT_STAGE_SIX_STAR_TAG", path: "/quest/editStageSixStarTag", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "FINISH_STORY_STAGE", path: "/quest/finishStoryStage", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SQUAD_GET_ASSIST_LIST", path: "/quest/getAssistList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "LOAD_BATTLE_REPLAY", path: "/quest/getBattleReplay", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1534,6 +1541,7 @@ pub mod surface {
         ServiceCode { code: "SDK_LOGIN_BY_PWD", path: "/user/login", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SDK_LOGIN_BY_SMS", path: "/user/loginBySmsCode", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "RECEIVE_TEAMCOLLECTION_REWARD", path: "/user/receiveTeamCollectionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "RECEIVE_LONG_TERM_CHECK_IN_REWARD", path: "/user/recvLongTermCheckInReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_USER_REGISTER", path: "/user/register", kind: MatchKind::Segment, refs: 1, implemented: true },
         ServiceCode { code: "SDK_SEND_SMS_CODE", path: "/user/sendSmsCode", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "SDK_UPDATE_AGREEMENT", path: "/user/updateAgreement", kind: MatchKind::Loose, refs: 1, implemented: true },
@@ -5730,6 +5738,25 @@ pub mod request {
         }
     }
 
+    /// /quest/editStageSixStarTag 的请求体（EditStageSixStarTagRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EditStageSixStarTagRequest {
+        pub stage_id: String,
+        pub selected: Vec<String>,
+    }
+
+    impl EditStageSixStarTagRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                stage_id: body.required_string(&["stageId"])?,
+                selected: body.required_string_list(&["selected"])?,
+            })
+        }
+    }
+
     /// /quest/finishStoryStage 的请求体（SpecialStoryStageRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SpecialStoryStageRewardRequest {
@@ -8137,6 +8164,23 @@ pub mod request {
         }
     }
 
+    /// /user/recvLongTermCheckInReward 的请求体（ReceiveLongTermCheckInRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ReceiveLongTermCheckInRewardRequest {
+        pub group_id: String,
+    }
+
+    impl ReceiveLongTermCheckInRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                group_id: body.required_string(&["groupId"])?,
+            })
+        }
+    }
+
     /// /user/register 的请求体（UserRegisterRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserRegisterRequest {
@@ -10088,6 +10132,13 @@ pub mod response {
         ])
     }
 
+    /// /quest/editStageSixStarTag 的响应体（成功状态 200）。
+    pub fn quest_edit_stage_six_star_tag_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/finishStoryStage 的响应体（成功状态 200）。
     pub fn quest_finish_story_stage_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -10978,6 +11029,14 @@ pub mod response {
         ])
     }
 
+    /// /user/recvLongTermCheckInReward 的响应体（成功状态 200）。
+    pub fn user_recv_long_term_check_in_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("rewards", Part::Json(rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/useItem 的响应体（成功状态 200）。
     pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11011,5 +11070,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 309;
+    pub const RESPONSE_COUNT: usize = 311;
 }
