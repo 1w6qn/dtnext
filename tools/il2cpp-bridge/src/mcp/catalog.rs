@@ -146,6 +146,7 @@ pub(super) fn specs() -> Vec<Tool> {
         true,
     ));
     let auto: Vec<(&str,&str,Vec<(&str,Value)>,Vec<&str>,bool,bool,bool)> = vec![
+        ("player_state","Read the local player's status, inventory summary, roster, recruitment slots and check-in availability. Read-only.",vec![("limit",integer(0,24))],vec![],true,false,true),
         ("game_state","Read structured scene, battle, manager and UI state without screenshots.",vec![],vec![],true,false,true),
         ("plugin_list","Read all managed plugins, configurations, settings and errors.",vec![],vec![],true,false,true),
         ("plugin_set_enabled","Enable or disable an existing plugin through its native manager lifecycle.",vec![("id",string(128)),("enabled",boolean())],vec!["id","enabled"],false,false,true),
@@ -172,6 +173,7 @@ pub(super) fn specs() -> Vec<Tool> {
         ("story_state","Read whether an AVG story is running and which native auto mode it uses. Does not change playback.",vec![],vec![],true,false,true),
         ("mission_claim","Submit the native auto-confirm request for completed daily, weekly or main missions. Does not navigate the mission UI; reward settlement follows the server's normal response.",vec![("kind",names(&["daily","weekly","main"]))],vec!["kind"],false,true,false),
         ("mail_action","Invoke the native receive-all or remove-all action on an open mail screen. It does not open the mailbox or choose individual mails.",vec![("action",names(&["receive_all","remove_all"]))],vec!["action"],false,true,false),
+        ("checkin_claim","Submit the native check-in request while the check-in screen is open. The client method is private; its visibility and behavior may change between client versions.",vec![],vec![],false,false,true),
     ];
     for (name, description, fields, required, read, destructive, idempotent) in auto {
         let mut schema = object(fields, &required);

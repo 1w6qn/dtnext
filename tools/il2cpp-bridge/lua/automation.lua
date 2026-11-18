@@ -461,8 +461,146 @@ handlers.mail_action=function(p)
   safeCall('mail action',get(state,method),state)
   return {accepted=true,action=p.action,note='The native mail action was invoked; verify the mailbox in-game.'}
 end
-handlers.game_state=function(p)
+handlers.checkin_claim=function(p)
   fields(p,{})
+  local state=activeState(CS.Torappu.UI.Home.HomeCheckInState)
+  if not state then fail('the check-in screen is not open') end
+  local battle=DTNEXT_BATTLE
+  if battle and type(battle.privateAccess)=='function' then
+    battle.privateAccess(CS.Torappu.UI.Home.HomeCheckInState)
+  end
+  local method=get(state,'_SendCheckInRequest')
+  if type(method)=='function' then
+    safeCall('claim check-in',method,state)
+  else
+    local reflected
+    local ok,result=pcall(function()
+      local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+      reflected=typeof(CS.Torappu.UI.Home.HomeCheckInState):GetMethod('_SendCheckInRequest',flags)
+      if not reflected then error('未找到签到方法',0) end
+      return reflected:Invoke(state,nil)
+    end)
+    if not ok then fail('the client has no native check-in request entry: '..tostring(result)) end
+  end
+  return {accepted=true,note='The native check-in request was submitted; verify rewards in-game.'}
+end
+local function dictPairs(dict,limit,fn)
+  if dict==nil then return end
+  if type(dict)=='table' and get(dict,'GetEnumerator')==nil then
+    local count=0
+    for k,v in pairs(dict) do
+      count=count+1; if count>limit then return end; fn(k,v)
+    end
+    return
+  end
+  local iteratorOk,iterator=pcall(function() return dict:GetEnumerator() end)
+  if not iteratorOk or iterator==nil then return end
+  local ok,err=pcall(function()
+    local count=0
+    while iterator:MoveNext() do
+      count=count+1
+      if count>limit then break end
+      local pair=iterator.Current
+      fn(pair.Key,pair.Value)
+    end
+  end)
+  pcall(function() iterator:Dispose() end)
+  if not ok then error(err,0) end
+end
+local function enumNumber(value)
+  if type(value)=='number' then return value end
+  local n=tonumber(value); if n then return n end
+  local ok,result=pcall(function() return CS.System.Convert.ToInt32(value) end)
+  return ok and tonumber(result) or nil
+end
+local function itemName(id)
+  local ok,name=pcall(function() return CS.Torappu.UI.ItemUtil.GetItemName(id, CS.Torappu.ItemType.NONE) end)
+  if not ok or type(name)~='string' or name=='' then
+    ok,name=pcall(function() return CS.Torappu.UI.ItemUtil.GetItemName(id) end)
+  end
+  return ok and type(name)=='string' and name~='' and name or id
+end
+handlers.player_state=function(p)
+  fields(p,{limit=true})
+  local limit=integer(p.limit,0,24,'limit',8)
+  local ok,root=pcall(function() return CS.Torappu.PlayerData.instance.data end)
+  if not ok then fail('玩家数据读取失败：'..tostring(root)) end
+  if not root then fail('玩家数据尚未就绪') end
+  local status=get(root,'status') or {}
+  local unique,total,items=0,0,{}
+  dictPairs(get(root,'inventory'),4096,function(id,count)
+    local n=tonumber(count) or 0
+    if n>0 then
+      unique=unique+1; total=total+n
+      if limit>0 then items[#items+1]={id=tostring(id),count=n} end
+    end
+  end)
+  if limit>0 then
+    table.sort(items,function(a,b)
+      if a.count~=b.count then return a.count>b.count end
+      return a.id<b.id
+    end)
+    while #items>limit do table.remove(items) end
+    for _,item in ipairs(items) do item.name=itemName(item.id) end
+  end
+  local troop=get(root,'troop') or {}
+  local recruit=get(root,'recruit')
+  local normal=recruit and get(recruit,'normal')
+  local slotCount,slotLocked,slotIdle,slotBusy,slotReady=0,0,0,0,0
+  dictPairs(normal and get(normal,'slots'),16,function(_,slot)
+    slotCount=slotCount+1
+    local state=enumNumber(get(slot,'state'))
+    if state==0 then slotLocked=slotLocked+1
+    elseif state==1 then slotIdle=slotIdle+1
+    elseif state==2 then slotBusy=slotBusy+1
+    elseif state==3 then slotReady=slotReady+1 end
+  end)
+  local building=get(root,'building')
+  local rooms,assigned=0,0
+  dictPairs(building and get(building,'roomSlots'),256,function(_,room)
+    rooms=rooms+1
+    local count=tonumber(get(get(room,'charInstIds'),'Length')) or 0
+    if count>0 then assigned=assigned+count end
+  end)
+  local sixStars=0
+  local charactersOk,characters=pcall(function() return CS.Torappu.CharacterDB.instance.data end)
+  if charactersOk and characters then
+    local rarity={}
+    dictPairs(characters,4096,function(id,value) rarity[tostring(id)]=tonumber(get(value,'rarity')) end)
+    dictPairs(get(troop,'chars'),1024,function(id)
+      if rarity[tostring(id)]==5 then sixStars=sixStars+1 end
+    end)
+  end
+  local skins=0
+  local skin=get(root,'skin')
+  dictPairs(skin and get(skin,'characterSkins'),1024,function() skins=skins+1 end)
+  local stages,passed,completed=0,0,0
+  local dungeon=get(root,'dungeon')
+  dictPairs(dungeon and get(dungeon,'stages'),4096,function(_,stage)
+    local state=enumNumber(get(stage,'state'))
+    stages=stages+1
+    if state and state>=2 then passed=passed+1 end
+    if state==3 then completed=completed+1 end
+  end)
+  local checkIn=get(root,'checkIn') or {}
+  return {
+    available=true,
+    status={nickName=get(status,'nickName'),serverName=get(status,'serverName'),
+      level=tonumber(get(status,'level')),exp=tonumber(get(status,'exp')),
+      ap=tonumber(get(status,'ap')),maxAp=tonumber(get(status,'maxAp')),
+      gold=tonumber(get(status,'gold')),diamondShard=tonumber(get(status,'diamondShard')),
+      recruitLicense=tonumber(get(status,'recruitLicense')),socialPoint=tonumber(get(status,'socialPoint'))},
+    inventory={unique=unique,total=total,top=array(items)},
+    troop={characters=tonumber(get(troop,'curCharInstCount')),squads=tonumber(get(troop,'curSquadCount')),
+      capacity=tonumber(get(troop,'troopCapacity')),sixStars=sixStars},
+    recruit={slots=slotCount,locked=slotLocked,idle=slotIdle,busy=slotBusy,ready=slotReady},
+    building={rooms=rooms,assigned=assigned},
+    skins={count=skins},
+    dungeon={stages=stages,passed=passed,completed=completed},
+    checkIn={canCheckIn=get(checkIn,'canCheckIn')==true,rewardIndex=tonumber(get(checkIn,'checkInRewardIndex'))},
+  }
+end
+handlers.game_state=function(p)  fields(p,{})
   local result={battle=handlers.battle_state({}),overlay=handlers.overlay_state({}),pluginsReady=DTNEXT_MANAGER~=nil}
   local ok,scene=pcall(function() return CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene() end)
   if ok and scene then result.scene={name=get(scene,'name'),buildIndex=get(scene,'buildIndex'),isLoaded=get(scene,'isLoaded')} end
