@@ -147,6 +147,7 @@ pub(super) fn specs() -> Vec<Tool> {
     ));
     let auto: Vec<(&str,&str,Vec<(&str,Value)>,Vec<&str>,bool,bool,bool)> = vec![
         ("player_state","Read the local player's status, inventory summary, roster, recruitment slots and check-in availability. Read-only.",vec![("limit",integer(0,24))],vec![],true,false,true),
+        ("alert_state","Read actionable account alerts: sanity full, check-in available, and recruitment slot counts. Read-only.",vec![],vec![],true,false,true),
         ("game_state","Read structured scene, battle, manager and UI state without screenshots.",vec![],vec![],true,false,true),
         ("plugin_list","Read all managed plugins, configurations, settings and errors.",vec![],vec![],true,false,true),
         ("plugin_set_enabled","Enable or disable an existing plugin through its native manager lifecycle.",vec![("id",string(128)),("enabled",boolean())],vec!["id","enabled"],false,false,true),

@@ -537,6 +537,7 @@ function M:RefreshHome()
   local game=automation('game_state',{})
   local recruit=automation('recruit_state',{summary=true})
   local story=automation('story_state',{})
+  local alert=automation('alert_state',{})
   if story then M.storyQuick=story.running==true and story.mode=='QUICK_PLAY' end
   local snapshot=manager() and manager():Snapshot()
   local battle=(game and game.battle) or {}
@@ -568,15 +569,26 @@ function M:RefreshHome()
     '公招  '..(recruit and recruit.available and ('界面打开 · 已选 '..#(recruit.selectedTagIds or {})..' / 时长 '..tostring(recruit.durationSeconds or '—')..' 秒') or '未打开'),
     '服务  '..compact(serviceText,30),
   }
+  local alertText='提醒  数据未就绪'
+  local actionable=false
+  if alert and alert.available then
+    local parts={}; local rec=alert.recruit or {}
+    if alert.canCheckIn then parts[#parts+1]='可签到'; actionable=true end
+    if alert.apFull then parts[#parts+1]='理智已满'; actionable=true end
+    if (rec.ready or 0)>0 then parts[#parts+1]='公招可收取 '..tostring(rec.ready); actionable=true end
+    if (rec.busy or 0)>0 then parts[#parts+1]='公招进行中 '..tostring(rec.busy) end
+    alertText='提醒  '..(#parts>0 and table.concat(parts,' · ') or '无')
+  elseif alert then alertText='提醒  '..tostring(alert.reason or '不可用') end
   local right={
     '插件  '..string.format('%d 启用 · %d 异常',enabled,errors),
     '剧情  '..(M.storyQuick and '快速播放已开启' or '正常播放'),
     '公招  待确认  '..(M.pendingRecruit and '是' or '否'),
+    alertText,
     '提示  '..compact(recruit and recruit.reason or '打开邮箱/公招界面后可直接速办',60),
   }
   text(M.homeLeft,table.concat(left,string.char(10)))
   text(M.homeRight,table.concat(right,string.char(10)))
-  local rightColor=errors>0 and 'red' or 'text'
+  local rightColor=errors>0 and 'red' or (actionable and 'yellow' or 'text')
   if M.homeRightColor~=rightColor then M.homeRight.color=tint(rightColor); M.homeRightColor=rightColor end
   text(M.homeTip,'任务/邮件/公招/剧情/签到都通过游戏原生入口执行；邮件需先打开邮箱，公招需打开招募配置，签到需打开签到界面。')
   local feedback=M.feedback
@@ -622,16 +634,22 @@ function M:RefreshAccount()
     '理智  '..fmtNumber(status.ap)..' / '..fmtNumber(status.maxAp),
     '龙门币  '..fmtNumber(status.gold),
     '合成玉  '..fmtNumber(status.diamondShard),
-    '招聘许可  '..fmtNumber(status.recruitLicense),
-    '社交点  '..fmtNumber(status.socialPoint),
+    '至纯源石  '..fmtNumber(status.diamond),
+    '招聘许可  '..fmtNumber(status.recruitLicense)..'  ·  加急 '..fmtNumber(status.instantFinishTicket),
+    '寻访凭证  '..fmtNumber(status.gachaTicket)..'  ·  十连 '..fmtNumber(status.tenGachaTicket),
+    '采购凭证  高 '..fmtNumber(status.hggShard)..' · 普通 '..fmtNumber(status.lggShard)..
+      ' · 中坚 '..fmtNumber(status.classicShard),
+    '社交点  '..fmtNumber(status.socialPoint)..'  ·  演习券 '..fmtNumber(status.practiceTicket),
     '签到  '..(checkIn.canCheckIn==true and '今日可签到' or (checkIn.canCheckIn==false and '今日已签到' or '状态未知')),
   }
   local right={
     '仓库  '..tostring(inventory.unique or 0)..' 种  /  '..fmtNumber(inventory.total)..' 件',
     '干员  '..tostring(troop.characters or 0)..' / '..tostring(troop.capacity or 0)..
       '  ·  六星 '..tostring(troop.sixStars or 0),
-    '编队  '..tostring(troop.squads or 0)..'  ·  皮肤 '..tostring(skins.count or 0)..
-      '  ·  基建 '..tostring(building.rooms or 0)..' 房间 / '..tostring(building.assigned or 0)..' 人',
+    '编队  '..tostring(troop.squads or 0)..'  ·  皮肤 '..tostring(skins.count or 0),
+    '基建  '..tostring(building.rooms or 0)..' 房间  ·  驻员 '..tostring(building.assigned or 0)..' 人',
+    '制造 '..tostring(building.manufacture or 0)..'  ·  贸易 '..tostring(building.trading or 0)..
+      '  ·  发电 '..tostring(building.power or 0)..'  ·  宿舍 '..tostring(building.dorm or 0),
     '关卡  '..tostring(dungeon.passed or 0)..' 通关 / '..tostring(dungeon.stages or 0)..
       ' 记录  ·  三星 '..tostring(dungeon.completed or 0),
     '公招  '..tostring(recruit.slots or 0)..' 槽  ·  进行中 '..tostring(recruit.busy or 0)..
