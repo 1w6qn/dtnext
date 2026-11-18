@@ -420,6 +420,12 @@ pub enum Handler {
     RemoveAllReceivedMail,
     /// `mail-collection-get-list`
     MailCollectionGetList,
+    /// `mainline-clue-rewards`
+    MainlineClueRewards,
+    /// `mainline-clue-read`
+    MainlineClueRead,
+    /// `mainline-clue-unlock`
+    MainlineClueUnlock,
     /// `medal-reward-medal`
     MedalRewardMedal,
     /// `medal-set-custom-data`
@@ -714,6 +720,8 @@ pub enum Handler {
     TrainingGroundBattleFinish,
     /// `training-ground-battle-start`
     TrainingGroundBattleStart,
+    /// `troop-pin-special-operator`
+    TroopPinSpecialOperator,
     /// `user-auth`
     UserAuth,
     /// `user-authenticate-identity`
@@ -788,7 +796,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 366;
+pub const ENDPOINT_COUNT: usize = 370;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -985,6 +993,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/mail/receiveMail", path: "/mail/receiveMail", method: Method::Post, request: Some("ReceiveMailRequest"), response: "ReceiveMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/removeAllReceivedMail", path: "/mail/removeAllReceivedMail", method: Method::Post, request: Some("RemoveAllRecievedMailRequest"), response: "RemoveAllRecievedMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RemoveAllReceivedMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mailCollection/getList", path: "/mailCollection/getList", method: Method::Post, request: Some("MailCollectionGetListRequest"), response: "MailCollectionGetListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MailCollectionGetList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mainlineClue/getRewards", path: "/mainlineClue/getRewards", method: Method::Post, request: Some("Anniv7thGetRewardsRequest"), response: "Anniv7thGetRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineClueRewards), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mainlineClue/readClue", path: "/mainlineClue/readClue", method: Method::Post, request: Some("Anniv7thReadClueRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineClueRead), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mainlineClue/unlockClue", path: "/mainlineClue/unlockClue", method: Method::Post, request: Some("Anniv7thUnlockClueRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineClueUnlock), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/medal/rewardMedal", path: "/medal/rewardMedal", method: Method::Post, request: Some("GetRewardMedalRequest"), response: "GetRewardMedalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MedalRewardMedal), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/medal/setCustomData", path: "/medal/setCustomData", method: Method::Post, request: Some("MedalSetCustomDataRequest"), response: "MedalSetCustomDataResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MedalSetCustomData), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mission/autoConfirmMissions", path: "/mission/autoConfirmMissions", method: Method::Post, request: Some("AutoConfirmMissionsRequest"), response: "AutoConfirmMissionsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AutoConfirmMissions), auth: true, client_surface: true, client_types: true },
@@ -1132,6 +1143,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/tower/sweepGame", path: "/tower/sweepGame", method: Method::Post, request: Some("ClimbTowerSweepRequest"), response: "ClimbTowerSweepResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerSweepGame), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/trainingGround/battleFinish", path: "/trainingGround/battleFinish", method: Method::Post, request: Some("TrainingCampBattleFinishRequest"), response: "TrainingCampBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TrainingGroundBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/trainingGround/battleStart", path: "/trainingGround/battleStart", method: Method::Post, request: Some("TrainingCampStartBattleRequest"), response: "TrainingCampStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TrainingGroundBattleStart), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/troop/pinSpecialOperator", path: "/troop/pinSpecialOperator", method: Method::Post, request: Some("ChangePinnedSpecialOperatorRequest"), response: "ChangePinnedSpecialOperatorResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TroopPinSpecialOperator), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/user/auth", path: "/user/auth", method: Method::Post, request: Some("UserAuthRequest"), response: "UserAuthResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuth), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/authenticateUserIdentity", path: "/user/authenticateUserIdentity", method: Method::Post, request: Some("UserAuthenticateIdentityRequest"), response: "UserAuthenticateIdentityResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UserAuthenticateIdentity), auth: false, client_surface: true, client_types: false },
     Endpoint { service: "/user/bindNickName", path: "/user/bindNickName", method: Method::Post, request: Some("BindNickNameRequest"), response: "BindNickNameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BindNickName), auth: true, client_surface: true, client_types: true },
@@ -1209,7 +1221,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 354;
+    pub const CODE_COUNT: usize = 358;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1385,6 +1397,9 @@ pub mod surface {
         ServiceCode { code: "RECEIVE_MAIL", path: "/mail/receiveMail", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REMOVE_ALL_RECEIVED_MAIL", path: "/mail/removeAllReceivedMail", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "MAIL_ARCHIVE_GET_LIST", path: "/mailCollection/getList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "GET_REWARDS", path: "/mainlineClue/getRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "READ_CLUE", path: "/mainlineClue/readClue", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "UNLOCK_CLUE", path: "/mainlineClue/unlockClue", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MEDAL_REWARD_REQUEST", path: "/medal/rewardMedal", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MEDAL_SET_CUSTOM_DATA", path: "/medal/setCustomData", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "MISSION_AUTOCONFIRMMISSIONS", path: "/mission/autoConfirmMissions", kind: MatchKind::Segment, refs: 0, implemented: true },
@@ -1541,6 +1556,7 @@ pub mod surface {
         ServiceCode { code: "CLIMB_TOWER_SWEEP", path: "/tower/sweepGame", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_TRAINING_CAMP", path: "/trainingGround/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "BATTLE_START_TRAINING_CAMP", path: "/trainingGround/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "CHANGE_PINNED_SPECIAL_OPERATOR", path: "/troop/pinSpecialOperator", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_AUTH", path: "/user/auth", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "SDK_USER_IDENTITY_AUTH", path: "/user/authenticateUserIdentity", kind: MatchKind::Loose, refs: 1, implemented: true },
         ServiceCode { code: "BIND_NICKNAME", path: "/user/bindNickName", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -5455,6 +5471,57 @@ pub mod request {
         }
     }
 
+    /// /mainlineClue/getRewards 的请求体（Anniv7thGetRewardsRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Anniv7thGetRewardsRequest {
+        pub ids: Vec<String>,
+    }
+
+    impl Anniv7thGetRewardsRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                ids: body.required_string_list(&["ids"])?,
+            })
+        }
+    }
+
+    /// /mainlineClue/readClue 的请求体（Anniv7thReadClueRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Anniv7thReadClueRequest {
+        pub id: String,
+    }
+
+    impl Anniv7thReadClueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
+            })
+        }
+    }
+
+    /// /mainlineClue/unlockClue 的请求体（Anniv7thUnlockClueRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Anniv7thUnlockClueRequest {
+        pub id: String,
+    }
+
+    impl Anniv7thUnlockClueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
+            })
+        }
+    }
+
     /// /medal/rewardMedal 的请求体（GetRewardMedalRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetRewardMedalRequest {
@@ -7945,6 +8012,23 @@ pub mod request {
         }
     }
 
+    /// /troop/pinSpecialOperator 的请求体（ChangePinnedSpecialOperatorRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChangePinnedSpecialOperatorRequest {
+        pub inst_id: Option<String>,
+    }
+
+    impl ChangePinnedSpecialOperatorRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                inst_id: body.string_or_number(&["instId"])?,
+            })
+        }
+    }
+
     /// /user/auth 的请求体（UserAuthRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserAuthRequest {
@@ -10070,6 +10154,28 @@ pub mod response {
         ])
     }
 
+    /// /mainlineClue/getRewards 的响应体（成功状态 200）。
+    pub fn mainline_clue_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mainlineClue/readClue 的响应体（成功状态 200）。
+    pub fn mainline_clue_read_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mainlineClue/unlockClue 的响应体（成功状态 200）。
+    pub fn mainline_clue_unlock_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /medal/rewardMedal 的响应体（成功状态 200）。
     pub fn medal_reward_medal_body(items: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11084,6 +11190,13 @@ pub mod response {
         ])
     }
 
+    /// /troop/pinSpecialOperator 的响应体（成功状态 200）。
+    pub fn troop_pin_special_operator_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /user/bindNickName 的响应体（成功状态 200）。
     pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11187,5 +11300,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 315;
+    pub const RESPONSE_COUNT: usize = 319;
 }

@@ -17775,6 +17775,158 @@
           }
         ]
       }
+    },
+    {
+      "service": "mainlineClue/unlockClue",
+      "path": "/mainlineClue/unlockClue",
+      "method": "POST",
+      "request": "Anniv7thUnlockClueRequest",
+      "response": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "mainline-clue-unlock",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mainlineClue/readClue",
+      "path": "/mainlineClue/readClue",
+      "method": "POST",
+      "request": "Anniv7thReadClueRequest",
+      "response": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "id",
+            "wire": [
+              "id"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "mainline-clue-read",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "mainlineClue/getRewards",
+      "path": "/mainlineClue/getRewards",
+      "method": "POST",
+      "request": "Anniv7thGetRewardsRequest",
+      "response": "Anniv7thGetRewardsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "ids",
+            "wire": [
+              "ids"
+            ],
+            "ty": "string-list",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "mainline-clue-rewards",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "troop/pinSpecialOperator",
+      "path": "/troop/pinSpecialOperator",
+      "method": "POST",
+      "request": "ChangePinnedSpecialOperatorRequest",
+      "response": "ChangePinnedSpecialOperatorResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string-or-number",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "troop-pin-special-operator",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     }
   ]
 }
