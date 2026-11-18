@@ -1,0 +1,48 @@
+# 日常原生命令（任务奖励与邮件）
+
+日期：2026-11-18。对应客户端反编译快照 2.7.71。两项都只调用原生入口，不截图、不识别像素、
+不模拟坐标点击。
+
+## `mission_claim`
+
+MCP 工具／automation 命令：`mission_claim`
+参数：`kind` = `daily`｜`weekly`｜`main`
+
+调用链：
+
+```text
+CS.Torappu.UI.Mission.MissionState.SendAutoConfirmMissionsRequest(
+    CS.Torappu.MissionType.DAILY | WEEKLY | MAIN)
+```
+
+`DailyMissionConfirmAllTask.ApplyAllReward()` 与 `MainMissionConfirmAllTask.ApplyAllReward()`
+最终也走这个静态方法。因此命令不要求任务界面打开，也不依赖某个按钮是否可见；
+它只提交原生请求，奖励到账以服务端响应和客户端刷新为准。
+
+返回：`{accepted=true, kind, note}`。原生方法缺失时明确报错；不自动重试，也不在失败后
+改写本地任务状态。
+
+## `mail_action`
+
+MCP 工具／automation 命令：`mail_action`
+参数：`action` = `receive_all`｜`remove_all`
+
+前置条件：邮件界面（`Torappu.UI.Home.HomeMailState`）已打开且处于活动状态。
+命令查找活动中的状态对象，调用：
+
+- `receive_all` → `EventOnReceiveAllClick()`：领取全部可领取邮件；
+- `remove_all` → `EventOnRemoveAllClick()`：删除全部已领取邮件。
+
+两个原生方法内部有 `FastActionDetector.IsFastAction()` 快速点击保护；如果刚刚打开界面就调用，
+客户端可能忽略本次操作。命令返回 `accepted=true` 只表示已调用入口，不保证请求已发出；
+请在游戏内或再次读取邮件状态核实。
+
+返回：`{accepted=true, action, note}`。邮件界面未打开、状态对象不活动或原生入口缺失时明确失败。
+
+## 边界
+
+- 不打开邮件/任务界面，不跨界面导航，不滚动列表，不选择单封邮件。
+- 不实现信用商店、访问好友、基建换班；这些仍需要各自的导航和状态模型。
+- 不自动轮询领取；每次命令只提交一次。
+- 本轮未启动真实客户端，以上调用链来自 2.7.71 反编译；首次使用应在测试账号上确认
+  奖励/邮件变化，并观察服务端对应的正常请求。

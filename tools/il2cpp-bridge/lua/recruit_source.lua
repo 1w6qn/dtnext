@@ -241,17 +241,25 @@ function D:context()
     if not B.alive(template) then template=get(cost,'_specialTagText') end
     if not B.alive(template) then template=component(cost,CS.UnityEngine.UI.Text) end
     local tags,selected={},{}
-    each(get(group,'tags'),6,function(tag)
+    local views={}
+    each(get(group,'tags'),6,function(tag,position)
       if get(tag,'isActive')==true then
         local id=integer(get(tag,'tagId'),1,2147483647,'当前公招标签')
+        local index=get(tag,'index',position)
+        if type(index)~='number' or index~=math.floor(index) or index<0 or index>63 then
+          return nil,'当前公招标签索引不可核实'
+        end
         tags[#tags+1]=id
-        if get(tag,'isSelected')==true then selected[#selected+1]=id end
+        local isSelected=get(tag,'isSelected')==true
+        if isSelected then selected[#selected+1]=id end
+        views[#views+1]={tagId=id,index=index,selected=isSelected}
       end
     end)
     if #tags<1 or #tags>5 or #selected>3 then return nil,'当前公招标签数量不可核实' end
     local output={owner=owner,root=root,anchor=anchor,font=get(template,'font'),template=template,
       tagIds=tags,selectedTagIds=selected,durationSeconds=millis/1000,
-      slotId=get(bean,'editingSlotIndex'),costView=cost,licenseCard=get(cost,'m_itemRecruitLicense')}
+      slotId=get(bean,'editingSlotIndex'),costView=cost,licenseCard=get(cost,'m_itemRecruitLicense'),
+      bean=bean,tagGroup=group,timeModel=time,tagViews=views}
     local special=get(group,'specialTag')
     if special and get(special,'isActive',false) then output.unsupportedReason='特殊招募池暂不支持普通公招计算' end
     return output

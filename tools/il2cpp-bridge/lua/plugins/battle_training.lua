@@ -20,7 +20,7 @@ function M:disable()
   if not ok then self.error='训练修改尚未完全还原：'..tostring(err); error(self.error,0) end
   self.error=nil; self.syncError=nil
 end
-function M:wantsFrame() return self.options.noSp or self.options.infiniteAmmo end
+function M:wantsFrame() return self.options.noSp or self.options.infiniteAmmo or self.options.autoSkill end
 function M:update()
   if not self.enabled then return end
   local errors={}; local formation=T.adapters.formation

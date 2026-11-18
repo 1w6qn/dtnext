@@ -247,6 +247,210 @@ handlers.recruit_calculate=function(p)
   if not pool then fail(poolError or 'recruitment pool is not ready') end
   return safeCall('recruitment calculation',calculator.calculate,pool,context)
 end
+local function recruitTagSet(ids)
+  local set={}
+  for _,id in ipairs(ids or {}) do set[tostring(id)]=true end
+  return set
+end
+local function recruitSelected(context)
+  local ids={}
+  for _,view in ipairs(context.tagViews or {}) do
+    if view.selected then ids[#ids+1]=view.tagId end
+  end
+  table.sort(ids)
+  return ids
+end
+local function recruitRefresh()
+  local context,reason=recruitContext()
+  if not context then fail(reason or 'recruitment screen is closed or unreadable') end
+  return context
+end
+local function recruitToggle(context,view)
+  local owner,bean=context.owner,context.bean
+  if owner and type(get(owner,'EventOnTagClick'))=='function' then
+    return safeCall('toggle recruitment tag',owner.EventOnTagClick,owner,view.index)
+  end
+  if bean and type(get(bean,'TryToggleTag'))=='function' then
+    return safeCall('toggle recruitment tag',bean.TryToggleTag,bean,view.index)
+  end
+  fail('the client has no native recruitment tag toggle entry')
+end
+local function recruitRequest(context)
+  local bean=context.bean
+  if not bean or type(get(bean,'ParseNormalGachaRequest'))~='function' then return nil end
+  local ok,request=pcall(function() return bean:ParseNormalGachaRequest() end)
+  if not ok or not request then return nil end
+  local tags={}
+  local list=get(request,'tagList')
+  local count=tonumber(get(list,'Length',get(list,'Count',0))) or 0
+  for index=0,math.min(count,8)-1 do
+    local value=tonumber(get(list,index))
+    if value~=nil then tags[#tags+1]=value end
+  end
+  return {slotId=get(request,'slotId'),durationSeconds=(tonumber(get(request,'duration')) or 0)/1000,
+    tagIds=array(tags),specialTagId=get(request,'specialTagId')}
+end
+handlers.recruit_auto=function(p)
+  fields(p,{dryRun=true,durationSeconds=true,minRarity=true})
+  local dryRun=bool(p.dryRun,'dryRun',true)
+  local duration=integer(p.durationSeconds,3600,32400,'durationSeconds',32400)
+  local minRarity=integer(p.minRarity,3,6,'minRarity',4)
+  local context=recruitRefresh()
+  if context.unsupportedReason then fail(context.unsupportedReason) end
+  local source=DTNEXT_RECRUIT_SOURCE; local calculator=DTNEXT_RECRUIT_CALCULATOR
+  if not source or type(source.load)~='function' or not calculator or type(calculator.calculate)~='function' then
+    fail('recruitment data or calculator is not available')
+  end
+  local pool,poolError=safeCall('recruitment data',source.load,source)
+  if not pool then fail(poolError or 'recruitment pool is not ready') end
+  local calculation=safeCall('recruitment calculation',calculator.calculate,pool,
+    {tagIds=context.tagIds,selectedTagIds=context.selectedTagIds,durationSeconds=duration})
+  if type(calculation)~='table' or calculation.available~=true then
+    fail(calculation and calculation.reason or 'recruitment calculation is unavailable')
+  end
+  local special={}
+  for id in pairs(pool.specialRules or {}) do special[tostring(id)]=true end
+  local plan=nil
+  for _,row in ipairs(calculation.rows or {}) do
+    local blocked=false
+    for _,id in ipairs(row.tagIds or {}) do
+      if special[tostring(id)] then blocked=true; break end
+    end
+    if not blocked and (row.minRarity or 0)>=minRarity then plan=row; break end
+  end
+  local targetIds,targetNames={},{}
+  if plan then
+    for _,id in ipairs(plan.tagIds) do targetIds[#targetIds+1]=tonumber(id) or id end
+    for _,name in ipairs(plan.tagNames or {}) do targetNames[#targetNames+1]=name end
+  end
+  local offeredSpecial={}
+  for _,id in ipairs(context.tagIds) do if special[tostring(id)] then offeredSpecial[#offeredSpecial+1]=id end end
+  local sample={}
+  if plan then
+    for index=1,math.min(#plan.candidates,8) do sample[#sample+1]=plan.candidates[index] end
+  end
+  local output={dryRun=dryRun,slotId=context.slotId,currentDurationSeconds=context.durationSeconds,
+    durationSeconds=duration,offeredTagIds=array(context.tagIds),selectedTagIds=array(recruitSelected(context)),
+    targetTagIds=array(targetIds),targetTagNames=array(targetNames),
+    minRarity=plan and plan.minRarity,maxRarity=plan and plan.maxRarity,
+    candidateCount=plan and plan.count,candidateSample=array(sample),
+    offeredSpecialTagIds=array(offeredSpecial),
+    condition=calculation.condition,poolCount=calculation.poolCount}
+  if dryRun then return output end
+  if not context.owner or not context.bean then fail('recruitment screen model is not ready') end
+  if duration~=context.durationSeconds then
+    local bean=context.bean
+    if type(get(bean,'ModifyTime'))~='function' then fail('the client has no native recruitment duration entry') end
+    safeCall('adjust recruitment duration',bean.ModifyTime,bean,(duration-context.durationSeconds)*1000)
+    context=recruitRefresh()
+    if context.durationSeconds~=duration then
+      fail('recruitment duration was not accepted: current '..tostring(context.durationSeconds)..' seconds')
+    end
+  end
+  local target=recruitTagSet(targetIds)
+  for _,view in ipairs(context.tagViews or {}) do
+    if view.selected and not target[tostring(view.tagId)] then recruitToggle(context,view) end
+  end
+  context=recruitRefresh()
+  for _,view in ipairs(context.tagViews or {}) do
+    if not view.selected and target[tostring(view.tagId)] then recruitToggle(context,view) end
+  end
+  context=recruitRefresh()
+  local actual=recruitSelected(context); local actualSet=recruitTagSet(actual)
+  if #actual~=#targetIds then fail('recruitment tag count did not match; nothing was submitted') end
+  for _,id in ipairs(targetIds) do
+    if not actualSet[tostring(id)] then fail('recruitment tag selection did not apply; nothing was submitted') end
+  end
+  local bean=context.bean
+  if type(get(bean,'CheckResourceToBuild'))=='function' then
+    local ok,reason=pcall(function() return bean:CheckResourceToBuild() end)
+    if not ok then fail('cannot verify recruitment resources: '..tostring(reason)) end
+    if type(reason)=='string' and reason~='' then fail('recruitment resources are insufficient: '..reason) end
+  end
+  output.request=recruitRequest(context)
+  local confirm=get(context.owner,'EventOnConfirmClick')
+  if type(confirm)~='function' then fail('the client has no native recruitment start entry') end
+  safeCall('start recruitment',context.owner.EventOnConfirmClick,context.owner)
+  output.started=true
+  output.confirmed=get(bean,'isConfirmed')==true
+  output.note='The native start entry was invoked; verify the slot with recruit_state.'
+  return output
+end
+local storyPrevious,storyOwner=nil,nil
+local function storyController()
+  local ok,value=pcall(function() return CS.Torappu.AVG.AVGController.instanceOrNull end)
+  if ok and alive(value) then return value end
+  ok,value=pcall(function() return CS.Torappu.AVG.AVGController.instance end)
+  if ok and alive(value) then return value end
+  local list=CS.UnityEngine.Object.FindObjectsOfType(typeof(CS.Torappu.AVG.AVGController))
+  local count=tonumber(get(list,'Length')) or 0
+  for index=0,math.min(count,8)-1 do
+    local item=get(list,index)
+    if alive(item) then return item end
+  end
+end
+handlers.story_skip=function(p)
+  fields(p,{enabled=true})
+  if p.enabled==nil then fail('enabled is required') end
+  local enabled=bool(p.enabled,'enabled')
+  local controller=storyController()
+  if not controller then
+    if not enabled then return {enabled=false,changed=false} end
+    fail('no active story controller')
+  end
+  if get(controller,'isRunning')~=true then fail('story playback is not running') end
+  local enum=CS.Torappu.AVG.AVGStoryCache.AVGAutoMode
+  local function modeName(value)
+    if value==enum.QUICK_PLAY then return 'QUICK_PLAY' end
+    if value==enum.BUTTON_AUTO then return 'BUTTON_AUTO' end
+    return 'DEFAULT'
+  end
+  if storyOwner~=controller then storyPrevious=nil; storyOwner=controller end
+  if enabled then
+    if controller.autoPlayMode==enum.QUICK_PLAY then
+      return {enabled=true,changed=false,mode='QUICK_PLAY'}
+    end
+    storyPrevious=controller.autoPlayMode
+    controller.autoPlayMode=enum.QUICK_PLAY
+    if controller.autoPlayMode~=enum.QUICK_PLAY then error('native story mode did not accept QUICK_PLAY',0) end
+    return {enabled=true,changed=true,mode='QUICK_PLAY'}
+  end
+  controller.autoPlayMode=storyPrevious or enum.DEFAULT
+  storyPrevious=nil
+  return {enabled=false,changed=true,mode=modeName(controller.autoPlayMode)}
+end
+local function activeState(kind)
+  local list=CS.UnityEngine.Object.FindObjectsOfType(typeof(kind))
+  local count=tonumber(get(list,'Length')) or 0
+  for index=0,math.min(count,16)-1 do
+    local item=get(list,index)
+    if alive(item) and get(get(item,'gameObject'),'activeInHierarchy',false)==true then return item end
+  end
+end
+handlers.mission_claim=function(p)
+  fields(p,{kind=true})
+  local kinds={daily='DAILY',weekly='WEEKLY',main='MAIN'}
+  if not kinds[p.kind] then fail('kind must be daily, weekly or main') end
+  local enum=CS.Torappu.MissionType
+  local kind=enum[kinds[p.kind]]
+  if kind==nil then fail('the client has no MissionType enum') end
+  if type(CS.Torappu.UI.Mission.MissionState.SendAutoConfirmMissionsRequest)~='function' then
+    fail('the client has no native auto-confirm mission request')
+  end
+  safeCall('claim mission rewards',CS.Torappu.UI.Mission.MissionState.SendAutoConfirmMissionsRequest,kind)
+  return {accepted=true,kind=p.kind,note='The native auto-confirm request was submitted; verify rewards in-game.'}
+end
+handlers.mail_action=function(p)
+  fields(p,{action=true})
+  local actions={receive_all='EventOnReceiveAllClick',remove_all='EventOnRemoveAllClick'}
+  local method=actions[p.action]
+  if not method then fail('action must be receive_all or remove_all') end
+  local state=activeState(CS.Torappu.UI.Home.HomeMailState)
+  if not state then fail('the mail screen is not open') end
+  if type(get(state,method))~='function' then fail('the client has no native mail action entry') end
+  safeCall('mail action',get(state,method),state)
+  return {accepted=true,action=p.action,note='The native mail action was invoked; verify the mailbox in-game.'}
+end
 handlers.game_state=function(p)
   fields(p,{})
   local result={battle=handlers.battle_state({}),overlay=handlers.overlay_state({}),pluginsReady=DTNEXT_MANAGER~=nil}
