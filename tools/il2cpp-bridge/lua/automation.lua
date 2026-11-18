@@ -163,7 +163,7 @@ handlers.overlay_set=function(p)
   if not overlay or type(overlay.SetVisible)~='function' then fail('overlay is not available') end
   if p.page~=nil then
     stringValue(p.page,'page',128)
-    local allowed=p.page=='hotkeys' or p.page=='ui' or p.page=='logs'
+    local allowed=p.page=='hotkeys' or p.page=='ui' or p.page=='logs' or p.page=='home'
     for _,entry in ipairs(manager().catalog or {}) do if entry.id==p.page then allowed=true end end
     if not allowed then fail('unknown overlay page') end
     safeCall('select overlay page',overlay.Select,overlay,p.page)
@@ -221,12 +221,15 @@ local function recruitContext()
   return safeCall('recruitment context',source.context,source)
 end
 handlers.recruit_state=function(p)
-  fields(p,{})
+  fields(p,{summary=true})
+  local summary=bool(p.summary,'summary',false)
   local context,reason=recruitContext(); local item=(DTNEXT_PLUGINS or {})['recruit-helper']
-  return {available=context~=nil,reason=reason,enabled=item and item.enabled==true or false,
+  local output={available=context~=nil,reason=reason,enabled=item and item.enabled==true or false,
     tagIds=context and array(context.tagIds),selectedTagIds=context and array(context.selectedTagIds),
     durationSeconds=context and context.durationSeconds,slotId=context and context.slotId,
-    unsupportedReason=context and context.unsupportedReason,result=item and item.result,error=item and item.error}
+    unsupportedReason=context and context.unsupportedReason,error=item and item.error}
+  if not summary then output.result=item and item.result end
+  return output
 end
 handlers.recruit_calculate=function(p)
   fields(p,{tagIds=true,selectedTagIds=true,durationSeconds=true})
@@ -389,6 +392,18 @@ local function storyController()
     if alive(item) then return item end
   end
 end
+local function storyModeName(value)
+  local enum=CS.Torappu.AVG.AVGStoryCache.AVGAutoMode
+  if value==enum.QUICK_PLAY then return 'QUICK_PLAY' end
+  if value==enum.BUTTON_AUTO then return 'BUTTON_AUTO' end
+  return 'DEFAULT'
+end
+handlers.story_state=function(p)
+  fields(p,{})
+  local controller=storyController()
+  if not controller then return {available=false,running=false,mode='NONE'} end
+  return {available=true,running=get(controller,'isRunning')==true,mode=storyModeName(controller.autoPlayMode)}
+end
 handlers.story_skip=function(p)
   fields(p,{enabled=true})
   if p.enabled==nil then fail('enabled is required') end
@@ -400,11 +415,6 @@ handlers.story_skip=function(p)
   end
   if get(controller,'isRunning')~=true then fail('story playback is not running') end
   local enum=CS.Torappu.AVG.AVGStoryCache.AVGAutoMode
-  local function modeName(value)
-    if value==enum.QUICK_PLAY then return 'QUICK_PLAY' end
-    if value==enum.BUTTON_AUTO then return 'BUTTON_AUTO' end
-    return 'DEFAULT'
-  end
   if storyOwner~=controller then storyPrevious=nil; storyOwner=controller end
   if enabled then
     if controller.autoPlayMode==enum.QUICK_PLAY then
@@ -417,7 +427,7 @@ handlers.story_skip=function(p)
   end
   controller.autoPlayMode=storyPrevious or enum.DEFAULT
   storyPrevious=nil
-  return {enabled=false,changed=true,mode=modeName(controller.autoPlayMode)}
+  return {enabled=false,changed=true,mode=storyModeName(controller.autoPlayMode)}
 end
 local function activeState(kind)
   local list=CS.UnityEngine.Object.FindObjectsOfType(typeof(kind))

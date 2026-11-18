@@ -31,7 +31,7 @@ pub fn defaults() -> Value {
         "network-monitor":{"enabled":false,"captureBodies":false,"captureTcp":true,"captureHgsdk":true,
             "captureTcpPayloads":false,"capacity":200,"bodyLimitKb":16},
         "recruit-helper":{"enabled":true,"fontSize":18,"maxRows":3,"showCandidates":true}
-    },"ui":{"refreshIntervalMs":250,"scalePercent":100,"opacityPercent":100,"logLimit":100},
+    },"ui":{"refreshIntervalMs":250,"scalePercent":100,"opacityPercent":100,"logLimit":100,"openHome":true},
       "hotkeys":super::hotkeys::defaults()})
 }
 fn valid(id: &str, key: &str, value: &Value) -> bool {
@@ -110,6 +110,7 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
         ("ui", "scalePercent") => number(80, 140, 10),
         ("ui", "opacityPercent") => number(20, 100, 5),
         ("ui", "logLimit") => number(20, 200, 20),
+        ("ui", "openHome") => value.is_boolean(),
         _ => false,
     }
 }

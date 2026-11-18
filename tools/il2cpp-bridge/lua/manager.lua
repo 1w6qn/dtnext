@@ -37,7 +37,8 @@ M.catalog = {
     option('predict','刷新交战估算（一次）','action'),option('copy','复制快照与估算','action')}},
   {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新保持原通道。开始登录后切换服务需正常退出客户端。',settings={option('port','本机服务端口','int',{min=1024,max=65535,step=1})}},
 }
-M.uiSettings = { option('refreshIntervalMs','界面刷新间隔','int',{min=100,max=1000,step=50,unit=' ms'}),
+M.uiSettings = { option('openHome','打开面板时显示首页','bool'),
+  option('refreshIntervalMs','界面刷新间隔','int',{min=100,max=1000,step=50,unit=' ms'}),
   option('scalePercent','界面缩放','int',{min=80,max=140,step=10,unit='%'}),
   option('opacityPercent','面板不透明度','int',{min=20,max=100,step=5,unit='%'}),
   option('logLimit','保留日志数量','int',{min=20,max=200,step=20,unit=' 条'}) }
