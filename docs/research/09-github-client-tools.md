@@ -9,7 +9,7 @@
 2. **本桥已经覆盖大部分高频能力**：战斗、MAA 作业、公招计算、肉鸽/卫戍看板、随机序列、数据采集、网络抓包、UI 结构化操作都已存在。缺口集中在 `MAA/ArkLights` 的“日常自动化”和 `ASA/OpenBachelorC` 的“数值/自动技能”菜单。
 3. **OCR 功能可以用原生状态替代**：公招界面本来就暴露标签、时长、稀有度规则和 `ParseNormalGachaRequest`，不需要识别像素。本桥的 `ui_*` 也已按 Transform/组件读取文本，不依赖截图。
 4. **Frida 菜单可以用 IL2CPP 原生属性替代**：`Entity.attributes` 提供 `GetRawValue/OverwriteRawData`，`Character.TriggerAutoSkill()` 自带可触发判定。无需 `Interceptor.attach` 或外部注入器。
-5. **本轮落地五项能力**：战斗训练扩展（自动技能、干员无敌、攻击力倍率、攻速倍率）、`recruit_auto`（默认 dry-run 的自动公招）、`story_skip`（原生剧情快速播放）、`mission_claim`（日常/周常/主线奖励自动确认）与 `mail_action`（邮件全部领取/删除）。基建换班、信用商店、好友访问、肉鸽/生息演算仍缺可靠状态入口，未在本轮硬做。
+5. **本轮落地的能力**：战斗训练扩展（自动技能、干员无敌、攻击力倍率、攻速倍率）、`recruit_auto`（默认 dry-run 的自动公招）、`story_skip`（原生剧情快速播放）、`mission_claim`（日常/周常/主线奖励自动确认）、`mail_action`（邮件全部领取/删除）、`checkin_claim`（签到），以及只读的 `player_state`/`alert_state`（账户总览）、`blackstream_map`（黑流树海构造识别）和 `run_state`（局内状态记录）；F8 面板按玩家视角重排为首页速办 + 分类导航。基建换班、信用商店、好友访问、肉鸽/生息演算的执行链路仍缺可靠状态入口，未在本轮硬做。
 
 ## 二、仓库与可吸收内容
 
@@ -97,6 +97,20 @@
 已打开时通过 `privateAccess` 调用它，不反射构造请求体。这是本轮唯一依赖私有方法的入口，
 因此单独标注版本敏感和实机验收要求。
 
+### 4.6 黑流树海与局内记录
+
+- `PlayerDataModel.rlv2.current` 是 `PlayerRoguelikeV2.CurrentData`，公开暴露 `game`、
+  `player`、`map.zones`、`inventory`、`troop`、`module`；`run_state` 只读这些字段。
+- `PlayerRoguelikeNode` 提供 `pos{x,y}`、`type`、`sts`、`visibility`、`stage`、`next[]`。
+  `type` 是位标志（普通/精英/首领战斗、商店、休整、事件、许愿、终点、起点等），
+  “识别”因此是读结构字段而非识别像素。
+- 黑流树海（`rogue_6`）的 53 个官方构造模板来自 `DoctorateTs` 的内容包快照
+  （`BLACKSTREAM_CONSTRUCTIONS`），离线转换为 `lua/blackstream_data.lua` 的节点/边签名索引；
+  `blackstream_map` 用“排序占用格 + 排序无向边”精确匹配，未命中时按同节点集做边集合
+  Jaccard 近似（阈值 0.75）。
+- `run_state` 与 F8 采样只读客户端快照，不发送请求、不推进状态；历史保存在桥进程内存，
+  不与 `battle-truth` 的单场记录会话混写。
+
 ## 五、边界与未验证
 
 1. 本轮没有启动真实客户端或进入真实战斗。反编译证据来自 2.7.71；桥的既有真机证据来自 2.7.91 README 与专题文档。新增路径需要在实际客户端上做一次 dry-run、普通战斗和各子功能开关/还原验收。
@@ -111,8 +125,10 @@
 - 战斗训练账本：`tools/il2cpp-bridge/lua/plugins/trainer_combat.lua`
 - 训练调度：`tools/il2cpp-bridge/lua/plugins/battle_training.lua`
 - 公招读取：`tools/il2cpp-bridge/lua/recruit_source.lua`
-- 公招执行：`tools/il2cpp-bridge/lua/automation.lua`
+- 公招执行与日常/账户/局内命令：`tools/il2cpp-bridge/lua/automation.lua`
+- 黑流树海构造模板：`tools/il2cpp-bridge/lua/blackstream_data.lua`
+- F8 面板与局内采样：`tools/il2cpp-bridge/lua/overlay.lua`
 - 配置校验：`tools/il2cpp-bridge/src/plugin/config.rs`
 - MCP 工具：`tools/il2cpp-bridge/src/mcp/catalog.rs`
 
-相关专题：[战斗训练扩展](../../tools/il2cpp-bridge/docs/battle-training-expansion-2026-11-18.md)、[自动公招](../../tools/il2cpp-bridge/docs/recruit-auto-2026-11-18.md)、[日常原生命令](../../tools/il2cpp-bridge/docs/daily-native-actions-2026-11-18.md)、[账户总览](../../tools/il2cpp-bridge/docs/player-overview-2026-11-18.md)、[F8 面板 UX](../../tools/il2cpp-bridge/docs/overlay-ux-2026-11-18.md)。
+相关专题：[战斗训练扩展](../../tools/il2cpp-bridge/docs/battle-training-expansion-2026-11-18.md)、[自动公招](../../tools/il2cpp-bridge/docs/recruit-auto-2026-11-18.md)、[日常原生命令](../../tools/il2cpp-bridge/docs/daily-native-actions-2026-11-18.md)、[账户总览](../../tools/il2cpp-bridge/docs/player-overview-2026-11-18.md)、[黑流树海地图](../../tools/il2cpp-bridge/docs/blackstream-map-2026-11-18.md)、[局内状态记录](../../tools/il2cpp-bridge/docs/run-state-2026-11-18.md)、[F8 面板 UX](../../tools/il2cpp-bridge/docs/overlay-ux-2026-11-18.md)。
