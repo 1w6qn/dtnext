@@ -520,12 +520,35 @@ local function itemName(id)
   end
   return ok and type(name)=='string' and name~='' and name or id
 end
+local function playerRoot()
+  local ok,root=pcall(function() return CS.Torappu.PlayerData.instance.data end)
+  if not ok then return nil,'玩家数据读取失败：'..tostring(root) end
+  if not root then return nil,'玩家数据尚未就绪' end
+  return root
+end
+local function recruitSlotCounts(recruit)
+  local normal=recruit and get(recruit,'normal')
+  local total,locked,idle,busy,ready=0,0,0,0,0
+  dictPairs(normal and get(normal,'slots'),16,function(_,slot)
+    total=total+1
+    local state=enumNumber(get(slot,'state'))
+    if state==0 then locked=locked+1
+    elseif state==1 then idle=idle+1
+    elseif state==2 then busy=busy+1
+    elseif state==3 then ready=ready+1 end
+  end)
+  return total,locked,idle,busy,ready
+end
+local function countDict(value,limit)
+  local count=0
+  dictPairs(value,limit or 64,function() count=count+1 end)
+  return count
+end
 handlers.player_state=function(p)
   fields(p,{limit=true})
   local limit=integer(p.limit,0,24,'limit',8)
-  local ok,root=pcall(function() return CS.Torappu.PlayerData.instance.data end)
-  if not ok then fail('玩家数据读取失败：'..tostring(root)) end
-  if not root then fail('玩家数据尚未就绪') end
+  local root,reason=playerRoot()
+  if not root then fail(reason) end
   local status=get(root,'status') or {}
   local unique,total,items=0,0,{}
   dictPairs(get(root,'inventory'),4096,function(id,count)
@@ -545,16 +568,7 @@ handlers.player_state=function(p)
   end
   local troop=get(root,'troop') or {}
   local recruit=get(root,'recruit')
-  local normal=recruit and get(recruit,'normal')
-  local slotCount,slotLocked,slotIdle,slotBusy,slotReady=0,0,0,0,0
-  dictPairs(normal and get(normal,'slots'),16,function(_,slot)
-    slotCount=slotCount+1
-    local state=enumNumber(get(slot,'state'))
-    if state==0 then slotLocked=slotLocked+1
-    elseif state==1 then slotIdle=slotIdle+1
-    elseif state==2 then slotBusy=slotBusy+1
-    elseif state==3 then slotReady=slotReady+1 end
-  end)
+  local slotCount,slotLocked,slotIdle,slotBusy,slotReady=recruitSlotCounts(recruit)
   local building=get(root,'building')
   local rooms,assigned=0,0
   dictPairs(building and get(building,'roomSlots'),256,function(_,room)
@@ -562,6 +576,11 @@ handlers.player_state=function(p)
     local count=tonumber(get(get(room,'charInstIds'),'Length')) or 0
     if count>0 then assigned=assigned+count end
   end)
+  local roomData=building and get(building,'rooms')
+  local buildingRooms={manufacture=countDict(roomData and get(roomData,'manufact')),
+    trading=countDict(roomData and get(roomData,'trading')),
+    power=countDict(roomData and get(roomData,'power')),
+    dorm=countDict(roomData and get(roomData,'dorm'))}
   local sixStars=0
   local charactersOk,characters=pcall(function() return CS.Torappu.CharacterDB.instance.data end)
   if charactersOk and characters then
@@ -589,18 +608,37 @@ handlers.player_state=function(p)
       level=tonumber(get(status,'level')),exp=tonumber(get(status,'exp')),
       ap=tonumber(get(status,'ap')),maxAp=tonumber(get(status,'maxAp')),
       gold=tonumber(get(status,'gold')),diamondShard=tonumber(get(status,'diamondShard')),
-      recruitLicense=tonumber(get(status,'recruitLicense')),socialPoint=tonumber(get(status,'socialPoint'))},
+      diamond=tonumber(get(status,'diamond')),recruitLicense=tonumber(get(status,'recruitLicense')),
+      gachaTicket=tonumber(get(status,'gachaTicket')),tenGachaTicket=tonumber(get(status,'tenGachaTicket')),
+      instantFinishTicket=tonumber(get(status,'instantFinishTicket')),practiceTicket=tonumber(get(status,'practiceTicket')),
+      hggShard=tonumber(get(status,'hggShard')),lggShard=tonumber(get(status,'lggShard')),
+      classicShard=tonumber(get(status,'classicShard')),socialPoint=tonumber(get(status,'socialPoint'))},
     inventory={unique=unique,total=total,top=array(items)},
     troop={characters=tonumber(get(troop,'curCharInstCount')),squads=tonumber(get(troop,'curSquadCount')),
       capacity=tonumber(get(troop,'troopCapacity')),sixStars=sixStars},
     recruit={slots=slotCount,locked=slotLocked,idle=slotIdle,busy=slotBusy,ready=slotReady},
-    building={rooms=rooms,assigned=assigned},
+    building={rooms=rooms,assigned=assigned,manufacture=buildingRooms.manufacture,
+      trading=buildingRooms.trading,power=buildingRooms.power,dorm=buildingRooms.dorm},
     skins={count=skins},
     dungeon={stages=stages,passed=passed,completed=completed},
     checkIn={canCheckIn=get(checkIn,'canCheckIn')==true,rewardIndex=tonumber(get(checkIn,'checkInRewardIndex'))},
   }
 end
-handlers.game_state=function(p)  fields(p,{})
+handlers.alert_state=function(p)
+  fields(p,{})
+  local root,reason=playerRoot()
+  if not root then return {available=false,reason=reason} end
+  local status=get(root,'status') or {}
+  local ap=tonumber(get(status,'ap')) or 0
+  local maxAp=tonumber(get(status,'maxAp')) or 0
+  local checkIn=get(root,'checkIn') or {}
+  local total,locked,idle,busy,ready=recruitSlotCounts(get(root,'recruit'))
+  return {available=true,ap=ap,maxAp=maxAp,apFull=maxAp>0 and ap>=maxAp,
+    canCheckIn=get(checkIn,'canCheckIn')==true,
+    recruit={slots=total,locked=locked,idle=idle,busy=busy,ready=ready}}
+end
+handlers.game_state=function(p)
+  fields(p,{})
   local result={battle=handlers.battle_state({}),overlay=handlers.overlay_state({}),pluginsReady=DTNEXT_MANAGER~=nil}
   local ok,scene=pcall(function() return CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene() end)
   if ok and scene then result.scene={name=get(scene,'name'),buildIndex=get(scene,'buildIndex'),isLoaded=get(scene,'isLoaded')} end
