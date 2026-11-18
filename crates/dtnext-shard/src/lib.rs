@@ -82,7 +82,7 @@ use persist::{
     OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_ADDON_STORY_UNLOCK, OP_AUTO_CONFIRM_MISSIONS,
     OP_BATCH_SET_CHAR_VOICE_LAN, OP_BIND_NICK_NAME, OP_BOOST_POTENTIAL, OP_BUY_AP,
     OP_CAMPAIGN_BATTLE_SWEEP, OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD,
-    OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START, OP_CHAIN_LOGIN_FINAL_REWARDS,
+    OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START, OP_CG_COLLECTION, OP_CHAIN_LOGIN_FINAL_REWARDS,
     OP_CHAIN_LOGIN_REWARD, OP_CHANGE_AVATAR, OP_CHANGE_CHAR_SKIN, OP_CHANGE_CHAR_TEMPLATE,
     OP_CHANGE_DIY_SOLUTION, OP_CHANGE_MARK_STAR, OP_CHANGE_PRESET_NAME, OP_CHANGE_RESUME,
     OP_CHANGE_SALE_SOLUTION, OP_CHANGE_SECRETARY, OP_CHANGE_SKIN_SP_STATE, OP_CHANGE_SQUAD_NAME,
@@ -1201,6 +1201,25 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         group_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /cg/getCgCollection（服务器侧收藏列表，无状态变更）。
+    CgGetCollection {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /cg/addCgCollection（WAL op=277）。
+    CgAddCollection {
+        uid: String,
+        now: i64,
+        cg_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /cg/removeCgCollection（WAL op=277，与添加共用）。
+    CgRemoveCollection {
+        uid: String,
+        now: i64,
+        cg_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #9：/user/receiveTeamCollectionReward（WAL op=101）。
@@ -2414,6 +2433,8 @@ impl ShardRequest {
             | Self::MedalReward { uid, now, .. }
             | Self::CheckIn { uid, now, .. }
             | Self::UserRecvLongTermCheckInReward { uid, now, .. }
+            | Self::CgAddCollection { uid, now, .. }
+            | Self::CgRemoveCollection { uid, now, .. }
             | Self::TeamCollectionReward { uid, now, .. }
             | Self::StoryReviewMarkAcceKnown { uid, now, .. }
             | Self::StoryReviewRead { uid, now, .. }
@@ -2572,6 +2593,7 @@ impl ShardRequest {
             // 历史归档独立于普通任务、社交和跨日刷新；拒绝请求也不能推进这些状态。
             | Self::RuneArchiveBattleStart { .. }
             | Self::RuneArchiveBattleFinish { .. }
+            | Self::CgGetCollection { .. }
             | Self::Shutdown { .. } => None,
         }
     }
@@ -4400,6 +4422,28 @@ fn run_shard(
                 reply,
             } => {
                 let out = worker.long_term_check_in_reward(&uid, now, &group_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CgGetCollection { uid, reply } => {
+                let out = worker.cg_get_collection(&uid);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CgAddCollection {
+                uid,
+                now,
+                cg_id,
+                reply,
+            } => {
+                let out = worker.cg_add_collection(&uid, now, &cg_id);
+                let _ = reply.send(out);
+            }
+            ShardRequest::CgRemoveCollection {
+                uid,
+                now,
+                cg_id,
+                reply,
+            } => {
+                let out = worker.cg_remove_collection(&uid, now, &cg_id);
                 let _ = reply.send(out);
             }
             ShardRequest::TeamCollectionReward {
@@ -8372,6 +8416,54 @@ impl ShardWorker {
         self.commit_user_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD,
             serde_json::json!({ "groupId": group_id }),
             |player, package| player.long_term_check_in_reward_response(now, group_id, package))
+    }
+
+    fn cg_get_collection(&mut self, uid: &str) -> ShardResult {
+        let list = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::cg_collection(&mut player.player)
+        };
+        let cg_list = serde_json::to_vec(&list)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let part = self.tower_part(uid);
+        Ok(ShardReply {
+            bytes: Bytes::from(response::cg_get_collection_body(&cg_list, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    fn cg_add_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
+        self.commit_user_request(uid, now, OP_CG_COLLECTION,
+            serde_json::json!({ "action": "add", "cgId": cg_id }),
+            |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法校验 CG"))?;
+                let list = dtnext_rules::add_cg_collection(&mut player.player, package, cg_id)
+                    .map_err(ShardError::from)?;
+                let cg_list = serde_json::to_vec(&list)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::cg_add_collection_body(&cg_list, part.as_bytes())),
+                    gzip: false,
+                })
+            })
+    }
+
+    fn cg_remove_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
+        self.commit_user_request(uid, now, OP_CG_COLLECTION,
+            serde_json::json!({ "action": "remove", "cgId": cg_id }),
+            |player, _package| {
+                let list = dtnext_rules::remove_cg_collection(&mut player.player, cg_id)
+                    .map_err(ShardError::from)?;
+                let cg_list = serde_json::to_vec(&list)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::cg_remove_collection_body(&cg_list, part.as_bytes())),
+                    gzip: false,
+                })
+            })
     }
 
     fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {

@@ -3018,6 +3018,52 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::CgGetCollection => {
+            if dtnext_contract::request::CGGalleryGetFavouriteRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CgGetCollection {
+                uid: uid_for_shard,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CgAddCollection => {
+            let Some(req) =
+                dtnext_contract::request::CGGalleryAddFavouriteRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CgAddCollection {
+                uid: uid_for_shard,
+                now,
+                cg_id: req.cg_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::CgRemoveCollection => {
+            let Some(req) =
+                dtnext_contract::request::CGGalleryRemoveFavouriteRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CgRemoveCollection {
+                uid: uid_for_shard,
+                now,
+                cg_id: req.cg_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::UserReceiveTeamCollectionReward => {
             let Some(req) =
                 dtnext_contract::request::ReceiveTeamCollectionRewardRequest::parse(&body).ok()

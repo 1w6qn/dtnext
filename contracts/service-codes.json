@@ -653,6 +653,27 @@
    "refs": 1
   },
   {
+   "code": "ADD_FAVOURITE",
+   "path": "/cg/addCgCollection",
+   "raw_path": "/cg/addCgCollection",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "GET_FAVOURITE",
+   "path": "/cg/getCgCollection",
+   "raw_path": "/cg/getCgCollection",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "REMOVE_FAVOURITE",
+   "path": "/cg/removeCgCollection",
+   "raw_path": "/cg/removeCgCollection",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "CHANGE_STAR_MARK_CHAR",
    "path": "/char/changeMarkStar",
    "raw_path": "/char/changeMarkStar",

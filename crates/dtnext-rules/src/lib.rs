@@ -8,6 +8,7 @@ pub mod april_fool;
 pub mod battle;
 pub mod blob_source;
 pub mod business_card;
+pub mod cg_gallery;
 mod calendar;
 pub mod campaign;
 pub mod char_grant;
@@ -123,6 +124,7 @@ pub use char_rotation::{
     create_preset, delete_preset, set_current, update_preset, DEFAULT_BACKGROUND,
     DEFAULT_PRESET_NAME, DEFAULT_PROFILE, DEFAULT_PROFILE_INST, DEFAULT_THEME,
 };
+pub use cg_gallery::{add_cg_collection, cg_collection, remove_cg_collection};
 pub use checkin::{check_in, long_term_check_in_reward, team_collection_reward, CheckInOutcome};
 pub use clue::{
     accrue_meeting, delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue,

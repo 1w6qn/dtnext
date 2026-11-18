@@ -242,6 +242,12 @@ pub enum Handler {
     GetExMissionReward,
     /// `captcha-register`
     CaptchaRegister,
+    /// `cg-add-collection`
+    CgAddCollection,
+    /// `cg-get-collection`
+    CgGetCollection,
+    /// `cg-remove-collection`
+    CgRemoveCollection,
     /// `change-mark-star`
     ChangeMarkStar,
     /// `char-build-addon-battle-finish`
@@ -782,7 +788,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 363;
+pub const ENDPOINT_COUNT: usize = 366;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -890,6 +896,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/campaignV2/getBreakReward", path: "/campaignV2/getBreakReward", method: Method::Post, request: Some("CampaignConfirmBreakRewardRequest"), response: "CampaignConfirmBreakRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetBreakReward), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/campaignV2/getExMissionReward", path: "/campaignV2/getExMissionReward", method: Method::Post, request: Some("CampaignGetCommonMissionRewardRequest"), response: "CampaignGetCommonMissionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::GetExMissionReward), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/captcha/v1/register", path: "/captcha/v1/register", method: Method::Post, request: None, response: "CaptchaRegisterResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::CaptchaRegister), auth: false, client_surface: true, client_types: false },
+    Endpoint { service: "/cg/addCgCollection", path: "/cg/addCgCollection", method: Method::Post, request: Some("CGGalleryAddFavouriteRequest"), response: "CGGalleryAddFavouriteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CgAddCollection), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/cg/getCgCollection", path: "/cg/getCgCollection", method: Method::Post, request: Some("CGGalleryGetFavouriteRequest"), response: "CGGalleryGetFavouriteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CgGetCollection), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/cg/removeCgCollection", path: "/cg/removeCgCollection", method: Method::Post, request: Some("CGGalleryRemoveFavouriteRequest"), response: "CGGalleryRemoveFavouriteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CgRemoveCollection), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/char/changeMarkStar", path: "/char/changeMarkStar", method: Method::Post, request: Some("ChangeMarkStarRequest"), response: "ChangeMarkStarResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ChangeMarkStar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/addonStage/battleFinish", path: "/charBuild/addonStage/battleFinish", method: Method::Post, request: Some("AddonStageBattleFinishRequest"), response: "AddonStageBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CharBuildAddonBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/charBuild/addonStage/battleStart", path: "/charBuild/addonStage/battleStart", method: Method::Post, request: Some("AddonStageBattleStartRequest"), response: "AddonStageBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::CharBuildAddonBattleStart), auth: true, client_surface: true, client_types: false },
@@ -1200,7 +1209,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 351;
+    pub const CODE_COUNT: usize = 354;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1295,6 +1304,9 @@ pub mod surface {
         ServiceCode { code: "CAMP_CONFIRM_BREAK_REWARD", path: "/campaignV2/getBreakReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAMP_GET_COMMON_MISSION_REWARD", path: "/campaignV2/getExMissionReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SDK_GUEST_CAPTCHA", path: "/captcha/v1/register", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "ADD_FAVOURITE", path: "/cg/addCgCollection", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "GET_FAVOURITE", path: "/cg/getCgCollection", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "REMOVE_FAVOURITE", path: "/cg/removeCgCollection", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHANGE_STAR_MARK_CHAR", path: "/char/changeMarkStar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_FINISH_ADDON", path: "/charBuild/addonStage/battleFinish", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BATTLE_START_ADDON", path: "/charBuild/addonStage/battleStart", kind: MatchKind::Segment, refs: 1, implemented: true },
@@ -3822,6 +3834,54 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
+            })
+        }
+    }
+
+    /// /cg/addCgCollection 的请求体（CGGalleryAddFavouriteRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CGGalleryAddFavouriteRequest {
+        pub cg_id: String,
+    }
+
+    impl CGGalleryAddFavouriteRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                cg_id: body.required_string(&["cgId"])?,
+            })
+        }
+    }
+
+    /// /cg/getCgCollection 的请求体（CGGalleryGetFavouriteRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CGGalleryGetFavouriteRequest {
+    }
+
+    impl CGGalleryGetFavouriteRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /cg/removeCgCollection 的请求体（CGGalleryRemoveFavouriteRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CGGalleryRemoveFavouriteRequest {
+        pub cg_id: String,
+    }
+
+    impl CGGalleryRemoveFavouriteRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                cg_id: body.required_string(&["cgId"])?,
             })
         }
     }
@@ -9338,6 +9398,30 @@ pub mod response {
         ])
     }
 
+    /// /cg/addCgCollection 的响应体（成功状态 200）。
+    pub fn cg_add_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("cgList", Part::Json(cg_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /cg/getCgCollection 的响应体（成功状态 200）。
+    pub fn cg_get_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("cgList", Part::Json(cg_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /cg/removeCgCollection 的响应体（成功状态 200）。
+    pub fn cg_remove_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("cgList", Part::Json(cg_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /char/changeMarkStar 的响应体（成功状态 200）。
     pub fn change_mark_star_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11103,5 +11187,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 312;
+    pub const RESPONSE_COUNT: usize = 315;
 }
