@@ -1207,7 +1207,7 @@ function M:Refresh(force)
   text(M.watermark,section[1]); text(M.sectionText,section[2])
   text(M.detailTitle,homePage and '今日速办' or (accountPage and '账户总览' or (keyPage and '快捷键设置' or (logPage and '日志记录' or (uiPage and '界面设置' or (plugin and plugin.name or '插件管理'))))))
   if homePage then text(M.detailDescription,'常用操作与运行状态；任务、邮件、公招和剧情都走游戏原生入口。')
-  elseif accountPage then text(M.detailDescription,'只读账户仪表盘：博士状态、仓库摘要、干员/编队、公招槽位与签到状态；每秒刷新。')
+  elseif accountPage then text(M.detailDescription,'只读账户仪表盘：博士状态、仓库摘要、干员/编队、公招槽位与签到状态；每 2 秒刷新。')
   elseif keyPage then text(M.detailDescription,'点击中间键位录制新组合；左侧“禁用”、右侧“默认”。支持 Ctrl / Alt / Shift，Esc 取消；冲突时保留原绑定。')
   else text(M.detailDescription,maaRecords and '点击自动选关开刷后，按设置改写指定队伍并连续执行，不补理智。支持子弹时间、移动镜头；关卡不符停止。导入不会自行开战。' or (rngRecords and '假定后续使用同一流、同一方法；PRD 与具体技能不适用。恢复只回退 RNG，不回退战场；修改需暂停并允许修改。' or (logPage and '默认收集警告与错误。完整日志可在「游戏日志」配置中临时开启。' or (uiPage and '交互与文本刷新分开调度。隐藏面板会停止界面渲染，插件按各自间隔运行。' or (plugin and plugin.description or '等待插件管理器加载…'))))) end
   local feedback=M.feedback
