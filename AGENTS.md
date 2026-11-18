@@ -5,7 +5,8 @@ DoctorateNext 是 Rust 明日方舟私服服务端。沟通与文档默认使用
 ## 按任务读取
 
 - 架构或持久化变更：读 [设计约束](docs/design.md) 的相关章节。
-- 协议或业务行为：读 [协议清单](docs/data/03-protocol.md)、对应的 [调研](docs/research/) 和 [审计](docs/audit/README.md)。客户端契约、官方内容包、实测抓包与 [PRTS Wiki](https://prts.wiki/) 都是重要信源；第三方服务端只作行为线索。
+- 协议或业务行为：读 [协议清单](docs/data/03-protocol.md)、对应的 [调研](docs/research/) 和 [审计](docs/audit/README.md)。客户端契约、官方内容包、实测抓包与 [PRTS 机制知识库](docs/kb/index.md) 都是重要信源；第三方服务端只作行为线索。
+- 查机制、公式或活动规则：先读 [PRTS 机制知识库](docs/kb/index.md)，需要更新快照时按 [知识库说明](docs/kb/README.md) 运行 `python tools/prts-kb/prts_kb.py sync`；数值仍以内容包为准。
 - 玩家状态或数据包：读 [状态结构](docs/data/02-player-state.md) 与 [数据表](docs/data/01-tables.md)。
 - 管理面或控制台：读 [GUI 约束](docs/gui-design.md)。
 - PC 客户端联调：读 [接入说明](docs/client-service-2026-11-16.md)；桥与元数据工具各自的 README 位于对应工具目录。

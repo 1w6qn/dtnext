@@ -7,6 +7,7 @@
 | 内容包怎样生成和查表 | [01-tables](01-tables.md) | `tools/data-package`、`crates/dtnext-data`、实际包的 manifest/schema/index |
 | 玩家状态怎样修改和落库 | [02-player-state](02-player-state.md) | `dtnext-state`、`dtnext-shard`、`dtnext-store` |
 | 端点和请求／响应怎样维护 | [03-protocol](03-protocol.md) | `contracts/`、`contract-gen`、网络处理分支 |
+| 游戏机制、公式或活动规则 | [PRTS 机制知识库](../kb/index.md) | 本地固定修订快照；数值仍以内容包为准 |
 | 下载资源、发布与导入 | [资源更新](../resource-updates.md) | `dtnext-data::resources` 及资源工具 |
 
 ## 数据流
@@ -19,7 +20,7 @@
 
 ## 维护原则
 
-- 数值读当前内容包，协议形状看客户端证据及对应清单，游戏机制主动查阅重要信源 [PRTS Wiki](https://prts.wiki/)。Rust 源码说明当前实现，不替代机制依据。
+- 数值读当前内容包，协议形状看客户端证据及对应清单，游戏机制查 [PRTS 机制知识库](../kb/index.md) 并核对修订号。Rust 源码说明当前实现，不替代机制依据。
 - 分区可缺席，未知字段需保留；服务端内部数据放 `dnExt`。
 - 生成文件回到输入清单和生成器修改；游戏规则及跨层提交语义由实现负责。
 - 历史表数、路由数、JSON 体积与内存估算只用于追溯，不在各文档重复维护。

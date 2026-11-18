@@ -1,0 +1,493 @@
+{
+  "version": 1,
+  "site": "https://prts.wiki",
+  "pages": {
+    "作战机制": {
+      "pageid": 13230,
+      "revid": 441625,
+      "timestamp": "2026-10-17T07:37:02Z",
+      "file": "13230_作战机制.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 50,
+      "chars": 39250,
+      "url": "https://prts.wiki/w/%E4%BD%9C%E6%88%98%E6%9C%BA%E5%88%B6?oldid=441625"
+    },
+    "游戏数据基础": {
+      "pageid": 1319,
+      "revid": 447894,
+      "timestamp": "2026-11-03T17:26:55Z",
+      "file": "1319_游戏数据基础.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 103,
+      "chars": 85961,
+      "url": "https://prts.wiki/w/%E6%B8%B8%E6%88%8F%E6%95%B0%E6%8D%AE%E5%9F%BA%E7%A1%80?oldid=447894"
+    },
+    "游戏数据基础/属性计算例子": {
+      "pageid": 13294,
+      "revid": 431214,
+      "timestamp": "2026-10-01T03:59:23Z",
+      "file": "13294_游戏数据基础-属性计算例子.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 0,
+      "chars": 1463,
+      "url": "https://prts.wiki/w/%E6%B8%B8%E6%88%8F%E6%95%B0%E6%8D%AE%E5%9F%BA%E7%A1%80/%E5%B1%9E%E6%80%A7%E8%AE%A1%E7%AE%97%E4%BE%8B%E5%AD%90?oldid=431214"
+    },
+    "数值范围": {
+      "pageid": 13286,
+      "revid": 444062,
+      "timestamp": "2026-10-28T07:32:31Z",
+      "file": "13286_数值范围.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 3,
+      "chars": 2629,
+      "url": "https://prts.wiki/w/%E6%95%B0%E5%80%BC%E8%8C%83%E5%9B%B4?oldid=444062"
+    },
+    "伤害分类": {
+      "pageid": 58051,
+      "revid": 450401,
+      "timestamp": "2026-11-13T12:15:29Z",
+      "file": "58051_伤害分类.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 3,
+      "chars": 4229,
+      "url": "https://prts.wiki/w/%E4%BC%A4%E5%AE%B3%E5%88%86%E7%B1%BB?oldid=450401"
+    },
+    "伤判效果": {
+      "pageid": 47399,
+      "revid": 441587,
+      "timestamp": "2026-10-17T07:22:43Z",
+      "file": "47399_伤判效果.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 2,
+      "chars": 2545,
+      "url": "https://prts.wiki/w/%E4%BC%A4%E5%88%A4%E6%95%88%E6%9E%9C?oldid=441587"
+    },
+    "元素": {
+      "pageid": 29138,
+      "revid": 450215,
+      "timestamp": "2026-11-11T11:28:57Z",
+      "file": "29138_元素.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 5,
+      "chars": 2231,
+      "url": "https://prts.wiki/w/%E5%85%83%E7%B4%A0?oldid=450215"
+    },
+    "异常效果": {
+      "pageid": 18936,
+      "revid": 450388,
+      "timestamp": "2026-11-13T08:37:19Z",
+      "file": "18936_异常效果.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 20,
+      "chars": 11564,
+      "url": "https://prts.wiki/w/%E5%BC%82%E5%B8%B8%E6%95%88%E6%9E%9C?oldid=450388"
+    },
+    "可抵抗状态": {
+      "pageid": 41290,
+      "revid": 450341,
+      "timestamp": "2026-11-13T01:44:25Z",
+      "file": "41290_可抵抗状态.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 4,
+      "chars": 1208,
+      "url": "https://prts.wiki/w/%E5%8F%AF%E6%8A%B5%E6%8A%97%E7%8A%B6%E6%80%81?oldid=450341"
+    },
+    "仇恨": {
+      "pageid": 32314,
+      "revid": 449242,
+      "timestamp": "2026-11-09T15:54:46Z",
+      "file": "32314_仇恨.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 86,
+      "chars": 15073,
+      "url": "https://prts.wiki/w/%E4%BB%87%E6%81%A8?oldid=449242"
+    },
+    "索敌的概念": {
+      "pageid": 70777,
+      "revid": 376233,
+      "timestamp": "2025-11-28T09:32:37Z",
+      "file": "70777_索敌的概念.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 0,
+      "chars": 2351,
+      "url": "https://prts.wiki/w/%E7%B4%A2%E6%95%8C%E7%9A%84%E6%A6%82%E5%BF%B5?oldid=376233"
+    },
+    "选择器": {
+      "pageid": 80392,
+      "revid": 448187,
+      "timestamp": "2026-11-05T06:44:15Z",
+      "file": "80392_选择器.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 15,
+      "chars": 3999,
+      "url": "https://prts.wiki/w/%E9%80%89%E6%8B%A9%E5%99%A8?oldid=448187"
+    },
+    "生命值": {
+      "pageid": 82249,
+      "revid": 425018,
+      "timestamp": "2026-09-07T12:54:43Z",
+      "file": "82249_生命值.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 4,
+      "chars": 2961,
+      "url": "https://prts.wiki/w/%E7%94%9F%E5%91%BD%E5%80%BC?oldid=425018"
+    },
+    "部署费用": {
+      "pageid": 85792,
+      "revid": 434779,
+      "timestamp": "2026-10-05T04:27:23Z",
+      "file": "85792_部署费用.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 9,
+      "chars": 3702,
+      "url": "https://prts.wiki/w/%E9%83%A8%E7%BD%B2%E8%B4%B9%E7%94%A8?oldid=434779"
+    },
+    "召唤物一览": {
+      "pageid": 15295,
+      "revid": 89933,
+      "timestamp": "2020-06-10T06:33:46Z",
+      "file": "15295_召唤物一览.json",
+      "topics": [
+        "combat"
+      ],
+      "section_count": 0,
+      "chars": 1858,
+      "url": "https://prts.wiki/w/%E5%8F%AC%E5%94%A4%E7%89%A9%E4%B8%80%E8%A7%88?oldid=89933"
+    },
+    "信赖值": {
+      "pageid": 1321,
+      "revid": 430483,
+      "timestamp": "2026-10-01T02:50:53Z",
+      "file": "1321_信赖值.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 2,
+      "chars": 5292,
+      "url": "https://prts.wiki/w/%E4%BF%A1%E8%B5%96%E5%80%BC?oldid=430483"
+    },
+    "干员模组一览": {
+      "pageid": 33168,
+      "revid": 405579,
+      "timestamp": "2026-06-23T04:08:10Z",
+      "file": "33168_干员模组一览.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 0,
+      "chars": 336,
+      "url": "https://prts.wiki/w/%E5%B9%B2%E5%91%98%E6%A8%A1%E7%BB%84%E4%B8%80%E8%A7%88?oldid=405579"
+    },
+    "公开招募": {
+      "pageid": 16213,
+      "revid": 430506,
+      "timestamp": "2026-10-01T02:52:45Z",
+      "file": "16213_公开招募.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 7,
+      "chars": 5290,
+      "url": "https://prts.wiki/w/%E5%85%AC%E5%BC%80%E6%8B%9B%E5%8B%9F?oldid=430506"
+    },
+    "罗德岛基建": {
+      "pageid": 1679,
+      "revid": 440697,
+      "timestamp": "2026-10-11T02:50:35Z",
+      "file": "1679_罗德岛基建.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 12,
+      "chars": 4849,
+      "url": "https://prts.wiki/w/%E7%BD%97%E5%BE%B7%E5%B2%9B%E5%9F%BA%E5%BB%BA?oldid=440697"
+    },
+    "采购中心": {
+      "pageid": 11068,
+      "revid": 434045,
+      "timestamp": "2026-10-04T01:55:18Z",
+      "file": "11068_采购中心.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 21,
+      "chars": 9040,
+      "url": "https://prts.wiki/w/%E9%87%87%E8%B4%AD%E4%B8%AD%E5%BF%83?oldid=434045"
+    },
+    "寻访规则": {
+      "pageid": 52144,
+      "revid": 430685,
+      "timestamp": "2026-10-01T03:11:04Z",
+      "file": "52144_寻访规则.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 23,
+      "chars": 9978,
+      "url": "https://prts.wiki/w/%E5%AF%BB%E8%AE%BF%E8%A7%84%E5%88%99?oldid=430685"
+    },
+    "理智": {
+      "pageid": 1324,
+      "revid": 410557,
+      "timestamp": "2026-07-26T19:11:26Z",
+      "file": "1324_理智.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 3,
+      "chars": 688,
+      "url": "https://prts.wiki/w/%E7%90%86%E6%99%BA?oldid=410557"
+    },
+    "至纯源石": {
+      "pageid": 1326,
+      "revid": 404889,
+      "timestamp": "2026-06-22T05:03:26Z",
+      "file": "1326_至纯源石.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 3,
+      "chars": 371,
+      "url": "https://prts.wiki/w/%E8%87%B3%E7%BA%AF%E6%BA%90%E7%9F%B3?oldid=404889"
+    },
+    "合成玉": {
+      "pageid": 1327,
+      "revid": 404890,
+      "timestamp": "2026-06-22T05:03:28Z",
+      "file": "1327_合成玉.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 2,
+      "chars": 228,
+      "url": "https://prts.wiki/w/%E5%90%88%E6%88%90%E7%8E%89?oldid=404890"
+    },
+    "龙门币": {
+      "pageid": 1325,
+      "revid": 404892,
+      "timestamp": "2026-06-22T05:03:34Z",
+      "file": "1325_龙门币.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 3,
+      "chars": 1745,
+      "url": "https://prts.wiki/w/%E9%BE%99%E9%97%A8%E5%B8%81?oldid=404892"
+    },
+    "信用": {
+      "pageid": 1323,
+      "revid": 410558,
+      "timestamp": "2026-07-26T19:11:28Z",
+      "file": "1323_信用.json",
+      "topics": [
+        "progression"
+      ],
+      "section_count": 5,
+      "chars": 864,
+      "url": "https://prts.wiki/w/%E4%BF%A1%E7%94%A8?oldid=410558"
+    },
+    "关卡一览": {
+      "pageid": 2325,
+      "revid": 443900,
+      "timestamp": "2026-10-27T11:00:25Z",
+      "file": "2325_关卡一览.json",
+      "topics": [
+        "content"
+      ],
+      "section_count": 19,
+      "chars": 7889,
+      "url": "https://prts.wiki/w/%E5%85%B3%E5%8D%A1%E4%B8%80%E8%A7%88?oldid=443900"
+    },
+    "关卡一览/常态事务": {
+      "pageid": 28509,
+      "revid": 443546,
+      "timestamp": "2026-10-26T04:18:49Z",
+      "file": "28509_关卡一览-常态事务.json",
+      "topics": [
+        "content"
+      ],
+      "section_count": 2,
+      "chars": 2512,
+      "url": "https://prts.wiki/w/%E5%85%B3%E5%8D%A1%E4%B8%80%E8%A7%88/%E5%B8%B8%E6%80%81%E4%BA%8B%E5%8A%A1?oldid=443546"
+    },
+    "关卡一览/资源收集": {
+      "pageid": 28508,
+      "revid": 430527,
+      "timestamp": "2026-10-01T03:01:06Z",
+      "file": "28508_关卡一览-资源收集.json",
+      "topics": [
+        "content"
+      ],
+      "section_count": 2,
+      "chars": 665,
+      "url": "https://prts.wiki/w/%E5%85%B3%E5%8D%A1%E4%B8%80%E8%A7%88/%E8%B5%84%E6%BA%90%E6%94%B6%E9%9B%86?oldid=430527"
+    },
+    "活动一览": {
+      "pageid": 1266,
+      "revid": 403840,
+      "timestamp": "2026-06-16T08:27:40Z",
+      "file": "1266_活动一览.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 8,
+      "chars": 12202,
+      "url": "https://prts.wiki/w/%E6%B4%BB%E5%8A%A8%E4%B8%80%E8%A7%88?oldid=403840"
+    },
+    "危机合约": {
+      "pageid": 13706,
+      "revid": 448688,
+      "timestamp": "2026-11-08T07:08:19Z",
+      "file": "13706_危机合约.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 9,
+      "chars": 4354,
+      "url": "https://prts.wiki/w/%E5%8D%B1%E6%9C%BA%E5%90%88%E7%BA%A6?oldid=448688"
+    },
+    "危机合约/2019": {
+      "pageid": 10064,
+      "revid": 402125,
+      "timestamp": "2026-06-11T14:16:26Z",
+      "file": "10064_危机合约-2019.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 3,
+      "chars": 1122,
+      "url": "https://prts.wiki/w/%E5%8D%B1%E6%9C%BA%E5%90%88%E7%BA%A6/2019?oldid=402125"
+    },
+    "集成战略": {
+      "pageid": 20416,
+      "revid": 448680,
+      "timestamp": "2026-11-08T06:42:47Z",
+      "file": "20416_集成战略.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 19,
+      "chars": 10796,
+      "url": "https://prts.wiki/w/%E9%9B%86%E6%88%90%E6%88%98%E7%95%A5?oldid=448680"
+    },
+    "保全派驻": {
+      "pageid": 41642,
+      "revid": 434086,
+      "timestamp": "2026-10-04T02:30:09Z",
+      "file": "41642_保全派驻.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 24,
+      "chars": 20116,
+      "url": "https://prts.wiki/w/%E4%BF%9D%E5%85%A8%E6%B4%BE%E9%A9%BB?oldid=434086"
+    },
+    "生息演算": {
+      "pageid": 49253,
+      "revid": 431253,
+      "timestamp": "2026-10-01T04:01:23Z",
+      "file": "49253_生息演算.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 23,
+      "chars": 7566,
+      "url": "https://prts.wiki/w/%E7%94%9F%E6%81%AF%E6%BC%94%E7%AE%97?oldid=431253"
+    },
+    "引航者试炼": {
+      "pageid": 48311,
+      "revid": 444337,
+      "timestamp": "2026-10-29T18:36:59Z",
+      "file": "48311_引航者试炼.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 5,
+      "chars": 3161,
+      "url": "https://prts.wiki/w/%E5%BC%95%E8%88%AA%E8%80%85%E8%AF%95%E7%82%BC?oldid=444337"
+    },
+    "罗德岛防御协议": {
+      "pageid": 26929,
+      "revid": 431346,
+      "timestamp": "2026-10-01T04:06:49Z",
+      "file": "26929_罗德岛防御协议.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 3,
+      "chars": 1781,
+      "url": "https://prts.wiki/w/%E7%BD%97%E5%BE%B7%E5%B2%9B%E9%98%B2%E5%BE%A1%E5%8D%8F%E8%AE%AE?oldid=431346"
+    },
+    "促融共竞": {
+      "pageid": 68046,
+      "revid": 449007,
+      "timestamp": "2026-11-08T19:48:40Z",
+      "file": "68046_促融共竞.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 9,
+      "chars": 6865,
+      "url": "https://prts.wiki/w/%E4%BF%83%E8%9E%8D%E5%85%B1%E7%AB%9E?oldid=449007"
+    },
+    "卫戍协议": {
+      "pageid": 85136,
+      "revid": 450836,
+      "timestamp": "2026-11-18T07:54:31Z",
+      "file": "85136_卫戍协议.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 11,
+      "chars": 5072,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE?oldid=450836"
+    },
+    "沉沦者的黑流树海": {
+      "pageid": 94004,
+      "revid": 450683,
+      "timestamp": "2026-11-16T14:19:07Z",
+      "file": "94004_沉沦者的黑流树海.json",
+      "topics": [
+        "modes"
+      ],
+      "section_count": 20,
+      "chars": 24410,
+      "url": "https://prts.wiki/w/%E6%B2%89%E6%B2%A6%E8%80%85%E7%9A%84%E9%BB%91%E6%B5%81%E6%A0%91%E6%B5%B7?oldid=450683"
+    }
+  },
+  "aliases": {},
+  "missing": [],
+  "license": {
+    "name": "CC BY-NC-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+  },
+  "generated_at": "2026-11-18T11:40:21Z"
+}

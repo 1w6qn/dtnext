@@ -67,6 +67,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private
 
 - [架构设计](docs/design.md) · [管理面约束](docs/gui-design.md)
 - [数据与状态结构](docs/data/00-index.md) · [协议清单](docs/data/03-protocol.md)
+- [PRTS 机制知识库](docs/kb/index.md) · [知识库同步工具](tools/prts-kb/README.md)
 - [行为调研](docs/research/) · [语义审计](docs/audit/README.md)
 - [IL2CPP 元数据工具](tools/il2cpp-metadata/README.md) · [运行时桥](tools/il2cpp-bridge/README.md)
 - [APK 改包流程](docs/apk-workflow.md) · [性能记录](docs/perf/)

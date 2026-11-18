@@ -8,6 +8,7 @@
 | 查表、改状态或协议 | [数据导航](data/00-index.md) | [内容包](data/01-tables.md)、[玩家状态](data/02-player-state.md)、[协议](data/03-protocol.md) |
 | 改管理 API 或控制台 | [管理面约束](gui-design.md) | `crates/dtnext-manage`、`crates/dtnext-bin/src/manage_backend.rs` |
 | 查游戏业务依据和缺口 | [审计导航](audit/README.md) | [PRTS Wiki](https://prts.wiki/)、对应域的报告及 [research/](research/) 专题 |
+| 查机制、公式或活动规则 | [PRTS 机制知识库](kb/index.md) | [同步与检索工具](../tools/prts-kb/README.md) |
 | 用户要求审计或客户端联调 | [按需审计流程](audit/workflow.md) | 对应工具与既有证据 |
 | 启动本机私服、选择存档 | [客户端接入](client-service-2026-11-16.md) | [官服／私服切换](client-server-switching.md) |
 | 更新和发布游戏资源 | [资源更新](resource-updates.md) | `tools/data-package`、`dtnext-data::resources` |
@@ -17,6 +18,7 @@
 
 - 常读入口记录当前约束、源码位置和常用操作；细节以对应实现、配置和契约清单为准。
 - `research/` 保存特定问题的行为依据，`audit/` 保存对应日期与范围的结论；只读目标主题。
+- `kb/` 是 PRTS 页面的固定修订快照与索引，用于离线查机制；数值以内容包为准。
 - `perf/` 是带环境和日期的性能记录，数字不代表持续保证。
 - 表数、路由数、存档体积随版本变化，从实际内容包、`contracts/` 和存档读取。
 
