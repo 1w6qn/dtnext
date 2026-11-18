@@ -1316,3 +1316,7 @@ pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 pub const OP_GALLERY_COMMIT: u16 = 272;
 /// 愚人节活动：version=1 的已提交分区结果，包含独立战斗/直播凭证与实际奖励。
 pub const OP_APRIL_FOOL_COMMIT: u16 = 273;
+/// /user/recvLongTermCheckInReward（累计签到奖励）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
+pub const OP_LONG_TERM_CHECK_IN_REWARD: u16 = 274;
+/// /quest/editStageSixStarTag（六星关卡词条保存）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
+pub const OP_EDIT_SIX_STAR_TAG: u16 = 275;

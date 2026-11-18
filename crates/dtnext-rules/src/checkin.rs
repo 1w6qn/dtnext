@@ -18,6 +18,8 @@ use crate::{GrantedItem, RuleError};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
 pub const CHECKIN_ROOT_CLASS: &str = "clz_Torappu_CheckInTable";
+pub const OPEN_SERVER_TABLE: &str = "open_server_table";
+pub const OPEN_SERVER_ROOT_CLASS: &str = "clz_Torappu_OpenServerSchedule";
 pub const CHECKIN_GROUPS: &str = "Groups";
 pub const CHECKIN_MONTHLY_SUB: &str = "MonthlySubItem";
 pub const HANDBOOK_INFO_TABLE: &str = "handbook_info_table";
@@ -206,6 +208,9 @@ pub fn check_in(
         .filter(|reward| !reward.id.is_empty() && reward.count > 0)
         .ok_or_else(|| RuleError::internal("签到奖励档位无效"))?;
     let subscription = subscription_rewards(state, package, now)?;
+    // 累计签到天数（长期签到进度）：每次真正完成签到 +1，与 checkInRewardIndex 分开保存。
+    let show_count = int_of(&map, "showCount").max(0).saturating_add(1);
+    set_int(&mut map, "showCount", show_count);
     set_int(&mut map, "checkInRewardIndex", index);
     set_int(&mut map, "canCheckIn", 0);
     match map.get_mut("checkInHistory").and_then(Value::as_array_mut) {
@@ -233,6 +238,98 @@ pub fn check_in(
         subscription: subscription_items,
         changed: true,
     })
+}
+
+/// 累计签到奖励（`/user/recvLongTermCheckInReward`）。
+///
+/// 档位来自 `open_server_table.LongTermCheckInData.GroupList`：要求活动已开启
+/// （`ConstData.StartTs` 与档位自身 `StartTs` 均不晚于 now）、博士等级达到
+/// `Level`、累计签到天数（`checkIn.showCount`）达到 `Days`，且
+/// `checkIn.longTermRecvRecord` 未记录该档位。奖励与领取记录在同一准备态提交。
+pub fn long_term_check_in_reward(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    group_id: &str,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let group_id = group_id.trim();
+    if group_id.is_empty() {
+        return Err(RuleError::bad_request("缺少累计签到档位"));
+    }
+    let Some(root) = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS) else {
+        return Ok(Vec::new());
+    };
+    let Some(data) = root.table("LongTermCheckInData") else {
+        return Ok(Vec::new());
+    };
+    if data
+        .table("ConstData")
+        .and_then(|consts| consts.i64("StartTs"))
+        .is_some_and(|start| start > 0 && now < start)
+    {
+        return Ok(Vec::new());
+    }
+    let Some(groups) = data.list("GroupList") else {
+        return Ok(Vec::new());
+    };
+    for index in 0..groups.len() {
+        let Some(group) = groups.table(index) else {
+            continue;
+        };
+        if group.str("GroupId") != Some(group_id) {
+            continue;
+        }
+        if group
+            .i64("StartTs")
+            .is_some_and(|start| start > 0 && now < start)
+        {
+            return Ok(Vec::new());
+        }
+        let need_level = group.i64("Level").unwrap_or(0).max(0);
+        let need_days = group.i64("Days").unwrap_or(0).max(0);
+        let level = state.get_i64(&["status", "level"]).unwrap_or(1);
+        let mut map = read_partition(state);
+        if level < need_level || int_of(&map, "showCount").max(0) < need_days {
+            return Ok(Vec::new());
+        }
+        if map
+            .get("longTermRecvRecord")
+            .and_then(Value::as_object)
+            .is_some_and(|record| record.contains_key(group_id))
+        {
+            return Ok(Vec::new());
+        }
+        let Some(list) = group.list("RewardList") else {
+            return Err(RuleError::internal("累计签到奖励配置缺失"));
+        };
+        let rewards = RewardBundle::from_list(package, list);
+        if rewards.is_empty()
+            || rewards
+                .iter()
+                .any(|reward| reward.id.is_empty() || reward.count <= 0)
+        {
+            return Err(RuleError::internal("累计签到奖励配置无效"));
+        }
+        let mut prepared = state.fork();
+        let items = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
+        if items.is_empty() {
+            return Err(RuleError::internal("累计签到奖励未实际发放"));
+        }
+        let record = map
+            .entry("longTermRecvRecord".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !record.is_object() {
+            *record = Value::Object(Map::new());
+        }
+        record
+            .as_object_mut()
+            .expect("ensured object")
+            .insert(group_id.to_string(), Value::from(1));
+        write_partition(&mut prepared, &map)?;
+        *state = prepared;
+        return Ok(items);
+    }
+    Ok(Vec::new())
 }
 
 /// 团队收集奖励：势力信赖合计达标才发奖，领取记录写 collectionReward.team。
