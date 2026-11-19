@@ -21,7 +21,7 @@
 | 层 | 当前职责与入口 |
 | --- | --- |
 | 启动与配置 | `dtnext-bin` 组合各层，`dtnext-core` 提供配置、时钟和公共响应 |
-| 网络 | `dtnext-net` 使用 Tokio/HTTP 接入，解析、鉴权并向分片投递 |
+| 网络 | `dtnext-net` 使用 Tokio/HTTP 接入；`server.rs` 处理公共前置流程，社交与商店分发分别见 `social_routes.rs`、`shop_routes.rs` |
 | 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态 |
 | 规则 | `dtnext-rules` 处理业务状态变更，业务时间由调用方传入 |
 | 状态与落库 | `dtnext-state` 管理分区、脏位和投影，`dtnext-store` 封装 redb |
@@ -66,6 +66,8 @@
 ## 9. 规则层
 
 规则显式接收状态、内容包与业务时间，不直接操作网络、磁盘或系统时钟。先完成业务校验再扣费、发奖或推进状态；有序输出与影响结果的遍历保持确定性。新实现同步接入实时处理和重放，替换完成后清理旧路径。
+
+集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；场景选项与层推进实现见 `rlv2/choice.rs`，商店生成与交互见 `rlv2/shop.rs`，地图生成与局结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`。
 
 ## 10. 资源面
 

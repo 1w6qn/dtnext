@@ -1,0 +1,968 @@
+//! 集成战略 V2 商店内容生成与交互。
+
+use super::*;
+
+/// BATTLE_SHOP 事件内容（ShopContent 投影）。
+///
+/// WEAK：id/withdrawMethod/refreshMethod/折扣触发均无内容包来源（§3），这里按抓包
+/// 规律投影：普通层 zone_<layer>_shop、attach 商店 default_shop（半价）、
+/// 1 券 + 1 战术道具 + 分层藏品，bank 档位决定 bank/canBattle/showRefresh。
+pub(super) fn build_shop_content(
+    detail: &Record<'_>,
+    theme: &str,
+    zone: i64,
+    node: &Value,
+    reward_keys: &[String],
+    now: i64,
+    event_index: i64,
+    refresh_generation: i64,
+) -> Value {
+    let has = |key: &str| reward_keys.iter().any(|reward| reward == key);
+    let attached = node
+        .get("attach")
+        .and_then(Value::as_array)
+        .map(|attach| !attach.is_empty())
+        .unwrap_or(false);
+    let id = if attached {
+        String::from("default_shop")
+    } else {
+        format!("zone_{zone}_shop")
+    };
+    // 半价店按主题抓包（docs/research/rlv2-shop-data.md §3.3/§3.4）：
+    // r3 = default_shop/zone_6_shop，r4 = zone_6_shop；r2 不按店半价，由每件的 rd 决定；
+    // r1 没有抓包，沿用旧口径（default_shop 半价）并标 WEAK。
+    let theme_no = theme_number(theme);
+    let half = match theme_no {
+        2 => false,
+        3 => id == "default_shop" || id == "zone_6_shop",
+        4 => id == "zone_6_shop",
+        _ => id == "default_shop",
+    };
+    let mut rng = SeededRng::new(seed(
+        now,
+        theme,
+        &format!("shop|{zone}|{event_index}|{refresh_generation}"),
+    ));
+    let mut specs: Vec<(String, i64)> = Vec::new();
+    take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs);
+    take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
+    take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs);
+    take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
+    take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs);
+    if theme_no == 3 {
+        take_shop_item(detail, theme, "relic", 16, &mut rng, &mut specs);
+    }
+    if has("bank_reward_4") {
+        take_shop_item(detail, theme, "vision", 12, &mut rng, &mut specs);
+        take_shop_item(detail, theme, "totem", 8, &mut rng, &mut specs);
+    }
+    if has("bank_reward_2") {
+        take_shop_item(detail, theme, "boss_relic", 1, &mut rng, &mut specs);
+    }
+    for reward in ["bank_reward_3", "bank_reward_5"] {
+        if has(reward) {
+            take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
+        }
+    }
+    // 抓包商品数：r4 zone_1_shop 9、其余 r4 店 10；r3 半价店 9、普通店 6-7。
+    // 内容包没有货架槽位表，只能按店 id 补齐藏品候选（WEAK：类型分布未取证）。
+    let target_goods = match theme_no {
+        3 if half => 9,
+        3 => 6 + rng_below(&mut rng, 2),
+        4 if id == "zone_1_shop" => 9,
+        4 => 10,
+        _ => specs.len(),
+    };
+    while specs.len() < target_goods {
+        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
+    }
+    let goods: Vec<Value> = specs
+        .iter()
+        .enumerate()
+        .map(|(index, (item_id, cost))| {
+            let base = *cost;
+            // 折扣比例（priceCount = ceil(origCost * ratio)）：
+            // - r2：按件 rd ∈ {0.4, 1, 1.5}（抓包 141 条里 14/111/13 条；0 只出现在全零清空快照）；
+            // - r3/r4：半价店 ratio=0.5，其余 1；
+            // - 其余主题（含 r1）：沿用旧口径 half → 0.5。
+            let ratio = if theme_no == 2 {
+                r2_price_ratio(&mut rng)
+            } else if half {
+                0.5
+            } else {
+                1.0
+            };
+            let price = ((base as f64) * ratio).ceil() as i64;
+            let display = if theme_no == 2 { ratio != 1.0 } else { half };
+            // _retainDiscount 的口径（抓包）：
+            // - r2：写 rd 本身；
+            // - r3/r4：无论全价/半价都写 1，折扣由 displayPriceChg 表达（§7.2#3）；
+            // - r1（无抓包）：半价店写 0.5，其余 1。
+            let retain = if theme_no == 2 {
+                if ratio == 1.0 {
+                    json!(1)
+                } else {
+                    json!(ratio)
+                }
+            } else if theme_no == 3 || theme_no == 4 {
+                json!(1)
+            } else if half {
+                json!(0.5)
+            } else {
+                json!(1)
+            };
+            json!({
+                "index": index.to_string(),
+                "itemId": item_id,
+                "count": 1,
+                "priceId": format!("{theme}_gold"),
+                "priceCount": price,
+                "origCost": base,
+                "displayPriceChg": display,
+                "_retainDiscount": retain,
+            })
+        })
+        .collect();
+    // r4 回收列表：原始抓包每个商店都有 recycleGoods（f_1..f_N、fragment 池、price=origCost=1/2、
+    // 无折扣、count=1；长度按店 5-12）。内容包没有回收价表，价格 1/2 与条数按抓包分布拟合（WEAK）。
+    let recycle: Vec<Value> = if theme_no == 4 {
+        let pool = item_pool(detail, theme, "fragment");
+        if pool.is_empty() {
+            Vec::new()
+        } else {
+            let count = match id.as_str() {
+                "zone_6_shop" => 7 + rng_below(&mut rng, 2),
+                "default_shop" => 8 + rng_below(&mut rng, 5),
+                _ => 5 + rng_below(&mut rng, 4),
+            };
+            (0..count)
+                .map(|index| {
+                    let pick = rng_below(&mut rng, pool.len());
+                    let item_id = pool[pick.min(pool.len() - 1)].clone();
+                    let price = if rng_chance(&mut rng, 0.29) { 2 } else { 1 };
+                    json!({
+                        "index": format!("f_{}", index + 1),
+                        "itemId": item_id,
+                        "priceId": format!("{theme}_gold"),
+                        "priceCount": price,
+                        "origCost": price,
+                        "displayPriceChg": false,
+                        "count": 1,
+                    })
+                })
+                .collect()
+        }
+    } else {
+        Vec::new()
+    };
+    let open = has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3");
+    let can_withdraw = open && has("bank_reward_1");
+    let can_battle = has("bank_reward_2");
+    let refresh_cnt = if has("bank_reward_5") { 1 } else { 0 };
+    let withdraw_method = if theme_no == 2 { "exchange" } else { "fee_add" };
+    let refresh_method = if theme_no == 2 { "dice" } else { "direct" };
+    let mut bank = json!({
+        "open": open,
+        "canPut": open,
+        "canWithdraw": can_withdraw,
+        "withdraw": 0,
+        "cost": if theme_no == 2 { 0 } else { 1 },
+    });
+    // r4 抓包 bank 多一个 withdrawLimit=20（44/44 快照）；其它主题无抓包，不输出。
+    if theme_no == 4 {
+        bank["withdrawLimit"] = json!(20);
+    }
+    let mut shop = json!({
+        "bank": bank,
+        "id": id,
+        "goods": goods,
+        "canBattle": can_battle,
+        "hasBoss": true,
+        "refreshCnt": refresh_cnt,
+        "showRefresh": refresh_cnt > 0 || theme_no == 4,
+        "withdrawMethod": withdraw_method,
+        "refreshMethod": refresh_method,
+        "_done": false,
+    });
+    if theme_no == 4 {
+        shop["recycleGoods"] = json!(recycle);
+        shop["recycleCount"] = json!(5);
+    }
+    shop
+}
+
+/// 定位 BATTLE_SHOP pending（旧版参考实现的 SHOP 形状也兼容）。
+pub(super) fn find_shop_event(pending: &[Value]) -> Option<usize> {
+    pending.iter().position(|event| {
+        matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("BATTLE_SHOP") | Some("SHOP")
+        )
+    })
+}
+
+/// 商店战尚未结算时，所有商店/银行动作都必须停在规则层，避免零价拿货或
+/// 在 BATTLE_REWARD 期间继续改商店状态。
+pub(super) fn pending_has_battle(pending: &[Value]) -> bool {
+    pending.iter().any(|event| {
+        matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("BATTLE") | Some("BATTLE_REWARD")
+        )
+    })
+}
+
+/// 商店事件内容键：当前客户端 battleShop，旧参考实现 shop。
+fn shop_content_key(event: &Value) -> Option<&'static str> {
+    let content = event.get("content")?;
+    if content.get("battleShop").is_some() {
+        Some("battleShop")
+    } else if content.get("shop").is_some() {
+        Some("shop")
+    } else {
+        None
+    }
+}
+
+/// 商店事件里的 ShopContent 副本。
+pub(super) fn shop_content(event: &Value) -> Option<Value> {
+    let key = shop_content_key(event)?;
+    event
+        .get("content")
+        .and_then(|content| content.get(key))
+        .cloned()
+}
+
+/// 把重建后的 ShopContent 写回同 index 的事件。
+pub(super) fn replace_shop_content(event: &mut Value, shop: Value) {
+    if let Some(key) = shop_content_key(event) {
+        event["content"][key] = shop;
+    }
+}
+
+/// select/recycle 里的商品 index。官方字段是字符串，并容忍数字。
+fn shop_index(value: &str) -> Option<usize> {
+    value.trim().parse::<usize>().ok()
+}
+
+/// 商品下标优先按数组位置；旧快照允许 index 字段与位置不一致时按 index 字段兜底。
+fn good_position(goods: &[Value], select: &str) -> Option<usize> {
+    let wanted = shop_index(select)?;
+    if goods
+        .get(wanted)
+        .and_then(|good| good.get("index"))
+        .and_then(Value::as_str)
+        .map(|index| shop_index(index) == Some(wanted))
+        .unwrap_or(true)
+    {
+        return Some(wanted);
+    }
+    goods
+        .iter()
+        .position(|good| good.get("index").and_then(Value::as_str) == Some(select))
+}
+
+/// 商店购买支付：gold/hp 走 player.property，其它 priceId 走 inventory.consumable。
+/// 余额不足时返回 false 且不改任何状态（官方静默 no-op）。
+fn pay_shop_price(
+    player: &mut Value,
+    current: &mut Value,
+    detail: &Record<'_>,
+    theme: &str,
+    price_id: &str,
+    price_count: i64,
+) -> bool {
+    if price_count <= 0 {
+        return true;
+    }
+    let game_const = detail.table("GameConst");
+    let gold_id = game_const
+        .as_ref()
+        .and_then(|consts| consts.str("goldItemId"))
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{theme}_gold"));
+    let hp_id = game_const
+        .as_ref()
+        .and_then(|consts| consts.str("hpItemId"))
+        .unwrap_or_default()
+        .to_string();
+
+    if price_id == gold_id {
+        let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) else {
+            return false;
+        };
+        let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
+        if gold < price_count {
+            return false;
+        }
+        property.insert("gold".into(), json!(gold - price_count));
+        return true;
+    }
+    if !hp_id.is_empty() && price_id == hp_id {
+        let Some(hp) = player
+            .get_mut("property")
+            .and_then(|property| property.get_mut("hp"))
+            .and_then(Value::as_object_mut)
+        else {
+            return false;
+        };
+        let current_hp = hp.get("current").and_then(Value::as_i64).unwrap_or(0);
+        // HP 商店不能把当前生命扣到 0；余额不足同样静默 no-op。
+        if current_hp <= price_count {
+            return false;
+        }
+        hp.insert("current".into(), json!(current_hp - price_count));
+        return true;
+    }
+
+    let Some(inv) = current.get_mut("inventory") else {
+        return false;
+    };
+    let Some(consumable) = inv.get_mut("consumable").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let have = consumable
+        .get(price_id)
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if have < price_count {
+        return false;
+    }
+    consumable.insert(price_id.to_string(), json!(have - price_count));
+    true
+}
+
+/// 购买一个商店条目：先支付、再售罄、再发货；支付失败时整条 no-op。
+fn buy_shop_good(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    now: i64,
+    player: &mut Value,
+    current: &mut Value,
+    shop: &mut Value,
+    select: &str,
+    ticket_indexes: &mut Vec<String>,
+) -> Result<bool, RuleError> {
+    let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
+        return Ok(false);
+    };
+    let Some(position) = good_position(goods, select) else {
+        return Ok(false);
+    };
+    let good = &goods[position];
+    let count = good.get("count").and_then(Value::as_i64).unwrap_or(0);
+    if count <= 0 {
+        return Ok(false);
+    }
+    let item_id = good
+        .get("itemId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let price_id = good
+        .get("priceId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let price_count = good.get("priceCount").and_then(Value::as_i64).unwrap_or(0);
+    if item_id.is_empty() || !pay_shop_price(player, current, detail, theme, &price_id, price_count)
+    {
+        return Ok(false);
+    }
+    if let Some(good) = goods.get_mut(position).and_then(Value::as_object_mut) {
+        good.insert("count".into(), json!(count - 1));
+    }
+
+    let kind = roguelike_item_type(pkg, detail, &item_id).unwrap_or_else(|| "NONE".into());
+    let is_ticket = kind == "RECRUIT_TICKET"
+        || kind == "UPGRADE_TICKET"
+        || (kind == "CUSTOM_TICKET" && item_id.ends_with("_candle"));
+    if is_ticket {
+        let index = add_recruit_ticket_entry(current, &item_id, now);
+        ticket_indexes.push(index);
+    } else if kind == "ACTIVE_TOOL" {
+        add_active_tool(current, &item_id, now);
+    } else if kind == "EXPLORE_TOOL" {
+        add_explore_tool(current, &item_id, 1, now);
+    } else if kind == "FRAGMENT" && theme_number(theme) == 4 {
+        add_shop_fragment(current, theme, &item_id, now);
+    } else {
+        let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
+        grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
+    }
+    crate::rlv2_settle::run_counter_add(state, &["shopBuy"], 1);
+    Ok(true)
+}
+
+/// 回收店里的一次报价：移除对应 recycleGoods 条目、金币入账、recycleCount--。
+fn recycle_shop_good(
+    state: &mut PlayerState,
+    theme: &str,
+    detail: &Record<'_>,
+    player: &mut Value,
+    shop: &mut Value,
+    recycle: &str,
+) -> bool {
+    let Some(list) = shop.get_mut("recycleGoods").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let Some(position) = list
+        .iter()
+        .position(|good| good.get("index").and_then(Value::as_str) == Some(recycle))
+    else {
+        return false;
+    };
+    let good = list[position].clone();
+    let count = good.get("count").and_then(Value::as_i64).unwrap_or(0);
+    if count <= 0 {
+        return false;
+    }
+    let price = good.get("priceCount").and_then(Value::as_i64).unwrap_or(0);
+    let price_id = good
+        .get("priceId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let gold_id = detail
+        .table("GameConst")
+        .and_then(|consts| consts.str("goldItemId").map(str::to_string))
+        .unwrap_or_else(|| format!("{theme}_gold"));
+    if price_id != gold_id {
+        return false;
+    }
+    if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
+        let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
+        property.insert("gold".into(), json!(gold.saturating_add(price)));
+    } else {
+        return false;
+    }
+    list.remove(position);
+    if let Some(recycle_count) = shop.get("recycleCount").and_then(Value::as_i64) {
+        shop["recycleCount"] = json!((recycle_count - 1).max(0));
+    }
+    crate::rlv2_settle::run_counter_add(state, &["shopSell"], 1);
+    true
+}
+
+/// 基于当前 cursor 节点重建同 index 的 ShopContent（用于 direct refresh / r2 DICE 后换货）。
+pub(super) fn rebuild_shop_for_event(
+    state: &mut PlayerState,
+    now: i64,
+    theme: &str,
+    detail: &Record<'_>,
+    current: &Value,
+    event_index: i64,
+    generation: i64,
+) -> Option<Value> {
+    let player = current.get("player")?;
+    let zone = player
+        .get("cursor")
+        .and_then(|cursor| cursor.get("zone"))
+        .and_then(Value::as_i64)?;
+    let (_, node) = cursor_node(current)?;
+    let reward_keys = state
+        .get(&["rlv2", "outer", theme, "bank", "reward"])
+        .and_then(|value| {
+            value
+                .as_object()
+                .map(|rewards| rewards.keys().cloned().collect::<Vec<_>>())
+        })
+        .unwrap_or_default();
+    let mut shop = build_shop_content(
+        detail,
+        theme,
+        zone,
+        &node,
+        &reward_keys,
+        now,
+        event_index,
+        generation,
+    );
+    shop["refreshCnt"] = json!(0);
+    shop["showRefresh"] = json!(true);
+    Some(shop)
+}
+
+/// `/rlv2/shopAction` 的统一语义：buy[] → recycle[] → leave。
+///
+/// 2.7.71 客户端用本入口；2.7.91 的 `buyGoods/leaveShop` 由 shard 适配到同一规则。
+/// 返回 false 表示没有可消费商店或购买/回收全部为 no-op。
+pub fn shop_action(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    buy: &[String],
+    recycle: &[String],
+    leave: bool,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if pending_has_battle(&pending) {
+        return Ok(false);
+    }
+    let Some(shop_position) = find_shop_event(&pending) else {
+        return Ok(false);
+    };
+    let event_index = pending[shop_position]
+        .get("index")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if event_index.is_empty() {
+        return Err(RuleError::bad_request("商店事件缺少 index"));
+    }
+    let Some(mut shop) = shop_content(&pending[shop_position]) else {
+        return Err(RuleError::bad_request("商店事件内容缺失"));
+    };
+
+    let inventory_before = current.get("inventory").cloned();
+    let module_before = current.get("module").cloned();
+    let map_before = current.get("map").cloned();
+    let mut changed = false;
+    let mut ticket_indexes = Vec::new();
+    for select in buy {
+        changed |= buy_shop_good(
+            state,
+            pkg,
+            &theme,
+            &detail,
+            now,
+            &mut player,
+            &mut current,
+            &mut shop,
+            select,
+            &mut ticket_indexes,
+        )?;
+    }
+    for recycle_index in recycle {
+        changed |= recycle_shop_good(
+            state,
+            &theme,
+            &detail,
+            &mut player,
+            &mut shop,
+            recycle_index,
+        );
+    }
+    if !changed && !leave {
+        return Ok(false);
+    }
+
+    if let Some(event) = pending
+        .iter_mut()
+        .find(|event| event.get("index").and_then(Value::as_str) == Some(event_index.as_str()))
+    {
+        replace_shop_content(event, shop);
+    }
+    if leave {
+        pending.retain(|event| {
+            event.get("index").and_then(Value::as_str) != Some(event_index.as_str())
+        });
+        changed = true;
+    }
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!(if leave { "WAIT_MOVE" } else { "PENDING" });
+
+    let mut map_changed = false;
+    if leave {
+        let still_pending = player
+            .get("pending")
+            .and_then(Value::as_array)
+            .map(|pending| !pending.is_empty())
+            .unwrap_or(false);
+        if !still_pending {
+            let advance = advance_after_node_leave(
+                state,
+                pkg,
+                now,
+                &theme,
+                &detail,
+                &mut current,
+                &mut player,
+                &event_index,
+            )?;
+            map_changed = advance.map_changed;
+            if advance.map_changed {
+                let mut pending = player
+                    .get("pending")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                pending.extend(advance.events);
+                player["pending"] = Value::Array(pending);
+                player["state"] = json!(advance.next_state);
+            }
+        }
+    }
+
+    current["player"] = player.clone();
+    // 激活商店招募券：先把已扣费/已售罄的玩家与背包写入，再复用 activeRecruitTicket
+    // 的候选生成逻辑；每个券只插入一个 RECRUIT pending。
+    if !ticket_indexes.is_empty() {
+        state.set_value(&["rlv2", "current", "player"], player.clone())?;
+        if let Some(inventory) = current.get("inventory").cloned() {
+            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+        for ticket_index in ticket_indexes {
+            active_recruit_ticket(state, pkg, now, &ticket_index)?;
+        }
+        current = state
+            .get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+        player = current
+            .get("player")
+            .cloned()
+            .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+        map_changed |= current.get("map") != map_before.as_ref();
+    }
+
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    if current.get("inventory") != inventory_before.as_ref() {
+        if let Some(inventory) = current.get("inventory").cloned() {
+            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+    }
+    if current.get("module") != module_before.as_ref() {
+        if let Some(module) = current.get("module").cloned() {
+            state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+    }
+    if map_changed || current.get("map") != map_before.as_ref() {
+        if let Some(map) = current.get("map").cloned() {
+            state.set_value(&["rlv2", "current", "map"], map)?;
+        }
+    }
+    Ok(changed)
+}
+
+/// 2.7.91 兼容：`buyGoods {select,leave}` → 统一 shopAction。
+pub fn buy_goods(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    select: &[String],
+    leave: bool,
+) -> Result<bool, RuleError> {
+    shop_action(state, pkg, now, select, &[], leave)
+}
+
+/// `/rlv2/leaveShop`：空 request，清商店并按层末规则推进。
+pub fn leave_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+    shop_action(state, pkg, now, &[], &[], true)
+}
+
+/// `/rlv2/refreshShop`：r2 先扣骰子并生成 DICE（延迟换货），其余主题直接换货。
+pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if pending_has_battle(&pending) {
+        return Ok(false);
+    }
+    let Some(shop_position) = find_shop_event(&pending) else {
+        return Ok(false);
+    };
+    let event_index_text = pending[shop_position]
+        .get("index")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let Some(event_index) = event_index_text
+        .strip_prefix("e_")
+        .and_then(|value| value.parse::<i64>().ok())
+    else {
+        return Err(RuleError::bad_request("商店事件缺少 index"));
+    };
+    let Some(shop) = shop_content(&pending[shop_position]) else {
+        return Err(RuleError::bad_request("商店事件内容缺失"));
+    };
+    let refresh_cnt = shop.get("refreshCnt").and_then(Value::as_i64).unwrap_or(0);
+    if refresh_cnt <= 0 {
+        return Ok(false);
+    }
+    let method = shop
+        .get("refreshMethod")
+        .and_then(Value::as_str)
+        .unwrap_or("direct");
+    let inventory_before = current.get("inventory").cloned();
+    let module_before = current.get("module").cloned();
+
+    if method == "dice" {
+        let dice_count = current
+            .get("module")
+            .and_then(|module| module.get("dice"))
+            .and_then(|dice| dice.get("count"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if dice_count <= 0 {
+            return Ok(false);
+        }
+        let module = current
+            .get_mut("module")
+            .ok_or_else(|| RuleError::bad_request("骰子模块缺失"))?;
+        module["dice"]["count"] = json!(dice_count - 1);
+        let san = module
+            .get("san")
+            .and_then(|san| san.get("sanity"))
+            .and_then(Value::as_i64)
+            .unwrap_or(100);
+        let base =
+            sancheck_group(pkg, &theme, san).unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
+        let mode = current
+            .get("game")
+            .and_then(|game| game.get("mode"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let group = if mode == "CHALLENGE" {
+            challenge_group(&base).unwrap_or(base)
+        } else {
+            base
+        };
+        let seq = next_event_index(state)?;
+        let dice_event = json!({
+            "index": format!("e_{seq}"),
+            "type": "DICE",
+            "content": dice_event_content(
+                pkg,
+                &theme,
+                now,
+                seq,
+                &current,
+                &detail,
+                &group,
+                false,
+                0,
+                Vec::new(),
+            ),
+        });
+        pending.insert(0, dice_event);
+        set_event_seq(state, seq + 1)?;
+        player["pending"] = Value::Array(pending);
+        player["state"] = json!("PENDING");
+        current["player"] = player.clone();
+        // 延迟换货标记只存在 dnExt，不污染客户端 current。
+        crate::ext::ext_set(
+            state,
+            &["rlv2", "shopRefresh"],
+            json!({ "event": event_index_text, "generation": 1 }),
+        )?;
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        if current.get("module") != module_before.as_ref() {
+            if let Some(module) = current.get("module").cloned() {
+                state.set_value(&["rlv2", "current", "module"], module)?;
+            }
+        }
+        crate::rlv2_settle::run_counter_add(state, &["shopRefresh"], 1);
+        return Ok(true);
+    }
+
+    // direct：r3/r4 抓包刷新不扣 gold；r5/r6 若有 shopRefreshCostId，按 1 次消耗。
+    let cost_id = detail
+        .table("GameConst")
+        .and_then(|consts| consts.str("shopRefreshCostId"))
+        .unwrap_or_default()
+        .to_string();
+    if !cost_id.is_empty()
+        && !pay_shop_price(&mut player, &mut current, &detail, &theme, &cost_id, 1)
+    {
+        return Ok(false);
+    }
+    let Some(rebuilt) =
+        rebuild_shop_for_event(state, now, &theme, &detail, &current, event_index, 1)
+    else {
+        return Ok(false);
+    };
+    if let Some(event) = pending
+        .iter_mut()
+        .find(|event| event.get("index").and_then(Value::as_str) == Some(event_index_text.as_str()))
+    {
+        replace_shop_content(event, rebuilt);
+    }
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!("PENDING");
+    current["player"] = player.clone();
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    if current.get("inventory") != inventory_before.as_ref() {
+        if let Some(inventory) = current.get("inventory").cloned() {
+            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+    }
+    crate::rlv2_settle::run_counter_add(state, &["shopRefresh"], 1);
+    Ok(true)
+}
+
+/// `/rlv2/shopBattleStart`：把当前商店切成战后洗劫状态，并在队首排入
+/// `BATTLE { state: 0, addExcludeList }`。
+///
+/// 官服样本要求从 cursor 所在商店节点读取关卡；没有 stage 时保持 no-op，
+/// 不在规则层猜关卡。所有校验完成前不得修改 eventSeq、pending 或 dnExt。
+pub fn shop_battle_start(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let _ = pkg;
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(false);
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Ok(false);
+    };
+    if player.get("state").and_then(Value::as_str) != Some("PENDING") {
+        return Ok(false);
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if pending_has_battle(&pending) {
+        return Ok(false);
+    }
+    let Some(shop_position) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_SHOP"))
+    else {
+        return Ok(false);
+    };
+    let Some(mut shop) = shop_content(&pending[shop_position]) else {
+        return Ok(false);
+    };
+    if shop.get("canBattle").and_then(Value::as_bool) != Some(true) {
+        return Ok(false);
+    }
+    let Some(goods) = shop.get("goods").and_then(Value::as_array) else {
+        return Ok(false);
+    };
+    let mut add_exclude_list = Vec::with_capacity(goods.len());
+    for good in goods {
+        let Some(item_id) = good.get("itemId").and_then(Value::as_str) else {
+            return Ok(false);
+        };
+        add_exclude_list.push(item_id.to_string());
+    }
+    let Some((_zone_key, node_index, zone, x, y, node)) = cursor_node_with_index(&current) else {
+        return Ok(false);
+    };
+    let Some(stage) = node
+        .get("stage")
+        .and_then(Value::as_str)
+        .filter(|stage| !stage.is_empty())
+        .map(str::to_string)
+    else {
+        return Ok(false);
+    };
+    let node_type = node.get("type").and_then(Value::as_i64).unwrap_or(0);
+    if node_type != EV_BATTLE_SHOP && node_type != EV_SHOP {
+        return Ok(false);
+    }
+
+    let event_index = next_event_index(state)?;
+    let battle_id = battle_id_for(now, &theme, zone, x, y);
+    if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
+        for good in goods {
+            good["priceCount"] = json!(0);
+            good["_retainDiscount"] = json!(0);
+            good["displayPriceChg"] = json!(false);
+        }
+    }
+    shop["canBattle"] = json!(false);
+    shop["hasBoss"] = json!(false);
+    shop["refreshCnt"] = json!(0);
+    shop["showRefresh"] = json!(true);
+    if let Some(bank) = shop.get_mut("bank").and_then(Value::as_object_mut) {
+        bank.insert("open".into(), json!(false));
+        bank.insert("canPut".into(), json!(false));
+    }
+    replace_shop_content(&mut pending[shop_position], shop);
+    pending.insert(
+        0,
+        json!({
+            "index": format!("e_{event_index}"),
+            "type": "BATTLE",
+            "content": { "battle": {
+                "state": 0,
+                "addExcludeList": add_exclude_list,
+            } }
+        }),
+    );
+    player["pending"] = Value::Array(pending);
+    current["player"] = player.clone();
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    crate::ext::ext_set(
+        state,
+        &["rlv2", "battle"],
+        json!({
+            "battleId": battle_id,
+            "stage": stage,
+            "zone": zone,
+            "position": { "x": x, "y": y },
+            "node": node_index,
+            "ts": now,
+        }),
+    )?;
+    Ok(true)
+}
+/// r2 每件商品的折扣 rd（抓包 r2 141 条：rd=1 111 条、0.4 14 条、1.5 13 条；
+/// 0 只出现在全零清空/免费特殊快照，不参与生成）。
+fn r2_price_ratio(rng: &mut SeededRng) -> f64 {
+    let x = rng.next_f64();
+    if x < 0.101 {
+        0.4
+    } else if x < 0.195 {
+        1.5
+    } else {
+        1.0
+    }
+}
+
+/// 往商店商品表里按类别随机取一件（池空时跳过）。
+fn take_shop_item(
+    detail: &Record<'_>,
+    theme: &str,
+    kind: &str,
+    price: i64,
+    rng: &mut SeededRng,
+    out: &mut Vec<(String, i64)>,
+) {
+    let pool = item_pool(detail, theme, kind);
+    if pool.is_empty() {
+        return;
+    }
+    let index = rng_below(rng, pool.len());
+    out.push((pool[index.min(pool.len() - 1)].clone(), price));
+}
