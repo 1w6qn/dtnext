@@ -22,6 +22,47 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
+use dtnext_state::PlayerState;
+use serde_json::{Map, Value};
+
+/// 返回候选状态中相对当前状态真正变化的持久化分区。
+///
+/// `persist_dirty_partitions` 只说明候选状态曾写过某分区；这里再和当前状态比较，
+/// 避免把“写后恢复原值”的分支误写入 WAL。读取分区只会触发惰性解析，不消费
+/// 客户端 delta 或持久化脏位，WAL 编码和提交时机仍由调用方决定。
+pub(super) fn changed_partitions(
+    current: &mut PlayerState,
+    staged: &mut PlayerState,
+) -> Map<String, Value> {
+    let keys: Vec<String> = staged
+        .persist_dirty_partitions()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    changed_partitions_for(current, staged, keys)
+}
+
+pub(super) fn changed_partitions_for<I, K>(
+    current: &mut PlayerState,
+    staged: &mut PlayerState,
+    keys: I,
+) -> Map<String, Value>
+where
+    I: IntoIterator<Item = K>,
+    K: AsRef<str>,
+{
+    let mut changed = Map::new();
+    for key in keys {
+        let key = key.as_ref();
+        let value = staged.get(&[key]);
+        if value != current.get(&[key]) {
+            if let Some(value) = value {
+                changed.insert(key.to_owned(), value);
+            }
+        }
+    }
+    changed
+}
 
 /// WAL 记录 magic（DTL2：uid 级命令日志）。
 pub const LOG_MAGIC: &[u8; 4] = b"DTL2";

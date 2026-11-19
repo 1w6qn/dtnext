@@ -29,7 +29,7 @@ pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::{ClueOp, MailGrantItem, ShardRequest};
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
-    ControlResult, ControlStats, ShardHandle, ShardRouter,
+    ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
 };
 
 use std::collections::hash_map::DefaultHasher;
@@ -608,19 +608,7 @@ impl ShardWorker {
             None => dtnext_rules::social_events::apply(&mut prepared, &package, uid, now, action, args)
                 .map_err(ShardError::from)?,
         };
-        let mut parts = serde_json::Map::new();
-        for key in prepared
-            .persist_dirty_partitions()
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-        {
-            if let Some(value) = prepared.get(&[&key]) {
-                if Some(&value) != player.player.get(&[&key]).as_ref() {
-                    parts.insert(key, value);
-                }
-            }
-        }
+        let parts = persist::changed_partitions(&mut player.player, &mut prepared);
         if !parts.is_empty() {
             let payload = serde_json::to_vec(&serde_json::json!({"version":1,"partitions":parts}))
                 .map_err(|e| ShardError::internal(e.to_string()))?;
@@ -741,14 +729,7 @@ impl ShardWorker {
         let outcome = dtnext_rules::retro_refresh::refresh(&mut prepared, &package, now)
             .map_err(ShardError::from)?;
         if !outcome.changed { return Ok(()); }
-        let mut partitions = serde_json::Map::new();
-        for key in prepared.persist_dirty_partitions().into_iter().map(str::to_string).collect::<Vec<_>>() {
-            if let Some(value) = prepared.get(&[&key]) {
-                if Some(&value) != player.player.get(&[&key]).as_ref() {
-                    partitions.insert(key, value);
-                }
-            }
-        }
+        let partitions = persist::changed_partitions(&mut player.player, &mut prepared);
         let payload = serde_json::to_vec(&serde_json::json!({"retroVersion": 1, "partitions": partitions}))
             .map_err(|error| ShardError::internal(error.to_string()))?;
         self.log_record(now, uid, persist::OP_RETRO_REFRESH, &payload);
@@ -2604,16 +2585,8 @@ impl ShardWorker {
         let package = self.package.clone();
         let mut staged = PlayerWorker::new(prepared, package.clone());
         let reply = action(&mut staged, package.as_deref())?;
-        let keys: Vec<String> = staged.player.persist_dirty_partitions()
-            .into_iter().map(str::to_string).collect();
-        let mut partitions = serde_json::Map::new();
         let player = self.players.get_mut(uid).expect("player was prepared");
-        for key in keys {
-            let value = staged.player.get(&[&key]);
-            if value != player.player.get(&[&key]) {
-                if let Some(value) = value { partitions.insert(key, value); }
-            }
-        }
+        let partitions = persist::changed_partitions(&mut player.player, &mut staged.player);
         if !partitions.is_empty() {
             let payload = serde_json::to_vec(&serde_json::json!({"operation": operation, "partitions": partitions}))
                 .map_err(|error| ShardError::internal(error.to_string()))?;
@@ -2636,15 +2609,8 @@ impl ShardWorker {
         let package = self.package.clone();
         let mut staged = PlayerWorker::new(prepared, package.clone());
         let reply = action(&mut staged, package.as_deref())?;
-        let keys: Vec<String> = staged.player.persist_dirty_partitions().into_iter().map(str::to_owned).collect();
-        let mut parts = serde_json::Map::new();
         let player = self.players.get_mut(uid).expect("prepared quest player");
-        for key in keys {
-            let after = staged.player.get(&[&key]);
-            if after != player.player.get(&[&key]) {
-                if let Some(after) = after { parts.insert(key, after); }
-            }
-        }
+        let parts = persist::changed_partitions(&mut player.player, &mut staged.player);
         if !parts.is_empty() {
             let bytes = serde_json::to_vec(&serde_json::json!({"questVersion": 2, "partitions": parts}))
                 .map_err(|error| ShardError::internal(error.to_string()))?;

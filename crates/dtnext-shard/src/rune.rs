@@ -1,7 +1,7 @@
 //! 初代危机合约归档的准备态提交；新收据不复用旧 op200/201 的普通战斗解释。
 use super::*;
 use dtnext_rules::rune::{self, StartRequest};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 impl ShardWorker {
     pub(super) fn rune_archive_start(
@@ -91,15 +91,11 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("prepared rune archive player");
-        let mut parts = Map::new();
-        for key in ["activity", "dnExt"] {
-            let value = staged.player.get(&[key]);
-            if value != current.player.get(&[key]) {
-                if let Some(value) = value {
-                    parts.insert(key.to_string(), value);
-                }
-            }
-        }
+        let parts = persist::changed_partitions_for(
+            &mut current.player,
+            &mut staged.player,
+            ["activity", "dnExt"],
+        );
         if !parts.is_empty() {
             let payload = serde_json::to_vec(&json!({"runeArchiveVersion":1,"partitions":parts}))
                 .map_err(|e| ShardError::internal(e.to_string()))?;
