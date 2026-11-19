@@ -4,6 +4,9 @@
 
 use super::*;
 
+mod rlv2;
+pub use rlv2::Rlv2Command;
+
 /// 邮件附件入账条目（reactor → shard；与 rules::RewardBundle 同形）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailGrantItem {
@@ -1865,199 +1868,11 @@ pub enum ShardRequest {
         data: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /rlv2/createGame（WAL op=214）。
-    Rlv2CreateGame {
+    /// 集成战略领域命令；业务参数由命令携带，uid 与业务时间由外层统一管理。
+    Rlv2 {
         uid: String,
         now: i64,
-        theme: String,
-        mode: String,
-        mode_grade: i64,
-        predefined_id: Option<String>,
-        activity_id: Option<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/chooseInitialRelic（WAL op=215）。
-    Rlv2ChooseInitialRelic {
-        uid: String,
-        now: i64,
-        select: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/chooseInitialRecruitSet（WAL op=216）。
-    Rlv2ChooseInitialRecruitSet {
-        uid: String,
-        now: i64,
-        select: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/giveUpGame（WAL op=217；无对局时不写 WAL）。
-    Rlv2GiveUpGame {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/finishEvent（WAL op=218；进入第 1 层，payload 空）。
-    Rlv2FinishEvent {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/confirmPredict（WAL op=219；确认预测，payload 空）。
-    Rlv2ConfirmPredict {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/moveAndBattleStart（WAL op=220；payload {to,battleId}）。
-    Rlv2MoveAndBattleStart {
-        uid: String,
-        now: i64,
-        to: serde_json::Value,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/battleFinish（WAL op=221；payload 为解密后的权威战报结果）。
-    Rlv2BattleFinish {
-        uid: String,
-        now: i64,
-        data: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/chooseBattleReward（WAL op=222；payload {index,sub}）。
-    Rlv2ChooseBattleReward {
-        uid: String,
-        now: i64,
-        index: i64,
-        sub: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/finishBattleReward（WAL op=223；payload 空）。
-    Rlv2FinishBattleReward {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/moveTo（WAL op=224；payload {to}）。
-    Rlv2MoveTo {
-        uid: String,
-        now: i64,
-        to: serde_json::Value,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/selectChoice（WAL op=225；payload {choice}）。
-    Rlv2SelectChoice {
-        uid: String,
-        now: i64,
-        choice: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/activeRecruitTicket（WAL op=226；payload {id}）。
-    Rlv2ActiveRecruitTicket {
-        uid: String,
-        now: i64,
-        id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/recruitChar（WAL op=227；payload {ticketIndex,optionId}）。
-    Rlv2RecruitChar {
-        uid: String,
-        now: i64,
-        ticket_index: String,
-        option_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/closeRecruitTicket（WAL op=228；payload {id}）。
-    Rlv2CloseRecruitTicket {
-        uid: String,
-        now: i64,
-        id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/diceChoice（WAL op=229；payload {choice}）。
-    Rlv2DiceChoice {
-        uid: String,
-        now: i64,
-        choice: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/gameSettle（阶段 2；WAL op=230，payload 空）。
-    /// 结算响应需强制下发 current 全量与 outer.<theme> 五节，故不同于普通 delta 端点。
-    Rlv2GameSettle {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/shopAction（WAL op=232；buyGoods/leaveShop 也适配到本请求）。
-    Rlv2ShopAction {
-        uid: String,
-        now: i64,
-        buy: Vec<String>,
-        recycle: Vec<String>,
-        leave: bool,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/refreshShop（WAL op=233）。
-    Rlv2RefreshShop {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/bankPut（WAL op=253）。
-    Rlv2BankPut {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/bankWithdraw（WAL op=254；旧版可带 count，2.7.91 空体）。
-    Rlv2BankWithdraw {
-        uid: String,
-        now: i64,
-        count: Option<i64>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/confirmTraderReturn（WAL op=255）。
-    Rlv2ConfirmTraderReturn {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/shopBattleStart（WAL op=256）。
-    Rlv2ShopBattleStart {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/readEndingChange（WAL op=257）。
-    Rlv2ReadEndingChange {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/setPinned（WAL op=258；id=None 表示取消置顶）。
-    Rlv2SetPinned {
-        uid: String,
-        now: i64,
-        id: Option<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/chooseInitialExploreTool（WAL op=259；payload {select}）。
-    Rlv2ChooseInitialExploreTool {
-        uid: String,
-        now: i64,
-        select: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/confirmZoneReward（WAL op=260；payload {itemType}）。
-    Rlv2ConfirmZoneReward {
-        uid: String,
-        now: i64,
-        item_type: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// /rlv2/rerollNode（WAL op=261；payload {nodeIndex}）。
-    Rlv2RerollNode {
-        uid: String,
-        now: i64,
-        node_index: String,
+        command: Rlv2Command,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 形艺特辑业务与缩略图读取不推进无关周期。
@@ -2298,34 +2113,7 @@ impl ShardRequest {
             | Self::VecBreakDefendFinish { uid, now, .. }
             | Self::VecBreakOffenseStart { uid, now, .. }
             | Self::VecBreakOffenseFinish { uid, now, .. }
-            | Self::Rlv2CreateGame { uid, now, .. }
-            | Self::Rlv2ChooseInitialRelic { uid, now, .. }
-            | Self::Rlv2ChooseInitialRecruitSet { uid, now, .. }
-            | Self::Rlv2GiveUpGame { uid, now, .. }
-            | Self::Rlv2FinishEvent { uid, now, .. }
-            | Self::Rlv2ConfirmPredict { uid, now, .. }
-            | Self::Rlv2MoveAndBattleStart { uid, now, .. }
-            | Self::Rlv2BattleFinish { uid, now, .. }
-            | Self::Rlv2ChooseBattleReward { uid, now, .. }
-            | Self::Rlv2FinishBattleReward { uid, now, .. }
-            | Self::Rlv2MoveTo { uid, now, .. }
-            | Self::Rlv2SelectChoice { uid, now, .. }
-            | Self::Rlv2ActiveRecruitTicket { uid, now, .. }
-            | Self::Rlv2RecruitChar { uid, now, .. }
-            | Self::Rlv2CloseRecruitTicket { uid, now, .. }
-            | Self::Rlv2DiceChoice { uid, now, .. }
-            | Self::Rlv2GameSettle { uid, now, .. }
-            | Self::Rlv2ShopAction { uid, now, .. }
-            | Self::Rlv2RefreshShop { uid, now, .. }
-            | Self::Rlv2BankPut { uid, now, .. }
-            | Self::Rlv2BankWithdraw { uid, now, .. }
-            | Self::Rlv2ConfirmTraderReturn { uid, now, .. }
-            | Self::Rlv2ShopBattleStart { uid, now, .. }
-            | Self::Rlv2ReadEndingChange { uid, now, .. }
-            | Self::Rlv2SetPinned { uid, now, .. }
-            | Self::Rlv2ChooseInitialExploreTool { uid, now, .. }
-            | Self::Rlv2ConfirmZoneReward { uid, now, .. }
-            | Self::Rlv2RerollNode { uid, now, .. } => Some((uid.as_str(), *now)),
+            | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::GalleryCommand { .. }
             | Self::GalleryThumbnail { .. }
             | Self::GetThumbnailUrl { .. }

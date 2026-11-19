@@ -23,7 +23,7 @@ mod commit;
 mod storage;
 use storage::ShardStore;
 pub use dtnext_rules::social_profile::SocialProfileContext;
-pub use request::{ClueOp, MailGrantItem, ShardRequest};
+pub use request::{ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,

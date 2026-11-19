@@ -1,0 +1,73 @@
+//! 集成战略实时请求分发。
+
+use super::super::ShardWorker;
+use crate::{Rlv2Command, ShardResult};
+
+pub(super) fn dispatch(
+    worker: &mut ShardWorker,
+    uid: &str,
+    now: i64,
+    command: Rlv2Command,
+) -> ShardResult {
+    match command {
+        Rlv2Command::CreateGame {
+            theme,
+            mode,
+            mode_grade,
+            predefined_id,
+            activity_id,
+        } => worker.rlv2_create_game(
+            uid,
+            now,
+            &theme,
+            &mode,
+            mode_grade,
+            predefined_id.as_deref(),
+            activity_id.as_deref(),
+        ),
+        Rlv2Command::ChooseInitialRelic { select } => {
+            worker.rlv2_choose_initial_relic(uid, now, &select)
+        }
+        Rlv2Command::ChooseInitialRecruitSet { select } => {
+            worker.rlv2_choose_initial_recruit_set(uid, now, &select)
+        }
+        Rlv2Command::GiveUpGame => worker.rlv2_give_up_game(uid, now),
+        Rlv2Command::FinishEvent => worker.rlv2_finish_event(uid, now),
+        Rlv2Command::ConfirmPredict => worker.rlv2_confirm_predict(uid, now),
+        Rlv2Command::MoveAndBattleStart { to } => worker.rlv2_move_and_battle_start(uid, now, &to),
+        Rlv2Command::BattleFinish { data } => worker.rlv2_battle_finish(uid, now, &data),
+        Rlv2Command::ChooseBattleReward { index, sub } => {
+            worker.rlv2_choose_battle_reward(uid, now, index, sub)
+        }
+        Rlv2Command::FinishBattleReward => worker.rlv2_finish_battle_reward(uid, now),
+        Rlv2Command::MoveTo { to } => worker.rlv2_move_to(uid, now, &to),
+        Rlv2Command::SelectChoice { choice } => worker.rlv2_select_choice(uid, now, &choice),
+        Rlv2Command::ActiveRecruitTicket { id } => worker.rlv2_active_recruit_ticket(uid, now, &id),
+        Rlv2Command::RecruitChar {
+            ticket_index,
+            option_id,
+        } => worker.rlv2_recruit_char(uid, now, &ticket_index, &option_id),
+        Rlv2Command::CloseRecruitTicket { id } => worker.rlv2_close_recruit_ticket(uid, now, &id),
+        Rlv2Command::DiceChoice { choice } => worker.rlv2_dice_choice(uid, now, &choice),
+        Rlv2Command::GameSettle => worker.rlv2_game_settle(uid, now),
+        Rlv2Command::ShopAction {
+            buy,
+            recycle,
+            leave,
+        } => worker.rlv2_shop_action(uid, now, &buy, &recycle, leave),
+        Rlv2Command::RefreshShop => worker.rlv2_refresh_shop(uid, now),
+        Rlv2Command::BankPut => worker.rlv2_bank_put(uid, now),
+        Rlv2Command::BankWithdraw { count } => worker.rlv2_bank_withdraw(uid, now, count),
+        Rlv2Command::ConfirmTraderReturn => worker.rlv2_confirm_trader_return(uid, now),
+        Rlv2Command::ShopBattleStart => worker.rlv2_shop_battle_start(uid, now),
+        Rlv2Command::ReadEndingChange => worker.rlv2_read_ending_change(uid, now),
+        Rlv2Command::SetPinned { id } => worker.rlv2_set_pinned(uid, now, id.as_deref()),
+        Rlv2Command::ChooseInitialExploreTool { select } => {
+            worker.rlv2_choose_initial_explore_tool(uid, now, &select)
+        }
+        Rlv2Command::ConfirmZoneReward { item_type } => {
+            worker.rlv2_confirm_zone_reward(uid, now, &item_type)
+        }
+        Rlv2Command::RerollNode { node_index } => worker.rlv2_reroll_node(uid, now, &node_index),
+    }
+}
