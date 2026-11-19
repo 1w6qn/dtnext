@@ -103,11 +103,15 @@ pub(super) fn tick_elapsed(
     let activate_dorm = version >= crate::persist::BUILDING_ELAPSED_DORM_LOCK
         && package.is_some()
         && !dtnext_rules::mood::dorm_lock_enabled(player);
+    let activate_trade_init = version >= crate::persist::BUILDING_ELAPSED_TRADE_INIT
+        && package.is_some()
+        && !dtnext_rules::trading::trade_init_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
         && !activate_trade
         && !activate_dorm
+        && !activate_trade_init
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -129,12 +133,15 @@ pub(super) fn tick_elapsed(
     }
     if let Some(package) = package.filter(|_| activate_trade) {
         dtnext_rules::trading::enable_fixed_orders(player, ts)?;
-        dtnext_rules::trading::prepare_fixed_orders(player, package)?;
+        dtnext_rules::trading::prepare_fixed_orders(player, package, ts)?;
     }
     if activate_dorm {
         dtnext_rules::mood::enable_dorm_lock(player, ts)?;
     }
-    if activate_dorm || (activate_recycle && clock == Some(ts)) {
+    if activate_trade_init {
+        dtnext_rules::trading::enable_trade_init(player, ts)?;
+    }
+    if activate_dorm || activate_trade_init || (activate_recycle && clock == Some(ts)) {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
     }
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);
