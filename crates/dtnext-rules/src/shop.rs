@@ -6,9 +6,9 @@
 //!   FurniGoodList/SocialGoodList），内容包 `shop_client_table` 只有展示/解锁/礼包元数据；
 //! - 列表响应 = 静态表 + 存档已购（REP availCount 抬升、Social charPurchase/costSocialPoint 合并、
 //!   Extra lastClick 回填）+ 统一补齐 CS 响应类字段（避免客户端 null 解引用）；
-//! - 读端点不写存档（参考实现跨日/跨月刷新会写档，本层不做，刷新留给写端点/后台任务）；
-//! - D3（切片 141）：静态商品按原始 `goodStartTime/goodEndTime` 过滤，过期窗口不再顺移成
-//!   `now±N 天`；缺官方在售数据的旧条目过期即不下发（与购买侧同一口径）。
+//! - 列表窗口和静态/专用生成器由 `shop-schedule.json` 选择；商品、分组、整店窗口分别处理，
+//!   不把卡池/活动/周期刷新压成同一种商品起止时间；购买侧仍执行自己的时间与限购校验；
+//! - 商品窗口不做过期顺移（例如 `now±N 天`），缺少新载荷时不伪造下一期商品。
 //! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
 //! - `checkForbidden` 按 CS `PlayerCheckForbiddenResult` 回 `{gacha:[],shop:[]}`（参考实现字段名错误，不采用）。
 //! - 切片 161（task-93）：GP 礼包商店的展示数据来自官方响应载荷 `data/shop/GPGoodList.json`
@@ -20,6 +20,7 @@ use std::path::Path;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::blob_source::{BlobSource, DirSource};
@@ -48,9 +49,44 @@ const FILE_CASH: &str = "CashGoodList.json";
 const FILE_GP: &str = "GPGoodList.json";
 const FILE_FURNI: &str = "FurniGoodList.json";
 const FILE_SOCIAL: &str = "SocialGoodList.json";
+const FILE_SCHEDULE: &str = "shop-schedule.json";
+
+/// 列表侧的时间窗口投影。购买侧始终独立执行商品/商店窗口校验。
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ListWindowPolicy {
+    PassThrough,
+    ShopEnd,
+    ActiveGoodList,
+    ActiveGoodsAndGroups,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ShopGenerator {
+    Snapshot,
+    DailyCreditRows,
+    LimitedPool,
+    ScheduledPackages,
+    VoucherSkins,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShopScheduleFile {
+    version: u32,
+    stores: std::collections::HashMap<String, ScheduleEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ScheduleEntry {
+    generator: ShopGenerator,
+    list_window: ListWindowPolicy,
+}
 
 /// 商店列表种类（与契约 handler 一一对应）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShopListKind {
     Low,
     High,
@@ -124,6 +160,7 @@ pub struct ShopTables {
     furni: Value,
     social: Value,
     rows: crate::credit_shop::CreditRows,
+    schedule: std::collections::HashMap<ShopListKind, ScheduleEntry>,
 }
 
 impl ShopTables {
@@ -142,6 +179,7 @@ impl ShopTables {
     pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
+        let schedule = load_schedule(src)?;
         Ok(Self {
             low: load_source(src, FILE_LOW)?,
             high: load_source(src, FILE_HIGH)?,
@@ -156,6 +194,7 @@ impl ShopTables {
             furni: load_source(src, FILE_FURNI)?,
             social: load_source(src, FILE_SOCIAL)?,
             rows: crate::credit_shop::CreditRows::from_source(src)?,
+            schedule,
         })
     }
 
@@ -224,7 +263,7 @@ impl ShopTables {
         now: i64,
         gacha: Option<&GachaTables>,
     ) -> Value {
-        match kind {
+        let mut out = match kind {
             ShopListKind::Low => {
                 // 切片 164：载荷直接来自官服真实响应（groups/shopEndTime/groupsInfo/type 均为
                 // 服务端定义字段），不再用空值覆盖；LS 的「期次轮转」由 refresh_ls_shop 负责。
@@ -246,7 +285,6 @@ impl ShopTables {
                 // 未来窗口的商品**一起下发**（54 = 34 无期限 + 17 当前 + 3 未来），客户端
                 // 自行按 goodStartTime/goodEndTime 过滤；服务端不做 fail-closed 裁剪。
                 // 购买侧仍按窗口拒绝（见 shop_buy::buy_store_good）。
-                let _ = now;
                 if !out
                     .as_object()
                     .is_some_and(|map| map.get("progressGoodList").is_some_and(Value::is_object))
@@ -264,16 +302,18 @@ impl ShopTables {
                 // 窗口已过期）；顺移会把历史限时商品改写成「now+90 天」重新常驻在售。
                 // 官方该区按「批次」追加/轮换（PRTS 采购凭证区信物刷新记录 01→05），批次数据
                 // 内容包没有，本轮不做轮换；过期条目在这里过滤，购买侧按原始窗口拒绝。
-                retain_open_goods(&mut out, now);
                 let last_click = state.get_i64(&["shop", "ES", "lastClick"]).unwrap_or(0);
                 set_field(&mut out, "lastClick", json!(last_click));
                 set_field(&mut out, "newFlag", json!([]));
                 out
             }
             ShopListKind::Lmtgs => {
-                // 限定商店：按当期 LIMITED 池动态生成商品 + 静态表当期池商品合并
-                // （参考 buildLMTGSGoodList/getLMTGSGoodListView）。
-                let mut out = crate::limited_shop::limit_list(&self.lmtgs, gacha, now);
+                // 限定商店生成策略由 shop-schedule.json 选择；商品仍取卡池与兑换期限配置。
+                let mut out = if self.generator(kind) == ShopGenerator::LimitedPool {
+                    crate::limited_shop::limit_list(&self.lmtgs, gacha, now)
+                } else {
+                    self.lmtgs.clone()
+                };
                 ensure_array(&mut out, "goodList");
                 set_field(&mut out, "newFlag", json!([]));
                 out
@@ -293,7 +333,6 @@ impl ShopTables {
             }
             ShopListKind::Skin => {
                 let mut out = self.skin.clone();
-                retain_open_goods(&mut out, now);
                 filter_skin_goods(&mut out, package);
                 set_field(&mut out, "gachaGoodList", json!([]));
                 out
@@ -303,24 +342,75 @@ impl ShopTables {
                 ensure_array(&mut out, "goodList");
                 out
             }
-            ShopListKind::Gp => self.gp_list(package, state, now),
+            ShopListKind::Gp => {
+                if self.generator(kind) == ShopGenerator::ScheduledPackages {
+                    self.gp_list(package, state, now)
+                } else {
+                    self.gp.clone()
+                }
+            }
             ShopListKind::Furni => {
                 let mut out = self.furni.clone();
                 ensure_array(&mut out, "goods");
                 ensure_array(&mut out, "groups");
-                if let Some(goods) = out.get_mut("goods").and_then(Value::as_array_mut) { goods.retain(|good| good_window_open(good,now)); }
-                if let Some(groups) = out.get_mut("groups").and_then(Value::as_array_mut) { groups.retain(|group| good_window_open(group,now)); }
                 add_furni_image_lists(&mut out);
                 out
             }
-            ShopListKind::Social => self.social_list(package, state, now),
+            ShopListKind::Social => {
+                if self.generator(kind) == ShopGenerator::DailyCreditRows {
+                    self.social_list(package, state, now)
+                } else {
+                    let mut out = self.social.clone();
+                    ensure_array(&mut out, "goodList");
+                    merge_social_state(&mut out, state);
+                    out
+                }
+            }
             ShopListKind::VoucherSkin => {
                 let mut out = self.skin.clone();
-                retain_open_goods(&mut out, now);
-                filter_voucher_skin_goods(&mut out, package);
+                if self.generator(kind) == ShopGenerator::VoucherSkins {
+                    filter_voucher_skin_goods(&mut out, package);
+                } else {
+                    filter_skin_goods(&mut out, package);
+                }
                 json!({ "goodList": out.get("goodList").cloned().unwrap_or_else(|| json!([])) })
             }
+        };
+        self.apply_list_window(kind, &mut out, now);
+        out
+    }
+
+    fn apply_list_window(&self, kind: ShopListKind, value: &mut Value, now: i64) {
+        let policy = self
+            .schedule
+            .get(&kind)
+            .map(|entry| entry.list_window)
+            .unwrap_or_else(|| default_list_window(kind));
+        match policy {
+            ListWindowPolicy::PassThrough => {}
+            ListWindowPolicy::ShopEnd => {
+                if value
+                    .get("shopEndTime")
+                    .and_then(value_i64)
+                    .is_some_and(|end| end > 0 && now > end)
+                {
+                    ensure_array(value, "goodList");
+                    set_field(value, "goodList", json!([]));
+                }
+            }
+            ListWindowPolicy::ActiveGoodList => retain_open_goods(value, now),
+            ListWindowPolicy::ActiveGoodsAndGroups => {
+                retain_open_array(value, "goods", now);
+                retain_open_array(value, "groups", now);
+            }
         }
+    }
+
+    fn generator(&self, kind: ShopListKind) -> ShopGenerator {
+        self.schedule
+            .get(&kind)
+            .map(|entry| entry.generator)
+            .unwrap_or_else(|| default_generator(kind))
     }
 
     /// GP 礼包商店列表（切片 161）：官方响应载荷 + 内容包目录校验 + 时间窗/等级过滤。
@@ -544,6 +634,65 @@ fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
     }
 }
 
+fn load_schedule(
+    src: &dyn BlobSource,
+) -> Result<std::collections::HashMap<ShopListKind, ScheduleEntry>, RuleError> {
+    let Some(bytes) = src.blob(FILE_SCHEDULE) else {
+        return Ok(Default::default());
+    };
+    let schedule: ShopScheduleFile = serde_json::from_slice(&bytes).map_err(|err| {
+        RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}"))
+    })?;
+    if schedule.version != 1 {
+        return Err(RuleError::internal(format!(
+            "不支持的商店窗口配置版本: {}",
+            schedule.version
+        )));
+    }
+    let mut policies = std::collections::HashMap::new();
+    for (name, entry) in schedule.stores {
+        let kind = ShopListKind::from_wire(&name)
+            .ok_or_else(|| RuleError::internal(format!("未知商店窗口配置: {name}")))?;
+        if !generator_allowed(kind, entry.generator) {
+            return Err(RuleError::internal(format!(
+                "商店生成器与商店类型不匹配: {name}"
+            )));
+        }
+        policies.insert(kind, entry);
+    }
+    Ok(policies)
+}
+
+fn generator_allowed(kind: ShopListKind, generator: ShopGenerator) -> bool {
+    match kind {
+        ShopListKind::Lmtgs => matches!(generator, ShopGenerator::LimitedPool),
+        ShopListKind::Gp => matches!(generator, ShopGenerator::ScheduledPackages),
+        ShopListKind::Social => matches!(generator, ShopGenerator::DailyCreditRows),
+        ShopListKind::VoucherSkin => matches!(generator, ShopGenerator::VoucherSkins),
+        _ => matches!(generator, ShopGenerator::Snapshot),
+    }
+}
+
+fn default_generator(kind: ShopListKind) -> ShopGenerator {
+    match kind {
+        ShopListKind::Lmtgs => ShopGenerator::LimitedPool,
+        ShopListKind::Gp => ShopGenerator::ScheduledPackages,
+        ShopListKind::Social => ShopGenerator::DailyCreditRows,
+        ShopListKind::VoucherSkin => ShopGenerator::VoucherSkins,
+        _ => ShopGenerator::Snapshot,
+    }
+}
+
+fn default_list_window(kind: ShopListKind) -> ListWindowPolicy {
+    match kind {
+        ShopListKind::Extra | ShopListKind::Skin | ShopListKind::VoucherSkin => {
+            ListWindowPolicy::ActiveGoodList
+        }
+        ShopListKind::Furni => ListWindowPolicy::ActiveGoodsAndGroups,
+        _ => ListWindowPolicy::PassThrough,
+    }
+}
+
 fn ensure_array(value: &mut Value, key: &str) {
     if !value
         .as_object()
@@ -593,7 +742,11 @@ pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
 
 /// 列表投影：过滤掉窗口未开始/已结束的商品（`goodList` 不存在的形状原样返回）。
 fn retain_open_goods(value: &mut Value, now: i64) {
-    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
+    retain_open_array(value, "goodList", now);
+}
+
+fn retain_open_array(value: &mut Value, field: &str, now: i64) {
+    let Some(goods) = value.get_mut(field).and_then(Value::as_array_mut) else {
         return;
     };
     goods.retain(|good| good_window_open(good, now));

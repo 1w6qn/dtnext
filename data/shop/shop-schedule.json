@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "stores": {
+    "low": {
+      "generator": "snapshot",
+      "listWindow": "shop_end"
+    },
+    "high": {
+      "generator": "snapshot",
+      "listWindow": "pass_through"
+    },
+    "classic": {
+      "generator": "snapshot",
+      "listWindow": "pass_through"
+    },
+    "extra": {
+      "generator": "snapshot",
+      "listWindow": "active_good_list"
+    },
+    "lmtgs": {
+      "generator": "limited_pool",
+      "listWindow": "pass_through"
+    },
+    "epgs": {
+      "generator": "snapshot",
+      "listWindow": "pass_through"
+    },
+    "rep": {
+      "generator": "snapshot",
+      "listWindow": "pass_through"
+    },
+    "skin": {
+      "generator": "snapshot",
+      "listWindow": "active_good_list"
+    },
+    "cash": {
+      "generator": "snapshot",
+      "listWindow": "pass_through"
+    },
+    "gp": {
+      "generator": "scheduled_packages",
+      "listWindow": "pass_through"
+    },
+    "furni": {
+      "generator": "snapshot",
+      "listWindow": "active_goods_and_groups"
+    },
+    "social": {
+      "generator": "daily_credit_rows",
+      "listWindow": "pass_through"
+    },
+    "voucher-skin": {
+      "generator": "voucher_skins",
+      "listWindow": "active_good_list"
+    }
+  }
+}
