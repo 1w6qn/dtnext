@@ -1230,7 +1230,7 @@ impl ShardWorker {
         player.save_diy_preset_solution_response(name, solution_id, solution, &furniture)
     }
 
-    /// 模块 #2：/building/changeDiySolution（写房间 diySolution 并重算 comfort）。
+    /// /building/changeDiySolution：普通宿舍氛围变化时先结算旧基建时钟。
     fn change_diy_solution(
         &mut self,
         uid: &str,
@@ -1238,17 +1238,14 @@ impl ShardWorker {
         room_slot_id: &str,
         solution: &serde_json::Value,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2, "roomSlotId": room_slot_id, "solution": solution });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_DIY_SOLUTION, &payload);
         let furniture = self.resources.furniture.clone();
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_diy_solution_response(room_slot_id, solution, &furniture, package.as_deref())
+        self.commit_timed_building_request(
+            uid,
+            now,
+            OP_CHANGE_DIY_SOLUTION,
+            serde_json::json!({ "roomSlotId": room_slot_id, "solution": solution }),
+            |player| player.change_diy_solution_response(now, room_slot_id, solution, &furniture),
+        )
     }
 
     /// 模块 #2：/building/editLockQueue（lockPos → rooms.DORMITORY[slot].lockQueue）。
