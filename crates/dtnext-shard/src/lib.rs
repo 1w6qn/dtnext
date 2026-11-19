@@ -1633,23 +1633,12 @@ impl ShardWorker {
         char_inst_id: i64,
         exp_mats: &[(String, i64)],
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mats: Vec<serde_json::Value> = exp_mats
-            .iter()
-            .map(|(id, count)| serde_json::json!({ "id": id, "count": count }))
-            .collect();
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "expMats": mats });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_CHAR, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_char_response(char_inst_id, exp_mats, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_UPGRADE_CHAR, |player, package| {
+            player.upgrade_char_response(now, char_inst_id, exp_mats, package)
+        })
     }
 
-    /// 模块 #6：/charBuild/evolveChar（先写 WAL，再精英化）。
+    /// 模块 #6：/charBuild/evolveChar（精英化与基建技能切档一并提交）。
     fn evolve_char(
         &mut self,
         uid: &str,
@@ -1657,22 +1646,12 @@ impl ShardWorker {
         char_inst_id: i64,
         dest_evolve_phase: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "destEvolvePhase": dest_evolve_phase
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EVOLVE_CHAR, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.evolve_char_response(char_inst_id, dest_evolve_phase, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_EVOLVE_CHAR, |player, package| {
+            player.evolve_char_response(now, char_inst_id, dest_evolve_phase, package)
+        })
     }
 
-    /// 模块 #6：/charBuild/evolveCharUseItem（先写 WAL，再用精二直升券）。
+    /// 模块 #6：/charBuild/evolveCharUseItem（精二直升券）。
     fn evolve_char_use_item(
         &mut self,
         uid: &str,
@@ -1681,19 +1660,12 @@ impl ShardWorker {
         item_id: &str,
         inst_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id, "instId": inst_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EVOLVE_CHAR_USE_ITEM, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.evolve_char_use_item_response(char_inst_id, item_id, inst_id, now, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_EVOLVE_CHAR_USE_ITEM, |player, package| {
+            player.evolve_char_use_item_response(char_inst_id, item_id, inst_id, now, package)
+        })
     }
 
-    /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（先写 WAL，再用满级券）。
+    /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（满级直升券）。
     fn upgrade_char_level_max_use_item(
         &mut self,
         uid: &str,
@@ -1702,16 +1674,9 @@ impl ShardWorker {
         item_id: &str,
         inst_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id, "instId": inst_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_char_level_max_use_item_response(char_inst_id, item_id, inst_id, now, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM, |player, package| {
+            player.upgrade_char_level_max_use_item_response(char_inst_id, item_id, inst_id, now, package)
+        })
     }
 
     /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（先写 WAL，再用专精券）。

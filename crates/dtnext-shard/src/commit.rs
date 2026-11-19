@@ -44,15 +44,39 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
+        self.commit_user_partitions(uid, now, operation, false, action)
+    }
+
+    pub(super) fn commit_user_request_checked(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_user_partitions(uid, now, operation, true, action)
+    }
+
+    fn commit_user_partitions(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        checked: bool,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
             let player = worker.players.get_mut(uid).expect("player was prepared");
             let partitions = persist::changed_partitions(&mut player.player, staged);
             if !partitions.is_empty() {
-                let payload = serde_json::to_vec(
-                    &serde_json::json!({"operation": operation, "partitions": partitions}),
-                )
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-                worker.log_record(now, uid, persist::OP_USER_COMMIT_V2, &payload);
+                let payload = serde_json::json!({"operation": operation, "partitions": partitions});
+                if checked {
+                    worker.append_optional_checked_json(uid, now, persist::OP_USER_COMMIT_V2, &payload)?;
+                } else {
+                    let bytes = serde_json::to_vec(&payload)
+                        .map_err(|error| ShardError::internal(error.to_string()))?;
+                    worker.log_record(now, uid, persist::OP_USER_COMMIT_V2, &bytes);
+                }
             }
             Ok(reply)
         })

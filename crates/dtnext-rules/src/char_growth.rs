@@ -65,6 +65,37 @@ impl GrowthOutcome {
     }
 }
 
+/// 驻站干员养成改变技能前先结算旧技能；养成被拒绝时丢弃候选态。
+pub fn with_building_growth(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    now: i64,
+    grow: impl FnOnce(&mut PlayerState) -> Result<GrowthOutcome, RuleError>,
+) -> Result<GrowthOutcome, RuleError> {
+    let (Some(package), Some(clock)) = (package, crate::accrue::building_clock(state)) else {
+        return grow(state);
+    };
+    let slots = state.object_keys(&["building", "roomSlots"]).unwrap_or_default();
+    let stationed = char_inst_id > 0 && slots.iter().any(|slot| {
+        state.get(&["building", "roomSlots", slot, "charInstIds"])
+            .as_ref().and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(char_inst_id)))
+    });
+    if !stationed {
+        return grow(state);
+    }
+    let now = now.max(clock);
+    let mut prepared = state.fork();
+    crate::accrue::accrue_building_outputs_to(&mut prepared, Some(package), now)?;
+    let outcome = grow(&mut prepared)?;
+    if outcome.changed {
+        crate::mood::recompute_char_scales_at(&mut prepared, Some(package), now)?;
+        *state = prepared;
+    }
+    Ok(outcome)
+}
+
 /// 升级曲线（按精英阶段分行）与精英化金币表。
 struct ConstMaps {
     exp: Vec<Vec<i64>>,
