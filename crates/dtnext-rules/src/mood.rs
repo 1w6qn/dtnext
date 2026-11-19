@@ -1812,6 +1812,7 @@ pub fn recompute_char_scales_at(
             .map(|(_, projection)| projection),
     )?;
     if highest_per_slot {
+        crate::trading::prepare_fixed_orders(state, package)?;
         crate::accrue::project_labor_speed(state)?;
         if now > 0 {
             crate::accrue::refresh_hire_timeline(state, package, now)?;
