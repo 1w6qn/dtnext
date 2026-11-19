@@ -520,13 +520,14 @@ const DORM_ALL_TEAM_GROUP: &str = "dorm_rec_all&tag";
 const DORM_SINGLE_TEAM_GROUP: &str = "dorm_rec_single&tag";
 
 struct DormTeamRate {
+    group: &'static str,
     laios: bool,
     named_members: Vec<String>,
     boosted: f64,
 }
 
 impl DormTeamRate {
-    fn parse(description: &str, package: &Package) -> Option<Self> {
+    fn parse(group: &'static str, description: &str, package: &Package) -> Option<Self> {
         let values = parse_vup_values(description);
         let boosted = *values.first()? + *values.get(1)?;
         let mut laios = false;
@@ -539,35 +540,97 @@ impl DormTeamRate {
             match term {
                 "cc.tag.dungeon" => laios = true,
                 // 狩猎小队跨 TeamId，不能把行动组或预备组全员算进去。
-                "cc.tag.mh" | "cc.tag.mh2" => {
+                "cc.tag.mh" | "cc.tag.mh2" | "cc.g.sm" | "cc.g.laterano" | "cc.gvial" => {
                     named_members.extend(crate::room_speed::term_member_names(package, term));
                 }
                 _ => {}
             }
         }
+        if named_members.is_empty() && group == "dorm_rec_single_P" {
+            if let Some(name) = description
+                .split_once("如果目标是")
+                .and_then(|(_, clause)| keyword_text(clause))
+                .filter(|name| !name.contains('<'))
+            {
+                named_members.push(name.to_owned());
+            }
+        }
         (laios || !named_members.is_empty()).then_some(Self {
+            group,
             laios,
             named_members,
             boosted,
         })
     }
 
-    fn max_for(rates: &[Self], package: &Package, char_id: &str) -> Option<f64> {
-        let character = package.record("character_table", "Characters", char_id)?;
-        let laios = character
-            .str("TeamId")
-            .is_some_and(|team| team.eq_ignore_ascii_case("laios"));
-        let name = character.str("Name");
-        rates
-            .iter()
-            .filter(|rate| {
-                (rate.laios && laios)
-                    || name
-                        .is_some_and(|name| rate.named_members.iter().any(|member| member == name))
-            })
-            .map(|rate| rate.boosted)
-            .reduce(f64::max)
+    fn matches(&self, character: dtnext_data::Record<'_>) -> bool {
+        (self.laios
+            && character
+                .str("TeamId")
+                .is_some_and(|team| team.eq_ignore_ascii_case("laios")))
+            || character
+                .str("Name")
+                .is_some_and(|name| self.named_members.iter().any(|member| member == name))
     }
+}
+
+const DORM_LOCK_ENABLED: &[&str] = &["building", "dormSingleLockAt"];
+
+pub fn dorm_lock_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some()
+}
+
+pub fn enable_dorm_lock(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !dorm_lock_enabled(state) {
+        crate::ext::ext_set_i64(state, DORM_LOCK_ENABLED, now)?;
+    }
+    Ok(())
+}
+
+fn lock_dorm_single_target(
+    state: &mut PlayerState,
+    slot: &str,
+    owners: &[i64],
+    eligible: impl Fn(i64) -> bool,
+    fallback: Option<i64>,
+) -> Result<Option<i64>, RuleError> {
+    let path = ["building", "dormSingleLock", slot];
+    let seats = state
+        .get(&["building", "roomSlots", slot, "charInstIds"])
+        .unwrap_or_default();
+    let seat = |inst| {
+        seats
+            .as_array()?
+            .iter()
+            .position(|value| value.as_i64() == Some(inst))
+    };
+    let owners: Vec<_> = owners
+        .iter()
+        .filter_map(|&inst| Some((inst, seat(inst)?)))
+        .collect();
+    let prior = crate::ext::ext_get(state, &path);
+    let kept = prior.as_ref().and_then(|lock| {
+        let target = lock["target"].as_i64()?;
+        let target_seat = seat(target)?;
+        let same_owner = lock["owners"].as_array()?.iter().any(|entry| {
+            owners.iter().any(|&(inst, pos)| {
+                entry[0].as_i64() == Some(inst) && entry[1].as_u64() == Some(pos as u64)
+            })
+        });
+        (same_owner && eligible(target) && lock["seat"].as_u64() == Some(target_seat as u64))
+            .then_some(target)
+    });
+    let chosen = kept.or(fallback).filter(|_| !owners.is_empty());
+    if let Some((target, pos)) = chosen.and_then(|target| Some((target, seat(target)?))) {
+        // 新增持有者不改变已有锁；只在旧持有者都离开或目标不再有效时重选。
+        let next = serde_json::json!({"target": target, "seat": pos, "owners": owners});
+        if prior.as_ref() != Some(&next) {
+            crate::ext::ext_set(state, &path, next)?;
+        }
+    } else {
+        crate::ext::ext_remove(state, &path)?;
+    }
+    Ok(chosen)
 }
 
 /// 无状态工具入口，保留旧规则：返回指定房间类型下所有已解锁技能行。
@@ -1078,6 +1141,7 @@ pub fn recompute_char_scales_at(
         }
     }
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&room_slots);
+    let dorm_lock = crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some_and(|at| now >= at);
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
@@ -1120,12 +1184,18 @@ pub fn recompute_char_scales_at(
             // 没有基建时钟的旧 WAL 仍只消费描述里的第一个数值。
             if highest_per_slot {
                 for buff in buffs {
-                    let rates = match buff_group_key(&buff.buff_id) {
-                        DORM_ALL_TEAM_GROUP => &mut all_team_rates,
-                        DORM_SINGLE_TEAM_GROUP => &mut single_team_rates,
+                    let (rates, group) = match buff_group_key(&buff.buff_id) {
+                        DORM_ALL_TEAM_GROUP => (&mut all_team_rates, DORM_ALL_TEAM_GROUP),
+                        DORM_SINGLE_TEAM_GROUP => (&mut single_team_rates, DORM_SINGLE_TEAM_GROUP),
+                        "dorm_rec_single_P" if dorm_lock => {
+                            (&mut single_team_rates, "dorm_rec_single_P")
+                        }
+                        "dorm_rec_single_power" if dorm_lock => {
+                            (&mut single_team_rates, "dorm_rec_single_power")
+                        }
                         _ => continue,
                     };
-                    if let Some(rate) = DormTeamRate::parse(&buff.description, package) {
+                    if let Some(rate) = DormTeamRate::parse(group, &buff.description, package) {
                         rates.push(rate);
                     }
                 }
@@ -1175,7 +1245,14 @@ pub fn recompute_char_scales_at(
             for inst in &info.members {
                 let boosted = char_ids
                     .get(inst)
-                    .and_then(|id| DormTeamRate::max_for(&all_team_rates, package, id));
+                    .and_then(|id| package.record("character_table", "Characters", id))
+                    .and_then(|char| {
+                        all_team_rates
+                            .iter()
+                            .filter(|rate| rate.matches(char))
+                            .map(|rate| rate.boosted)
+                            .reduce(f64::max)
+                    });
                 if let Some(boosted) = boosted.filter(|&boosted| boosted > base) {
                     // 房间已计入同族基础档，只给目标补足到它的最高档。
                     team_bonus_of.insert(*inst, boosted - base);
@@ -1199,7 +1276,10 @@ pub fn recompute_char_scales_at(
         let mut single_target = None;
         let mut lowest_ap = i64::MAX;
         for (inst, ap) in aps.iter().copied() {
-            if single_owners.contains(&inst) || ap >= MAX_AP {
+            if single_owners.contains(&inst)
+                || ap >= MAX_AP
+                || (dorm_lock && exclude_other.contains(&inst))
+            {
                 continue;
             }
             if ap < lowest_ap {
@@ -1207,17 +1287,44 @@ pub fn recompute_char_scales_at(
                 single_target = Some(inst);
             }
         }
-        if let Some(boosted) = single_target
+        if dorm_lock {
+            single_target = lock_dorm_single_target(
+                state,
+                slot_id,
+                &single_owners,
+                |inst| {
+                    !single_owners.contains(&inst)
+                        && !exclude_other.contains(&inst)
+                        && aps.iter().any(|&(id, ap)| id == inst && ap < MAX_AP)
+                },
+                single_target,
+            )?;
+        }
+        if let Some(character) = single_target
             .filter(|_| !single_team_rates.is_empty())
             .and_then(|inst| char_ids.get(&inst))
-            .and_then(|id| DormTeamRate::max_for(&single_team_rates, package, id))
+            .and_then(|id| package.record("character_table", "Characters", id))
         {
-            single_entries.push(DormBuffEntry {
-                group: DORM_SINGLE_TEAM_GROUP.to_string(),
-                value: boosted,
-            });
+            single_entries.extend(
+                single_team_rates
+                    .iter()
+                    .filter(|rate| rate.matches(character))
+                    .map(|rate| DormBuffEntry {
+                        group: rate.group.to_string(),
+                        value: rate.boosted,
+                    }),
+            );
         }
-        let single_bonus = sum_by_group_max(&single_entries);
+        let single_bonus = if dorm_lock {
+            single_target.map_or(0.0, |_| {
+                single_entries
+                    .iter()
+                    .map(|entry| entry.value)
+                    .fold(0.0, f64::max)
+            })
+        } else {
+            sum_by_group_max(&single_entries)
+        };
         let unfull = unfull_count;
         let shared_per = if unfull > 0.0 {
             shared_total / unfull
