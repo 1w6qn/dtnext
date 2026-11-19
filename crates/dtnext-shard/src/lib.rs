@@ -2105,7 +2105,6 @@ impl ShardWorker {
         selected: &[String],
     ) -> ShardResult {
         self.commit_user_request(uid, now, OP_EDIT_SIX_STAR_TAG,
-            serde_json::json!({ "stageId": stage_id, "selected": selected }),
             |player, package| player.edit_stage_six_star_tag_response(stage_id, selected, package))
     }
 
@@ -2118,7 +2117,6 @@ impl ShardWorker {
         reward_ids: &[String],
     ) -> ShardResult {
         self.commit_user_request(uid, now, OP_CONFIRM_SIX_STAR_REWARD,
-            serde_json::json!({ "groupId": group_id, "rewardIds": reward_ids }),
             |player, package| player.confirm_six_star_reward_response(now, group_id, reward_ids, package))
     }
 
@@ -2186,13 +2184,12 @@ impl ShardWorker {
 
     /// 签到和团队领奖使用相同的准备、WAL、提交顺序。
     fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CHECK_IN, serde_json::json!({}),
+        self.commit_user_request(uid, now, OP_CHECK_IN,
             |player, package| player.check_in_response(now, package))
     }
 
     fn long_term_check_in_reward(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
         self.commit_user_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD,
-            serde_json::json!({ "groupId": group_id }),
             |player, package| player.long_term_check_in_reward_response(now, group_id, package))
     }
 
@@ -2212,7 +2209,6 @@ impl ShardWorker {
 
     fn cg_add_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
         self.commit_user_request(uid, now, OP_CG_COLLECTION,
-            serde_json::json!({ "action": "add", "cgId": cg_id }),
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法校验 CG"))?;
@@ -2230,7 +2226,6 @@ impl ShardWorker {
 
     fn cg_remove_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
         self.commit_user_request(uid, now, OP_CG_COLLECTION,
-            serde_json::json!({ "action": "remove", "cgId": cg_id }),
             |player, _package| {
                 let list = dtnext_rules::remove_cg_collection(&mut player.player, cg_id)
                     .map_err(ShardError::from)?;
@@ -2252,7 +2247,6 @@ impl ShardWorker {
         read: bool,
     ) -> ShardResult {
         self.commit_user_request(uid, now, OP_MAINLINE_CLUE,
-            serde_json::json!({ "id": clue_id, "read": read }),
             move |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法校验主线线索"))?;
@@ -2273,7 +2267,6 @@ impl ShardWorker {
 
     fn mainline_clue_rewards(&mut self, uid: &str, now: i64, ids: &[String]) -> ShardResult {
         self.commit_user_request(uid, now, OP_MAINLINE_CLUE,
-            serde_json::json!({ "ids": ids }),
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法结算主线线索奖励"))?;
@@ -2295,7 +2288,6 @@ impl ShardWorker {
 
     fn pin_special_operator(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
         self.commit_user_request(uid, now, OP_PIN_SPECIAL_OPERATOR,
-            serde_json::json!({ "instId": inst_id }),
             |player, _package| {
                 let changed = dtnext_rules::pin_special_operator(&mut player.player, inst_id)
                     .map_err(ShardError::from)?;
@@ -2309,7 +2301,7 @@ impl ShardWorker {
     }
 
     fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_TEAM_COLLECTION_REWARD, serde_json::json!({"rewardId": reward_id}),
+        self.commit_user_request(uid, now, OP_TEAM_COLLECTION_REWARD,
             |player, package| player.team_collection_reward_response(now, reward_id, package))
     }
 
@@ -5749,8 +5741,7 @@ impl ShardWorker {
         items.iter().map(|item| item.to_json()).collect()
     }
     fn retro_pass_reward(&mut self, uid: &str, now: i64, retro_id: &str, activity_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, persist::OP_RETRO_PASS_REWARD,
-            serde_json::json!({"retroId": retro_id, "activityId": activity_id}), |player, package| {
+        self.commit_user_request(uid, now, persist::OP_RETRO_PASS_REWARD, |player, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯补领"))?;
             let items = dtnext_rules::retro_pass_reward(&mut player.player, package, now, retro_id, activity_id)
                 .map_err(ShardError::from)?;
@@ -6107,51 +6098,47 @@ impl ShardWorker {
     /// /user 写操作先完成规则和编码，再写 WAL 并整体提交。
     fn change_secretary(&mut self, uid: &str, now: i64, char_inst_id: i64, skin_id: Option<&str>) -> ShardResult {
         self.commit_user_request(uid, now, OP_CHANGE_SECRETARY,
-            serde_json::json!({"charInstId": char_inst_id, "skinId": skin_id}),
             |player, _| player.change_secretary_response(char_inst_id, skin_id))
     }
 
     fn change_avatar(&mut self, uid: &str, now: i64, avatar_type: &str, avatar_id: &str) -> ShardResult {
         self.commit_user_request(uid, now, OP_CHANGE_AVATAR,
-            serde_json::json!({"type": avatar_type, "id": avatar_id}),
             |player, package| player.change_avatar_response(avatar_type, avatar_id, package))
     }
 
     fn change_resume(&mut self, uid: &str, now: i64, resume: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CHANGE_RESUME, serde_json::json!({"resume": resume}),
+        self.commit_user_request(uid, now, OP_CHANGE_RESUME,
             |player, _| player.change_resume_response(resume))
     }
 
     fn bind_nick_name(&mut self, uid: &str, now: i64, nick_name: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_BIND_NICK_NAME, serde_json::json!({"nickName": nick_name}),
+        self.commit_user_request(uid, now, OP_BIND_NICK_NAME,
             |player, _| player.bind_nick_name_response(nick_name))
     }
 
     fn use_rename_card(&mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<i64>, nick_name: &str) -> ShardResult {
         let inst = inst_id.map(|value| value.to_string());
         self.commit_user_request(uid, now, OP_USE_RENAME_CARD,
-            serde_json::json!({"itemId": item_id, "instId": inst, "nickName": nick_name}),
             |player, package| player.use_rename_card_response(now, item_id, inst.as_deref(), nick_name, package))
     }
 
     fn buy_ap(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_BUY_AP, serde_json::json!({}),
+        self.commit_user_request(uid, now, OP_BUY_AP,
             |player, package| player.buy_ap_response(now, package))
     }
 
     fn exchange_diamond_shard(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_EXCHANGE_DIAMOND_SHARD, serde_json::json!({"count": count}),
+        self.commit_user_request(uid, now, OP_EXCHANGE_DIAMOND_SHARD,
             |player, package| player.exchange_diamond_shard_response(count, package))
     }
 
     fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
-        self.commit_user_request(uid, now, OP_USE_ITEMS, serde_json::json!({"items": items}),
+        self.commit_user_request(uid, now, OP_USE_ITEMS,
             |player, package| player.use_items_response(items, now, package))
     }
 
     fn use_item(&mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<&str>, count: i64) -> ShardResult {
         self.commit_user_request(uid, now, OP_USE_ITEM,
-            serde_json::json!({"itemId": item_id, "instId": inst_id, "count": count}),
             |player, _| player.use_item_response(now, item_id, inst_id, count))
     }
 
