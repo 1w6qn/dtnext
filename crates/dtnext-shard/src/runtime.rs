@@ -86,6 +86,25 @@ pub(super) fn run_shard(
                 let out = worker.settle_manufacture(&uid, now, &room_slot_ids, supplement);
                 let _ = reply.send(out);
             }
+            ShardRequest::SettleRecycleRoom {
+                uid,
+                now,
+                room_slot_ids,
+                reply,
+            } => {
+                let out = worker.settle_recycle_room(&uid, now, &room_slot_ids);
+                let _ = reply.send(out);
+            }
+            ShardRequest::BoostRecycleRoom {
+                uid,
+                now,
+                room_slot_id,
+                costs,
+                reply,
+            } => {
+                let out = worker.boost_recycle_room(&uid, now, &room_slot_id, &costs);
+                let _ = reply.send(out);
+            }
             ShardRequest::AssignChar {
                 uid,
                 now,

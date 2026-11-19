@@ -52,6 +52,7 @@ pub mod quest;
 mod random;
 pub mod recal_rune;
 pub mod recruit;
+pub mod recycle;
 pub mod reset;
 pub mod reslock;
 pub mod resource_points;

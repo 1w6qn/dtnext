@@ -2464,15 +2464,32 @@ impl<'a> Context<'a> {
                     ),
                 }
             }
-            persist::OP_BUILDING_ELAPSED => {
+            persist::OP_BUILDING_ELAPSED | persist::OP_BUILDING_ELAPSED_RECYCLE => {
                 let mut prepared = state.fork();
                 match building::tick_elapsed(
-                    &mut prepared, formulas, constants, trading, clue,
-                    package.map(|value| &**value), record.ts,
+                    &mut prepared,
+                    formulas,
+                    constants,
+                    trading,
+                    clue,
+                    package.map(|value| &**value),
+                    record.ts,
+                    record.op == persist::OP_BUILDING_ELAPSED_RECYCLE,
                 ) {
                     Ok(true) => *state = prepared,
-                    Ok(false) => {},
-                    Err(err) => tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building elapsed failed"),
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building elapsed failed")
+                    }
+                }
+            }
+            persist::OP_SETTLE_RECYCLE_ROOM | persist::OP_BOOST_RECYCLE_ROOM => {
+                let result = match package {
+                    Some(package) => replay_recycle_record(record, state, package),
+                    None => Err(RuleError::internal("回收站重放需要内容包")),
+                };
+                if let Err(error) = result {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay recycle room failed; skipping");
                 }
             }
             OP_BUILDING_SYNC => {
@@ -6347,6 +6364,44 @@ fn payload_reward_list(value: Option<&serde_json::Value>) -> Vec<dtnext_rules::R
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn replay_recycle_record(
+    record: &Record,
+    state: &mut PlayerState,
+    package: &Package,
+) -> Result<(), RuleError> {
+    use dtnext_contract::request::{BuildingBoostRecycleRequest, BuildingSettleRecycleRequest};
+
+    let mut prepared = state.fork();
+    match record.op {
+        persist::OP_SETTLE_RECYCLE_ROOM => {
+            let req = BuildingSettleRecycleRequest::parse(&record.payload)
+                .map_err(|err| RuleError::bad_request(err.to_string()))?;
+            dtnext_rules::recycle::settle(
+                &mut prepared,
+                package,
+                record.ts,
+                &req.room_slot_id_list,
+            )?;
+        }
+        persist::OP_BOOST_RECYCLE_ROOM => {
+            let req = BuildingBoostRecycleRequest::parse(&record.payload)
+                .map_err(|err| RuleError::bad_request(err.to_string()))?;
+            let costs = parse_recycle_cost_items(&req.cost_item_list)
+                .ok_or_else(|| RuleError::bad_request("无效的 costItemList"))?;
+            dtnext_rules::recycle::boost(
+                &mut prepared,
+                package,
+                record.ts,
+                &req.room_slot_id,
+                &costs,
+            )?;
+        }
+        _ => unreachable!("not a recycle room WAL operation"),
+    }
+    *state = prepared;
+    Ok(())
 }
 
 /// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。

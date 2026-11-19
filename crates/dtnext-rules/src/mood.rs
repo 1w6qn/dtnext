@@ -1334,15 +1334,22 @@ pub fn recompute_char_scales_at(
                         global + personal
                             - control_room_mood_penalty(&control_members, &active, inst)
                     }
+                    "RECYCLE" if crate::recycle::working(state, package, slot_id, now) => {
+                        -points_to_scale(1.0) + 5 * control_members.len() as i64
+                            - active
+                                .get(&inst)
+                                .map_or(0, |buffs| points_to_scale(skill_mood_cost(buffs)))
+                    }
                     "TRAINING" if highest_per_slot => active.get(&inst).map_or(0, |buffs| {
-                        -points_to_scale(crate::room_speed::training_mood_cost(
+                        let cost = crate::room_speed::training_mood_cost(
                             state,
                             package,
                             slot_id,
                             &info.members,
                             inst,
                             buffs,
-                        ))
+                        );
+                        if cost == 0.0 { 0 } else { -points_to_scale(cost) + 5 * control_members.len() as i64 }
                     }),
                     "DORMITORY" => {
                         let comfort = state
@@ -1488,6 +1495,7 @@ pub fn recompute_char_scales_at(
             crate::accrue::refresh_hire_timeline(state, package, now)?;
         }
     }
+    crate::recycle::project(state, package, now, &active)?;
     // 训练 speed 是独立叶子，随房间 speed（含中枢训练加成）变化时同步刷新。
     crate::specialization::refresh_training_speeds(state, now)?;
 

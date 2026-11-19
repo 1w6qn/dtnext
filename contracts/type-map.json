@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 348,
-    "both": 242,
+    "paths": 350,
+    "both": 244,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 101,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 102
+    "manual_overrides": 104
   },
   "ground_truth": [
     {
@@ -658,6 +658,41 @@
       },
       "envelope": "delta",
       "evidence": "路径 batchRestChar 与客户端类名 BatchChangeRestChar 中间多了 Change（参考实现注释也写作 CS BuildingBatchChangeRestCharRequest），word-boundary 分词启发式不命中；请求类无字段（官方空体），响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/building/boostRecycleRoom",
+      "request": {
+        "class": "BuildingBoostRecycleRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotId",
+            "ty": "string"
+          },
+          {
+            "name": "costItemList",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingBoostRecycleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query (Torappu DTO tokens 0x020006b0/0x020006b1); path literal BUILDING_BOOST_RECYCLE in Arknights_timer/game_data/reference/pc_x64/dump.cs:208664. DTOs absent from 2.7.71 reference."
     },
     {
       "path": "/building/buildRoom",
@@ -1698,6 +1733,41 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/building/settleRecycleRoom",
+      "request": {
+        "class": "BuildingSettleRecycleRequest",
+        "confidence": "manual-override",
+        "base": "BuildingRequest",
+        "fields": [
+          {
+            "name": "roomSlotIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "BuildingSettleRecycleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query (Torappu DTO tokens 0x020006ae/0x020006af); path literal BUILDING_SETTLE_RECYCLE in Arknights_timer/game_data/reference/pc_x64/dump.cs:208663. DTOs absent from 2.7.71 reference."
     },
     {
       "path": "/building/settleSale",

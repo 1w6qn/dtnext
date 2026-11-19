@@ -67,6 +67,7 @@ pub fn advance_building(
         crate::accrue_meeting(state, package, clue, next)?;
         if let Some(package) = package {
             super::hire::advance_hire(state, package, next)?;
+            crate::recycle::advance(state, package, next)?;
         }
         advance_labor(state, constants, next)?;
         accrue_char_ap(state, next)?;
@@ -108,7 +109,8 @@ pub fn next_skill_boundary(
     cursor: i64,
     package: Option<&Package>,
 ) -> Option<i64> {
-    let mut next = None;
+    let mut next =
+        package.and_then(|package| crate::recycle::next_boundary(state, package, cursor));
     let mut include = |at: i64| {
         if at > cursor {
             next = Some(next.map_or(at, |prev: i64| prev.min(at)));

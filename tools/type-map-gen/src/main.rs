@@ -109,6 +109,11 @@ struct OverrideDef {
     request: Option<String>,
     #[serde(default)]
     response: Option<String>,
+    /// 新客户端 DTO 不在旧参考树时，必须同时显式声明基类和字段。
+    #[serde(default)]
+    request_base: Option<String>,
+    #[serde(default)]
+    response_base: Option<String>,
     /// 响应类未知时，仍可用独立的客户端／抓包依据声明信封。
     #[serde(default)]
     envelope: Option<String>,
@@ -615,8 +620,10 @@ fn override_type_ref(
     scan: &Scan,
     path: &str,
     explicit_fields: Option<&[FieldOverride]>,
+    explicit_base: Option<&str>,
 ) -> Result<TypeRef> {
-    if !scan.classes.contains_key(class) {
+    let info = scan.classes.get(class);
+    if info.is_none() && !(explicit_fields.is_some() && explicit_base.is_some()) {
         bail!(
             "type override for {} references unknown client class {}",
             path,
@@ -636,7 +643,10 @@ fn override_type_ref(
     Ok(TypeRef {
         class: class.to_string(),
         confidence: "manual-override",
-        base: scan.classes.get(class).and_then(|info| info.base.clone()),
+        base: match info {
+            Some(info) => info.base.clone(),
+            None => explicit_base.map(str::to_owned),
+        },
         fields,
     })
 }
@@ -658,15 +668,15 @@ fn apply_overrides(
                 def.path
             );
         }
-        if def.request_fields.is_some() && def.request.is_none() {
+        if (def.request_fields.is_some() || def.request_base.is_some()) && def.request.is_none() {
             bail!(
-                "type override for {} declares request_fields without request class",
+                "type override for {} declares request fields/base without request class",
                 def.path
             );
         }
-        if def.response_fields.is_some() && def.response.is_none() {
+        if (def.response_fields.is_some() || def.response_base.is_some()) && def.response.is_none() {
             bail!(
-                "type override for {} declares response_fields without response class",
+                "type override for {} declares response fields/base without response class",
                 def.path
             );
         }
@@ -681,6 +691,7 @@ fn apply_overrides(
                 scan,
                 &path,
                 def.request_fields.as_deref(),
+                def.request_base.as_deref(),
             )?),
         };
         let response = match def.response.as_deref() {
@@ -690,6 +701,7 @@ fn apply_overrides(
                 scan,
                 &path,
                 def.response_fields.as_deref(),
+                def.response_base.as_deref(),
             )?),
         };
         let envelope = match def.envelope.as_deref() {

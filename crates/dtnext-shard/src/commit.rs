@@ -141,6 +141,31 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn commit_recycle_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_staged_request(
+            uid,
+            |staged, package| {
+                let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
+                let version = staged.player.version();
+                let reply = action(staged, package)?;
+                Ok((reply, staged.player.version() != version))
+            },
+            |worker, _, (reply, changed)| {
+                if changed {
+                    worker.append_optional_checked_json(uid, now, op, &payload)?;
+                }
+                Ok(reply)
+            },
+        )
+    }
+
     /// 寻访随机结果由准备态返回到 WAL；响应编码失败时不提交任何玩家变更。
     pub(super) fn commit_gacha_request(
         &mut self,

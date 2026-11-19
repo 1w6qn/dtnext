@@ -2023,6 +2023,40 @@
       "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query, cross-checked 2.7.71 Assembly-CSharp/Torappu declarations and Torappu.Network/ServiceCode.cs. GET_MAINLINE_CACHE=/quest/getMainlineCache; empty request; response owns items:List<ItemBundle>, inherits PlayerDeltaResponse."
     },
     {
+      "path": "/building/settleRecycleRoom",
+      "request": "BuildingSettleRecycleRequest",
+      "request_base": "BuildingRequest",
+      "response": "BuildingSettleRecycleResponse",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        { "name": "roomSlotIdList", "ty": "List<string>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "rewards", "ty": "List<ItemBundle>" }
+      ],
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query (Torappu DTO tokens 0x020006ae/0x020006af); path literal BUILDING_SETTLE_RECYCLE in Arknights_timer/game_data/reference/pc_x64/dump.cs:208663. DTOs absent from 2.7.71 reference."
+    },
+    {
+      "path": "/building/boostRecycleRoom",
+      "request": "BuildingBoostRecycleRequest",
+      "request_base": "BuildingRequest",
+      "response": "BuildingBoostRecycleResponse",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        { "name": "roomSlotId", "ty": "string" },
+        { "name": "costItemList", "ty": "List<ItemBundle>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.91 global-metadata.dat + GameAssembly.dll offline type query (Torappu DTO tokens 0x020006b0/0x020006b1); path literal BUILDING_BOOST_RECYCLE in Arknights_timer/game_data/reference/pc_x64/dump.cs:208664. DTOs absent from 2.7.71 reference."
+    },
+    {
       "path": "/templateShop/getGoodList",
       "request": "TemplateGetGoodListRequest",
       "response": "TemplateGetGoodListResponse",

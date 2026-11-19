@@ -25,6 +25,7 @@ mod storage;
 use storage::ShardStore;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::{ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
+pub use request::parse_recycle_cost_items;
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
@@ -520,7 +521,9 @@ impl ShardWorker {
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
     fn building_sync(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !dtnext_rules::accrue::building_clock(&mut player.player).is_some_and(|last| last >= ts) {
+        if !dtnext_rules::accrue::building_clock(&mut player.player).is_some_and(|last| last >= ts)
+            || !dtnext_rules::recycle::enabled(&mut player.player)
+        {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
             let changed = building::tick_elapsed(
@@ -531,17 +534,53 @@ impl ShardWorker {
                 &resources.clue,
                 resources.package.as_deref(),
                 ts,
-            ).map_err(anyhow_to_shard)?;
+                true,
+            )
+            .map_err(anyhow_to_shard)?;
             if changed {
                 if let Some(store) = self.store.as_mut() {
-                    store.append_checked(ts, uid, persist::OP_BUILDING_ELAPSED, &[])
+                    store
+                        .append_checked(ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE, &[])
                         .map_err(anyhow_to_shard)?;
                 }
-                self.players.get_mut(uid).expect("prepared building player").publish_state(prepared);
+                self.players
+                    .get_mut(uid)
+                    .expect("prepared building player")
+                    .publish_state(prepared);
             }
         }
         let player = self.players.get_mut(uid).expect("prepared building player");
         Ok(player.building_sync_response(ts, accept_gzip))
+    }
+
+    fn settle_recycle_room(&mut self, uid: &str, now: i64, room_slot_ids: &[String]) -> ShardResult {
+        self.commit_recycle_request(
+            uid,
+            now,
+            persist::OP_SETTLE_RECYCLE_ROOM,
+            serde_json::json!({"roomSlotIdList": room_slot_ids}),
+            |player, package| player.settle_recycle_room_response(package, now, room_slot_ids),
+        )
+    }
+
+    fn boost_recycle_room(
+        &mut self,
+        uid: &str,
+        now: i64,
+        room_slot_id: &str,
+        costs: &[dtnext_rules::grant::RewardBundle],
+    ) -> ShardResult {
+        let cost_items: Vec<_> = costs
+            .iter()
+            .map(|cost| serde_json::json!({"id": cost.id, "count": cost.count, "type": cost.item_type}))
+            .collect();
+        self.commit_recycle_request(
+            uid,
+            now,
+            persist::OP_BOOST_RECYCLE_ROOM,
+            serde_json::json!({"roomSlotId": room_slot_id, "costItemList": cost_items}),
+            |player, package| player.boost_recycle_room_response(package, now, room_slot_id, costs),
+        )
     }
 
     /// 模块 #2：/building/settleManufacture（先写 WAL，再结算，响应带 delta）。
